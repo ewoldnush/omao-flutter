@@ -1,0 +1,149 @@
+apply plugin: 'com.android.library'
+
+def unityStreamingAssetsValue =
+    (findProperty('unityStreamingAssets') ?: '.bytes, .json, .version, .hash')
+        .toString()
+def unityStreamingAssetsExtensions =
+    unityStreamingAssetsValue
+        .tokenize(',')
+        .collect { it.trim() }
+        .findAll { !it.isEmpty() }
+def unityProjectDir = projectDir.toString().replaceAll('\\\\', '/')
+def il2CppExecutableBase =
+    "${unityProjectDir}/src/main/Il2CppOutputProject/IL2CPP/build/deploy/il2cpp"
+def isWindowsHost = org.gradle.internal.os.OperatingSystem.current().isWindows()
+def il2CppExecutable =
+    file(isWindowsHost ? "${il2CppExecutableBase}.exe" : il2CppExecutableBase)
+def canBuildIl2Cpp = il2CppExecutable.exists()
+def hasPrebuiltIl2Cpp = { String abi ->
+    file("${unityProjectDir}/src/main/jniLibs/${abi}/libil2cpp.so").exists()
+}
+
+dependencies {
+    api fileTree(dir: 'libs', include: ['*.jar'])
+    implementation(name: 'TDAnalytics', ext: 'aar')
+    implementation(name: 'TDCore', ext: 'aar')
+    implementation(name: 'ThinkingSDK-thirdparty', ext: 'aar')
+}
+
+android {
+    namespace 'com.unity3d.player'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+    buildToolsVersion '35.0.0'
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdk 22
+        targetSdk 35
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
+        versionCode 2026032401
+        versionName '0.0.1'
+        consumerProguardFiles 'proguard-unity.txt'
+    }
+
+    lint {
+        abortOnError false
+    }
+
+    androidResources {
+        noCompress +=
+            ['.unity3d', '.ress', '.resource', '.obb', '.bundle', '.unityexp'] +
+                unityStreamingAssetsExtensions
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/arm64-v8a/*.so']
+        }
+    }
+
+    sourceSets {
+        main {
+            jni.srcDirs = ['src/main/Il2CppOutputProject']
+        }
+    }
+}
+
+def getSdkDir() {
+    Properties local = new Properties()
+    local.load(new FileInputStream("${rootDir}/local.properties"))
+    return local.getProperty('sdk.dir')
+}
+
+def buildIl2Cpp = { String configuration, String architecture, String abi, String[] staticLibraries ->
+    if (!canBuildIl2Cpp) {
+        throw new GradleException(
+            'Unity export does not contain a runnable il2cpp binary for this host OS. ' +
+                'Please ask Unity to re-export on macOS or provide prebuilt libil2cpp.so.',
+        )
+    }
+
+    def commandLineArgs = []
+    commandLineArgs.add('--compile-cpp')
+    commandLineArgs.add('--platform=Android')
+    commandLineArgs.add("--architecture=${architecture}")
+    commandLineArgs.add("--outputpath=${unityProjectDir}/src/main/jniLibs/${abi}/libil2cpp.so")
+    commandLineArgs.add('--libil2cpp-static')
+    commandLineArgs.add("--baselib-directory=${unityProjectDir}/src/main/jniStaticLibs/${abi}")
+    commandLineArgs.add("--configuration=${configuration}")
+    commandLineArgs.add('--dotnetprofile=unityaot-linux')
+    commandLineArgs.add('--profiler-report')
+    commandLineArgs.add(
+        "--profiler-output-file=${unityProjectDir}/build/il2cpp_${abi}_${configuration}/il2cpp_conv.traceevents",
+    )
+    commandLineArgs.add('--print-command-line')
+    commandLineArgs.add(
+        "--generatedcppdir=${unityProjectDir}/src/main/Il2CppOutputProject/Source/il2cppOutput",
+    )
+    commandLineArgs.add(
+        "--cachedirectory=${unityProjectDir}/build/il2cpp_${abi}_${configuration}/il2cpp_cache",
+    )
+    commandLineArgs.add("--tool-chain-path=${android.ndkDirectory}")
+    staticLibraries.each { fileName ->
+        commandLineArgs.add(
+            "--additional-libraries=${unityProjectDir}/src/main/jniStaticLibs/${abi}/${fileName}",
+        )
+    }
+
+    exec {
+        executable il2CppExecutable.absolutePath
+        args commandLineArgs
+        environment 'ANDROID_SDK_ROOT', getSdkDir()
+    }
+
+    delete "${unityProjectDir}/src/main/jniLibs/${abi}/libil2cpp.sym.so"
+    ant.move(
+        file: "${unityProjectDir}/src/main/jniLibs/${abi}/libil2cpp.dbg.so",
+        tofile: "${unityProjectDir}/symbols/${abi}/libil2cpp.so",
+    )
+}
+
+tasks.register('buildIl2CppTask') {
+    doLast {
+        if (hasPrebuiltIl2Cpp('arm64-v8a')) {
+            logger.lifecycle('Using prebuilt libil2cpp.so for arm64-v8a.')
+            return
+        }
+        buildIl2Cpp('Release', 'arm64', 'arm64-v8a', [] as String[])
+    }
+}
+
+afterEvaluate {
+    def buildTask = tasks.named('buildIl2CppTask')
+    tasks.matching { task ->
+        task.name == 'mergeDebugJniLibFolders' || task.name == 'mergeReleaseJniLibFolders'
+    }.configureEach {
+        dependsOn(buildTask)
+    }
+}

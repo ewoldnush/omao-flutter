@@ -1,7 +1,9 @@
 import 'package:dio/dio.dart';
+import 'package:omao_app/core/network/interceptors/logging_interceptor.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../features/auth/application/providers/auth_providers.dart';
 import '../storage/token_storage.dart';
 import 'api_endpoints.dart';
 import 'interceptors/auth_interceptor.dart';
@@ -21,15 +23,65 @@ class ApiClient {
       path,
       queryParameters: queryParameters,
     );
-    return response.data!;
+    return _ensureData(response, path);
   }
 
   Future<Map<String, dynamic>> post(
     String path, {
     dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
   }) async {
-    final response = await _dio.post<Map<String, dynamic>>(path, data: data);
-    return response.data!;
+    final requestOptions = _resolveOptions(data, options);
+    final response = await _dio.post<Map<String, dynamic>>(
+      path,
+      data: data,
+      queryParameters: queryParameters,
+      options: requestOptions,
+    );
+    return _ensureData(response, path);
+  }
+
+  Future<Map<String, dynamic>> put(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) async {
+    final requestOptions = _resolveOptions(data, options);
+    final response = await _dio.put<Map<String, dynamic>>(
+      path,
+      data: data,
+      queryParameters: queryParameters,
+      options: requestOptions,
+    );
+    return _ensureData(response, path);
+  }
+
+  Map<String, dynamic> _ensureData(
+    Response<Map<String, dynamic>> response,
+    String path,
+  ) {
+    final data = response.data;
+    if (data == null) {
+      throw DioException(
+        requestOptions: response.requestOptions,
+        response: response,
+        message: '服务器返回了无效的响应格式 ($path)',
+        type: DioExceptionType.badResponse,
+      );
+    }
+    return data;
+  }
+
+  Options? _resolveOptions(dynamic data, Options? options) {
+    if (data is! FormData) {
+      return options;
+    }
+
+    final merged = options?.copyWith() ?? Options();
+    merged.contentType = Headers.multipartFormDataContentType;
+    return merged;
   }
 }
 
@@ -40,12 +92,19 @@ Dio dio(Ref ref) {
       baseUrl: ApiEndpoints.baseUrl,
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 10),
-      headers: {
-        'Content-Type': 'application/json',
+      headers: {'Content-Type': 'application/json'},
+    ),
+  );
+  dio.interceptors.add(
+    AuthInterceptor(
+      TokenStorage(),
+      onForceLogout: () {
+        // Invalidate auth state → router redirects to login
+        ref.read(authNotifierProvider.notifier).forceLogout();
       },
     ),
   );
-  dio.interceptors.add(AuthInterceptor(TokenStorage()));
+  dio.interceptors.add(LoggingInterceptor());
   return dio;
 }
 

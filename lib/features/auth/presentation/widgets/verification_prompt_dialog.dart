@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 
 class VerificationPromptDialog extends StatelessWidget {
   const VerificationPromptDialog({super.key});
@@ -15,24 +15,9 @@ class VerificationPromptDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.95),
-          borderRadius: BorderRadius.circular(16),
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              AppColors.primary.withValues(alpha: 0.08),
-              Colors.white,
-            ],
-          ),
-        ),
+    return OmaoDialogFrame(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -41,7 +26,7 @@ class VerificationPromptDialog extends StatelessWidget {
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
+                color: Color(0xFF262333),
               ),
             ),
             const SizedBox(height: 16),
@@ -50,7 +35,7 @@ class VerificationPromptDialog extends StatelessWidget {
               style: TextStyle(
                 fontSize: 14,
                 height: 1.6,
-                color: AppColors.textSecondary,
+                color: Color(0xFF5E5968),
               ),
               textAlign: TextAlign.left,
             ),
@@ -58,45 +43,17 @@ class VerificationPromptDialog extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: GestureDetector(
+                  child: OmaoDialogActionButton(
+                    label: '返回',
                     onTap: () => Navigator.of(context).pop(false),
-                    child: Container(
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF0F0F0),
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      alignment: Alignment.center,
-                      child: const Text(
-                        '返回',
-                        style: TextStyle(
-                          fontSize: 15,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: GestureDetector(
+                  child: OmaoDialogActionButton(
+                    label: '去认证',
+                    filled: true,
                     onTap: () => Navigator.of(context).pop(true),
-                    child: Container(
-                      height: 44,
-                      decoration: BoxDecoration(
-                        gradient: AppColors.purpleButtonGradient,
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      alignment: Alignment.center,
-                      child: const Text(
-                        '去认证',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
                   ),
                 ),
               ],

@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../controller/domain/services/waveform_strength_policy.dart';
 import '../../domain/models/signal_timeline.dart';
 
 /// Synchronizes signal output with audio playback position.
@@ -14,14 +15,16 @@ class SignalSyncService {
 
   Timer? _syncTimer;
   SignalTimeline? _timeline;
+  int _swingPercent = 0;
+  int _vibrationPercent = 0;
 
   static const _syncInterval = Duration(milliseconds: 200);
 
   SignalSyncService({
     required BleSignalArbitrator arbitrator,
     required Duration Function() getPosition,
-  })  : _arbitrator = arbitrator,
-        _getPosition = getPosition;
+  }) : _arbitrator = arbitrator,
+       _getPosition = getPosition;
 
   bool get isActive => _syncTimer != null;
 
@@ -61,21 +64,70 @@ class SignalSyncService {
     _arbitrator.releaseSource(SignalSource.resonance);
   }
 
+  /// 设置共鸣模式的强度百分比（0/33/66/100）。
+  void setIntensity({
+    required int swingPercent,
+    required int vibrationPercent,
+  }) {
+    _swingPercent = swingPercent.clamp(0, 100);
+    _vibrationPercent = vibrationPercent.clamp(0, 100);
+    // 两个滑动条都归零时，立即释放共鸣信号源，确保设备收到停机包。
+    if (_swingPercent == 0 && _vibrationPercent == 0) {
+      _arbitrator.releaseSource(SignalSource.resonance);
+    }
+  }
+
   void _tick() {
     final timeline = _timeline;
     if (timeline == null || timeline.keyframes.isEmpty) return;
 
-    final positionMs = _getPosition().inMilliseconds;
-    final (swing, vibration) = _interpolate(timeline.keyframes, positionMs);
+    // 强度均为 0 时跳过发送
+    if (_swingPercent == 0 && _vibrationPercent == 0) return;
 
-    // Skip sending if both values are zero
+    final positionMs = _getPosition().inMilliseconds;
+    final (rawSwing, rawVibration) = _interpolate(
+      timeline.keyframes,
+      positionMs,
+    );
+
+    // 共鸣模式继续保留按档位百分比缩放的语义，但非零输出要补足最小起转阈值，
+    // 避免低能量音频在弱档位被再次压低后无法启动电机。
+    final swing = _applyIntensity(
+      rawValue: rawSwing,
+      intensityPercent: _swingPercent,
+    );
+    final vibration = _applyIntensity(
+      rawValue: rawVibration,
+      intensityPercent: _vibrationPercent,
+    );
+
     if (swing == 0 && vibration == 0) return;
 
-    _arbitrator.submitSignal(BleSignal(
-      swing: swing,
-      vibration: vibration,
-      source: SignalSource.resonance,
-    ));
+    _arbitrator.submitSignal(
+      BleSignal(
+        swing: swing,
+        vibration: vibration,
+        source: SignalSource.resonance,
+      ),
+    );
+  }
+
+  int _applyIntensity({required int rawValue, required int intensityPercent}) {
+    if (rawValue <= 0 || intensityPercent <= 0) {
+      return 0;
+    }
+
+    final scaled = (rawValue * intensityPercent / 100).round();
+    final clamped = scaled.clamp(0, 100);
+    if (clamped == 0) {
+      return 0;
+    }
+
+    if (clamped < WaveformStrengthPolicy.minimumRunningIntensity) {
+      return WaveformStrengthPolicy.minimumRunningIntensity;
+    }
+
+    return clamped;
   }
 
   /// Binary search + linear interpolation between adjacent keyframes.

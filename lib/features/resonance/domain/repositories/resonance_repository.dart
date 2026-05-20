@@ -13,6 +13,10 @@ abstract class ResonanceRepository {
   Future<void> insertEntries(List<AudioEntry> entries);
   Future<void> updateEntry(AudioEntry entry);
   Future<void> deleteEntry(int id);
+
+  /// Delete entry and all associated data (subtitles, signals, scripts, cross-refs).
+  Future<void> deleteEntryCompletely(int id);
+  Future<void> deleteEntriesCompletely(List<int> ids);
   Future<void> deleteEntries(List<int> ids);
 
   // ── AudioCollections ──────────────────────────────────────────────────
@@ -24,6 +28,13 @@ abstract class ResonanceRepository {
   Future<void> updateCollection(AudioCollection collection);
   Future<void> deleteCollection(int id);
 
+  // ── Collection titles ───────────────────────────────────────────────
+
+  Future<List<String>> getAllCollectionTitles();
+
+  /// Get collection IDs that already contain all the given entries.
+  Future<Set<int>> getCollectionIdsContainingAllEntries(List<int> entryIds);
+
   // ── CrossRef (Entry ↔ Collection) ─────────────────────────────────────
 
   Future<void> addEntryToCollection(int entryId, int collectionId);
@@ -31,20 +42,24 @@ abstract class ResonanceRepository {
   Future<void> removeEntryFromCollection(int entryId, int collectionId);
   Future<List<AudioEntry>> getEntriesForCollection(int collectionId);
   Stream<List<AudioEntry>> watchEntriesForCollection(int collectionId);
-  Future<void> reorderEntriesInCollection(
-    int collectionId,
-    List<int> entryIds,
-  );
+  Future<void> reorderEntriesInCollection(int collectionId, List<int> entryIds);
 
   // ── Subtitles ─────────────────────────────────────────────────────────
 
   Future<List<SubtitleRef>> getSubtitlesForEntry(int entryId);
   Future<int> insertSubtitle(SubtitleRef subtitle);
   Future<void> deleteSubtitlesForEntry(int entryId);
+  Future<void> deleteSubtitlesForEntryLanguage(int entryId, String language);
 
   // ── SignalFiles ───────────────────────────────────────────────────────
 
   Future<String?> getSignalFilePathForEntry(int entryId);
   Future<void> insertSignalFile(int entryId, String filePath);
   Future<void> deleteSignalFilesForEntry(int entryId);
+
+  // ── ScriptFiles ───────────────────────────────────────────────────────
+
+  Future<String?> getScriptFilePathForEntry(int entryId);
+  Future<void> insertScriptFile(int entryId, String filePath);
+  Future<void> deleteScriptFilesForEntry(int entryId);
 }

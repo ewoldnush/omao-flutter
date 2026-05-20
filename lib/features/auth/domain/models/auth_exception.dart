@@ -1,3 +1,5 @@
+import '../../../../core/error/omao_exception.dart';
+
 /// 认证相关异常类型
 enum AuthErrorCode {
   accountNotRegistered,
@@ -13,15 +15,14 @@ enum AuthErrorCode {
   unknown,
 }
 
-class AuthException implements Exception {
+class AuthException extends OmaoException {
   final AuthErrorCode code;
-  final String message;
   final int? retryAfterSeconds;
   final int? errorCount;
 
   const AuthException({
     required this.code,
-    required this.message,
+    required super.message,
     this.retryAfterSeconds,
     this.errorCount,
   });
@@ -78,5 +79,5 @@ class AuthException implements Exception {
   }
 
   @override
-  String toString() => 'AuthException($code): $message';
+  String toString() => displayMessage;
 }

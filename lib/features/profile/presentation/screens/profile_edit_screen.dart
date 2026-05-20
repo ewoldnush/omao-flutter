@@ -1,8 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 
+import '../../../../core/error/omao_exception.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_toast.dart';
+import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_page_background.dart';
 import '../../application/providers/profile_providers.dart';
 import '../widgets/avatar_picker_sheet.dart';
 import '../widgets/glowing_avatar.dart';
@@ -17,6 +24,7 @@ class ProfileEditScreen extends ConsumerStatefulWidget {
 class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   late TextEditingController _nicknameController;
   static const _maxLength = 8;
+  bool _didSeedNicknameFromProfile = false;
 
   @override
   void initState() {
@@ -24,7 +32,8 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     _nicknameController = TextEditingController();
     final profile = ref.read(profileNotifierProvider).valueOrNull;
     if (profile != null) {
-      _nicknameController.text = profile.nickname ?? '';
+      _nicknameController.text = _normalizeNickname(profile.nickname);
+      _didSeedNicknameFromProfile = true;
     }
   }
 
@@ -37,28 +46,39 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   @override
   Widget build(BuildContext context) {
     final profileAsync = ref.watch(profileNotifierProvider);
+    final loadedNickname = _normalizeNickname(
+      profileAsync.valueOrNull?.nickname,
+    );
+    if (!_didSeedNicknameFromProfile && loadedNickname.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _didSeedNicknameFromProfile) {
+          return;
+        }
+        _nicknameController.value = TextEditingValue(
+          text: loadedNickname,
+          selection: TextSelection.collapsed(offset: loadedNickname.length),
+        );
+        _didSeedNicknameFromProfile = true;
+      });
+    }
 
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: AppColors.profileBackgroundGradient,
-      ),
+    return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
+          automaticallyImplyLeading: false,
+          leading: const Padding(
+            padding: EdgeInsets.only(left: 16),
+            child: Center(child: OmaoBackButton(showBackground: false)),
           ),
+          leadingWidth: 56,
           actions: [
             TextButton(
               onPressed: _save,
               child: const Text(
                 '保存',
-                style: TextStyle(
-                  fontSize: 16,
-                  color: AppColors.textPrimary,
-                ),
+                style: TextStyle(fontSize: 16, color: AppColors.textPrimary),
               ),
             ),
           ],
@@ -104,8 +124,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
                 maxLength: _maxLength,
                 decoration: InputDecoration(
                   counterText: '',
-                  suffixText:
-                      '${_nicknameController.text.length}/$_maxLength',
+                  suffixText: '${_nicknameController.text.length}/$_maxLength',
                   suffixStyle: const TextStyle(
                     fontSize: 14,
                     color: AppColors.textHint,
@@ -124,25 +143,52 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     );
   }
 
-  void _save() {
+  Future<void> _save() async {
     final nickname = _nicknameController.text.trim();
-    if (nickname.isNotEmpty) {
-      ref.read(profileNotifierProvider.notifier).updateNickname(nickname);
+    final currentNickname = _normalizeNickname(
+      ref.read(profileNotifierProvider).valueOrNull?.nickname,
+    );
+    if (nickname.isEmpty) {
+      Navigator.of(context).pop();
+      return;
     }
-    Navigator.of(context).pop();
+    if (nickname == currentNickname) {
+      Navigator.of(context).pop();
+      return;
+    }
+    try {
+      await ref.read(profileNotifierProvider.notifier).updateNickname(nickname);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      final message = e.errorDisplayMessage;
+      OmaoToast.show(context, message, isSuccess: false);
+    }
   }
 
   void _showAvatarPicker(BuildContext context) {
     showModalBottomSheet(
       context: context,
-      builder: (_) => AvatarPickerSheet(
-        onGallerySelected: () => _pickImage(ImageSource.gallery),
-        onCameraSelected: () => _pickImage(ImageSource.camera),
-      ),
+      builder:
+          (_) => AvatarPickerSheet(
+            onGallerySelected: () => _pickImage(ImageSource.gallery),
+            onCameraSelected: () => _pickImage(ImageSource.camera),
+          ),
     );
   }
 
   Future<void> _pickImage(ImageSource source) async {
+    // 在 Android 13+ 请求 READ_MEDIA_IMAGES 权限，确保打开系统图片选择器
+    if (Platform.isAndroid && source == ImageSource.gallery) {
+      final status = await Permission.photos.request();
+      if (!status.isGranted && !status.isLimited) {
+        if (!mounted) return;
+        OmaoToast.show(context, '需要相册访问权限', isSuccess: false);
+        return;
+      }
+    }
+
     final picker = ImagePicker();
     final image = await picker.pickImage(
       source: source,
@@ -151,7 +197,21 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
       imageQuality: 80,
     );
     if (image != null) {
-      ref.read(profileNotifierProvider.notifier).updateAvatar(image.path);
+      try {
+        await ref
+            .read(profileNotifierProvider.notifier)
+            .updateAvatar(image.path);
+        if (!mounted) return;
+        OmaoToast.show(context, '头像更新成功');
+      } catch (e) {
+        if (!mounted) return;
+        final message = e.errorDisplayMessage;
+        OmaoToast.show(context, message, isSuccess: false);
+      }
     }
+  }
+
+  String _normalizeNickname(String? nickname) {
+    return nickname?.trim() ?? '';
   }
 }

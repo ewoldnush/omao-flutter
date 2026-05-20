@@ -9,6 +9,7 @@ class AudioEntries extends Table {
   TextColumn get signalFilePath => text().nullable()();
   TextColumn get mediaType => text().withDefault(const Constant('audio'))();
   TextColumn get artist => text().nullable()();
+  TextColumn get album => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
 }
@@ -52,6 +53,12 @@ class Subtitles extends Table {
 }
 
 class SignalFiles extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get entryId => integer().references(AudioEntries, #id)();
+  TextColumn get filePath => text()();
+}
+
+class ScriptFiles extends Table {
   IntColumn get id => integer().autoIncrement()();
   IntColumn get entryId => integer().references(AudioEntries, #id)();
   TextColumn get filePath => text()();

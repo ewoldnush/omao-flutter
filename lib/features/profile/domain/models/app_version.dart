@@ -7,8 +7,11 @@ part 'app_version.g.dart';
 class AppVersion with _$AppVersion {
   const factory AppVersion({
     required String version,
+    String? buildNumber,
     @Default(false) bool hasUpdate,
+    String? latestVersion,
     String? downloadUrl,
+    String? appStoreUrl,
     String? changelog,
   }) = _AppVersion;
 

@@ -9,7 +9,11 @@ class ImportedItem with _$ImportedItem {
     required String filePath,
     String? coverPath,
     String? subtitlePath,
+    String? scriptPath,
     String? signalPath,
+    String? artist,
+    String? album,
+    @Default(0) int durationMs,
     @Default('audio') String mediaType,
   }) = _ImportedItem;
 }

@@ -1,4 +1,5 @@
 import '../models/app_version.dart';
+import '../models/cancellation_session.dart';
 import '../models/profile.dart';
 
 abstract class ProfileRepository {
@@ -15,6 +16,8 @@ abstract class ProfileRepository {
     required String code,
     required String newPassword,
   });
+  Future<void> sendPasswordResetCode(String phone);
+  Future<CancellationSession> sendDeactivateCode(String phone);
   Future<void> changePhone({
     required String oldPhone,
     required String oldCode,
@@ -22,9 +25,16 @@ abstract class ProfileRepository {
     required String newCode,
   });
   Future<void> submitFeedback(String content);
+  Future<AppVersion> getInstalledVersion();
   Future<AppVersion> checkForUpdate();
   Future<void> deactivateAccount({
-    required String phone,
+    required CancellationSession session,
     required String code,
   });
+
+  /// 获取资源配置项，返回 resourceValue。
+  Future<String?> getResourceInfo(String resourceKey);
+
+  /// 批量获取资源配置项，返回 {resourceKey: resourceValue}。
+  Future<Map<String, String?>> getResourceInfoBatch(List<String> resourceKeys);
 }

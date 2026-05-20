@@ -1,22 +1,62 @@
 import 'package:flutter/material.dart';
 
 class TopBannerToast {
+  static const Duration defaultDuration = Duration(milliseconds: 1600);
+  // 顶部横幅一次只保留一条，避免连续报错时重复叠加、频繁闪烁。
+  static OverlayEntry? _activeEntry;
+
   static void show(
     BuildContext context, {
     required String message,
     bool isError = true,
-    Duration duration = const Duration(seconds: 3),
+    Duration duration = defaultDuration,
   }) {
     final overlay = Overlay.of(context);
+    final topPadding = MediaQuery.of(context).padding.top;
+    showOnOverlay(
+      overlay,
+      message: message,
+      isError: isError,
+      duration: duration,
+      topPadding: topPadding,
+    );
+  }
+
+  static void showOnOverlay(
+    OverlayState overlay, {
+    required String message,
+    bool isError = true,
+    Duration duration = defaultDuration,
+    double topPadding = 0,
+  }) {
+    if (_activeEntry != null) {
+      if (!(_activeEntry?.mounted ?? false)) {
+        _activeEntry = null;
+      }
+    }
+    if (_activeEntry != null) {
+      return;
+    }
+
     late OverlayEntry entry;
     entry = OverlayEntry(
-      builder: (context) => _TopBanner(
-        message: message,
-        isError: isError,
-        onDismiss: () => entry.remove(),
-        duration: duration,
-      ),
+      builder:
+          (context) => _TopBanner(
+            message: message,
+            isError: isError,
+            onDismiss: () {
+              if (_activeEntry == entry) {
+                _activeEntry = null;
+              }
+              if (entry.mounted) {
+                entry.remove();
+              }
+            },
+            duration: duration,
+            topPadding: topPadding,
+          ),
     );
+    _activeEntry = entry;
     overlay.insert(entry);
   }
 }
@@ -27,12 +67,14 @@ class _TopBanner extends StatefulWidget {
     required this.isError,
     required this.onDismiss,
     required this.duration,
+    required this.topPadding,
   });
 
   final String message;
   final bool isError;
   final VoidCallback onDismiss;
   final Duration duration;
+  final double topPadding;
 
   @override
   State<_TopBanner> createState() => _TopBannerState();
@@ -71,52 +113,79 @@ class _TopBannerState extends State<_TopBanner>
 
   @override
   Widget build(BuildContext context) {
-    final topPadding = MediaQuery.of(context).padding.top;
     return Positioned(
-      top: 0,
+      // 额外下移一段安全距离，避免贴住状态栏、刘海和页面标题。
+      top: widget.topPadding + 20,
       left: 0,
       right: 0,
       child: SlideTransition(
         position: _slideAnimation,
-        child: Container(
-          padding: EdgeInsets.only(
-            top: topPadding + 8,
-            bottom: 12,
-            left: 24,
-            right: 24,
-          ),
-          decoration: BoxDecoration(
-            color: widget.isError
-                ? const Color(0xE6222222)
-                : const Color(0xE6222222),
-            borderRadius: const BorderRadius.vertical(
-              bottom: Radius.circular(16),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 320),
+            margin: const EdgeInsets.symmetric(horizontal: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(200),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x26000000),
+                  blurRadius: 24,
+                  offset: Offset(0, 8),
+                ),
+              ],
             ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (widget.isError)
-                const Padding(
-                  padding: EdgeInsets.only(right: 8),
-                  child: Icon(
-                    Icons.warning_amber_rounded,
-                    color: Color(0xFFFF3B30),
-                    size: 18,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.isError)
+                  Container(
+                    width: 24,
+                    height: 24,
+                    margin: const EdgeInsets.only(right: 8),
+                    child: const Icon(
+                      Icons.warning_rounded,
+                      color: Color(0xFFDD4040),
+                      size: 20,
+                    ),
+                  )
+                else
+                  Container(
+                    width: 24,
+                    height: 24,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF6A53A7),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.check,
+                      color: Colors.white,
+                      size: 14,
+                    ),
+                  ),
+                Flexible(
+                  child: Text(
+                    widget.message,
+                    style: TextStyle(
+                      inherit: false,
+                      fontSize: 14,
+                      color:
+                          widget.isError
+                              ? const Color(0xFFDD4040)
+                              : Colors.white,
+                      fontWeight: FontWeight.w400,
+                      decoration: TextDecoration.none,
+                      decorationColor: Colors.transparent,
+                      textBaseline: TextBaseline.alphabetic,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
                 ),
-              Flexible(
-                child: Text(
-                  widget.message,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: Colors.white,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

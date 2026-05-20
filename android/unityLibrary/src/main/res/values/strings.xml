@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Unity Player 在 GetGlViewContentDescription() 里通过 Resources.getIdentifier
+         查找该资源。缺失则 id=0，getString(0) 抛 Resources$NotFoundException 导致闪退。 -->
+    <string name="game_view_content_description">Game view</string>
+</resources>

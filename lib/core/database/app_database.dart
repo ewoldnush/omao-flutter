@@ -1,12 +1,8 @@
-import 'dart:io';
-
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../storage/user_storage_service.dart';
 import 'tables/resonance_tables.dart';
 import 'tables/controller_tables.dart';
 import 'tables/story_tables.dart';
@@ -30,6 +26,7 @@ part 'app_database.g.dart';
     PlaylistItems,
     Subtitles,
     SignalFiles,
+    ScriptFiles,
     // Controller
     Waveforms,
     WaveformKeyframes,
@@ -51,7 +48,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration {
@@ -62,12 +59,6 @@ class AppDatabase extends _$AppDatabase {
       onUpgrade: (m, from, to) async {
         // v1 → v2: 统一波形表，新增常用槽位和使用日志
         if (from < 2) {
-          // TODO: implement migration —
-          //   1. 创建新的 Waveforms 表并迁移 WaveformPresets + CustomWaveforms 数据
-          //   2. 迁移 WaveformKeyframes 的外键引用
-          //   3. 创建 FavoriteSlots 表
-          //   4. 创建 UsageLogs 表
-          //   5. 删除旧的 WaveformPresets 和 CustomWaveforms 表
           await m.createTable(favoriteSlots);
           await m.createTable(usageLogs);
         }
@@ -75,20 +66,53 @@ class AppDatabase extends _$AppDatabase {
         if (from < 3) {
           await m.createTable(messages);
         }
+        // v3 → v4: 新增台本文件表
+        if (from < 4) {
+          await m.createTable(scriptFiles);
+        }
+        // v4 → v5: 消息表新增服务端消息 ID，用于远端同步去重
+        if (from >= 3 && from < 5) {
+          await m.addColumn(messages, messages.serverId);
+        }
+        // v5 → v6: 控制器波形切分为单通道模型，并把蓝牙时序配置提升到波形主表
+        if (from < 6) {
+          await customStatement('PRAGMA foreign_keys = OFF');
+          await customStatement('DROP TABLE IF EXISTS favorite_slots');
+          await customStatement('DROP TABLE IF EXISTS waveform_keyframes');
+          await customStatement('DROP TABLE IF EXISTS waveforms');
+          await customStatement('PRAGMA foreign_keys = ON');
+          await m.createTable(waveforms);
+          await m.createTable(waveformKeyframes);
+          await m.createTable(favoriteSlots);
+        }
+        // v6 → v7: 音频条目新增专辑字段，保留原文件名作为 title
+        if (from < 7) {
+          await m.addColumn(audioEntries, audioEntries.album);
+        }
+        if (from >= 2 && from < 8) {
+          await customStatement(
+            'ALTER TABLE usage_logs RENAME TO usage_logs_old',
+          );
+          await m.createTable(usageLogs);
+          await customStatement(
+            'INSERT INTO usage_logs '
+            '(id, start_time, signal_mode, waveform_id, intensity_level, '
+            'duration_ms, device_model, device_serial, is_synced) '
+            'SELECT id, start_time, signal_mode, CAST(waveform_id AS TEXT), '
+            'intensity_level, duration_ms, device_model, device_serial, '
+            'is_synced FROM usage_logs_old',
+          );
+          await customStatement('DROP TABLE usage_logs_old');
+        }
       },
     );
   }
 }
 
+/// 从 UserStorageService 获取用户专属数据库实例。
 @Riverpod(keepAlive: true)
 AppDatabase appDatabase(Ref ref) {
-  return AppDatabase(_openConnection());
-}
-
-LazyDatabase _openConnection() {
-  return LazyDatabase(() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dir.path, 'omao.db'));
-    return NativeDatabase.createInBackground(file);
-  });
+  ref.watch(userStorageEpochProvider);
+  final userStorage = ref.watch(userStorageNotifierProvider).requireValue;
+  return userStorage.db;
 }

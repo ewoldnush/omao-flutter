@@ -1,0 +1,522 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_toast.dart';
+import '../../../../core/theme/app_icons.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
+import '../../application/providers/player_providers.dart';
+import '../../application/providers/resonance_providers.dart';
+import '../../application/services/export_service.dart';
+import '../../application/services/playlist_service.dart';
+import '../../domain/models/audio_entry.dart';
+import '../../domain/repositories/resonance_repository.dart';
+import 'collection_picker_dialog.dart';
+import 'create_collection_dialog.dart';
+import 'subtitle_cover_import_sheet.dart';
+
+class AudioEntryActionSheet extends ConsumerWidget {
+  const AudioEntryActionSheet({
+    super.key,
+    required this.entry,
+    this.collectionId,
+  });
+
+  final AudioEntry entry;
+  final int? collectionId;
+
+  static Future<void> show(
+    BuildContext context, {
+    required AudioEntry entry,
+    int? collectionId,
+  }) {
+    return showModalBottomSheet(
+      context: context,
+      builder:
+          (_) =>
+              AudioEntryActionSheet(entry: entry, collectionId: collectionId),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isInCollection = collectionId != null;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: Row(
+                children: [
+                  Text(
+                    isInCollection ? '歌单：' : '歌曲：',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      color: Color(0xFF79747E),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      entry.title,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: Color(0xFF49454F),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, indent: 20, endIndent: 20),
+            _ActionItem(
+              svgPath: AppIcons.exportIcon,
+              label: '导出',
+              onTap: () {
+                final repo = ref.read(resonanceRepositoryProvider);
+                final navigator = Navigator.of(context);
+                final parentContext = navigator.context;
+                navigator.pop();
+                _showExportDialog(parentContext, repo);
+              },
+            ),
+            _ActionItem(
+              svgPath: AppIcons.importIcon,
+              label: '导入字幕/封面/台本',
+              onTap: () {
+                Navigator.of(context).pop();
+                SubtitleCoverImportSheet.show(
+                  context,
+                  entry: entry,
+                  allowCoverImport: true,
+                );
+              },
+            ),
+            _ActionItem(
+              svgPath: AppIcons.rename,
+              label: '重命名',
+              onTap: () {
+                final repo = ref.read(resonanceRepositoryProvider);
+                final navigator = Navigator.of(context);
+                final parentContext = navigator.context;
+                navigator.pop();
+                _showRenameDialog(parentContext, repo);
+              },
+            ),
+            _ActionItem(
+              svgPath: AppIcons.box,
+              label: '添加到合集',
+              onTap: () {
+                Navigator.of(context).pop();
+                _showAddToCollection(context);
+              },
+            ),
+            _ActionItem(
+              svgPath: AppIcons.add3,
+              label: '添加到当前播放列表',
+              onTap: () {
+                Navigator.of(context).pop();
+                _addToPlaylist(ref);
+              },
+            ),
+            if (!isInCollection)
+              _ActionItem(
+                svgPath: AppIcons.delete,
+                label: '删除音频',
+                onTap: () {
+                  final repo = ref.read(resonanceRepositoryProvider);
+                  final playlistSvc = ref.read(playlistServiceProvider);
+                  final playerNotifier = ref.read(
+                    playerStateNotifierProvider.notifier,
+                  );
+                  Navigator.of(context).pop();
+                  _showDeleteDialog(
+                    context,
+                    repo: repo,
+                    playlistSvc: playlistSvc,
+                    playerNotifier: playerNotifier,
+                  );
+                },
+              ),
+            if (isInCollection)
+              _ActionItem(
+                svgPath: AppIcons.delete,
+                label: '移除音频',
+                onTap: () {
+                  final repo = ref.read(resonanceRepositoryProvider);
+                  Navigator.of(context).pop();
+                  _showRemoveFromCollectionDialog(context, repo: repo);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showExportDialog(
+    BuildContext outerContext,
+    ResonanceRepository repo,
+  ) async {
+    final confirmed = await showOmaoConfirmDialog(
+      outerContext,
+      title: entry.title,
+      message: '是否导出 ZIP 到本地\n字幕、封面、台本会一并打包',
+      messageAlign: TextAlign.center,
+    );
+    if (confirmed == true && outerContext.mounted) {
+      _doExportWithRepo(outerContext, repo);
+    }
+  }
+
+  Future<void> _doExportWithRepo(
+    BuildContext context,
+    ResonanceRepository repo,
+  ) async {
+    final progressNotifier = ValueNotifier<(int, int)>((0, 0));
+    var dialogPopped = false;
+
+    void popDialog() {
+      if (dialogPopped || !context.mounted) return;
+      dialogPopped = true;
+      Navigator.of(context).pop();
+    }
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder:
+          (_) => Center(
+            child: Card(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: ValueListenableBuilder<(int, int)>(
+                  valueListenable: progressNotifier,
+                  builder: (_, progress, __) {
+                    final current = progress.$1;
+                    final total = progress.$2;
+                    final ratio = total > 0 ? current / total : 0.0;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          '正在打包导出...',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        LinearProgressIndicator(
+                          value: total > 0 ? ratio : null,
+                          backgroundColor: const Color(0xFFE0E0E0),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            Color(0xFF6A53A7),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          total > 0 ? '$current / $total' : '准备中...',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF797979),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+    );
+
+    try {
+      final exportService = ExportService(repo);
+      // Wait for the dialog to render before the synchronous ZIP encoder
+      // blocks the main thread.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final exportPath = await exportService.exportEntry(
+        entry,
+        onProgress: (current, total) {
+          progressNotifier.value = (current, total);
+        },
+      );
+      popDialog();
+      if (!context.mounted) return;
+      if (exportPath != null) {
+        showExportSuccessDialog(context, exportPath);
+      }
+    } catch (e) {
+      popDialog();
+      if (!context.mounted) return;
+      OmaoToast.show(context, '导出失败: $e', isSuccess: false);
+    } finally {
+      Future.microtask(progressNotifier.dispose);
+    }
+  }
+
+  static void showExportSuccessDialog(BuildContext context, String exportPath) {
+    final dirPath = p.dirname(exportPath);
+    final fileName = p.basename(exportPath);
+
+    showDialog(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.check_circle_outline,
+                  color: Color(0xFF6A53A7),
+                  size: 48,
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  '导出成功',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  fileName,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  dirPath,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF79747E),
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          side: const BorderSide(color: Color(0xFFE0E0E0)),
+                        ),
+                        child: const Text(
+                          '知道了',
+                          style: TextStyle(color: Color(0xFF49454F)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          openFolder(dirPath);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                        ),
+                        child: const Text('打开文件夹'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+    );
+  }
+
+  static Future<void> openFolder(String dirPath) async {
+    if (Platform.isAndroid) {
+      // Android: use ACTION_VIEW with the directory via content provider
+      final uri = Uri.parse(
+        'content://com.android.externalstorage.documents/document/primary:${Uri.encodeComponent(dirPath.replaceFirst('/storage/emulated/0/', ''))}',
+      );
+      try {
+        await launchUrl(uri);
+      } catch (_) {
+        // Fallback: open the system file manager root
+        try {
+          await launchUrl(
+            Uri.parse(
+              'content://com.android.externalstorage.documents/root/primary',
+            ),
+            mode: LaunchMode.externalApplication,
+          );
+        } catch (_) {}
+      }
+    } else if (Platform.isIOS) {
+      // iOS: files app — no direct folder open, but try shareddocuments
+      try {
+        await launchUrl(
+          Uri.parse('shareddocuments://'),
+          mode: LaunchMode.externalApplication,
+        );
+      } catch (_) {}
+    }
+  }
+
+  void _showRenameDialog(BuildContext context, ResonanceRepository repo) {
+    _renameEntry(context, repo);
+  }
+
+  void _showAddToCollection(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder:
+          (_) => DraggableScrollableSheet(
+            initialChildSize: 0.6,
+            minChildSize: 0.4,
+            maxChildSize: 0.9,
+            expand: false,
+            builder:
+                (context, scrollController) => CollectionPickerDialog(
+                  entryIds: [entry.id],
+                  scrollController: scrollController,
+                ),
+          ),
+    );
+  }
+
+  void _addToPlaylist(WidgetRef ref) {
+    ref.read(playerStateNotifierProvider.notifier).addToCurrentPlaylist(entry);
+  }
+
+  void _showDeleteDialog(
+    BuildContext context, {
+    required ResonanceRepository repo,
+    required PlaylistService playlistSvc,
+    required PlayerStateNotifier playerNotifier,
+  }) async {
+    final confirmed = await showOmaoConfirmDialog(
+      context,
+      title: '删除音频',
+      message: '确定要删除该音频吗？此操作不可撤销。',
+      confirmLabel: '删除',
+    );
+    if (confirmed != true) {
+      return;
+    }
+    try {
+      // 删除前先把当前播放列表里的条目摘掉，避免残留引用。
+      final playlist = playlistSvc.currentPlaylist;
+      final playlistItem =
+          playlist.items.where((item) => item.entry.id == entry.id).firstOrNull;
+      if (playlistItem != null) {
+        await playerNotifier.removeFromPlaylist(playlistItem.uid);
+      }
+      await repo.deleteEntryCompletely(entry.id);
+    } catch (e) {
+      if (context.mounted) {
+        OmaoToast.show(context, '删除失败: $e', isSuccess: false);
+      }
+    }
+  }
+
+  void _showRemoveFromCollectionDialog(
+    BuildContext context, {
+    required ResonanceRepository repo,
+  }) async {
+    final confirmed = await showOmaoConfirmDialog(
+      context,
+      title: '移除音频',
+      message: '确定要从合集中移除该音频吗？',
+      confirmLabel: '移除',
+    );
+    if (confirmed == true) {
+      await repo.removeEntryFromCollection(entry.id, collectionId!);
+    }
+  }
+
+  Future<void> _renameEntry(
+    BuildContext context,
+    ResonanceRepository repo,
+  ) async {
+    final newTitle = await CreateCollectionDialog.show(
+      context,
+      initialValue: entry.title,
+      title: '重命名',
+      hintText: '请输入新名称',
+    );
+    if (newTitle == null || newTitle.isEmpty || newTitle == entry.title) {
+      return;
+    }
+
+    var resolvedTitle = newTitle;
+    // 音频重命名沿用合集的去重策略，避免出现同名条目。
+    final existingTitles = await repo.getAllEntryTitles();
+    final otherTitles =
+        existingTitles.where((title) => title != entry.title).toSet();
+    if (otherTitles.contains(resolvedTitle)) {
+      final base = resolvedTitle;
+      var suffix = 1;
+      while (otherTitles.contains('$base$suffix')) {
+        suffix++;
+      }
+      resolvedTitle = '$base$suffix';
+    }
+
+    await repo.updateEntry(entry.copyWith(title: resolvedTitle));
+  }
+}
+
+class _ActionItem extends StatelessWidget {
+  const _ActionItem({this.svgPath, required this.label, required this.onTap});
+
+  final String? svgPath;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading:
+          svgPath != null
+              ? AppIcons.icon(
+                svgPath!,
+                size: 24,
+                color: const Color(0xFF49454F),
+              )
+              : null,
+      title: Text(
+        label,
+        style: const TextStyle(fontSize: 16, color: Color(0xFF1C1B1F)),
+      ),
+      onTap: onTap,
+    );
+  }
+}

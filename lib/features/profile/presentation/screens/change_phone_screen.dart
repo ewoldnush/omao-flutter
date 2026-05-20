@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_toast.dart';
+import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../../shared/widgets/purple_gradient_button.dart';
 import '../../../../shared/widgets/verification_code_input.dart';
 import '../../../auth/application/providers/auth_providers.dart';
@@ -34,37 +36,48 @@ class _ChangePhoneScreenState extends ConsumerState<ChangePhoneScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: AppColors.profileBackgroundGradient,
-      ),
+    return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: Text(_currentStep == 0 ? '验证原手机号' : '输入新手机号'),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios, size: 20),
-            onPressed: () {
-              if (_currentStep > 0) {
-                _pageController.previousPage(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                );
-                setState(() => _currentStep--);
-              } else {
-                Navigator.of(context).pop();
-              }
-            },
+          elevation: 0,
+          centerTitle: true,
+          automaticallyImplyLeading: false,
+          title: Text(
+            _currentStep == 0 ? '验证原手机号' : '输入新手机号',
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w400,
+              letterSpacing: 1.8,
+              color: Color(0xFF000000),
+            ),
           ),
+          leading: Padding(
+            padding: const EdgeInsets.only(left: 16),
+            child: Center(
+              child: OmaoBackButton(
+                showBackground: false,
+                onTap: () {
+                  if (_currentStep > 0) {
+                    _pageController.previousPage(
+                      duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeInOut,
+                    );
+                    setState(() => _currentStep--);
+                  } else {
+                    Navigator.of(context).pop();
+                  }
+                },
+              ),
+            ),
+          ),
+          leadingWidth: 56,
         ),
         body: PageView(
           controller: _pageController,
           physics: const NeverScrollableScrollPhysics(),
-          children: [
-            _buildStep1(),
-            _buildStep2(),
-          ],
+          children: [_buildStep1(), _buildStep2()],
         ),
       ),
     );
@@ -78,15 +91,13 @@ class _ChangePhoneScreenState extends ConsumerState<ChangePhoneScreen> {
           VerificationCodeInput(
             phoneController: _oldPhoneController,
             codeController: _oldCodeController,
-            onSendCode: () {
-              ref
-                  .read(authNotifierProvider.notifier)
-                  .sendVerificationCode(_oldPhoneController.text);
-            },
+            onSendCode:
+                () => ref
+                    .read(authNotifierProvider.notifier)
+                    .sendVerificationCode(_oldPhoneController.text),
           ),
           const SizedBox(height: 40),
-          SizedBox(
-            width: double.infinity,
+          Center(
             child: PurpleGradientButton(
               text: '下一步',
               onPressed: () {
@@ -111,37 +122,35 @@ class _ChangePhoneScreenState extends ConsumerState<ChangePhoneScreen> {
           VerificationCodeInput(
             phoneController: _newPhoneController,
             codeController: _newCodeController,
-            onSendCode: () {
-              ref
-                  .read(authNotifierProvider.notifier)
-                  .sendVerificationCode(_newPhoneController.text);
-            },
+            onSendCode:
+                () => ref
+                    .read(authNotifierProvider.notifier)
+                    // 新手机号是待绑定的新账号标识，不能再走“仅限已注册手机号”的登录验证码接口。
+                    .sendVerificationCode(
+                      _newPhoneController.text,
+                      isRegister: true,
+                    ),
           ),
           const SizedBox(height: 40),
-          SizedBox(
-            width: double.infinity,
+          Center(
             child: PurpleGradientButton(
               text: '确定修改',
               onPressed: () async {
                 try {
-                  await ref.read(profileRepositoryProvider).changePhone(
+                  await ref
+                      .read(profileRepositoryProvider)
+                      .changePhone(
                         oldPhone: _oldPhoneController.text,
                         oldCode: _oldCodeController.text,
                         newPhone: _newPhoneController.text,
                         newCode: _newCodeController.text,
                       );
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('手机号修改成功')),
-                    );
-                    Navigator.of(context).pop();
-                  }
+                  if (!mounted) return;
+                  OmaoToast.show(context, '手机号修改成功');
+                  Navigator.of(context).pop();
                 } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('修改失败，请重试')),
-                    );
-                  }
+                  if (!mounted) return;
+                  OmaoToast.show(context, '修改失败，请重试', isSuccess: false);
                 }
               },
             ),

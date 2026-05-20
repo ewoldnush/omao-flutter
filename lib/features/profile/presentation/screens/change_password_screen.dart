@@ -2,8 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/error/omao_exception.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_page_background.dart';
+import '../../../../shared/widgets/omao_toast.dart';
+import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/profile_providers.dart';
 
 class ChangePasswordScreen extends ConsumerWidget {
@@ -11,19 +16,28 @@ class ChangePasswordScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: AppColors.profileBackgroundGradient,
-      ),
+    return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: const Text('修改方式'),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
+          elevation: 0,
+          centerTitle: true,
+          automaticallyImplyLeading: false,
+          title: const Text(
+            '修改方式',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w400,
+              letterSpacing: 1.8,
+              color: Color(0xFF000000),
+            ),
           ),
+          leading: const Padding(
+            padding: EdgeInsets.only(left: 16),
+            child: Center(child: OmaoBackButton(showBackground: false)),
+          ),
+          leadingWidth: 56,
         ),
         body: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -31,17 +45,13 @@ class ChangePasswordScreen extends ConsumerWidget {
             children: [
               _OptionCard(
                 title: '验证码修改',
-                onTap: () =>
-                    context.pushNamed(RouteNames.changePasswordCode),
+                onTap: () => context.pushNamed(RouteNames.changePasswordCode),
               ),
               const SizedBox(height: 16),
               _OptionCard(
                 title: '原密码修改',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const _OriginalPasswordScreen(),
-                  ),
-                ),
+                onTap:
+                    () => context.pushNamed(RouteNames.originalPasswordChange),
               ),
             ],
           ),
@@ -52,10 +62,7 @@ class ChangePasswordScreen extends ConsumerWidget {
 }
 
 class _OptionCard extends StatelessWidget {
-  const _OptionCard({
-    required this.title,
-    required this.onTap,
-  });
+  const _OptionCard({required this.title, required this.onTap});
 
   final String title;
   final VoidCallback onTap;
@@ -93,20 +100,19 @@ class _OptionCard extends StatelessWidget {
   }
 }
 
-class _OriginalPasswordScreen extends ConsumerStatefulWidget {
-  const _OriginalPasswordScreen();
+class OriginalPasswordScreen extends ConsumerStatefulWidget {
+  const OriginalPasswordScreen({super.key});
 
   @override
-  ConsumerState<_OriginalPasswordScreen> createState() =>
+  ConsumerState<OriginalPasswordScreen> createState() =>
       _OriginalPasswordScreenState();
 }
 
 class _OriginalPasswordScreenState
-    extends ConsumerState<_OriginalPasswordScreen> {
+    extends ConsumerState<OriginalPasswordScreen> {
   final _oldPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
-  String? _errorText;
 
   @override
   void dispose() {
@@ -118,64 +124,83 @@ class _OriginalPasswordScreenState
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: AppColors.profileBackgroundGradient,
-      ),
+    return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: const Text('原密码修改'),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
+          elevation: 0,
+          centerTitle: true,
+          automaticallyImplyLeading: false,
+          title: const Text(
+            '原密码修改',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w400,
+              letterSpacing: 1.8,
+              color: Color(0xFF000000),
+            ),
           ),
+          leading: const Padding(
+            padding: EdgeInsets.only(left: 16),
+            child: Center(child: OmaoBackButton(showBackground: false)),
+          ),
+          leadingWidth: 56,
         ),
         body: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('输入原密码', style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
+              const Text(
+                '输入原密码',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w300,
+                  color: Color(0xFF000000),
+                ),
+              ),
               const SizedBox(height: 8),
               _buildPasswordField(_oldPasswordController),
               const SizedBox(height: 24),
-              const Text('输入新密码', style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
+              const Text(
+                '输入新密码',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w300,
+                  color: Color(0xFF000000),
+                ),
+              ),
               const SizedBox(height: 8),
               _buildPasswordField(_newPasswordController),
               const SizedBox(height: 24),
-              const Text('再次输入新密码', style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
+              const Text(
+                '再次输入新密码',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w300,
+                  color: Color(0xFF000000),
+                ),
+              ),
               const SizedBox(height: 8),
               _buildPasswordField(_confirmPasswordController),
-              if (_errorText != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    _errorText!,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppColors.error,
-                    ),
-                  ),
-                ),
               const SizedBox(height: 32),
-              SizedBox(
-                width: double.infinity,
+              Center(
                 child: GestureDetector(
                   onTap: _submit,
                   child: Container(
-                    height: 48,
+                    width: 253,
+                    height: 42,
                     decoration: BoxDecoration(
                       gradient: AppColors.purpleButtonGradient,
-                      borderRadius: BorderRadius.circular(24),
+                      borderRadius: BorderRadius.circular(25),
                     ),
                     alignment: Alignment.center,
                     child: const Text(
                       '确认',
                       style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w400,
                         color: Colors.white,
                       ),
                     ),
@@ -194,46 +219,58 @@ class _OriginalPasswordScreenState
       controller: controller,
       obscureText: true,
       decoration: InputDecoration(
-        suffixIcon: controller.text.isNotEmpty
-            ? IconButton(
-                icon: const Icon(Icons.cancel, size: 20),
-                onPressed: () {
-                  controller.clear();
-                  setState(() {});
-                },
-              )
-            : null,
+        suffixIcon:
+            controller.text.isNotEmpty
+                ? IconButton(
+                  icon: const Icon(Icons.cancel, size: 20),
+                  onPressed: () {
+                    controller.clear();
+                    setState(() {});
+                  },
+                )
+                : null,
         border: const UnderlineInputBorder(),
         enabledBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Color(0xFFE0E0E0)),
+          borderSide: BorderSide(color: Color(0x668988AB)),
+        ),
+        focusedBorder: const UnderlineInputBorder(
+          borderSide: BorderSide(color: Color(0x668988AB)),
         ),
       ),
-      onChanged: (_) => setState(() => _errorText = null),
     );
   }
 
   void _submit() async {
     if (_newPasswordController.text != _confirmPasswordController.text) {
-      setState(() => _errorText = '两次输入的密码不一致');
+      _showFailureMessage('两次输入的密码不一致');
       return;
     }
-    if (_newPasswordController.text.length < 6) {
-      setState(() => _errorText = '密码长度至少6位');
+    if (_newPasswordController.text.length < 8) {
+      _showFailureMessage('密码长度至少8个字符');
       return;
     }
     try {
-      await ref.read(profileRepositoryProvider).changePassword(
+      await ref
+          .read(profileRepositoryProvider)
+          .changePassword(
             oldPassword: _oldPasswordController.text,
             newPassword: _newPasswordController.text,
           );
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('密码修改成功')),
-        );
-        Navigator.of(context).pop();
-      }
-    } catch (e) {
-      setState(() => _errorText = '原密码输入错误');
+      if (!mounted) return;
+      OmaoToast.show(context, '密码修改成功');
+      Navigator.of(context).pop();
+    } catch (e, st) {
+      debugPrint('[ChangePassword UI] catch: ${e.runtimeType}: $e');
+      debugPrint('[ChangePassword UI] stack: $st');
+      _showFailureMessage(e.errorDisplayMessage);
     }
+  }
+
+  void _showFailureMessage(String message) {
+    if (!mounted) {
+      return;
+    }
+    // 与验证码修改密码保持一致，失败提示统一从页面顶部弹出。
+    TopBannerToast.show(context, message: message);
   }
 }

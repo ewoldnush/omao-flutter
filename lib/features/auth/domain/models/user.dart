@@ -10,6 +10,7 @@ class User with _$User {
   const factory User({
     required String id,
     required String phone,
+    String? omaoId,
     String? nickname,
     String? token,
     @Default(false) bool isVerified,

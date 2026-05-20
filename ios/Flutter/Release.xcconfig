@@ -1,1 +1,7 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
 #include "Generated.xcconfig"
+
+// Unity iOS DllImport("__Internal") resolves exported symbols from the main
+// executable. Keep Runner as a normal executable in profile/release builds too,
+// otherwise Unity callbacks can be moved away from the symbol table Unity sees.
+ENABLE_DEBUG_DYLIB = NO

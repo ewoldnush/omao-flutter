@@ -19,12 +19,11 @@ class PlaylistService {
 
   /// Play an entry from the "all entries" context.
   /// If list is empty, creates a new playlist with just this entry.
-  /// If entry already exists, moves playhead to it.
+  /// If entry already exists, moves it to current+1 and plays it.
   /// Otherwise, inserts after current and plays.
   void playEntryFromAll(AudioEntry entry) {
-    final existingIndex = _playlist.items.indexWhere(
-      (item) => item.entry.id == entry.id,
-    );
+    final items = List<PlaylistItem>.of(_playlist.items);
+    final existingIndex = items.indexWhere((item) => item.entry.id == entry.id);
 
     if (_playlist.isEmpty) {
       _playlist = Playlist(
@@ -32,15 +31,36 @@ class PlaylistService {
         currentIndex: 0,
         repeatMode: _playlist.repeatMode,
       );
-    } else if (existingIndex >= 0) {
-      _playlist = _playlist.copyWith(currentIndex: existingIndex);
     } else {
-      final insertAt = _playlist.currentIndex + 1;
-      final newItems = List<PlaylistItem>.of(_playlist.items)
-        ..insert(insertAt, PlaylistItem(uid: _uuid.v4(), entry: entry));
+      final currentItem = _playlist.currentItem;
+      final originalCurrentIndex = _clampInt(
+        _playlist.currentIndex,
+        0,
+        items.length - 1,
+      );
+      PlaylistItem target;
+      if (existingIndex >= 0) {
+        target = items.removeAt(existingIndex);
+      } else {
+        target = PlaylistItem(uid: _uuid.v4(), entry: entry);
+      }
+
+      int insertAt;
+      if (currentItem != null && currentItem.uid == target.uid) {
+        insertAt = _clampInt(originalCurrentIndex + 1, 0, items.length);
+      } else {
+        final anchorIndex =
+            currentItem == null
+                ? -1
+                : items.indexWhere((item) => item.uid == currentItem.uid);
+        insertAt = anchorIndex >= 0 ? anchorIndex + 1 : items.length;
+      }
+      insertAt = _clampInt(insertAt, 0, items.length);
+      items.insert(insertAt, target);
+
       _playlist = _playlist.copyWith(
-        items: newItems,
-        currentIndex: insertAt,
+        items: items,
+        currentIndex: _clampInt(insertAt, 0, items.length - 1),
       );
     }
 
@@ -53,15 +73,43 @@ class PlaylistService {
     AudioEntry entry,
     List<AudioEntry> collectionEntries,
   ) {
+    final startIndex = collectionEntries.indexWhere((e) => e.id == entry.id);
+    if (startIndex < 0 || collectionEntries.isEmpty) return;
+
+    final hadExistingPlaylist = _playlist.isNotEmpty;
+
+    if (!hadExistingPlaylist) {
+      _playlist = Playlist(
+        items:
+            collectionEntries
+                .map((e) => PlaylistItem(uid: _uuid.v4(), entry: e))
+                .toList(),
+        currentIndex: startIndex,
+        repeatMode: RepeatMode.sequential,
+      );
+      _emit();
+      return;
+    }
+
     switch (_playlist.repeatMode) {
       case RepeatMode.sequential:
-        _buildSequentialFromCollection(entry, collectionEntries);
+        _playlist = Playlist(
+          items:
+              collectionEntries
+                  .map((e) => PlaylistItem(uid: _uuid.v4(), entry: e))
+                  .toList(),
+          currentIndex: startIndex,
+          repeatMode: RepeatMode.sequential,
+        );
       case RepeatMode.shuffle:
         _buildShuffleFromCollection(entry, collectionEntries);
       case RepeatMode.single:
         _playlist = Playlist(
-          items: [PlaylistItem(uid: _uuid.v4(), entry: entry)],
-          currentIndex: 0,
+          items:
+              collectionEntries
+                  .map((e) => PlaylistItem(uid: _uuid.v4(), entry: e))
+                  .toList(),
+          currentIndex: startIndex,
           repeatMode: RepeatMode.single,
         );
     }
@@ -69,33 +117,9 @@ class PlaylistService {
     _emit();
   }
 
-  void _buildSequentialFromCollection(
-    AudioEntry entry,
-    List<AudioEntry> entries,
-  ) {
-    final startIndex = entries.indexWhere((e) => e.id == entry.id);
-    if (startIndex < 0) return;
-
-    // Rotate so clicked entry is first
-    final rotated = [
-      ...entries.sublist(startIndex),
-      ...entries.sublist(0, startIndex),
-    ];
-
-    _playlist = Playlist(
-      items: rotated
-          .map((e) => PlaylistItem(uid: _uuid.v4(), entry: e))
-          .toList(),
-      currentIndex: 0,
-      repeatMode: RepeatMode.sequential,
-    );
-  }
-
-  void _buildShuffleFromCollection(
-    AudioEntry entry,
-    List<AudioEntry> entries,
-  ) {
-    final others = entries.where((e) => e.id != entry.id).toList()..shuffle(_random);
+  void _buildShuffleFromCollection(AudioEntry entry, List<AudioEntry> entries) {
+    final others =
+        entries.where((e) => e.id != entry.id).toList()..shuffle(_random);
     final items = [
       PlaylistItem(uid: _uuid.v4(), entry: entry),
       ...others.map((e) => PlaylistItem(uid: _uuid.v4(), entry: e)),
@@ -109,26 +133,74 @@ class PlaylistService {
   }
 
   /// Add an entry to the end of the playlist without changing playhead.
+  /// If entry already exists, move it to current+1 without changing playhead.
   void addEntry(AudioEntry entry) {
-    final newItems = List<PlaylistItem>.of(_playlist.items)
-      ..add(PlaylistItem(uid: _uuid.v4(), entry: entry));
-    _playlist = _playlist.copyWith(items: newItems);
+    if (_playlist.isEmpty) {
+      _playlist = Playlist(
+        items: [PlaylistItem(uid: _uuid.v4(), entry: entry)],
+        currentIndex: 0,
+        repeatMode: _playlist.repeatMode,
+      );
+      _emit();
+      return;
+    }
+
+    final items = List<PlaylistItem>.of(_playlist.items);
+    final currentUid = _playlist.currentItem?.uid;
+    final existingIndex = items.indexWhere((item) => item.entry.id == entry.id);
+    PlaylistItem target;
+    if (existingIndex >= 0) {
+      target = items.removeAt(existingIndex);
+    } else {
+      target = PlaylistItem(uid: _uuid.v4(), entry: entry);
+    }
+
+    var insertAt = _clampInt(_playlist.currentIndex + 1, 0, items.length);
+    if (existingIndex >= 0 && existingIndex < insertAt) {
+      insertAt -= 1;
+    }
+    insertAt = _clampInt(insertAt, 0, items.length);
+    items.insert(insertAt, target);
+
+    var nextCurrentIndex = _playlist.currentIndex;
+    if (currentUid != null) {
+      nextCurrentIndex = items.indexWhere((item) => item.uid == currentUid);
+    }
+
+    _playlist = _playlist.copyWith(
+      items: items,
+      currentIndex: _clampInt(nextCurrentIndex, 0, items.length - 1),
+    );
     _emit();
   }
 
-  /// Move to next track. Returns true if there is a next track.
+  /// Select an existing item as current play item.
+  bool playItem(String uid) {
+    final index = _playlist.items.indexWhere((item) => item.uid == uid);
+    if (index < 0) return false;
+
+    _playlist = _playlist.copyWith(currentIndex: index);
+
+    _emit();
+    return true;
+  }
+
+  /// Move to next track. Returns true if the current entry actually changed.
   bool next() {
     if (_playlist.isEmpty) return false;
+    if (_playlist.length == 1) return false;
 
     switch (_playlist.repeatMode) {
       case RepeatMode.sequential:
         final nextIndex = (_playlist.currentIndex + 1) % _playlist.length;
         _playlist = _playlist.copyWith(currentIndex: nextIndex);
       case RepeatMode.single:
-        // Stay on the same track (will replay)
-        break;
+        // Single repeat: next still moves to the next track per requirement
+        final nextIndex = (_playlist.currentIndex + 1) % _playlist.length;
+        _playlist = _playlist.copyWith(currentIndex: nextIndex);
       case RepeatMode.shuffle:
         if (_playlist.currentIndex >= _playlist.length - 1) {
+          // Last item: reshuffle then play new first item
           _reshuffle();
         } else {
           _playlist = _playlist.copyWith(
@@ -141,46 +213,63 @@ class PlaylistService {
     return true;
   }
 
-  /// Move to previous track. Returns true if there is a previous track.
+  /// Move to previous track. Returns true if the current entry actually changed.
   bool previous() {
     if (_playlist.isEmpty) return false;
+    if (_playlist.length == 1) return false;
+
+    final oldIndex = _playlist.currentIndex;
 
     switch (_playlist.repeatMode) {
       case RepeatMode.sequential:
-        final prevIndex = (_playlist.currentIndex - 1 + _playlist.length) %
-            _playlist.length;
+        final prevIndex = (oldIndex - 1 + _playlist.length) % _playlist.length;
         _playlist = _playlist.copyWith(currentIndex: prevIndex);
       case RepeatMode.single:
-        break;
+        final prevIndex = (oldIndex - 1 + _playlist.length) % _playlist.length;
+        _playlist = _playlist.copyWith(currentIndex: prevIndex);
       case RepeatMode.shuffle:
-        if (_playlist.currentIndex <= 0) {
-          _playlist = _playlist.copyWith(
-            currentIndex: _playlist.length - 1,
-          );
+        if (oldIndex <= 0) {
+          _playlist = _playlist.copyWith(currentIndex: _playlist.length - 1);
         } else {
-          _playlist = _playlist.copyWith(
-            currentIndex: _playlist.currentIndex - 1,
-          );
+          _playlist = _playlist.copyWith(currentIndex: oldIndex - 1);
         }
     }
 
     _emit();
-    return true;
+    return _playlist.currentIndex != oldIndex;
   }
 
   void _reshuffle() {
     if (_playlist.length <= 1) return;
 
+    // Reshuffle all items, ensuring the previously-playing item
+    // does NOT end up first (to avoid repeating it immediately).
     final current = _playlist.currentItem;
     if (current == null) return;
 
-    final others = _playlist.items.where((i) => i.uid != current.uid).toList()
-      ..shuffle(_random);
+    final allItems = List<PlaylistItem>.of(_playlist.items)..shuffle(_random);
 
-    _playlist = _playlist.copyWith(
-      items: [current, ...others],
-      currentIndex: 0,
-    );
+    // If the last-played item ended up first, swap it away
+    if (allItems.first.uid == current.uid && allItems.length > 1) {
+      final swapIndex = 1 + _random.nextInt(allItems.length - 1);
+      final tmp = allItems[0];
+      allItems[0] = allItems[swapIndex];
+      allItems[swapIndex] = tmp;
+    }
+
+    _playlist = _playlist.copyWith(items: allItems, currentIndex: 0);
+  }
+
+  /// Update an entry's metadata in the playlist (e.g. after cover import).
+  void updateEntry(AudioEntry entry) {
+    final items = _playlist.items;
+    final index = items.indexWhere((item) => item.entry.id == entry.id);
+    if (index < 0) return;
+
+    final updated = List<PlaylistItem>.of(items);
+    updated[index] = updated[index].copyWith(entry: entry);
+    _playlist = _playlist.copyWith(items: updated);
+    _emit();
   }
 
   /// Remove an item from the playlist.
@@ -197,7 +286,7 @@ class PlaylistService {
       if (index < newCurrentIndex) {
         newCurrentIndex--;
       } else if (index == newCurrentIndex) {
-        newCurrentIndex = newCurrentIndex.clamp(0, newItems.length - 1);
+        newCurrentIndex = _clampInt(newCurrentIndex, 0, newItems.length - 1);
       }
       _playlist = _playlist.copyWith(
         items: newItems,
@@ -208,8 +297,64 @@ class PlaylistService {
     _emit();
   }
 
+  /// Remove all playlist items whose entry ids are present in [entryIds].
+  /// Returns true when the playlist actually changed.
+  bool removeEntriesByEntryIds(Set<int> entryIds) {
+    if (entryIds.isEmpty || _playlist.isEmpty) return false;
+
+    final currentUid = _playlist.currentItem?.uid;
+    final newItems =
+        _playlist.items
+            .where((item) => !entryIds.contains(item.entry.id))
+            .toList();
+
+    if (newItems.length == _playlist.items.length) {
+      return false;
+    }
+
+    if (newItems.isEmpty) {
+      _playlist = _playlist.copyWith(items: [], currentIndex: -1);
+      _emit();
+      return true;
+    }
+
+    final preservedCurrentIndex =
+        currentUid == null
+            ? -1
+            : newItems.indexWhere((item) => item.uid == currentUid);
+    final nextCurrentIndex =
+        preservedCurrentIndex >= 0
+            ? preservedCurrentIndex
+            : _clampInt(_playlist.currentIndex, 0, newItems.length - 1);
+
+    _playlist = _playlist.copyWith(
+      items: newItems,
+      currentIndex: nextCurrentIndex,
+    );
+    _emit();
+    return true;
+  }
+
   void setRepeatMode(RepeatMode mode) {
-    _playlist = _playlist.copyWith(repeatMode: mode);
+    if (_playlist.repeatMode == mode) return;
+
+    if (_playlist.isNotEmpty && mode == RepeatMode.shuffle) {
+      final current = _playlist.currentItem;
+      if (current != null) {
+        final others =
+            _playlist.items.where((i) => i.uid != current.uid).toList()
+              ..shuffle(_random);
+        _playlist = _playlist.copyWith(
+          repeatMode: mode,
+          items: [current, ...others],
+          currentIndex: 0,
+        );
+      } else {
+        _playlist = _playlist.copyWith(repeatMode: mode);
+      }
+    } else {
+      _playlist = _playlist.copyWith(repeatMode: mode);
+    }
     _emit();
   }
 
@@ -226,8 +371,35 @@ class PlaylistService {
     _emit();
   }
 
+  /// Update the in-memory entry for the currently playing item.
+  /// Used when metadata (e.g. coverPath) changes in the DB.
+  void updateCurrentEntry(AudioEntry entry) {
+    final current = _playlist.currentItem;
+    if (current == null || current.entry.id != entry.id) return;
+
+    final items =
+        _playlist.items
+            .map(
+              (item) =>
+                  item.entry.id == entry.id
+                      ? PlaylistItem(uid: item.uid, entry: entry)
+                      : item,
+            )
+            .toList();
+
+    _playlist = _playlist.copyWith(items: items);
+    _emit();
+  }
+
   void _emit() {
     _controller.add(_playlist);
+  }
+
+  int _clampInt(int value, int min, int max) {
+    if (max < min) return min;
+    if (value < min) return min;
+    if (value > max) return max;
+    return value;
   }
 
   void dispose() {

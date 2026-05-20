@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_toast.dart';
+import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../../shared/widgets/purple_gradient_button.dart';
-import '../../application/providers/feedback_providers.dart';
+import '../../application/providers/profile_providers.dart';
 
 class FeedbackScreen extends ConsumerStatefulWidget {
   const FeedbackScreen({super.key});
@@ -14,6 +17,7 @@ class FeedbackScreen extends ConsumerStatefulWidget {
 
 class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
   final _controller = TextEditingController();
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -23,19 +27,19 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: AppColors.profileBackgroundGradient,
-      ),
+    return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
+          centerTitle: true,
+          automaticallyImplyLeading: false,
           title: const Text('建议反馈'),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
+          leading: const Padding(
+            padding: EdgeInsets.only(left: 16),
+            child: Center(child: OmaoBackButton(showBackground: false)),
           ),
+          leadingWidth: 56,
         ),
         body: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -55,7 +59,11 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                     textAlignVertical: TextAlignVertical.top,
                     decoration: const InputDecoration(
                       hintText: '请输入您的建议或反馈...',
-                      hintStyle: TextStyle(color: AppColors.textHint),
+                      hintStyle: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w300,
+                        color: Color(0xFF787878),
+                      ),
                       border: InputBorder.none,
                     ),
                     onChanged: (_) => setState(() {}),
@@ -63,20 +71,23 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                 ),
               ),
               const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
+              Center(
                 child: PurpleGradientButton(
-                  text: '提交',
-                  enabled: _controller.text.trim().isNotEmpty,
+                  text: _submitting ? '提交中...' : '提交',
+                  enabled: _controller.text.trim().isNotEmpty && !_submitting,
                   onPressed: () async {
-                    final success = await ref
-                        .read(feedbackNotifierProvider.notifier)
-                        .submitFeedback(_controller.text.trim());
-                    if (success && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('感谢您的反馈')),
-                      );
+                    setState(() => _submitting = true);
+                    try {
+                      await ref
+                          .read(profileRepositoryProvider)
+                          .submitFeedback(_controller.text.trim());
+                      if (!mounted) return;
+                      OmaoToast.show(context, '感谢您的反馈');
                       Navigator.of(context).pop();
+                    } catch (e) {
+                      if (!mounted) return;
+                      setState(() => _submitting = false);
+                      OmaoToast.show(context, '提交失败: $e', isSuccess: false);
                     }
                   },
                 ),

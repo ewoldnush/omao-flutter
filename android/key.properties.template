@@ -1,0 +1,24 @@
+# Android 正式签名配置模板。
+#
+# 用法：
+#   1. 生成 keystore（参考 scripts/generate_release_keystore.md）
+#   2. 把这个文件复制成 key.properties（同目录），不要改名
+#   3. 填入下面 4 个字段
+#   4. android/key.properties 已经在 .gitignore 里，不会进 git
+#
+# 注意：keystore 文件本身和这个 properties 都不要进版本库；
+#      keystore 一旦丢失，永远无法更新 Play Store 上的同一应用。
+
+# keystore 文件路径。
+#   - 相对路径：相对于 android/ 目录（rootProject）
+#   - 绝对路径：以 / 开头，比如 /Users/you/.keystores/omao-release.jks
+storeFile=app/omao-release.jks
+
+# keystore 文件本身的密码
+storePassword=填你的_KEYSTORE_密码
+
+# 别名（创建 keystore 时 -alias 指定的那个名字，约定 omao）
+keyAlias=omao
+
+# 别名条目的密码（一般跟 storePassword 同值）
+keyPassword=填你的_ALIAS_密码

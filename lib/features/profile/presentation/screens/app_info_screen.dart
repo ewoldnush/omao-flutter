@@ -1,95 +1,123 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_page_background.dart';
+import '../../application/providers/profile_providers.dart';
 
-class AppInfoScreen extends StatelessWidget {
+class AppInfoScreen extends ConsumerWidget {
   const AppInfoScreen({super.key});
 
+  static const _fallbackIcp = '沪ICP备2025135544号-4A';
+  static const _fallbackCopyright = '上海爱洛拓奇科技有限公司 版权所有';
+  static const _fallbackAppinfo =
+      'OMAO 是一款蓝牙硬件配套应用，提供 Live2D 角色交互、'
+      '沉浸式音频播放与蓝牙设备控制功能，为用户带来全新的智能陪伴体验。';
+
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: AppColors.profileBackgroundGradient,
-      ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final resourceAsync = ref.watch(appResourceInfoProvider);
+    final installedVersionAsync = ref.watch(installedAppVersionProvider);
+
+    final appinfo = resourceAsync.valueOrNull?.appinfo ?? _fallbackAppinfo;
+    final copyright =
+        resourceAsync.valueOrNull?.copyright ?? _fallbackCopyright;
+    final icp = resourceAsync.valueOrNull?.icp ?? _fallbackIcp;
+
+    return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: const Text('App信息'),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
+          centerTitle: true,
+          automaticallyImplyLeading: false,
+          title: const Text('App信息和备案信息'),
+          leading: const Padding(
+            padding: EdgeInsets.only(left: 16),
+            child: Center(child: OmaoBackButton(showBackground: false)),
           ),
+          leadingWidth: 56,
         ),
         body: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: AppColors.cardBg,
-                  borderRadius: BorderRadius.circular(12),
+              Text(
+                appinfo,
+                style: const TextStyle(
+                  fontSize: 15,
+                  height: 1.6,
+                  color: AppColors.textPrimary,
                 ),
-                child: const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              const Spacer(),
+              Center(
+                child: Column(
                   children: [
+                    const Text(
+                      'Copyright 2025-2026',
+                      style: TextStyle(fontSize: 13, color: AppColors.textHint),
+                    ),
+                    const SizedBox(height: 4),
                     Text(
-                      'OMAO',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textPrimary,
+                      copyright,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textHint,
                       ),
                     ),
-                    SizedBox(height: 12),
-                    _InfoRow(label: '版本号', value: '1.2.96'),
-                    SizedBox(height: 8),
-                    _InfoRow(label: '开发者', value: 'OMAO Technology'),
-                    SizedBox(height: 8),
-                    _InfoRow(label: 'ICP备案号', value: '待备案'),
+                    const SizedBox(height: 4),
+                    installedVersionAsync.when(
+                      data:
+                          (version) => Text(
+                            '版本 ${version.version} · Build ID ${version.buildNumber ?? '-'}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textHint,
+                            ),
+                          ),
+                      loading: () => const SizedBox(height: 18),
+                      error: (_, __) => const SizedBox.shrink(),
+                    ),
+                    const SizedBox(height: 4),
+                    RichText(
+                      text: TextSpan(
+                        text: 'ICP 备案号: ',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textHint,
+                        ),
+                        children: [
+                          TextSpan(
+                            text: icp,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.primary,
+                            ),
+                            recognizer:
+                                TapGestureRecognizer()
+                                  ..onTap = () {
+                                    launchUrl(
+                                      Uri.parse('https://beian.miit.gov.cn/'),
+                                      mode: LaunchMode.externalApplication,
+                                    );
+                                  },
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
+              const SizedBox(height: 32),
             ],
           ),
         ),
       ),
-    );
-  }
-}
-
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({
-    required this.label,
-    required this.value,
-  });
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 14,
-            color: AppColors.textSecondary,
-          ),
-        ),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 14,
-            color: AppColors.textPrimary,
-          ),
-        ),
-      ],
     );
   }
 }

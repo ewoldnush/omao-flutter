@@ -1,39 +1,34 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_page_background.dart';
 
 class ContactScreen extends StatelessWidget {
   const ContactScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: AppColors.profileBackgroundGradient,
-      ),
+    return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: const Text('联系我们'),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
+          centerTitle: true,
+          automaticallyImplyLeading: false,
+          leading: const Padding(
+            padding: EdgeInsets.only(left: 16),
+            child: Center(child: OmaoBackButton(showBackground: false)),
           ),
+          leadingWidth: 56,
         ),
         body: const Padding(
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 24),
           child: Column(
             children: [
-              _QrCard(
-                title: '小红书',
-                icon: Icons.bookmark_border,
-              ),
+              _QrCard(title: '小红书', icon: Icons.bookmark_border),
               SizedBox(height: 24),
-              _QrCard(
-                title: '企业微信',
-                icon: Icons.chat_bubble_outline,
-              ),
+              _QrCard(title: '企业微信', icon: Icons.chat_bubble_outline),
             ],
           ),
         ),
@@ -43,10 +38,7 @@ class ContactScreen extends StatelessWidget {
 }
 
 class _QrCard extends StatelessWidget {
-  const _QrCard({
-    required this.title,
-    required this.icon,
-  });
+  const _QrCard({required this.title, required this.icon});
 
   final String title;
   final IconData icon;

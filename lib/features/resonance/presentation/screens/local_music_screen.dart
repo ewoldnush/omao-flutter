@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/app_icons.dart';
+import '../../../../shared/widgets/omao_back_button.dart';
 import '../../application/providers/local_music_providers.dart';
+import '../../application/providers/player_providers.dart';
 import '../widgets/audio_entry_tile.dart';
 
 class LocalMusicScreen extends ConsumerWidget {
@@ -14,6 +17,12 @@ class LocalMusicScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leadingWidth: 56,
+        leading: const Padding(
+          padding: EdgeInsets.only(left: 16),
+          child: Center(child: OmaoBackButton()),
+        ),
         title: const Text('本地音乐'),
         actions: [
           IconButton(
@@ -43,7 +52,13 @@ class LocalMusicScreen extends ConsumerWidget {
                   return AudioEntryTile(
                     entry: song,
                     onTap: () {
-                      // TODO: Play song
+                      ref
+                          .read(playerStateNotifierProvider.notifier)
+                          .playCollectionEntry(
+                            song,
+                            context: songs,
+                            playlistTitle: '本地音乐',
+                          );
                     },
                   );
                 },
@@ -72,17 +87,14 @@ class LocalMusicScreen extends ConsumerWidget {
               color: Theme.of(context).colorScheme.primary.withOpacity(0.5),
             ),
             const SizedBox(height: 24),
-            Text(
-              '需要访问音乐库权限',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Text('需要访问音乐库权限', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
             Text(
               '为了扫描和播放本地音乐，需要您授予音乐库访问权限',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 32),
             FilledButton.icon(
@@ -92,7 +104,11 @@ class LocalMusicScreen extends ConsumerWidget {
                   ref.read(localMusicListProvider.notifier).scan();
                 }
               },
-              icon: const Icon(Icons.check),
+              icon: AppIcons.icon(
+                AppIcons.check,
+                size: 20,
+                color: Colors.white,
+              ),
               label: const Text('授予权限'),
             ),
           ],
@@ -114,17 +130,14 @@ class LocalMusicScreen extends ConsumerWidget {
               color: Theme.of(context).colorScheme.primary.withOpacity(0.5),
             ),
             const SizedBox(height: 24),
-            Text(
-              '未找到音乐文件',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Text('未找到音乐文件', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
             Text(
               '设备上没有找到音乐文件',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 32),
             FilledButton.icon(
@@ -153,17 +166,14 @@ class LocalMusicScreen extends ConsumerWidget {
               color: Theme.of(context).colorScheme.error.withOpacity(0.5),
             ),
             const SizedBox(height: 24),
-            Text(
-              '加载失败',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Text('加载失败', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
             Text(
               error.toString(),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),

@@ -2,18 +2,23 @@
 class ApiEndpoints {
   ApiEndpoints._();
 
-  static const String baseUrl = 'https://api.omao.com'; // TODO: configure
+  static const String baseUrl = 'https://app.erotouch.cn/api';
 
-  // Auth
+  // Auth (all auth endpoints use query parameters, not JSON body)
   static const String loginByCode = '/auth/loginByCode';
-  static const String loginByPassword = '/auth/loginByPassword';
-  static const String register = '/auth/register';
-  static const String setupPassword = '/auth/setupPassword';
+  static const String loginByPassword = '/auth/login';
+  static const String register = '/auth/registerApp';
+  static const String setupPassword = '/auth/setPassword';
   static const String resetPassword = '/auth/resetPassword';
   static const String changePassword = '/auth/changePassword';
-  static const String sendCode = '/auth/sendCode';
+  static const String updatePwd = '/auth/updatePwd';
+  static const String forgotPwd = '/auth/forgotPwd';
+  static const String forgotPwdSendCode = '/auth/forgot-pwd/send-code';
+  static const String sendLoginCode = '/auth/sendLoginCode';
+  static const String sendRegisterCode = '/auth/sendRegisterCode';
+  static const String sendCancelCode = '/auth/sendCancelCode';
   static const String logout = '/auth/logout';
-  static const String deactivateAccount = '/auth/deactivate';
+  static const String deactivateAccount = '/auth/cancel';
   static const String getCurrentUserInfo = '/auth/getCurrentUserInfo';
 
   // Identity verification
@@ -21,7 +26,11 @@ class ApiEndpoints {
 
   // Permission
   static const String permissions = '/permissions';
-  static const String deviceBinding = '/devices/bind';
+
+  // Device
+  static const String userDevices = '/userDevices';
+  static const String userDevicesMe = '/userDevices/me';
+  static const String redeemCode = '/voucherList/deductByCode'; // POST 兑换码扣减
 
   // Resonance
   static const String audioEntries = '/resonance/entries';
@@ -29,23 +38,38 @@ class ApiEndpoints {
 
   // Controller
   static const String waveformSync = '/controller/waveforms/sync';
+  static const String saveSwing = '/usrSwingWaveFormConfig/save/default/swing';
+  static const String saveVibration =
+      '/usrSwingWaveFormConfig/save/default/vibration';
+  static const String querySwing = '/usrSwingWaveFormConfig/info/default/swing';
+  static const String queryVibration =
+      '/usrSwingWaveFormConfig/info/default/vibration';
+  static const String waveformUsageLogs = '/waveformUsageLogs';
+  static const String waveformUsageLogsBatch = '/waveformUsageLogs/batch';
 
   // Story
   static const String storyProgress = '/story/progress';
+  static const String storyCheckpoints = '/checkPoints';
+  static const String userProgresses = '/userProgresses';
+
+  static String storyProcess(String storyCode) =>
+      '$storyCheckpoints/storyProcess/$storyCode';
 
   // Profile
   static const String profile = '/user/profile';
-  static const String updateNickname = '/user/nickname';
+  static const String updateNickname = '/userAccounts/updateUserName';
   static const String updateAvatar = '/user/avatar';
   static const String changePhone = '/user/change-phone';
-  static const String feedback = '/user/feedback';
+  static const String feedback = '/userFeedbacks';
   static const String checkUpdate = '/app/check-update';
 
   // Message
-  static const String messages = '/messages';
+  static const String messages = '/messageBatch/app/planSendTime';
   static const String markMessageRead = '/messages/read';
   static const String markAllMessagesRead = '/messages/read-all';
 
   // Resource
   static const String downloadUrl = '/encrypted/downloadUrl';
+  static const String resourceInfos = '/resourceInfos';
+  static const String resourceInfosByKeys = '/resourceInfos/listByResourceKeys';
 }
