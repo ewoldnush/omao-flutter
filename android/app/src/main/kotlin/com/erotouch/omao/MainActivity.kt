@@ -1,5 +1,6 @@
 package com.erotouch.omao
 
+import android.util.Log
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -40,5 +41,15 @@ class MainActivity : AudioServiceActivity() {
         MediaExtractionHost.detach()
         UnityChannelHost.detach()
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    @Suppress("unused")
+    fun onUnityMessage(json: String) {
+        Log.d(tag, "onUnityMessage fallback from Unity currentActivity: $json")
+        UnityChannelHost.onUnityMessage(json)
+    }
+
+    private companion object {
+        private const val tag = "MainActivity"
     }
 }

@@ -64,6 +64,7 @@ object UnityChannelHost {
         activity: UnityPlayerHostActivity,
         relay: (String) -> Unit,
     ) {
+        Log.d(tag, "bindUnityActivity activity=${activity.hashCode()}")
         unityActivityRef = WeakReference(activity)
         unityInitialized = true
         unityVisible = true
@@ -71,6 +72,7 @@ object UnityChannelHost {
     }
 
     fun onUnityActivityResumed(activity: UnityPlayerHostActivity) {
+        Log.d(tag, "onUnityActivityResumed activity=${activity.hashCode()}")
         unityActivityRef = WeakReference(activity)
         unityInitialized = true
         unityVisible = true
@@ -78,6 +80,7 @@ object UnityChannelHost {
     }
 
     fun onUnityActivityPaused(activity: UnityPlayerHostActivity) {
+        Log.d(tag, "onUnityActivityPaused activity=${activity.hashCode()}")
         val currentActivity = unityActivityRef?.get()
         if (currentActivity === activity) {
             unityVisible = false
@@ -85,6 +88,7 @@ object UnityChannelHost {
     }
 
     fun onUnityActivityDestroyed(activity: UnityPlayerHostActivity) {
+        Log.d(tag, "onUnityActivityDestroyed activity=${activity.hashCode()}")
         val currentActivity = unityActivityRef?.get()
         if (currentActivity === activity) {
             unityActivityRef = null
@@ -94,6 +98,8 @@ object UnityChannelHost {
     }
 
     fun notifyUnityExitRequested() {
+        Log.d(tag, "notifyUnityExitRequested")
+        requestReturnToFlutter()
         dispatchUnityMessage(unityRequestExitJson)
     }
 
@@ -119,6 +125,10 @@ object UnityChannelHost {
 
     @JvmStatic
     fun onUnityMessage(json: String) {
+        Log.d(tag, "onUnityMessage type=${messageType(json)} json=$json")
+        if (isRequestExitMessage(json)) {
+            requestReturnToFlutter()
+        }
         forwardUnityMessage(json)
     }
 
@@ -169,6 +179,7 @@ object UnityChannelHost {
 
         mainHandler.post {
             try {
+                Log.d(tag, "launchUnity")
                 val intent = Intent(hostActivity, UnityPlayerHostActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -189,8 +200,8 @@ object UnityChannelHost {
 
     private fun dismissUnity(result: MethodChannel.Result) {
         mainHandler.post {
-            unityVisible = false
-            unityActivityRef?.get()?.finish()
+            Log.d(tag, "dismissUnity")
+            requestReturnToFlutter()
             result.success(null)
         }
     }
@@ -202,10 +213,11 @@ object UnityChannelHost {
 
     private fun destroyUnity(result: MethodChannel.Result) {
         mainHandler.post {
+            Log.d(tag, "destroyUnity")
             unityInitialized = false
             unityVisible = false
             flutterToUnityRelay = null
-            unityActivityRef?.get()?.finish()
+            unityActivityRef?.get()?.destroyUnityAndFinish()
             unityActivityRef = null
             pendingFlutterMessages.clear()
             result.success(null)
@@ -218,6 +230,13 @@ object UnityChannelHost {
     }
 
     private fun flushPendingFlutterMessages() {
+        if (!unityVisible) {
+            Log.d(
+                tag,
+                "flushPendingFlutterMessages deferred visible=false pending=${pendingFlutterMessages.size}",
+            )
+            return
+        }
         val relay = flutterToUnityRelay ?: return
         while (pendingFlutterMessages.isNotEmpty()) {
             val nextMessage = pendingFlutterMessages.first()
@@ -231,6 +250,18 @@ object UnityChannelHost {
         }
     }
 
+    private fun requestReturnToFlutter() {
+        mainHandler.post {
+            val activity = unityActivityRef?.get()
+            Log.d(
+                tag,
+                "requestReturnToFlutter activity=${activity?.hashCode()} visible=$unityVisible",
+            )
+            unityVisible = false
+            activity?.returnToFlutter()
+        }
+    }
+
     private fun forwardUnityMessage(json: String) {
         mainHandler.post {
             val channel = unityChannel
@@ -238,7 +269,20 @@ object UnityChannelHost {
                 Log.w(tag, "Dropped Unity message because Flutter channel is not attached")
                 return@post
             }
+            Log.d(tag, "forwardUnityMessage type=${messageType(json)}")
             channel.invokeMethod("onUnityMessage", json)
+        }
+    }
+
+    private fun isRequestExitMessage(json: String): Boolean {
+        return messageType(json) == "requestExit"
+    }
+
+    private fun messageType(json: String): String? {
+        return try {
+            JSONObject(json).optString("type")
+        } catch (_: Throwable) {
+            null
         }
     }
 
