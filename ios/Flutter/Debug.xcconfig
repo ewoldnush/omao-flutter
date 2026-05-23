@@ -1,0 +1,7 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"
+#include "Generated.xcconfig"
+
+// Unity iOS DllImport("__Internal") resolves exported symbols from the main
+// executable. Xcode's debug dylib split moves Runner symbols into
+// Runner.debug.dylib, which breaks Unity -> Flutter callbacks in debug builds.
+ENABLE_DEBUG_DYLIB = NO

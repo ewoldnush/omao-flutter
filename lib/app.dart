@@ -1,0 +1,37 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/network/session_heartbeat.dart';
+import 'core/router/app_router.dart';
+import 'core/startup/startup_artifact_cleanup.dart';
+import 'core/theme/app_theme.dart';
+import 'features/story/application/services/story_account_sync.dart';
+
+class OmaoApp extends ConsumerStatefulWidget {
+  const OmaoApp({super.key});
+
+  @override
+  ConsumerState<OmaoApp> createState() => _OmaoAppState();
+}
+
+class _OmaoAppState extends ConsumerState<OmaoApp> {
+  @override
+  Widget build(BuildContext context) {
+    final router = ref.watch(appRouterProvider);
+    // Start session heartbeat — detects being kicked by another device.
+    ref.watch(sessionHeartbeatProvider);
+    ref.watch(startupArtifactCleanupProvider);
+    ref.watch(storyAccountSyncProvider);
+
+    return MediaQuery.withClampedTextScaling(
+      minScaleFactor: 1.0,
+      maxScaleFactor: 1.0,
+      child: MaterialApp.router(
+        title: 'OMAO',
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        routerConfig: router,
+        debugShowCheckedModeBanner: false,
+      ),
+    );
+  }
+}
