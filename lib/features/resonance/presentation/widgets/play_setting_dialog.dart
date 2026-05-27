@@ -174,46 +174,52 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   }
 
   /// 单个播放模式 item:
-  ///   - 选中:紫底 + 白字 + select 版图标
-  ///   - 未选中:白底 + 灰边 + default 版图标
+  ///   - 选中:图标外层为紫色小圆角背景(仅包裹图标,不含文案);文案 #49454F
+  ///   - 未选中:图标外层为白底 + 灰边小圆角背景;文案 #797979
+  /// 文案始终独立位于图标下方,没有背景。
   Widget _buildRepeatItem(RepeatMode mode, String label) {
     final isSelected = _bootstrapped && _repeatMode == mode;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _bootstrapped ? () => _selectRepeatMode(mode, label) : null,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          color: isSelected ? _purple : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? _purple : _borderGrey,
-            width: 1,
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // —— item 图标(根据选中态切换 PNG 资源) ——
-            Image.asset(
-              _repeatItemIcon(mode, isSelected),
-              width: 28,
-              height: 28,
-            ),
-            const SizedBox(height: 4),
-            // —— item 文案 ——
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: isSelected ? Colors.white : const Color(0xFF49454F),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // —— 图标容器(选中紫底 / 未选中白底+灰边),仅包裹图标 ——
+          Container(
+            width: 44,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: isSelected ? _purple : Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isSelected ? _purple : _borderGrey,
+                width: 1,
               ),
             ),
-          ],
-        ),
+            child: Image.asset(
+              _repeatItemIcon(mode, isSelected),
+              width: 22,
+              height: 22,
+            ),
+          ),
+          const SizedBox(height: 6),
+          // —— item 文案(无背景,跟随选中态切色) ——
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color:
+                  isSelected
+                      ? const Color(0xFF49454F)
+                      : const Color(0xFF797979),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -297,29 +303,49 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   }
 
   /// 头部行:
-  ///   - 开关关:显示 "选择时间  上次定时 mm：ss"
-  ///   - 开关开:显示 "选择时间  实时倒计时"
+  ///   - 开关关:显示 "选择时间  上次定时 mm:ss"
+  ///     其中 "上次定时 mm:ss" 字号小一号、颜色 #797979,与"选择时间"区分
+  ///   - 开关开:显示 "实时倒计时"
   Widget _buildTimerHeaderRow(SleepTimerState timer) {
-    final String leftText;
+    // —— 左侧文案主体样式 ——
+    const baseStyle = TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w500,
+      color: Color(0xFF1C1B1F),
+    );
+
+    final InlineSpan leftContent;
     if (timer.enabled) {
-      leftText = '选择时间  ${_formatDuration(timer.remainingSeconds)}';
+      leftContent = TextSpan(
+        text: _formatDuration(timer.remainingSeconds),
+        style: baseStyle,
+      );
     } else {
-      leftText = '选择时间  上次定时 ${_formatDuration(_lastSleepSeconds)}';
+      // 关闭态:前半"选择时间"保持原样,后半"上次定时 mm:ss"小一号 + 灰色
+      leftContent = TextSpan(
+        style: baseStyle,
+        children: [
+          const TextSpan(text: '选择时间  '),
+          TextSpan(
+            text: '上次定时 ${_formatDuration(_lastSleepSeconds)}',
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF797979),
+            ),
+          ),
+        ],
+      );
     }
 
     return Row(
       children: [
-        // —— 左侧文案(自适应宽度,过长截断) ——
+        // —— 左侧文案(自适应宽度,过长截断;Text.rich 支持双段不同样式) ——
         Expanded(
-          child: Text(
-            leftText,
+          child: Text.rich(
+            leftContent,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF1C1B1F),
-            ),
           ),
         ),
         // —— 右侧开关图标(打开/关闭分别对应一张 PNG) ——
@@ -478,9 +504,9 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   // ── 辅助 ────────────────────────────────────────────────────────────────
 
   /// 秒数格式化:
-  ///   小于 1 小时 → "mm：ss"
-  ///   大于等于 1 小时 → "h：mm：ss"
-  /// 冒号使用全角"：",匹配设计稿。
+  ///   小于 1 小时 → "mm:ss"
+  ///   大于等于 1 小时 → "h:mm:ss"
+  /// 冒号使用全角":",匹配设计稿。
   static String _formatDuration(int seconds) {
     final s = seconds < 0 ? 0 : seconds;
     final h = s ~/ 3600;
@@ -489,8 +515,8 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     final mm = m.toString().padLeft(2, '0');
     final ss = sec.toString().padLeft(2, '0');
     if (h > 0) {
-      return '$h：$mm：$ss';
+      return '$h:$mm:$ss';
     }
-    return '$mm：$ss';
+    return '$mm:$ss';
   }
 }

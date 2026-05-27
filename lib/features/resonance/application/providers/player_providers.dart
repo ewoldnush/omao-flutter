@@ -8,6 +8,7 @@ import '../../domain/models/audio_entry.dart';
 import '../../domain/models/player_state.dart';
 import '../../domain/models/playlist.dart';
 import '../services/audio_player_service.dart';
+import '../services/play_settings_storage.dart';
 import '../services/playlist_service.dart';
 import 'resonance_providers.dart';
 
@@ -109,7 +110,23 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       _cancelSubscriptions();
     });
 
+    // App 启动后异步从 SharedPreferences 恢复上次选中的播放模式,
+    // 让 PlayerControls 的图标默认显示用户上一次的选择,而非 enum 默认值。
+    unawaited(_restorePersistedRepeatMode());
+
     return const PlayerState();
+  }
+
+  /// 从本地 SharedPreferences 读取上次保存的播放模式,
+  /// 同步到 PlaylistService 与 AudioPlayer 的单曲循环 flag。
+  Future<void> _restorePersistedRepeatMode() async {
+    final mode = await PlaySettingsStorage().getRepeatMode();
+    final playlistSvc = ref.read(playlistServiceProvider);
+    if (playlistSvc.currentPlaylist.repeatMode == mode) return;
+    playlistSvc.setRepeatMode(mode);
+    await ref
+        .read(audioPlayerServiceProvider)
+        .setSingleTrackLooping(mode == RepeatMode.single);
   }
 
   Future<void> playEntry(AudioEntry entry, {List<AudioEntry>? context}) async {
