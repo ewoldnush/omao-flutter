@@ -6,9 +6,13 @@ import '../../application/providers/player_providers.dart';
 import '../../domain/models/playlist.dart';
 
 class PlayerControls extends ConsumerWidget {
-  const PlayerControls({super.key, this.onPlaylistTap});
+  const PlayerControls({super.key, this.onPlaylistTap, this.onRepeatModeTap});
 
   final VoidCallback? onPlaylistTap;
+
+  /// 点击最左侧播放模式图标的回调。
+  /// 传入后改为打开 PlaySettingDialog 弹框,不再原地循环切换模式。
+  final VoidCallback? onRepeatModeTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -21,6 +25,7 @@ class PlayerControls extends ConsumerWidget {
     const mutedColor = Color(0xFF797979);
     const disabledColor = Color(0xFFC8C8C8);
 
+    // 播放器页面的暂停、上一首、下一首、随机等功能点击事件
     return SizedBox(
       width: 349,
       child: Row(
@@ -29,14 +34,7 @@ class PlayerControls extends ConsumerWidget {
           _ControlIconButton(
             icon: _repeatIcon(repeatMode, enabled: hasEntry),
             color: hasEntry ? mutedColor : disabledColor,
-            onTap:
-                hasEntry
-                    ? () {
-                      ref
-                          .read(playerStateNotifierProvider.notifier)
-                          .cycleRepeatMode();
-                    }
-                    : null,
+            onTap: hasEntry ? onRepeatModeTap : null,
           ),
           _ControlIconButton(
             icon: AppIcons.icon(AppIcons.skipBack, size: 30),
@@ -76,11 +74,26 @@ class PlayerControls extends ConsumerWidget {
     );
   }
 
+  /// 根据当前播放模式构建按钮图标。
+  /// listOne 没有 SVG 资源,改用紫色 PNG 资源 + Opacity 模拟禁用态;
+  /// 其余三种走原有 SVG 图标 + AppIcons.icon 色彩注入。
   Widget _repeatIcon(RepeatMode mode, {required bool enabled}) {
+    if (mode == RepeatMode.listOne) {
+      return Opacity(
+        opacity: enabled ? 1.0 : 0.45,
+        child: Image.asset(
+          'assets/figma/player/icon_repeat_listone_select.png',
+          width: 24,
+          height: 24,
+        ),
+      );
+    }
+
     final svgPath = switch (mode) {
       RepeatMode.sequential => AppIcons.refresh2,
       RepeatMode.single => AppIcons.refresh1,
       RepeatMode.shuffle => AppIcons.shuffle,
+      RepeatMode.listOne => AppIcons.refresh2, // 上方分支已处理,占位避免穷尽校验报错
     };
 
     return AppIcons.icon(

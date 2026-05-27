@@ -112,6 +112,15 @@ class PlaylistService {
           currentIndex: startIndex,
           repeatMode: RepeatMode.single,
         );
+      case RepeatMode.listOne:
+        _playlist = Playlist(
+          items:
+              collectionEntries
+                  .map((e) => PlaylistItem(uid: _uuid.v4(), entry: e))
+                  .toList(),
+          currentIndex: startIndex,
+          repeatMode: RepeatMode.listOne,
+        );
     }
 
     _emit();
@@ -198,6 +207,11 @@ class PlaylistService {
         // Single repeat: next still moves to the next track per requirement
         final nextIndex = (_playlist.currentIndex + 1) % _playlist.length;
         _playlist = _playlist.copyWith(currentIndex: nextIndex);
+      case RepeatMode.listOne:
+        // 列表一次:手动 next 仍按顺序前进(行为同 sequential)。
+        // 当前曲自然播放完毕后自动暂停的逻辑在 PlayerStateNotifier._onTrackComplete 中实现。
+        final nextIndex = (_playlist.currentIndex + 1) % _playlist.length;
+        _playlist = _playlist.copyWith(currentIndex: nextIndex);
       case RepeatMode.shuffle:
         if (_playlist.currentIndex >= _playlist.length - 1) {
           // Last item: reshuffle then play new first item
@@ -225,6 +239,9 @@ class PlaylistService {
         final prevIndex = (oldIndex - 1 + _playlist.length) % _playlist.length;
         _playlist = _playlist.copyWith(currentIndex: prevIndex);
       case RepeatMode.single:
+        final prevIndex = (oldIndex - 1 + _playlist.length) % _playlist.length;
+        _playlist = _playlist.copyWith(currentIndex: prevIndex);
+      case RepeatMode.listOne:
         final prevIndex = (oldIndex - 1 + _playlist.length) % _playlist.length;
         _playlist = _playlist.copyWith(currentIndex: prevIndex);
       case RepeatMode.shuffle:

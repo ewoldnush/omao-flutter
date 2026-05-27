@@ -154,6 +154,11 @@ class PlaylistScreen extends ConsumerWidget {
         size: 24,
         color: AppColors.primary,
       ),
+      RepeatMode.listOne => Image.asset(
+        'assets/figma/player/icon_repeat_listone_select.png',
+        width: 24,
+        height: 24,
+      ),
     };
   }
 

@@ -28,6 +28,7 @@ import '../../application/providers/signal_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
 import '../../domain/models/player_state.dart';
 import '../../domain/models/subtitle.dart';
+import '../widgets/play_setting_dialog.dart';
 import '../widgets/player_controls.dart';
 import '../widgets/script_view.dart';
 import '../widgets/seek_bar.dart';
@@ -420,7 +421,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   ),
                   const SizedBox(height: 8),
                   // Player controls
-                  PlayerControls(onPlaylistTap: _showPlaylist),
+                  PlayerControls(
+                    onPlaylistTap: _showPlaylist,
+                    onRepeatModeTap: _showPlaySettingDialog,
+                  ),
                   const SizedBox(height: 4),
                 ],
               ),
@@ -1926,6 +1930,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       backgroundColor: Colors.transparent,
       builder: (_) => const PlaylistScreen(),
     );
+  }
+
+  /// 播放模式按钮入口:由下向上弹出 PlaySettingDialog
+  /// (播放模式 + 定时关闭),取代原先的就地循环切换。
+  void _showPlaySettingDialog() {
+    PlaySettingDialog.show(context);
   }
 
   void _showAnalysisDialog() {
