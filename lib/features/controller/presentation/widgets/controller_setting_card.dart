@@ -195,10 +195,11 @@ class _ControllerSettingCardState extends State<ControllerSettingCard> {
                                 child: AnimatedScale(
                                   duration: const Duration(milliseconds: 220),
                                   curve: Curves.easeOutBack,
-                                  scale: isSelected ? 1.03 : 1.0,
+                                  scale: isSelected ? 1.0 : 1.0,
                                   child: Container(
                                     width: itemWidth,
                                     height: 44,
+                                    //item 背景
                                     decoration: BoxDecoration(
                                       image: DecorationImage(
                                         image: AssetImage(
@@ -216,7 +217,10 @@ class _ControllerSettingCardState extends State<ControllerSettingCard> {
                                     child:
                                         item.isEmpty
                                             ? const SizedBox.expand()
+                                        // item 布局 图片+文案
                                             : Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
                                               children: [
                                                 Image.asset(
                                                   widget.waveformIconAsset,
@@ -225,7 +229,7 @@ class _ControllerSettingCardState extends State<ControllerSettingCard> {
                                                   fit: BoxFit.contain,
                                                 ),
                                                 const SizedBox(width: 8),
-                                                Expanded(
+                                                Flexible(
                                                   child: Text(
                                                     item.name,
                                                     maxLines: 1,
@@ -254,6 +258,7 @@ class _ControllerSettingCardState extends State<ControllerSettingCard> {
               ),
             ),
             const SizedBox(height: 12),
+            // 选中指示器
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: List.generate(widget.waveformPages.length, (index) {

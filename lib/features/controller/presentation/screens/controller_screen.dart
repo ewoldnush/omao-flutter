@@ -265,7 +265,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
                 child: Column(
                   children: [
                     ControllerSettingCard(
-                      title: '摆摇设置',
+                      title: '摇摆设置',
                       headerIconAsset: ControllerAssets.swingTag,
                       waveformIconAsset: ControllerAssets.swingItemTag,
                       waveformPages: swingPages,
