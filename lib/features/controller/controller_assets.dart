@@ -41,7 +41,7 @@ class ControllerAssets {
   static const settingLineTop =
       'assets/figma/controller/icon_setting_card_line1.png';
   static const settingLineBottom =
-      'assets/figma/controller/con_setting_card_line2.png';
+      'assets/figma/controller/icon_setting_card_line2.png';
   static const settingItem = 'assets/figma/controller/icon_setting_item_bg.png';
   static const settingItemSelected =
       'assets/figma/controller/icon_setting_item_selected_bg.png';
