@@ -5,9 +5,11 @@
 *.swp
 .DS_Store
 .atom/
+.build/
 .buildlog/
 .history
 .svn/
+.swiftpm/
 migrate_working_dir/
 Thumbs.db
 
@@ -41,6 +43,23 @@ pubspec.lock
 **/ios/Pods/
 **/ios/.symlinks/
 **/ios/Runner.xcworkspace
+
+# Unity iOS export
+# Keep only the runtime artifacts Runner needs for `flutter run`.
+# The full Unity-exported Xcode project should be regenerated outside this repo.
+ios/Unity/*
+!ios/Unity/Data/
+!ios/Unity/Data/**
+!ios/Unity/UnityFramework.framework/
+!ios/Unity/UnityFramework.framework/**
+ios/Unity/UnityFramework.framework/_CodeSignature/
+
+# Unity Android export
+# Keep only the runtime AAR that Flutter needs.
+android/unityLibrary/*
+!android/unityLibrary/unityLibrary-release.aar
+!android/unityLibrary/libs/**
+
 **/android/.gradle
 **/android/captures/
 **/android/gradlew
