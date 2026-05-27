@@ -5,9 +5,10 @@ import 'audio_entry.dart';
 part 'playlist.freezed.dart';
 
 enum RepeatMode {
-  sequential,
-  single,
-  shuffle,
+  sequential,//列表顺序播放
+  single,//单曲循环
+  shuffle,//随机播放
+  listOne,//列表播放一次（当前列表的音频播放结束就暂停播放）
 }
 
 @freezed

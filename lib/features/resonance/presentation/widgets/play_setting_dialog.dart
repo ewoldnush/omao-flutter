@@ -1,0 +1,496 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../shared/widgets/omao_toast.dart';
+import '../../application/providers/play_settings_providers.dart';
+import '../../application/providers/player_providers.dart';
+import '../../application/services/play_settings_storage.dart';
+import '../../domain/models/playlist.dart';
+import 'custom_timer_dialog.dart';
+
+/// 播放设置弹框:播放模式选择 + 定时关闭。
+/// 由下向上弹出,关闭时由上至下,遮罩样式与 `_showAnalysisDialog` 一致(Colors.black26)。
+class PlaySettingDialog extends ConsumerStatefulWidget {
+  const PlaySettingDialog({super.key});
+
+  /// 弹出入口:在 PlayerScreen 的播放模式按钮点击时调用。
+  static Future<void> show(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black26,
+      isScrollControlled: true,
+      builder: (_) => const PlaySettingDialog(),
+    );
+  }
+
+  @override
+  ConsumerState<PlaySettingDialog> createState() => _PlaySettingDialogState();
+}
+
+class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
+  // 选中色 / 边框灰
+  static const _purple = Color(0xFF6A53A7);
+  static const _borderGrey = Color(0xFFE5E0EC);
+
+  /// 定时关闭 6 个固定 chip(分钟)。
+  static const List<int> _chipMinutes = [15, 30, 45, 60, 90, 120];
+
+  /// 当前弹框选中的播放模式(从 prefs 异步加载后赋值)。
+  RepeatMode? _repeatMode;
+
+  /// 上次保存的定时秒数,弹框头部"上次定时"显示用。
+  int _lastSleepSeconds = PlaySettingsStorage.defaultSleepDurationSeconds;
+
+  /// 异步加载完成标记;未完成前禁用模式点击,避免空态点击。
+  bool _bootstrapped = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_bootstrap());
+  }
+
+  /// 弹框打开后异步读取 prefs:
+  ///   1. 把缓存的播放模式同步到 playlist 服务(保证实际播放行为与持久化一致);
+  ///   2. 缓存的上次定时秒数用于头部"上次定时"文案。
+  Future<void> _bootstrap() async {
+    final storage = ref.read(playSettingsStorageProvider);
+    final mode = await storage.getRepeatMode();
+    final lastDuration = await storage.getLastSleepDurationSeconds();
+    if (!mounted) return;
+
+    final currentPlaylistMode = ref
+        .read(playlistServiceProvider)
+        .currentPlaylist
+        .repeatMode;
+    if (currentPlaylistMode != mode) {
+      ref.read(playlistServiceProvider).setRepeatMode(mode);
+      // 单曲循环与底层 just_audio loop flag 联动
+      await ref
+          .read(audioPlayerServiceProvider)
+          .setSingleTrackLooping(mode == RepeatMode.single);
+    }
+    setState(() {
+      _repeatMode = mode;
+      _lastSleepSeconds = lastDuration;
+      _bootstrapped = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+    // 监听定时器状态,倒计时每秒触发头部 + chip 重绘
+    final timer = ref.watch(sleepTimerNotifierProvider);
+
+    // 弹框根节点:透明 Material + 内层有色圆角容器
+    return Material(
+      type: MaterialType.transparency,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: Container(
+          // 弹框背景容器(顶部圆角 24)
+          decoration: const BoxDecoration(
+            color: Color(0xFFF5F5F5),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // —— 顶部横条(drag handle),样式与 _showAnalysisDialog 一致 ——
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDBD4EE),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              // —— 区块标题:播放模式 ——
+              _sectionLabel('播放模式'),
+              const SizedBox(height: 10),
+              // —— 播放模式卡片(4 个 item 一排) ——
+              _buildRepeatCard(),
+              const SizedBox(height: 18),
+              // —— 区块标题:定时关闭 ——
+              _sectionLabel('定时关闭'),
+              const SizedBox(height: 10),
+              // —— 定时关闭卡片(头部行 + 6 chip + 自定义) ——
+              _buildTimerCard(timer),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 区块小标题,左对齐。
+  Widget _sectionLabel(String text) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Text(
+          text,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            color: Color(0xFF1C1B1F),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── 播放模式卡片 ────────────────────────────────────────────────────────
+
+  /// 4 个 item 等宽并排,各自负责图标 + 文案 + 选中样式。
+  Widget _buildRepeatCard() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      child: Row(
+        children: [
+          Expanded(child: _buildRepeatItem(RepeatMode.listOne, '列表一次')),
+          const SizedBox(width: 10),
+          Expanded(child: _buildRepeatItem(RepeatMode.sequential, '列表循环')),
+          const SizedBox(width: 10),
+          Expanded(child: _buildRepeatItem(RepeatMode.single, '单曲循环')),
+          const SizedBox(width: 10),
+          Expanded(child: _buildRepeatItem(RepeatMode.shuffle, '随机播放')),
+        ],
+      ),
+    );
+  }
+
+  /// 单个播放模式 item:
+  ///   - 选中:紫底 + 白字 + select 版图标
+  ///   - 未选中:白底 + 灰边 + default 版图标
+  Widget _buildRepeatItem(RepeatMode mode, String label) {
+    final isSelected = _bootstrapped && _repeatMode == mode;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _bootstrapped ? () => _selectRepeatMode(mode, label) : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          color: isSelected ? _purple : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected ? _purple : _borderGrey,
+            width: 1,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // —— item 图标(根据选中态切换 PNG 资源) ——
+            Image.asset(
+              _repeatItemIcon(mode, isSelected),
+              width: 28,
+              height: 28,
+            ),
+            const SizedBox(height: 4),
+            // —— item 文案 ——
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: isSelected ? Colors.white : const Color(0xFF49454F),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 播放模式 item 图标资源路径映射。
+  /// 选中态使用 _select 版本,未选中使用 _defalut/_default 版本
+  /// (asset 文件名 listone/sequential 是 defalut 拼写,single/shuffle 是 default)。
+  String _repeatItemIcon(RepeatMode mode, bool isSelected) {
+    const base = 'assets/figma/player';
+    return switch (mode) {
+      RepeatMode.listOne =>
+        isSelected
+            ? '$base/icon_repeat_listone_select.png'
+            : '$base/icon_repeat_listone_defalut.png',
+      RepeatMode.sequential =>
+        isSelected
+            ? '$base/icon_repeat_sequential_select.png'
+            : '$base/icon_repeat_sequential_defalut.png',
+      RepeatMode.single =>
+        isSelected
+            ? '$base/icon_repeat_single_select.png'
+            : '$base/icon_repeat_single_default.png',
+      RepeatMode.shuffle =>
+        isSelected
+            ? '$base/icon_repeat_shuffle_select.png'
+            : '$base/icon_repeat_shuffle_default.png',
+    };
+  }
+
+  /// 选中某播放模式:本地写 prefs + 同步到 playlist 服务 + toast 反馈。
+  Future<void> _selectRepeatMode(RepeatMode mode, String label) async {
+    if (_repeatMode == mode) return;
+    setState(() => _repeatMode = mode);
+    final storage = ref.read(playSettingsStorageProvider);
+    await storage.setRepeatMode(mode);
+    ref.read(playlistServiceProvider).setRepeatMode(mode);
+    // 与 just_audio loop 模式联动
+    await ref
+        .read(audioPlayerServiceProvider)
+        .setSingleTrackLooping(mode == RepeatMode.single);
+    if (!mounted) return;
+    // "随机播放" 文案本身已含"播放",避免出现"随机播放播放"
+    final toastText = label.endsWith('播放') ? label : '$label播放';
+    OmaoToast.show(context, toastText, isSuccess: true);
+  }
+
+  // ── 定时关闭卡片 ────────────────────────────────────────────────────────
+
+  /// 卡片内自上而下:头部行(文案 + 开关) → 6 个 chip → 自定义按钮。
+  Widget _buildTimerCard(SleepTimerState timer) {
+    final isRunning = timer.enabled;
+    final activeDurationMinutes =
+        isRunning ? (timer.durationSeconds / 60).round() : null;
+    // 自定义判定:倒计时进行中、且时长不在 6 个 chip 之内
+    final isCustom =
+        isRunning && !_chipMinutes.contains(activeDurationMinutes);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // —— 头部行:左侧文案 + 右侧开关 ——
+          _buildTimerHeaderRow(timer),
+          const SizedBox(height: 14),
+          // —— 6 个时长 chip(15/30/45/60/90/120 分钟) ——
+          _buildChipRow(timer),
+          const SizedBox(height: 14),
+          // —— 自定义按钮 ——
+          _buildCustomButton(
+            isCustom: isCustom,
+            customMinutes: activeDurationMinutes,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 头部行:
+  ///   - 开关关:显示 "选择时间  上次定时 mm：ss"
+  ///   - 开关开:显示 "选择时间  实时倒计时"
+  Widget _buildTimerHeaderRow(SleepTimerState timer) {
+    final String leftText;
+    if (timer.enabled) {
+      leftText = '选择时间  ${_formatDuration(timer.remainingSeconds)}';
+    } else {
+      leftText = '选择时间  上次定时 ${_formatDuration(_lastSleepSeconds)}';
+    }
+
+    return Row(
+      children: [
+        // —— 左侧文案(自适应宽度,过长截断) ——
+        Expanded(
+          child: Text(
+            leftText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF1C1B1F),
+            ),
+          ),
+        ),
+        // —— 右侧开关图标(打开/关闭分别对应一张 PNG) ——
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _toggleSwitch(!timer.enabled),
+          child: Image.asset(
+            timer.enabled
+                ? 'assets/figma/player/icon_player_timer_open.png'
+                : 'assets/figma/player/icon_player_timer_close.png',
+            width: 42,
+            height: 26,
+            fit: BoxFit.contain,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 6 个时长 chip 一行;选中态 = 当前倒计时时长(分钟)与 chip 值相等。
+  Widget _buildChipRow(SleepTimerState timer) {
+    final activeMinutes =
+        timer.enabled ? (timer.durationSeconds / 60).round() : null;
+
+    return Row(
+      children: [
+        for (var i = 0; i < _chipMinutes.length; i++) ...[
+          // chip 间 8px 间距(首个 chip 不加)
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: _buildChip(
+              minutes: _chipMinutes[i],
+              isSelected: activeMinutes == _chipMinutes[i],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 单个时长 chip:选中紫底白字,未选中白底灰边。
+  Widget _buildChip({required int minutes, required bool isSelected}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _selectChip(minutes),
+      child: Container(
+        height: 34,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: isSelected ? _purple : Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isSelected ? _purple : _borderGrey,
+            width: 1,
+          ),
+        ),
+        child: Text(
+          '$minutes',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: isSelected ? Colors.white : const Color(0xFF49454F),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 自定义按钮:
+  ///   - 未启用自定义:展示"自定义",灰字
+  ///   - 已启用自定义(时长不在 6 chip 内):展示"自定义 X 分钟",紫字
+  Widget _buildCustomButton({
+    required bool isCustom,
+    required int? customMinutes,
+  }) {
+    final label =
+        (isCustom && customMinutes != null)
+            ? '自定义 $customMinutes 分钟'
+            : '自定义';
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _onCustomTap,
+      child: Container(
+        width: double.infinity,
+        height: 32,
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: isCustom ? _purple : const Color(0xFF49454F),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── 交互处理 ────────────────────────────────────────────────────────────
+
+  /// 开关切换:
+  ///   关 → 停止倒计时
+  ///   开 → 用 prefs 中的上次时长重新启动倒计时
+  Future<void> _toggleSwitch(bool turnOn) async {
+    final notifier = ref.read(sleepTimerNotifierProvider.notifier);
+    if (!turnOn) {
+      notifier.stop();
+      return;
+    }
+    final storage = ref.read(playSettingsStorageProvider);
+    final seconds = await storage.getLastSleepDurationSeconds();
+    notifier.start(seconds);
+    if (!mounted) return;
+    setState(() => _lastSleepSeconds = seconds);
+  }
+
+  /// 点 chip:重启倒计时为该 chip 时长 + 写 prefs。
+  /// 开关未打开会因 notifier.start 自动联动为开。
+  Future<void> _selectChip(int minutes) async {
+    final seconds = minutes * 60;
+    final notifier = ref.read(sleepTimerNotifierProvider.notifier);
+    notifier.start(seconds);
+    await ref
+        .read(playSettingsStorageProvider)
+        .setLastSleepDurationSeconds(seconds);
+    if (!mounted) return;
+    setState(() => _lastSleepSeconds = seconds);
+  }
+
+  /// 点自定义:弹出 CustomTimerDialog,以当前倒计时(或上次时长)做初值。
+  /// 返回非空 → 启动倒计时 + 写 prefs。
+  Future<void> _onCustomTap() async {
+    final timer = ref.read(sleepTimerNotifierProvider);
+    final initSeconds =
+        timer.durationSeconds > 0 ? timer.durationSeconds : _lastSleepSeconds;
+    final initHour = initSeconds ~/ 3600;
+    final initMinute = (initSeconds % 3600) ~/ 60;
+
+    final picked = await CustomTimerDialog.show(
+      context,
+      initialHour: initHour,
+      // 全 0 时把分钟拨到 1,避免一打开就处于非法状态
+      initialMinute: initMinute == 0 && initHour == 0 ? 1 : initMinute,
+    );
+    if (picked == null || !mounted) return;
+
+    final notifier = ref.read(sleepTimerNotifierProvider.notifier);
+    notifier.start(picked);
+    await ref
+        .read(playSettingsStorageProvider)
+        .setLastSleepDurationSeconds(picked);
+    if (!mounted) return;
+    setState(() => _lastSleepSeconds = picked);
+  }
+
+  // ── 辅助 ────────────────────────────────────────────────────────────────
+
+  /// 秒数格式化:
+  ///   小于 1 小时 → "mm：ss"
+  ///   大于等于 1 小时 → "h：mm：ss"
+  /// 冒号使用全角"：",匹配设计稿。
+  static String _formatDuration(int seconds) {
+    final s = seconds < 0 ? 0 : seconds;
+    final h = s ~/ 3600;
+    final m = (s % 3600) ~/ 60;
+    final sec = s % 60;
+    final mm = m.toString().padLeft(2, '0');
+    final ss = sec.toString().padLeft(2, '0');
+    if (h > 0) {
+      return '$h：$mm：$ss';
+    }
+    return '$mm：$ss';
+  }
+}
