@@ -411,6 +411,9 @@ class StoryBridgeService {
         case UnityToFlutterMessages.bluetoothSignal:
           _handleBluetoothSignal(message.data);
           break;
+        case UnityToFlutterMessages.bluetoothSignalEnded:
+          _signalArbitrator.releaseSource(SignalSource.story);
+          break;
         case UnityToFlutterMessages.sectionComplete:
           await _handleSectionComplete(message.data);
           break;
