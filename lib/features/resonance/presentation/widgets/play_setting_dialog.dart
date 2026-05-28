@@ -447,12 +447,15 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   // ── 交互处理 ────────────────────────────────────────────────────────────
 
   /// 开关切换:
-  ///   关 → 停止倒计时
-  ///   开 → 用 prefs 中的上次时长重新启动倒计时
+  ///   关 → 停止倒计时,Toast 提示"已关闭"
+  ///   开 → 用 prefs 中的上次时长重新启动倒计时,Toast 提示"XX 分钟后将暂停"
   Future<void> _toggleSwitch(bool turnOn) async {
     final notifier = ref.read(sleepTimerNotifierProvider.notifier);
     if (!turnOn) {
       notifier.stop();
+      if (mounted) {
+        OmaoToast.show(context, '已关闭', isSuccess: true);
+      }
       return;
     }
     final storage = ref.read(playSettingsStorageProvider);
@@ -460,6 +463,8 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     notifier.start(seconds);
     if (!mounted) return;
     setState(() => _lastSleepSeconds = seconds);
+    final minutes = (seconds / 60).round();
+    OmaoToast.show(context, '$minutes 分钟后将暂停', isSuccess: true);
   }
 
   /// 点 chip:重启倒计时为该 chip 时长 + 写 prefs。
