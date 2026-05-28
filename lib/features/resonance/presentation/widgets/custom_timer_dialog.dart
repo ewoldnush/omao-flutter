@@ -160,6 +160,10 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
 
   /// 构建一个滚轮列;上下用 ShaderMask 做透明渐隐,
   /// 仅选中行右侧追加单位文案("小时"/"分钟")。
+  ///
+  /// 通过"无限 builder 委托 + 模运算归一化"实现双向循环滚动:
+  /// 委托不传 childCount,允许任意正负 index;builder/onSelectedItemChanged
+  /// 拿到的原始 index 都用 `((raw % max) + max) % max` 归一化到 [0, max)。
   Widget _buildWheel({
     required FixedExtentScrollController controller,
     required int max,
@@ -167,6 +171,9 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
     required String unit,
     required ValueChanged<int> onChanged,
   }) {
+    // Dart 的 `%` 对负数返回负数,这里包一层得到永远非负的模值。
+    int normalize(int rawIndex) => ((rawIndex % max) + max) % max;
+
     return ShaderMask(
       // 顶部/底部 22% 区域做透明渐隐,模拟 iOS 风格滚轮
       shaderCallback: (rect) {
@@ -189,10 +196,13 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
         diameterRatio: 1.6,
         perspective: 0.003,
         physics: const FixedExtentScrollPhysics(),
-        onSelectedItemChanged: onChanged,
+        // 滚动停下后把原始 raw 索引归一化再回传给上层
+        onSelectedItemChanged: (rawIndex) => onChanged(normalize(rawIndex)),
         childDelegate: ListWheelChildBuilderDelegate(
-          childCount: max,
-          builder: (context, index) {
+          // 不传 childCount → builder 可在 (-∞, +∞) 任意 index 上被调用,
+          // 实现向上向下都能继续滑动。
+          builder: (context, rawIndex) {
+            final index = normalize(rawIndex);
             final isSelected = index == selected;
             final numText = index.toString().padLeft(2, '0');
             return Center(

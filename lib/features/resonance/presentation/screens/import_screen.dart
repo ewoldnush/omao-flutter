@@ -177,6 +177,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   }
 }
 
+/// 选择导入来源页面，文件导入、压缩包导入，zip密码
 class _ImportSourceView extends StatelessWidget {
   const _ImportSourceView({
     required this.isPicking,
@@ -304,6 +305,7 @@ class _ImportSourceView extends StatelessWidget {
   }
 }
 
+/// zip文件预览界面+选择列表
 class _ImportPreviewView extends StatelessWidget {
   const _ImportPreviewView({
     required this.state,
@@ -477,6 +479,7 @@ class _ImportPreviewView extends StatelessWidget {
   }
 }
 
+/// 导入完成的结果页面
 class _ImportResultView extends StatelessWidget {
   const _ImportResultView({
     required this.result,
@@ -636,6 +639,7 @@ class _ImportResultView extends StatelessWidget {
   }
 }
 
+/// 文件导入或者压缩包导入布局
 class _SourceCard extends StatelessWidget {
   const _SourceCard({
     required this.iconWidget,
@@ -708,6 +712,7 @@ class _SourceCard extends StatelessWidget {
   }
 }
 
+/// zip预览列表item 布局
 class _PreviewFileTile extends StatelessWidget {
   const _PreviewFileTile({
     required this.item,
@@ -770,6 +775,7 @@ class _PreviewFileTile extends StatelessWidget {
   }
 }
 
+/// 结果页面的 成功或失败布局
 class _ResultStatCard extends StatelessWidget {
   const _ResultStatCard({
     required this.label,
@@ -845,6 +851,7 @@ class _ErrorBanner extends StatelessWidget {
   }
 }
 
+/// 全选或者反选按钮布局
 class _SelectActionChip extends StatelessWidget {
   const _SelectActionChip({required this.label, required this.onTap});
 
