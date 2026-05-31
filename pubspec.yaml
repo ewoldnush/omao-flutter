@@ -95,6 +95,7 @@ flutter:
     - assets/figma/controller/
     - assets/figma/player/
     - assets/figma/icons/
+    - assets/figma/import/
     - assets/figma/合集页icon/
   fonts:
     - family: Alegreya Sans

@@ -21,6 +21,19 @@ import 'media_support.dart';
 /// Callback for reporting import progress: (current, total).
 typedef ImportProgressCallback = void Function(int current, int total);
 
+/// 导入执行结果（含 ZIP 解压目录信息，供封面匹配阶段使用）。
+class ImportExecutionOutcome {
+  const ImportExecutionOutcome({
+    required this.result,
+    this.zipExtractedDir,
+    this.zipImagePaths = const [],
+  });
+
+  final ImportResult result;
+  final String? zipExtractedDir;
+  final List<String> zipImagePaths;
+}
+
 /// File import service: handles previewing and importing files, zip extraction,
 /// audio extraction from videos, and automatic resource matching.
 class ImportService {
@@ -190,7 +203,31 @@ class ImportService {
     }
   }
 
-  Future<ImportResult> importPreview(
+  /// 扫描目录内所有封面图片（用于 ZIP 手动匹配）。
+  Future<List<String>> listImageFilesInDirectory(String directory) async {
+    final dir = Directory(directory);
+    if (!await dir.exists()) {
+      return const [];
+    }
+
+    final images = <String>[];
+    await for (final entity in dir.list(recursive: true)) {
+      if (entity is! File) continue;
+      final ext = p.extension(entity.path).toLowerCase().replaceFirst('.', '');
+      if (_coverExtensions.contains(ext)) {
+        images.add(entity.path);
+      }
+    }
+    images.sort((a, b) => p.basename(a).compareTo(p.basename(b)));
+    return images;
+  }
+
+  /// 将封面拷贝到导入目录（手动匹配确认时调用）。
+  Future<String> copyCoverToImportDir(String sourcePath) {
+    return _copyToImportDir(sourcePath);
+  }
+
+  Future<ImportExecutionOutcome> importPreview(
     ImportPreview preview, {
     ImportProgressCallback? onProgress,
     List<String>? existingTitles,
@@ -454,14 +491,15 @@ class ImportService {
       'Import complete: ${succeeded.length} succeeded, ${failed.length} failed',
     );
 
-    // Clean up temp extraction directory for deferred ZIP imports
-    if (tempDir != null) {
-      try {
-        await Directory(tempDir).delete(recursive: true);
-      } catch (_) {}
-    }
+    // ZIP 临时目录由 ImportProgressNotifier 在封面匹配/结果页结束后清理。
+    final zipImagePaths =
+        tempDir != null ? await listImageFilesInDirectory(tempDir) : const <String>[];
 
-    return ImportResult(succeeded: succeeded, failed: failed);
+    return ImportExecutionOutcome(
+      result: ImportResult(succeeded: succeeded, failed: failed),
+      zipExtractedDir: tempDir,
+      zipImagePaths: zipImagePaths,
+    );
   }
 
   /// Deduplicate title by appending numeric suffix.

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +11,13 @@ import '../../application/models/import_preview.dart';
 import '../../application/providers/import_providers.dart';
 import '../../domain/models/import_result.dart';
 import '../widgets/import_instruction_sheet.dart';
+
+/// 封面匹配相关图标（assets/figma/import/）。
+abstract final class ImportCoverIcons {
+  static const select = 'assets/figma/import/icon_import_cover_select.png';
+  static const selectNo = 'assets/figma/import/icon_import_cover_select_no.png';
+  static const selected = 'assets/figma/import/icon_import_cover_selected.png';
+}
 
 class ImportScreen extends ConsumerStatefulWidget {
   const ImportScreen({super.key});
@@ -42,7 +51,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
           SafeArea(
             child: Column(
               children: [
-                _buildTopBar(context),
+                _buildTopBar(context, importState),
                 Expanded(
                   child: Container(
                     width: double.infinity,
@@ -74,17 +83,28 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     );
   }
 
-  Widget _buildTopBar(BuildContext context) {
+  Widget _buildTopBar(BuildContext context, ImportState importState) {
+    final isCoverPhase =
+        importState.status == ImportStatus.coverMatching ||
+        importState.status == ImportStatus.coverMatchMedia;
+    final title = isCoverPhase ? '封面匹配' : '资源导入';
+    final onBack =
+        importState.status == ImportStatus.coverMatchMedia
+            ? () => ref
+                .read(importProgressNotifierProvider.notifier)
+                .backFromCoverMediaSelection()
+            : null;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 18),
       child: Row(
         children: [
-          const OmaoBackButton(),
-          const Expanded(
+          OmaoBackButton(onTap: onBack),
+          Expanded(
             child: Text(
-              '资源导入',
+              title,
               textAlign: TextAlign.center,
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
                 color: AppColors.textPrimary,
@@ -120,13 +140,51 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       return _ImportResultView(
         result: importState.result!,
         onImportAgain:
-            () => ref.read(importProgressNotifierProvider.notifier).reset(),
+            () => ref
+                .read(importProgressNotifierProvider.notifier)
+                .finishImportSession(),
         onFinish: () async {
-          await ref.read(importProgressNotifierProvider.notifier).reset();
+          await ref
+              .read(importProgressNotifierProvider.notifier)
+              .finishImportSession();
           if (mounted) {
             context.pop();
           }
         },
+      );
+    }
+
+    if (importState.status == ImportStatus.coverMatchMedia &&
+        importState.activeCoverMatchId != null) {
+      return _ImportSelectMediaView(
+        state: importState,
+        coverId: importState.activeCoverMatchId!,
+        onToggle:
+            (entryId) => ref
+                .read(importProgressNotifierProvider.notifier)
+                .toggleCoverMediaSelection(entryId),
+        onConfirm:
+            () => ref
+                .read(importProgressNotifierProvider.notifier)
+                .confirmCoverMediaSelection(),
+      );
+    }
+
+    if (importState.status == ImportStatus.coverMatching) {
+      return _ImportSelectCoverView(
+        state: importState,
+        onSkip:
+            () => ref
+                .read(importProgressNotifierProvider.notifier)
+                .skipCoverMatching(),
+        onOpenCover:
+            (coverId) => ref
+                .read(importProgressNotifierProvider.notifier)
+                .openCoverMediaSelection(coverId),
+        onConfirm:
+            () => ref
+                .read(importProgressNotifierProvider.notifier)
+                .confirmCoverMatching(),
       );
     }
 
@@ -634,6 +692,309 @@ class _ImportResultView extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ImportSelectCoverView extends StatelessWidget {
+  const _ImportSelectCoverView({
+    required this.state,
+    required this.onSkip,
+    required this.onOpenCover,
+    required this.onConfirm,
+  });
+
+  final ImportState state;
+  final VoidCallback onSkip;
+  final ValueChanged<String> onOpenCover;
+  final VoidCallback onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: const ValueKey('cover-match'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  onTap: onSkip,
+                  child: const Text(
+                    '跳过匹配',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                '封面匹配',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                '已检测到以下文件为图片格式，请选择匹配对应音频',
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 1,
+            ),
+            itemCount: state.coverImages.length,
+            itemBuilder: (context, index) {
+              final image = state.coverImages[index];
+              final matched = state.isCoverMatched(image.id);
+              return _CoverGridTile(
+                imagePath: image.path,
+                matched: matched,
+                onTap: () => onOpenCover(image.id),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: _ImportGradientButton(
+            label: '确定匹配',
+            onPressed: onConfirm,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CoverGridTile extends StatelessWidget {
+  const _CoverGridTile({
+    required this.imagePath,
+    required this.matched,
+    required this.onTap,
+  });
+
+  final String imagePath;
+  final bool matched;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.file(
+              File(imagePath),
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const ColoredBox(
+                color: Color(0xFFF1EBFA),
+                child: Icon(Icons.broken_image_outlined, color: AppColors.textHint),
+              ),
+            ),
+            if (matched)
+              Positioned(
+                top: 6,
+                left: 6,
+                child: Image.asset(
+                  ImportCoverIcons.select,
+                  width: 22,
+                  height: 22,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ImportSelectMediaView extends StatelessWidget {
+  const _ImportSelectMediaView({
+    required this.state,
+    required this.coverId,
+    required this.onToggle,
+    required this.onConfirm,
+  });
+
+  final ImportState state;
+  final String coverId;
+  final ValueChanged<int> onToggle;
+  final VoidCallback onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedIds = state.selectedEntryIdsForCover(coverId);
+
+    return Column(
+      key: ValueKey('cover-media-$coverId'),
+      children: [
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            itemCount: state.importedEntries.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final entry = state.importedEntries[index];
+              final claimedElsewhere = state.isEntryClaimedByOtherCover(
+                entry.entryId,
+                coverId,
+              );
+              final selected = selectedIds.contains(entry.entryId);
+
+              return _CoverMediaTile(
+                title: entry.title,
+                artist: entry.displayArtist,
+                claimedElsewhere: claimedElsewhere,
+                selected: selected,
+                onTap:
+                    claimedElsewhere ? null : () => onToggle(entry.entryId),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: _ImportGradientButton(
+            label: '确定并返回上一级',
+            onPressed: onConfirm,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CoverMediaTile extends StatelessWidget {
+  const _CoverMediaTile({
+    required this.title,
+    required this.artist,
+    required this.claimedElsewhere,
+    required this.selected,
+    this.onTap,
+  });
+
+  final String title;
+  final String artist;
+  final bool claimedElsewhere;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final textColor =
+        claimedElsewhere ? AppColors.textHint : AppColors.textPrimary;
+    final subtitleColor =
+        claimedElsewhere ? AppColors.textHint : AppColors.textSecondary;
+
+    final iconAsset =
+        claimedElsewhere
+            ? ImportCoverIcons.selected
+            : selected
+            ? ImportCoverIcons.select
+            : ImportCoverIcons.selectNo;
+
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          child: Row(
+            children: [
+              Image.asset(iconAsset, width: 24, height: 24),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: subtitleColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ImportGradientButton extends StatelessWidget {
+  const _ImportGradientButton({
+    required this.label,
+    required this.onPressed,
+  });
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: AppColors.purpleButtonGradient,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: ElevatedButton(
+        onPressed: onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.transparent,
+          foregroundColor: Colors.white,
+          shadowColor: Colors.transparent,
+          minimumSize: const Size.fromHeight(48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
+        child: Text(label),
       ),
     );
   }
