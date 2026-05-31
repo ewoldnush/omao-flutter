@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/storage/file_manager.dart';
+import '../models/import_cover_match.dart';
 import '../models/import_preview.dart';
 import '../../domain/models/audio_entry.dart';
 import '../../domain/models/import_result.dart';
@@ -26,7 +29,16 @@ Future<ImportService> importService(Ref ref) async {
   return ImportService(importDirectory: importDir);
 }
 
-enum ImportStatus { idle, picking, preview, importing, done, error }
+enum ImportStatus {
+  idle,
+  picking,
+  preview,
+  importing,
+  coverMatching,
+  coverMatchMedia,
+  done,
+  error,
+}
 
 class ImportState {
   const ImportState({
@@ -36,6 +48,12 @@ class ImportState {
     this.error,
     this.current = 0,
     this.total = 0,
+    this.zipPassword,
+    this.deferPreviewCleanup = false,
+    this.coverImages = const [],
+    this.importedEntries = const [],
+    this.coverMatchDraft = const {},
+    this.activeCoverMatchId,
   });
 
   final ImportStatus status;
@@ -44,6 +62,16 @@ class ImportState {
   final String? error;
   final int current;
   final int total;
+  final String? zipPassword;
+
+  /// 为 true 时暂不清理 ZIP 解压缓存，待结果页按钮触发。
+  final bool deferPreviewCleanup;
+  final List<ImportCoverImageItem> coverImages;
+  final List<ImportCoverMatchEntry> importedEntries;
+
+  /// 封面 id -> 已选音频 entryId（内存草稿，确认匹配后持久化）。
+  final Map<String, Set<int>> coverMatchDraft;
+  final String? activeCoverMatchId;
 
   ImportState copyWith({
     ImportStatus? status,
@@ -55,6 +83,16 @@ class ImportState {
     bool clearError = false,
     int? current,
     int? total,
+    String? zipPassword,
+    bool clearZipPassword = false,
+    bool? deferPreviewCleanup,
+    List<ImportCoverImageItem>? coverImages,
+    bool clearCoverImages = false,
+    List<ImportCoverMatchEntry>? importedEntries,
+    bool clearImportedEntries = false,
+    Map<String, Set<int>>? coverMatchDraft,
+    String? activeCoverMatchId,
+    bool clearActiveCoverMatchId = false,
   }) {
     return ImportState(
       status: status ?? this.status,
@@ -63,7 +101,36 @@ class ImportState {
       error: clearError ? null : (error ?? this.error),
       current: current ?? this.current,
       total: total ?? this.total,
+      zipPassword: clearZipPassword ? null : (zipPassword ?? this.zipPassword),
+      deferPreviewCleanup: deferPreviewCleanup ?? this.deferPreviewCleanup,
+      coverImages: clearCoverImages ? const [] : (coverImages ?? this.coverImages),
+      importedEntries:
+          clearImportedEntries
+              ? const []
+              : (importedEntries ?? this.importedEntries),
+      coverMatchDraft: coverMatchDraft ?? this.coverMatchDraft,
+      activeCoverMatchId:
+          clearActiveCoverMatchId
+              ? null
+              : (activeCoverMatchId ?? this.activeCoverMatchId),
     );
+  }
+
+  /// 该音频是否已被其它封面占用（当前草稿内）。
+  bool isEntryClaimedByOtherCover(int entryId, String currentCoverId) {
+    for (final entry in coverMatchDraft.entries) {
+      if (entry.key == currentCoverId) continue;
+      if (entry.value.contains(entryId)) return true;
+    }
+    return false;
+  }
+
+  Set<int> selectedEntryIdsForCover(String coverId) {
+    return coverMatchDraft[coverId] ?? const {};
+  }
+
+  bool isCoverMatched(String coverId) {
+    return (coverMatchDraft[coverId]?.isNotEmpty ?? false);
   }
 }
 
@@ -74,6 +141,12 @@ ImportState _importState({
   String? error,
   int current = 0,
   int total = 0,
+  String? zipPassword,
+  bool deferPreviewCleanup = false,
+  List<ImportCoverImageItem> coverImages = const [],
+  List<ImportCoverMatchEntry> importedEntries = const [],
+  Map<String, Set<int>> coverMatchDraft = const {},
+  String? activeCoverMatchId,
 }) => ImportState(
   status: status,
   preview: preview,
@@ -81,6 +154,12 @@ ImportState _importState({
   error: error,
   current: current,
   total: total,
+  zipPassword: zipPassword,
+  deferPreviewCleanup: deferPreviewCleanup,
+  coverImages: coverImages,
+  importedEntries: importedEntries,
+  coverMatchDraft: coverMatchDraft,
+  activeCoverMatchId: activeCoverMatchId,
 );
 
 @riverpod
@@ -119,7 +198,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
   Future<void> pickZipForPreview({String? zipPassword}) async {
     final previousPreview = state.preview;
-    state = _importState(status: ImportStatus.picking);
+    state = _importState(status: ImportStatus.picking, zipPassword: zipPassword);
 
     try {
       final importSvc = await ref.read(importServiceProvider.future);
@@ -135,7 +214,11 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         zipPath,
         password: zipPassword,
       );
-      state = _importState(status: ImportStatus.preview, preview: preview);
+      state = _importState(
+        status: ImportStatus.preview,
+        preview: preview,
+        zipPassword: zipPassword,
+      );
     } catch (e) {
       state = _importState(status: ImportStatus.error, error: '$e');
     }
@@ -154,11 +237,9 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         })
         .toList(growable: false);
 
-    state = _importState(
+    state = state.copyWith(
       status: ImportStatus.preview,
       preview: preview.copyWith(items: updatedItems),
-      result: state.result,
-      error: state.error,
     );
   }
 
@@ -171,7 +252,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
             item.selectable ? item.copyWith(selected: true) : item)
         .toList(growable: false);
 
-    state = _importState(
+    state = state.copyWith(
       status: ImportStatus.preview,
       preview: preview.copyWith(items: updatedItems),
     );
@@ -186,7 +267,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
             item.selectable ? item.copyWith(selected: !item.selected) : item)
         .toList(growable: false);
 
-    state = _importState(
+    state = state.copyWith(
       status: ImportStatus.preview,
       preview: preview.copyWith(items: updatedItems),
     );
@@ -199,11 +280,11 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
       return;
     }
 
-    state = _importState(
+    state = state.copyWith(
       status: ImportStatus.importing,
-      preview: preview,
       current: 0,
       total: preview.selectedMediaCount,
+      clearError: true,
     );
 
     try {
@@ -211,33 +292,138 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
       final repo = ref.read(resonanceRepositoryProvider);
       final existingTitles = await repo.getAllEntryTitles();
 
-      final importResult = await importSvc.importPreview(
+      final outcome = await importSvc.importPreview(
         preview,
         existingTitles: existingTitles,
+        password: state.zipPassword,
         onProgress: (current, total) {
-          state = _importState(
+          state = state.copyWith(
             status: ImportStatus.importing,
-            preview: preview,
             current: current,
             total: total,
           );
         },
       );
 
-      final entryIds = await _persistImportedItems(importResult);
+      final importedEntries = await _persistImportedItems(outcome.result);
+      _preGenerateSignalFiles(
+        importedEntries.map((entry) => entry.entryId).toList(),
+      );
+
+      final shouldManualCoverMatch =
+          preview.sourceType == ImportSourceType.zip &&
+          outcome.zipImagePaths.isNotEmpty;
+
+      if (shouldManualCoverMatch) {
+        final previewForCleanup = preview.copyWith(
+          extractedDir: outcome.zipExtractedDir,
+        );
+        final coverImages = outcome.zipImagePaths
+            .map(
+              (path) => ImportCoverImageItem(id: path, path: path),
+            )
+            .toList(growable: false);
+
+        state = _importState(
+          status: ImportStatus.coverMatching,
+          preview: previewForCleanup,
+          result: outcome.result,
+          zipPassword: state.zipPassword,
+          deferPreviewCleanup: true,
+          coverImages: coverImages,
+          importedEntries: importedEntries,
+        );
+        return;
+      }
+
       await _cleanupPreview(preview);
-
-      // 后台预生成共鸣信号文件，用户点击"同步共鸣"时即可直接使用。
-      _preGenerateSignalFiles(entryIds);
-
-      state = _importState(status: ImportStatus.done, result: importResult);
+      state = _importState(status: ImportStatus.done, result: outcome.result);
     } catch (e) {
-      state = _importState(
+      state = state.copyWith(
         status: ImportStatus.error,
-        preview: preview,
         error: '$e',
       );
     }
+  }
+
+  void openCoverMediaSelection(String coverId) {
+    state = state.copyWith(
+      status: ImportStatus.coverMatchMedia,
+      activeCoverMatchId: coverId,
+    );
+  }
+
+  void backFromCoverMediaSelection() {
+    state = state.copyWith(
+      status: ImportStatus.coverMatching,
+      clearActiveCoverMatchId: true,
+    );
+  }
+
+  void toggleCoverMediaSelection(int entryId) {
+    final coverId = state.activeCoverMatchId;
+    if (coverId == null) return;
+    if (state.isEntryClaimedByOtherCover(entryId, coverId)) return;
+
+    final current = {...state.selectedEntryIdsForCover(coverId)};
+    if (current.contains(entryId)) {
+      current.remove(entryId);
+    } else {
+      current.add(entryId);
+    }
+
+    final draft = Map<String, Set<int>>.from(state.coverMatchDraft);
+    if (current.isEmpty) {
+      draft.remove(coverId);
+    } else {
+      draft[coverId] = current;
+    }
+
+    state = state.copyWith(coverMatchDraft: draft);
+  }
+
+  void confirmCoverMediaSelection() {
+    backFromCoverMediaSelection();
+  }
+
+  /// 跳过封面匹配，进入结果页（保留临时文件待结果页清理）。
+  void skipCoverMatching() {
+    if (state.result == null) return;
+    state = state.copyWith(
+      status: ImportStatus.done,
+      clearActiveCoverMatchId: true,
+    );
+  }
+
+  /// 确认手动封面匹配并持久化，再进入结果页。
+  Future<void> confirmCoverMatching() async {
+    final draft = state.coverMatchDraft;
+    if (draft.isNotEmpty) {
+      final importSvc = await ref.read(importServiceProvider.future);
+      final repo = ref.read(resonanceRepositoryProvider);
+
+      for (final image in state.coverImages) {
+        final entryIds = draft[image.id];
+        if (entryIds == null || entryIds.isEmpty) continue;
+
+        final destCoverPath = await importSvc.copyCoverToImportDir(image.path);
+        for (final entryId in entryIds) {
+          final entry = await repo.getEntry(entryId);
+          if (entry == null) continue;
+
+          final oldCover = entry.coverPath;
+          if (oldCover != null && p.normalize(oldCover) != p.normalize(destCoverPath)) {
+            await _deleteFileIfExists(oldCover);
+          }
+
+          await repo.updateEntry(entry.copyWith(coverPath: destCoverPath));
+        }
+      }
+
+      ref.invalidate(audioEntriesProvider);
+    }
+
+    skipCoverMatching();
   }
 
   Future<void> pickAndImport({String? zipPassword}) async {
@@ -254,9 +440,12 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     }
   }
 
-  Future<List<int>> _persistImportedItems(ImportResult result) async {
+  Future<List<ImportCoverMatchEntry>> _persistImportedItems(
+    ImportResult result,
+  ) async {
     final repo = ref.read(resonanceRepositoryProvider);
     final importedEntryIds = <int>[];
+    final coverEntries = <ImportCoverMatchEntry>[];
 
     for (final item in result.succeeded) {
       final entryId = await repo.insertEntry(
@@ -272,6 +461,13 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         ),
       );
       importedEntryIds.add(entryId);
+      coverEntries.add(
+        ImportCoverMatchEntry(
+          entryId: entryId,
+          title: item.title,
+          artist: item.artist,
+        ),
+      );
 
       if (item.subtitlePath != null) {
         final ext = item.subtitlePath!.split('.').last.toLowerCase();
@@ -301,16 +497,19 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     ref.read(recentlyImportedEntryIdsProvider.notifier).state =
         importedEntryIds;
 
-    return importedEntryIds;
+    return coverEntries;
   }
 
-  Future<void> reset() async {
-    await _cleanupPreview(state.preview);
+  /// 结果页按钮：清理 ZIP 缓存并重置状态。
+  Future<void> finishImportSession() async {
+    await _cleanupDeferredPreviewIfNeeded();
     state = _importState(status: ImportStatus.idle);
   }
 
-  /// 后台逐个为导入的音频生成共鸣信号文件（fire-and-forget）。
-  /// 失败不影响主流程，仅记录日志。
+  Future<void> reset() async {
+    await finishImportSession();
+  }
+
   void _preGenerateSignalFiles(List<int> entryIds) {
     if (entryIds.isEmpty) return;
 
@@ -322,7 +521,6 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     () async {
       for (final entryId in entryIds) {
         try {
-          // 已有信号文件则跳过
           final existing = await repo.getSignalFilePathForEntry(entryId);
           if (existing != null) continue;
 
@@ -344,9 +542,25 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     }();
   }
 
+  Future<void> _cleanupDeferredPreviewIfNeeded() async {
+    if (!state.deferPreviewCleanup) {
+      return;
+    }
+    await _cleanupPreview(state.preview);
+  }
+
   Future<void> _cleanupPreview(ImportPreview? preview) async {
     if (preview == null) return;
     final importSvc = await ref.read(importServiceProvider.future);
     await importSvc.cleanupPreview(preview);
+  }
+
+  Future<void> _deleteFileIfExists(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
   }
 }
