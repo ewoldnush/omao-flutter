@@ -55,4 +55,6 @@ class UnityToFlutterMessages {
   static const storyEntered = 'storyEntered';
   static const requestNextStory = 'requestNextStory';
   static const unityReady = 'unityReady';
+  static const configReady = 'configReady';
+  static const requestUserProgress = 'requestUserProgress';
 }
