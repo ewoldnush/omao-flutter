@@ -155,9 +155,10 @@ Future<bool?> showOmaoConfirmDialog(
 }) {
   return showDialog<bool>(
     context: context,
+    useRootNavigator: true,
     barrierDismissible: barrierDismissible,
     builder:
-        (_) => OmaoDialogFrame(
+        (dialogContext) => OmaoDialogFrame(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
             child: Column(
@@ -189,7 +190,7 @@ Future<bool?> showOmaoConfirmDialog(
                     Expanded(
                       child: OmaoDialogActionButton(
                         label: cancelLabel,
-                        onTap: () => Navigator.of(context).pop(false),
+                        onTap: () => Navigator.of(dialogContext).pop(false),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -197,7 +198,7 @@ Future<bool?> showOmaoConfirmDialog(
                       child: OmaoDialogActionButton(
                         label: confirmLabel,
                         filled: confirmFilled,
-                        onTap: () => Navigator.of(context).pop(true),
+                        onTap: () => Navigator.of(dialogContext).pop(true),
                       ),
                     ),
                   ],

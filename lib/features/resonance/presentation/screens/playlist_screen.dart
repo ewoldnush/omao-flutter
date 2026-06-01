@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../application/providers/player_providers.dart';
@@ -24,11 +25,7 @@ class PlaylistScreen extends ConsumerWidget {
         await notifier.playPlaylistItem(uid);
       } catch (error) {
         if (!context.mounted) return;
-        OmaoToast.show(
-          context,
-          error.errorDisplayMessage,
-          isSuccess: false,
-        );
+        OmaoToast.show(context, error.errorDisplayMessage, isSuccess: false);
       }
     }
 
@@ -157,77 +154,18 @@ class PlaylistScreen extends ConsumerWidget {
     };
   }
 
-  void _showClearDialog(BuildContext context, WidgetRef ref) {
-    showDialog(
-      context: context,
-      builder:
-          (ctx) => Dialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    AppColors.primary.withValues(alpha: 0.08),
-                    Colors.white,
-                  ],
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    '清空播放列表',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    '确定要删除当前播放队列吗？',
-                    style: TextStyle(fontSize: 15, color: Color(0xFF1C1B1F)),
-                  ),
-                  const SizedBox(height: 24),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _DialogButton(
-                          label: '取消',
-                          onTap: () => Navigator.of(ctx).pop(),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _DialogButton(
-                          label: '清空',
-                          isPrimary: true,
-                          onTap: () async {
-                            await ref
-                                .read(playerStateNotifierProvider.notifier)
-                                .clearPlaylist();
-                            if (ctx.mounted) {
-                              Navigator.of(ctx).pop();
-                            }
-                            if (context.mounted) {
-                              Navigator.of(context).maybePop();
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
+  Future<void> _showClearDialog(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showOmaoConfirmDialog(
+      context,
+      title: '清空播放列表',
+      message: '确定要删除当前播放队列吗？',
+      confirmLabel: '清空',
     );
+    if (confirmed != true) return;
+    await ref.read(playerStateNotifierProvider.notifier).clearPlaylist();
+    if (context.mounted) {
+      Navigator.of(context).maybePop();
+    }
   }
 }
 
@@ -311,42 +249,6 @@ class _PlaylistItem extends StatelessWidget {
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DialogButton extends StatelessWidget {
-  const _DialogButton({
-    required this.label,
-    required this.onTap,
-    this.isPrimary = false,
-  });
-
-  final String label;
-  final VoidCallback onTap;
-  final bool isPrimary;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 44,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: isPrimary ? null : const Color(0xFFF0F0F0),
-          gradient: isPrimary ? AppColors.purpleButtonGradient : null,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: isPrimary ? FontWeight.w600 : FontWeight.w400,
-            color: isPrimary ? Colors.white : const Color(0xFF1C1B1F),
           ),
         ),
       ),

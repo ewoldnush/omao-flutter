@@ -72,21 +72,21 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
   Widget build(BuildContext context) {
     return OmaoDialogFrame(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+        padding: const EdgeInsets.fromLTRB(38, 38, 38, 38),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               widget.title,
               style: const TextStyle(
-                fontSize: 16,
+                fontSize: 15,
                 fontWeight: FontWeight.w500,
-                color: Color(0xFF1C1B1F),
+                color: Color(0xFF020202),
               ),
             ),
             const SizedBox(height: 18),
             _buildTextField(),
-            const SizedBox(height: 22),
+            const SizedBox(height: 28),
             Row(
               children: [
                 Expanded(
@@ -119,69 +119,56 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
 
   Widget _buildTextField() {
     const inputTextStyle = TextStyle(
-      fontSize: 14,
-      height: 1.2,
-      color: AppColors.textPrimary,
+      color: Color(0xFF2F2F33),
+      fontSize: 16,
+      fontWeight: FontWeight.w400,
     );
 
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 46),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFD9D9DD)),
-        ),
-        child: TextField(
-          controller: _controller,
-          focusNode: _focusNode,
-          autofocus: true,
-          maxLines: 1,
-          cursorColor: AppColors.primary,
-          cursorHeight: 18,
-          style: inputTextStyle,
-          textAlignVertical: TextAlignVertical.center,
-          strutStyle: const StrutStyle(
-            fontSize: 14,
-            height: 1.2,
-            forceStrutHeight: true,
-          ),
-          textInputAction: TextInputAction.done,
-          onSubmitted:
-              (_) =>
-                  _canConfirm
-                      ? Navigator.of(context).pop(_controller.text.trim())
-                      : null,
-          decoration: InputDecoration(
-            hintText: widget.hintText,
-            hintStyle: inputTextStyle.copyWith(color: AppColors.textHint),
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 12,
-            ),
-            suffixIcon:
-                _controller.text.isEmpty
-                    ? null
-                    : IconButton(
-                      onPressed: _controller.clear,
-                      splashRadius: 18,
-                      padding: const EdgeInsets.all(8),
-                      icon: AppIcons.asset(
-                        AppIcons.close2,
-                        width: 18,
-                        height: 18,
-                      ),
-                    ),
-            suffixIconConstraints: const BoxConstraints(
-              minWidth: 40,
-              minHeight: 40,
+    return Container(
+      height: 48,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0x2A6F6F76), width: 1),
+      ),
+      padding: const EdgeInsets.only(left: 16),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _controller,
+              focusNode: _focusNode,
+              autofocus: true,
+              maxLines: 1,
+              cursorColor: AppColors.primary,
+              cursorHeight: 18,
+              style: inputTextStyle,
+              textAlignVertical: TextAlignVertical.center,
+              textInputAction: TextInputAction.done,
+              onSubmitted:
+                  (_) =>
+                      _canConfirm
+                          ? Navigator.of(context).pop(_controller.text.trim())
+                          : null,
+              decoration: InputDecoration(
+                hintText: widget.hintText,
+                hintStyle: inputTextStyle.copyWith(
+                  color: const Color(0xFF8D8D92),
+                ),
+                border: InputBorder.none,
+                isCollapsed: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 14),
+              ),
             ),
           ),
-        ),
+          if (_controller.text.isNotEmpty)
+            IconButton(
+              onPressed: _controller.clear,
+              splashRadius: 18,
+              padding: const EdgeInsets.all(8),
+              icon: AppIcons.asset(AppIcons.close2, width: 18, height: 18),
+            ),
+        ],
       ),
     );
   }
