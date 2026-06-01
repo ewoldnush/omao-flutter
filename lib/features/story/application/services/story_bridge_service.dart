@@ -23,6 +23,7 @@ class StoryBridgeService {
     required void Function(String characterId, String storyId)
     invalidateStoryProgress,
     required void Function(String storyId) invalidateStoryCheckpoints,
+    Future<void> Function()? onAfterUnityShown,
   }) : _sendToUnity = sendToUnity,
        _showUnity = showUnity,
        _showFlutter = showFlutter,
@@ -31,7 +32,8 @@ class StoryBridgeService {
        _signalArbitrator = signalArbitrator,
        _pauseResonancePlayback = pauseResonancePlayback,
        _invalidateStoryProgress = invalidateStoryProgress,
-       _invalidateStoryCheckpoints = invalidateStoryCheckpoints {
+       _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
+       _onAfterUnityShown = onAfterUnityShown {
     _unitySubscription = unityMessages.listen(
       handleUnityMessage,
       onError: (Object error, StackTrace stackTrace) {
@@ -54,6 +56,7 @@ class StoryBridgeService {
   final void Function(String characterId, String storyId)
   _invalidateStoryProgress;
   final void Function(String storyId) _invalidateStoryCheckpoints;
+  final Future<void> Function()? _onAfterUnityShown;
 
   late final StreamSubscription<UnityMessage> _unitySubscription;
 
@@ -276,6 +279,10 @@ class StoryBridgeService {
     );
   }
 
+  /// Pushes cached [bluetoothState] + [bluetoothToggle] to Unity (e.g. after
+  /// Unity is visible or sends [unityReady]).
+  Future<void> publishBluetoothUiStateToUnity() => _sendCachedBluetoothState();
+
   Future<void> setBluetoothEnabled(bool enabled) async {
     _bluetoothEnabled = enabled;
 
@@ -352,18 +359,15 @@ class StoryBridgeService {
   }
 
   Future<void> _sendCachedBluetoothState() async {
-    final connected = _lastBluetoothConnected;
-    if (connected != null) {
-      await _sendToUnity(
-        UnityMessage(
-          type: FlutterToUnityMessages.bluetoothState,
-          data: {
-            'connected': connected,
-            'deviceModel': _lastBluetoothDeviceModel,
-          },
-        ),
-      );
-    }
+    await _sendToUnity(
+      UnityMessage(
+        type: FlutterToUnityMessages.bluetoothState,
+        data: {
+          'connected': _lastBluetoothConnected ?? false,
+          'deviceModel': _lastBluetoothDeviceModel,
+        },
+      ),
+    );
 
     await _sendToUnity(
       UnityMessage(
@@ -410,6 +414,12 @@ class StoryBridgeService {
       switch (message.type) {
         case UnityToFlutterMessages.bluetoothSignal:
           _handleBluetoothSignal(message.data);
+          break;
+        case UnityToFlutterMessages.bluetoothToggle:
+          await _handleBluetoothToggle(message.data);
+          break;
+        case UnityToFlutterMessages.unityReady:
+          await _onAfterUnityShown?.call();
           break;
         case UnityToFlutterMessages.bluetoothSignalEnded:
           _signalArbitrator.releaseSource(SignalSource.story);
@@ -498,6 +508,23 @@ class StoryBridgeService {
           '[Story] storyEntered: progress sync failed: $error',
         );
       }
+    }
+
+    try {
+      await _onAfterUnityShown?.call();
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[Story] sync bluetooth UI after storyEntered failed: $error',
+      );
+      AppLogger().debug('[Story] storyEntered bluetooth stackTrace: $stackTrace');
+    }
+  }
+
+  Future<void> _handleBluetoothToggle(Map<String, dynamic> data) async {
+    final enabled = _readBool(data, const ['enabled']) ?? true;
+    _bluetoothEnabled = enabled;
+    if (!enabled) {
+      _signalArbitrator.releaseSource(SignalSource.story);
     }
   }
 
