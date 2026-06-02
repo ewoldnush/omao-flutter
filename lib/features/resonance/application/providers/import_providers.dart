@@ -54,6 +54,7 @@ class ImportState {
     this.importedEntries = const [],
     this.coverMatchDraft = const {},
     this.activeCoverMatchId,
+    this.showCoverMatchEntryOnResult = false,
   });
 
   final ImportStatus status;
@@ -72,6 +73,9 @@ class ImportState {
   /// 封面 id -> 已选音频 entryId（内存草稿，确认匹配后持久化）。
   final Map<String, Set<int>> coverMatchDraft;
   final String? activeCoverMatchId;
+
+  /// 从封面匹配页（跳过/完成）进入结果页时为 true，用于展示封面匹配入口卡片。
+  final bool showCoverMatchEntryOnResult;
 
   ImportState copyWith({
     ImportStatus? status,
@@ -93,6 +97,7 @@ class ImportState {
     Map<String, Set<int>>? coverMatchDraft,
     String? activeCoverMatchId,
     bool clearActiveCoverMatchId = false,
+    bool? showCoverMatchEntryOnResult,
   }) {
     return ImportState(
       status: status ?? this.status,
@@ -113,6 +118,8 @@ class ImportState {
           clearActiveCoverMatchId
               ? null
               : (activeCoverMatchId ?? this.activeCoverMatchId),
+      showCoverMatchEntryOnResult:
+          showCoverMatchEntryOnResult ?? this.showCoverMatchEntryOnResult,
     );
   }
 
@@ -147,6 +154,7 @@ ImportState _importState({
   List<ImportCoverMatchEntry> importedEntries = const [],
   Map<String, Set<int>> coverMatchDraft = const {},
   String? activeCoverMatchId,
+  bool showCoverMatchEntryOnResult = false,
 }) => ImportState(
   status: status,
   preview: preview,
@@ -160,6 +168,7 @@ ImportState _importState({
   importedEntries: importedEntries,
   coverMatchDraft: coverMatchDraft,
   activeCoverMatchId: activeCoverMatchId,
+  showCoverMatchEntryOnResult: showCoverMatchEntryOnResult,
 );
 
 @riverpod
@@ -386,11 +395,23 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     backFromCoverMediaSelection();
   }
 
-  /// 跳过封面匹配，进入结果页（保留临时文件待结果页清理）。
+  /// 跳过封面匹配：不做映射持久化，直接进入结果页（保留草稿与 ZIP 缓存）。
   void skipCoverMatching() {
     if (state.result == null) return;
     state = state.copyWith(
       status: ImportStatus.done,
+      clearActiveCoverMatchId: true,
+      showCoverMatchEntryOnResult: true,
+    );
+  }
+
+  /// 从结果页重新进入封面匹配页，保留上次草稿选择。
+  void reopenCoverMatching() {
+    if (!state.showCoverMatchEntryOnResult || state.coverImages.isEmpty) {
+      return;
+    }
+    state = state.copyWith(
+      status: ImportStatus.coverMatching,
       clearActiveCoverMatchId: true,
     );
   }

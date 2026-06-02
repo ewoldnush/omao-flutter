@@ -148,6 +148,11 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     if (importState.status == ImportStatus.done && importState.result != null) {
       return _ImportResultView(
         result: importState.result!,
+        showCoverMatchEntry: importState.showCoverMatchEntryOnResult,
+        onOpenCoverMatching:
+            () => ref
+                .read(importProgressNotifierProvider.notifier)
+                .reopenCoverMatching(),
         onImportAgain:
             () => ref
                 .read(importProgressNotifierProvider.notifier)
@@ -552,11 +557,15 @@ class _ImportPreviewView extends StatelessWidget {
 class _ImportResultView extends StatelessWidget {
   const _ImportResultView({
     required this.result,
+    required this.showCoverMatchEntry,
+    required this.onOpenCoverMatching,
     required this.onImportAgain,
     required this.onFinish,
   });
 
   final ImportResult result;
+  final bool showCoverMatchEntry;
+  final VoidCallback onOpenCoverMatching;
   final VoidCallback onImportAgain;
   final VoidCallback onFinish;
 
@@ -621,6 +630,19 @@ class _ImportResultView extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (showCoverMatchEntry) ...[
+                  const SizedBox(height: 22),
+                  _SourceCard(
+                    iconWidget: AppIcons.icon(
+                      AppIcons.importCorver,
+                      size: 24,
+                      color: AppColors.primary,
+                    ),
+                    title: '封面匹配',
+                    subtitle: '因封面命名与音频不匹配需要手动匹配音频封面',
+                    onTap: onOpenCoverMatching,
+                  ),
+                ],
                 if (result.failed.isNotEmpty) ...[
                   const SizedBox(height: 22),
                   const Text(
@@ -1046,8 +1068,8 @@ class _SourceCard extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                width: 54,
-                height: 54,
+                width: 44,
+                height: 44,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: const Color(0xFFF1EBFA),
@@ -1082,7 +1104,7 @@ class _SourceCard extends StatelessWidget {
               ),
               AppIcons.icon(
                 AppIcons.importArrow,
-                size: 24,
+                size: 22,
                 color: AppColors.textHint,
               ),
             ],

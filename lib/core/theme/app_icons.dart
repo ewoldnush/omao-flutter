@@ -60,6 +60,7 @@ class AppIcons {
   static const archiveFile = '$_base/导入文件.svg';
   static const importArrow = '$_base/导入右边箭头.svg';
   static const importCorver = '$_base/导入封面匹配.svg';
+  static const importSearchDelete = '$_base/导入搜索清空.svg';
 
   // Device controls
   static const settings = '$_base/设置.svg';
