@@ -683,7 +683,7 @@ class _AllEntriesTabState extends ConsumerState<_AllEntriesTab> {
         mainAxisSize: MainAxisSize.min,
         children: [
           AppIcons.icon(
-            AppIcons.send01,
+            AppIcons.send02,
             size: 64,
             color: const Color(0xFF79747E).withValues(alpha: 0.5),
           ),
