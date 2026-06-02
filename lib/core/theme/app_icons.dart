@@ -57,6 +57,9 @@ class AppIcons {
   static const translate = '$_base/翻译.svg';
   static const file = '$_base/文件.svg';
   static const archive = '$_base/压缩包.svg';
+  static const archiveFile = '$_base/导入文件.svg';
+  static const importArrow = '$_base/导入右边箭头.svg';
+  static const importCorver = '$_base/导入封面匹配.svg';
 
   // Device controls
   static const settings = '$_base/设置.svg';
@@ -80,6 +83,7 @@ class AppIcons {
   static const logout = '$_base/logout.svg';
   static const phoneCall = '$_base/phone-call.svg';
   static const send01 = '$_base/send-01.svg';
+  static const send02 = '$_base/send-02.svg';
   static const infoCircle = '$_base/information-circle-contained.svg';
   static const fileEdit = '$_base/file-edit.svg';
   static const fileEye = '$_base/file-eye.svg';

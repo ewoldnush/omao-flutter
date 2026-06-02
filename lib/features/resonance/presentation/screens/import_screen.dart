@@ -68,6 +68,15 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                         Expanded(
                           child: AnimatedSwitcher(
                             duration: const Duration(milliseconds: 220),
+                            layoutBuilder: (currentChild, previousChildren) {
+                              return Stack(
+                                alignment: Alignment.topCenter,
+                                children: [
+                                  ...previousChildren,
+                                  if (currentChild != null) currentChild,
+                                ],
+                              );
+                            },
                             child: _buildBody(importState),
                           ),
                         ),
@@ -263,6 +272,7 @@ class _ImportSourceView extends StatelessWidget {
       key: const ValueKey('source'),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
@@ -284,8 +294,9 @@ class _ImportSourceView extends StatelessWidget {
           ),
           const SizedBox(height: 22),
           _SourceCard(
-            iconWidget: const Icon(
-              Icons.audio_file_outlined,
+            iconWidget: AppIcons.icon(
+              AppIcons.archiveFile,
+              size: 24,
               color: AppColors.primary,
             ),
             title: '文件导入',
@@ -551,108 +562,116 @@ class _ImportResultView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
+    return Column(
       key: const ValueKey('result'),
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEDE7FF),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child:
-                    result.hasFailures
-                        ? AppIcons.icon(
-                          AppIcons.infoCircle,
-                          size: 28,
-                          color: AppColors.primary,
-                        )
-                        : AppIcons.icon(
-                          AppIcons.circleCheck,
-                          size: 28,
-                          color: AppColors.primary,
-                        ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  result.hasFailures ? '导入完成，存在部分失败' : '导入完成',
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              _ResultStatCard(
-                label: '成功',
-                value: result.succeeded.length.toString(),
-              ),
-              const SizedBox(width: 12),
-              _ResultStatCard(
-                label: '失败',
-                value: result.failed.length.toString(),
-                accent: AppColors.error,
-              ),
-            ],
-          ),
-          if (result.failed.isNotEmpty) ...[
-            const SizedBox(height: 22),
-            const Text(
-              '失败原因',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 10),
-            ...result.failed.map(
-              (failure) => Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFF0D7D7)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Text(
-                      failure.fileName,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      failure.reason,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        height: 1.45,
-                        color: AppColors.textSecondary,
+                    // Container(
+                    //   width: 52,
+                    //   height: 52,
+                    //   decoration: BoxDecoration(
+                    //     color: const Color(0xFFEDE7FF),
+                    //     borderRadius: BorderRadius.circular(18),
+                    //   ),
+                    //   child:
+                    //       result.hasFailures
+                    //           ? AppIcons.icon(
+                    //             AppIcons.infoCircle,
+                    //             size: 28,
+                    //             color: AppColors.primary,
+                    //           )
+                    //           : AppIcons.icon(
+                    //             AppIcons.circleCheck,
+                    //             size: 28,
+                    //             color: AppColors.primary,
+                    //           ),
+                    // ),
+                    // const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        result.hasFailures ? '导入完成，存在部分失败' : '导入完成！',
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    _ResultStatCard(
+                      label: '成功',
+                      value: result.succeeded.length.toString(),
+                    ),
+                    const SizedBox(width: 12),
+                    _ResultStatCard(
+                      label: '失败',
+                      value: result.failed.length.toString(),
+                      accent: AppColors.error,
+                    ),
+                  ],
+                ),
+                if (result.failed.isNotEmpty) ...[
+                  const SizedBox(height: 22),
+                  const Text(
+                    '失败原因',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ...result.failed.map(
+                    (failure) => Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: const Color(0xFFF0D7D7)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            failure.fileName,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            failure.reason,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              height: 1.45,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
-          ],
-          const SizedBox(height: 10),
-          Row(
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: Row(
             children: [
               Expanded(
                 child: OutlinedButton(
@@ -691,8 +710,8 @@ class _ImportResultView extends StatelessWidget {
               ),
             ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -1029,9 +1048,10 @@ class _SourceCard extends StatelessWidget {
               Container(
                 width: 54,
                 height: 54,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: const Color(0xFFF1EBFA),
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(14),
                 ),
                 child: iconWidget,
               ),
@@ -1061,7 +1081,7 @@ class _SourceCard extends StatelessWidget {
                 ),
               ),
               AppIcons.icon(
-                AppIcons.arrowRight,
+                AppIcons.importArrow,
                 size: 24,
                 color: AppColors.textHint,
               ),
