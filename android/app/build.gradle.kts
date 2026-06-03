@@ -43,7 +43,9 @@ android {
 
 dependencies {
     implementation("com.google.mlkit:translate:17.0.3")
-    implementation(files("../unityLibrary/unityLibrary-release.aar"))
+    implementation(fileTree("../unityLibrary") {
+            include("unityLibrary-*.aar")
+        })
     implementation(files("../unityLibrary/libs/TDAnalytics.aar"))
     implementation(files("../unityLibrary/libs/TDCore.aar"))
     implementation(files("../unityLibrary/libs/ThinkingSDK-thirdparty.aar"))
