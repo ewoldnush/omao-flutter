@@ -268,6 +268,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
                       title: '摇摆设置',
                       headerIconAsset: ControllerAssets.swingTag,
                       waveformIconAsset: ControllerAssets.swingItemTag,
+                      waveformSelectedAnimationAsset:
+                          ControllerAssets.swingItemAnimation,
                       waveformPages: swingPages,
                       selectedPageIndex: swingSelection.pageIndex,
                       selectedItemIndex: swingSelection.itemIndex,
@@ -300,6 +302,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
                       title: '震动设置',
                       headerIconAsset: ControllerAssets.vibratingTag,
                       waveformIconAsset: ControllerAssets.vibratingItemTag,
+                      waveformSelectedAnimationAsset:
+                          ControllerAssets.vibratingItemAnimation,
                       waveformPages: vibrationPages,
                       selectedPageIndex: vibrationSelection.pageIndex,
                       selectedItemIndex: vibrationSelection.itemIndex,

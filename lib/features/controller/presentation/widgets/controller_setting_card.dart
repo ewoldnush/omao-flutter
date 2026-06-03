@@ -15,6 +15,7 @@ class ControllerSettingCard extends StatefulWidget {
     required this.title,
     required this.headerIconAsset,
     required this.waveformIconAsset,
+    this.waveformSelectedAnimationAsset,
     required this.waveformPages,
     required this.selectedPageIndex,
     required this.selectedItemIndex,
@@ -30,6 +31,9 @@ class ControllerSettingCard extends StatefulWidget {
   final String title;
   final String headerIconAsset;
   final String waveformIconAsset;
+
+  /// 波形 item 选中时播放的 WebP 动画；未选中时使用 [waveformIconAsset]。
+  final String? waveformSelectedAnimationAsset;
   final List<List<ControllerWaveformItemData>> waveformPages;
   final int selectedPageIndex;
   final int selectedItemIndex;
@@ -222,11 +226,13 @@ class _ControllerSettingCardState extends State<ControllerSettingCard> {
                                               mainAxisAlignment:
                                                   MainAxisAlignment.center,
                                               children: [
-                                                Image.asset(
-                                                  widget.waveformIconAsset,
-                                                  width: 20,
-                                                  height: 20,
-                                                  fit: BoxFit.contain,
+                                                _WaveformItemIcon(
+                                                  isSelected: isSelected,
+                                                  staticIconAsset:
+                                                      widget.waveformIconAsset,
+                                                  animationAsset:
+                                                      widget
+                                                          .waveformSelectedAnimationAsset,
                                                 ),
                                                 const SizedBox(width: 8),
                                                 Flexible(
@@ -304,6 +310,52 @@ class _ControllerSettingCardState extends State<ControllerSettingCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 波形 item 图标：选中时播放 WebP 动画，未选中显示静态 PNG。
+class _WaveformItemIcon extends StatelessWidget {
+  const _WaveformItemIcon({
+    required this.isSelected,
+    required this.staticIconAsset,
+    this.animationAsset,
+  });
+
+  final bool isSelected;
+  final String staticIconAsset;
+  final String? animationAsset;
+
+  @override
+  Widget build(BuildContext context) {
+    final showAnimation =
+        isSelected &&
+        animationAsset != null &&
+        animationAsset!.isNotEmpty;
+
+    return SizedBox(
+      width: 20,
+      height: 20,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        child:
+            showAnimation
+                ? Image.asset(
+                  animationAsset!,
+                  key: const ValueKey('waveform-item-animation'),
+                  width: 20,
+                  height: 20,
+                  fit: BoxFit.contain,
+                  gaplessPlayback: true,
+                )
+                : Image.asset(
+                  staticIconAsset,
+                  key: const ValueKey('waveform-item-static'),
+                  width: 20,
+                  height: 20,
+                  fit: BoxFit.contain,
+                ),
       ),
     );
   }

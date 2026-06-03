@@ -50,9 +50,11 @@ class ControllerAssets {
       'assets/figma/controller/icon_strength_progress_bg.png';
   static const swingTag = 'assets/figma/controller/icon_swing_tag.png';
   static const swingItemTag = 'assets/figma/controller/icon_swing_item_tag.png';
+  static const swingItemAnimation = 'assets/figma/controller/swing.webp';
   static const vibratingTag = 'assets/figma/controller/icon_vibrating_tag.png';
   static const vibratingItemTag =
       'assets/figma/controller/icon_vibrating_item_tag.png';
+  static const vibratingItemAnimation = 'assets/figma/controller/vibrate.webp';
   static const waveformBg = 'assets/figma/controller/icon_new_waveform_bg.png';
   static const waveformSlider = 'assets/figma/controller/icon_controller_slider.png';
   static const waveformAdd = 'assets/figma/controller/icon_wave_add.png';
