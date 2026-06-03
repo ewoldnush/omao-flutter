@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
+import '../../application/models/import_cover_match.dart';
 import '../../application/models/import_preview.dart';
 import '../../application/providers/import_providers.dart';
 import '../../domain/models/import_result.dart';
@@ -28,12 +29,32 @@ class ImportScreen extends ConsumerStatefulWidget {
 
 class _ImportScreenState extends ConsumerState<ImportScreen> {
   final _passwordController = TextEditingController();
+  final _mediaSearchController = TextEditingController();
   bool _useZipPassword = false;
+  bool _showMediaSearchBar = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _mediaSearchController.addListener(() => setState(() {}));
+  }
 
   @override
   void dispose() {
     _passwordController.dispose();
+    _mediaSearchController.dispose();
     super.dispose();
+  }
+
+  void _resetMediaSearch() {
+    _mediaSearchController.clear();
+    if (_showMediaSearchBar) {
+      setState(() => _showMediaSearchBar = false);
+    }
+  }
+
+  void _openMediaSearch() {
+    setState(() => _showMediaSearchBar = true);
   }
 
   @override
@@ -51,7 +72,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
           SafeArea(
             child: Column(
               children: [
-                _buildTopBar(context, importState),
+                _buildHeader(context, importState),
                 Expanded(
                   child: Container(
                     width: double.infinity,
@@ -92,19 +113,63 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     );
   }
 
-  Widget _buildTopBar(BuildContext context, ImportState importState) {
+  Widget _buildHeader(BuildContext context, ImportState importState) {
+    final isMediaSelect =
+        importState.status == ImportStatus.coverMatchMedia &&
+        importState.activeCoverMatchId != null;
+    final showSearch = isMediaSelect && _showMediaSearchBar;
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) {
+        return FadeTransition(
+          opacity: animation,
+          child: SizeTransition(
+            sizeFactor: animation,
+            axisAlignment: -1,
+            child: child,
+          ),
+        );
+      },
+      child:
+          showSearch
+              ? _buildSearchView(
+                key: const ValueKey('media-search-bar'),
+              )
+              : _buildTopBar(
+                context,
+                importState,
+                key: const ValueKey('import-top-bar'),
+              ),
+    );
+  }
+
+  Widget _buildTopBar(
+    BuildContext context,
+    ImportState importState, {
+    Key? key,
+  }) {
     final isCoverPhase =
         importState.status == ImportStatus.coverMatching ||
         importState.status == ImportStatus.coverMatchMedia;
+    final isMediaSelect =
+        importState.status == ImportStatus.coverMatchMedia &&
+        importState.activeCoverMatchId != null;
     final title = isCoverPhase ? '封面匹配' : '资源导入';
     final onBack =
         importState.status == ImportStatus.coverMatchMedia
-            ? () => ref
-                .read(importProgressNotifierProvider.notifier)
-                .backFromCoverMediaSelection()
+            ? () {
+              _resetMediaSearch();
+              ref
+                  .read(importProgressNotifierProvider.notifier)
+                  .backFromCoverMediaSelection();
+            }
             : null;
 
     return Padding(
+      key: key,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 18),
       child: Row(
         children: [
@@ -122,7 +187,85 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
           ),
           _buildCircleButton(
             iconWidget: AppIcons.icon(AppIcons.search01, size: 24),
-            onPressed: () => ImportInstructionSheet.show(context),
+            onPressed:
+                isMediaSelect
+                    ? _openMediaSearch
+                    : () => ImportInstructionSheet.show(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchView({Key? key}) {
+    final hasQuery = _mediaSearchController.text.isNotEmpty;
+
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 18),
+      child: Row(
+        children: [
+          Expanded(
+            child: Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.28),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  AppIcons.icon(
+                    AppIcons.search01,
+                    size: 20,
+                    color: Colors.white,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _mediaSearchController,
+                      autofocus: true,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        color: Colors.white,
+                      ),
+                      cursorColor: Colors.white,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        hintText: '搜索文件中的音频',
+                        hintStyle: TextStyle(
+                          fontSize: 15,
+                          color: Color(0xCCFFFFFF),
+                        ),
+                        contentPadding: EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                  ),
+                  if (hasQuery)
+                    GestureDetector(
+                      onTap: _mediaSearchController.clear,
+                      child: AppIcons.icon(
+                        AppIcons.importSearchDelete,
+                        size: 18,
+                        color: Colors.white,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          GestureDetector(
+            onTap: _resetMediaSearch,
+            child: const Text(
+              '取消',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                color: Colors.white,
+              ),
+            ),
           ),
         ],
       ),
@@ -173,14 +316,18 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       return _ImportSelectMediaView(
         state: importState,
         coverId: importState.activeCoverMatchId!,
+        searchQuery: _mediaSearchController.text,
         onToggle:
             (entryId) => ref
                 .read(importProgressNotifierProvider.notifier)
                 .toggleCoverMediaSelection(entryId),
         onConfirm:
-            () => ref
-                .read(importProgressNotifierProvider.notifier)
-                .confirmCoverMediaSelection(),
+            () {
+              _resetMediaSearch();
+              ref
+                  .read(importProgressNotifierProvider.notifier)
+                  .confirmCoverMediaSelection();
+            },
       );
     }
 
@@ -192,9 +339,12 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                 .read(importProgressNotifierProvider.notifier)
                 .skipCoverMatching(),
         onOpenCover:
-            (coverId) => ref
-                .read(importProgressNotifierProvider.notifier)
-                .openCoverMediaSelection(coverId),
+            (coverId) {
+              _resetMediaSearch();
+              ref
+                  .read(importProgressNotifierProvider.notifier)
+                  .openCoverMediaSelection(coverId);
+            },
         onConfirm:
             () => ref
                 .read(importProgressNotifierProvider.notifier)
@@ -880,18 +1030,31 @@ class _ImportSelectMediaView extends StatelessWidget {
   const _ImportSelectMediaView({
     required this.state,
     required this.coverId,
+    required this.searchQuery,
     required this.onToggle,
     required this.onConfirm,
   });
 
   final ImportState state;
   final String coverId;
+  final String searchQuery;
   final ValueChanged<int> onToggle;
   final VoidCallback onConfirm;
+
+  List<ImportCoverMatchEntry> _filteredEntries() {
+    final query = searchQuery.trim();
+    if (query.isEmpty) {
+      return state.importedEntries;
+    }
+    return state.importedEntries
+        .where((entry) => entry.title.contains(query))
+        .toList(growable: false);
+  }
 
   @override
   Widget build(BuildContext context) {
     final selectedIds = state.selectedEntryIdsForCover(coverId);
+    final entries = _filteredEntries();
 
     return Column(
       key: ValueKey('cover-media-$coverId'),
@@ -899,10 +1062,10 @@ class _ImportSelectMediaView extends StatelessWidget {
         Expanded(
           child: ListView.separated(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            itemCount: state.importedEntries.length,
+            itemCount: entries.length,
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (context, index) {
-              final entry = state.importedEntries[index];
+              final entry = entries[index];
               final claimedElsewhere = state.isEntryClaimedByOtherCover(
                 entry.entryId,
                 coverId,
