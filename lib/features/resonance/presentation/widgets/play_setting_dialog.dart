@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/app_icons.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/play_settings_providers.dart';
 import '../../application/providers/player_providers.dart';
@@ -198,10 +199,13 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
                 width: 1,
               ),
             ),
-            child: Image.asset(
-              _repeatItemIcon(mode, isSelected),
-              width: 22,
-              height: 22,
+            child: AppIcons.icon(
+              _repeatItemIconPath(mode),
+              size: 22,
+              color:
+                  isSelected
+                      ? Colors.white
+                      : const Color(0xFF797979),
             ),
           ),
           const SizedBox(height: 6),
@@ -224,28 +228,13 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     );
   }
 
-  /// 播放模式 item 图标资源路径映射。
-  /// 选中态使用 _select 版本,未选中使用 _defalut/_default 版本
-  /// (asset 文件名 listone/sequential 是 defalut 拼写,single/shuffle 是 default)。
-  String _repeatItemIcon(RepeatMode mode, bool isSelected) {
-    const base = 'assets/figma/player';
+  /// 播放模式 item 图标（SVG，选中/未选中通过颜色区分）。
+  String _repeatItemIconPath(RepeatMode mode) {
     return switch (mode) {
-      RepeatMode.listOne =>
-        isSelected
-            ? '$base/icon_repeat_listone_select.png'
-            : '$base/icon_repeat_listone_defalut.png',
-      RepeatMode.sequential =>
-        isSelected
-            ? '$base/icon_repeat_sequential_select.png'
-            : '$base/icon_repeat_sequential_defalut.png',
-      RepeatMode.single =>
-        isSelected
-            ? '$base/icon_repeat_single_select.png'
-            : '$base/icon_repeat_single_default.png',
-      RepeatMode.shuffle =>
-        isSelected
-            ? '$base/icon_repeat_shuffle_select.png'
-            : '$base/icon_repeat_shuffle_default.png',
+      RepeatMode.listOne => AppIcons.listOne,
+      RepeatMode.sequential => AppIcons.sequential,
+      RepeatMode.single => AppIcons.single,
+      RepeatMode.shuffle => AppIcons.shuffle,
     };
   }
 

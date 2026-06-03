@@ -25,11 +25,15 @@ class AppIcons {
   static const play = '$_base/play.svg';
   static const pause = '$_base/pause.svg';
   static const play2 = '$_base/play2.svg';
-  static const shuffle = '$_base/shuffle.svg';
+  // static const shuffle = '$_base/shuffle.svg';
   static const refresh1 = '$_base/refresh-1.svg';
   static const refresh2 = '$_base/refresh-2.svg';
   static const playlist = '$_base/Playlist.svg';
   static const note = '$_base/note.svg';
+  static const listOne = '$_base/列表一次.svg';
+  static const sequential = '$_base/列表循环.svg';
+  static const single = '$_base/单曲循环.svg';
+  static const shuffle = '$_base/随机播放.svg';
 
   // Sort
   static const sort = '$_base/排序.svg';
