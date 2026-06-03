@@ -74,31 +74,20 @@ class PlayerControls extends ConsumerWidget {
     );
   }
 
-  /// 根据当前播放模式构建按钮图标。
-  /// listOne 没有 SVG 资源,改用紫色 PNG 资源 + Opacity 模拟禁用态;
-  /// 其余三种走原有 SVG 图标 + AppIcons.icon 色彩注入。
+  /// 根据当前播放模式构建按钮图标（SVG，与 PlaySettingDialog 资源一致）。
   Widget _repeatIcon(RepeatMode mode, {required bool enabled}) {
-    if (mode == RepeatMode.listOne) {
-      return Opacity(
-        opacity: enabled ? 1.0 : 0.45,
-        child: Image.asset(
-          'assets/figma/player/icon_repeat_listone_select.png',
-          width: 24,
-          height: 24,
-        ),
-      );
-    }
-
     final svgPath = switch (mode) {
-      RepeatMode.sequential => AppIcons.refresh2,
-      RepeatMode.single => AppIcons.refresh1,
+      RepeatMode.listOne => AppIcons.listOne,
+      RepeatMode.sequential => AppIcons.sequential,
+      RepeatMode.single => AppIcons.single,
       RepeatMode.shuffle => AppIcons.shuffle,
-      RepeatMode.listOne => AppIcons.refresh2, // 上方分支已处理,占位避免穷尽校验报错
     };
 
     return AppIcons.icon(
       svgPath,
-      color: enabled ? const Color(0xFF6A53A7) : const Color(0xFFC8C8C8),
+      size: 24,
+      color:
+          enabled ? const Color(0xFF797979) : const Color(0xFFC8C8C8),
     );
   }
 }
