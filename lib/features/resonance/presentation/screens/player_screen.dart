@@ -193,9 +193,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               padding: EdgeInsets.only(bottom: contentBottomPadding),
               child: Column(
                 children: [
-                  // Top bar — back button + title
+                  // Top bar — back button + title（与共鸣页顶栏间距一致）
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
                     child: SizedBox(
                       height: _displayMode != 0 ? 52 : 40,
                       child: Stack(
