@@ -18,6 +18,7 @@ import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../shared/widgets/marquee_text.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
@@ -784,28 +785,41 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Widget _buildSongMeta({required String title, required String artist}) {
+    const titleStyle = TextStyle(
+      fontSize: 24,
+      fontWeight: FontWeight.w500,
+      color: Colors.black,
+    );
+    const artistStyle = TextStyle(
+      fontSize: 14,
+      color: Color(0xFF787878),
+    );
+    // 用含 CJK 字符的样本预测槽高，确保滚/不滚时布局高度一致。
+    final titleSlotHeight = MarqueeText.lineHeightFor(context, titleStyle);
+    final artistSlotHeight = MarqueeText.lineHeightFor(context, artistStyle);
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 64),
       child: Column(
         children: [
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w500,
-              color: Colors.black,
+          SizedBox(
+            width: double.infinity,
+            height: titleSlotHeight,
+            child: MarqueeText(
+              text: title,
+              textAlign: TextAlign.center,
+              style: titleStyle,
             ),
           ),
           const SizedBox(height: 5),
-          Text(
-            artist,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 14, color: Color(0xFF787878)),
+          SizedBox(
+            width: double.infinity,
+            height: artistSlotHeight,
+            child: MarqueeText(
+              text: artist,
+              textAlign: TextAlign.center,
+              style: artistStyle,
+            ),
           ),
         ],
       ),
