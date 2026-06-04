@@ -23,6 +23,7 @@ class StoryBridgeService {
     required void Function(String characterId, String storyId)
     invalidateStoryProgress,
     required void Function(String storyId) invalidateStoryCheckpoints,
+    Future<void> Function()? onAfterUnityShown,
   }) : _sendToUnity = sendToUnity,
        _showUnity = showUnity,
        _showFlutter = showFlutter,
@@ -31,7 +32,8 @@ class StoryBridgeService {
        _signalArbitrator = signalArbitrator,
        _pauseResonancePlayback = pauseResonancePlayback,
        _invalidateStoryProgress = invalidateStoryProgress,
-       _invalidateStoryCheckpoints = invalidateStoryCheckpoints {
+       _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
+       _onAfterUnityShown = onAfterUnityShown {
     _unitySubscription = unityMessages.listen(
       handleUnityMessage,
       onError: (Object error, StackTrace stackTrace) {
@@ -54,6 +56,7 @@ class StoryBridgeService {
   final void Function(String characterId, String storyId)
   _invalidateStoryProgress;
   final void Function(String storyId) _invalidateStoryCheckpoints;
+  final Future<void> Function()? _onAfterUnityShown;
 
   late final StreamSubscription<UnityMessage> _unitySubscription;
 
@@ -202,6 +205,64 @@ class StoryBridgeService {
     );
   }
 
+  /// 菜单/章节列表：向 Unity 推送解锁进度（配置表就绪或章节 UI 打开时调用）。
+  ///
+  /// [storyId] 为空时遍历 [StoryCatalog.entries]；有活跃剧情会话时仅推当前章。
+  Future<void> publishMenuUserProgressToUnity({String? storyId}) async {
+    final sessionStoryId = _activeSession?.storyId;
+    if (sessionStoryId != null && sessionStoryId.isNotEmpty) {
+      await _publishStoryProgressToUnity(
+        storyId: sessionStoryId,
+        unityStoryId: _activeSession?.unityStoryId,
+        characterId: _activeSession?.characterId,
+      );
+      return;
+    }
+
+    if (storyId != null && storyId.isNotEmpty) {
+      final matched = _resolveCatalogEntry(rawStoryId: storyId);
+      await _publishStoryProgressToUnity(
+        storyId: matched?.storyId ?? storyId,
+        unityStoryId: matched?.unityStoryId,
+        characterId: matched?.characterId,
+      );
+      return;
+    }
+
+    for (final entry in StoryCatalog.entries) {
+      await _publishStoryProgressToUnity(
+        storyId: entry.storyId,
+        unityStoryId: entry.unityStoryId,
+        characterId: entry.characterId,
+      );
+    }
+  }
+
+  Future<void> _publishStoryProgressToUnity({
+    required String storyId,
+    int? unityStoryId,
+    String? characterId,
+  }) async {
+    try {
+      await _storyRepository.syncStoryProgressFromServer(storyId);
+      _invalidateStoryCheckpoints(storyId);
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[Story] sync progress before userProgress failed for '
+        '$storyId: $error',
+      );
+      AppLogger().debug('[Story] userProgress sync stackTrace: $stackTrace');
+    }
+
+    final checkpoints = await _storyRepository.getCheckpoints(storyId);
+    await _sendUserProgressPayload(
+      storyId: storyId,
+      unityStoryId: unityStoryId,
+      characterId: characterId,
+      checkpoints: checkpoints,
+    );
+  }
+
   Future<void> _sendEnterSceneBootstrap({
     required String characterId,
     required String sceneId,
@@ -276,6 +337,10 @@ class StoryBridgeService {
     );
   }
 
+  /// Pushes cached [bluetoothState] + [bluetoothToggle] to Unity (e.g. after
+  /// Unity is visible or sends [unityReady]).
+  Future<void> publishBluetoothUiStateToUnity() => _sendCachedBluetoothState();
+
   Future<void> setBluetoothEnabled(bool enabled) async {
     _bluetoothEnabled = enabled;
 
@@ -294,10 +359,13 @@ class StoryBridgeService {
   Future<void> _sendUserProgressPayload({
     required String storyId,
     int? unityStoryId,
+    String? characterId,
     required List<StoryCheckpoint> checkpoints,
   }) async {
     final effectiveUnityStoryId =
         unityStoryId ?? _activeSession?.unityStoryId;
+    final effectiveCharacterId =
+        characterId ?? _activeSession?.characterId ?? '';
     final completedSections =
         checkpoints
             .where((checkpoint) => checkpoint.isUnlocked)
@@ -309,7 +377,7 @@ class StoryBridgeService {
 
     final unityCheckpoints = _buildUnityCheckpoints(
       storyId: storyId,
-      characterId: _activeSession?.characterId ?? '',
+      characterId: effectiveCharacterId,
       checkpoints: checkpoints,
     );
     final payload = {
@@ -352,18 +420,15 @@ class StoryBridgeService {
   }
 
   Future<void> _sendCachedBluetoothState() async {
-    final connected = _lastBluetoothConnected;
-    if (connected != null) {
-      await _sendToUnity(
-        UnityMessage(
-          type: FlutterToUnityMessages.bluetoothState,
-          data: {
-            'connected': connected,
-            'deviceModel': _lastBluetoothDeviceModel,
-          },
-        ),
-      );
-    }
+    await _sendToUnity(
+      UnityMessage(
+        type: FlutterToUnityMessages.bluetoothState,
+        data: {
+          'connected': _lastBluetoothConnected ?? false,
+          'deviceModel': _lastBluetoothDeviceModel,
+        },
+      ),
+    );
 
     await _sendToUnity(
       UnityMessage(
@@ -410,6 +475,22 @@ class StoryBridgeService {
       switch (message.type) {
         case UnityToFlutterMessages.bluetoothSignal:
           _handleBluetoothSignal(message.data);
+          break;
+        case UnityToFlutterMessages.bluetoothToggle:
+          await _handleBluetoothToggle(message.data);
+          break;
+        case UnityToFlutterMessages.unityReady:
+          await _onAfterUnityShown?.call();
+          break;
+        case UnityToFlutterMessages.configReady:
+          await publishMenuUserProgressToUnity();
+          break;
+        case UnityToFlutterMessages.requestUserProgress:
+          final storyCode = _readString(
+            message.data,
+            const ['storyCode', 'storyId'],
+          );
+          await publishMenuUserProgressToUnity(storyId: storyCode);
           break;
         case UnityToFlutterMessages.bluetoothSignalEnded:
           _signalArbitrator.releaseSource(SignalSource.story);
@@ -498,6 +579,23 @@ class StoryBridgeService {
           '[Story] storyEntered: progress sync failed: $error',
         );
       }
+    }
+
+    try {
+      await _onAfterUnityShown?.call();
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[Story] sync bluetooth UI after storyEntered failed: $error',
+      );
+      AppLogger().debug('[Story] storyEntered bluetooth stackTrace: $stackTrace');
+    }
+  }
+
+  Future<void> _handleBluetoothToggle(Map<String, dynamic> data) async {
+    final enabled = _readBool(data, const ['enabled']) ?? true;
+    _bluetoothEnabled = enabled;
+    if (!enabled) {
+      _signalArbitrator.releaseSource(SignalSource.story);
     }
   }
 

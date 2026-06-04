@@ -36,6 +36,7 @@ class UnityToFlutterMessages {
   UnityToFlutterMessages._();
 
   static const bluetoothSignal = 'bluetoothSignal';
+  static const bluetoothToggle = 'bluetoothToggle';
   static const bluetoothSignalEnded = 'bluetoothSignalEnded';
   static const sectionComplete = 'sectionComplete';
   static const checkpointReached = 'checkpointReached';
@@ -53,4 +54,7 @@ class UnityToFlutterMessages {
   static const enterSceneAck = 'enterSceneAck';
   static const storyEntered = 'storyEntered';
   static const requestNextStory = 'requestNextStory';
+  static const unityReady = 'unityReady';
+  static const configReady = 'configReady';
+  static const requestUserProgress = 'requestUserProgress';
 }

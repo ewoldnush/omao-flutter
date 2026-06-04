@@ -51,10 +51,26 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
 
-  final service = StoryBridgeService(
+  late final StoryBridgeService service;
+
+  Future<void> syncBluetoothUiForUnity() async {
+    final connected = bleConnectionManager.isConnected;
+    final deviceModel =
+        connected ? bleConnectionManager.connectedDevice?.name : null;
+    await service.syncBluetoothState(
+      connected: connected,
+      deviceModel: deviceModel,
+    );
+    await service.publishBluetoothUiStateToUnity();
+  }
+
+  service = StoryBridgeService(
     unityMessages: unityBridge.messages,
     sendToUnity: unityBridge.sendToUnity,
-    showUnity: pageSwitcher.showUnity,
+    showUnity: () async {
+      await pageSwitcher.showUnity();
+      await syncBluetoothUiForUnity();
+    },
     showFlutter: pageSwitcher.showFlutter,
     initUnityEngine: nativeBridge.initUnityEngine,
     storyRepository: storyRepository,
@@ -70,6 +86,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
         ),
     invalidateStoryCheckpoints:
         (storyId) => ref.invalidate(storyCheckpointsProvider(storyId: storyId)),
+    onAfterUnityShown: syncBluetoothUiForUnity,
   );
 
   Future<void> syncBluetoothState(BleConnectionState state) {
@@ -81,15 +98,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
     );
   }
 
-  unawaited(
-    service.syncBluetoothState(
-      connected: bleConnectionManager.isConnected,
-      deviceModel:
-          bleConnectionManager.isConnected
-              ? bleConnectionManager.connectedDevice?.name
-              : null,
-    ),
-  );
+  unawaited(syncBluetoothUiForUnity());
 
   final bluetoothConnectionSub = bleConnectionManager.connectionStateStream
       .listen((state) {

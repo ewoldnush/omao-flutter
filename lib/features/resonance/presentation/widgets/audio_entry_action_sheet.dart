@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
@@ -197,12 +196,9 @@ class AudioEntryActionSheet extends ConsumerWidget {
       barrierDismissible: false,
       builder:
           (_) => Center(
-            child: Card(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
+            child: OmaoDialogFrame(
               child: Padding(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.fromLTRB(38, 38, 38, 38),
                 child: ValueListenableBuilder<(int, int)>(
                   valueListenable: progressNotifier,
                   builder: (_, progress, __) {
@@ -216,18 +212,23 @@ class AudioEntryActionSheet extends ConsumerWidget {
                           '正在打包导出...',
                           style: TextStyle(
                             fontSize: 16,
-                            fontWeight: FontWeight.w500,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF262333),
                           ),
                         ),
-                        const SizedBox(height: 16),
-                        LinearProgressIndicator(
-                          value: total > 0 ? ratio : null,
-                          backgroundColor: const Color(0xFFE0E0E0),
-                          valueColor: const AlwaysStoppedAnimation<Color>(
-                            Color(0xFF6A53A7),
+                        const SizedBox(height: 20),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: total > 0 ? ratio : null,
+                            minHeight: 4,
+                            backgroundColor: const Color(0xFFE7E0F1),
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              Color(0xFF6A53A7),
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 12),
                         Text(
                           total > 0 ? '$current / $total' : '准备中...',
                           style: const TextStyle(
@@ -276,84 +277,66 @@ class AudioEntryActionSheet extends ConsumerWidget {
     showDialog(
       context: context,
       builder:
-          (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.check_circle_outline,
-                  color: Color(0xFF6A53A7),
-                  size: 48,
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  '导出成功',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  fileName,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
+          (ctx) => OmaoDialogFrame(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(38, 38, 38, 38),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.check_circle_outline,
+                    color: Color(0xFF6A53A7),
+                    size: 48,
                   ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  dirPath,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF79747E),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '导出成功',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                   ),
-                  textAlign: TextAlign.center,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(24),
-                          ),
-                          side: const BorderSide(color: Color(0xFFE0E0E0)),
-                        ),
-                        child: const Text(
-                          '知道了',
-                          style: TextStyle(color: Color(0xFF49454F)),
+                  const SizedBox(height: 8),
+                  Text(
+                    fileName,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    dirPath,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF79747E),
+                    ),
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OmaoDialogActionButton(
+                          label: '知道了',
+                          onTap: () => Navigator.of(ctx).pop(),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          openFolder(dirPath);
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(24),
-                          ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: OmaoDialogActionButton(
+                          label: '打开文件夹',
+                          filled: true,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            openFolder(dirPath);
+                          },
                         ),
-                        child: const Text('打开文件夹'),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
     );

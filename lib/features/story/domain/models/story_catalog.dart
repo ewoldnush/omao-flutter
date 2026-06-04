@@ -80,7 +80,7 @@ class StoryCatalog {
       permission: 'PAGE_STORY_ORVEN_1_2',
     ),
     StoryCatalogEntry(
-      storyId: 'ch01_v0_stage_sec03',
+      storyId: 'ch02_v0_stage_sec01',
       unityStoryId: 3,
       characterId: 'doctorSolan',
       sceneId: 'BattleScene',
@@ -91,7 +91,7 @@ class StoryCatalog {
       permission: 'PAGE_STORY_SOLAN_1_3',
     ),
     StoryCatalogEntry(
-      storyId: 'ch01_v0_stage_sec04',
+      storyId: 'ch02_v0_stage_sec02',
       unityStoryId: 4,
       characterId: 'doctorSolan',
       sceneId: 'BattleScene',
@@ -102,7 +102,7 @@ class StoryCatalog {
       permission: 'PAGE_STORY_SOLAN_1_4',
     ),
     StoryCatalogEntry(
-      storyId: 'ch01_v0_stage_sec05',
+      storyId: 'ch03_v0_stage_sec01',
       unityStoryId: 5,
       characterId: 'doctorVaryn',
       sceneId: 'BattleScene',
@@ -113,7 +113,7 @@ class StoryCatalog {
       permission: 'PAGE_STORY_VARYN_1_5',
     ),
     StoryCatalogEntry(
-      storyId: 'ch01_v0_stage_sec06',
+      storyId: 'ch03_v0_stage_sec02',
       unityStoryId: 6,
       characterId: 'doctorVaryn',
       sceneId: 'BattleScene',
