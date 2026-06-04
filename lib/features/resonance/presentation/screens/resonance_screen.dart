@@ -28,12 +28,6 @@ import '../widgets/mini_player_bar.dart';
 import '../widgets/sort_bottom_sheet.dart';
 import 'playlist_screen.dart';
 
-/// MiniPlayer 距屏幕底部的间距：安全区域 + 至少 12px，防止在部分机型上完全贴底。
-double _miniPlayerBottomInset(BuildContext context) {
-  final safeBottom = MediaQuery.of(context).padding.bottom;
-  return safeBottom < 45 ? 45 : safeBottom;
-}
-
 class ResonanceScreen extends ConsumerWidget {
   const ResonanceScreen({super.key});
 
@@ -156,13 +150,10 @@ class ResonanceScreen extends ConsumerWidget {
                                             tabController.index;
                                         return Padding(
                                           padding: EdgeInsets.only(
-                                            // 列表底部要同时避开 MiniPlayer 与其上方渐隐遮罩，避免最后一项被压住。
-                                            bottom:
-                                                85 +
-                                                _miniPlayerBottomInset(
-                                                  context,
-                                                ) +
-                                                79,
+                                            // 列表底边与 MiniPlayer 标题/副标题区域垂直中线对齐。
+                                            bottom: MiniPlayerBar.listBottomPadding(
+                                              context,
+                                            ),
                                           ),
                                           child: AnimatedSwitcher(
                                             duration: const Duration(
@@ -196,35 +187,35 @@ class ResonanceScreen extends ConsumerWidget {
                     ],
                   ),
                   // Fade mask above mini player — Figma: 79px, #EAEAEA 0→1 at 54%
-                  Builder(
-                    builder: (context) {
-                      final bottomInset = _miniPlayerBottomInset(context);
-                      return Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 85 + bottomInset,
-                        height: 79,
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  const Color(
-                                    0xFFEAEAEA,
-                                  ).withValues(alpha: 0.0),
-                                  const Color(0xFFEAEAEA),
-                                  const Color(0xFFEAEAEA),
-                                ],
-                                stops: const [0.0, 0.54, 1.0],
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                  // Builder(
+                  //   builder: (context) {
+                  //     final bottomInset = _miniPlayerBottomInset(context);
+                  //     return Positioned(
+                  //       left: 0,
+                  //       right: 0,
+                  //       bottom: 85 + bottomInset,
+                  //       height: 79,
+                  //       child: IgnorePointer(
+                  //         child: DecoratedBox(
+                  //           decoration: BoxDecoration(
+                  //             gradient: LinearGradient(
+                  //               begin: Alignment.topCenter,
+                  //               end: Alignment.bottomCenter,
+                  //               colors: [
+                  //                 const Color(
+                  //                   0xFFEAEAEA,
+                  //                 ).withValues(alpha: 0.0),
+                  //                 const Color(0xFFEAEAEA),
+                  //                 const Color(0xFFEAEAEA),
+                  //               ],
+                  //               stops: const [0.0, 0.54, 1.0],
+                  //             ),
+                  //           ),
+                  //         ),
+                  //       ),
+                  //     );
+                  //   },
+                  // ),
                   // Mini player bar
                   Positioned(
                     left: 0,
@@ -232,7 +223,7 @@ class ResonanceScreen extends ConsumerWidget {
                     bottom: 0,
                     child: Padding(
                       padding: EdgeInsets.only(
-                        bottom: _miniPlayerBottomInset(context),
+                        bottom: MiniPlayerBar.screenBottomInset(context),
                       ),
                       child: MiniPlayerBar(
                         onTap:

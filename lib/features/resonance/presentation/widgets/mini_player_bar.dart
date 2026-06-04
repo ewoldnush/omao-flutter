@@ -11,6 +11,20 @@ import '../../application/providers/player_providers.dart';
 class MiniPlayerBar extends ConsumerStatefulWidget {
   const MiniPlayerBar({super.key, this.onTap, this.onPlaylistTap});
 
+  /// 迷你播放器条高度（与 [build] 内 Container 一致）。
+  static const double barHeight = 85;
+
+  /// 播放器条距屏幕底部的间距：安全区域，至少 45px。
+  static double screenBottomInset(BuildContext context) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    return safeBottom < 45 ? 45 : safeBottom;
+  }
+
+  /// 列表底边与标题/副标题 Column 垂直中线对齐时的底部 padding。
+  static double listBottomPadding(BuildContext context) {
+    return screenBottomInset(context) + barHeight / 2;
+  }
+
   final VoidCallback? onTap;
   final VoidCallback? onPlaylistTap;
 
@@ -77,7 +91,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
               }
               : null,
       child: Container(
-        height: 85,
+        height: MiniPlayerBar.barHeight,
         margin: const EdgeInsets.symmetric(horizontal: 20),
         child: LayoutBuilder(
           builder: (context, constraints) {
