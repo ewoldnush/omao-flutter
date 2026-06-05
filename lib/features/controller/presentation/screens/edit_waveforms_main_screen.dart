@@ -165,33 +165,35 @@ class _EditWaveformsMainScreenState
                         const SizedBox(height: 14),
                         Expanded(
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(24),
-                            child: SingleChildScrollView(
-                              physics: const BouncingScrollPhysics(),
-                              child: Column(
-                                children: [
-                                  EditWaveformsPresetPanel(
-                                    officialPresets: officialPresets,
-                                    customPresets: customPresets,
-                                    configuredWaveformIds:
-                                        configuredWaveformIds,
-                                    onOfficialPresetTap:
-                                        (waveform) => _addWaveformToCurrentPage(
-                                          channel: currentChannel,
-                                          waveform: waveform,
-                                        ),
-                                    onCustomPresetAddTap:
-                                        (waveform) => _addWaveformToCurrentPage(
-                                          channel: currentChannel,
-                                          waveform: waveform,
-                                        ),
-                                    onCustomPresetTap:
-                                        (waveform) =>
-                                            _openCustomWaveformEditor(waveform),
-                                    onCreateTap: _showNewWaveformDialog,
-                                  ),
-                                  const SizedBox(height: 20),// TODO 需要将这个间隔删除
-                                ],
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(24),
+                            ),
+                            child: ColoredBox(
+                              color: ControllerAssets.editBgBackground,
+                              child: SingleChildScrollView(
+                                physics: const BouncingScrollPhysics(),
+                                child: EditWaveformsPresetPanel(
+                                  officialPresets: officialPresets,
+                                  customPresets: customPresets,
+                                  configuredWaveformIds:
+                                      configuredWaveformIds,
+                                  onOfficialPresetTap:
+                                      (waveform) =>
+                                          _addWaveformToCurrentPage(
+                                            channel: currentChannel,
+                                            waveform: waveform,
+                                          ),
+                                  onCustomPresetAddTap:
+                                      (waveform) =>
+                                          _addWaveformToCurrentPage(
+                                            channel: currentChannel,
+                                            waveform: waveform,
+                                          ),
+                                  onCustomPresetTap:
+                                      (waveform) =>
+                                          _openCustomWaveformEditor(waveform),
+                                  onCreateTap: _showNewWaveformDialog,
+                                ),
                               ),
                             ),
                           ),

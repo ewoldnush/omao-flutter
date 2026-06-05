@@ -28,13 +28,8 @@ class EditWaveformsPresetPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 0),
-      padding: const EdgeInsets.fromLTRB(32, 16, 32, 0),
-      decoration: const BoxDecoration(
-        color: AppColors.listBackground,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 16, 32, 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -166,7 +161,6 @@ class EditWaveformsPresetPanel extends StatelessWidget {
               );
             },
           ),
-          const SizedBox(height: 18),
         ],
       ),
     );
