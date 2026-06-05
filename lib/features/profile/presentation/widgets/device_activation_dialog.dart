@@ -57,7 +57,7 @@ class _DeviceActivationDialogState
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                '验证设备',
+                '设备验证&激活',
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w400,

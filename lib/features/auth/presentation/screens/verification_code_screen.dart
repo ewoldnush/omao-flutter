@@ -1,12 +1,14 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/error/omao_exception.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/router/route_names.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/pin_code_input.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/auth_providers.dart';
@@ -35,11 +37,13 @@ class VerificationCodeScreen extends ConsumerStatefulWidget {
     required this.phone,
     required this.title,
     required this.flow,
+    this.newPassword,
   });
 
   final String phone;
   final String title;
   final VerificationCodeFlow flow;
+  final String? newPassword;
 
   @override
   ConsumerState<VerificationCodeScreen> createState() =>
@@ -94,12 +98,19 @@ class _VerificationCodeScreenState
                 isRegister: widget.flow.isRegister,
               );
         case VerificationCodeFlow.forgotPassword:
-          await ref
+          final json = await ref
               .read(apiClientProvider)
               .post(
                 ApiEndpoints.forgotPwdSendCode,
                 queryParameters: {'mobile': widget.phone},
               );
+          if (!isApiSuccess(json)) {
+            final msg = '${json['message'] ?? ''}'.trim();
+            throw AuthException(
+              code: AuthErrorCode.unknown,
+              message: msg.isNotEmpty ? msg : '验证码发送失败',
+            );
+          }
       }
       _startCountdown();
       if (mounted) {
@@ -143,9 +154,11 @@ class _VerificationCodeScreenState
           context.goNamed(RouteNames.home);
           return;
         case VerificationCodeFlow.register:
-        case VerificationCodeFlow.forgotPassword:
           if (!mounted) return;
           Navigator.of(context).pop(code);
+          return;
+        case VerificationCodeFlow.forgotPassword:
+          await _resetPassword(code);
           return;
       }
     } catch (error) {
@@ -156,6 +169,98 @@ class _VerificationCodeScreenState
       );
       setState(() => _isSubmitting = false);
     }
+  }
+
+  Future<void> _resetPassword(String code) async {
+    final newPassword = widget.newPassword?.trim() ?? '';
+    if (newPassword.isEmpty) {
+      if (!mounted) return;
+      TopBannerToast.show(context, message: '重置失败，请重试');
+      setState(() => _isSubmitting = false);
+      return;
+    }
+
+    try {
+      final json = await ref.read(apiClientProvider).post(
+            ApiEndpoints.forgotPwd,
+            queryParameters: {
+              'mobile': widget.phone,
+              'code': code,
+              'newPwd': newPassword,
+            },
+          );
+      if (!isApiSuccess(json)) {
+        final msg = '${json['message'] ?? json['msg'] ?? ''}'.trim();
+        if (!mounted) return;
+        TopBannerToast.show(
+          context,
+          message: msg.isNotEmpty ? msg : '重置失败，请重试',
+        );
+        setState(() => _isSubmitting = false);
+        return;
+      }
+    } catch (_) {
+      if (!mounted) return;
+      TopBannerToast.show(context, message: '重置失败，请重试');
+      setState(() => _isSubmitting = false);
+      return;
+    }
+
+    if (!mounted) return;
+    await _showResetSuccessDialog();
+  }
+
+  Future<void> _showResetSuccessDialog() async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return OmaoDialogFrame(
+          maxWidth: 304,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(28, 28, 28, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF12BE6C),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  '密码重置成功',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: AuthPalette.title,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: 116,
+                  child: AuthPrimaryButton(
+                    label: '确定',
+                    onTap: () {
+                      Navigator.of(dialogContext).pop();
+                      context.goNamed(RouteNames.passwordLogin);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   String get _maskedPhone {

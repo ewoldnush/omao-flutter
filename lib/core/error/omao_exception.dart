@@ -1,4 +1,4 @@
-import 'package:dio/dio.dart';
+﻿import 'package:dio/dio.dart';
 
 /// Base exception for all OMAO business errors.
 ///
@@ -74,16 +74,25 @@ class NetworkException extends OmaoException {
 
 // ── API response helper ─────────────────────────────────────────
 
+/// Returns true when the response indicates success.
+///
+/// Supports both standard `{code: 0|200}` and legacy `{success: true}` payloads.
+bool isApiSuccess(Map<String, dynamic> json) {
+  if (json['success'] == true) return true;
+
+  final code = json['code'];
+  final numeric =
+      code is int ? code : int.tryParse('${code ?? ''}'.trim());
+  return numeric == 200 || numeric == 0;
+}
+
 /// Checks a standard API response `{code, message, data}` and throws
 /// [NetworkException] when the response indicates failure.
 void ensureApiSuccess(
   Map<String, dynamic> json, {
   required String fallbackMessage,
 }) {
-  final code = json['code'];
-  final numeric =
-      code is int ? code : int.tryParse('${code ?? ''}'.trim());
-  if (numeric == 200 || numeric == 0) return;
+  if (isApiSuccess(json)) return;
 
   final msg = '${json['message'] ?? json['msg'] ?? ''}'.trim();
   throw NetworkException(

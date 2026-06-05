@@ -87,11 +87,17 @@ GoRouter appRouter(Ref ref) {
         name: RouteNames.verificationCode,
         builder: (context, state) {
           final query = state.uri.queryParameters;
+          final extra = state.extra as Map<String, String>? ?? {};
           final phone = query['phone'] ?? '';
           final title = query['title'] ?? '';
           final flow = VerificationCodeFlow.fromRouteValue(query['flow']);
 
-          return VerificationCodeScreen(phone: phone, title: title, flow: flow);
+          return VerificationCodeScreen(
+            phone: phone,
+            title: title,
+            flow: flow,
+            newPassword: extra['newPassword'],
+          );
         },
       ),
       GoRoute(

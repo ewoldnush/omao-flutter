@@ -3,10 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/error/omao_exception.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/router/route_names.dart';
-import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../domain/models/auth_exception.dart';
 import '../widgets/auth_chrome.dart';
@@ -59,8 +59,8 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
             ApiEndpoints.forgotPwdSendCode,
             queryParameters: {'mobile': _phoneDigits},
           );
-      final respCode = json['code'] as int?;
-      if (respCode != 200 && respCode != 0) {
+      if (!isApiSuccess(json)) {
+        final respCode = json['code'] as int?;
         final msg = json['message'] as String? ?? '';
         // 未注册手机号或系统异常，统一提示手机号错误
         if (msg.contains('系统异常') ||
@@ -91,89 +91,14 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     }
 
     if (!mounted) return;
-    final code = await context.pushNamed<String>(
+    await context.pushNamed(
       RouteNames.verificationCode,
       queryParameters: {
         'phone': _phoneDigits,
         'title': '重置密码',
         'flow': 'forgot-password',
       },
-    );
-    if (code == null || !mounted) return;
-    await _resetPassword(code);
-  }
-
-  Future<void> _resetPassword(String code) async {
-    try {
-      await ref
-          .read(apiClientProvider)
-          .post(
-            ApiEndpoints.forgotPwd,
-            queryParameters: {
-              'mobile': _phoneDigits,
-              'code': code,
-              'newPwd': _passwordController.text,
-            },
-          );
-    } catch (_) {
-      if (mounted) {
-        TopBannerToast.show(context, message: '重置失败，请重试');
-      }
-      return;
-    }
-
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return OmaoDialogFrame(
-          maxWidth: 304,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(28, 28, 28, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF12BE6C),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.check_rounded,
-                    color: Colors.white,
-                    size: 18,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                const Text(
-                  '密码重置成功',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: AuthPalette.title,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: 116,
-                  child: AuthPrimaryButton(
-                    label: '确定',
-                    onTap: () {
-                      Navigator.of(dialogContext).pop();
-                      Navigator.of(context)
-                        ..pop()
-                        ..pop();
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      extra: {'newPassword': _passwordController.text},
     );
   }
 
