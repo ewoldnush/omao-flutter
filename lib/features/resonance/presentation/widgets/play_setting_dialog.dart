@@ -12,7 +12,7 @@ import '../../domain/models/playlist.dart';
 import 'custom_timer_dialog.dart';
 
 /// 播放设置弹框:播放模式选择 + 定时关闭。
-/// 由下向上弹出,关闭时由上至下,遮罩样式与 `_showAnalysisDialog` 一致(Colors.black26)。
+/// 由下向上弹出,展示方式与 [ImportInstructionSheet] 一致。
 class PlaySettingDialog extends ConsumerStatefulWidget {
   const PlaySettingDialog({super.key});
 
@@ -20,9 +20,8 @@ class PlaySettingDialog extends ConsumerStatefulWidget {
   static Future<void> show(BuildContext context) {
     return showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black26,
       isScrollControlled: true,
+      backgroundColor: const Color(0xFFF5F5F5),
       builder: (_) => const PlaySettingDialog(),
     );
   }
@@ -83,50 +82,39 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).padding.bottom;
     // 监听定时器状态,倒计时每秒触发头部 + chip 重绘
     final timer = ref.watch(sleepTimerNotifierProvider);
 
-    // 弹框根节点:透明 Material + 内层有色圆角容器
-    return Material(
-      type: MaterialType.transparency,
+    return SafeArea(
       child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: Container(
-          // 弹框背景容器(顶部圆角 24)
-          decoration: const BoxDecoration(
-            color: Color(0xFFF5F5F5),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // —— 顶部横条(drag handle),样式与 _showAnalysisDialog 一致 ——
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDBD4EE),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // —— 顶部横条(drag handle) ——
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDBD4EE),
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              const SizedBox(height: 18),
-              // —— 区块标题:播放模式 ——
-              _sectionLabel('播放模式'),
-              const SizedBox(height: 10),
-              // —— 播放模式卡片(4 个 item 一排) ——
-              _buildRepeatCard(),
-              const SizedBox(height: 18),
-              // —— 区块标题:定时关闭 ——
-              _sectionLabel('定时关闭'),
-              const SizedBox(height: 10),
-              // —— 定时关闭卡片(头部行 + 6 chip + 自定义) ——
-              _buildTimerCard(timer),
-            ],
-          ),
+            ),
+            const SizedBox(height: 18),
+            // —— 区块标题:播放模式 ——
+            _sectionLabel('播放模式'),
+            const SizedBox(height: 10),
+            // —— 播放模式卡片(4 个 item 一排) ——
+            _buildRepeatCard(),
+            const SizedBox(height: 18),
+            // —— 区块标题:定时关闭 ——
+            _sectionLabel('定时关闭'),
+            const SizedBox(height: 10),
+            // —— 定时关闭卡片(头部行 + 6 chip + 自定义) ——
+            _buildTimerCard(timer),
+          ],
         ),
       ),
     );
