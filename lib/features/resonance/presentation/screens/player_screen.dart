@@ -198,7 +198,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
                     child: SizedBox(
-                      height: _displayMode != 0 ? 52 : 40,
+                      height: 40,
                       child: Stack(
                         children: [
                           const Align(
@@ -224,6 +224,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   blendMode: BlendMode.dstIn,
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
                                         currentEntry?.title ?? '无播放',
@@ -231,12 +232,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                         overflow: TextOverflow.clip,
                                         softWrap: false,
                                         style: const TextStyle(
-                                          fontSize: 17,
+                                          fontSize: 16,
                                           fontWeight: FontWeight.w500,
+                                          // height: 1.0,
                                           color: Colors.black,
                                         ),
                                       ),
-                                      const SizedBox(height: 2),
+                                      const SizedBox(height: 5),
                                       Text(
                                         (currentEntry?.artist
                                                     ?.trim()
@@ -248,8 +250,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                         overflow: TextOverflow.clip,
                                         softWrap: false,
                                         style: const TextStyle(
-                                          fontSize: 14,
-                                          color: Color(0xFF9E9E9E),
+                                          fontSize: 12,
+                                          height: 1.0,
+                                          color: Colors.white,
                                         ),
                                       ),
                                     ],
