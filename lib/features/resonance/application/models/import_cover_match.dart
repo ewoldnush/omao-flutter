@@ -1,4 +1,5 @@
 /// ZIP 导入后手动封面匹配相关模型。
+library;
 
 class ImportCoverImageItem {
   const ImportCoverImageItem({

@@ -434,8 +434,8 @@ class _ToggleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = const Color(0xFF8B77C8);
-    final inactiveColor = AppColors.textHint;
+    const activeColor = Color(0xFF8B77C8);
+    const inactiveColor = AppColors.textHint;
     return GestureDetector(
       onTap: enabled ? onTap : null,
       behavior: HitTestBehavior.opaque,

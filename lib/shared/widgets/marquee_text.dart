@@ -1,6 +1,7 @@
 ﻿import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
-/// 单行文本：宽度足够时居中显示；超出时横向循环滚动。
+/// 单行文本：宽度足够时居中显示；超出时滚到末尾、停留后回到起点。
 ///
 /// 外层用 [lineHeightFor] 固定槽位高度，可确保滚/不滚时布局完全一致。
 class MarqueeText extends StatefulWidget {
@@ -10,14 +11,16 @@ class MarqueeText extends StatefulWidget {
     required this.style,
     this.textAlign = TextAlign.center,
     this.velocity = 36,
-    this.gap = 48,
+    this.startPause = const Duration(seconds: 1),
+    this.endPause = const Duration(seconds: 1),
   });
 
   final String text;
   final TextStyle style;
   final TextAlign textAlign;
   final double velocity;
-  final double gap;
+  final Duration startPause;
+  final Duration endPause;
 
   /// 与 [Text] 渲染一致的样式（略放大行高，避免大字重下延笔被裁）。
   static TextStyle layoutStyle(TextStyle style) {
@@ -33,7 +36,8 @@ class MarqueeText extends StatefulWidget {
   static double _inkBleedPadding(TextStyle style) {
     final fontSize = style.fontSize ?? 14.0;
     final weight = style.fontWeight ?? FontWeight.w400;
-    final boldExtra = weight.index >= FontWeight.w500.index ? fontSize * 0.12 : 0.0;
+    final boldExtra =
+        weight.index >= FontWeight.w500.index ? fontSize * 0.12 : 0.0;
     return fontSize * 0.2 + 2.0 + boldExtra;
   }
 
@@ -44,7 +48,7 @@ class MarqueeText extends StatefulWidget {
       text: TextSpan(text: 'Mgypq国', style: layoutStyle),
       maxLines: 1,
       textDirection: Directionality.of(context),
-      textScaleFactor: MediaQuery.textScalerOf(context).scale(1),
+      textScaler: MediaQuery.textScalerOf(context),
     )..layout();
     return painter.height.ceilToDouble() + _inkBleedPadding(style);
   }
@@ -57,9 +61,14 @@ class _MarqueeTextState extends State<MarqueeText>
     with SingleTickerProviderStateMixin {
   AnimationController? _controller;
   double? _scrollDistance;
+  int _pauseGeneration = 0;
+  final GlobalKey _scrollTextKey = GlobalKey();
+  double? _renderedTextWidth;
 
   @override
   void dispose() {
+    _cancelPendingPauses();
+    _controller?.removeStatusListener(_onAnimationStatus);
     _controller?.dispose();
     _controller = null;
     super.dispose();
@@ -71,40 +80,109 @@ class _MarqueeTextState extends State<MarqueeText>
     if (oldWidget.text != widget.text ||
         oldWidget.style != widget.style ||
         oldWidget.velocity != widget.velocity ||
-        oldWidget.gap != widget.gap) {
+        oldWidget.startPause != widget.startPause ||
+        oldWidget.endPause != widget.endPause) {
+      _renderedTextWidth = null;
       _stopScrolling();
     }
   }
 
+  void _cancelPendingPauses() {
+    _pauseGeneration++;
+  }
+
   void _stopScrolling() {
+    _cancelPendingPauses();
     _controller?.stop();
     _scrollDistance = null;
   }
 
-  void _syncController(double scrollDistance) {
-    final durationMs = (scrollDistance / widget.velocity * 1000)
+  void _schedulePause(Duration pause, VoidCallback action) {
+    final generation = _pauseGeneration;
+    Future<void>.delayed(pause, () {
+      if (!mounted || generation != _pauseGeneration) {
+        return;
+      }
+      action();
+    });
+  }
+
+  /// 回到起点 → 起始停顿 → 滚到末尾。
+  void _beginCycle() {
+    final controller = _controller;
+    if (controller == null) {
+      return;
+    }
+    controller.reset();
+    _schedulePause(widget.startPause, () {
+      if (!mounted || _controller == null) {
+        return;
+      }
+      _controller!.forward();
+    });
+  }
+
+  Duration _scrollDuration(double distance) {
+    final durationMs = (distance / widget.velocity * 1000)
         .round()
         .clamp(2000, 120000);
-    final duration = Duration(milliseconds: durationMs);
+    return Duration(milliseconds: durationMs);
+  }
+
+  void _onAnimationStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed || !mounted) {
+      return;
+    }
+
+    _schedulePause(widget.endPause, _beginCycle);
+  }
+
+  void _syncController(double scrollDistance) {
+    final duration = _scrollDuration(scrollDistance);
 
     if (_controller == null) {
       _scrollDistance = scrollDistance;
       _controller = AnimationController(vsync: this, duration: duration)
-        ..repeat();
+        ..addStatusListener(_onAnimationStatus);
+      _beginCycle();
       return;
     }
 
     if (_scrollDistance == scrollDistance) {
-      if (!_controller!.isAnimating) _controller!.repeat();
+      if (_controller!.status == AnimationStatus.dismissed) {
+        _beginCycle();
+      }
       return;
     }
 
+    _cancelPendingPauses();
     _scrollDistance = scrollDistance;
     _controller!
       ..stop()
       ..duration = duration
-      ..reset()
-      ..repeat();
+      ..reset();
+    _beginCycle();
+  }
+
+  void _scheduleRenderedWidthUpdate() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final renderObject = _scrollTextKey.currentContext?.findRenderObject();
+      if (renderObject is! RenderBox || !renderObject.hasSize) {
+        return;
+      }
+
+      final width = renderObject.size.width;
+      if (_renderedTextWidth == width) {
+        return;
+      }
+
+      setState(() {
+        _renderedTextWidth = width;
+      });
+    });
   }
 
   TextStyle get _layoutStyle => MarqueeText.layoutStyle(widget.style);
@@ -114,8 +192,52 @@ class _MarqueeTextState extends State<MarqueeText>
       text: TextSpan(text: widget.text, style: _layoutStyle),
       maxLines: 1,
       textDirection: Directionality.of(context),
-      textScaleFactor: MediaQuery.textScalerOf(context).scale(1),
+      textScaler: MediaQuery.textScalerOf(context),
     )..layout();
+  }
+
+  /// 取字形右边界，作为 [TextPainter] 侧的宽度估计。
+  double _textExtentWidth(TextPainter painter) {
+    final length = widget.text.length;
+    if (length == 0) {
+      return 0;
+    }
+    final boxes = painter.getBoxesForSelection(
+      TextSelection(baseOffset: 0, extentOffset: length),
+    );
+    if (boxes.isEmpty) {
+      return painter.width;
+    }
+    var extent = painter.width;
+    for (final box in boxes) {
+      if (box.right > extent) {
+        extent = box.right;
+      }
+    }
+    return extent;
+  }
+
+  /// 优先用 [Text] 真实渲染宽度，避免测量值偏小导致末尾被裁。
+  double _effectiveTextWidth(BuildContext context) {
+    final painter = _createPainter(context);
+    final painterWidth = _textExtentWidth(painter);
+    final renderedWidth = _renderedTextWidth;
+    if (renderedWidth != null && renderedWidth > painterWidth) {
+      return renderedWidth;
+    }
+    return painterWidth;
+  }
+
+  /// 滚到末尾时让最后一个字完整进入可视区（含墨迹余量）。
+  double _scrollDistanceFor(BuildContext context, double viewportWidth) {
+    final textWidth = _effectiveTextWidth(context);
+    final fontSize = _layoutStyle.fontSize ?? 14.0;
+    final weight = _layoutStyle.fontWeight ?? FontWeight.w400;
+    final boldExtra =
+        weight.index >= FontWeight.w500.index ? fontSize * 0.15 : 0.0;
+    final endReveal = fontSize * 0.35 + 4.0 + boldExtra;
+    return (textWidth - viewportWidth + endReveal)
+        .clamp(0.0, double.infinity);
   }
 
   Widget _buildStaticText() {
@@ -130,9 +252,11 @@ class _MarqueeTextState extends State<MarqueeText>
 
   Widget _buildScrollText() {
     return Text(
+      key: _scrollTextKey,
       widget.text,
       maxLines: 1,
       softWrap: false,
+      textAlign: TextAlign.left,
       style: _layoutStyle,
     );
   }
@@ -146,16 +270,14 @@ class _MarqueeTextState extends State<MarqueeText>
           return _buildStaticText();
         }
 
-        // 优先使用父级传入的有界高度作为槽高（来自外层 SizedBox），
-        // 否则退回到当前文本的自然行高。
         final bool hasFixedSlot =
             constraints.hasBoundedHeight && constraints.maxHeight.isFinite;
         final double slotHeight = hasFixedSlot
             ? constraints.maxHeight
             : _createPainter(context).height;
 
-        final bool overflows =
-            _createPainter(context).width > maxWidth + 0.5;
+        final extentWidth = _effectiveTextWidth(context);
+        final bool overflows = extentWidth > maxWidth + 0.5;
 
         if (!overflows) {
           _stopScrolling();
@@ -169,10 +291,11 @@ class _MarqueeTextState extends State<MarqueeText>
           );
         }
 
-        // ── 滚动分支 ──────────────────────────────────────────────
-        final double scrollDistance =
-            _createPainter(context).width + widget.gap;
+        final scrollDistance = _scrollDistanceFor(context, maxWidth);
         _syncController(scrollDistance);
+        _scheduleRenderedWidthUpdate();
+
+        final distance = _scrollDistance ?? scrollDistance;
 
         return SizedBox(
           width: maxWidth,
@@ -190,18 +313,11 @@ class _MarqueeTextState extends State<MarqueeText>
                   animation: _controller!,
                   builder: (context, child) {
                     return Transform.translate(
-                      offset: Offset(-_controller!.value * scrollDistance, 0),
+                      offset: Offset(-_controller!.value * distance, 0),
                       child: child,
                     );
                   },
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildScrollText(),
-                      SizedBox(width: widget.gap),
-                      _buildScrollText(),
-                    ],
-                  ),
+                  child: _buildScrollText(),
                 ),
               ),
             ),

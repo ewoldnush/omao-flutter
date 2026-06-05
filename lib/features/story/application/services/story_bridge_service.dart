@@ -87,7 +87,7 @@ class StoryBridgeService {
 
     try {
       await _pauseResonancePlayback?.call();
-    } catch (error, stackTrace) {
+    } catch (error) {
       AppLogger().warning(
         '[Story] pause resonance playback failed before entering Unity: $error',
       );
@@ -574,7 +574,7 @@ class StoryBridgeService {
           '[Story] storyEntered: synced progress to Unity '
           'checkpoints=${checkpoints.length}',
         );
-      } catch (error, stackTrace) {
+      } catch (error) {
         AppLogger().warning(
           '[Story] storyEntered: progress sync failed: $error',
         );

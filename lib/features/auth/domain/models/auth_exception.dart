@@ -56,16 +56,17 @@ class AuthException extends OmaoException {
     };
   }
 
+  @override
   String get displayMessage {
     return switch (code) {
       AuthErrorCode.accountNotRegistered => '账号未注册',
       AuthErrorCode.accountAlreadyRegistered => '该手机号已注册',
       AuthErrorCode.invalidPhone => '手机号格式不正确',
       AuthErrorCode.invalidCode => errorCount != null
-          ? '验证码错误，错误${errorCount}次，5次以上将锁定账号'
+          ? '验证码错误，错误$errorCount次，5次以上将锁定账号'
           : '验证码错误',
       AuthErrorCode.invalidPassword => errorCount != null
-          ? '密码错误，错误${errorCount}次，5次以上将锁定账号'
+          ? '密码错误，错误$errorCount次，5次以上将锁定账号'
           : '密码错误',
       AuthErrorCode.passwordMismatch => '两次密码不一致',
       AuthErrorCode.accountLocked => retryAfterSeconds != null
