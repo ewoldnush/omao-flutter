@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:collection/collection.dart';
 import 'package:riverpod/riverpod.dart';
@@ -52,23 +52,22 @@ class CurrentSubtitleNotifier extends _$CurrentSubtitleNotifier {
   int _loadGeneration = 0;
 
   @override
-  ParsedSubtitle? build() {
-    // Only watch currentEntry, NOT the full player state (which includes position).
-    // Watching position would cause this to rebuild on every tick → flicker.
+  Future<ParsedSubtitle?> build() async {
     final generation = ++_loadGeneration;
     final currentEntry = ref.watch(
       playerStateNotifierProvider.select((s) => s.currentEntry),
     );
 
-    if (currentEntry == null) return null;
+    if (currentEntry == null) {
+      return null;
+    }
 
     ref.watch(entryResourceRefreshTickProvider(currentEntry.id));
 
-    _loadSubtitle(currentEntry.id, generation);
-    return state; // Preserve previous state while loading, avoid null flash
+    return _loadSubtitle(currentEntry.id, generation);
   }
 
-  Future<void> _loadSubtitle(int entryId, int generation) async {
+  Future<ParsedSubtitle?> _loadSubtitle(int entryId, int generation) async {
     final repo = ref.read(resonanceRepositoryProvider);
     final subtitleSvc = ref.read(subtitleServiceProvider);
 
@@ -78,18 +77,17 @@ class CurrentSubtitleNotifier extends _$CurrentSubtitleNotifier {
       '${subtitleRefs.isNotEmpty ? " path=${subtitleRefs.first.filePath}" : ""}',
     );
     if (_isStaleLoad(entryId, generation)) {
-      return;
+      return null;
     }
     if (subtitleRefs.isEmpty) {
-      state = null;
-      return;
+      return null;
     }
 
     final subtitleRef = _pickPrimarySubtitleRef(subtitleRefs);
     try {
       final content = await subtitleSvc.readTextFile(subtitleRef.filePath);
       if (_isStaleLoad(entryId, generation)) {
-        return;
+        return null;
       }
       AppLogger().debug(
         'SubtitleLoad: content length=${content.length}'
@@ -100,13 +98,13 @@ class CurrentSubtitleNotifier extends _$CurrentSubtitleNotifier {
         'SubtitleLoad: parsed cues=${parsed.cues.length}'
         ' format=${subtitleRef.format}',
       );
-      state = parsed;
+      return parsed;
     } catch (e) {
       AppLogger().error('SubtitleLoad: parse error', error: e);
       if (_isStaleLoad(entryId, generation)) {
-        return;
+        return null;
       }
-      state = null;
+      return null;
     }
   }
 
@@ -167,19 +165,25 @@ Future<ParsedSubtitle?> translatedSubtitle(Ref ref) async {
       );
 }
 
-@Riverpod(keepAlive: true)
+@riverpod
 class ActiveCueNotifier extends _$ActiveCueNotifier {
   @override
   int build() {
     final position = ref.watch(
       playerStateNotifierProvider.select((s) => s.position),
     );
-    final subtitle = ref.watch(currentSubtitleNotifierProvider);
+    final subtitleAsync = ref.watch(currentSubtitleNotifierProvider);
 
-    if (subtitle == null) return -1;
-
-    final subtitleSvc = ref.read(subtitleServiceProvider);
-    return subtitleSvc.cueIndexAtPosition(subtitle, position);
+    return subtitleAsync.maybeWhen(
+      data: (subtitle) {
+        if (subtitle == null) {
+          return -1;
+        }
+        final subtitleSvc = ref.read(subtitleServiceProvider);
+        return subtitleSvc.cueIndexAtPosition(subtitle, position);
+      },
+      orElse: () => -1,
+    );
   }
 }
 

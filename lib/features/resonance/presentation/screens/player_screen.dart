@@ -206,15 +206,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             child: OmaoBackButton(),
                           ),
                           if (_displayMode != 0)
-                            _buildStageTopMeta(
-                              title: currentEntry?.title ?? '无播放',
-                              artist:
-                                  (currentEntry?.artist
-                                              ?.trim()
-                                              .isNotEmpty ??
-                                          false)
-                                      ? currentEntry!.artist!
-                                      : 'Unknown Artist',
+                            // 左右各留 48（40 返回键 + 8 间距），标题区屏幕居中且不压住返回键
+                            Positioned.fill(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 48,
+                                ),
+                                child: _buildStageTopMeta(
+                                  title: currentEntry?.title ?? '无播放',
+                                  artist:
+                                      (currentEntry?.artist
+                                                  ?.trim()
+                                                  .isNotEmpty ??
+                                              false)
+                                          ? currentEntry!.artist!
+                                          : 'Unknown Artist',
+                                ),
+                              ),
                             )
                           else
                             // Cover mode: collection name
@@ -682,7 +690,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return;
     }
 
-    final currentSubtitle = ref.read(currentSubtitleNotifierProvider);
+    final currentSubtitle =
+        ref.read(currentSubtitleNotifierProvider).valueOrNull;
     if (currentSubtitle != null) {
       final detectedLanguage = _detectSubtitleLanguage(currentSubtitle);
       final translationLanguageNotifier = ref.read(
@@ -754,53 +763,58 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       color: Colors.black,
     );
     const artistStyle = TextStyle(
-      fontSize: 12,
+      fontSize: 11,
       height: 1.0,
       color: Colors.white,
     );
     final titleSlotHeight = MarqueeText.compactLineHeightFor(titleStyle);
     final artistSlotHeight = MarqueeText.compactLineHeightFor(artistStyle);
 
-    return Center(
-      child: SizedBox(
-        width: 256,
-        child: ShaderMask(
-          shaderCallback: (bounds) {
-            return const LinearGradient(
-              begin: Alignment(0.85, 0),
-              end: Alignment.centerRight,
-              colors: [
-                Colors.white,
-                Colors.transparent,
-              ],
-            ).createShader(bounds);
-          },
-          blendMode: BlendMode.dstIn,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                height: titleSlotHeight,
-                child: MarqueeText(
-                  text: title,
-                  textAlign: TextAlign.center,
-                  style: titleStyle,
-                ),
-              ),
-              const SizedBox(height: 5),
-              SizedBox(
-                width: double.infinity,
-                height: artistSlotHeight,
-                child: MarqueeText(
-                  text: artist,
-                  textAlign: TextAlign.center,
-                  style: artistStyle,
-                ),
-              ),
+    const fadeFraction = 0.15;
+
+    return Align(
+      alignment: Alignment.center,
+      child: ShaderMask(
+        shaderCallback: (bounds) {
+          return const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              Colors.transparent,
+              Colors.white,
+              Colors.white,
+              Colors.transparent,
             ],
-          ),
+            stops: [0.0, 0.15, 0.85, 1.0],
+          ).createShader(bounds);
+        },
+        blendMode: BlendMode.dstIn,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: titleSlotHeight,
+              child: MarqueeText(
+                text: title,
+                textAlign: TextAlign.center,
+                style: titleStyle,
+                fadeInsetFraction: fadeFraction,
+              ),
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              width: double.infinity,
+              height: artistSlotHeight,
+              child: MarqueeText(
+                text: artist,
+                textAlign: TextAlign.center,
+                style: artistStyle,
+                fadeInsetFraction: fadeFraction,
+              ),
+            ),
+          ],
         ),
       ),
     );

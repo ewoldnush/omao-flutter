@@ -55,7 +55,7 @@ class _SubtitleViewState extends ConsumerState<SubtitleView> {
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = ref.watch(currentSubtitleNotifierProvider);
+    final subtitle = ref.watch(currentSubtitleNotifierProvider).valueOrNull;
     final translationEnabled = ref.watch(subtitleTranslationEnabledProvider);
     final translatedSubtitleAsync = ref.watch(translatedSubtitleProvider);
     final translatedSubtitle = translatedSubtitleAsync.valueOrNull;

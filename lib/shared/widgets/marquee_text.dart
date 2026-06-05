@@ -1,5 +1,6 @@
-﻿import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+﻿import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
 
 /// 单行文本：宽度足够时居中显示；超出时滚到末尾、停留后回到起点。
 ///
@@ -13,6 +14,7 @@ class MarqueeText extends StatefulWidget {
     this.velocity = 36,
     this.startPause = const Duration(seconds: 1),
     this.endPause = const Duration(seconds: 1),
+    this.fadeInsetFraction,
   });
 
   final String text;
@@ -21,6 +23,11 @@ class MarqueeText extends StatefulWidget {
   final double velocity;
   final Duration startPause;
   final Duration endPause;
+
+  /// 左右淡出区占比（如 0.15）。
+  ///
+  /// 静止时首尾停在清晰区；滚动过程中可进入淡出区。
+  final double? fadeInsetFraction;
 
   /// 与 [Text] 渲染一致的样式（略放大行高，避免大字重下延笔被裁）。
   static TextStyle layoutStyle(TextStyle style) {
@@ -70,7 +77,10 @@ class _MarqueeTextState extends State<MarqueeText>
     with SingleTickerProviderStateMixin {
   AnimationController? _controller;
   double? _scrollDistance;
+  double? _fadeStartOffset;
+  double? _fadeEndOffset;
   int _pauseGeneration = 0;
+  bool _beginCycleScheduled = false;
   final GlobalKey _scrollTextKey = GlobalKey();
   double? _renderedTextWidth;
 
@@ -90,8 +100,11 @@ class _MarqueeTextState extends State<MarqueeText>
         oldWidget.style != widget.style ||
         oldWidget.velocity != widget.velocity ||
         oldWidget.startPause != widget.startPause ||
-        oldWidget.endPause != widget.endPause) {
+        oldWidget.endPause != widget.endPause ||
+        oldWidget.fadeInsetFraction != widget.fadeInsetFraction) {
       _renderedTextWidth = null;
+      _fadeStartOffset = null;
+      _fadeEndOffset = null;
       _stopScrolling();
     }
   }
@@ -104,6 +117,22 @@ class _MarqueeTextState extends State<MarqueeText>
     _cancelPendingPauses();
     _controller?.stop();
     _scrollDistance = null;
+    _fadeStartOffset = null;
+    _fadeEndOffset = null;
+  }
+
+  void _scheduleBeginCycle() {
+    if (_beginCycleScheduled) {
+      return;
+    }
+    _beginCycleScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _beginCycleScheduled = false;
+      if (!mounted || _controller == null) {
+        return;
+      }
+      _beginCycle();
+    });
   }
 
   void _schedulePause(Duration pause, VoidCallback action) {
@@ -146,31 +175,44 @@ class _MarqueeTextState extends State<MarqueeText>
     _schedulePause(widget.endPause, _beginCycle);
   }
 
-  void _syncController(double scrollDistance) {
-    final duration = _scrollDuration(scrollDistance);
+  void _syncController(
+    double scrollDistance, {
+    double? fadeStart,
+    double? fadeEnd,
+  }) {
+    final travel = math.max(scrollDistance, 1.0);
+    final duration = _scrollDuration(travel);
+
+    if (fadeStart != null && fadeEnd != null) {
+      _fadeStartOffset = fadeStart;
+      _fadeEndOffset = fadeEnd;
+    } else {
+      _fadeStartOffset = null;
+      _fadeEndOffset = null;
+    }
 
     if (_controller == null) {
-      _scrollDistance = scrollDistance;
+      _scrollDistance = travel;
       _controller = AnimationController(vsync: this, duration: duration)
         ..addStatusListener(_onAnimationStatus);
-      _beginCycle();
+      _scheduleBeginCycle();
       return;
     }
 
-    if (_scrollDistance == scrollDistance) {
+    if (_scrollDistance == travel) {
       if (_controller!.status == AnimationStatus.dismissed) {
-        _beginCycle();
+        _scheduleBeginCycle();
       }
       return;
     }
 
     _cancelPendingPauses();
-    _scrollDistance = scrollDistance;
+    _scrollDistance = travel;
     _controller!
       ..stop()
       ..duration = duration
       ..reset();
-    _beginCycle();
+    _scheduleBeginCycle();
   }
 
   void _scheduleRenderedWidthUpdate() {
@@ -237,16 +279,41 @@ class _MarqueeTextState extends State<MarqueeText>
     return painterWidth;
   }
 
-  /// 滚到末尾时让最后一个字完整进入可视区（含墨迹余量）。
-  double _scrollDistanceFor(BuildContext context, double viewportWidth) {
-    final textWidth = _effectiveTextWidth(context);
+  double _endRevealPadding() {
     final fontSize = _layoutStyle.fontSize ?? 14.0;
     final weight = _layoutStyle.fontWeight ?? FontWeight.w400;
     final boldExtra =
         weight.index >= FontWeight.w500.index ? fontSize * 0.15 : 0.0;
-    final endReveal = fontSize * 0.35 + 4.0 + boldExtra;
+    return fontSize * 0.35 + 4.0 + boldExtra;
+  }
+
+  /// 滚到末尾时让最后一个字完整进入可视区（含墨迹余量）。
+  double _scrollDistanceFor(BuildContext context, double viewportWidth) {
+    final textWidth = _effectiveTextWidth(context);
+    final endReveal = _endRevealPadding();
     return (textWidth - viewportWidth + endReveal)
         .clamp(0.0, double.infinity);
+  }
+
+  bool _usesFadeInsets(double? fraction) {
+    return fraction != null && fraction > 0 && fraction < 0.5;
+  }
+
+  /// 带淡出区时：起始/末尾静止偏移，使首尾字符落在清晰区。
+  ({double start, double end, double travel}) _fadeAwareOffsets(
+    BuildContext context,
+    double viewportWidth,
+    double fraction,
+  ) {
+    final textWidth = _effectiveTextWidth(context);
+    final endReveal = _endRevealPadding();
+    final startOffset = viewportWidth * fraction;
+    final endOffset = viewportWidth * (1 - fraction) - textWidth - endReveal;
+    return (
+      start: startOffset,
+      end: endOffset,
+      travel: (endOffset - startOffset).abs(),
+    );
   }
 
   Widget _buildStaticText() {
@@ -286,7 +353,12 @@ class _MarqueeTextState extends State<MarqueeText>
             : _createPainter(context).height;
 
         final extentWidth = _effectiveTextWidth(context);
-        final bool overflows = extentWidth > maxWidth + 0.5;
+        final fadeFraction = widget.fadeInsetFraction;
+        final usesFadeInsets = _usesFadeInsets(fadeFraction);
+        final clearWidth = usesFadeInsets
+            ? maxWidth * (1 - 2 * fadeFraction!)
+            : maxWidth;
+        final bool overflows = extentWidth > clearWidth + 0.5;
 
         if (!overflows) {
           _stopScrolling();
@@ -300,11 +372,35 @@ class _MarqueeTextState extends State<MarqueeText>
           );
         }
 
-        final scrollDistance = _scrollDistanceFor(context, maxWidth);
-        _syncController(scrollDistance);
+        final fadeOffsets = usesFadeInsets
+            ? _fadeAwareOffsets(context, maxWidth, fadeFraction!)
+            : null;
+        final scrollDistance = fadeOffsets?.travel ??
+            _scrollDistanceFor(context, maxWidth);
+        _syncController(
+          scrollDistance,
+          fadeStart: fadeOffsets?.start,
+          fadeEnd: fadeOffsets?.end,
+        );
         _scheduleRenderedWidthUpdate();
 
-        final distance = _scrollDistance ?? scrollDistance;
+        final controller = _controller;
+        if (controller == null) {
+          return SizedBox(
+            width: maxWidth,
+            height: slotHeight,
+            child: ClipRect(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _buildScrollText(),
+              ),
+            ),
+          );
+        }
+
+        final distance = _scrollDistance ?? math.max(scrollDistance, 1.0);
+        final fadeStart = _fadeStartOffset;
+        final fadeEnd = _fadeEndOffset;
 
         return SizedBox(
           width: maxWidth,
@@ -319,10 +415,17 @@ class _MarqueeTextState extends State<MarqueeText>
                 minHeight: 0,
                 maxHeight: double.infinity,
                 child: AnimatedBuilder(
-                  animation: _controller!,
+                  animation: controller,
                   builder: (context, child) {
+                    final double dx;
+                    if (fadeStart != null && fadeEnd != null) {
+                      dx = fadeStart +
+                          controller.value * (fadeEnd - fadeStart);
+                    } else {
+                      dx = -controller.value * distance;
+                    }
                     return Transform.translate(
-                      offset: Offset(-_controller!.value * distance, 0),
+                      offset: Offset(dx, 0),
                       child: child,
                     );
                   },
