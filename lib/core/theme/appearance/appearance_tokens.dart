@@ -14,6 +14,11 @@ class ControllerAppearanceTokens {
     required this.pageBackgroundGradientBottom,
     required this.deviceConnectItemBackground,
     required this.deviceConnectItemTitle,
+    required this.deviceConnectItemConnectButtonBackground,
+    required this.settingCardBackgroundAsset,
+    required this.deviceStatusCardBackgroundAsset,
+    required this.waveformEditorGradientTop,
+    required this.waveformEditorGradientBottom,
   });
 
   final Color scaffoldBackground;
@@ -31,6 +36,19 @@ class ControllerAppearanceTokens {
   /// [ControllerDeviceConnectItem] 设备名称文字色。
   final Color deviceConnectItemTitle;
 
+  /// [ControllerDeviceConnectItem] 「连接」按钮背景。
+  final Color deviceConnectItemConnectButtonBackground;
+
+  /// [ControllerSettingCard] 卡片背景图。
+  final String settingCardBackgroundAsset;
+
+  /// [ControllerDeviceStatusCard] 卡片背景图。
+  final String deviceStatusCardBackgroundAsset;
+
+  /// [EditWaveformsMainScreen] / [NewWaveformScreen] 页面渐变上/下色。
+  final Color waveformEditorGradientTop;
+  final Color waveformEditorGradientBottom;
+
   /// 亮色：#EAEAEA 底 + #634E83 → #EAEAEA 渐变。
   static const light = ControllerAppearanceTokens(
     scaffoldBackground: Color(0xFFEAEAEA),
@@ -39,6 +57,13 @@ class ControllerAppearanceTokens {
     pageBackgroundGradientBottom: Color(0xB3EAEAEA),
     deviceConnectItemBackground: Color(0xFFFFFFFF),
     deviceConnectItemTitle: Color(0xFF434343),
+    deviceConnectItemConnectButtonBackground: Color(0xFFF3EFFD),
+    settingCardBackgroundAsset:
+        'assets/figma/controller/icon_control_setting_bg.png',
+    deviceStatusCardBackgroundAsset:
+        'assets/figma/controller/icon_control_status_bg.png',
+    waveformEditorGradientTop: Color(0xFF8C7ABF),
+    waveformEditorGradientBottom: Color.fromRGBO(250, 250, 250, 0.98),
   );
 
   /// 暗色：#181818 底 + #48375A → #181818 渐变。
@@ -49,6 +74,13 @@ class ControllerAppearanceTokens {
     pageBackgroundGradientBottom: Color(0xB3181818),
     deviceConnectItemBackground: Color(0xFF242428),
     deviceConnectItemTitle: Color(0xEBFFFFFF),
+    deviceConnectItemConnectButtonBackground: Color(0x2EB7A9E5),
+    settingCardBackgroundAsset:
+        'assets/figma/controller/icon_control_setting_bg_dark.png',
+    deviceStatusCardBackgroundAsset:
+        'assets/figma/controller/icon_control_status_bg_dark.png',
+    waveformEditorGradientTop: Color(0xFF2C2342),
+    waveformEditorGradientBottom: Color(0xFF8C7ABF),
   );
 }
 

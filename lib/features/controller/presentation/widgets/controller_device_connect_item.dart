@@ -75,7 +75,7 @@ class ControllerDeviceConnectItem extends ConsumerWidget {
               width: 72,
               height: 28,
               decoration: BoxDecoration(
-                color: ControllerAssets.connectItemButtonBackground,
+                color: tokens.deviceConnectItemConnectButtonBackground,
                 borderRadius: BorderRadius.circular(999),
               ),
               alignment: Alignment.center,

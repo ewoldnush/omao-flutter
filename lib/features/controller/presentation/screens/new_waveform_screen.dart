@@ -7,6 +7,7 @@ import 'package:omao_app/shared/widgets/omao_toast.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../domain/models/waveform.dart';
 import '../widgets/new_waveform_editor_card.dart';
+import '../widgets/waveform_editor_page_background.dart';
 
 class NewWaveformScreen extends ConsumerStatefulWidget {
   const NewWaveformScreen({
@@ -64,16 +65,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: false,
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-
-            colors: [Color(0xFF8C7ABF), Color.fromRGBO(250, 250, 250, 0.98)],
-            stops: [0.0, 0.6],
-          ),
-        ),
+      body: WaveformEditorPageBackground(
         child: SafeArea(
           bottom: false,
           child: Column(

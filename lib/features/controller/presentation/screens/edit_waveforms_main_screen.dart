@@ -16,6 +16,7 @@ import '../widgets/edit_waveforms_channel_tabs.dart';
 import '../widgets/edit_waveforms_common_waveforms_section.dart';
 import '../widgets/edit_waveforms_preset_panel.dart';
 import '../widgets/new_waveform_dialog.dart';
+import '../widgets/waveform_editor_page_background.dart';
 // import 'new_waveform_screen.dart';
 
 /// 配置常用波形页面，点击摇摆设置进入
@@ -50,16 +51,7 @@ class _EditWaveformsMainScreenState
     return Scaffold(
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: false,
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-
-            colors: [Color(0xFF8C7ABF), Color.fromRGBO(250, 250, 250, 0.98)],
-            stops: [0.0, 0.6],
-          ),
-        ),
+      body: WaveformEditorPageBackground(
         child: favoriteSlotsAsync.when(
           loading: () => const SafeArea(child: Center()),
           error:
@@ -198,7 +190,7 @@ class _EditWaveformsMainScreenState
                                             _openCustomWaveformEditor(waveform),
                                     onCreateTap: _showNewWaveformDialog,
                                   ),
-                                  const SizedBox(height: 20),
+                                  const SizedBox(height: 20),// TODO 需要将这个间隔删除
                                 ],
                               ),
                             ),

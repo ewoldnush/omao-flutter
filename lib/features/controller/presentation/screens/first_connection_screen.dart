@@ -306,9 +306,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
 
   Widget _buildSearchingContent(ControllerConnectionFlowState connectionFlow) {
     final isDarkMode = ref.watch(appAppearanceProvider).isDark;
-    // connectionFlow.devices.add(const BleDevice(id: "sdfsd", name: "我的", rssi: 0));
-    // connectionFlow.devices.add(const BleDevice(id: "sdfsd", name: "你的", rssi: 0));
-    // connectionFlow.devices.add(const BleDevice(id: "sdfsd", name: "他的", rssi: 0));
+
     return Padding(
       key: const ValueKey('searching-content'),
       padding: const EdgeInsets.symmetric(horizontal: 20),

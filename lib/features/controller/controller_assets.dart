@@ -28,6 +28,8 @@ class ControllerAssets {
 
   static const deviceStatusBackground =
       'assets/figma/controller/icon_control_status_bg.png';
+  static const deviceStatusBackgroundDark =
+      'assets/figma/controller/icon_control_status_bg_dark.png';
   static const deviceLogo = 'assets/figma/controller/icon_device_logo.png';
   static const power = 'assets/figma/controller/icon_power.png';
   static const edit = 'assets/figma/controller/icon_edit.png';
@@ -41,6 +43,8 @@ class ControllerAssets {
       'assets/figma/controller/icon_gradient_sliding_bg.png';
   static const settingBackground =
       'assets/figma/controller/icon_control_setting_bg.png';
+  static const settingBackgroundDark =
+      'assets/figma/controller/icon_control_setting_bg_dark.png';
   static const cardSetting = 'assets/figma/controller/icon_card_setting.png';
   static const settingLineTop =
       'assets/figma/controller/icon_setting_card_line1.png';
