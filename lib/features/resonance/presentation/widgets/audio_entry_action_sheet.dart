@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -195,8 +195,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
       context: context,
       barrierDismissible: false,
       builder:
-          (_) => Center(
-            child: OmaoDialogFrame(
+          (_) => OmaoDialogFrame(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(38, 38, 38, 38),
                 child: ValueListenableBuilder<(int, int)>(
@@ -242,7 +241,6 @@ class AudioEntryActionSheet extends ConsumerWidget {
                 ),
               ),
             ),
-          ),
     );
 
     try {

@@ -46,13 +46,18 @@ class _OmaoDialogFrameState extends State<OmaoDialogFrame> {
     setState(() => _contentHeight = nextHeight);
   }
 
+  Widget _frameContent() {
+    return SizedBox(
+      width: widget.maxWidth,
+      child: widget.child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final baseHeight = omaoDialogHeightForWidth(widget.maxWidth);
-    final frameHeight = math.max(
-      baseHeight,
-      _contentHeight ?? baseHeight,
-    );
+    final measuredHeight = _contentHeight ?? baseHeight;
+    final frameHeight = math.max(baseHeight, measuredHeight);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -64,6 +69,7 @@ class _OmaoDialogFrameState extends State<OmaoDialogFrame> {
         height: frameHeight,
         child: Stack(
           fit: StackFit.expand,
+          clipBehavior: Clip.none,
           children: [
             Image.asset(
               omaoDialogBackgroundAsset,
@@ -72,19 +78,26 @@ class _OmaoDialogFrameState extends State<OmaoDialogFrame> {
               fit: BoxFit.fill,
             ),
             if (_contentHeight == null)
-              Opacity(
-                opacity: 0,
-                child: _MeasureSize(
-                  onChange: _onContentSize,
-                  child: SizedBox(
-                    width: widget.maxWidth,
-                    child: widget.child,
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: Opacity(
+                  opacity: 0,
+                  child: IgnorePointer(
+                    child: _MeasureSize(
+                      onChange: _onContentSize,
+                      child: _frameContent(),
+                    ),
                   ),
                 ),
               )
             else
               Positioned.fill(
-                child: Center(child: widget.child),
+                child: Align(
+                  alignment: Alignment.center,
+                  child: _frameContent(),
+                ),
               ),
           ],
         ),

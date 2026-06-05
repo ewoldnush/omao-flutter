@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -264,8 +264,7 @@ class ProfileScreen extends ConsumerWidget {
       context: context,
       barrierDismissible: false,
       builder:
-          (_) => Center(
-            child: OmaoDialogFrame(
+          (_) => OmaoDialogFrame(
               maxWidth: 360,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
@@ -326,7 +325,6 @@ class ProfileScreen extends ConsumerWidget {
                 ),
               ),
             ),
-          ),
     );
 
     try {
