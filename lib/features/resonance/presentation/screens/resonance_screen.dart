@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -186,36 +186,7 @@ class ResonanceScreen extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  // Fade mask above mini player — Figma: 79px, #EAEAEA 0→1 at 54%
-                  // Builder(
-                  //   builder: (context) {
-                  //     final bottomInset = _miniPlayerBottomInset(context);
-                  //     return Positioned(
-                  //       left: 0,
-                  //       right: 0,
-                  //       bottom: 85 + bottomInset,
-                  //       height: 79,
-                  //       child: IgnorePointer(
-                  //         child: DecoratedBox(
-                  //           decoration: BoxDecoration(
-                  //             gradient: LinearGradient(
-                  //               begin: Alignment.topCenter,
-                  //               end: Alignment.bottomCenter,
-                  //               colors: [
-                  //                 const Color(
-                  //                   0xFFEAEAEA,
-                  //                 ).withValues(alpha: 0.0),
-                  //                 const Color(0xFFEAEAEA),
-                  //                 const Color(0xFFEAEAEA),
-                  //               ],
-                  //               stops: const [0.0, 0.54, 1.0],
-                  //             ),
-                  //           ),
-                  //         ),
-                  //       ),
-                  //     );
-                  //   },
-                  // ),
+                  MiniPlayerBar.listFadeOverlay(context),
                   // Mini player bar
                   Positioned(
                     left: 0,
@@ -420,7 +391,7 @@ class _AllEntriesTabState extends ConsumerState<_AllEntriesTab> {
               child: ListView.builder(
                 padding: EdgeInsets.only(
                   top: _selectionMode ? 4 : 6,
-                  bottom: 6,
+                  bottom: 6 + MiniPlayerBar.listScrollExtraPadding(context),
                 ),
                 itemCount: filtered.length,
                 itemBuilder: (context, index) {
@@ -770,7 +741,10 @@ class _CollectionsTab extends ConsumerWidget {
       data: (collections) {
         final sortedCollections = _sortCollections(collections, sortMode);
         return ListView.builder(
-          padding: const EdgeInsets.only(top: 6, bottom: 6),
+          padding: EdgeInsets.only(
+            top: 6,
+            bottom: 6 + MiniPlayerBar.listScrollExtraPadding(context),
+          ),
           itemCount: sortedCollections.length + 1,
           itemBuilder: (context, index) {
             if (index == 0) {

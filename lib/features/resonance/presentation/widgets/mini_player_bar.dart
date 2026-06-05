@@ -14,15 +14,46 @@ class MiniPlayerBar extends ConsumerStatefulWidget {
   /// 迷你播放器条高度（与 [build] 内 Container 一致）。
   static const double barHeight = 85;
 
-  /// 播放器条距屏幕底部的间距：安全区域，至少 45px。
+  /// 播放器条距屏幕底部的间距：安全区域，至少 40px。
   static double screenBottomInset(BuildContext context) {
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    return safeBottom < 45 ? 45 : safeBottom;
+    return safeBottom < 40 ? 40 : safeBottom;
   }
 
-  /// 列表底边与标题/副标题 Column 垂直中线对齐时的底部 padding。
+  /// 列表可视区域底边与标题/副标题 Column 垂直中线对齐时的底部 padding。
   static double listBottomPadding(BuildContext context) {
     return screenBottomInset(context) + barHeight / 2;
+  }
+
+  /// 列表内部额外底部留白，上滑时最后一条可完全滚到播放栏上方。
+  static double listScrollExtraPadding(BuildContext context) {
+    return barHeight / 2 + 12;
+  }
+
+  /// 列表底部淡出遮罩：自播放栏垂直中线至栏顶上方 8px，自下不透明向上透明。
+  ///
+  /// 置于播放栏图层之下，仅淡出列表内容；播放栏本体保持不透明。
+  static Widget listFadeOverlay(BuildContext context) {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: listBottomPadding(context),
+      height: listScrollExtraPadding(context) + 10,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.bottomCenter,
+              end: Alignment.topCenter,
+              colors: [
+                AppColors.background,
+                AppColors.background.withValues(alpha: 0),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   final VoidCallback? onTap;
