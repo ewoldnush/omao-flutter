@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -29,6 +29,8 @@ class StartupScreen extends ConsumerStatefulWidget {
 
 class _StartupScreenState extends ConsumerState<StartupScreen>
     with SingleTickerProviderStateMixin {
+  static const _loadingBackgroundAsset =
+      'assets/figma/components/home_menu/loadingBackground.png';
   static const _introDuration = Duration(milliseconds: 900);
   static const _showLoadingLabelAfter = Duration(milliseconds: 650);
   static const _finalHoldDuration = Duration(milliseconds: 420);
@@ -295,79 +297,17 @@ class _StartupBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF98A2D8),
-            Color(0xFFBEC3EA),
-            Color(0xFFD8D8F2),
-            Color(0xFFE2E4F8),
-          ],
-          stops: [0, 0.28, 0.68, 1],
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.asset(
+          _StartupScreenState._loadingBackgroundAsset,
+          fit: BoxFit.cover,
         ),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          IgnorePointer(
-            child: CustomPaint(painter: _StartupAtmospherePainter(t: t)),
-          ),
-          Positioned(
-            top: -30,
-            left: -80 + (t * 18),
-            child: _BlurOrb(
-              size: 260,
-              color: const Color(0xFFE7C0E4).withValues(alpha: 0.34),
-            ),
-          ),
-          Positioned(
-            top: 180 + (math.sin(t * math.pi * 2) * 8),
-            right: -22,
-            child: _BlurOrb(
-              size: 180,
-              color: const Color(0xFFC5D1FF).withValues(alpha: 0.28),
-            ),
-          ),
-          Positioned(
-            bottom: 120,
-            left: -36,
-            child: _BlurOrb(
-              size: 168,
-              color: const Color(0xFFF4E4F6).withValues(alpha: 0.3),
-            ),
-          ),
-          Positioned(
-            bottom: 40,
-            right: -34,
-            child: _BlurOrb(
-              size: 220,
-              color: const Color(0xFFF6D8E8).withValues(alpha: 0.26),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BlurOrb extends StatelessWidget {
-  const _BlurOrb({required this.size, required this.color});
-
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return ImageFiltered(
-      imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: color),
-      ),
+        IgnorePointer(
+          child: CustomPaint(painter: _StartupAtmospherePainter(t: t)),
+        ),
+      ],
     );
   }
 }
