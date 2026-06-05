@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/router/route_names.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../domain/models/auth_exception.dart';
 import '../widgets/auth_chrome.dart';
@@ -126,30 +127,10 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          child: Container(
-            width: 304,
+        return OmaoDialogFrame(
+          maxWidth: 304,
+          child: Padding(
             padding: const EdgeInsets.fromLTRB(28, 28, 28, 24),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(28),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.white.withValues(alpha: 0.95),
-                  const Color(0xFFF1ECFF).withValues(alpha: 0.94),
-                ],
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF5F5382).withValues(alpha: 0.18),
-                  blurRadius: 28,
-                  offset: const Offset(0, 10),
-                ),
-              ],
-            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

@@ -1,10 +1,24 @@
+﻿import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../core/theme/app_colors.dart';
 import 'pressable_scale.dart';
 
-/// 统一弹窗底板，收敛删除/确认/提示/进度等弹窗的原稿风格。
-class OmaoDialogFrame extends StatelessWidget {
+/// 统一弹窗底图资源路径。
+const omaoDialogBackgroundAsset =
+    'assets/figma/controller/icon_general_dialog.png';
+
+/// 底图设计尺寸 1058×782。
+const omaoDialogBackgroundAspectRatio = 1058 / 782;
+
+/// 按底图比例计算给定宽度下的弹窗高度。
+double omaoDialogHeightForWidth(double width) =>
+    width / omaoDialogBackgroundAspectRatio;
+
+/// 统一弹窗底板：宽度固定，默认高度按底图比例；内容超出时仅拉高背景。
+class OmaoDialogFrame extends StatefulWidget {
   const OmaoDialogFrame({
     super.key,
     required this.child,
@@ -17,63 +31,107 @@ class OmaoDialogFrame extends StatelessWidget {
   final EdgeInsets insetPadding;
 
   @override
+  State<OmaoDialogFrame> createState() => _OmaoDialogFrameState();
+}
+
+class _OmaoDialogFrameState extends State<OmaoDialogFrame> {
+  double? _contentHeight;
+
+  void _onContentSize(Size size) {
+    final nextHeight = size.height;
+    final current = _contentHeight;
+    if (current != null && (current - nextHeight).abs() < 0.5) {
+      return;
+    }
+    setState(() => _contentHeight = nextHeight);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final baseHeight = omaoDialogHeightForWidth(widget.maxWidth);
+    final frameHeight = math.max(
+      baseHeight,
+      _contentHeight ?? baseHeight,
+    );
+
     return Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: insetPadding,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: 10,
-            right: 10,
-            top: 10,
-            height: 54,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(28),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withValues(alpha: 0.9),
-                    Colors.white.withValues(alpha: 0.08),
-                  ],
-                ),
-              ),
+      shadowColor: Colors.transparent,
+      clipBehavior: Clip.none,
+      insetPadding: widget.insetPadding,
+      child: SizedBox(
+        width: widget.maxWidth,
+        height: frameHeight,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.asset(
+              omaoDialogBackgroundAsset,
+              width: widget.maxWidth,
+              height: frameHeight,
+              fit: BoxFit.fill,
             ),
-          ),
-          Container(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(30),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.white.withValues(alpha: 0.98),
-                  const Color(0xFFF4ECFC).withValues(alpha: 0.96),
-                  const Color(0xFFE0CDF7).withValues(alpha: 0.94),
-                ],
-                stops: const [0.0, 0.62, 1.0],
-              ),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.74),
-                width: 1.2,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF4F4761).withValues(alpha: 0.24),
-                  blurRadius: 28,
-                  offset: const Offset(0, 16),
+            if (_contentHeight == null)
+              Opacity(
+                opacity: 0,
+                child: _MeasureSize(
+                  onChange: _onContentSize,
+                  child: SizedBox(
+                    width: widget.maxWidth,
+                    child: widget.child,
+                  ),
                 ),
-              ],
-            ),
-            child: child,
-          ),
-        ],
+              )
+            else
+              Positioned.fill(
+                child: Center(child: widget.child),
+              ),
+          ],
+        ),
       ),
     );
+  }
+}
+
+class _MeasureSize extends SingleChildRenderObjectWidget {
+  const _MeasureSize({
+    required this.onChange,
+    required super.child,
+  });
+
+  final ValueChanged<Size> onChange;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderMeasureSize(onChange);
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderMeasureSize renderObject,
+  ) {
+    renderObject.onChange = onChange;
+  }
+}
+
+class _RenderMeasureSize extends RenderProxyBox {
+  _RenderMeasureSize(this.onChange);
+
+  ValueChanged<Size> onChange;
+  Size? _oldSize;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final nextSize = child?.size ?? Size.zero;
+    if (_oldSize == nextSize) {
+      return;
+    }
+    _oldSize = nextSize;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      onChange(nextSize);
+    });
   }
 }
 

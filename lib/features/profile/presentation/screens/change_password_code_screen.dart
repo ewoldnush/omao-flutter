@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/omao_toast.dart';
@@ -209,81 +210,43 @@ class _PasswordChangeSuccessDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Container(
-        width: 344,
+    return OmaoDialogFrame(
+      child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 38, vertical: 38),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(34),
-          border: Border.all(
-            color: Colors.black.withValues(alpha: 0.9),
-            width: 1,
-          ),
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              const Color(0xFFEAEAEA).withValues(alpha: 0.95),
-              const Color(0xFFEAEAEA).withValues(alpha: 0.7),
-              const Color(0xFF634D83).withValues(alpha: 0.8),
-            ],
-            stops: const [0.02, 0.27, 1.0],
-          ),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Success icon with gradient circle
-              Container(
-                width: 30,
-                height: 30,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xFFECF9FD), Color(0xFF533A99)],
-                  ),
-                ),
-                child: const Icon(Icons.check, size: 18, color: Colors.white),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                '修改成功',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w400,
-                  letterSpacing: 1.6,
-                  color: Color(0xFF5B5561),
-                  decoration: TextDecoration.none,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xFFECF9FD), Color(0xFF533A99)],
                 ),
               ),
-              const SizedBox(height: 24),
-              GestureDetector(
-                onTap: onConfirm,
-                child: Container(
-                  width: 128,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF6A53A7),
-                    borderRadius: BorderRadius.circular(32),
-                  ),
-                  alignment: Alignment.center,
-                  child: const Text(
-                    '确定',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w400,
-                      color: Colors.white,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                ),
+              child: const Icon(Icons.check, size: 18, color: Colors.white),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              '修改成功',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w400,
+                letterSpacing: 1.6,
+                color: Color(0xFF5B5561),
+                decoration: TextDecoration.none,
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 24),
+            OmaoDialogActionButton(
+              label: '确定',
+              filled: true,
+              onTap: onConfirm,
+            ),
+          ],
         ),
       ),
     );

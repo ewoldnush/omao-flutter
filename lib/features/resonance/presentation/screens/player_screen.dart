@@ -20,6 +20,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../shared/widgets/marquee_text.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../controller/application/providers/controller_providers.dart';
@@ -1996,15 +1997,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       barrierDismissible: false,
       barrierColor: Colors.black26,
       builder:
-          (_) => Center(
-            child: Container(
-              width: 200,
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Column(
+          (_) => const OmaoDialogFrame(
+            maxWidth: 200,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SizedBox(

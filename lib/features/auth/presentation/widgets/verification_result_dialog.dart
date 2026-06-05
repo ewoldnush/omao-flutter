@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_icons.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 
 class VerificationResultDialog extends StatelessWidget {
   const VerificationResultDialog._({
@@ -57,6 +58,60 @@ class VerificationResultDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (subtitle != null) {
+      return _buildLegacyFrame(context);
+    }
+
+    return OmaoDialogFrame(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 38, vertical: 38),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildIcon(),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w400,
+                letterSpacing: 1.6,
+                color: Color(0xFF5B5561),
+                decoration: TextDecoration.none,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            OmaoDialogActionButton(
+              label: '确定',
+              filled: true,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIcon() {
+    return Container(
+      width: 30,
+      height: 30,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: iconGradientColors,
+        ),
+      ),
+      child: Center(
+        child: AppIcons.icon(svgPath, size: 16, color: Colors.white),
+      ),
+    );
+  }
+
+  Widget _buildLegacyFrame(BuildContext context) {
     return Center(
       child: Container(
         width: 344,
@@ -83,21 +138,7 @@ class VerificationResultDialog extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: iconGradientColors,
-                  ),
-                ),
-                child: Center(
-                  child: AppIcons.icon(svgPath, size: 16, color: Colors.white),
-                ),
-              ),
+              _buildIcon(),
               const SizedBox(height: 16),
               Text(
                 title,
@@ -110,20 +151,18 @@ class VerificationResultDialog extends StatelessWidget {
                 ),
                 textAlign: TextAlign.center,
               ),
-              if (subtitle != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  subtitle!,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w300,
-                    color: Color(0xFF5B5561),
-                    height: 1.5,
-                    decoration: TextDecoration.none,
-                  ),
-                  textAlign: TextAlign.center,
+              const SizedBox(height: 8),
+              Text(
+                subtitle!,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w300,
+                  color: Color(0xFF5B5561),
+                  height: 1.5,
+                  decoration: TextDecoration.none,
                 ),
-              ],
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 24),
               GestureDetector(
                 onTap: () => Navigator.of(context).pop(),

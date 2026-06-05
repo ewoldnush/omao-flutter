@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
@@ -454,49 +455,44 @@ class _DeactivateAccountScreenState
       barrierDismissible: false,
       barrierColor: Colors.black.withValues(alpha: 0.3),
       builder:
-          (_) => Center(
-            child: Card(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: ValueListenableBuilder<(int, int)>(
-                  valueListenable: progressNotifier,
-                  builder: (_, progress, __) {
-                    final current = progress.$1;
-                    final total = progress.$2;
-                    final ratio = total > 0 ? current / total : 0.0;
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          '正在打包导出...',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                          ),
+          (_) => OmaoDialogFrame(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ValueListenableBuilder<(int, int)>(
+                valueListenable: progressNotifier,
+                builder: (_, progress, __) {
+                  final current = progress.$1;
+                  final total = progress.$2;
+                  final ratio = total > 0 ? current / total : 0.0;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        '正在打包导出...',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
                         ),
-                        const SizedBox(height: 16),
-                        LinearProgressIndicator(
-                          value: total > 0 ? ratio : null,
-                          backgroundColor: const Color(0xFFE0E0E0),
-                          valueColor: const AlwaysStoppedAnimation<Color>(
-                            Color(0xFF6A53A7),
-                          ),
+                      ),
+                      const SizedBox(height: 16),
+                      LinearProgressIndicator(
+                        value: total > 0 ? ratio : null,
+                        backgroundColor: const Color(0xFFE0E0E0),
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                          Color(0xFF6A53A7),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          total > 0 ? '$current / $total' : '准备中...',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFF797979),
-                          ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        total > 0 ? '$current / $total' : '准备中...',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF797979),
                         ),
-                      ],
-                    );
-                  },
-                ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -609,135 +605,54 @@ class _PromptDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.transparent,
+    return OmaoDialogFrame(
+      maxWidth: 286,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: 8,
-            right: 8,
-            top: 10,
-            height: 52,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(26),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withValues(alpha: 0.92),
-                    Colors.white.withValues(alpha: 0.12),
-                  ],
-                ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF9E84E8),
               ),
             ),
-          ),
-          Container(
-            constraints: const BoxConstraints(maxWidth: 286),
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(30),
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFFF9F8FD), Color(0xFFCCB7E6)],
-                stops: [0.0, 1.0],
+            const SizedBox(height: 18),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 15,
+                height: 1.45,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF2C2934),
               ),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.72),
-                width: 2,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF4F4761).withValues(alpha: 0.28),
-                  blurRadius: 26,
-                  offset: const Offset(0, 16),
-                ),
-              ],
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            const SizedBox(height: 24),
+            Row(
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF9E84E8),
+                Expanded(
+                  child: OmaoDialogActionButton(
+                    label: leftLabel,
+                    onTap: onLeft,
+                    filled: leftFilled,
                   ),
                 ),
-                const SizedBox(height: 18),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    height: 1.45,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF2C2934),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OmaoDialogActionButton(
+                    label: rightLabel,
+                    onTap: onRight,
+                    filled: rightFilled,
                   ),
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _DialogActionButton(
-                        label: leftLabel,
-                        onTap: onLeft,
-                        filled: leftFilled,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _DialogActionButton(
-                        label: rightLabel,
-                        onTap: onRight,
-                        filled: rightFilled,
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DialogActionButton extends StatelessWidget {
-  const _DialogActionButton({
-    required this.label,
-    required this.onTap,
-    required this.filled,
-  });
-
-  final String label;
-  final VoidCallback onTap;
-  final bool filled;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 36,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          gradient: filled ? AppColors.purpleButtonGradient : null,
-          color: filled ? null : Colors.white.withValues(alpha: 0.96),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-            color: filled ? Colors.white : const Color(0xFFACA5B7),
-          ),
+          ],
         ),
       ),
     );
