@@ -470,7 +470,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           Align(
             alignment: Alignment.topCenter,
             child: Container(
-              height: 596,
+              height: 600,
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
@@ -489,7 +489,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             height: 400,
             child: IgnorePointer(
               child: Opacity(
-                opacity: 0.18,
+                opacity: 0.75,
                 child: Image.asset(
                   'assets/figma/player/radial_light.png',
                   fit: BoxFit.cover,
@@ -498,37 +498,37 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               ),
             ),
           ),
-          // Noise texture overlay
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Opacity(
-                opacity: 0.12,
-                child: Image.asset(
-                  'assets/figma/player/noise_texture.png',
-                  fit: BoxFit.cover,
-                  colorBlendMode: BlendMode.overlay,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-          // Iridescent light overlay
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 400,
-            child: IgnorePointer(
-              child: Opacity(
-                opacity: 0.15,
-                child: Image.asset(
-                  'assets/figma/player/iridescent_light.png',
-                  fit: BoxFit.cover,
-                  alignment: Alignment.topLeft,
-                ),
-              ),
-            ),
-          ),
+          // // Noise texture overlay
+          // Positioned.fill(
+          //   child: IgnorePointer(
+          //     child: Opacity(
+          //       opacity: 0.12,
+          //       child: Image.asset(
+          //         'assets/figma/player/noise_texture.png',
+          //         fit: BoxFit.cover,
+          //         colorBlendMode: BlendMode.overlay,
+          //         color: Colors.white,
+          //       ),
+          //     ),
+          //   ),
+          // ),
+          // // Iridescent light overlay
+          // Positioned(
+          //   top: 0,
+          //   left: 0,
+          //   right: 0,
+          //   height: 400,
+          //   child: IgnorePointer(
+          //     child: Opacity(
+          //       opacity: 0.15,
+          //       child: Image.asset(
+          //         'assets/figma/player/iridescent_light.png',
+          //         fit: BoxFit.cover,
+          //         alignment: Alignment.topLeft,
+          //       ),
+          //     ),
+          //   ),
+          // ),
         ],
       ),
     );

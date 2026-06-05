@@ -4,6 +4,8 @@ class ControllerAssets {
   ControllerAssets._();
 
   static const background = Color(0xFFEAEAEA);
+  /// 暗色模式 Scaffold 背景（Phase 1 示例，由 AppearanceTokenCatalog 使用）。
+  static const backgroundDark = Color(0xFF181818);
   static const background2 = Color(0xFFD8D5DC);
   static const accent = Color(0xFF6A53A7);
   static const bodyText = Color(0xFF797979);

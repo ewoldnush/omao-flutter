@@ -9,6 +9,10 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/app_feature.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/providers/controller_ui_providers.dart'
@@ -28,7 +32,6 @@ class ControllerScreen extends ConsumerStatefulWidget {
 }
 
 class _ControllerScreenState extends ConsumerState<ControllerScreen> {
-  static const _backgroundAsset = ControllerAssets.blueConnectionBackground;
   static const _gradientAsset = ControllerAssets.gradientSliding;
   static const List<int> _strengthValues = [0, 33, 66, 100];
   static const _gradientRevealOffset = 20.0;
@@ -146,20 +149,18 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
   @override
   Widget build(BuildContext context) {
     final connectionFlow = ref.watch(controllerConnectionFlowProvider);
+    // Phase 1 示例：监听全局外观模式，解析 Controller Token。
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return Scaffold(
-      backgroundColor: ControllerAssets.background,
-      body: Stack(
+    return AppearanceScope(
+      mode: appearanceMode,
+      feature: AppFeature.controller,
+      controllerTokens: controllerTokens,
+      child: Scaffold(
+        body: Stack(
         children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Image.asset(
-                _backgroundAsset,
-                fit: BoxFit.cover,
-                alignment: Alignment.topCenter,
-              ),
-            ),
-          ),
+          _buildBackground(),
           SafeArea(
             child: Column(
               children: [
@@ -213,6 +214,56 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+      ),
+    );
+  }
+
+  Widget _buildBackground() {
+    final tokens = AppearanceTokenCatalog.controller(
+      ref.watch(appAppearanceProvider),
+    );
+
+    return SizedBox.expand(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: tokens.pageBackgroundBase),
+          Align(
+            alignment: Alignment.topCenter,
+            child: Container(
+              height: 600,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    tokens.pageBackgroundGradientTop,
+                    tokens.pageBackgroundGradientBottom,
+                  ],
+                  stops: const [0.0, 0.79328],
+                ),
+              ),
+            ),
+          ),
+          // Radial light glow overlay
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 400,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: 0.75,
+                child: Image.asset(
+                  'assets/figma/player/radial_light.png',
+                  fit: BoxFit.cover,
+                  alignment: Alignment.topCenter,
+                ),
+              ),
             ),
           ),
         ],

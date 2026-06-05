@@ -343,8 +343,8 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
           onTap: () => _toggleSwitch(!timer.enabled),
           child: Image.asset(
             timer.enabled
-                ? 'assets/figma/player/icon_player_timer_open.png'
-                : 'assets/figma/player/icon_player_timer_close.png',
+                ? 'assets/figma/icons/icon_open.png'
+                : 'assets/figma/icons/icon_close.png',
             width: 42,
             height: 26,
             fit: BoxFit.contain,

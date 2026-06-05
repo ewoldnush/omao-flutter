@@ -11,6 +11,7 @@ class ProfileMenuItem extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.showDivider = true,
+    this.showArrow = true,
   });
 
   final IconData icon;
@@ -19,6 +20,7 @@ class ProfileMenuItem extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool showDivider;
+  final bool showArrow;
 
   static const _iconColor = Color(0xFF6A53A7);
   static const _dividerColor = Color(0x668988AB); // #8988AB @ 0.4
@@ -55,13 +57,14 @@ class ProfileMenuItem extends StatelessWidget {
                 ),
                 if (trailing != null) ...[
                   trailing!,
-                  const SizedBox(width: 4),
+                  if (showArrow) const SizedBox(width: 4),
                 ],
-                AppIcons.icon(
-                  AppIcons.arrowRight,
-                  size: 20,
-                  color: const Color(0xFF000000),
-                ),
+                if (showArrow)
+                  AppIcons.icon(
+                    AppIcons.arrowRight,
+                    size: 20,
+                    color: const Color(0xFF000000),
+                  ),
               ],
             ),
           ),

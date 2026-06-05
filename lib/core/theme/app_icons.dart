@@ -83,6 +83,7 @@ class AppIcons {
   static const camera = '$_base/相机.svg';
   static const user = '$_base/user.svg';
   static const accountSecurity = '$_base/账号安全.svg';
+  static const vector = '$_base/暗色模式.svg';
   static const iphone = '$_base/iphone.svg';
   static const lock = '$_base/lock.svg';
   static const logout = '$_base/logout.svg';

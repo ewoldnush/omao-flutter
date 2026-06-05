@@ -53,7 +53,7 @@ class ResonanceScreen extends ConsumerWidget {
                   const ColoredBox(color: Color(0xFFEAEAEA)),
                   // 紫色渐变 — Figma: rgba(99,78,131,0.7) → rgba(234,234,234,0.7), h=596, stop 79%
                   Container(
-                    height: 596,
+                    height: 600,
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
@@ -71,10 +71,10 @@ class ResonanceScreen extends ConsumerWidget {
                     top: 0,
                     left: 0,
                     right: 0,
-                    height: 393,
+                    height: 400,
                     child: IgnorePointer(
                       child: Opacity(
-                        opacity: 0.15,
+                        opacity: 0.75,
                         child: Image.asset(
                           'assets/figma/player/radial_light.png',
                           fit: BoxFit.cover,
@@ -83,37 +83,37 @@ class ResonanceScreen extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  // Noise texture
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: Opacity(
-                        opacity: 0.12,
-                        child: Image.asset(
-                          'assets/figma/player/noise_texture.png',
-                          fit: BoxFit.cover,
-                          colorBlendMode: BlendMode.overlay,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Iridescent light
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 393,
-                    child: IgnorePointer(
-                      child: Opacity(
-                        opacity: 0.30,
-                        child: Image.asset(
-                          'assets/figma/player/iridescent_light.png',
-                          fit: BoxFit.cover,
-                          alignment: Alignment.topLeft,
-                        ),
-                      ),
-                    ),
-                  ),
+                  // // Noise texture
+                  // Positioned.fill(
+                  //   child: IgnorePointer(
+                  //     child: Opacity(
+                  //       opacity: 0.12,
+                  //       child: Image.asset(
+                  //         'assets/figma/player/noise_texture.png',
+                  //         fit: BoxFit.cover,
+                  //         colorBlendMode: BlendMode.overlay,
+                  //         color: Colors.white,
+                  //       ),
+                  //     ),
+                  //   ),
+                  // ),
+                  // // Iridescent light
+                  // Positioned(
+                  //   top: 0,
+                  //   left: 0,
+                  //   right: 0,
+                  //   height: 393,
+                  //   child: IgnorePointer(
+                  //     child: Opacity(
+                  //       opacity: 0.30,
+                  //       child: Image.asset(
+                  //         'assets/figma/player/iridescent_light.png',
+                  //         fit: BoxFit.cover,
+                  //         alignment: Alignment.topLeft,
+                  //       ),
+                  //     ),
+                  //   ),
+                  // ),
                 ],
               ),
             ),
