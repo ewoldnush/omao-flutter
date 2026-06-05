@@ -22,6 +22,8 @@ class ControllerAssets {
   static const shopEntry = 'assets/figma/controller/icon_go_shop.png';
   static const searchLoading =
       'assets/figma/controller/icon_search_loading.png';
+  static const searchLoadingDark =
+      'assets/figma/controller/icon_search_loading_dark.png';
   static const bluetoothLogo = 'assets/figma/controller/icon_blue_logo.png';
 
   static const deviceStatusBackground =

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/models/ble_device.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../controller_assets.dart';
 
-class ControllerDeviceConnectItem extends StatelessWidget {
+class ControllerDeviceConnectItem extends ConsumerWidget {
   const ControllerDeviceConnectItem({
     required this.device,
     required this.onConnect,
@@ -16,12 +19,16 @@ class ControllerDeviceConnectItem extends StatelessWidget {
   final bool isConnecting;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = AppearanceTokenCatalog.controller(
+      ref.watch(appAppearanceProvider),
+    );
+
     return Container(
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: tokens.deviceConnectItemBackground,
         borderRadius: BorderRadius.circular(14),
         boxShadow: const [
           BoxShadow(
@@ -54,8 +61,8 @@ class ControllerDeviceConnectItem extends StatelessWidget {
               device.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Color(0xFF434343),
+              style: TextStyle(
+                color: tokens.deviceConnectItemTitle,
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
               ),

@@ -22,6 +22,7 @@ import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
 import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_device_status_card.dart';
+import '../widgets/controller_page_background.dart';
 import '../widgets/controller_setting_card.dart';
 
 class ControllerScreen extends ConsumerStatefulWidget {
@@ -160,7 +161,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
       child: Scaffold(
         body: Stack(
         children: [
-          _buildBackground(),
+          const ControllerPageBackground(),
           SafeArea(
             child: Column(
               children: [
@@ -218,55 +219,6 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
           ),
         ],
       ),
-      ),
-    );
-  }
-
-  Widget _buildBackground() {
-    final tokens = AppearanceTokenCatalog.controller(
-      ref.watch(appAppearanceProvider),
-    );
-
-    return SizedBox.expand(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(color: tokens.pageBackgroundBase),
-          Align(
-            alignment: Alignment.topCenter,
-            child: Container(
-              height: 600,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    tokens.pageBackgroundGradientTop,
-                    tokens.pageBackgroundGradientBottom,
-                  ],
-                  stops: const [0.0, 0.79328],
-                ),
-              ),
-            ),
-          ),
-          // Radial light glow overlay
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 400,
-            child: IgnorePointer(
-              child: Opacity(
-                opacity: 0.75,
-                child: Image.asset(
-                  'assets/figma/player/radial_light.png',
-                  fit: BoxFit.cover,
-                  alignment: Alignment.topCenter,
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -16,7 +16,7 @@ import '../../features/controller/domain/models/waveform.dart';
 import '../../features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import '../../features/controller/presentation/screens/controller_entry_screen.dart';
 import '../../features/controller/presentation/screens/new_waveform_screen.dart';
-import '../../features/controller/presentation/screens/waveform_editor_screen.dart';
+// import '../../features/controller/presentation/screens/waveform_editor_screen.dart';
 import '../../features/home/presentation/screens/home_screen.dart';
 import '../../features/message/presentation/screens/message_detail_screen.dart';
 import '../../features/profile/presentation/screens/account_security_screen.dart';
@@ -210,20 +210,20 @@ GoRouter appRouter(Ref ref) {
           );
         },
       ),
-      GoRoute(
-        path: '/waveform-editor',
-        name: RouteNames.waveformEditor,
-        builder: (context, state) {
-          final extra = state.extra as Map<String, dynamic>?;
-          final waveform = extra?['waveform'] as Waveform?;
-          final channel =
-              extra?['channel'] as WaveformChannel? ?? WaveformChannel.swing;
-          return WaveformEditorScreen(
-            existingWaveform: waveform,
-            channel: channel,
-          );
-        },
-      ),
+      // GoRoute(
+      //   path: '/waveform-editor',
+      //   name: RouteNames.waveformEditor,
+      //   builder: (context, state) {
+      //     final extra = state.extra as Map<String, dynamic>?;
+      //     final waveform = extra?['waveform'] as Waveform?;
+      //     final channel =
+      //         extra?['channel'] as WaveformChannel? ?? WaveformChannel.swing;
+      //     return WaveformEditorScreen(
+      //       existingWaveform: waveform,
+      //       channel: channel,
+      //     );
+      //   },
+      // ),
 
       // Story
       GoRoute(

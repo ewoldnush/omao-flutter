@@ -18,6 +18,7 @@ import '../widgets/edit_waveforms_preset_panel.dart';
 import '../widgets/new_waveform_dialog.dart';
 // import 'new_waveform_screen.dart';
 
+/// 配置常用波形页面，点击摇摆设置进入
 class EditWaveformsMainScreen extends ConsumerStatefulWidget {
   const EditWaveformsMainScreen({
     this.initialChannel = WaveformChannel.swing,

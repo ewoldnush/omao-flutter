@@ -12,6 +12,8 @@ class ControllerAppearanceTokens {
     required this.pageBackgroundBase,
     required this.pageBackgroundGradientTop,
     required this.pageBackgroundGradientBottom,
+    required this.deviceConnectItemBackground,
+    required this.deviceConnectItemTitle,
   });
 
   final Color scaffoldBackground;
@@ -23,12 +25,20 @@ class ControllerAppearanceTokens {
   final Color pageBackgroundGradientTop;
   final Color pageBackgroundGradientBottom;
 
+  /// [ControllerDeviceConnectItem] 卡片背景。
+  final Color deviceConnectItemBackground;
+
+  /// [ControllerDeviceConnectItem] 设备名称文字色。
+  final Color deviceConnectItemTitle;
+
   /// 亮色：#EAEAEA 底 + #634E83 → #EAEAEA 渐变。
   static const light = ControllerAppearanceTokens(
     scaffoldBackground: Color(0xFFEAEAEA),
     pageBackgroundBase: Color(0xFFEAEAEA),
     pageBackgroundGradientTop: Color(0xB3634E83),
     pageBackgroundGradientBottom: Color(0xB3EAEAEA),
+    deviceConnectItemBackground: Color(0xFFFFFFFF),
+    deviceConnectItemTitle: Color(0xFF434343),
   );
 
   /// 暗色：#181818 底 + #48375A → #181818 渐变。
@@ -37,6 +47,8 @@ class ControllerAppearanceTokens {
     pageBackgroundBase: Color(0xFF181818),
     pageBackgroundGradientTop: Color(0xB348375A),
     pageBackgroundGradientBottom: Color(0xB3181818),
+    deviceConnectItemBackground: Color(0xFF242428),
+    deviceConnectItemTitle: Color(0xEBFFFFFF),
   );
 }
 
