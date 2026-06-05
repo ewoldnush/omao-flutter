@@ -1,4 +1,4 @@
-import 'package:riverpod/riverpod.dart';
+﻿import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/network/api_client.dart';
@@ -129,4 +129,17 @@ Future<String?> userAgreementDoc(Ref ref) async {
 @riverpod
 Future<String?> privacyPolicyDoc(Ref ref) async {
   return ref.watch(profileRepositoryProvider).getResourceInfo('privacyDoc');
+}
+
+@riverpod
+Future<({String? wxQr, String? rednoteQr})> contactQrInfo(Ref ref) async {
+  final repo = ref.watch(profileRepositoryProvider);
+  final results = await repo.getResourceInfoBatch([
+    'wxQR',
+    'rednoteQR',
+  ]);
+  return (
+    wxQr: results['wxQR'],
+    rednoteQr: results['rednoteQR'],
+  );
 }

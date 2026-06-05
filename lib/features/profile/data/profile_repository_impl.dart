@@ -631,15 +631,23 @@ class ProfileRepositoryImpl implements ProfileRepository {
     List<String> resourceKeys,
   ) async {
     final result = <String, String?>{for (final key in resourceKeys) key: null};
+    AppLogger().info(
+      '[ResourceInfo] request keys=${resourceKeys.join(', ')}',
+    );
     try {
       final json = await _apiClient.post(
         ApiEndpoints.resourceInfosByKeys,
         data: {'resourceKeys': resourceKeys},
       );
       final code = json['code'];
+      final message = json['message'];
       final numericCode =
           code is int ? code : int.tryParse('${code ?? ''}'.trim());
       final data = json['data'];
+      AppLogger().info(
+        '[ResourceInfo] response code=$code message=$message '
+        'dataType=${data?.runtimeType}',
+      );
       if ((numericCode == 0 || numericCode == 200) &&
           data != null &&
           data is Map<String, dynamic>) {
@@ -649,12 +657,84 @@ class ProfileRepositoryImpl implements ProfileRepository {
             final value = entry['resourceValue'] as String?;
             if (value != null && value.trim().isNotEmpty) {
               result[key] = value.trim();
+              AppLogger().info(
+                '[ResourceInfo] ${_resourceKeyLabel(key)}($key) '
+                'remote=success value=${_resourceValuePreview(value.trim())} '
+                'kind=${_resourceValueKind(value.trim())}',
+              );
+            } else {
+              AppLogger().warning(
+                '[ResourceInfo] ${_resourceKeyLabel(key)}($key) '
+                'remote=empty resourceValue=$value entry=$entry',
+              );
             }
+          } else {
+            AppLogger().warning(
+              '[ResourceInfo] ${_resourceKeyLabel(key)}($key) '
+              'remote=missing entry=$entry',
+            );
           }
         }
+      } else {
+        AppLogger().warning(
+          '[ResourceInfo] remote=failed invalid response '
+          'code=$code data=$data',
+        );
       }
-    } catch (_) {}
+    } on DioException catch (e, stackTrace) {
+      AppLogger().error(
+        '[ResourceInfo] remote=network_error '
+        'status=${e.response?.statusCode} type=${e.type} '
+        'data=${e.response?.data} msg=${e.message}',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    } catch (e, stackTrace) {
+      AppLogger().error(
+        '[ResourceInfo] remote=unexpected_error ${e.runtimeType}: $e',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
     return result;
+  }
+
+  String _resourceKeyLabel(String key) {
+    return switch (key) {
+      'infoICP' => '备案号',
+      'infoCopyright' => '公司名',
+      'appinfo' => '简介',
+      'wxQR' => '企微二维码',
+      'rednoteQR' => '小红书二维码',
+      _ => key,
+    };
+  }
+
+  String _resourceValuePreview(String value) {
+    final trimmed = value.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    const maxLength = 80;
+    if (trimmed.length <= maxLength) {
+      return trimmed;
+    }
+    return '${trimmed.substring(0, maxLength)}...(len=${trimmed.length})';
+  }
+
+  String _resourceValueKind(String value) {
+    final trimmed = value.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return 'url';
+    }
+    if (trimmed.startsWith('data:image')) {
+      return 'base64-data-uri';
+    }
+    if (RegExp(r'\.(png|jpe?g|gif|webp|bmp)$', caseSensitive: false)
+        .hasMatch(trimmed)) {
+      return 'uploaded-file-name';
+    }
+    return 'text';
   }
 
   /// 密码修改接口专用的响应校验。

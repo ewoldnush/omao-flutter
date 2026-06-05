@@ -68,6 +68,7 @@ class ApiEndpoints {
   static const String markAllMessagesRead = '/messages/read-all';
 
   // Resource
+  static const String commonDownload = '/common/download';
   static const String downloadUrl = '/encrypted/downloadUrl';
   static const String resourceInfos = '/resourceInfos';
   static const String resourceInfosByKeys = '/resourceInfos/listByResourceKeys';

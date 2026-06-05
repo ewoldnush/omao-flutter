@@ -1,14 +1,19 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
+import '../../../../shared/widgets/omao_resource_image.dart';
+import '../../application/providers/profile_providers.dart';
 
-class ContactScreen extends StatelessWidget {
+class ContactScreen extends ConsumerWidget {
   const ContactScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final contactQrAsync = ref.watch(contactQrInfoProvider);
+
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -22,14 +27,41 @@ class ContactScreen extends StatelessWidget {
           ),
           leadingWidth: 56,
         ),
-        body: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          child: Column(
-            children: [
-              _QrCard(title: '小红书', icon: Icons.bookmark_border),
-              SizedBox(height: 24),
-              _QrCard(title: '企业微信', icon: Icons.chat_bubble_outline),
-            ],
+        body: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: contactQrAsync.when(
+            data:
+                (info) => Column(
+                  children: [
+                    _QrCard(
+                      title: '小红书',
+                      imageSource: info.rednoteQr,
+                      logTag: 'rednoteQR',
+                    ),
+                    const SizedBox(height: 24),
+                    _QrCard(
+                      title: '企业微信',
+                      imageSource: info.wxQr,
+                      logTag: 'wxQR',
+                    ),
+                  ],
+                ),
+            loading:
+                () => const Column(
+                  children: [
+                    _QrCard(title: '小红书', logTag: 'rednoteQR'),
+                    SizedBox(height: 24),
+                    _QrCard(title: '企业微信', logTag: 'wxQR'),
+                  ],
+                ),
+            error:
+                (_, __) => const Column(
+                  children: [
+                    _QrCard(title: '小红书', logTag: 'rednoteQR'),
+                    SizedBox(height: 24),
+                    _QrCard(title: '企业微信', logTag: 'wxQR'),
+                  ],
+                ),
           ),
         ),
       ),
@@ -38,10 +70,15 @@ class ContactScreen extends StatelessWidget {
 }
 
 class _QrCard extends StatelessWidget {
-  const _QrCard({required this.title, required this.icon});
+  const _QrCard({
+    required this.title,
+    this.imageSource,
+    this.logTag,
+  });
 
   final String title;
-  final IconData icon;
+  final String? imageSource;
+  final String? logTag;
 
   @override
   Widget build(BuildContext context) {
@@ -61,10 +98,18 @@ class _QrCard extends StatelessWidget {
               color: const Color(0xFFF5F5F5),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(
-              Icons.qr_code,
-              size: 120,
-              color: AppColors.textPrimary.withValues(alpha: 0.6),
+            clipBehavior: Clip.antiAlias,
+            child: OmaoResourceImage(
+              source: imageSource,
+              width: 160,
+              height: 160,
+              fit: BoxFit.contain,
+              logTag: logTag,
+              placeholder: Icon(
+                Icons.qr_code,
+                size: 120,
+                color: AppColors.textPrimary.withValues(alpha: 0.6),
+              ),
             ),
           ),
           const SizedBox(height: 12),
