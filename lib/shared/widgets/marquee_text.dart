@@ -53,6 +53,15 @@ class MarqueeText extends StatefulWidget {
     return painter.height.ceilToDouble() + _inkBleedPadding(style);
   }
 
+  /// 顶栏等紧凑场景：配合 [TextStyle.height] = 1.0，用最小槽高避免撑破父级。
+  static double compactLineHeightFor(TextStyle style) {
+    final fontSize = style.fontSize ?? 14.0;
+    final weight = style.fontWeight ?? FontWeight.w400;
+    final bleed =
+        weight.index >= FontWeight.w500.index ? 2.0 : 1.0;
+    return fontSize + bleed;
+  }
+
   @override
   State<MarqueeText> createState() => _MarqueeTextState();
 }

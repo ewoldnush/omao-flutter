@@ -206,59 +206,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             child: OmaoBackButton(),
                           ),
                           if (_displayMode != 0)
-                            // Lyrics/script mode: song name + author
-                            Center(
-                              child: SizedBox(
-                                width: 256,
-                                child: ShaderMask(
-                                  shaderCallback: (bounds) {
-                                    return const LinearGradient(
-                                      begin: Alignment(0.85, 0),
-                                      end: Alignment.centerRight,
-                                      colors: [
-                                        Colors.white,
-                                        Colors.transparent,
-                                      ],
-                                    ).createShader(bounds);
-                                  },
-                                  blendMode: BlendMode.dstIn,
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        currentEntry?.title ?? '无播放',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.clip,
-                                        softWrap: false,
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w500,
-                                          // height: 1.0,
-                                          color: Colors.black,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        (currentEntry?.artist
-                                                    ?.trim()
-                                                    .isNotEmpty ??
-                                                false)
-                                            ? currentEntry!.artist!
-                                            : 'Unknown Artist',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.clip,
-                                        softWrap: false,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          height: 1.0,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                            _buildStageTopMeta(
+                              title: currentEntry?.title ?? '无播放',
+                              artist:
+                                  (currentEntry?.artist
+                                              ?.trim()
+                                              .isNotEmpty ??
+                                          false)
+                                      ? currentEntry!.artist!
+                                      : 'Unknown Artist',
                             )
                           else
                             // Cover mode: collection name
@@ -785,6 +741,69 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
 
     return null;
+  }
+
+  Widget _buildStageTopMeta({
+    required String title,
+    required String artist,
+  }) {
+    const titleStyle = TextStyle(
+      fontSize: 16,
+      fontWeight: FontWeight.w500,
+      height: 1.0,
+      color: Colors.black,
+    );
+    const artistStyle = TextStyle(
+      fontSize: 12,
+      height: 1.0,
+      color: Colors.white,
+    );
+    final titleSlotHeight = MarqueeText.compactLineHeightFor(titleStyle);
+    final artistSlotHeight = MarqueeText.compactLineHeightFor(artistStyle);
+
+    return Center(
+      child: SizedBox(
+        width: 256,
+        child: ShaderMask(
+          shaderCallback: (bounds) {
+            return const LinearGradient(
+              begin: Alignment(0.85, 0),
+              end: Alignment.centerRight,
+              colors: [
+                Colors.white,
+                Colors.transparent,
+              ],
+            ).createShader(bounds);
+          },
+          blendMode: BlendMode.dstIn,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: double.infinity,
+                height: titleSlotHeight,
+                child: MarqueeText(
+                  text: title,
+                  textAlign: TextAlign.center,
+                  style: titleStyle,
+                ),
+              ),
+              const SizedBox(height: 5),
+              SizedBox(
+                width: double.infinity,
+                height: artistSlotHeight,
+                child: MarqueeText(
+                  text: artist,
+                  textAlign: TextAlign.center,
+                  style: artistStyle,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildSongMeta({required String title, required String artist}) {
