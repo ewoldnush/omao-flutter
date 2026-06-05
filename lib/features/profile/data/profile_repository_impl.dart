@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -311,42 +311,6 @@ class ProfileRepositoryImpl implements ProfileRepository {
       appInfo: await _buildAppInfoJson(),
       createdAt: '',
     );
-  }
-
-  @override
-  Future<void> changePhone({
-    required String oldPhone,
-    required String oldCode,
-    required String newPhone,
-    required String newCode,
-  }) async {
-    final oldPhoneVal = oldPhone.trim();
-    final oldCodeVal = oldCode.trim();
-    final newPhoneVal = newPhone.trim();
-    final newCodeVal = newCode.trim();
-    if (oldPhoneVal.isEmpty || oldCodeVal.isEmpty) {
-      throw const ProfileException(
-        code: ProfileErrorCode.missingOldPhoneVerification,
-        message: '',
-      );
-    }
-    if (newPhoneVal.isEmpty || newCodeVal.isEmpty) {
-      throw const ProfileException(
-        code: ProfileErrorCode.missingNewPhoneInput,
-        message: '',
-      );
-    }
-
-    final json = await _apiClient.post(
-      ApiEndpoints.changePhone,
-      data: {
-        'oldMobile': oldPhoneVal,
-        'oldCode': oldCodeVal,
-        'newMobile': newPhoneVal,
-        'newCode': newCodeVal,
-      },
-    );
-    ensureApiSuccess(json, fallbackMessage: '修改手机号失败');
   }
 
   @override

@@ -1,4 +1,4 @@
-import '../../../../core/error/omao_exception.dart';
+﻿import '../../../../core/error/omao_exception.dart';
 
 enum ProfileErrorCode {
   // Validation
@@ -10,8 +10,6 @@ enum ProfileErrorCode {
   emptyPhone,
   emptyCode,
   emptyFeedback,
-  missingOldPhoneVerification,
-  missingNewPhoneInput,
   codeNotRequested,
   passwordTooShort,
   passwordMismatch,
@@ -20,7 +18,6 @@ enum ProfileErrorCode {
   updateNicknameFailed,
   updateAvatarFailed,
   changePasswordFailed,
-  changePhoneFailed,
   sendCodeFailed,
   feedbackFailed,
   deactivateFailed,
@@ -48,15 +45,12 @@ class ProfileException extends OmaoException {
     ProfileErrorCode.emptyPhone => '手机号不能为空',
     ProfileErrorCode.emptyCode => '验证码不能为空',
     ProfileErrorCode.emptyFeedback => '反馈内容不能为空',
-    ProfileErrorCode.missingOldPhoneVerification => '请先验证原手机号',
-    ProfileErrorCode.missingNewPhoneInput => '请输入新手机号和验证码',
     ProfileErrorCode.codeNotRequested => '请先获取验证码',
     ProfileErrorCode.passwordTooShort => '密码长度至少8个字符',
     ProfileErrorCode.passwordMismatch => '两次输入的密码不一致',
     ProfileErrorCode.updateNicknameFailed => '修改用户名失败',
     ProfileErrorCode.updateAvatarFailed => '修改头像失败',
     ProfileErrorCode.changePasswordFailed => '修改密码失败',
-    ProfileErrorCode.changePhoneFailed => '修改手机号失败',
     ProfileErrorCode.sendCodeFailed => '验证码发送失败',
     ProfileErrorCode.feedbackFailed => '反馈提交失败',
     ProfileErrorCode.deactivateFailed => '注销失败，请重试',

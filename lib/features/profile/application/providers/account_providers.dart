@@ -1,4 +1,4 @@
-import 'package:riverpod_annotation/riverpod_annotation.dart';
+﻿import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../domain/models/cancellation_session.dart';
 import 'profile_providers.dart';
@@ -36,32 +36,6 @@ class ChangePasswordNotifier extends _$ChangePasswordNotifier {
             phone: phone,
             code: code,
             newPassword: newPassword,
-          );
-    });
-    return !state.hasError;
-  }
-}
-
-@riverpod
-class ChangePhoneNotifier extends _$ChangePhoneNotifier {
-  @override
-  FutureOr<void> build() {}
-
-  Future<bool> changePhone({
-    required String oldPhone,
-    required String oldCode,
-    required String newPhone,
-    required String newCode,
-  }) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      await ref
-          .read(profileRepositoryProvider)
-          .changePhone(
-            oldPhone: oldPhone,
-            oldCode: oldCode,
-            newPhone: newPhone,
-            newCode: newCode,
           );
     });
     return !state.hasError;

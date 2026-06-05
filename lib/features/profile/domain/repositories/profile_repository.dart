@@ -1,4 +1,4 @@
-import '../models/app_version.dart';
+﻿import '../models/app_version.dart';
 import '../models/cancellation_session.dart';
 import '../models/profile.dart';
 
@@ -18,12 +18,6 @@ abstract class ProfileRepository {
   });
   Future<void> sendPasswordResetCode(String phone);
   Future<CancellationSession> sendDeactivateCode(String phone);
-  Future<void> changePhone({
-    required String oldPhone,
-    required String oldCode,
-    required String newPhone,
-    required String newCode,
-  });
   Future<void> submitFeedback(String content);
   Future<AppVersion> getInstalledVersion();
   Future<AppVersion> checkForUpdate();

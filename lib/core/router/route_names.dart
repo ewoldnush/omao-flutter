@@ -1,4 +1,4 @@
-/// Centralized route name definitions.
+﻿/// Centralized route name definitions.
 class RouteNames {
   RouteNames._();
 
@@ -32,7 +32,6 @@ class RouteNames {
   static const changePassword = 'change-password';
   static const originalPasswordChange = 'original-password-change';
   static const changePasswordCode = 'change-password-code';
-  static const changePhone = 'change-phone';
   static const feedback = 'feedback';
   static const contact = 'contact';
   static const qrScanner = 'qr-scanner';

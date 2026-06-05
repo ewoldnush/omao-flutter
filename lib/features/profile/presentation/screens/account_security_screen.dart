@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -57,7 +57,6 @@ class AccountSecurityScreen extends ConsumerWidget {
                   color: const Color(0xFF000000).withValues(alpha: 0.5),
                 ),
               ),
-              onTap: () => context.pushNamed(RouteNames.changePhone),
             ),
             ProfileMenuItem(
               icon: Icons.lock_outline,

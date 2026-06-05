@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_icons.dart';
 
@@ -25,47 +25,47 @@ class ProfileMenuItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: Center(
-                    child: svgPath != null
-                        ? AppIcons.icon(svgPath!, size: 24, color: _iconColor)
-                        : Icon(icon, size: 24, color: _iconColor),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w400,
-                      color: Color(0xFF000000),
-                    ),
-                  ),
-                ),
-                if (trailing != null) ...[
-                  trailing!,
-                  const SizedBox(width: 4),
-                ],
-                AppIcons.icon(
-                  AppIcons.arrowRight,
-                  size: 20,
-                  color: const Color(0xFF000000),
-                ),
-              ],
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: Center(
+              child: svgPath != null
+                  ? AppIcons.icon(svgPath!, size: 24, color: _iconColor)
+                  : Icon(icon, size: 24, color: _iconColor),
             ),
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w400,
+                color: Color(0xFF000000),
+              ),
+            ),
+          ),
+          if (trailing != null) ...[
+            trailing!,
+            const SizedBox(width: 4),
+          ],
+          if (onTap != null)
+            AppIcons.icon(
+              AppIcons.arrowRight,
+              size: 20,
+              color: const Color(0xFF000000),
+            ),
+        ],
+      ),
+    );
+
+    return Column(
+      children: [
+        onTap != null ? InkWell(onTap: onTap, child: row) : row,
         if (showDivider)
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 20),

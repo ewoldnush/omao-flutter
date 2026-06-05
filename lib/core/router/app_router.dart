@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+﻿import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:riverpod/riverpod.dart';
@@ -23,7 +23,6 @@ import '../../features/profile/presentation/screens/account_security_screen.dart
 import '../../features/profile/presentation/screens/app_info_screen.dart';
 import '../../features/profile/presentation/screens/change_password_code_screen.dart';
 import '../../features/profile/presentation/screens/change_password_screen.dart';
-import '../../features/profile/presentation/screens/change_phone_screen.dart';
 import '../../features/profile/presentation/screens/contact_screen.dart';
 import '../../features/profile/presentation/screens/deactivate_account_screen.dart';
 import '../../features/profile/presentation/screens/feedback_screen.dart';
@@ -271,11 +270,6 @@ GoRouter appRouter(Ref ref) {
         path: '/profile/change-password-code',
         name: RouteNames.changePasswordCode,
         builder: (context, state) => const ChangePasswordCodeScreen(),
-      ),
-      GoRoute(
-        path: '/profile/change-phone',
-        name: RouteNames.changePhone,
-        builder: (context, state) => const ChangePhoneScreen(),
       ),
       GoRoute(
         path: '/profile/feedback',

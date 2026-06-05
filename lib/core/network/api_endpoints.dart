@@ -1,4 +1,4 @@
-/// Centralized API endpoint definitions.
+﻿/// Centralized API endpoint definitions.
 class ApiEndpoints {
   ApiEndpoints._();
 
@@ -59,7 +59,6 @@ class ApiEndpoints {
   static const String profile = '/user/profile';
   static const String updateNickname = '/userAccounts/updateUserName';
   static const String updateAvatar = '/user/avatar';
-  static const String changePhone = '/user/change-phone';
   static const String feedback = '/userFeedbacks';
   static const String checkUpdate = '/app/check-update';
 
