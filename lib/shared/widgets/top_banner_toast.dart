@@ -115,7 +115,7 @@ class _TopBannerState extends State<_TopBanner>
   Widget build(BuildContext context) {
     return Positioned(
       // 额外下移一段安全距离，避免贴住状态栏、刘海和页面标题。
-      top: widget.topPadding + 20,
+      top: widget.topPadding + 44,
       left: 0,
       right: 0,
       child: SlideTransition(
