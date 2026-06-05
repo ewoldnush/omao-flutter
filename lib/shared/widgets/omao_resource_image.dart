@@ -21,6 +21,7 @@ class OmaoResourceImage extends ConsumerStatefulWidget {
     this.height,
     this.fit = BoxFit.contain,
     this.placeholder,
+    this.fallbackAsset,
     this.logTag,
   });
 
@@ -29,6 +30,7 @@ class OmaoResourceImage extends ConsumerStatefulWidget {
   final double? height;
   final BoxFit fit;
   final Widget? placeholder;
+  final String? fallbackAsset;
   final String? logTag;
 
   @override
@@ -112,6 +114,10 @@ class _OmaoResourceImageState extends ConsumerState<OmaoResourceImage> {
     }
 
     if (!mounted) return;
+    AppLogger().warning(
+      '[ResourceImage] ${widget.logTag ?? ''} render=fallback_asset '
+      'asset=${widget.fallbackAsset}',
+    );
     setState(() {
       _loading = false;
       _failed = true;
@@ -158,12 +164,12 @@ class _OmaoResourceImageState extends ConsumerState<OmaoResourceImage> {
         fit: widget.fit,
         filterQuality: FilterQuality.high,
         gaplessPlayback: true,
-        errorBuilder: (_, __, ___) => _buildPlaceholder(),
+        errorBuilder: (_, __, ___) => _buildFallback(),
       );
     }
 
     if (_failed) {
-      return _buildPlaceholder();
+      return _buildFallback();
     }
 
     return _buildLoading();
@@ -181,6 +187,22 @@ class _OmaoResourceImageState extends ConsumerState<OmaoResourceImage> {
         ),
       ),
     );
+  }
+
+  Widget _buildFallback() {
+    final asset = widget.fallbackAsset?.trim();
+    if (asset != null && asset.isNotEmpty) {
+      return Image.asset(
+        asset,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        filterQuality: FilterQuality.high,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => _buildPlaceholder(),
+      );
+    }
+    return _buildPlaceholder();
   }
 
   Widget _buildPlaceholder() {

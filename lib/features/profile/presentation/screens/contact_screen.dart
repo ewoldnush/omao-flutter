@@ -10,6 +10,11 @@ import '../../application/providers/profile_providers.dart';
 class ContactScreen extends ConsumerWidget {
   const ContactScreen({super.key});
 
+  static const _rednoteQrFallback =
+      'assets/contact/20260502170632_137b9822b92145a285ba0dca464a01ee.png';
+  static const _wxQrFallback =
+      'assets/contact/20260502170710_686f4cab2eb1402bbcc22f85b0ad9f88.png';
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final contactQrAsync = ref.watch(contactQrInfoProvider);
@@ -36,12 +41,14 @@ class ContactScreen extends ConsumerWidget {
                     _QrCard(
                       title: '小红书',
                       imageSource: info.rednoteQr,
+                      fallbackAsset: _rednoteQrFallback,
                       logTag: 'rednoteQR',
                     ),
                     const SizedBox(height: 24),
                     _QrCard(
                       title: '企业微信',
                       imageSource: info.wxQr,
+                      fallbackAsset: _wxQrFallback,
                       logTag: 'wxQR',
                     ),
                   ],
@@ -49,17 +56,33 @@ class ContactScreen extends ConsumerWidget {
             loading:
                 () => const Column(
                   children: [
-                    _QrCard(title: '小红书', logTag: 'rednoteQR'),
+                    _QrCard(
+                      title: '小红书',
+                      fallbackAsset: _rednoteQrFallback,
+                      logTag: 'rednoteQR',
+                    ),
                     SizedBox(height: 24),
-                    _QrCard(title: '企业微信', logTag: 'wxQR'),
+                    _QrCard(
+                      title: '企业微信',
+                      fallbackAsset: _wxQrFallback,
+                      logTag: 'wxQR',
+                    ),
                   ],
                 ),
             error:
                 (_, __) => const Column(
                   children: [
-                    _QrCard(title: '小红书', logTag: 'rednoteQR'),
+                    _QrCard(
+                      title: '小红书',
+                      fallbackAsset: _rednoteQrFallback,
+                      logTag: 'rednoteQR',
+                    ),
                     SizedBox(height: 24),
-                    _QrCard(title: '企业微信', logTag: 'wxQR'),
+                    _QrCard(
+                      title: '企业微信',
+                      fallbackAsset: _wxQrFallback,
+                      logTag: 'wxQR',
+                    ),
                   ],
                 ),
           ),
@@ -73,11 +96,13 @@ class _QrCard extends StatelessWidget {
   const _QrCard({
     required this.title,
     this.imageSource,
+    this.fallbackAsset,
     this.logTag,
   });
 
   final String title;
   final String? imageSource;
+  final String? fallbackAsset;
   final String? logTag;
 
   @override
@@ -104,6 +129,7 @@ class _QrCard extends StatelessWidget {
               width: 160,
               height: 160,
               fit: BoxFit.contain,
+              fallbackAsset: fallbackAsset,
               logTag: logTag,
               placeholder: Icon(
                 Icons.qr_code,
