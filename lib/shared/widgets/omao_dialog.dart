@@ -175,7 +175,8 @@ class OmaoDialogActionButton extends StatelessWidget {
             ? Colors.white.withValues(alpha: 0.96)
             : const Color(0xFFA9A9A9);
     final effectiveTextColor =
-        textColor ?? (effectiveFilled ? Colors.white : const Color(0xFFACA5B7));
+        textColor ??
+        (filled ? Colors.white : const Color(0xFFACA5B7));
 
     return PressableScale(
       onTap: enabled ? onTap : null,
@@ -188,7 +189,7 @@ class OmaoDialogActionButton extends StatelessWidget {
           gradient: effectiveFilled ? AppColors.purpleButtonGradient : null,
           borderRadius: BorderRadius.circular(22),
           border:
-              effectiveFilled
+              filled
                   ? null
                   : Border.all(color: Colors.white.withValues(alpha: 0.42)),
           boxShadow: [

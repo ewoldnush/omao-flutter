@@ -126,13 +126,13 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
     );
 
     return Container(
-      constraints: const BoxConstraints(minHeight: 48),
+      height: 48,
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0x2A6F6F76), width: 1),
       ),
-      padding: const EdgeInsets.fromLTRB(16, 4, 0, 4),
+      padding: const EdgeInsets.only(left: 16, right: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -163,13 +163,26 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
               ),
             ),
           ),
-          if (_controller.text.isNotEmpty)
-            IconButton(
-              onPressed: _controller.clear,
-              splashRadius: 18,
-              padding: const EdgeInsets.all(8),
-              icon: AppIcons.asset(AppIcons.close2, width: 18, height: 18),
+          SizedBox(
+            width: 34,
+            height: 34,
+            child: Opacity(
+              opacity: _controller.text.isNotEmpty ? 1 : 0,
+              child: IgnorePointer(
+                ignoring: _controller.text.isEmpty,
+                child: IconButton(
+                  onPressed: _controller.clear,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
+                  splashRadius: 17,
+                  icon: AppIcons.asset(AppIcons.close2, width: 18, height: 18),
+                ),
+              ),
             ),
+          ),
         ],
       ),
     );
