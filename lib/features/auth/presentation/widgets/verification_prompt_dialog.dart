@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 
 import '../../../../shared/widgets/omao_dialog.dart';
 
@@ -8,6 +8,7 @@ class VerificationPromptDialog extends StatelessWidget {
   static Future<bool?> show(BuildContext context) {
     return showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       barrierDismissible: false,
       builder: (_) => const VerificationPromptDialog(),
     );

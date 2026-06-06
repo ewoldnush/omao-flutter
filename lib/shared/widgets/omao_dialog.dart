@@ -8,7 +8,7 @@ import 'pressable_scale.dart';
 
 /// 统一弹窗底图资源路径。
 const omaoDialogBackgroundAsset =
-    'assets/figma/controller/icon_general_dialog.png';
+    'assets/figma/components/general_dialog.png';
 
 /// 底图设计尺寸 1058×782。
 const omaoDialogBackgroundAspectRatio = 1058 / 782;
@@ -274,6 +274,66 @@ Future<bool?> showOmaoConfirmDialog(
                       ),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+        ),
+  );
+}
+
+/// 统一成功提示弹窗：勾选图标 + 文案 + 单个确认按钮。
+Future<void> showOmaoSuccessDialog(
+  BuildContext context, {
+  String message = '修改成功',
+  String confirmLabel = '确定',
+  VoidCallback? onConfirmed,
+  bool barrierDismissible = false,
+}) {
+  return showDialog<void>(
+    context: context,
+    useRootNavigator: true,
+    barrierDismissible: barrierDismissible,
+    barrierColor: Colors.black.withValues(alpha: 0.5),
+    builder:
+        (dialogContext) => OmaoDialogFrame(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 38, vertical: 38),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xFFECF9FD), Color(0xFF533A99)],
+                    ),
+                  ),
+                  child: const Icon(Icons.check, size: 18, color: Colors.white),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  message,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: 1.6,
+                    color: Color(0xFF5B5561),
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                OmaoDialogActionButton(
+                  label: confirmLabel,
+                  filled: true,
+                  onTap: () {
+                    Navigator.of(dialogContext).pop();
+                    onConfirmed?.call();
+                  },
                 ),
               ],
             ),

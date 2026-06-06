@@ -1,5 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 
+import '../../shared/widgets/omao_dialog.dart';
+
 class ControllerAssets {
   ControllerAssets._();
 
@@ -55,7 +57,7 @@ class ControllerAssets {
   static const vibratingItemTag =
       'assets/figma/controller/icon_vibrating_item_tag.png';
   static const vibratingItemAnimation = 'assets/figma/controller/vibrate.webp';
-  static const waveformBg = 'assets/figma/controller/icon_general_dialog.png';
+  static const waveformBg = omaoDialogBackgroundAsset;
   static const waveformSlider = 'assets/figma/controller/icon_controller_slider.png';
   static const waveformAdd = 'assets/figma/controller/icon_wave_add.png';
   static const waveformEdit = 'assets/figma/controller/icon_wave_edit.png';

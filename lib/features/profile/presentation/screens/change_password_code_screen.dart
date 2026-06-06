@@ -176,7 +176,14 @@ class _ChangePasswordCodeScreenState
             newPassword: _newPasswordController.text,
           );
       if (!mounted) return;
-      _showSuccessDialog();
+      await showOmaoSuccessDialog(
+        context,
+        onConfirmed: () {
+          if (mounted) {
+            Navigator.of(context).pop();
+          }
+        },
+      );
     } catch (e, st) {
       debugPrint('[ChangePasswordCode UI] catch: ${e.runtimeType}: $e');
       debugPrint('[ChangePasswordCode UI] stack: $st');
@@ -185,70 +192,5 @@ class _ChangePasswordCodeScreenState
         OmaoToast.show(context, message, isSuccess: false);
       }
     }
-  }
-
-  void _showSuccessDialog() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: Colors.black.withValues(alpha: 0.5),
-      builder:
-          (_) => _PasswordChangeSuccessDialog(
-            onConfirm: () {
-              Navigator.of(context).pop(); // close dialog
-              Navigator.of(context).pop(); // go back
-            },
-          ),
-    );
-  }
-}
-
-class _PasswordChangeSuccessDialog extends StatelessWidget {
-  const _PasswordChangeSuccessDialog({required this.onConfirm});
-
-  final VoidCallback onConfirm;
-
-  @override
-  Widget build(BuildContext context) {
-    return OmaoDialogFrame(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 38, vertical: 38),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 30,
-              height: 30,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFFECF9FD), Color(0xFF533A99)],
-                ),
-              ),
-              child: const Icon(Icons.check, size: 18, color: Colors.white),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              '修改成功',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w400,
-                letterSpacing: 1.6,
-                color: Color(0xFF5B5561),
-                decoration: TextDecoration.none,
-              ),
-            ),
-            const SizedBox(height: 24),
-            OmaoDialogActionButton(
-              label: '确定',
-              filled: true,
-              onTap: onConfirm,
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }

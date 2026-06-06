@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -6,8 +6,8 @@ import '../../../../core/error/omao_exception.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
-import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/profile_providers.dart';
 
@@ -257,8 +257,14 @@ class _OriginalPasswordScreenState
             newPassword: _newPasswordController.text,
           );
       if (!mounted) return;
-      OmaoToast.show(context, '密码修改成功');
-      Navigator.of(context).pop();
+      await showOmaoSuccessDialog(
+        context,
+        onConfirmed: () {
+          if (mounted) {
+            Navigator.of(context).pop();
+          }
+        },
+      );
     } catch (e, st) {
       debugPrint('[ChangePassword UI] catch: ${e.runtimeType}: $e');
       debugPrint('[ChangePassword UI] stack: $st');

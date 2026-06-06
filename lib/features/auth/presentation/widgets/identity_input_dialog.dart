@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 
 class IdentityData {
   final String name;
@@ -16,6 +16,7 @@ class IdentityInputDialog extends StatefulWidget {
   static Future<IdentityData?> show(BuildContext context) {
     return showDialog<IdentityData>(
       context: context,
+      useRootNavigator: true,
       barrierDismissible: false,
       builder: (_) => const IdentityInputDialog(),
     );
@@ -43,24 +44,9 @@ class _IdentityInputDialogState extends State<IdentityInputDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.95),
-          borderRadius: BorderRadius.circular(16),
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              AppColors.primary.withValues(alpha: 0.08),
-              Colors.white,
-            ],
-          ),
-        ),
+    return OmaoDialogFrame(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -69,7 +55,7 @@ class _IdentityInputDialogState extends State<IdentityInputDialog> {
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
+                color: Color(0xFF262333),
               ),
             ),
             const SizedBox(height: 20),
@@ -93,7 +79,7 @@ class _IdentityInputDialogState extends State<IdentityInputDialog> {
                   _errorText!,
                   style: const TextStyle(
                     fontSize: 13,
-                    color: AppColors.error,
+                    color: Color(0xFFE53935),
                   ),
                 ),
               ),
@@ -101,48 +87,18 @@ class _IdentityInputDialogState extends State<IdentityInputDialog> {
             Row(
               children: [
                 Expanded(
-                  child: GestureDetector(
+                  child: OmaoDialogActionButton(
+                    label: '取消',
                     onTap: () => Navigator.of(context).pop(null),
-                    child: Container(
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE0E0E0),
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      alignment: Alignment.center,
-                      child: const Text(
-                        '取消',
-                        style: TextStyle(
-                          fontSize: 15,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: GestureDetector(
-                    onTap: _submit,
-                    child: Container(
-                      height: 44,
-                      decoration: BoxDecoration(
-                        gradient: _isValid
-                            ? AppColors.purpleButtonGradient
-                            : null,
-                        color: _isValid ? null : const Color(0xFFBBBBBB),
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      alignment: Alignment.center,
-                      child: const Text(
-                        '确定',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
+                  child: OmaoDialogActionButton(
+                    label: '确定',
+                    filled: true,
+                    enabled: _isValid,
+                    onTap: _isValid ? _submit : null,
                   ),
                 ),
               ],
@@ -161,30 +117,36 @@ class _IdentityInputDialogState extends State<IdentityInputDialog> {
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFFF5F5F5),
-        borderRadius: BorderRadius.circular(8),
+        color: Colors.white.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFD9D9DD)),
       ),
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
         inputFormatters: inputFormatters,
+        style: const TextStyle(
+          fontSize: 14,
+          color: Color(0xFF262333),
+        ),
         decoration: InputDecoration(
           hintText: hint,
-          hintStyle: const TextStyle(color: AppColors.textHint),
+          hintStyle: const TextStyle(color: Color(0xFFACA5B7)),
           border: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,
             vertical: 14,
           ),
-          suffixIcon: controller.text.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(Icons.cancel, size: 18),
-                  onPressed: () {
-                    controller.clear();
-                    setState(() => _errorText = null);
-                  },
-                )
-              : null,
+          suffixIcon:
+              controller.text.isNotEmpty
+                  ? IconButton(
+                    icon: const Icon(Icons.cancel, size: 18),
+                    onPressed: () {
+                      controller.clear();
+                      setState(() => _errorText = null);
+                    },
+                  )
+                  : null,
         ),
         onChanged: (_) => setState(() => _errorText = null),
       ),
