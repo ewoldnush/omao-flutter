@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -173,10 +173,23 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                       ),
                     ),
                   ),
+                  // 封面：圆心与左侧胶囊半圆中心 (barHeight/2, barHeight/2) 重合。
+                  Positioned(
+                    left: metrics.coverLeft,
+                    top: metrics.coverTop,
+                    child: GestureDetector(
+                      onTap: hasEntry ? widget.onTap : null,
+                      child: _buildCover(
+                        currentEntry?.coverPath,
+                        hasEntry,
+                        metrics,
+                      ),
+                    ),
+                  ),
                   // 内容层
                   Padding(
                     padding: EdgeInsets.fromLTRB(
-                      metrics.horizontalPadding,
+                      metrics.textLeft,
                       0,
                       metrics.trailingPadding,
                       0,
@@ -187,63 +200,49 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: hasEntry ? widget.onTap : null,
-                            child: Row(
-                              children: [
-                                _buildCover(
-                                  currentEntry?.coverPath,
-                                  hasEntry,
-                                  metrics,
-                                ),
-                                SizedBox(width: metrics.coverGap),
-                                Expanded(
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      right: metrics.textTrailingGap,
-                                    ),
-                                    // 只有封面和文本区域负责打开播放器，避免点击控制按钮时误跳转。
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          hasEntry ? currentEntry.title : '无播放',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: metrics.titleFontSize,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: -0.2,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        SizedBox(height: metrics.subtitleGap),
-                                        Text(
-                                          hasEntry
-                                              ? (currentEntry.artist ??
-                                                  'Unknown Artist')
-                                              : 'nobody',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: metrics.subtitleFontSize,
-                                            letterSpacing: -0.1,
-                                            color:
-                                                hasEntry
-                                                    ? Colors.white.withValues(
-                                                      alpha: 0.58,
-                                                    )
-                                                    : Colors.white.withValues(
-                                                      alpha: 0.7,
-                                                    ),
-                                          ),
-                                        ),
-                                      ],
+                            // 只有封面和文本区域负责打开播放器，避免点击控制按钮时误跳转。
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                right: metrics.textTrailingGap,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    hasEntry ? currentEntry.title : '无播放',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: metrics.titleFontSize,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: -0.2,
+                                      color: Colors.white,
                                     ),
                                   ),
-                                ),
-                              ],
+                                  SizedBox(height: metrics.subtitleGap),
+                                  Text(
+                                    hasEntry
+                                        ? (currentEntry.artist ??
+                                            'Unknown Artist')
+                                        : 'nobody',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: metrics.subtitleFontSize,
+                                      letterSpacing: -0.1,
+                                      color:
+                                          hasEntry
+                                              ? Colors.white.withValues(
+                                                alpha: 0.58,
+                                              )
+                                              : Colors.white.withValues(
+                                                alpha: 0.7,
+                                              ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -444,7 +443,6 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
 
 class _MiniPlayerMetrics {
   const _MiniPlayerMetrics({
-    required this.horizontalPadding,
     required this.trailingPadding,
     required this.coverSize,
     required this.placeholderImageSize,
@@ -462,7 +460,6 @@ class _MiniPlayerMetrics {
     required this.progressStrokeWidth,
   });
 
-  final double horizontalPadding;
   final double trailingPadding;
   final double coverSize;
   final double placeholderImageSize;
@@ -479,12 +476,18 @@ class _MiniPlayerMetrics {
   final double inactiveIconSize;
   final double progressStrokeWidth;
 
+  /// 左侧胶囊半圆半径 = barHeight / 2，封面圆心与之重合。
+  double get coverLeft => (MiniPlayerBar.barHeight - coverSize) / 2;
+
+  double get coverTop => coverLeft;
+
+  double get textLeft => (MiniPlayerBar.barHeight + coverSize) / 2 + coverGap;
+
   factory _MiniPlayerMetrics.fromWidth(double width) {
     if (width <= 320) {
       return const _MiniPlayerMetrics(
-        horizontalPadding: 8,
         trailingPadding: 8,
-        coverSize: 52,
+        coverSize: 62,
         placeholderImageSize: 44,
         coverGap: 8,
         textTrailingGap: 4,
@@ -503,7 +506,6 @@ class _MiniPlayerMetrics {
 
     if (width <= 360) {
       return const _MiniPlayerMetrics(
-        horizontalPadding: 9,
         trailingPadding: 10,
         coverSize: 56,
         placeholderImageSize: 47,
@@ -523,7 +525,6 @@ class _MiniPlayerMetrics {
     }
 
     return const _MiniPlayerMetrics(
-      horizontalPadding: 10,
       trailingPadding: 12,
       coverSize: 62,
       placeholderImageSize: 52,
