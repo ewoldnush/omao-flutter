@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../auth/application/providers/auth_providers.dart';
+import '../../data/legal_document_assets.dart';
 import '../../data/profile_repository_impl.dart';
 import '../../domain/models/app_version.dart';
 import '../../domain/models/profile.dart';
@@ -129,6 +130,16 @@ Future<String?> userAgreementDoc(Ref ref) async {
 @riverpod
 Future<String?> privacyPolicyDoc(Ref ref) async {
   return ref.watch(profileRepositoryProvider).getResourceInfo('privacyDoc');
+}
+
+@riverpod
+Future<String> userAgreementFallback(Ref ref) async {
+  return LegalDocumentAssets.loadUserAgreement();
+}
+
+@riverpod
+Future<String> privacyPolicyFallback(Ref ref) async {
+  return LegalDocumentAssets.loadPrivacyPolicy();
 }
 
 @riverpod

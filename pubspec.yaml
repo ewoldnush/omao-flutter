@@ -87,6 +87,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/contact/
+    - assets/legal/
     - assets/avatars/
     - assets/figma/auth/
     - assets/figma/components/
