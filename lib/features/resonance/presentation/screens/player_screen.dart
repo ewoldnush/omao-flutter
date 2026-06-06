@@ -835,30 +835,50 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final titleSlotHeight = MarqueeText.lineHeightFor(context, titleStyle);
     final artistSlotHeight = MarqueeText.lineHeightFor(context, artistStyle);
 
+    const fadeFraction = 0.15;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 64),
-      child: Column(
-        children: [
-          SizedBox(
-            width: double.infinity,
-            height: titleSlotHeight,
-            child: MarqueeText(
-              text: title,
-              textAlign: TextAlign.center,
-              style: titleStyle,
+      child: ShaderMask(
+        shaderCallback: (bounds) {
+          return const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              Colors.transparent,
+              Colors.white,
+              Colors.white,
+              Colors.transparent,
+            ],
+            stops: [0.0, 0.15, 0.85, 1.0],
+          ).createShader(bounds);
+        },
+        blendMode: BlendMode.dstIn,
+        child: Column(
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: titleSlotHeight,
+              child: MarqueeText(
+                text: title,
+                textAlign: TextAlign.center,
+                style: titleStyle,
+                fadeInsetFraction: fadeFraction,
+              ),
             ),
-          ),
-          const SizedBox(height: 5),
-          SizedBox(
-            width: double.infinity,
-            height: artistSlotHeight,
-            child: MarqueeText(
-              text: artist,
-              textAlign: TextAlign.center,
-              style: artistStyle,
+            const SizedBox(height: 5),
+            SizedBox(
+              width: double.infinity,
+              height: artistSlotHeight,
+              child: MarqueeText(
+                text: artist,
+                textAlign: TextAlign.center,
+                style: artistStyle,
+                fadeInsetFraction: fadeFraction,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
