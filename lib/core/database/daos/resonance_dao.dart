@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart';
+﻿import 'package:drift/drift.dart';
 import '../app_database.dart';
 import '../tables/resonance_tables.dart';
 
@@ -124,6 +124,7 @@ class ResonanceDao extends DatabaseAccessor<AppDatabase>
         collectionId: collectionId,
         sortOrder: Value(maxOrder + 1),
       ),
+      mode: InsertMode.insertOrIgnore,
     );
   }
 
@@ -141,6 +142,7 @@ class ResonanceDao extends DatabaseAccessor<AppDatabase>
             collectionId: collectionId,
             sortOrder: Value(maxOrder + i + 1),
           ),
+          mode: InsertMode.insertOrIgnore,
         );
       }
     });

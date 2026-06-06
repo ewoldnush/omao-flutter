@@ -319,9 +319,7 @@ class CollectionDetailScreen extends ConsumerWidget {
                     _HeaderIconButton(
                       assetPath: _CollectionDetailAssets.addAudio,
                       iconSize: 20,
-                      onTap:
-                          () =>
-                              _navigateToAddAudio(context, collection.entryIds),
+                      onTap: () => _navigateToAddAudio(context),
                     ),
                   ],
                 ),
@@ -545,11 +543,10 @@ class CollectionDetailScreen extends ConsumerWidget {
     ref.invalidate(collectionsProvider);
   }
 
-  void _navigateToAddAudio(BuildContext context, List<int> existingIds) {
+  void _navigateToAddAudio(BuildContext context) {
     context.pushNamed(
       RouteNames.addToCollection,
       pathParameters: {'id': collectionId.toString()},
-      extra: existingIds,
     );
   }
 

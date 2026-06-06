@@ -142,16 +142,8 @@ GoRouter appRouter(Ref ref) {
         builder: (context, state) {
           final collectionId =
               int.tryParse(state.pathParameters['id'] ?? '') ?? 0;
-          final extra = state.extra;
-          final existingEntryIds =
-              extra is List
-                  ? extra.whereType<int>().toList(growable: false)
-                  : const <int>[];
 
-          return AddToCollectionScreen(
-            collectionId: collectionId,
-            existingEntryIds: existingEntryIds,
-          );
+          return AddToCollectionScreen(collectionId: collectionId);
         },
       ),
       GoRoute(
