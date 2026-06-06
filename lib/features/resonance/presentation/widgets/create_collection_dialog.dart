@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
@@ -122,17 +122,19 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
       color: Color(0xFF2F2F33),
       fontSize: 16,
       fontWeight: FontWeight.w400,
+      height: 1.2,
     );
 
     return Container(
-      height: 48,
+      constraints: const BoxConstraints(minHeight: 48),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0x2A6F6F76), width: 1),
       ),
-      padding: const EdgeInsets.only(left: 16),
+      padding: const EdgeInsets.fromLTRB(16, 4, 0, 4),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
             child: TextField(
@@ -157,7 +159,7 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
                 ),
                 border: InputBorder.none,
                 isCollapsed: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                contentPadding: const EdgeInsets.symmetric(vertical: 10),
               ),
             ),
           ),
