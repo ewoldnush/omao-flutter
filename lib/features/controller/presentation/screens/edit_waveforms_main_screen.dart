@@ -5,7 +5,6 @@ import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/features/controller/data/controller_debug_waveform_presets.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
-import '../../../../core/theme/appearance/app_feature.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_providers.dart';
@@ -53,10 +52,9 @@ class _EditWaveformsMainScreenState
     final appearanceMode = ref.watch(appAppearanceProvider);
     final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return AppearanceScope(
+    return AppearanceScope.controller(
       mode: appearanceMode,
-      feature: AppFeature.controller,
-      controllerTokens: controllerTokens,
+      tokens: controllerTokens,
       child: Scaffold(
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: false,

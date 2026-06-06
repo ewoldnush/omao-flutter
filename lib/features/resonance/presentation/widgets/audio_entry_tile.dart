@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../shared/widgets/vertical_dots_icon.dart';
 import '../../application/providers/player_providers.dart';
 import '../../domain/models/audio_entry.dart';
@@ -42,18 +43,18 @@ class AudioEntryTile extends ConsumerWidget {
     final textColor =
         effectiveSelected || isCurrent
             ? AppColors.primary
-            : const Color(0xFF1C1B1F);
+            : const Color(0xFF1C1B1F);// TODO 这里有选中效果，选中是主色，也需要支持暗色模式，待定
     final subColor =
         effectiveSelected || isCurrent
             ? AppColors.primary.withValues(alpha: 0.72)
-            : const Color(0xFF79747E);
+            : const Color(0xFF79747E);// TODO 这里有选中效果，选中是主色的72透明度，也需要支持暗色模式，待定
     final selectionDecoration =
         effectiveSelected
             ? BoxDecoration(
               color: Colors.white.withValues(alpha: 0.88),
               borderRadius: BorderRadius.circular(AppRadii.md),
               border: Border.all(
-                color: AppColors.primary.withValues(alpha: 0.16),
+                color: AppColors.primary.withValues(alpha: 0.16),// TODO 这里有选中背景效果，选中是主色的16透明度，也需要支持暗色模式，待定
               ),
               boxShadow: AppShadows.soft(),
             )
@@ -91,14 +92,14 @@ class AudioEntryTile extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
+                  Text(//这里是全部tab下列表item中的名字
                     entry.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w500,
-                      color: textColor,
+                      color: textColor,//这里适配暗色模式
                     ),
                   ),
                   const SizedBox(height: 1),
@@ -148,9 +149,9 @@ class AudioEntryTile extends ConsumerWidget {
               ),
             if (trailing != null) trailing!,
             if (!selectionMode && trailing == null && showMoreButton)
-              IconButton(
-                icon: const VerticalDotsIcon(
-                  color: Colors.white,
+              IconButton(//全部列表 右边的三个小圆点
+                icon: VerticalDotsIcon(
+                  color: context.playerAppearanceTokens.listItemMoreIconColor,//全部列表item右边的三个小圆点 要支持暗色模式,暗色模式色值为#B7A9E5
                   dotSize: 4,
                   spacing: 2,
                 ),

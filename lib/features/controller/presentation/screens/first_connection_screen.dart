@@ -10,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
-import '../../../../core/theme/appearance/app_feature.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_connection_flow.dart';
@@ -139,10 +138,9 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
     final appearanceMode = ref.watch(appAppearanceProvider);
     final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return AppearanceScope(
+    return AppearanceScope.controller(
       mode: appearanceMode,
-      feature: AppFeature.controller,
-      controllerTokens: controllerTokens,
+      tokens: controllerTokens,
       child: Scaffold(
         body: Stack(
           children: [

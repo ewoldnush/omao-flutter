@@ -8,6 +8,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../application/providers/player_providers.dart';
 
+// 共鸣页面及合集页面共用底部小播放器
 class MiniPlayerBar extends ConsumerStatefulWidget {
   const MiniPlayerBar({super.key, this.onTap, this.onPlaylistTap});
 

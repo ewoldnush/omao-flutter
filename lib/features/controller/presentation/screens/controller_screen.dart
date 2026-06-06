@@ -10,7 +10,6 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
-import '../../../../core/theme/appearance/app_feature.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_connection_flow.dart';
@@ -154,10 +153,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
     final appearanceMode = ref.watch(appAppearanceProvider);
     final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return AppearanceScope(
+    return AppearanceScope.controller(
       mode: appearanceMode,
-      feature: AppFeature.controller,
-      controllerTokens: controllerTokens,
+      tokens: controllerTokens,
       child: Scaffold(
         body: Stack(
         children: [

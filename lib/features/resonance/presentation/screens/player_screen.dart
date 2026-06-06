@@ -18,6 +18,10 @@ import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
@@ -36,6 +40,7 @@ import '../widgets/subtitle_cover_import_sheet.dart';
 import '../widgets/subtitle_view.dart';
 import 'playlist_screen.dart';
 
+///播放器页面，
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({super.key});
 
@@ -181,12 +186,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
     final showPanelScrim = panelProgress > 0.18;
     final contentBottomPadding = collapsedPanelHeight + 70;
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final playerTokens = AppearanceTokenCatalog.player(appearanceMode);
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppearanceScope.player(
+      mode: appearanceMode,
+      tokens: playerTokens,
+      child: Scaffold(
+      backgroundColor: playerTokens.scaffoldBackground,
       body: Stack(
         children: [
-          _buildBackground(),
+          _buildBackground(playerTokens),
           SafeArea(
             bottom: false,
             child: Padding(
@@ -317,6 +327,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                         horizontal: 20,
                                       ),
                                       child: _buildDiscStage(
+                                        playerTokens: playerTokens,
                                         coverPath: currentEntry?.coverPath,
                                         onTap: null,
                                       ),
@@ -458,30 +469,33 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           ),
         ],
       ),
+    ),
     );
   }
 
-  Widget _buildBackground() {
+  Widget _buildBackground(PlayerAppearanceTokens tokens) {
     return SizedBox.expand(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          const ColoredBox(color: Color(0xFFEAEAEA)),
+          ColoredBox(color: tokens.pageBackgroundBase),
           Align(
             alignment: Alignment.topCenter,
             child: Container(
               height: 600,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Color(0xB3634E83), Color(0xB3EAEAEA)],
-                  stops: [0.0, 0.79328],
+                  colors: [
+                    tokens.pageBackgroundGradientTop,
+                    tokens.pageBackgroundGradientBottom,
+                  ],
+                  stops: const [0.0, 0.79328],
                 ),
               ),
             ),
           ),
-          // Radial light glow overlay
           Positioned(
             top: 0,
             left: 0,
@@ -489,7 +503,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             height: 400,
             child: IgnorePointer(
               child: Opacity(
-                opacity: 0.75,
+                opacity: tokens.radialLightOpacity,
                 child: Image.asset(
                   'assets/figma/player/radial_light.png',
                   fit: BoxFit.cover,
@@ -498,43 +512,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               ),
             ),
           ),
-          // // Noise texture overlay
-          // Positioned.fill(
-          //   child: IgnorePointer(
-          //     child: Opacity(
-          //       opacity: 0.12,
-          //       child: Image.asset(
-          //         'assets/figma/player/noise_texture.png',
-          //         fit: BoxFit.cover,
-          //         colorBlendMode: BlendMode.overlay,
-          //         color: Colors.white,
-          //       ),
-          //     ),
-          //   ),
-          // ),
-          // // Iridescent light overlay
-          // Positioned(
-          //   top: 0,
-          //   left: 0,
-          //   right: 0,
-          //   height: 400,
-          //   child: IgnorePointer(
-          //     child: Opacity(
-          //       opacity: 0.15,
-          //       child: Image.asset(
-          //         'assets/figma/player/iridescent_light.png',
-          //         fit: BoxFit.cover,
-          //         alignment: Alignment.topLeft,
-          //       ),
-          //     ),
-          //   ),
-          // ),
         ],
       ),
     );
   }
 
-  Widget _buildDiscStage({String? coverPath, VoidCallback? onTap}) {
+  Widget _buildDiscStage({
+    required PlayerAppearanceTokens playerTokens,
+    String? coverPath,
+    VoidCallback? onTap,
+  }) {
     final resolvedCoverPath = coverPath?.trim();
     final hasUsableCover =
         resolvedCoverPath != null &&
@@ -544,13 +531,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // 仅在封面文件真实可用时显示大封面，否则直接退回唱片台，
     // 避免在封面卡片内部再嵌套 fallback 唱片导致视觉偏移。
     if (hasUsableCover) {
-      return _buildCoverStage(coverPath: resolvedCoverPath, onTap: onTap);
+      return _buildCoverStage(
+        playerTokens: playerTokens,
+        coverPath: resolvedCoverPath,
+        onTap: onTap,
+      );
     }
-    return _buildVinylStage(onTap: onTap);
+    return _buildVinylStage(playerTokens: playerTokens, onTap: onTap);
   }
 
   /// 有封面 — 圆角矩形封面图
-  Widget _buildCoverStage({required String coverPath, VoidCallback? onTap}) {
+  Widget _buildCoverStage({
+    required PlayerAppearanceTokens playerTokens,
+    required String coverPath,
+    VoidCallback? onTap,
+  }) {
     return Center(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -578,7 +573,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   File(coverPath),
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
-                  errorBuilder: (_, __, ___) => _buildVinylFallbackArtwork(),
+                  errorBuilder: (_, __, ___) =>
+                      _buildVinylFallbackArtwork(playerTokens: playerTokens),
                 ),
               ],
             ),
@@ -589,7 +585,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   /// 无封面 — 唱片台（disc + tonearm）
-  Widget _buildVinylStage({VoidCallback? onTap}) {
+  Widget _buildVinylStage({
+    required PlayerAppearanceTokens playerTokens,
+    VoidCallback? onTap,
+  }) {
     return Center(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -605,8 +604,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 left: 15,
                 child: RotationTransition(
                   turns: _discRotationController,
-                  child: Image.asset(
-                    'assets/figma/player/disc.png',
+                  child: Image.asset(// 暗色模式为disc_dark.png
+                    playerTokens.discAsset,
                     width: 250,
                     height: 250,
                   ),
@@ -615,7 +614,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               Positioned(
                 left: 5,
                 top: 120,
-                child: IgnorePointer(child: _buildTonearm()),
+                child: IgnorePointer(
+                  child: _buildTonearm(playerTokens: playerTokens),
+                ),
               ),
             ],
           ),
@@ -624,14 +625,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
-  Widget _buildVinylFallbackArtwork() {
+  Widget _buildVinylFallbackArtwork({
+    required PlayerAppearanceTokens playerTokens,
+  }) {
     return ColoredBox(
       color: const Color(0xFFF0ECE6),
       child: Center(
         child: RotationTransition(
           turns: _discRotationController,
-          child: const Image(
-            image: AssetImage('assets/figma/player/disc.png'),
+          child: Image(
+            image: AssetImage(playerTokens.discAsset),// 暗色模式为disc_dark.png
             width: 220,
             height: 220,
             fit: BoxFit.cover,
@@ -646,7 +649,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   // Alignment = (258/(451/2) - 1, 645/(800/2) - 1) = (0.146, 0.613)
   static const _tonearmPivot = Alignment(0.146, 0.43);
 
-  Widget _buildTonearm() {
+  Widget _buildTonearm({required PlayerAppearanceTokens playerTokens}) {
     return AnimatedBuilder(
       animation: _tonearmController,
       builder: (context, child) {
@@ -663,7 +666,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         );
       },
       child: Image.asset(
-        'assets/figma/player/tonearm.png',
+        playerTokens.tonearmAsset,// 暗色模式为tonearm_dark.png
         width: 74,
         height: 184,
       ),

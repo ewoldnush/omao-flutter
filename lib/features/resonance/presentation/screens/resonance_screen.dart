@@ -6,6 +6,10 @@ import '../../../../core/error/omao_exception.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_toast.dart';
@@ -34,89 +38,25 @@ double _miniPlayerBottomInset(BuildContext context) {
   return safeBottom < 45 ? 45 : safeBottom;
 }
 
+/// 点击首页沉浸播放 进入该页面，共鸣页面，全部，合集及底部小播放器
 class ResonanceScreen extends ConsumerWidget {
   const ResonanceScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return DefaultTabController(
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final playerTokens = AppearanceTokenCatalog.player(appearanceMode);
+
+    return AppearanceScope.player(
+      mode: appearanceMode,
+      tokens: playerTokens,
+      child: DefaultTabController(
       length: 2,
       child: Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: playerTokens.scaffoldBackground,
         body: Stack(
           children: [
-            // 流光背景
-            SizedBox.expand(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  const ColoredBox(color: Color(0xFFEAEAEA)),
-                  // 紫色渐变 — Figma: rgba(99,78,131,0.7) → rgba(234,234,234,0.7), h=596, stop 79%
-                  Container(
-                    height: 600,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          const Color(0xFF634E83).withValues(alpha: 0.7),
-                          const Color(0xFFEAEAEA).withValues(alpha: 0.7),
-                        ],
-                        stops: const [0.0, 0.79],
-                      ),
-                    ),
-                  ),
-                  // Radial light glow
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 400,
-                    child: IgnorePointer(
-                      child: Opacity(
-                        opacity: 0.75,
-                        child: Image.asset(
-                          'assets/figma/player/radial_light.png',
-                          fit: BoxFit.cover,
-                          alignment: Alignment.topCenter,
-                        ),
-                      ),
-                    ),
-                  ),
-                  // // Noise texture
-                  // Positioned.fill(
-                  //   child: IgnorePointer(
-                  //     child: Opacity(
-                  //       opacity: 0.12,
-                  //       child: Image.asset(
-                  //         'assets/figma/player/noise_texture.png',
-                  //         fit: BoxFit.cover,
-                  //         colorBlendMode: BlendMode.overlay,
-                  //         color: Colors.white,
-                  //       ),
-                  //     ),
-                  //   ),
-                  // ),
-                  // // Iridescent light
-                  // Positioned(
-                  //   top: 0,
-                  //   left: 0,
-                  //   right: 0,
-                  //   height: 393,
-                  //   child: IgnorePointer(
-                  //     child: Opacity(
-                  //       opacity: 0.30,
-                  //       child: Image.asset(
-                  //         'assets/figma/player/iridescent_light.png',
-                  //         fit: BoxFit.cover,
-                  //         alignment: Alignment.topLeft,
-                  //       ),
-                  //     ),
-                  //   ),
-                  // ),
-                ],
-              ),
-            ),
+            _buildBackground(playerTokens),
             // Main content
             SafeArea(
               bottom: false,
@@ -133,8 +73,11 @@ class ResonanceScreen extends ConsumerWidget {
                               begin: Alignment.bottomCenter,
                               end: Alignment.topCenter,
                               colors: [
-                                const Color(0xFFEAEAEA).withValues(alpha: 0.3),
-                                const Color(0xFFE5DCE8).withValues(alpha: 0.3),
+                                playerTokens.resonanceContentGradientBottom.withValues(alpha: 0.2),//这里暗色模式背景为顶部 #A695B4、底部#181818
+                                playerTokens.resonanceContentGradientTop.withValues(alpha: 0.2),
+
+                                // const Color(0xFFA695B4).withValues(alpha: 0.3),
+                                // const Color(0xFF181818).withValues(alpha: 0.3),
                               ],
                             ),
                             borderRadius: const BorderRadius.vertical(
@@ -162,7 +105,7 @@ class ResonanceScreen extends ConsumerWidget {
                                                 _miniPlayerBottomInset(
                                                   context,
                                                 ) +
-                                                79,
+                                                44,
                                           ),
                                           child: AnimatedSwitcher(
                                             duration: const Duration(
@@ -196,29 +139,31 @@ class ResonanceScreen extends ConsumerWidget {
                     ],
                   ),
                   // Fade mask above mini player — Figma: 79px, #EAEAEA 0→1 at 54%
-                  Builder(
+                  Builder(// 这里需要适配暗色模式，底部小播放器上面的样色值 修改为44 同步上面EdgeInsets.only 44
                     builder: (context) {
                       final bottomInset = _miniPlayerBottomInset(context);
+                      final fadeMaskColor =
+                          context.playerAppearanceTokens.miniPlayerFadeMaskColor;
                       return Positioned(
                         left: 0,
                         right: 0,
                         bottom: 85 + bottomInset,
-                        height: 79,
+                        height: 44,
                         child: IgnorePointer(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  const Color(
-                                    0xFFEAEAEA,
-                                  ).withValues(alpha: 0.0),
-                                  const Color(0xFFEAEAEA),
-                                  const Color(0xFFEAEAEA),
-                                ],
-                                stops: const [0.0, 0.54, 1.0],
-                              ),
+                              color: fadeMaskColor.withValues(alpha: 0.1),
+                              // gradient: LinearGradient(
+                              //   begin: Alignment.topCenter,
+                              //   end: Alignment.bottomCenter,
+                              //   colors: [// 这里需要适配暗色模式，色值为181818
+                              //     fadeMaskColor.withValues(alpha: 0),
+                              //     fadeMaskColor,
+                              //     fadeMaskColor,
+                              //     // const Color(0xFF181818),
+                              //   ],
+                              //   stops: const [0.0, 0.54, 1.0],
+                              // ),
                             ),
                           ),
                         ),
@@ -246,6 +191,51 @@ class ResonanceScreen extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    ),
+    );
+  }
+
+  Widget _buildBackground(PlayerAppearanceTokens tokens) {
+    return SizedBox.expand(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: tokens.pageBackgroundBase),
+          Align(
+            alignment: Alignment.topCenter,
+            child: Container(
+              height: 600,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    tokens.pageBackgroundGradientTop,
+                    tokens.pageBackgroundGradientBottom,
+                  ],
+                  stops: const [0.0, 0.79],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 400,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: tokens.radialLightOpacity,
+                child: Image.asset(
+                  'assets/figma/player/radial_light.png',
+                  fit: BoxFit.cover,
+                  alignment: Alignment.topCenter,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -367,6 +357,7 @@ class _SortButton extends ConsumerWidget {
   }
 }
 
+// 共鸣页面下的全部tab
 class _AllEntriesTab extends ConsumerStatefulWidget {
   const _AllEntriesTab();
 
@@ -767,6 +758,7 @@ Future<void> _playEntry(
   }
 }
 
+// 共鸣页面的合集tab
 class _CollectionsTab extends ConsumerWidget {
   const _CollectionsTab();
 

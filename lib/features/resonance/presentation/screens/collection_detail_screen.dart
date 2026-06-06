@@ -41,6 +41,7 @@ double _fs(BuildContext context, double base) {
   return _isSmallScreen(context) ? base - 2 : base;
 }
 
+// 合集页面，ResonanceScreen页面的合集列表入口点击进入
 class CollectionDetailScreen extends ConsumerWidget {
   const CollectionDetailScreen({super.key, required this.collectionId});
 
