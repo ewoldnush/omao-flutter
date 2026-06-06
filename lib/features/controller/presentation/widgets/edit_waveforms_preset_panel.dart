@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../controller_assets.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../domain/models/waveform.dart';
@@ -28,6 +29,8 @@ class EditWaveformsPresetPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.controllerAppearanceTokens;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(32, 16, 32, 18),
       child: Column(
@@ -78,7 +81,7 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                                     )
                                     ? _PresetBadge.none
                                     : _PresetBadge.add,
-                            backgroundColor: Colors.white,
+                            backgroundColor: tokens.waveformPresetChipBackground,
                             borderColor: const Color(0xFF8C7ABF),
                             textColor: const Color(0xFF8C7ABF),
                             onBadgeTap:
@@ -97,7 +100,11 @@ class EditWaveformsPresetPanel extends StatelessWidget {
             },
           ),
           const SizedBox(height: 22),
-          const Divider(height: 1, thickness: 1, color: Color(0xFFDFDFDF)),
+          Divider(
+            height: 1,
+            thickness: 0.5,
+            color: tokens.waveformEditDividerColor,
+          ),
           const SizedBox(height: 18),
           const Center(
             child: Text(
@@ -145,7 +152,7 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                               : configuredWaveformIds.contains(waveform.id)
                               ? _PresetBadge.none
                               : _PresetBadge.add,
-                      backgroundColor: Colors.white,
+                      backgroundColor: tokens.waveformPresetChipBackground,
                       borderColor: const Color(0xFF8C7ABF),
                       textColor: const Color(0xFF8A73C2),
                       onTap: null,
@@ -156,7 +163,11 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                               : null,
                     ),
                   ),
-                  _PresetActionButton(width: chipWidth, onTap: onCreateTap),
+                  _PresetActionButton(
+                    width: chipWidth,
+                    backgroundColor: tokens.waveformPresetChipBackground,
+                    onTap: onCreateTap,
+                  ),
                 ],
               );
             },
@@ -211,7 +222,7 @@ class _PresetChip extends StatelessWidget {
           height: 42,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: canTap ? backgroundColor : Colors.white,
+            color: backgroundColor,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: effectiveBorderColor),
           ),
@@ -296,9 +307,14 @@ bool trailingBadgeIsAdd(Waveform waveform, Set<int> configuredWaveformIds) {
 enum _PresetBadge { none, add, edit, remove }
 
 class _PresetActionButton extends StatelessWidget {
-  const _PresetActionButton({required this.width, required this.onTap});
+  const _PresetActionButton({
+    required this.width,
+    required this.backgroundColor,
+    required this.onTap,
+  });
 
   final double width;
+  final Color backgroundColor;
   final VoidCallback onTap;
 
   @override
@@ -313,7 +329,7 @@ class _PresetActionButton extends StatelessWidget {
           height: 42,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: backgroundColor,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: const Color(0xFF8C7ABF), width: 1.2),
           ),

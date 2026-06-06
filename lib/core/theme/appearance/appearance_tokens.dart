@@ -19,6 +19,13 @@ class ControllerAppearanceTokens {
     required this.deviceStatusCardBackgroundAsset,
     required this.waveformEditorGradientTop,
     required this.waveformEditorGradientBottom,
+    required this.waveformEditPanelBackground,
+    required this.waveformEditDividerColor,
+    required this.waveformEditSectionBorderColor,
+    required this.waveformEditCancelButtonBackground,
+    required this.waveformCommonSectionBackground,
+    required this.waveformCommonSectionBorderColor,
+    required this.waveformPresetChipBackground,
   });
 
   final Color scaffoldBackground;
@@ -49,6 +56,27 @@ class ControllerAppearanceTokens {
   final Color waveformEditorGradientTop;
   final Color waveformEditorGradientBottom;
 
+  /// [EditWaveformsMainScreen] 预设面板与底部操作栏背景。
+  final Color waveformEditPanelBackground;
+
+  /// [EditWaveformsPresetPanel] 官方/自定义预设分隔线。
+  final Color waveformEditDividerColor;
+
+  /// [EditWaveformsMainScreen] 底部操作栏顶部分割线。
+  final Color waveformEditSectionBorderColor;
+
+  /// [EditWaveformsMainScreen] 「取消」按钮背景。
+  final Color waveformEditCancelButtonBackground;
+
+  /// [EditWaveformsCommonWaveformsSection] 卡片背景。
+  final Color waveformCommonSectionBackground;
+
+  /// [EditWaveformsCommonWaveformsSection] 卡片边框。
+  final Color waveformCommonSectionBorderColor;
+
+  /// [EditWaveformsPresetPanel] 预设 chip / 「新建波形」按钮背景。
+  final Color waveformPresetChipBackground;
+
   /// 亮色：#EAEAEA 底 + #634E83 → #EAEAEA 渐变。
   static const light = ControllerAppearanceTokens(
     scaffoldBackground: Color(0xFFEAEAEA),
@@ -64,6 +92,13 @@ class ControllerAppearanceTokens {
         'assets/figma/controller/icon_control_status_bg.png',
     waveformEditorGradientTop: Color(0xFF8C7ABF),
     waveformEditorGradientBottom: Color.fromRGBO(250, 250, 250, 0.98),
+    waveformEditPanelBackground: Color(0xFFF5F5F5),
+    waveformEditDividerColor: Color(0xFFDFDFDF),
+    waveformEditSectionBorderColor: Color(0x80DFDFDF),
+    waveformEditCancelButtonBackground: Color(0xFFD9D9DA),
+    waveformCommonSectionBackground: Color(0x1FFFFFFF),
+    waveformCommonSectionBorderColor: Color(0xD1FFFFFF),
+    waveformPresetChipBackground: Color(0xFFFFFFFF),
   );
 
   /// 暗色：#181818 底 + #48375A → #181818 渐变。
@@ -81,6 +116,13 @@ class ControllerAppearanceTokens {
         'assets/figma/controller/icon_control_status_bg_dark.png',
     waveformEditorGradientTop: Color(0xFF2C2342),
     waveformEditorGradientBottom: Color(0xFF8C7ABF),
+    waveformEditPanelBackground: Color(0xFF242428),
+    waveformEditDividerColor: Color(0x14FFFFFF),
+    waveformEditSectionBorderColor: Color(0x14FFFFFF),
+    waveformEditCancelButtonBackground: Color(0xFF3A3A3F),
+    waveformCommonSectionBackground: Colors.transparent,
+    waveformCommonSectionBorderColor: Color(0x1AFFFFFF),
+    waveformPresetChipBackground: Colors.transparent,
   );
 }
 

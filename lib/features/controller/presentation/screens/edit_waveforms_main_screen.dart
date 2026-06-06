@@ -4,7 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/features/controller/data/controller_debug_waveform_presets.dart';
 import '../../../../core/error/omao_exception.dart';
-import '../../controller_assets.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/app_feature.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../data/controller_waveform_config_codec.dart';
 import '../../domain/models/favorite_slot.dart';
@@ -47,8 +50,14 @@ class _EditWaveformsMainScreenState
   Widget build(BuildContext context) {
     final favoriteSlotsAsync = ref.watch(favoriteSlotsProvider);
     final waveformsAsync = ref.watch(waveformsProvider);
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return Scaffold(
+    return AppearanceScope(
+      mode: appearanceMode,
+      feature: AppFeature.controller,
+      controllerTokens: controllerTokens,
+      child: Scaffold(
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: false,
       body: WaveformEditorPageBackground(
@@ -169,7 +178,7 @@ class _EditWaveformsMainScreenState
                               top: Radius.circular(24),
                             ),
                             child: ColoredBox(
-                              color: ControllerAssets.editBgBackground,
+                              color: controllerTokens.waveformEditPanelBackground,
                               child: SingleChildScrollView(
                                 physics: const BouncingScrollPhysics(),
                                 child: EditWaveformsPresetPanel(
@@ -201,12 +210,10 @@ class _EditWaveformsMainScreenState
                         Container(
                           padding: const EdgeInsets.fromLTRB(20, 12, 20, 36),
                           decoration: BoxDecoration(
-                            color: ControllerAssets.editBgBackground,
+                            color: controllerTokens.waveformEditPanelBackground,
                             border: Border(
                               top: BorderSide(
-                                color: const Color(
-                                  0xFFDFDFDF,
-                                ).withValues(alpha: 0.5),
+                                color: controllerTokens.waveformEditSectionBorderColor,
                               ),
                             ),
                           ),
@@ -215,7 +222,9 @@ class _EditWaveformsMainScreenState
                               Expanded(
                                 child: _ActionButton(
                                   label: '取消',
-                                  backgroundColor: const Color(0xFFD9D9DA),
+                                  backgroundColor:
+                                      controllerTokens
+                                          .waveformEditCancelButtonBackground,
                                   textColor: const Color(0xFF777777),
                                   onTap: () => Navigator.of(context).maybePop(),
                                 ),
@@ -251,6 +260,7 @@ class _EditWaveformsMainScreenState
                 },
               ),
         ),
+      ),
       ),
     );
   }
