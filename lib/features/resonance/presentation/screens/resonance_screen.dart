@@ -37,6 +37,7 @@ class ResonanceScreen extends ConsumerWidget {
       length: 2,
       child: Scaffold(
         backgroundColor: AppColors.background,
+        resizeToAvoidBottomInset: false,
         body: Stack(
           children: [
             // 流光背景
