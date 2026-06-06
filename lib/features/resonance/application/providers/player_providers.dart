@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -16,7 +16,7 @@ part 'player_providers.g.dart';
 
 @Riverpod(keepAlive: true)
 AudioPlayerService audioPlayerService(Ref ref) {
-  ref.watch(userStorageEpochProvider);
+  // 不随 userStorageEpoch 重建：AudioService.init 全进程只能调用一次。
   final service = AudioPlayerService();
   ref.onDispose(() => service.dispose());
   return service;
@@ -55,6 +55,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     _suppressAutoAdvanceOnNextCompletion = false;
 
     final audioPlayer = ref.read(audioPlayerServiceProvider);
+    unawaited(audioPlayer.stop());
     final playlistSvc = ref.read(playlistServiceProvider);
     audioPlayer.setSkipHandlers(
       onSkipToNext: () => next(),

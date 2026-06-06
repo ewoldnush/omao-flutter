@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
@@ -13,10 +13,14 @@ import 'media_support.dart';
 /// Wraps just_audio AudioPlayer + audio_service AudioHandler for background
 /// playback and system media controls.
 class AudioPlayerService {
+  /// [AudioService.init] 在单进程内只能成功调用一次，用静态 Future 去重。
+  static Future<OmaoAudioHandler>? _globalAudioHandlerFuture;
+
   final AudioPlayer _player = AudioPlayer();
   final _playbackErrorController = StreamController<Object>.broadcast();
   late final OmaoAudioHandler _audioHandler;
   bool _initialized = false;
+  Future<void>? _initializeFuture;
   VoidCallback? _onSkipToNext;
   VoidCallback? _onSkipToPrevious;
   StreamSubscription<PlaybackEvent>? _playbackErrorSubscription;
@@ -35,42 +39,56 @@ class AudioPlayerService {
     (state) => state == ProcessingState.completed,
   );
 
-  Future<void> initialize() async {
-    if (_initialized) return;
+  Future<void> initialize() {
+    if (_initialized) return Future.value();
+    return _initializeFuture ??= _doInitialize();
+  }
 
-    final session = await AudioSession.instance;
-    await session.configure(const AudioSessionConfiguration.speech());
+  Future<void> _doInitialize() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.speech());
 
-    _audioHandler = await AudioService.init(
-      builder: () => OmaoAudioHandler(_player),
-      config: const AudioServiceConfig(
-        androidNotificationChannelId: 'com.omao.audio',
-        androidNotificationChannelName: 'OMAO Playback',
-        androidNotificationIcon: 'mipmap/ic_launcher',
-        // 无封面时不要依赖系统自动取色，固定深色通知底避免白底白字。
-        notificationColor: Color(0xFF5D3ABC),
-        androidNotificationOngoing: true,
-        androidStopForegroundOnPause: true,
-      ),
-    );
-    _audioHandler.onSkipToNext = _onSkipToNext;
-    _audioHandler.onSkipToPrevious = _onSkipToPrevious;
-    _playbackErrorSubscription = _player.playbackEventStream.listen(
-      (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        AppLogger().error(
-          'Playback stream error',
-          error: error,
-          stackTrace: stackTrace,
-        );
-        if (!_playbackErrorController.isClosed) {
-          _playbackErrorController.add(error);
-        }
-      },
-    );
+      _globalAudioHandlerFuture ??= AudioService.init(
+        builder: () => OmaoAudioHandler(_player),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: 'com.omao.audio',
+          androidNotificationChannelName: 'OMAO Playback',
+          androidNotificationIcon: 'mipmap/ic_launcher',
+          // 无封面时不要依赖系统自动取色，固定深色通知底避免白底白字。
+          notificationColor: Color(0xFF5D3ABC),
+          androidNotificationOngoing: true,
+          androidStopForegroundOnPause: true,
+        ),
+      );
+      _audioHandler = await _globalAudioHandlerFuture!;
+      _audioHandler.onSkipToNext = _onSkipToNext;
+      _audioHandler.onSkipToPrevious = _onSkipToPrevious;
+      _playbackErrorSubscription ??= _player.playbackEventStream.listen(
+        (_) {},
+        onError: (Object error, StackTrace stackTrace) {
+          AppLogger().error(
+            'Playback stream error',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          if (!_playbackErrorController.isClosed) {
+            _playbackErrorController.add(error);
+          }
+        },
+      );
 
-    _initialized = true;
-    AppLogger().info('AudioPlayerService initialized');
+      _initialized = true;
+      AppLogger().info('AudioPlayerService initialized');
+    } catch (error, stackTrace) {
+      _initializeFuture = null;
+      AppLogger().error(
+        'AudioPlayerService initialize failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
   }
 
   void setSkipHandlers({
