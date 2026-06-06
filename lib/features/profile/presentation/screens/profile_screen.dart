@@ -16,6 +16,7 @@ import '../../../resonance/application/services/export_service.dart';
 import '../../../resonance/presentation/widgets/audio_entry_action_sheet.dart';
 import '../../application/providers/profile_providers.dart';
 import '../../domain/models/profile.dart';
+import '../widgets/app_update_dialog.dart';
 import '../widgets/device_activation_dialog.dart';
 import '../widgets/glowing_avatar.dart';
 import '../widgets/profile_menu_item.dart';
@@ -179,7 +180,7 @@ class ProfileScreen extends ConsumerWidget {
                               error: (_, __) => const SizedBox.shrink(),
                             ),
                             showDivider: false,
-                            onTap: () {},
+                            onTap: () => _checkAppUpdate(context, ref),
                           ),
                         ],
                       ),
@@ -244,6 +245,18 @@ class ProfileScreen extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _checkAppUpdate(BuildContext context, WidgetRef ref) async {
+    ref.invalidate(appVersionProvider);
+    try {
+      final version = await ref.read(appVersionProvider.future);
+      if (!context.mounted) return;
+      await presentAppUpdate(context, version);
+    } catch (_) {
+      if (!context.mounted) return;
+      OmaoToast.show(context, '检查更新失败，请稍后重试', isSuccess: false);
+    }
   }
 
   Future<void> _exportAll(BuildContext context, WidgetRef ref) async {
