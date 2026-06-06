@@ -342,7 +342,16 @@ GoRouter appRouter(Ref ref) {
         return '/login';
       }
 
-      if (isLoggedIn && location == '/login') {
+      // 登录成功后离开认证流程页（含密码登录：忘记密码重置后会 go 到这里）
+      const postAuthRedirectRoutes = {
+        '/login',
+        '/password-login',
+        '/register',
+        '/verification-code',
+        '/setup-password',
+        '/forgot-password',
+      };
+      if (isLoggedIn && postAuthRedirectRoutes.contains(location)) {
         return '/';
       }
 
