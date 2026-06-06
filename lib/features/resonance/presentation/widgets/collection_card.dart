@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -84,9 +84,17 @@ class CollectionCard extends StatelessWidget {
 }
 
 class NewCollectionTile extends StatelessWidget {
-  const NewCollectionTile({super.key, this.label = '新建合集', this.onTap});
+  const NewCollectionTile({
+    super.key,
+    this.label = '新建合集',
+    this.labelStyle,
+    this.onTap,
+  });
+
+  static const createTileColor = Color(0xFF8B8892);
 
   final String label;
+  final TextStyle? labelStyle;
   final VoidCallback? onTap;
 
   @override
@@ -102,11 +110,13 @@ class NewCollectionTile extends StatelessWidget {
             const SizedBox(width: 12),
             Text(
               label,
-              style: const TextStyle(
-                fontSize: 15,
-                color: Colors.white,
-                height: 20 / 15,
-              ),
+              style:
+                  labelStyle ??
+                  const TextStyle(
+                    fontSize: 15,
+                    color: Colors.white,
+                    height: 20 / 15,
+                  ),
             ),
           ],
         ),
@@ -210,7 +220,7 @@ class CollectionArtwork extends StatelessWidget {
 
   Widget _buildCreateTile() {
     return DecoratedBox(
-      decoration: const BoxDecoration(color: Color(0xFF8B8892)),
+      decoration: const BoxDecoration(color: NewCollectionTile.createTileColor),
       child: Center(child: AppIcons.asset(AppIcons.add, width: 16, height: 16)),
     );
   }

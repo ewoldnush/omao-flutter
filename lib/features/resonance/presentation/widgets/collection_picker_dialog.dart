@@ -84,7 +84,14 @@ class _CollectionPickerDialogState
             ),
           ),
           const Divider(height: 1),
-          NewCollectionTile(onTap: _showNewCollectionDialog),
+          NewCollectionTile(
+            onTap: _showNewCollectionDialog,
+            labelStyle: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              color: NewCollectionTile.createTileColor,
+            ),
+          ),
           Expanded(
             child: collectionsAsync.when(
               data: (collections) {
