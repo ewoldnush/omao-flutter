@@ -94,4 +94,9 @@ extension AppearanceContext on BuildContext {
     );
     return tokens!;
   }
+
+  /// 无 [AppearanceScope] 时回退亮色 Token，供尚未接入暗色的页面复用 Player 组件。
+  PlayerAppearanceTokens get maybePlayerAppearanceTokens =>
+      AppearanceScope.maybeOf(this)?.playerTokens ??
+      PlayerAppearanceTokens.light;
 }

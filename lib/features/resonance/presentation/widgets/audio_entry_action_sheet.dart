@@ -6,9 +6,12 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
+import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/resonance_providers.dart';
 import '../../application/services/export_service.dart';
@@ -19,6 +22,7 @@ import 'collection_picker_dialog.dart';
 import 'create_collection_dialog.dart';
 import 'subtitle_cover_import_sheet.dart';
 
+// 点击列表共鸣和合集列表item右边的三个点 弹出的框
 class AudioEntryActionSheet extends ConsumerWidget {
   const AudioEntryActionSheet({
     super.key,
@@ -34,8 +38,12 @@ class AudioEntryActionSheet extends ConsumerWidget {
     required AudioEntry entry,
     int? collectionId,
   }) {
+    final tokens = AppearanceTokenCatalog.player(
+      ProviderScope.containerOf(context).read(appAppearanceProvider),
+    );
     return showModalBottomSheet(
       context: context,
+      backgroundColor: tokens.sheetBackground,
       builder:
           (_) =>
               AudioEntryActionSheet(entry: entry, collectionId: collectionId),
@@ -45,8 +53,11 @@ class AudioEntryActionSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isInCollection = collectionId != null;
+    final tokens = AppearanceTokenCatalog.player(
+      ref.watch(appAppearanceProvider),
+    );
 
-    return SafeArea(
+    return SafeArea(// TODO 当前弹框页面的背景是白色，暗色模式要改为#242428
       child: Padding(
         padding: const EdgeInsets.only(bottom: 16),
         child: Column(
@@ -82,6 +93,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.exportIcon,
               label: '导出',
+              tokens: tokens,
               onTap: () {
                 final repo = ref.read(resonanceRepositoryProvider);
                 final navigator = Navigator.of(context);
@@ -93,6 +105,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.importIcon,
               label: '导入字幕/封面/台本',
+              tokens: tokens,
               onTap: () {
                 Navigator.of(context).pop();
                 SubtitleCoverImportSheet.show(
@@ -105,6 +118,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.rename,
               label: '重命名',
+              tokens: tokens,
               onTap: () {
                 final repo = ref.read(resonanceRepositoryProvider);
                 final navigator = Navigator.of(context);
@@ -116,6 +130,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.box,
               label: '添加到合集',
+              tokens: tokens,
               onTap: () {
                 Navigator.of(context).pop();
                 _showAddToCollection(context);
@@ -124,6 +139,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.add3,
               label: '添加到当前播放列表',
+              tokens: tokens,
               onTap: () {
                 Navigator.of(context).pop();
                 _addToPlaylist(ref);
@@ -133,6 +149,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
               _ActionItem(
                 svgPath: AppIcons.delete,
                 label: '删除音频',
+                tokens: tokens,
                 onTap: () {
                   final repo = ref.read(resonanceRepositoryProvider);
                   final playlistSvc = ref.read(playlistServiceProvider);
@@ -152,6 +169,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
               _ActionItem(
                 svgPath: AppIcons.delete,
                 label: '移除音频',
+                tokens: tokens,
                 onTap: () {
                   final repo = ref.read(resonanceRepositoryProvider);
                   Navigator.of(context).pop();
@@ -495,10 +513,16 @@ class AudioEntryActionSheet extends ConsumerWidget {
 }
 
 class _ActionItem extends StatelessWidget {
-  const _ActionItem({this.svgPath, required this.label, required this.onTap});
+  const _ActionItem({
+    this.svgPath,
+    required this.label,
+    required this.tokens,
+    required this.onTap,
+  });
 
   final String? svgPath;
   final String label;
+  final PlayerAppearanceTokens tokens;
   final VoidCallback onTap;
 
   @override
@@ -506,15 +530,18 @@ class _ActionItem extends StatelessWidget {
     return ListTile(
       leading:
           svgPath != null
-              ? AppIcons.icon(
+              ? AppIcons.icon(// TODO 图标暗色模式为#242428
                 svgPath!,
                 size: 24,
-                color: const Color(0xFF49454F),
+                color: tokens.sheetActionIconColor,
               )
               : null,
       title: Text(
         label,
-        style: const TextStyle(fontSize: 16, color: Color(0xFF1C1B1F)),
+        style: TextStyle(
+          fontSize: 16,
+          color: tokens.sheetPrimaryText,
+        ),// TODO 文案暗色模式为#FFFFFFEB
       ),
       onTap: onTap,
     );

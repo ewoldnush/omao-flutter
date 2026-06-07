@@ -845,7 +845,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       width: double.infinity,
       clipBehavior: Clip.hardEdge,
       decoration: const BoxDecoration(
-        color: Color(0xFFF5F5F5),
+        color: Color(0xFFF5F5F5),// TODO 当前弹框页面的背景是白色，暗色模式要改为#242428
         borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
       ),
       child: SafeArea(
@@ -907,7 +907,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                     style: TextStyle(
                                       fontSize: metrics.headerTitleFontSize,
                                       fontWeight: FontWeight.w500,
-                                      color: const Color(0xFF1C1B1F),
+                                      color: const Color(0xFF1C1B1F),// TODO 暗色模式背景为#FFFFFFEB
                                     ),
                                   ),
                                 ),
@@ -996,7 +996,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   ? const LinearGradient(
                     begin: Alignment.centerLeft,
                     end: Alignment.centerRight,
-                    colors: [
+                    colors: [// TODO 播放器页面底部连接设备按钮背景，暗色模式背景为纯色#3C3B3F
                       Color(0xFFEBE4FF),
                       Color(0xFFFAF9FF),
                       Color(0xFFFFFFFF),
@@ -1100,7 +1100,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: metrics.cardTitleFontSize,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w500,// TODO 背景色 亮色模式为0xFF1C1B1F，暗色模式背景为#FFFFFFEB
                       ),
                     ),
                   ),
@@ -1159,7 +1159,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           if (isPresetMode)
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: Colors.white,// TODO 暗色模式背景为纯色#FFFFFFEB
                 borderRadius: BorderRadius.circular(18),
               ),
               padding: EdgeInsets.fromLTRB(
@@ -1365,8 +1365,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         SliderTheme(
           data: SliderThemeData(
             trackHeight: metrics.sliderTrackHeight,
-            activeTrackColor: const Color(0xFF6A53A7),
-            inactiveTrackColor: const Color(0xFFF3F4F6),
+            activeTrackColor: const Color(0xFF6A53A7),// TODO 暗色模式背景为#8B74D1
+            inactiveTrackColor: const Color(0xFFF3F4F6),// TODO 暗色模式背景为#FFFFFF1A
             thumbColor: Colors.white,
             overlayShape: SliderComponentShape.noOverlay,
           ),
@@ -2225,12 +2225,12 @@ class _PresetRow extends StatelessWidget {
         decoration: BoxDecoration(
           color: isSelected ? const Color(0xFFEDE6F8) : Colors.white,
           borderRadius: BorderRadius.circular(12),
-          border:
-              isSelected
-                  ? Border.all(color: const Color(0xFF6A53A7), width: 1.5)
-                  : null,
+          // border:
+          //     isSelected
+          //         ? Border.all(color: const Color(0xFF6A53A7), width: 1.5)
+          //         : null,
         ),
-        child: Row(
+        child: Row(// TODO 这里需要调整，需要将选中icon放在左边，选中图片是import/icon_import_cover_select.png,未选中为import/icon_import_cover_select_no.png,只能选中一行，并且text文案没有选中状态控制了，亮色模式为0xFF333333，暗色模式为#FFFFFFEB
           children: [
             Expanded(
               child: Text(

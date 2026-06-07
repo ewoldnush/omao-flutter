@@ -85,7 +85,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     // 监听定时器状态,倒计时每秒触发头部 + chip 重绘
     final timer = ref.watch(sleepTimerNotifierProvider);
 
-    return SafeArea(
+    return SafeArea(// TODO 当前弹框页面的背景默认是淡白灰色，暗色模式要改为#242428
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
         child: Column(
@@ -131,7 +131,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
           style: const TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w500,
-            color: Color(0xFF1C1B1F),
+            color: Color(0xFF1C1B1F),// TODO 暗色模式为#FFFFFFEB
           ),
         ),
       ),
@@ -144,7 +144,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   Widget _buildRepeatCard() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Colors.white,// TODO 暗色模式为#2E2E33
         borderRadius: BorderRadius.circular(18),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
@@ -192,8 +192,8 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
               size: 22,
               color:
                   isSelected
-                      ? Colors.white
-                      : const Color(0xFF797979),
+                      ? Colors.white// TODO 选中暗色模式为#2E2E33
+                      : const Color(0xFF797979),// TODO 未选中暗色模式为#FFFFFF94
             ),
           ),
           const SizedBox(height: 6),
@@ -207,7 +207,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
               fontWeight: FontWeight.w500,
               color:
                   isSelected
-                      ? const Color(0xFF49454F)
+                      ? const Color(0xFF49454F)// TODO 选中暗色模式为#FFFFFFEB
                       : const Color(0xFF797979),
             ),
           ),
@@ -302,7 +302,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
       leftContent = TextSpan(
         style: baseStyle,
         children: [
-          const TextSpan(text: '选择时间  '),
+          const TextSpan(text: '选择时间  '),// TODO 暗色模式为#FFFFFFEB
           TextSpan(
             text: '上次定时 ${_formatDuration(_lastSleepSeconds)}',
             style: const TextStyle(
@@ -329,7 +329,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _toggleSwitch(!timer.enabled),
-          child: Image.asset(
+          child: Image.asset(// TODO 暗色模式开关分别为icon_open_dark.png，icon_close_dark.png
             timer.enabled
                 ? 'assets/figma/icons/icon_open.png'
                 : 'assets/figma/icons/icon_close.png',
@@ -414,7 +414,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w500,
-            color: isCustom ? _purple : const Color(0xFF49454F),
+            color: isCustom ? _purple : const Color(0xFF49454F),//TODO 如果不是isCustom时，暗色模式为#FFFFFF94
           ),
         ),
       ),

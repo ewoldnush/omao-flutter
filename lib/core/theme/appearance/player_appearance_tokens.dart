@@ -16,6 +16,11 @@ class PlayerAppearanceTokens {
     required this.listItemMoreIconColor,
     required this.discAsset,
     required this.tonearmAsset,
+    required this.miniPlayerIdleBackground,
+    required this.sheetBackground,
+    required this.sheetOptionCardBackground,
+    required this.sheetPrimaryText,
+    required this.sheetActionIconColor,
   });
 
   final Color scaffoldBackground;
@@ -46,6 +51,21 @@ class PlayerAppearanceTokens {
   /// [PlayerScreen] 唱臂图资源。
   final String tonearmAsset;
 
+  /// [MiniPlayerBar] 无播放时的背景色。
+  final Color miniPlayerIdleBackground;
+
+  /// [AudioEntryActionSheet] / [SubtitleCoverImportSheet] 弹框背景。
+  final Color sheetBackground;
+
+  /// [SubtitleCoverImportSheet] 选项卡片背景。
+  final Color sheetOptionCardBackground;
+
+  /// 弹框主文案色。
+  final Color sheetPrimaryText;
+
+  /// 弹框列表项图标色。
+  final Color sheetActionIconColor;
+
   static const light = PlayerAppearanceTokens(
     scaffoldBackground: Color(0xFFEAEAEA),
     pageBackgroundBase: Color(0xFFEAEAEA),
@@ -58,6 +78,11 @@ class PlayerAppearanceTokens {
     listItemMoreIconColor: Color(0xFFFFFFFF),
     discAsset: 'assets/figma/player/disc.png',
     tonearmAsset: 'assets/figma/player/tonearm.png',
+    miniPlayerIdleBackground: Color(0xFFC0C0C0),
+    sheetBackground: Color(0xFFFFFFFF),
+    sheetOptionCardBackground: Color(0xFFF5F5F5),
+    sheetPrimaryText: Color(0xFF1C1B1F),
+    sheetActionIconColor: Color(0xFF49454F),
   );
 
   /// 暗色：#181818 底 + #48375A → #181818 渐变（与 Controller 页背景一致）。
@@ -73,5 +98,10 @@ class PlayerAppearanceTokens {
     listItemMoreIconColor: Color(0xFFB7A9E5),
     discAsset: 'assets/figma/player/disc_dark.png',
     tonearmAsset: 'assets/figma/player/tonearm_dark.png',
+    miniPlayerIdleBackground: Color(0xFF242424),
+    sheetBackground: Color(0xFF242428),
+    sheetOptionCardBackground: Color(0xFF2E2E33),
+    sheetPrimaryText: Color(0xEBFFFFFF),
+    sheetActionIconColor: Color(0xEBFFFFFF),
   );
 }

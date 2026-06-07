@@ -19,7 +19,7 @@ class SortBottomSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final currentMode = ref.watch(sortModeNotifierProvider);
 
-    return SafeArea(
+    return SafeArea(// TODO 当前弹框页面的背景是白色，暗色模式要改为#242428
       child: Padding(
         padding: const EdgeInsets.only(bottom: 16),
         child: Column(
@@ -45,7 +45,7 @@ class SortBottomSheet extends ConsumerWidget {
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w500,
-                        color: AppColors.primary,
+                        color: Color(0xFF79747E),
                       ),
                     ),
                   ),
@@ -116,12 +116,12 @@ class _SortOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: AppIcons.icon(svgPath, size: 24, color: isSelected ? AppColors.primary : const Color(0xFF49454F)),
+      leading: AppIcons.icon(svgPath, size: 24, color: isSelected ? AppColors.primary : const Color(0xFF49454F)),// TODO 暗色模式背景为#242428
       title: Text(
         label,
         style: TextStyle(
           fontSize: 16,
-          color: isSelected ? AppColors.primary : const Color(0xFF1C1B1F),
+          color: isSelected ? AppColors.primary : const Color(0xFF1C1B1F),// // TODO 暗色模式背景为#FFFFFFEB
         ),
       ),
       onTap: onTap,

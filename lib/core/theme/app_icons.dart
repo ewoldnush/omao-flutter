@@ -17,6 +17,7 @@ class AppIcons {
   static const close = '$_base/close.svg';
   static const close2 = '$_base/close2.svg';
   static const search01 = '$_base/search-01.svg';
+  static const help = '$_base/help_2.svg';
   static const arrowRotateLeft01 = '$_base/arrow-rotate-left-01.svg';
 
   // Player controls
