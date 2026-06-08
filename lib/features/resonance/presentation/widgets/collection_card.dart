@@ -64,7 +64,7 @@ class CollectionCard extends StatelessWidget {
               if (onMoreTap != null)
                 IconButton(//合集列表item 右边的三个点
                   icon: VerticalDotsIcon(
-                    color: context.maybePlayerAppearanceTokens.listItemMoreIconColor,// TODO 合集列表item 右边的三个点，暗色模式为#B7A9E5
+                    color: context.maybePlayerAppearanceTokens.listItemMoreIconColor,// 右边的三个点
                     dotSize: 4,
                     spacing: 2,
                   ),

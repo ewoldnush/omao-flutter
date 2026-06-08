@@ -32,6 +32,10 @@ class PlayerAppearanceTokens {
     required this.repeatModeUnselectedIconColor,
     required this.switchOpenAsset,
     required this.switchCloseAsset,
+    required this.listItemTitleUnselectedColor,
+    required this.listItemSubtitleUnselectedColor,
+    required this.timerWheelUnselectedTextColor,
+    required this.sheetCancelButtonBackground,
   });
 
   final Color scaffoldBackground;
@@ -104,6 +108,18 @@ class PlayerAppearanceTokens {
   final String switchOpenAsset;
   final String switchCloseAsset;
 
+  /// [AudioEntryTile] 未选中/非当前播放标题色。
+  final Color listItemTitleUnselectedColor;
+
+  /// [AudioEntryTile] 未选中/非当前播放副标题色。
+  final Color listItemSubtitleUnselectedColor;
+
+  /// [CustomTimerDialog] 滚轮未选中数字色。
+  final Color timerWheelUnselectedTextColor;
+
+  /// [CustomTimerDialog] 取消按钮背景（对齐 Controller 波形编辑取消按钮）。
+  final Color sheetCancelButtonBackground;
+
   static const light = PlayerAppearanceTokens(
     scaffoldBackground: Color(0xFFEAEAEA),
     pageBackgroundBase: Color(0xFFEAEAEA),
@@ -132,6 +148,10 @@ class PlayerAppearanceTokens {
     repeatModeUnselectedIconColor: Color(0xFF797979),
     switchOpenAsset: 'assets/figma/icons/icon_open.png',
     switchCloseAsset: 'assets/figma/icons/icon_close.png',
+    listItemTitleUnselectedColor: Color(0xFF1C1B1F),
+    listItemSubtitleUnselectedColor: Color(0xFF79747E),
+    timerWheelUnselectedTextColor: Color(0xFFBDBDBD),
+    sheetCancelButtonBackground: Color(0xFFD9D9DA),
   );
 
   /// 暗色：#181818 底 + #48375A → #181818 渐变（与 Controller 页背景一致）。
@@ -163,5 +183,9 @@ class PlayerAppearanceTokens {
     repeatModeUnselectedIconColor: Color(0x94FFFFFF),
     switchOpenAsset: 'assets/figma/icons/icon_open_dark.png',
     switchCloseAsset: 'assets/figma/icons/icon_close_dark.png',
+    listItemTitleUnselectedColor: Color(0xFFE8DFF9),
+    listItemSubtitleUnselectedColor: Color(0xFFE8DFF9),
+    timerWheelUnselectedTextColor: Color(0x94FFFFFF),
+    sheetCancelButtonBackground: Color(0xFF3A3A3F),
   );
 }

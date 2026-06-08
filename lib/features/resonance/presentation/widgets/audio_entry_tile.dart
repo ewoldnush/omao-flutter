@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../shared/widgets/vertical_dots_icon.dart';
 import '../../application/providers/player_providers.dart';
 import '../../domain/models/audio_entry.dart';
@@ -40,21 +42,24 @@ class AudioEntryTile extends ConsumerWidget {
     );
     final isCurrent = currentEntryId == entry.id;
     final effectiveSelected = selectionMode && selected;
+    final tokens = AppearanceTokenCatalog.player(
+      ref.watch(appAppearanceProvider),
+    );
     final textColor =
         effectiveSelected || isCurrent
             ? AppColors.primary
-            : const Color(0xFF1C1B1F);// TODO 这里有选中效果，选中是主色，也需要支持暗色模式，待定
+            : tokens.listItemTitleUnselectedColor;
     final subColor =
         effectiveSelected || isCurrent
             ? AppColors.primary.withValues(alpha: 0.72)
-            : const Color(0xFF79747E);// TODO 这里有选中效果，选中是主色的72透明度，也需要支持暗色模式，待定
+            : tokens.listItemSubtitleUnselectedColor;
     final selectionDecoration =
         effectiveSelected
             ? BoxDecoration(
               color: Colors.white.withValues(alpha: 0.88),
               borderRadius: BorderRadius.circular(AppRadii.md),
               border: Border.all(
-                color: AppColors.primary.withValues(alpha: 0.16),// TODO 这里有选中背景效果，选中是主色的16透明度，也需要支持暗色模式，待定
+                color: AppColors.primary.withValues(alpha: 0.16),
               ),
               boxShadow: AppShadows.soft(),
             )
@@ -151,7 +156,7 @@ class AudioEntryTile extends ConsumerWidget {
             if (!selectionMode && trailing == null && showMoreButton)
               IconButton(//全部列表 右边的三个小圆点
                 icon: VerticalDotsIcon(
-                  color: context.maybePlayerAppearanceTokens.listItemMoreIconColor,// TODO 全部列表item右边的三个小圆点 要支持暗色模式,暗色模式色值为#B7A9E5
+                  color: context.maybePlayerAppearanceTokens.listItemMoreIconColor,// 全部列表item右边的三个小圆点
                   dotSize: 4,
                   spacing: 2,
                 ),

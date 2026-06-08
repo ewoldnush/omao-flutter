@@ -1701,12 +1701,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final sub = ref.listenManual(waveformsProvider, (_, __) {
       sheetSetState?.call(() {});
     });
+    final playerTokens = AppearanceTokenCatalog.player(
+      ref.read(appAppearanceProvider),
+    );
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppearanceTokenCatalog.player(
-        ref.read(appAppearanceProvider),
-      ).secondarySheetBackground,
+      backgroundColor: playerTokens.secondarySheetBackground,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -1748,12 +1749,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      const Text(
+                      Text(
                         '使用预设',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w500,
-                          // color: TODO 这里暗色模式使用playerTokens.sheetPrimaryText
+                          color: playerTokens.sheetPrimaryText,
                         ),
                       ),
                       const Spacer(),
@@ -2287,7 +2288,7 @@ class _PresetRow extends StatelessWidget {
           //         ? Border.all(color: const Color(0xFF6A53A7), width: 1.5)
           //         : null,
         ),
-        child: Row(// TODO 这里需要调整，需要将选中icon放在左边，选中图片是import/icon_import_cover_select.png,未选中为import/icon_import_cover_select_no.png,只能选中一行，并且text文案没有选中状态控制了，亮色模式为0xFF333333，暗色模式为#FFFFFFEB
+        child: Row(// 调整选中icon放在左边，选中图片是import/icon_import_cover_select.png,未选中为import/icon_import_cover_select_no.png,
           children: [
             Image.asset(
               isSelected ? _selectedIcon : _unselectedIcon,

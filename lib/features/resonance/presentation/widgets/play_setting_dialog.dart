@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
@@ -27,7 +28,7 @@ class PlaySettingDialog extends ConsumerStatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: tokens.secondarySheetBackground,// TODO 当前弹框页面的背景默认是淡白灰色，暗色模式要改为#242428
+      backgroundColor: tokens.secondarySheetBackground,
       builder: (_) => const PlaySettingDialog(),
     );
   }
@@ -93,6 +94,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     final tokens = AppearanceTokenCatalog.player(
       ref.watch(appAppearanceProvider),
     );
+    final appearanceMode = ref.watch(appAppearanceProvider);
 
     return SafeArea(
       child: Padding(
@@ -116,13 +118,13 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
             _sectionLabel('播放模式', tokens),
             const SizedBox(height: 10),
             // —— 播放模式卡片(4 个 item 一排) ——
-            _buildRepeatCard(tokens),
+            _buildRepeatCard(tokens, appearanceMode),
             const SizedBox(height: 18),
             // —— 区块标题:定时关闭 ——
             _sectionLabel('定时关闭', tokens),
             const SizedBox(height: 10),
             // —— 定时关闭卡片(头部行 + 6 chip + 自定义) ——
-            _buildTimerCard(timer, tokens),
+            _buildTimerCard(timer, tokens, appearanceMode),
           ],
         ),
       ),
@@ -150,7 +152,10 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   // ── 播放模式卡片 ────────────────────────────────────────────────────────
 
   /// 4 个 item 等宽并排,各自负责图标 + 文案 + 选中样式。
-  Widget _buildRepeatCard(PlayerAppearanceTokens tokens) {
+  Widget _buildRepeatCard(
+    PlayerAppearanceTokens tokens,
+    AppAppearanceMode appearanceMode,
+  ) {
     return Container(
       decoration: BoxDecoration(
         color: tokens.sheetOptionCardBackground,
@@ -159,13 +164,41 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
       child: Row(
         children: [
-          Expanded(child: _buildRepeatItem(RepeatMode.listOne, '列表一次', tokens)),
+          Expanded(
+            child: _buildRepeatItem(
+              RepeatMode.listOne,
+              '列表一次',
+              tokens,
+              appearanceMode,
+            ),
+          ),
           const SizedBox(width: 10),
-          Expanded(child: _buildRepeatItem(RepeatMode.sequential, '列表循环', tokens)),
+          Expanded(
+            child: _buildRepeatItem(
+              RepeatMode.sequential,
+              '列表循环',
+              tokens,
+              appearanceMode,
+            ),
+          ),
           const SizedBox(width: 10),
-          Expanded(child: _buildRepeatItem(RepeatMode.single, '单曲循环', tokens)),
+          Expanded(
+            child: _buildRepeatItem(
+              RepeatMode.single,
+              '单曲循环',
+              tokens,
+              appearanceMode,
+            ),
+          ),
           const SizedBox(width: 10),
-          Expanded(child: _buildRepeatItem(RepeatMode.shuffle, '随机播放', tokens)),
+          Expanded(
+            child: _buildRepeatItem(
+              RepeatMode.shuffle,
+              '随机播放',
+              tokens,
+              appearanceMode,
+            ),
+          ),
         ],
       ),
     );
@@ -179,8 +212,11 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     RepeatMode mode,
     String label,
     PlayerAppearanceTokens tokens,
+    AppAppearanceMode appearanceMode,
   ) {
     final isSelected = _bootstrapped && _repeatMode == mode;
+    final unselectedBackground =
+        appearanceMode.isDark ? Colors.transparent : Colors.white;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _bootstrapped ? () => _selectRepeatMode(mode, label) : null,
@@ -193,7 +229,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
             height: 36,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: isSelected ? _purple : Colors.white,// TODO 暗色模式，选中时色值不变，未选中时Colors.transparent
+              color: isSelected ? _purple : unselectedBackground,// 选中时背景色值不变，未选中时Colors.transparent透明色
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
                 color: isSelected ? _purple : _borderGrey,
@@ -259,7 +295,11 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   // ── 定时关闭卡片 ────────────────────────────────────────────────────────
 
   /// 卡片内自上而下:头部行(文案 + 开关) → 6 个 chip → 自定义按钮。
-  Widget _buildTimerCard(SleepTimerState timer, PlayerAppearanceTokens tokens) {
+  Widget _buildTimerCard(
+    SleepTimerState timer,
+    PlayerAppearanceTokens tokens,
+    AppAppearanceMode appearanceMode,
+  ) {
     final isRunning = timer.enabled;
     final activeDurationMinutes =
         isRunning ? (timer.durationSeconds / 60).round() : null;
@@ -280,7 +320,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
           _buildTimerHeaderRow(timer, tokens),
           const SizedBox(height: 14),
           // —— 6 个时长 chip(15/30/45/60/90/120 分钟) ——
-          _buildChipRow(timer),
+          _buildChipRow(timer, tokens, appearanceMode),
           const SizedBox(height: 14),
           // —— 自定义按钮 ——
           _buildCustomButton(
@@ -360,7 +400,11 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   }
 
   /// 6 个时长 chip 一行;选中态 = 当前倒计时时长(分钟)与 chip 值相等。
-  Widget _buildChipRow(SleepTimerState timer) {
+  Widget _buildChipRow(
+    SleepTimerState timer,
+    PlayerAppearanceTokens tokens,
+    AppAppearanceMode appearanceMode,
+  ) {
     final activeMinutes =
         timer.enabled ? (timer.durationSeconds / 60).round() : null;
 
@@ -373,6 +417,8 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
             child: _buildChip(
               minutes: _chipMinutes[i],
               isSelected: activeMinutes == _chipMinutes[i],
+              tokens: tokens,
+              appearanceMode: appearanceMode,
             ),
           ),
         ],
@@ -381,7 +427,14 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   }
 
   /// 单个时长 chip:选中紫底白字,未选中白底灰边。
-  Widget _buildChip({required int minutes, required bool isSelected}) {
+  Widget _buildChip({
+    required int minutes,
+    required bool isSelected,
+    required PlayerAppearanceTokens tokens,
+    required AppAppearanceMode appearanceMode,
+  }) {
+    final unselectedBackground =
+        appearanceMode.isDark ? Colors.transparent : Colors.white;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _selectChip(minutes),
@@ -389,7 +442,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
         height: 34,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isSelected ? _purple : Colors.white,// // TODO 暗色模式，选中时色值不变，未选中时Colors.transparent
+          color: isSelected ? _purple : unselectedBackground,// 选中时背景色值不变，未选中时Colors.transparent透明色
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: isSelected ? _purple : _borderGrey,
@@ -401,7 +454,10 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w500,
-            color: isSelected ? Colors.white : const Color(0xFF49454F),
+            color:
+                isSelected
+                    ? Colors.white
+                    : tokens.sheetPrimaryText,
           ),
         ),
       ),
