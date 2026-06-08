@@ -342,14 +342,14 @@ class _SortButton extends ConsumerWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => SortBottomSheet.show(context),
-      child: const SizedBox(
+      child: SizedBox(
         width: 40,
         height: 40,
         child: Center(
-          child: Icon(
-            Icons.sort_rounded,
-            size: 22,
-            color: Color(0xFF5B5666),
+          child: AppIcons.icon(
+            AppIcons.sort,
+            size: 30,
+            color: const Color(0xFF5B5666),
           ),
         ),
       ),

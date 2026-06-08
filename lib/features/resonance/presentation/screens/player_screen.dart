@@ -1855,15 +1855,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   Future<void> _showSubtitleOptions() async {
     if (!mounted) return;
+    final playerTokens = AppearanceTokenCatalog.player(
+      ref.read(appAppearanceProvider),
+    );
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFFF5F5F5),
+      backgroundColor: playerTokens.secondarySheetBackground,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (context) {
         return Consumer(
           builder: (context, sheetRef, _) {
+            final tokens = AppearanceTokenCatalog.player(
+              sheetRef.watch(appAppearanceProvider),
+            );
             final followEnabled = sheetRef.watch(subtitleFollowEnabledProvider);
             final translationEnabled = sheetRef.watch(
               subtitleTranslationEnabledProvider,
@@ -1873,6 +1879,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             );
             final currentEntry =
                 sheetRef.watch(playerStateNotifierProvider).currentEntry;
+            final primaryTextStyle = TextStyle(color: tokens.sheetPrimaryText);
 
             return SafeArea(
               top: false,
@@ -1891,8 +1898,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     ),
                     const SizedBox(height: 12),
                     SwitchListTile(
-                      title: const Text('字幕跟随'),
-                      subtitle: const Text('滚动歌词后 3 秒自动恢复跟随'),
+                      title: Text('字幕跟随', style: primaryTextStyle),
+                      subtitle: Text(
+                        '滚动歌词后 3 秒自动恢复跟随',
+                        style: primaryTextStyle,
+                      ),
                       value: followEnabled,
                       activeThumbColor: AppColors.primary,
                       onChanged: (value) {
@@ -1907,8 +1917,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       },
                     ),
                     SwitchListTile(
-                      title: const Text('翻译字幕'),
-                      subtitle: const Text('支持中日互译'),
+                      title: Text('翻译字幕', style: primaryTextStyle),
+                      subtitle: Text('支持中日互译', style: primaryTextStyle),
                       value: translationEnabled,
                       activeThumbColor: AppColors.primary,
                       onChanged:
@@ -1919,7 +1929,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       const SizedBox(height: 6),
                       Row(
                         children: [
-                          const Text('翻译语言', style: TextStyle(fontSize: 15)),
+                          Text(
+                            '翻译语言',
+                            style: primaryTextStyle.copyWith(fontSize: 15),
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Wrap(
@@ -1954,10 +1967,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         leading: AppIcons.icon(
                           AppIcons.importIcon,
                           size: 24,
-                          color: const Color(0xFF49454F),
+                          color: tokens.sheetPrimaryText,
                         ),
-                        title: const Text('导入字幕/台本'),
-                        subtitle: const Text('会覆盖当前条目的字幕或台本'),
+                        title: Text('导入字幕/台本', style: primaryTextStyle),
+                        subtitle: Text(
+                          '会覆盖当前条目的字幕或台本',
+                          style: primaryTextStyle,
+                        ),
                         onTap: () {
                           Navigator.of(context).pop();
                           SubtitleCoverImportSheet.show(

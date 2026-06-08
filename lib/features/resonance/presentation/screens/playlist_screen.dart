@@ -5,6 +5,10 @@ import '../../../../core/error/omao_exception.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../application/providers/player_providers.dart';
 import '../../domain/models/playlist.dart';
 import '../widgets/audio_wave_animation.dart';
@@ -14,6 +18,8 @@ class PlaylistScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final appearance = ref.watch(appAppearanceProvider);
+    final tokens = AppearanceTokenCatalog.player(appearance);
     final playlist =
         ref.watch(playlistStateProvider).valueOrNull ??
         ref.read(playlistServiceProvider).currentPlaylist;
@@ -39,24 +45,24 @@ class PlaylistScreen extends ConsumerWidget {
       expand: false,
       builder: (context, scrollController) {
         return Container(
-          decoration: const BoxDecoration(
-            color: Color(0xFFF5F5F5),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+          decoration: BoxDecoration(
+            color: tokens.secondarySheetBackground,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
           ),
           child: Column(
             children: [
               const SizedBox(height: 12),
-              _buildHandle(),
+              _buildHandle(appearance.isDark),
               const SizedBox(height: 12),
-              _buildHeader(context, ref, playlist),
+              _buildHeader(context, ref, playlist, tokens, appearance),
               Expanded(
                 child:
                     playlist.isEmpty
-                        ? const Center(
+                        ? Center(
                           child: Text(
                             '播放列表为空',
                             style: TextStyle(
-                              color: Color(0xFF797979),
+                              color: tokens.sheetPrimaryText,
                               fontSize: 14,
                             ),
                           ),
@@ -77,6 +83,8 @@ class PlaylistScreen extends ConsumerWidget {
                                 title: item.entry.title,
                                 artist: item.entry.artist ?? '',
                                 isCurrent: isCurrent,
+                                tokens: tokens,
+                                appearance: appearance,
                                 onTap: () => playItem(item.uid),
                                 onRemove:
                                     () => notifier.removeFromPlaylist(item.uid),
@@ -92,25 +100,35 @@ class PlaylistScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildHandle() {
+  Widget _buildHandle(bool isDark) {
     return Container(
       width: 40,
       height: 6,
       decoration: BoxDecoration(
-        color: const Color(0xFFDBD4EE),
+        color:
+            isDark ? const Color(0xFF48375A) : const Color(0xFFDBD4EE),
         borderRadius: BorderRadius.circular(6),
       ),
     );
   }
 
-  Widget _buildHeader(BuildContext context, WidgetRef ref, Playlist playlist) {
+  Widget _buildHeader(
+    BuildContext context,
+    WidgetRef ref,
+    Playlist playlist,
+    PlayerAppearanceTokens tokens,
+    AppAppearanceMode appearance,
+  ) {
+    final iconColor =
+        appearance.isDark ? Colors.white : AppColors.primary;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
       child: Row(
         children: [
           IconButton(
-            icon: _repeatModeIcon(playlist.repeatMode),
-            color: const Color(0xFF797979),
+            icon: _repeatModeIcon(playlist.repeatMode, iconColor),
+            color: tokens.secondaryTextColor,
             onPressed: () {
               ref.read(playerStateNotifierProvider.notifier).cycleRepeatMode();
             },
@@ -119,17 +137,17 @@ class PlaylistScreen extends ConsumerWidget {
             child: Text(
               '当前播放 (${playlist.length})',
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
-                color: Color(0xFF797979),
+                color: tokens.sheetPrimaryText,
                 letterSpacing: 1.6,
               ),
             ),
           ),
           IconButton(
-            icon: AppIcons.icon(AppIcons.delete, size: 24),
-            color: const Color(0xFF797979),
+            icon: AppIcons.icon(AppIcons.delete, size: 24, color: iconColor),
+            color: tokens.secondaryTextColor,
             onPressed: () => _showClearDialog(context, ref),
           ),
         ],
@@ -137,27 +155,27 @@ class PlaylistScreen extends ConsumerWidget {
     );
   }
 
-  Widget _repeatModeIcon(RepeatMode mode) {
+  Widget _repeatModeIcon(RepeatMode mode, Color iconColor) {
     return switch (mode) {
       RepeatMode.sequential => AppIcons.icon(
         AppIcons.refresh2,
         size: 24,
-        color: AppColors.primary,
+        color: iconColor,
       ),
       RepeatMode.single => AppIcons.icon(
         AppIcons.refresh1,
         size: 24,
-        color: AppColors.primary,
+        color: iconColor,
       ),
       RepeatMode.shuffle => AppIcons.icon(
         AppIcons.shuffle,
         size: 24,
-        color: AppColors.primary,
+        color: iconColor,
       ),
       RepeatMode.listOne => AppIcons.icon(
         AppIcons.listOne,
         size: 24,
-        color: AppColors.primary,
+        color: iconColor,
       ),
     };
   }
@@ -241,6 +259,8 @@ class _PlaylistItem extends StatelessWidget {
     required this.title,
     required this.artist,
     required this.isCurrent,
+    required this.tokens,
+    required this.appearance,
     required this.onTap,
     required this.onRemove,
   });
@@ -248,17 +268,30 @@ class _PlaylistItem extends StatelessWidget {
   final String title;
   final String artist;
   final bool isCurrent;
+  final PlayerAppearanceTokens tokens;
+  final AppAppearanceMode appearance;
   final VoidCallback onTap;
   final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
     final primaryColor =
-        isCurrent ? AppColors.primary : const Color(0xFF000000);
+        isCurrent
+            ? AppColors.primary
+            : tokens.listItemTitleUnselectedColor;
     final secondaryColor =
         isCurrent
             ? AppColors.primary.withValues(alpha: 0.72)
+            : tokens.listItemSubtitleUnselectedColor;
+    final waveColor = appearance.isDark ? Colors.white : AppColors.primary;
+    final closeIconColor =
+        appearance.isDark
+            ? Colors.white
             : const Color(0xFFC0C0C0);
+    final currentBackground =
+        appearance.isDark
+            ? tokens.sheetOptionCardBackground
+            : Colors.black.withValues(alpha: 0.06);
 
     return Material(
       color: Colors.transparent,
@@ -269,12 +302,12 @@ class _PlaylistItem extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 20),
           decoration:
               isCurrent
-                  ? BoxDecoration(color: Colors.black.withValues(alpha: 0.06))
+                  ? BoxDecoration(color: currentBackground)
                   : null,
           child: Row(
             children: [
               if (isCurrent) ...[
-                const AudioWaveAnimation(color: AppColors.primary, size: 12),
+                AudioWaveAnimation(color: waveColor, size: 12),
                 const SizedBox(width: 8),
               ],
               Expanded(
@@ -309,7 +342,7 @@ class _PlaylistItem extends StatelessWidget {
                 icon: AppIcons.icon(
                   AppIcons.close2,
                   size: 18,
-                  color: const Color(0xFFC0C0C0),
+                  color: closeIconColor,
                 ),
                 onPressed: onRemove,
                 padding: EdgeInsets.zero,
