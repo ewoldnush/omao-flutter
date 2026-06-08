@@ -79,7 +79,7 @@ class ProfileScreen extends ConsumerWidget {
                           ProfileMenuItem(
                             icon: Icons.devices_other,
                             svgPath: AppIcons.deviceLink,
-                            title: '验证验证&设备',
+                            title: '设备验证&激活',
                             showDivider: false,
                             onTap: () => DeviceActivationDialog.show(context),
                           ),

@@ -1,9 +1,14 @@
-plugins {
+﻿plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val apkDistribution = System.getenv("APK_DISTRIBUTION") ?: "staging"
+val targetApplicationId =
+    System.getenv("TARGET_APPLICATION_ID") ?: "com.erotouch.omao.staging"
+val appDisplayName = System.getenv("APP_DISPLAY_NAME") ?: "OMAO"
 
 android {
     namespace = "com.erotouch.omao"
@@ -19,33 +24,43 @@ android {
         jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
+    signingConfigs {
+        create("releaseKeystore") {
+            val storeFilePath = System.getenv("ANDROID_STORE_FILE")
+            if (!storeFilePath.isNullOrBlank()) {
+                storeFile = rootProject.file(storeFilePath)
+                storePassword = System.getenv("ANDROID_STORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.erotouch.omao"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        applicationId = targetApplicationId
         minSdk = maxOf(flutter.minSdkVersion, 22)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-
+        resValue("string", "app_name", appDisplayName)
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (apkDistribution == "release") {
+                signingConfigs.getByName("releaseKeystore")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
-
 }
 
 dependencies {
     implementation("com.google.mlkit:translate:17.0.3")
     implementation(fileTree("../unityLibrary") {
-            include("unityLibrary-*.aar")
-        })
+        include("unityLibrary-*.aar")
+    })
     implementation(files("../unityLibrary/libs/TDAnalytics.aar"))
     implementation(files("../unityLibrary/libs/TDCore.aar"))
     implementation(files("../unityLibrary/libs/ThinkingSDK-thirdparty.aar"))

@@ -1,4 +1,4 @@
-#!/bin/bash
+﻿#!/bin/bash
 #
 # 打 iOS release IPA（手动签名 + 自定义 ExportOptions.plist）。
 # 输出：build/ios/ipa/OMAO.ipa
@@ -18,7 +18,20 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CONFIG_FILE="${PROJECT_ROOT}/scripts/apk_build.config"
 cd "${PROJECT_ROOT}"
+
+if [[ -f "${CONFIG_FILE}" ]]; then
+    APP_NAME="$(grep -E '^release\.app_name=' "${CONFIG_FILE}" | tail -n 1 | cut -d= -f2-)"
+    if [[ -n "${APP_NAME}" ]]; then
+        cat > "${PROJECT_ROOT}/ios/Flutter/BuildAppName.xcconfig" <<EOF
+// 由 scripts/build_ipa.sh 根据 apk_build.config 生成，勿手动编辑
+INFOPLIST_KEY_CFBundleDisplayName=${APP_NAME}
+INFOPLIST_KEY_CFBundleName=${APP_NAME}
+EOF
+        echo "[$(date '+%F %T')] app_name: ${APP_NAME}"
+    fi
+fi
 
 ARCHIVE_PATH="build/ios/archive/Runner.xcarchive"
 EXPORT_DIR="build/ios/ipa"
