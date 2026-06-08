@@ -1,14 +1,28 @@
-﻿plugins {
+﻿import java.util.Properties
+
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+fun loadLocalProperty(key: String): String? {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (!localPropertiesFile.exists()) {
+        return null
+    }
+    val properties = Properties()
+    localPropertiesFile.inputStream().use { properties.load(it) }
+    return properties.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+}
+
 val apkDistribution = System.getenv("APK_DISTRIBUTION") ?: "staging"
 val targetApplicationId =
     System.getenv("TARGET_APPLICATION_ID") ?: "com.erotouch.omao.staging"
-val appDisplayName = System.getenv("APP_DISPLAY_NAME") ?: "OMAO"
+val appDisplayName = System.getenv("APP_DISPLAY_NAME") ?: "OMAO Staging"
+val omaoVersionName = loadLocalProperty("omao.versionName")
+val omaoVersionCode = loadLocalProperty("omao.versionCode")?.toIntOrNull()
 
 android {
     namespace = "com.erotouch.omao"
@@ -40,8 +54,8 @@ android {
         applicationId = targetApplicationId
         minSdk = maxOf(flutter.minSdkVersion, 22)
         targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        versionCode = omaoVersionCode ?: 260101
+        versionName = omaoVersionName ?: "0.0.0"
         resValue("string", "app_name", appDisplayName)
     }
 

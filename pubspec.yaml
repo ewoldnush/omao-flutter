@@ -1,7 +1,7 @@
 ﻿name: omao_app
 description: OMAO v2 - Bluetooth device companion app with Live2D interaction
 publish_to: 'none'
-version: 1.1.3+44
+version: 0.0.0+1
 
 environment:
   sdk: ^3.7.0
