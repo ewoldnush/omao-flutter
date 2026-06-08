@@ -44,7 +44,7 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
     );
     return showModalBottomSheet(
       context: context,
-      backgroundColor: tokens.sheetBackground,
+      backgroundColor: tokens.sheetBackground,//当前弹框页面的背景
       builder:
           (_) => SubtitleCoverImportSheet(
             entry: entry,
@@ -160,7 +160,7 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
       ref.watch(appAppearanceProvider),
     );
 
-    return SafeArea(// TODO 当前弹框页面的背景是白色，暗色模式要改为#242428
+    return SafeArea(
       child: Padding(
         padding: const EdgeInsets.only(bottom: 16),
         child: Column(
@@ -546,7 +546,7 @@ class _ImportOption extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Material(
-        color: tokens.sheetOptionCardBackground,// TODO 暗色模式背景为#2E2E33
+        color: tokens.sheetOptionCardBackground,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: onTap,
@@ -558,14 +558,14 @@ class _ImportOption extends StatelessWidget {
                 AppIcons.icon(
                   svgPath,
                   size: 24,
-                  color: tokens.sheetActionIconColor,// TODO 暗色模式背景为#242428
+                  color: tokens.sheetActionIconColor,
                 ),
                 const SizedBox(width: 12),
                 Text(
                   label,
                   style: TextStyle(
                     fontSize: 16,
-                    color: tokens.sheetPrimaryText,// TODO 暗色模式背景为#FFFFFFEB
+                    color: tokens.sheetPrimaryText,
                   ),
                 ),
               ],

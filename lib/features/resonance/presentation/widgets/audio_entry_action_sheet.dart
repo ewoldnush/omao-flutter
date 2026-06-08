@@ -43,7 +43,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
     );
     return showModalBottomSheet(
       context: context,
-      backgroundColor: tokens.sheetBackground,
+      backgroundColor: tokens.sheetBackground,// 当前弹框页面的背景
       builder:
           (_) =>
               AudioEntryActionSheet(entry: entry, collectionId: collectionId),
@@ -57,7 +57,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
       ref.watch(appAppearanceProvider),
     );
 
-    return SafeArea(// TODO 当前弹框页面的背景是白色，暗色模式要改为#242428
+    return SafeArea(
       child: Padding(
         padding: const EdgeInsets.only(bottom: 16),
         child: Column(
@@ -530,7 +530,7 @@ class _ActionItem extends StatelessWidget {
     return ListTile(
       leading:
           svgPath != null
-              ? AppIcons.icon(// TODO 图标暗色模式为#242428
+              ? AppIcons.icon(
                 svgPath!,
                 size: 24,
                 color: tokens.sheetActionIconColor,
@@ -541,7 +541,7 @@ class _ActionItem extends StatelessWidget {
         style: TextStyle(
           fontSize: 16,
           color: tokens.sheetPrimaryText,
-        ),// TODO 文案暗色模式为#FFFFFFEB
+        ),
       ),
       onTap: onTap,
     );

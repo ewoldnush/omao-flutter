@@ -18,6 +18,7 @@ import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
@@ -457,6 +458,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           Align(
             alignment: Alignment.bottomCenter,
             child: _buildDevicePanel(
+              playerTokens: playerTokens,
+              appearanceMode: appearanceMode,
               hasEntry: hasEntry,
               signalMode: signalMode,
               panelHeight: devicePanelHeight,
@@ -816,6 +819,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Widget _buildDevicePanel({
+    required PlayerAppearanceTokens playerTokens,
+    required AppAppearanceMode appearanceMode,
     required bool hasEntry,
     required SignalMode signalMode,
     required double panelHeight,
@@ -844,8 +849,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       height: panelHeight,
       width: double.infinity,
       clipBehavior: Clip.hardEdge,
-      decoration: const BoxDecoration(
-        color: Color(0xFFF5F5F5),// TODO 当前弹框页面的背景是白色，暗色模式要改为#242428
+      decoration: BoxDecoration(
+        color: playerTokens.secondarySheetBackground,
         borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
       ),
       child: SafeArea(
@@ -907,7 +912,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                     style: TextStyle(
                                       fontSize: metrics.headerTitleFontSize,
                                       fontWeight: FontWeight.w500,
-                                      color: const Color(0xFF1C1B1F),// TODO 暗色模式背景为#FFFFFFEB
+                                      color: playerTokens.sheetPrimaryText,
                                     ),
                                   ),
                                 ),
@@ -934,6 +939,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               label: actionLabel,
                               enabled: actionEnabled,
                               metrics: metrics,
+                              playerTokens: playerTokens,
+                              appearanceMode: appearanceMode,
                               onTap:
                                   actionEnabled
                                       ? () {
@@ -961,7 +968,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         metrics.outerHorizontalPadding,
                         12,
                       ),
-                      child: _buildControlPanelContent(signalMode, metrics),
+                      child: _buildControlPanelContent(
+                        playerTokens,
+                        signalMode,
+                        metrics,
+                      ),
                     ),
                   ),
               ],
@@ -976,10 +987,42 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     required String label,
     required bool enabled,
     required _DevicePanelMetrics metrics,
+    required PlayerAppearanceTokens playerTokens,
+    required AppAppearanceMode appearanceMode,
     required VoidCallback? onTap,
   }) {
     final contentColor =
         enabled ? const Color(0xFF6A53A7) : const Color(0xFF9E9E9E);
+    final buttonShadow = [
+      BoxShadow(
+        color: const Color(
+          0xFFB8AEDA,
+        ).withValues(alpha: enabled ? 0.18 : 0.05),
+        blurRadius: 18,
+        offset: const Offset(0, 10),
+      ),
+    ];
+    final enabledDecoration =
+        appearanceMode.isDark
+            ? BoxDecoration(
+              borderRadius: BorderRadius.circular(35),
+              color: playerTokens.deviceConnectButtonBackground,
+              boxShadow: buttonShadow,
+            )
+            : BoxDecoration(
+              borderRadius: BorderRadius.circular(35),
+              gradient: const LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [//播放器页面底部连接设备按钮背景
+                  Color(0xFFEBE4FF),
+                  Color(0xFFFAF9FF),
+                  Color(0xFFFFFFFF),
+                ],
+                stops: [0.0, 0.53, 0.98],
+              ),
+              boxShadow: buttonShadow,
+            );
 
     return GestureDetector(
       onTap: onTap,
@@ -989,33 +1032,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         padding: EdgeInsets.symmetric(
           horizontal: metrics.buttonHorizontalPadding,
         ),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(35),
-          gradient:
-              enabled
-                  ? const LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: [// TODO 播放器页面底部连接设备按钮背景，暗色模式背景为纯色#3C3B3F
-                      Color(0xFFEBE4FF),
-                      Color(0xFFFAF9FF),
-                      Color(0xFFFFFFFF),
-                    ],
-                    stops: [0.0, 0.53, 0.98],
-                  )
-                  : const LinearGradient(
+        decoration:
+            enabled
+                ? enabledDecoration
+                : BoxDecoration(
+                  borderRadius: BorderRadius.circular(35),
+                  gradient: const LinearGradient(
                     colors: [Color(0xFFE3E3E3), Color(0xFFD8D8D8)],
                   ),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(
-                0xFFB8AEDA,
-              ).withValues(alpha: enabled ? 0.18 : 0.05),
-              blurRadius: 18,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
+                  boxShadow: buttonShadow,
+                ),
         child: Row(
           children: [
             SizedBox(
@@ -1062,6 +1088,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Widget _buildControlPanelContent(
+    PlayerAppearanceTokens playerTokens,
     SignalMode signalMode,
     _DevicePanelMetrics metrics,
   ) {
@@ -1081,7 +1108,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           if (isResonanceMode)
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: playerTokens.devicePanelCardBackground,
                 borderRadius: BorderRadius.circular(18),
               ),
               padding: EdgeInsets.fromLTRB(
@@ -1100,7 +1127,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: metrics.cardTitleFontSize,
-                        fontWeight: FontWeight.w500,// TODO 背景色 亮色模式为0xFF1C1B1F，暗色模式背景为#FFFFFFEB
+                        fontWeight: FontWeight.w500,
+                        color: playerTokens.sheetPrimaryText,
                       ),
                     ),
                   ),
@@ -1109,6 +1137,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     title: '摇摆',
                     svgPath: AppIcons.swing,
                     metrics: metrics,
+                    playerTokens: playerTokens,
                     value:
                         _strengthIndexFromValue(
                           resonanceIntensity.swing,
@@ -1125,6 +1154,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     title: '震动',
                     svgPath: AppIcons.vibration,
                     metrics: metrics,
+                    playerTokens: playerTokens,
                     value:
                         _strengthIndexFromValue(
                           resonanceIntensity.vibration,
@@ -1153,13 +1183,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     .read(bleSignalArbitratorProvider)
                     .releaseSource(SignalSource.preset);
               },
+              playerTokens: playerTokens,
             ),
           const SizedBox(height: 8),
           // — 使用预设 card —
           if (isPresetMode)
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,// TODO 暗色模式背景为纯色#FFFFFFEB
+                color: playerTokens.devicePanelCardBackground,
                 borderRadius: BorderRadius.circular(18),
               ),
               padding: EdgeInsets.fromLTRB(
@@ -1175,6 +1206,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     title: '摇摆',
                     svgPath: AppIcons.swing,
                     metrics: metrics,
+                    playerTokens: playerTokens,
                     value:
                         _strengthIndexFromValue(
                           controllerState.swingIntensity,
@@ -1193,6 +1225,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     title: '震动',
                     svgPath: AppIcons.vibration,
                     metrics: metrics,
+                    playerTokens: playerTokens,
                     value:
                         _strengthIndexFromValue(
                           controllerState.vibrationIntensity,
@@ -1215,6 +1248,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               label: '使用预设',
               metrics: metrics,
               onTap: _activateOrPickPreset,
+              playerTokens: playerTokens,
             ),
         ],
       ),
@@ -1225,6 +1259,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     required String label,
     required _DevicePanelMetrics metrics,
     required VoidCallback onTap,
+    required PlayerAppearanceTokens playerTokens,
   }) {
     return GestureDetector(
       onTap: onTap,
@@ -1234,7 +1269,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           horizontal: metrics.cardHorizontalPadding,
         ),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: playerTokens.devicePanelCardBackground,
           borderRadius: BorderRadius.circular(18),
         ),
         child: Align(
@@ -1243,7 +1278,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: metrics.modeCardFontSize),
+            style: TextStyle(fontSize: metrics.modeCardFontSize, color: playerTokens.sheetPrimaryText),
           ),
         ),
       ),
@@ -1255,6 +1290,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     required String title,
     required String svgPath,
     required _DevicePanelMetrics metrics,
+    required PlayerAppearanceTokens playerTokens,
     required double value,
     required ValueChanged<double> onChanged,
     required VoidCallback onSettingsTap,
@@ -1271,6 +1307,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 style: TextStyle(
                   fontSize: metrics.presetNameFontSize,
                   fontWeight: FontWeight.w500,
+                  color: playerTokens.sheetPrimaryText,
                 ),
               ),
             ),
@@ -1294,6 +1331,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           title: title,
           svgPath: svgPath,
           metrics: metrics,
+          playerTokens: playerTokens,
           value: value,
           enabled: true,
           onChanged: onChanged,
@@ -1306,6 +1344,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     required String title,
     required String svgPath,
     required _DevicePanelMetrics metrics,
+    required PlayerAppearanceTokens playerTokens,
     required double value,
     required bool enabled,
     required ValueChanged<double> onChanged,
@@ -1321,7 +1360,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 Container(
                   width: metrics.sectionIconContainerSize,
                   height: metrics.sectionIconContainerSize,
-                  decoration: const BoxDecoration(
+                  decoration: const BoxDecoration(// 底部同步共鸣图标标志背景色
                     color: Color(0xFF6A53A7),
                     shape: BoxShape.circle,
                   ),
@@ -1345,6 +1384,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             ),
             SizedBox(height: metrics.sectionControlsGap),
             _buildStrengthControl(
+              playerTokens: playerTokens,
               value: value,
               metrics: metrics,
               onChanged: onChanged,
@@ -1356,6 +1396,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Widget _buildStrengthControl({
+    required PlayerAppearanceTokens playerTokens,
     required double value,
     required _DevicePanelMetrics metrics,
     required ValueChanged<double> onChanged,
@@ -1365,8 +1406,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         SliderTheme(
           data: SliderThemeData(
             trackHeight: metrics.sliderTrackHeight,
-            activeTrackColor: const Color(0xFF6A53A7),// TODO 暗色模式背景为#8B74D1
-            inactiveTrackColor: const Color(0xFFF3F4F6),// TODO 暗色模式背景为#FFFFFF1A
+            activeTrackColor: playerTokens.sliderActiveTrackColor,
+            inactiveTrackColor: playerTokens.sliderInactiveTrackColor,
             thumbColor: Colors.white,
             overlayShape: SliderComponentShape.noOverlay,
           ),
@@ -1663,7 +1704,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFFF5F5F5),
+      backgroundColor: AppearanceTokenCatalog.player(
+        ref.read(appAppearanceProvider),
+      ).secondarySheetBackground,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -1710,6 +1753,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w500,
+                          // color: TODO 这里暗色模式使用playerTokens.sheetPrimaryText
                         ),
                       ),
                       const Spacer(),
@@ -1762,6 +1806,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           return _PresetRow(
                             name: w.name,
                             isSelected: isSelected,
+                            playerTokens: AppearanceTokenCatalog.player(
+                              ref.read(appAppearanceProvider),
+                            ),
                             onTap: () => setSheetState(() => selectedSwing = w),
                           );
                         }),
@@ -1781,6 +1828,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           return _PresetRow(
                             name: w.name,
                             isSelected: isSelected,
+                            playerTokens: AppearanceTokenCatalog.player(
+                              ref.read(appAppearanceProvider),
+                            ),
                             onTap:
                                 () =>
                                     setSheetState(() => selectedVibration = w),
@@ -2207,12 +2257,19 @@ class _PresetRow extends StatelessWidget {
   const _PresetRow({
     required this.name,
     required this.isSelected,
+    required this.playerTokens,
     required this.onTap,
   });
 
   final String name;
   final bool isSelected;
+  final PlayerAppearanceTokens playerTokens;
   final VoidCallback onTap;
+
+  static const _selectedIcon =
+      'assets/figma/import/icon_import_cover_select.png';
+  static const _unselectedIcon =
+      'assets/figma/import/icon_import_cover_select_no.png';
 
   @override
   Widget build(BuildContext context) {
@@ -2223,7 +2280,7 @@ class _PresetRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         margin: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFEDE6F8) : Colors.white,
+          color: isSelected ? const Color(0xFFEDE6F8) : playerTokens.sheetOptionCardBackground,
           borderRadius: BorderRadius.circular(12),
           // border:
           //     isSelected
@@ -2232,27 +2289,24 @@ class _PresetRow extends StatelessWidget {
         ),
         child: Row(// TODO 这里需要调整，需要将选中icon放在左边，选中图片是import/icon_import_cover_select.png,未选中为import/icon_import_cover_select_no.png,只能选中一行，并且text文案没有选中状态控制了，亮色模式为0xFF333333，暗色模式为#FFFFFFEB
           children: [
+            Image.asset(
+              isSelected ? _selectedIcon : _unselectedIcon,
+              width: 20,
+              height: 20,
+            ),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
                 name,
                 style: TextStyle(
                   fontSize: 14,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                  color:
-                      isSelected
-                          ? const Color(0xFF6A53A7)
-                          : const Color(0xFF333333),
+                  fontWeight: FontWeight.w400,
+                  color: playerTokens.presetRowTextColor,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (isSelected)
-              const Icon(
-                Icons.check_circle,
-                size: 20,
-                color: Color(0xFF6A53A7),
-              ),
           ],
         ),
       ),

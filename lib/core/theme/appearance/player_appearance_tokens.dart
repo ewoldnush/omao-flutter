@@ -21,6 +21,17 @@ class PlayerAppearanceTokens {
     required this.sheetOptionCardBackground,
     required this.sheetPrimaryText,
     required this.sheetActionIconColor,
+    required this.secondarySheetBackground,
+    required this.devicePanelCardBackground,
+    required this.deviceConnectButtonBackground,
+    required this.sliderActiveTrackColor,
+    required this.sliderInactiveTrackColor,
+    required this.presetRowTextColor,
+    required this.secondaryTextColor,
+    required this.repeatModeSelectedIconColor,
+    required this.repeatModeUnselectedIconColor,
+    required this.switchOpenAsset,
+    required this.switchCloseAsset,
   });
 
   final Color scaffoldBackground;
@@ -66,6 +77,33 @@ class PlayerAppearanceTokens {
   /// 弹框列表项图标色。
   final Color sheetActionIconColor;
 
+  /// [PlaySettingDialog] / 设备控制面板等淡灰底弹层背景。
+  final Color secondarySheetBackground;
+
+  /// [PlayerScreen] 设备面板内卡片背景。
+  final Color devicePanelCardBackground;
+
+  /// [PlayerScreen] 底部「连接设备」按钮暗色纯色底（亮色仍用渐变）。
+  final Color deviceConnectButtonBackground;
+
+  /// [PlayerScreen] 强度 Slider 轨道色。
+  final Color sliderActiveTrackColor;
+  final Color sliderInactiveTrackColor;
+
+  /// [PlayerScreen] 预设选择行文案色。
+  final Color presetRowTextColor;
+
+  /// 次级说明文案 / 未选中图标色。
+  final Color secondaryTextColor;
+
+  /// [PlaySettingDialog] 播放模式选中/未选中图标色。
+  final Color repeatModeSelectedIconColor;
+  final Color repeatModeUnselectedIconColor;
+
+  /// [PlaySettingDialog] 定时开关图标资源。
+  final String switchOpenAsset;
+  final String switchCloseAsset;
+
   static const light = PlayerAppearanceTokens(
     scaffoldBackground: Color(0xFFEAEAEA),
     pageBackgroundBase: Color(0xFFEAEAEA),
@@ -83,6 +121,17 @@ class PlayerAppearanceTokens {
     sheetOptionCardBackground: Color(0xFFF5F5F5),
     sheetPrimaryText: Color(0xFF1C1B1F),
     sheetActionIconColor: Color(0xFF49454F),
+    secondarySheetBackground: Color(0xFFF5F5F5),
+    devicePanelCardBackground: Color(0xFFFFFFFF),
+    deviceConnectButtonBackground: Color(0xFF3C3B3F),
+    sliderActiveTrackColor: Color(0xFF6A53A7),
+    sliderInactiveTrackColor: Color(0xFFF3F4F6),
+    presetRowTextColor: Color(0xFF333333),
+    secondaryTextColor: Color(0xFF797979),
+    repeatModeSelectedIconColor: Color(0xFFFFFFFF),
+    repeatModeUnselectedIconColor: Color(0xFF797979),
+    switchOpenAsset: 'assets/figma/icons/icon_open.png',
+    switchCloseAsset: 'assets/figma/icons/icon_close.png',
   );
 
   /// 暗色：#181818 底 + #48375A → #181818 渐变（与 Controller 页背景一致）。
@@ -103,5 +152,16 @@ class PlayerAppearanceTokens {
     sheetOptionCardBackground: Color(0xFF2E2E33),
     sheetPrimaryText: Color(0xEBFFFFFF),
     sheetActionIconColor: Color(0xEBFFFFFF),
+    secondarySheetBackground: Color(0xFF242428),
+    devicePanelCardBackground: Color(0xEB2E2E33),
+    deviceConnectButtonBackground: Color(0xFF3C3B3F),
+    sliderActiveTrackColor: Color(0xFF8B74D1),
+    sliderInactiveTrackColor: Color(0x1AFFFFFF),
+    presetRowTextColor: Color(0xEBFFFFFF),
+    secondaryTextColor: Color(0x94FFFFFF),
+    repeatModeSelectedIconColor: Color(0xFF2E2E33),
+    repeatModeUnselectedIconColor: Color(0x94FFFFFF),
+    switchOpenAsset: 'assets/figma/icons/icon_open_dark.png',
+    switchCloseAsset: 'assets/figma/icons/icon_close_dark.png',
   );
 }

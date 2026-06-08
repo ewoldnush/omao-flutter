@@ -110,7 +110,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                                   ],
                                   stops: [0.0, 0.56, 1.0],
                                 )
-                                : LinearGradient(// TODO 没有播放时暗色模式背景为#242424
+                                : LinearGradient(
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                   colors: [
