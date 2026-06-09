@@ -1,10 +1,11 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/logging/app_logger.dart';
@@ -342,15 +343,7 @@ class ExportService {
         fileName.toLowerCase().endsWith('.zip') ? fileName : '$fileName.zip';
 
     if (Platform.isAndroid) {
-      // Android: 通过 MediaStore API 保存到公共 Downloads/omao 目录，
-      // 使文件对系统文件管理器可见。
-      final result = await _mediaStoreChannel
-          .invokeMethod<String>('saveToDownloads', {
-            'sourcePath': sourceZip.path,
-            'fileName': normalizedName,
-            'mimeType': 'application/zip',
-          });
-      return result;
+      return _saveToDownloadsAndroid(sourceZip, normalizedName);
     }
 
     final selectedPath = await FilePicker.platform.saveFile(
@@ -368,6 +361,35 @@ class ExportService {
     final targetPath = await _resolveCollision(normalizedPath);
     await sourceZip.copy(targetPath);
     return targetPath;
+  }
+
+  Future<String?> _saveToDownloadsAndroid(
+    File sourceZip,
+    String fileName,
+  ) async {
+    Future<String?> invokeSave() => _mediaStoreChannel.invokeMethod<String>(
+      'saveToDownloads',
+      {
+        'sourcePath': sourceZip.path,
+        'fileName': fileName,
+        'mimeType': 'application/zip',
+      },
+    );
+
+    try {
+      return await invokeSave();
+    } on PlatformException catch (error) {
+      if (error.code != 'SAVE_FAILED' ||
+          error.message != 'STORAGE_PERMISSION_REQUIRED') {
+        rethrow;
+      }
+
+      final status = await Permission.storage.request();
+      if (!status.isGranted) {
+        throw Exception('需要存储权限才能导出文件');
+      }
+      return invokeSave();
+    }
   }
 
   Future<String> _newTempZipPath(String fileName) async {
