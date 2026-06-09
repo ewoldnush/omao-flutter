@@ -346,6 +346,33 @@ class ExportService {
       return _saveToDownloadsAndroid(sourceZip, normalizedName);
     }
 
+    if (Platform.isIOS) {
+      final bytes = await sourceZip.readAsBytes();
+      return FilePicker.platform.saveFile(
+        dialogTitle: dialogTitle,
+        fileName: normalizedName,
+        type: FileType.any,
+        bytes: bytes,
+      );
+    }
+
+    // iOS（以及未走 MediaStore 的 Android）要求 saveFile 必须传 bytes，
+    // 由原生层弹出保存对话框并写入用户选择的位置。
+    if (Platform.isIOS) {
+      final bytes = await sourceZip.readAsBytes();
+      final selectedPath = await FilePicker.platform.saveFile(
+        dialogTitle: dialogTitle,
+        fileName: normalizedName,
+        type: FileType.any,
+        bytes: bytes,
+      );
+      if (selectedPath == null || selectedPath.isEmpty) {
+        return null;
+      }
+      return selectedPath;
+    }
+
+    // Desktop：saveFile 仅返回路径，需自行复制文件。
     final selectedPath = await FilePicker.platform.saveFile(
       dialogTitle: dialogTitle,
       fileName: normalizedName,
