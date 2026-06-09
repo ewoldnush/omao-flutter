@@ -13,6 +13,7 @@ import '../../application/providers/player_providers.dart';
 import '../../domain/models/playlist.dart';
 import '../widgets/audio_wave_animation.dart';
 
+/// 播放列表弹框
 class PlaylistScreen extends ConsumerWidget {
   const PlaylistScreen({super.key});
 
