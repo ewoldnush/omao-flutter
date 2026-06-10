@@ -8,6 +8,8 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../database/app_database.dart';
 import '../logging/app_logger.dart';
+import 'media_path_migration.dart';
+import 'media_path_resolver.dart';
 import 'token_storage.dart';
 
 part 'user_storage_service.g.dart';
@@ -22,6 +24,7 @@ class UserStorageService {
   final String _userRoot;
   AppDatabase? _db;
 
+  String get userRoot => _userRoot;
   String get importDirectory => p.join(_userRoot, 'imports');
   String get avatarDirectory => p.join(_userRoot, 'avatars');
   String get exportDirectory => p.join(_userRoot, 'exports');
@@ -72,6 +75,21 @@ class UserStorageService {
         },
       ),
     );
+
+    final pathResolver = MediaPathResolver(
+      importDirectory: importDirectory,
+      userRoot: _userRoot,
+      avatarDirectory: avatarDirectory,
+    );
+    await MediaPathMigration.repairStoredPaths(
+      _db!.resonanceDao,
+      pathResolver,
+    );
+
+    // await MediaPathDiagnostics.logUserStorageSnapshot(
+    //   userId: userId,
+    //   importDirectory: importDirectory,
+    // );
   }
 
   Future<void> dispose() async {

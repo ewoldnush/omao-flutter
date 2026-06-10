@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../../../core/database/app_database.dart' as db;
 import '../../../core/database/daos/resonance_dao.dart';
+import '../../../core/storage/media_path_resolver.dart';
 import '../domain/models/audio_entry.dart';
 import '../domain/models/audio_collection.dart';
 import '../domain/models/subtitle.dart';
@@ -11,8 +12,9 @@ import '../domain/repositories/resonance_repository.dart';
 
 class ResonanceRepositoryImpl implements ResonanceRepository {
   final ResonanceDao _dao;
+  final MediaPathResolver _paths;
 
-  ResonanceRepositoryImpl(this._dao);
+  ResonanceRepositoryImpl(this._dao, this._paths);
 
   // ── Mapping helpers ───────────────────────────────────────────────────
 
@@ -20,10 +22,14 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     return AudioEntry(
       id: row.id,
       title: row.title,
-      filePath: row.filePath,
-      coverPath: row.coverPath,
+      filePath: _paths.resolve(row.filePath),
+      coverPath:
+          row.coverPath == null ? null : _paths.resolve(row.coverPath!),
       durationMs: row.durationMs,
-      signalFilePath: row.signalFilePath,
+      signalFilePath:
+          row.signalFilePath == null
+              ? null
+              : _paths.resolve(row.signalFilePath!),
       mediaType: row.mediaType,
       artist: row.artist,
       album: row.album,
@@ -35,10 +41,16 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     return db.AudioEntriesCompanion(
       id: entry.id == 0 ? const Value.absent() : Value(entry.id),
       title: Value(entry.title),
-      filePath: Value(entry.filePath),
-      coverPath: Value(entry.coverPath),
+      filePath: Value(_paths.toStoredPath(entry.filePath)),
+      coverPath:
+          entry.coverPath == null
+              ? const Value.absent()
+              : Value(_paths.toStoredPath(entry.coverPath!)),
       durationMs: Value(entry.durationMs),
-      signalFilePath: Value(entry.signalFilePath),
+      signalFilePath:
+          entry.signalFilePath == null
+              ? const Value.absent()
+              : Value(_paths.toStoredPath(entry.signalFilePath!)),
       mediaType: Value(entry.mediaType),
       artist: Value(entry.artist),
       album: Value(entry.album),
@@ -58,7 +70,8 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     return AudioCollection(
       id: row.id,
       title: row.title,
-      coverPath: row.coverPath,
+      coverPath:
+          row.coverPath == null ? null : _paths.resolve(row.coverPath!),
       description: row.description,
       entryIds: entryIds,
       entryCount: entryCount,
@@ -72,7 +85,7 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
       id: row.id,
       entryId: row.entryId,
       language: row.language,
-      filePath: row.filePath,
+      filePath: _paths.resolve(row.filePath),
       format: SubtitleFormat.values.byName(row.format),
     );
   }
@@ -172,12 +185,14 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     await _dao.deleteEntriesCompletely(ids);
 
     final paths = <String>{
-      for (final entry in entries) entry.filePath,
+      for (final entry in entries) _paths.resolve(entry.filePath),
       for (final entry in entries)
-        if (entry.coverPath != null) entry.coverPath!,
-      for (final subtitle in subtitles) subtitle.filePath,
-      for (final signalFile in signalFiles) signalFile.filePath,
-      for (final scriptFile in scriptFiles) scriptFile.filePath,
+        if (entry.coverPath != null) _paths.resolve(entry.coverPath!),
+      for (final subtitle in subtitles) _paths.resolve(subtitle.filePath),
+      for (final signalFile in signalFiles)
+        _paths.resolve(signalFile.filePath),
+      for (final scriptFile in scriptFiles)
+        _paths.resolve(scriptFile.filePath),
     };
 
     for (final path in paths) {
@@ -245,7 +260,10 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     return _dao.insertCollection(
       db.AudioCollectionsCompanion(
         title: Value(collection.title),
-        coverPath: Value(collection.coverPath),
+        coverPath:
+            collection.coverPath == null
+                ? const Value.absent()
+                : Value(_paths.toStoredPath(collection.coverPath!)),
         description: Value(collection.description),
       ),
     );
@@ -257,7 +275,10 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
       db.AudioCollectionsCompanion(
         id: Value(collection.id),
         title: Value(collection.title),
-        coverPath: Value(collection.coverPath),
+        coverPath:
+            collection.coverPath == null
+                ? const Value.absent()
+                : Value(_paths.toStoredPath(collection.coverPath!)),
         description: Value(collection.description),
       ),
     );
@@ -347,7 +368,7 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
       db.SubtitlesCompanion(
         entryId: Value(subtitle.entryId),
         language: Value(subtitle.language),
-        filePath: Value(subtitle.filePath),
+        filePath: Value(_paths.toStoredPath(subtitle.filePath)),
         format: Value(subtitle.format.name),
       ),
     );
@@ -371,7 +392,7 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
   @override
   Future<String?> getSignalFilePathForEntry(int entryId) async {
     final row = await _dao.getSignalFileForEntry(entryId);
-    return row?.filePath;
+    return row == null ? null : _paths.resolve(row.filePath);
   }
 
   @override
@@ -379,7 +400,7 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     await _dao.insertSignalFile(
       db.SignalFilesCompanion(
         entryId: Value(entryId),
-        filePath: Value(filePath),
+        filePath: Value(_paths.toStoredPath(filePath)),
       ),
     );
   }
@@ -394,7 +415,7 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
   @override
   Future<String?> getScriptFilePathForEntry(int entryId) async {
     final row = await _dao.getScriptFileForEntry(entryId);
-    return row?.filePath;
+    return row == null ? null : _paths.resolve(row.filePath);
   }
 
   @override
@@ -402,7 +423,7 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     await _dao.insertScriptFile(
       db.ScriptFilesCompanion(
         entryId: Value(entryId),
-        filePath: Value(filePath),
+        filePath: Value(_paths.toStoredPath(filePath)),
       ),
     );
   }

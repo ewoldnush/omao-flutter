@@ -463,6 +463,12 @@ class ImportService {
           } catch (_) {}
         }
 
+        // final destExists = await File(destPath).exists();
+        // AppLogger().info(
+        //   '[Import] persisted media: title=$title, destPath=$destPath, '
+        //   'existsOnDisk=$destExists, importDir=$_importDir',
+        // );
+
         succeeded.add(
           ImportedItem(
             title: title,

@@ -133,6 +133,12 @@ class AudioPlayerService {
       );
       return duration;
     } catch (e, st) {
+      // await MediaPathDiagnostics.logMissingMediaPath(
+      //   storedPath: path,
+      //   entryId: entry.id,
+      //   entryTitle: entry.title,
+      //   reason: 'playback',
+      // );
       AppLogger().error(
         'Failed to set source, path=$path',
         error: e,

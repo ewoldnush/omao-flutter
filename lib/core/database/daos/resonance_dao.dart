@@ -259,6 +259,8 @@ class ResonanceDao extends DatabaseAccessor<AppDatabase>
 
   // ── Subtitles ─────────────────────────────────────────────────────────
 
+  Future<List<Subtitle>> getAllSubtitles() => select(subtitles).get();
+
   Future<List<Subtitle>> getSubtitlesForEntry(int entryId) =>
       (select(subtitles)..where((t) => t.entryId.equals(entryId))).get();
 
@@ -270,6 +272,12 @@ class ResonanceDao extends DatabaseAccessor<AppDatabase>
   Future<int> insertSubtitle(SubtitlesCompanion subtitle) =>
       into(subtitles).insert(subtitle);
 
+  Future<void> updateSubtitlePath(int id, String filePath) async {
+    await (update(subtitles)..where((t) => t.id.equals(id))).write(
+      SubtitlesCompanion(filePath: Value(filePath)),
+    );
+  }
+
   Future<int> deleteSubtitlesForEntry(int entryId) =>
       (delete(subtitles)..where((t) => t.entryId.equals(entryId))).go();
 
@@ -279,6 +287,8 @@ class ResonanceDao extends DatabaseAccessor<AppDatabase>
       )).go();
 
   // ── SignalFiles ───────────────────────────────────────────────────────
+
+  Future<List<SignalFile>> getAllSignalFiles() => select(signalFiles).get();
 
   Future<SignalFile?> getSignalFileForEntry(int entryId) async {
     final rows = await (select(signalFiles)
@@ -293,6 +303,12 @@ class ResonanceDao extends DatabaseAccessor<AppDatabase>
     return (select(signalFiles)..where((t) => t.entryId.isIn(entryIds))).get();
   }
 
+  Future<void> updateSignalFilePath(int id, String filePath) async {
+    await (update(signalFiles)..where((t) => t.id.equals(id))).write(
+      SignalFilesCompanion(filePath: Value(filePath)),
+    );
+  }
+
   Future<int> insertSignalFile(SignalFilesCompanion signalFile) async {
     // 先删除旧记录，防止同一 entryId 产生多条
     final entryId = signalFile.entryId.value;
@@ -305,6 +321,8 @@ class ResonanceDao extends DatabaseAccessor<AppDatabase>
 
   // ── ScriptFiles ───────────────────────────────────────────────────────
 
+  Future<List<ScriptFile>> getAllScriptFiles() => select(scriptFiles).get();
+
   Future<ScriptFile?> getScriptFileForEntry(int entryId) =>
       (select(scriptFiles)
         ..where((t) => t.entryId.equals(entryId))).getSingleOrNull();
@@ -316,6 +334,12 @@ class ResonanceDao extends DatabaseAccessor<AppDatabase>
 
   Future<int> insertScriptFile(ScriptFilesCompanion scriptFile) =>
       into(scriptFiles).insert(scriptFile);
+
+  Future<void> updateScriptFilePath(int id, String filePath) async {
+    await (update(scriptFiles)..where((t) => t.id.equals(id))).write(
+      ScriptFilesCompanion(filePath: Value(filePath)),
+    );
+  }
 
   Future<int> deleteScriptFilesForEntry(int entryId) =>
       (delete(scriptFiles)..where((t) => t.entryId.equals(entryId))).go();
