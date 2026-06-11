@@ -12,19 +12,21 @@ class AppInfoScreen extends ConsumerWidget {
   const AppInfoScreen({super.key});
 
   static const _fallbackIcp = '沪ICP备2025135544号-4A';
-  static const _fallbackCopyright = '上海爱洛拓奇科技有限公司 版权所有';
+  static const _fallbackCopyright =
+      'Copyright 2025-2026\n上海爱洛拓奇科技有限公司 版权所有';
   static const _fallbackAppinfo =
-      'OMAO 是一款蓝牙硬件配套应用，提供 Live2D 角色交互、'
-      '沉浸式音频播放与蓝牙设备控制功能，为用户带来全新的智能陪伴体验。';
+      // 'OMAO 是一款蓝牙硬件配套应用，提供 Live2D 角色交互、'
+      // '沉浸式音频播放与蓝牙设备控制功能，为用户带来全新的智能陪伴体验。';
+      '';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final resourceAsync = ref.watch(appResourceInfoProvider);
     final installedVersionAsync = ref.watch(installedAppVersionProvider);
 
-    final appinfo = resourceAsync.valueOrNull?.appinfo ?? _fallbackAppinfo;
-    final copyright =
-        resourceAsync.valueOrNull?.copyright ?? _fallbackCopyright;
+    // final appinfo = resourceAsync.valueOrNull?.appinfo ?? _fallbackAppinfo;
+    final appinfo = _fallbackAppinfo;
+    final copyright = _resolveCopyright(resourceAsync.valueOrNull?.copyright);
     final icp = resourceAsync.valueOrNull?.icp ?? _fallbackIcp;
 
     return OmaoPageBackground(
@@ -58,15 +60,12 @@ class AppInfoScreen extends ConsumerWidget {
               Center(
                 child: Column(
                   children: [
-                    const Text(
-                      'Copyright 2025-2026',
-                      style: TextStyle(fontSize: 13, color: AppColors.textHint),
-                    ),
-                    const SizedBox(height: 4),
                     Text(
                       copyright,
+                      textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 13,
+                        height: 1.5,
                         color: AppColors.textHint,
                       ),
                     ),
@@ -74,7 +73,8 @@ class AppInfoScreen extends ConsumerWidget {
                     installedVersionAsync.when(
                       data:
                           (version) => Text(
-                            '版本 ${version.version} · Build ID ${version.buildNumber ?? '-'}',
+                            // '版本 ${version.version} · Build ID ${version.buildNumber ?? '-'}',
+                            '版本 ${version.version}',
                             style: const TextStyle(
                               fontSize: 13,
                               color: AppColors.textHint,
@@ -119,5 +119,13 @@ class AppInfoScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  static String _resolveCopyright(String? remote) {
+    final trimmed = remote?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) {
+      return trimmed;
+    }
+    return _fallbackCopyright;
   }
 }
