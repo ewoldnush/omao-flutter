@@ -58,7 +58,7 @@ ios/Unity/UnityFramework.framework/_CodeSignature/
 # Unity Android export
 # Keep only the runtime AAR that Flutter needs.
 android/unityLibrary/*
-!android/unityLibrary/unityLibrary-release.aar
+!android/unityLibrary/unityLibrary*.aar
 !android/unityLibrary/libs/**
 
 **/android/.gradle

@@ -1,4 +1,6 @@
 android/unityLibrary/unityLibrary-release.aar filter=lfs diff=lfs merge=lfs -text
+android/unityLibrary/*.aar filter=lfs diff=lfs merge=lfs -text
 ios/Unity/UnityFramework.framework/UnityFramework filter=lfs diff=lfs merge=lfs -text
 ios/Unity/UnityFramework.framework/*.dylib filter=lfs diff=lfs merge=lfs -text
 ios/Unity/Data/** filter=lfs diff=lfs merge=lfs -text
+android/unityLibrary/unityLibrary-release-1.1.0_0.0.1_2606101-1.aar filter=lfs diff=lfs merge=lfs -text
