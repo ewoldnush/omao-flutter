@@ -209,16 +209,10 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     );
   }
 
-  /// 播放模式 item 图标：未选中用 SVG 原色；选中时 [RepeatMode.listOne] 为白线稿原色，其余染白。
+  /// 播放模式 item 图标：未选中 SVG 原色；选中紫底时统一染白。
   Widget _repeatItemIcon(RepeatMode mode, {required bool isSelected}) {
     final path = _repeatItemIconPath(mode);
     if (!isSelected) {
-      if (mode == RepeatMode.listOne) {
-        return AppIcons.icon(path, size: 22, color: const Color(0xFF797979));
-      }
-      return AppIcons.asset(path, width: 22, height: 22);
-    }
-    if (mode == RepeatMode.listOne) {
       return AppIcons.asset(path, width: 22, height: 22);
     }
     return AppIcons.icon(path, size: 22, color: Colors.white);

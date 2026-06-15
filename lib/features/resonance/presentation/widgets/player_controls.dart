@@ -99,13 +99,6 @@ class PlayerControls extends ConsumerWidget {
         color: const Color(0xFFC8C8C8),
       );
     }
-    if (mode == RepeatMode.listOne) {
-      return AppIcons.icon(
-        svgPath,
-        size: 24,
-        color: const Color(0xFF797979),
-      );
-    }
     return AppIcons.asset(svgPath, width: 24, height: 24);
   }
 }

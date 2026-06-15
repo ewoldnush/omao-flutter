@@ -139,13 +139,6 @@ class PlaylistScreen extends ConsumerWidget {
       RepeatMode.single => AppIcons.single,
       RepeatMode.shuffle => AppIcons.shuffle,
     };
-    if (mode == RepeatMode.listOne) {
-      return AppIcons.icon(
-        svgPath,
-        size: 24,
-        color: const Color(0xFF797979),
-      );
-    }
     return AppIcons.asset(svgPath, width: 24, height: 24);
   }
 
