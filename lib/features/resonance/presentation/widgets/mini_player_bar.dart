@@ -379,34 +379,16 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
   }
 
   Widget _buildPlaylistButton(bool hasEntry, _MiniPlayerMetrics metrics) {
-    if (!hasEntry) {
-      return _buildInactiveCircleButton(
-        icon: AppIcons.playlist,
-        onTap: null,
-        metrics: metrics,
-      );
-    }
-
     return GestureDetector(
-      onTap: widget.onPlaylistTap,
+      onTap: hasEntry ? widget.onPlaylistTap : null,
       child: SizedBox(
         width: metrics.actionButtonSize,
         height: metrics.actionButtonSize,
         child: Center(
-          child: Container(
+          child: AppIcons.asset(
+            AppIcons.playlistMini,
             width: metrics.playlistInnerSize,
             height: metrics.playlistInnerSize,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withValues(alpha: 0.14),
-            ),
-            child: Center(
-              child: AppIcons.icon(
-                AppIcons.playlist,
-                size: metrics.playlistIconSize,
-                color: Colors.white.withValues(alpha: 0.82),
-              ),
-            ),
           ),
         ),
       ),
@@ -455,7 +437,6 @@ class _MiniPlayerMetrics {
     required this.actionGap,
     required this.playlistInnerSize,
     required this.playIconSize,
-    required this.playlistIconSize,
     required this.inactiveIconSize,
     required this.progressStrokeWidth,
   });
@@ -472,7 +453,6 @@ class _MiniPlayerMetrics {
   final double actionGap;
   final double playlistInnerSize;
   final double playIconSize;
-  final double playlistIconSize;
   final double inactiveIconSize;
   final double progressStrokeWidth;
 
@@ -498,7 +478,6 @@ class _MiniPlayerMetrics {
         actionGap: 2,
         playlistInnerSize: 30,
         playIconSize: 18,
-        playlistIconSize: 15,
         inactiveIconSize: 16,
         progressStrokeWidth: 1.6,
       );
@@ -518,7 +497,6 @@ class _MiniPlayerMetrics {
         actionGap: 3,
         playlistInnerSize: 32,
         playIconSize: 19,
-        playlistIconSize: 16,
         inactiveIconSize: 17,
         progressStrokeWidth: 1.7,
       );
@@ -537,7 +515,6 @@ class _MiniPlayerMetrics {
       actionGap: 4,
       playlistInnerSize: 36,
       playIconSize: 20,
-      playlistIconSize: 17,
       inactiveIconSize: 18,
       progressStrokeWidth: 1.8,
     );

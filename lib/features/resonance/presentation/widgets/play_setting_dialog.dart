@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -187,14 +187,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
                 width: 1,
               ),
             ),
-            child: AppIcons.icon(
-              _repeatItemIconPath(mode),
-              size: 22,
-              color:
-                  isSelected
-                      ? Colors.white
-                      : const Color(0xFF797979),
-            ),
+            child: _repeatItemIcon(mode, isSelected: isSelected),
           ),
           const SizedBox(height: 6),
           // —— item 文案(无背景,跟随选中态切色) ——
@@ -216,7 +209,22 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     );
   }
 
-  /// 播放模式 item 图标（SVG，选中/未选中通过颜色区分）。
+  /// 播放模式 item 图标：未选中用 SVG 原色；选中时 [RepeatMode.listOne] 为白线稿原色，其余染白。
+  Widget _repeatItemIcon(RepeatMode mode, {required bool isSelected}) {
+    final path = _repeatItemIconPath(mode);
+    if (!isSelected) {
+      if (mode == RepeatMode.listOne) {
+        return AppIcons.icon(path, size: 22, color: const Color(0xFF797979));
+      }
+      return AppIcons.asset(path, width: 22, height: 22);
+    }
+    if (mode == RepeatMode.listOne) {
+      return AppIcons.asset(path, width: 22, height: 22);
+    }
+    return AppIcons.icon(path, size: 22, color: Colors.white);
+  }
+
+  /// 播放模式 item 图标路径。
   String _repeatItemIconPath(RepeatMode mode) {
     return switch (mode) {
       RepeatMode.listOne => AppIcons.listOne,

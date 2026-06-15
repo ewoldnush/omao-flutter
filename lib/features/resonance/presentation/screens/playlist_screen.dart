@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' hide RepeatMode;
+﻿import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/error/omao_exception.dart';
@@ -107,7 +107,6 @@ class PlaylistScreen extends ConsumerWidget {
         children: [
           IconButton(
             icon: _repeatModeIcon(playlist.repeatMode),
-            color: const Color(0xFF797979),
             onPressed: () {
               ref.read(playerStateNotifierProvider.notifier).cycleRepeatMode();
             },
@@ -125,8 +124,7 @@ class PlaylistScreen extends ConsumerWidget {
             ),
           ),
           IconButton(
-            icon: AppIcons.icon(AppIcons.delete, size: 24),
-            color: const Color(0xFF797979),
+            icon: AppIcons.asset(AppIcons.delete, width: 24, height: 24),
             onPressed: () => _showClearDialog(context, ref),
           ),
         ],
@@ -135,28 +133,20 @@ class PlaylistScreen extends ConsumerWidget {
   }
 
   Widget _repeatModeIcon(RepeatMode mode) {
-    return switch (mode) {
-      RepeatMode.sequential => AppIcons.icon(
-        AppIcons.refresh2,
-        size: 24,
-        color: AppColors.primary,
-      ),
-      RepeatMode.single => AppIcons.icon(
-        AppIcons.refresh1,
-        size: 24,
-        color: AppColors.primary,
-      ),
-      RepeatMode.shuffle => AppIcons.icon(
-        AppIcons.shuffle,
-        size: 24,
-        color: AppColors.primary,
-      ),
-      RepeatMode.listOne => AppIcons.icon(
-        AppIcons.listOne,
-        size: 24,
-        color: AppColors.primary,
-      ),
+    final svgPath = switch (mode) {
+      RepeatMode.listOne => AppIcons.listOne,
+      RepeatMode.sequential => AppIcons.sequential,
+      RepeatMode.single => AppIcons.single,
+      RepeatMode.shuffle => AppIcons.shuffle,
     };
+    if (mode == RepeatMode.listOne) {
+      return AppIcons.icon(
+        svgPath,
+        size: 24,
+        color: const Color(0xFF797979),
+      );
+    }
+    return AppIcons.asset(svgPath, width: 24, height: 24);
   }
 
   Future<void> _showClearDialog(BuildContext context, WidgetRef ref) async {
