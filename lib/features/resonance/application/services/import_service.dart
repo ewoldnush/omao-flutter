@@ -21,17 +21,17 @@ import 'media_support.dart';
 /// Callback for reporting import progress: (current, total).
 typedef ImportProgressCallback = void Function(int current, int total);
 
-/// 导入执行结果（含 ZIP 解压目录信息，供封面匹配阶段使用）。
+/// 导入执行结果（含封面匹配阶段所需的图片路径）。
 class ImportExecutionOutcome {
   const ImportExecutionOutcome({
     required this.result,
     this.zipExtractedDir,
-    this.zipImagePaths = const [],
+    this.coverMatchImagePaths = const [],
   });
 
   final ImportResult result;
   final String? zipExtractedDir;
-  final List<String> zipImagePaths;
+  final List<String> coverMatchImagePaths;
 }
 
 /// File import service: handles previewing and importing files, zip extraction,
@@ -463,12 +463,6 @@ class ImportService {
           } catch (_) {}
         }
 
-        // final destExists = await File(destPath).exists();
-        // AppLogger().info(
-        //   '[Import] persisted media: title=$title, destPath=$destPath, '
-        //   'existsOnDisk=$destExists, importDir=$_importDir',
-        // );
-
         succeeded.add(
           ImportedItem(
             title: title,
@@ -497,15 +491,31 @@ class ImportService {
       'Import complete: ${succeeded.length} succeeded, ${failed.length} failed',
     );
 
-    // ZIP 临时目录由 ImportProgressNotifier 在封面匹配/结果页结束后清理。
-    final zipImagePaths =
-        tempDir != null ? await listImageFilesInDirectory(tempDir) : const <String>[];
+    // ZIP：扫描解压目录内全部封面图；文件导入：取本次选中路径中的封面图。
+    // 临时目录由 ImportProgressNotifier 在封面匹配/结果页结束后清理。
+    final coverMatchImagePaths =
+        preview.sourceType == ImportSourceType.zip
+            ? (tempDir != null
+                ? await listImageFilesInDirectory(tempDir)
+                : const <String>[])
+            : _collectCoverImagePaths(paths);
 
     return ImportExecutionOutcome(
       result: ImportResult(succeeded: succeeded, failed: failed),
       zipExtractedDir: tempDir,
-      zipImagePaths: zipImagePaths,
+      coverMatchImagePaths: coverMatchImagePaths,
     );
+  }
+
+  List<String> _collectCoverImagePaths(List<String> paths) {
+    final images =
+        paths.where((filePath) {
+          final ext =
+              p.extension(filePath).toLowerCase().replaceFirst('.', '');
+          return _coverExtensions.contains(ext);
+        }).toList(growable: false);
+    images.sort((a, b) => p.basename(a).compareTo(p.basename(b)));
+    return images;
   }
 
   /// Deduplicate title by appending numeric suffix.
