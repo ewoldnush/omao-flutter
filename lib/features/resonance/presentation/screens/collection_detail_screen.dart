@@ -19,14 +19,9 @@ import '../../domain/models/audio_entry.dart';
 import '../widgets/audio_entry_action_sheet.dart';
 import '../widgets/audio_entry_tile.dart';
 import '../widgets/create_collection_dialog.dart';
-import '../widgets/mini_player_bar.dart';
+import '../widgets/mini_player_list_chrome.dart';
 import '../widgets/sort_bottom_sheet.dart';
 import 'playlist_screen.dart';
-
-double _miniPlayerBottomInset(BuildContext context) {
-  final safeBottom = MediaQuery.of(context).padding.bottom;
-  return safeBottom < 45 ? 45 : safeBottom;
-}
 
 String _formatDate(DateTime date) {
   return '${date.year}.${date.month}.${date.day}';
@@ -135,28 +130,30 @@ class CollectionDetailScreen extends ConsumerWidget {
           ),
           SafeArea(
             bottom: false,
-            child: Stack(
-              children: [
-                Column(
-                  children: [
-                    _buildAppBar(context, ref, collection),
-                    if (collection != null)
-                      _buildCollectionHeader(context, ref, collection),
-                    Expanded(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.bottomCenter,
-                            end: Alignment.topCenter,
-                            colors: [
-                              const Color(0xFFEAEAEA).withValues(alpha: 0.3),
-                              const Color(0xFFE5DCE8).withValues(alpha: 0.3),
-                            ],
-                          ),
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(30),
-                          ),
+            child: MiniPlayerListChrome(
+              onPlayerTap: () => context.pushNamed(RouteNames.resonancePlayer),
+              onPlaylistTap: () => _showPlaylist(context),
+              child: Column(
+                children: [
+                  _buildAppBar(context, ref, collection),
+                  if (collection != null)
+                    _buildCollectionHeader(context, ref, collection),
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [
+                            const Color(0xFFEAEAEA).withValues(alpha: 0.3),
+                            const Color(0xFFE5DCE8).withValues(alpha: 0.3),
+                          ],
                         ),
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(30),
+                        ),
+                      ),
+                      child: MiniPlayerListViewport(
                         child: entriesAsync.when(
                           data:
                               (entries) => _buildEntryList(
@@ -173,51 +170,9 @@ class CollectionDetailScreen extends ConsumerWidget {
                         ),
                       ),
                     ),
-                  ],
-                ),
-                Builder(
-                  builder: (context) {
-                    final bottomInset = _miniPlayerBottomInset(context);
-                    return Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 85 + bottomInset,
-                      height: 79,
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                AppColors.background.withValues(alpha: 0.0),
-                                AppColors.background,
-                                AppColors.background,
-                              ],
-                              stops: const [0.0, 0.54, 1.0],
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      bottom: _miniPlayerBottomInset(context),
-                    ),
-                    child: MiniPlayerBar(
-                      onTap:
-                          () => context.pushNamed(RouteNames.resonancePlayer),
-                      onPlaylistTap: () => _showPlaylist(context),
-                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -438,8 +393,9 @@ class CollectionDetailScreen extends ConsumerWidget {
                     ),
                   )
                   : SingleChildScrollView(
-                    padding: EdgeInsets.only(
-                      bottom: 85 + _miniPlayerBottomInset(context) + 12,
+                    padding: MiniPlayerListChrome.scrollPadding(
+                      context,
+                      top: 0,
                     ),
                     child: Column(
                       children: [
