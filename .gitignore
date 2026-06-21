@@ -13,6 +13,8 @@
 migrate_working_dir/
 Thumbs.db
 
+build_output/
+
 # IntelliJ related
 *.iml
 *.ipr
@@ -26,6 +28,7 @@ Thumbs.db
 **/doc/api/
 **/ios/Flutter/.last_build_id
 **/ios/Flutter/BuildAppName.xcconfig
+**/ios/Flutter/Signing.Debug.xcconfig
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies
@@ -69,6 +72,7 @@ android/unityLibrary/*
 **/android/**/GeneratedPluginRegistrant.*
 **/android/key.properties
 *.jks
+*.mobileprovision
 
 # Web related
 lib/generated_plugin_registrant.dart
