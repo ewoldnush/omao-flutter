@@ -24,7 +24,7 @@ import '../widgets/collection_action_sheet.dart';
 import '../widgets/collection_card.dart';
 import '../widgets/create_collection_dialog.dart';
 import '../widgets/import_instruction_sheet.dart';
-import '../widgets/mini_player_bar.dart';
+import '../widgets/mini_player_list_chrome.dart';
 import '../widgets/sort_bottom_sheet.dart';
 import 'playlist_screen.dart';
 
@@ -115,96 +115,73 @@ class ResonanceScreen extends ConsumerWidget {
             // Main content
             SafeArea(
               bottom: false,
-              child: Stack(
-                children: [
-                  Column(
-                    children: [
-                      _buildAppBar(context, ref),
-                      const SizedBox(height: 4),
-                      Expanded(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.bottomCenter,
-                              end: Alignment.topCenter,
-                              colors: [
-                                const Color(0xFFEAEAEA).withValues(alpha: 0.3),
-                                const Color(0xFFE5DCE8).withValues(alpha: 0.3),
-                              ],
-                            ),
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(30),
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              _buildTabBar(),
-                              Expanded(
-                                child: Builder(
-                                  builder: (context) {
-                                    final tabController =
-                                        DefaultTabController.of(context);
-                                    return AnimatedBuilder(
-                                      animation: tabController,
-                                      builder: (context, _) {
-                                        final currentIndex =
-                                            tabController.index;
-                                        return Padding(
-                                          padding: EdgeInsets.only(
-                                            // 列表底边与 MiniPlayer 标题/副标题区域垂直中线对齐。
-                                            bottom: MiniPlayerBar.listBottomPadding(
-                                              context,
-                                            ),
-                                          ),
-                                          child: AnimatedSwitcher(
-                                            duration: const Duration(
-                                              milliseconds: 220,
-                                            ),
-                                            switchInCurve: Curves.easeOutCubic,
-                                            switchOutCurve: Curves.easeInCubic,
-                                            child:
-                                                currentIndex == 0
-                                                    ? const KeyedSubtree(
-                                                      key: ValueKey('all'),
-                                                      child: _AllEntriesTab(),
-                                                    )
-                                                    : const KeyedSubtree(
-                                                      key: ValueKey(
-                                                        'collections',
-                                                      ),
-                                                      child: _CollectionsTab(),
-                                                    ),
-                                          ),
-                                        );
-                                      },
-                                    );
-                                  },
-                                ),
-                              ),
+              child: MiniPlayerListChrome(
+                onPlayerTap:
+                    () => context.pushNamed(RouteNames.resonancePlayer),
+                onPlaylistTap: () => _showPlaylist(context),
+                child: Column(
+                  children: [
+                    _buildAppBar(context, ref),
+                    const SizedBox(height: 4),
+                    Expanded(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                            colors: [
+                              const Color(0xFFEAEAEA).withValues(alpha: 0.3),
+                              const Color(0xFFE5DCE8).withValues(alpha: 0.3),
                             ],
                           ),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(30),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            _buildTabBar(),
+                            Expanded(
+                              child: Builder(
+                                builder: (context) {
+                                  final tabController =
+                                      DefaultTabController.of(context);
+                                  return AnimatedBuilder(
+                                    animation: tabController,
+                                    builder: (context, _) {
+                                      final currentIndex = tabController.index;
+                                      return MiniPlayerListViewport(
+                                        child: AnimatedSwitcher(
+                                          duration: const Duration(
+                                            milliseconds: 220,
+                                          ),
+                                          switchInCurve: Curves.easeOutCubic,
+                                          switchOutCurve: Curves.easeInCubic,
+                                          child:
+                                              currentIndex == 0
+                                                  ? const KeyedSubtree(
+                                                    key: ValueKey('all'),
+                                                    child: _AllEntriesTab(),
+                                                  )
+                                                  : const KeyedSubtree(
+                                                    key: ValueKey(
+                                                      'collections',
+                                                    ),
+                                                    child: _CollectionsTab(),
+                                                  ),
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                  MiniPlayerBar.listFadeOverlay(context),
-                  // Mini player bar
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        bottom: MiniPlayerBar.screenBottomInset(context),
-                      ),
-                      child: MiniPlayerBar(
-                        onTap:
-                            () => context.pushNamed(RouteNames.resonancePlayer),
-                        onPlaylistTap: () => _showPlaylist(context),
-                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -390,9 +367,9 @@ class _AllEntriesTabState extends ConsumerState<_AllEntriesTab> {
               _buildSelectionToolbar(context, visibleEntries: filtered),
             Expanded(
               child: ListView.builder(
-                padding: EdgeInsets.only(
+                padding: MiniPlayerListChrome.scrollPadding(
+                  context,
                   top: _selectionMode ? 4 : 6,
-                  bottom: 6 + MiniPlayerBar.listScrollExtraPadding(context),
                 ),
                 itemCount: filtered.length,
                 itemBuilder: (context, index) {
@@ -742,10 +719,7 @@ class _CollectionsTab extends ConsumerWidget {
       data: (collections) {
         final sortedCollections = _sortCollections(collections, sortMode);
         return ListView.builder(
-          padding: EdgeInsets.only(
-            top: 6,
-            bottom: 6 + MiniPlayerBar.listScrollExtraPadding(context),
-          ),
+          padding: MiniPlayerListChrome.scrollPadding(context),
           itemCount: sortedCollections.length + 1,
           itemBuilder: (context, index) {
             if (index == 0) {

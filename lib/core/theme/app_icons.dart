@@ -29,11 +29,13 @@ class AppIcons {
   static const refresh1 = '$_base/refresh-1.svg';
   static const refresh2 = '$_base/refresh-2.svg';
   static const playlist = '$_base/Playlist.svg';
+  /// 迷你播放栏播放列表按钮（含圆底，保留 SVG 原色）。
+  static const playlistMini = '$_base/ButtonPlayList.svg';
   static const note = '$_base/note.svg';
-  static const listOne = '$_base/列表一次.svg';
-  static const sequential = '$_base/列表循环.svg';
-  static const single = '$_base/单曲循环.svg';
-  static const shuffle = '$_base/随机播放.svg';
+  static const listOne = '$_base/ButtonPlayListOnce.svg';
+  static const sequential = '$_base/ButtonPlayListLoop.svg';
+  static const single = '$_base/ButtonPlayLoopOne.svg';
+  static const shuffle = '$_base/ButtonPlayShuffle.svg';
 
   // Sort
   static const sort = '$_base/排序.svg';
@@ -47,7 +49,7 @@ class AppIcons {
   static const add1 = '$_base/添加-1.svg';
   static const add2 = '$_base/添加-2.svg';
   static const add3 = '$_base/添加-3.svg';
-  static const delete = '$_base/删除按钮.svg';
+  static const delete = '$_base/ButtonPlayListDelete.svg';
   static const rename = '$_base/重命名.svg';
   static const edit = '$_base/编辑.svg';
 
