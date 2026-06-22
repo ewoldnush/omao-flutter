@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:convert';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
@@ -68,6 +68,35 @@ class StoryBridgeService {
 
   bool get bluetoothEnabled => _bluetoothEnabled;
   String? get lastAnimationState => _lastAnimationState;
+  int get unityVisitCount => _unityVisitCount;
+
+  /// 每次 Flutter 侧显示 Unity 容器时递增，便于区分同一次测试中的第几次进入。
+  void onUnitySurfaceShown() {
+    _unityVisitCount += 1;
+    AppLogger().info(
+      '[BT-Sync] onUnitySurfaceShown visit=$_unityVisitCount '
+      'bluetoothEnabled=$_bluetoothEnabled '
+      'cachedConnected=$_lastBluetoothConnected '
+      'hasActiveSession=${_activeSession != null} '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
+  }
+
+  /// Resets Flutter-side forwarding state before each Unity session.
+  void resetBluetoothForwardingForUnity() {
+    _bluetoothEnabled = true;
+    AppLogger().info(
+      '[BT-Sync] resetBluetoothForwardingForUnity visit=$_unityVisitCount '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
+  }
+
+  /// Ensures the signal sender can run after reconnecting BLE.
+  void prepareSignalSenderForUnity() {
+    _signalArbitrator.prepareForStorySession();
+  }
+
+  int _unityVisitCount = 0;
 
   Future<void> prepareEngine() => _initUnityEngine();
 
@@ -171,6 +200,11 @@ class StoryBridgeService {
   }
 
   Future<void> exitScene({bool notifyUnity = true}) async {
+    AppLogger().info(
+      '[BT-Sync] exitScene visit=$_unityVisitCount notifyUnity=$notifyUnity '
+      'bluetoothEnabledBefore=$_bluetoothEnabled '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
     _activeSession = null;
 
     if (notifyUnity) {
@@ -182,6 +216,10 @@ class StoryBridgeService {
     _signalArbitrator.releaseSource(SignalSource.story);
     _lastAnimationState = null;
     _bluetoothEnabled = true;
+    AppLogger().info(
+      '[BT-Sync] exitScene reset bluetoothEnabled=true '
+      'visit=$_unityVisitCount ts=${DateTime.now().toIso8601String()}',
+    );
     await _showFlutter();
   }
 
@@ -327,6 +365,11 @@ class StoryBridgeService {
     required bool connected,
     String? deviceModel,
   }) {
+    AppLogger().info(
+      '[BT-Sync] syncBluetoothState send connected=$connected '
+      'deviceModel=$deviceModel cached=$_lastBluetoothConnected '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
     _lastBluetoothConnected = connected;
     _lastBluetoothDeviceModel = deviceModel;
     return _sendToUnity(
@@ -420,11 +463,17 @@ class StoryBridgeService {
   }
 
   Future<void> _sendCachedBluetoothState() async {
+    final connected = _lastBluetoothConnected ?? false;
+    AppLogger().info(
+      '[BT-Sync] _sendCachedBluetoothState connected=$connected '
+      'deviceModel=$_lastBluetoothDeviceModel enabled=$_bluetoothEnabled '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
     await _sendToUnity(
       UnityMessage(
         type: FlutterToUnityMessages.bluetoothState,
         data: {
-          'connected': _lastBluetoothConnected ?? false,
+          'connected': connected,
           'deviceModel': _lastBluetoothDeviceModel,
         },
       ),
@@ -471,6 +520,17 @@ class StoryBridgeService {
     if (message.type == UnityToFlutterMessages.enterSceneAck) {
       return;
     }
+    if (message.type == UnityToFlutterMessages.bluetoothSignal ||
+        message.type == UnityToFlutterMessages.bluetoothSignalEnded ||
+        message.type == UnityToFlutterMessages.bluetoothToggle) {
+      AppLogger().info(
+        '[BT-Sync] handleUnityMessage dispatch type=${message.type} '
+        'visit=$_unityVisitCount bluetoothEnabled=$_bluetoothEnabled '
+        'hasActiveSession=${_activeSession != null} '
+        'arbitratorSource=${_signalArbitrator.activeSource?.name} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
+    }
     try {
       switch (message.type) {
         case UnityToFlutterMessages.bluetoothSignal:
@@ -493,6 +553,10 @@ class StoryBridgeService {
           await publishMenuUserProgressToUnity(storyId: storyCode);
           break;
         case UnityToFlutterMessages.bluetoothSignalEnded:
+          AppLogger().info(
+            '[BT-Sync] bluetoothSignalEnded release story source '
+            'ts=${DateTime.now().toIso8601String()}',
+          );
           _signalArbitrator.releaseSource(SignalSource.story);
           break;
         case UnityToFlutterMessages.sectionComplete:
@@ -593,22 +657,53 @@ class StoryBridgeService {
 
   Future<void> _handleBluetoothToggle(Map<String, dynamic> data) async {
     final enabled = _readBool(data, const ['enabled']) ?? true;
+    AppLogger().info(
+      '[BT-Sync] _handleBluetoothToggle visit=$_unityVisitCount '
+      'enabled=$enabled was=$_bluetoothEnabled '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
     _bluetoothEnabled = enabled;
     if (!enabled) {
       _signalArbitrator.releaseSource(SignalSource.story);
+    } else {
+      _signalArbitrator.prepareForStorySession();
     }
   }
 
   void _handleBluetoothSignal(Map<String, dynamic> data) {
-    if (!_bluetoothEnabled) {
-      _signalArbitrator.releaseSource(SignalSource.story);
-      return;
-    }
-
     final swing = _readInt(data, const ['swing']) ?? 0;
     final vibration = _readInt(data, const ['vibration']) ?? 0;
     final durationMs = _readInt(data, const ['durationMs', 'signalDurationMs']);
     final delayMs = _readInt(data, const ['delayMs', 'signalDelayMs']);
+    final isActiveSignal = swing > 0 || vibration > 0;
+
+    // Unity may send bluetoothToggle(false) from timeline StopEvent while local
+    // BlueEnable stays true and PlayBlue still fires. Forward active signals
+    // whenever Unity emits them; rely on Unity to stop emitting when the user
+    // disables Bluetooth in-game.
+    if (isActiveSignal && !_bluetoothEnabled) {
+      AppLogger().info(
+        '[BT-Sync] _handleBluetoothSignal re-enable forwarding visit=$_unityVisitCount '
+        'swing=$swing vibration=$vibration '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
+      _bluetoothEnabled = true;
+    }
+
+    if (!isActiveSignal && !_bluetoothEnabled) {
+      AppLogger().info(
+        '[BT-Sync] _handleBluetoothSignal DROPPED idle visit=$_unityVisitCount '
+        'bluetoothEnabled=false data=$data '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
+      return;
+    }
+
+    AppLogger().info(
+      '[BT-Sync] _handleBluetoothSignal ACCEPT visit=$_unityVisitCount '
+      'swing=$swing vibration=$vibration durationMs=$durationMs delayMs=$delayMs '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
 
     _signalArbitrator.submitSignal(
       BleSignal(

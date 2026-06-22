@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:typed_data';
 
 import '../logging/app_logger.dart';
@@ -48,6 +48,12 @@ class BleSignalSender {
     _currentSignal = signal;
     _stopAfterCurrentSend = _isIdleSignal(signal);
     _hasLoggedDisconnectedSkip = false;
+    AppLogger().info(
+      '$_tag: [BT-Sync] updateSignal source=${signal.source.name} '
+      'swing=${signal.swing} vibration=${signal.vibration} '
+      'connected=${_connectionManager.isConnected} '
+      'senderRunning=$isRunning ts=${DateTime.now().toIso8601String()}',
+    );
     if (_timer == null) {
       start();
     }
@@ -59,8 +65,8 @@ class BleSignalSender {
     final signal = _currentSignal!;
     if (!_connectionManager.isConnected) {
       if (_isIdleSignal(signal)) {
-        AppLogger().debug(
-          '$_tag: idle signal skipped because device not connected, stopping sender',
+        AppLogger().info(
+          '$_tag: [BT-Sync] idle signal skipped, not connected, stopping sender',
         );
         stop();
         return;
@@ -68,7 +74,10 @@ class BleSignalSender {
 
       if (!_hasLoggedDisconnectedSkip) {
         _hasLoggedDisconnectedSkip = true;
-        AppLogger().debug('$_tag: skip send, device not connected');
+        AppLogger().info(
+          '$_tag: [BT-Sync] skip send, device not connected '
+          'swing=${signal.swing} vibration=${signal.vibration}',
+        );
       }
       return;
     }
@@ -76,12 +85,11 @@ class BleSignalSender {
     _hasLoggedDisconnectedSkip = false;
     final payload = _protocol.encodeSignal(signal);
     _lastPayload = payload;
-    // AppLogger().debug(
-    //   '$_tag: sending signal '
-    //   'swing=${signal.swing} vibration=${signal.vibration} '
-    //   'durationMs=${signal.durationMs} delayMs=${signal.delayMs} '
-    //   'payload=${payload.toList()}',
-    // );
+    AppLogger().info(
+      '$_tag: [BT-Sync] writePayload source=${signal.source.name} '
+      'swing=${signal.swing} vibration=${signal.vibration} '
+      'payloadLen=${payload.length}',
+    );
     await _connectionManager.writePayload(payload);
 
     if (_stopAfterCurrentSend && _isIdleSignal(signal)) {

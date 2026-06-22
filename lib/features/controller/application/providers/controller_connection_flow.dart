@@ -1,9 +1,10 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
+import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/device_binding.dart';
 import 'controller_providers.dart';
 import 'controller_ui_providers.dart';
@@ -402,6 +403,11 @@ class ControllerConnectionFlowController
   }
 
   void _handleConnectionState(BleConnectionState connectionState) {
+    AppLogger().info(
+      '[BT-Sync] ControllerConnectionFlow state=$connectionState '
+      'managerConnected=${ref.read(bleConnectionManagerProvider).isConnected} '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
     switch (connectionState) {
       case BleConnectionState.connected:
         final connectedDevice =

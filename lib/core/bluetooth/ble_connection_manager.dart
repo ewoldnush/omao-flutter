@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -39,6 +39,7 @@ class BleConnectionManager {
   StreamSubscription<List<int>>? _notifySub;
 
   BleDevice? _currentDevice;
+  BleDevice? _lastKnownDevice;
   String? _deviceSerialNumber;
   Map<String, dynamic> _lastDeviceInfo = <String, dynamic>{};
 
@@ -50,6 +51,10 @@ class BleConnectionManager {
       _deviceInfoController.stream;
 
   BleDevice? get connectedDevice => _currentDevice;
+
+  /// Last device that connected successfully; used to recover after Unity
+  /// container switches that drop the GATT session.
+  BleDevice? get lastKnownDevice => _lastKnownDevice;
 
   /// 已连接设备的序列号（如 DVS251NRWWST20250930001）
   String? get deviceSerialNumber => _deviceSerialNumber;
@@ -241,9 +246,14 @@ class BleConnectionManager {
 
       _connectedDevice = btDevice;
       _currentDevice = device.copyWith(isConnected: true);
+      _lastKnownDevice = device;
       _lastDeviceInfo = {'deviceName': device.name};
 
       _connectionSub = btDevice.connectionState.listen((state) {
+        AppLogger().info(
+          '$_tag: [BT-Sync] platform connectionState=$state '
+          'device=${device.name} ts=${DateTime.now().toIso8601String()}',
+        );
         if (state == BluetoothConnectionState.disconnected) {
           _onDisconnected();
         }
@@ -252,7 +262,11 @@ class BleConnectionManager {
       await _discoverAndSetupServices(btDevice);
 
       _connectionStateController.add(BleConnectionState.connected);
-      AppLogger().info('$_tag: connected to ${device.name}');
+      AppLogger().info(
+        '$_tag: [BT-Sync] connected to ${device.name} '
+        'write=${_writeCharacteristic != null} notify=${_notifyCharacteristic != null} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
     } catch (e) {
       AppLogger().error('$_tag: connection failed', error: e);
       _connectedDevice = null;
@@ -260,6 +274,57 @@ class BleConnectionManager {
       _lastDeviceInfo = <String, dynamic>{};
       _connectionStateController.add(BleConnectionState.disconnected);
       rethrow;
+    }
+  }
+
+  /// Ensures GATT is ready to accept signal writes. Re-discovers services when
+  /// the link looks connected but characteristics were cleared, or reconnects
+  /// the last known device after an implicit disconnect.
+  Future<bool> ensureReadyForSignals() async {
+    if (isConnected) {
+      if (_writeCharacteristic != null) {
+        return true;
+      }
+
+      AppLogger().info(
+        '$_tag: [BT-Sync] ensureReadyForSignals rediscover services '
+        'device=${_currentDevice?.name}',
+      );
+      try {
+        await _discoverAndSetupServices(_connectedDevice!);
+        if (_writeCharacteristic != null) {
+          _connectionStateController.add(BleConnectionState.connected);
+          return true;
+        }
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '$_tag: [BT-Sync] service rediscovery failed: $error',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+      _onDisconnected();
+    }
+
+    final device = _lastKnownDevice;
+    if (device == null) {
+      AppLogger().info('$_tag: [BT-Sync] ensureReadyForSignals no last device');
+      return false;
+    }
+
+    AppLogger().info(
+      '$_tag: [BT-Sync] ensureReadyForSignals reconnect ${device.name}',
+    );
+    try {
+      await connect(device);
+      return _writeCharacteristic != null;
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        '$_tag: [BT-Sync] ensureReadyForSignals reconnect failed: $error',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
     }
   }
 
@@ -283,11 +348,12 @@ class BleConnectionManager {
   /// 写入原始蓝牙负载
   Future<void> writePayload(Uint8List payload) async {
     if (_connectedDevice == null || _writeCharacteristic == null) {
-      // AppLogger().warning(
-      //   '$_tag: skip write payload=${payload.toList()} '
-      //   'connected=${_connectedDevice != null} '
-      //   'hasWriteCharacteristic=${_writeCharacteristic != null}',
-      // );
+      AppLogger().info(
+        '$_tag: [BT-Sync] skip writePayload '
+        'connected=${_connectedDevice != null} '
+        'hasWrite=${_writeCharacteristic != null} '
+        'payloadLen=${payload.length}',
+      );
       return;
     }
 
@@ -312,6 +378,7 @@ class BleConnectionManager {
         error: e,
         stackTrace: stackTrace,
       );
+      _onDisconnected();
     }
   }
 
@@ -505,7 +572,11 @@ class BleConnectionManager {
   }
 
   void _onDisconnected() {
-    AppLogger().info('$_tag: disconnected');
+    AppLogger().info(
+      '$_tag: [BT-Sync] disconnected '
+      'hadDevice=${_connectedDevice != null} '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
     _connectedDevice = null;
     _writeCharacteristic = null;
     _notifyCharacteristic = null;
