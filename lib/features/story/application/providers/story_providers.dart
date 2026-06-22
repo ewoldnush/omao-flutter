@@ -1,9 +1,12 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
+import '../../../../core/bluetooth/models/ble_device.dart';
+import '../../../../core/bluetooth/models/ble_signal.dart';
+import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/story_progress.dart';
 import '../../domain/models/story_checkpoint.dart';
 import '../../domain/repositories/story_repository.dart';
@@ -13,6 +16,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/platform/native_bridge.dart';
 import '../../../../core/platform/page_switcher.dart';
 import '../../../../core/platform/unity_bridge.dart';
+import '../../../controller/application/providers/controller_providers.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../services/story_bridge_service.dart';
 
@@ -53,10 +57,16 @@ StoryBridgeService storyBridgeService(Ref ref) {
 
   late final StoryBridgeService service;
 
-  Future<void> syncBluetoothUiForUnity() async {
+  Future<void> syncBluetoothUiForUnity({String reason = 'unknown'}) async {
     final connected = bleConnectionManager.isConnected;
     final deviceModel =
         connected ? bleConnectionManager.connectedDevice?.name : null;
+    AppLogger().info(
+      '[BT-Sync] syncBluetoothUiForUnity reason=$reason '
+      'visit=${service.unityVisitCount} flutterBluetoothEnabled=${service.bluetoothEnabled} '
+      'connected=$connected deviceModel=$deviceModel '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
     await service.syncBluetoothState(
       connected: connected,
       deviceModel: deviceModel,
@@ -64,14 +74,97 @@ StoryBridgeService storyBridgeService(Ref ref) {
     await service.publishBluetoothUiStateToUnity();
   }
 
+  Future<bool> _ensureBleReadyForUnity() async {
+    if (await bleConnectionManager.ensureReadyForSignals()) {
+      return true;
+    }
+
+    final binding =
+        await ref.read(controllerRepositoryProvider).getActiveDeviceBinding();
+    if (binding == null) {
+      AppLogger().info(
+        '[BT-Sync] _ensureBleReadyForUnity no active device binding '
+        'visit=${service.unityVisitCount}',
+      );
+      return false;
+    }
+
+    AppLogger().info(
+      '[BT-Sync] _ensureBleReadyForUnity connect binding '
+      'device=${binding.deviceName} visit=${service.unityVisitCount}',
+    );
+    try {
+      await bleConnectionManager.connect(
+        BleDevice(
+          id: binding.deviceId,
+          name: binding.deviceName,
+          rssi: 0,
+        ),
+      );
+      return bleConnectionManager.isConnected;
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        '[BT-Sync] _ensureBleReadyForUnity connect failed: $error',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    }
+  }
+
+  Future<void> prepareBluetoothForUnity({String reason = 'unknown'}) async {
+    service.resetBluetoothForwardingForUnity();
+
+    final bleReady = await _ensureBleReadyForUnity();
+    AppLogger().info(
+      '[BT-Sync] prepareBluetoothForUnity reason=$reason '
+      'visit=${service.unityVisitCount} bleReady=$bleReady '
+      'managerConnected=${bleConnectionManager.isConnected} '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
+
+    if (bleReady) {
+      service.prepareSignalSenderForUnity();
+    }
+
+    await syncBluetoothUiForUnity(reason: reason);
+  }
+
   service = StoryBridgeService(
     unityMessages: unityBridge.messages,
     sendToUnity: unityBridge.sendToUnity,
     showUnity: () async {
+      AppLogger().info(
+        '[BT-Sync] showUnity start nextVisit=${service.unityVisitCount + 1} '
+        'flutterBluetoothEnabled=${service.bluetoothEnabled} '
+        'managerConnected=${bleConnectionManager.isConnected} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
       await pageSwitcher.showUnity();
-      await syncBluetoothUiForUnity();
+      service.onUnitySurfaceShown();
+      AppLogger().info(
+        '[BT-Sync] showUnity switchToUnity done visit=${service.unityVisitCount} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
+      await prepareBluetoothForUnity(reason: 'showUnity');
     },
-    showFlutter: pageSwitcher.showFlutter,
+    showFlutter: () async {
+      AppLogger().info(
+        '[BT-Sync] showFlutter start visit=${service.unityVisitCount} '
+        'flutterBluetoothEnabled=${service.bluetoothEnabled} '
+        'managerConnected=${bleConnectionManager.isConnected} '
+        'arbitratorSource=${signalArbitrator.activeSource?.name} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
+      await pageSwitcher.showFlutter();
+      signalArbitrator.releaseSource(SignalSource.story);
+      AppLogger().info(
+        '[BT-Sync] showFlutter done visit=${service.unityVisitCount} '
+        'flutterBluetoothEnabled=${service.bluetoothEnabled} '
+        'managerConnected=${bleConnectionManager.isConnected} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
+    },
     initUnityEngine: nativeBridge.initUnityEngine,
     storyRepository: storyRepository,
     signalArbitrator: signalArbitrator,
@@ -86,10 +179,19 @@ StoryBridgeService storyBridgeService(Ref ref) {
         ),
     invalidateStoryCheckpoints:
         (storyId) => ref.invalidate(storyCheckpointsProvider(storyId: storyId)),
-    onAfterUnityShown: syncBluetoothUiForUnity,
+    onAfterUnityShown: () => prepareBluetoothForUnity(reason: 'onAfterUnityShown'),
   );
 
   Future<void> syncBluetoothState(BleConnectionState state) {
+    AppLogger().info(
+      '[BT-Sync] BLE connectionStateStream state=$state '
+      'visit=${service.unityVisitCount} flutterBluetoothEnabled=${service.bluetoothEnabled} '
+      'managerConnected=${bleConnectionManager.isConnected} '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
+    if (state == BleConnectionState.connected) {
+      service.prepareSignalSenderForUnity();
+    }
     final connected = state == BleConnectionState.connected;
     final connectedDevice = bleConnectionManager.connectedDevice;
     return service.syncBluetoothState(
@@ -98,7 +200,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
     );
   }
 
-  unawaited(syncBluetoothUiForUnity());
+  unawaited(syncBluetoothUiForUnity(reason: 'providerInit'));
 
   final bluetoothConnectionSub = bleConnectionManager.connectionStateStream
       .listen((state) {

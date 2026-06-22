@@ -1,10 +1,11 @@
-package com.erotouch.omao
+﻿package com.erotouch.omao
 
 import android.app.Activity
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -43,6 +44,43 @@ object UnityChannelHost {
 
     fun attach(messenger: BinaryMessenger, activity: Activity) {
         hostActivityRef = WeakReference(activity)
+        attachChannels(messenger)
+        Log.d(tag, "attach hostActivity=${activity.hashCode()}")
+    }
+
+    /**
+     * Re-binds MethodChannels when MainActivity was recreated or channels were cleared
+     * while the cached FlutterEngine is still alive.
+     */
+    fun ensureFlutterChannelAttached(): Boolean {
+        if (unityChannel != null) {
+            return true
+        }
+
+        var engine =
+            FlutterEngineCache.getInstance().get(MainActivity.FLUTTER_ENGINE_ID)
+        if (engine == null) {
+            engine = OmaoApplication.ensureFlutterEngineCached()
+        }
+        if (engine == null) {
+            Log.w(tag, "ensureFlutterChannelAttached: cached Flutter engine missing")
+            return false
+        }
+
+        val hostActivity = hostActivityRef?.get()
+        if (hostActivity != null) {
+            attach(engine.dartExecutor.binaryMessenger, hostActivity)
+        } else {
+            Log.d(tag, "ensureFlutterChannelAttached: re-attaching without host activity ref")
+            attachChannels(engine.dartExecutor.binaryMessenger)
+        }
+
+        val attached = unityChannel != null
+        Log.d(tag, "ensureFlutterChannelAttached: attached=$attached")
+        return attached
+    }
+
+    private fun attachChannels(messenger: BinaryMessenger) {
         nativeChannel = MethodChannel(messenger, nativeChannelName).apply {
             setMethodCallHandler(::handleNativeMethodCall)
         }
@@ -69,6 +107,7 @@ object UnityChannelHost {
         unityInitialized = true
         unityVisible = true
         flutterToUnityRelay = relay
+        ensureFlutterChannelAttached()
     }
 
     fun onUnityActivityResumed(activity: UnityPlayerHostActivity) {
@@ -76,6 +115,7 @@ object UnityChannelHost {
         unityActivityRef = WeakReference(activity)
         unityInitialized = true
         unityVisible = true
+        ensureFlutterChannelAttached()
         flushPendingFlutterMessages()
     }
 
@@ -179,6 +219,7 @@ object UnityChannelHost {
 
         mainHandler.post {
             try {
+                ensureFlutterChannelAttached()
                 Log.d(tag, "launchUnity")
                 val intent = Intent(hostActivity, UnityPlayerHostActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -264,11 +305,11 @@ object UnityChannelHost {
 
     private fun forwardUnityMessage(json: String) {
         mainHandler.post {
-            val channel = unityChannel
-            if (channel == null) {
+            if (!ensureFlutterChannelAttached()) {
                 Log.w(tag, "Dropped Unity message because Flutter channel is not attached")
                 return@post
             }
+            val channel = unityChannel ?: return@post
             Log.d(tag, "forwardUnityMessage type=${messageType(json)}")
             channel.invokeMethod("onUnityMessage", json)
         }

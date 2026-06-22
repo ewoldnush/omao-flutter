@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -24,6 +24,11 @@ class BleSignalArbitrator {
 
   BleSignalArbitrator(this._sender, this._connectionManager) {
     _connectionSub = _connectionManager.connectionStateStream.listen((state) {
+      AppLogger().info(
+        '$_tag: [BT-Sync] connectionState=$state '
+        'isConnected=${_connectionManager.isConnected} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
       if (state == BleConnectionState.disconnected) {
         _onDisconnected();
       } else if (state == BleConnectionState.connected) {
@@ -40,21 +45,50 @@ class BleSignalArbitrator {
     if (_shouldAccept(signal.source)) {
       _activeSource = signal.source;
       _sender.updateSignal(signal);
-      // AppLogger().debug(
-      //   '$_tag: accepted ${signal.source.name} '
-      //   'swing=${signal.swing} vibration=${signal.vibration}',
-      // );
+      AppLogger().info(
+        '$_tag: [BT-Sync] accepted ${signal.source.name} '
+        'swing=${signal.swing} vibration=${signal.vibration} '
+        'connected=${_connectionManager.isConnected} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
+    } else {
+      AppLogger().info(
+        '$_tag: [BT-Sync] rejected ${signal.source.name} '
+        'active=${_activeSource?.name} '
+        'swing=${signal.swing} vibration=${signal.vibration} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
     }
   }
 
   void releaseSource(SignalSource source) {
     if (_activeSource == source) {
-      AppLogger().debug('$_tag: released ${source.name}');
+      AppLogger().info(
+        '$_tag: [BT-Sync] released ${source.name} '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
       _activeSource = null;
       _sender.updateSignal(
         const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
       );
     }
+  }
+
+  /// Restarts the BLE sender after Unity show/hide cycles that call [stop].
+  void prepareForStorySession() {
+    if (!_connectionManager.isConnected) {
+      AppLogger().info(
+        '$_tag: [BT-Sync] prepareForStorySession skipped, not connected '
+        'ts=${DateTime.now().toIso8601String()}',
+      );
+      return;
+    }
+
+    _sender.start();
+    AppLogger().info(
+      '$_tag: [BT-Sync] prepareForStorySession sender restarted '
+      'running=${_sender.isRunning} ts=${DateTime.now().toIso8601String()}',
+    );
   }
 
   bool _shouldAccept(SignalSource source) {
@@ -63,6 +97,10 @@ class BleSignalArbitrator {
   }
 
   void _onDisconnected() {
+    AppLogger().info(
+      '$_tag: [BT-Sync] arbitrator onDisconnected '
+      'ts=${DateTime.now().toIso8601String()}',
+    );
     _activeSource = null;
     _sender.stop();
   }
