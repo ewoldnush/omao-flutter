@@ -14,6 +14,7 @@ migrate_working_dir/
 Thumbs.db
 
 build_output/
+scripts/build.config
 
 # IntelliJ related
 *.iml
