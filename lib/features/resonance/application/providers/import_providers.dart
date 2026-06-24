@@ -319,15 +319,13 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         importedEntries.map((entry) => entry.entryId).toList(),
       );
 
-      final shouldManualCoverMatch =
-          preview.sourceType == ImportSourceType.zip &&
-          outcome.zipImagePaths.isNotEmpty;
+      final shouldManualCoverMatch = outcome.coverMatchImagePaths.isNotEmpty;
 
       if (shouldManualCoverMatch) {
         final previewForCleanup = preview.copyWith(
           extractedDir: outcome.zipExtractedDir,
         );
-        final coverImages = outcome.zipImagePaths
+        final coverImages = outcome.coverMatchImagePaths
             .map(
               (path) => ImportCoverImageItem(id: path, path: path),
             )

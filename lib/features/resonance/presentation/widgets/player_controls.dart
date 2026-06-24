@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' hide RepeatMode;
+﻿import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_icons.dart';
@@ -33,7 +33,6 @@ class PlayerControls extends ConsumerWidget {
         children: [
           _ControlIconButton(
             icon: _repeatIcon(repeatMode, enabled: hasEntry),
-            color: hasEntry ? mutedColor : disabledColor,
             onTap: hasEntry ? onRepeatModeTap : null,
           ),
           _ControlIconButton(
@@ -65,12 +64,22 @@ class PlayerControls extends ConsumerWidget {
                     : null,
           ),
           _ControlIconButton(
-            icon: AppIcons.icon(AppIcons.playlist, size: 24),
-            color: hasEntry ? mutedColor : disabledColor,
+            icon: _playlistIcon(enabled: hasEntry),
             onTap: hasEntry ? onPlaylistTap : null,
           ),
         ],
       ),
+    );
+  }
+
+  Widget _playlistIcon({required bool enabled}) {
+    if (enabled) {
+      return AppIcons.asset(AppIcons.playlist, width: 24, height: 24);
+    }
+    return AppIcons.icon(
+      AppIcons.playlist,
+      size: 24,
+      color: const Color(0xFFC8C8C8),
     );
   }
 
@@ -83,28 +92,34 @@ class PlayerControls extends ConsumerWidget {
       RepeatMode.shuffle => AppIcons.shuffle,
     };
 
-    return AppIcons.icon(
-      svgPath,
-      size: 24,
-      color:
-          enabled ? const Color(0xFF797979) : const Color(0xFFC8C8C8),
-    );
+    if (!enabled) {
+      return AppIcons.icon(
+        svgPath,
+        size: 24,
+        color: const Color(0xFFC8C8C8),
+      );
+    }
+    return AppIcons.asset(svgPath, width: 24, height: 24);
   }
 }
 
 class _ControlIconButton extends StatelessWidget {
   const _ControlIconButton({
     required this.icon,
-    required this.color,
+    this.color,
     required this.onTap,
   });
 
   final Widget icon;
-  final Color color;
+  final Color? color;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final iconChild =
+        color == null
+            ? icon
+            : IconTheme(data: IconThemeData(color: color), child: icon);
     return SizedBox(
       width: 48,
       height: 48,
@@ -112,7 +127,7 @@ class _ControlIconButton extends StatelessWidget {
         onPressed: onTap,
         padding: EdgeInsets.zero,
         splashRadius: 24,
-        icon: IconTheme(data: IconThemeData(color: color), child: icon),
+        icon: iconChild,
       ),
     );
   }

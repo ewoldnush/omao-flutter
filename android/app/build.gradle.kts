@@ -57,6 +57,7 @@ android {
         versionCode = omaoVersionCode ?: 260101
         versionName = omaoVersionName ?: "0.0.0"
         resValue("string", "app_name", appDisplayName)
+        manifestPlaceholders["applicationName"] = "com.erotouch.omao.OmaoApplication"
     }
 
     buildTypes {

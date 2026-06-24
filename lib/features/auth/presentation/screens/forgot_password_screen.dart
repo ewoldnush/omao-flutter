@@ -131,6 +131,11 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                         hintText: '请输入手机号',
                         leadingText: '+86 |',
                         keyboardType: TextInputType.phone,
+                        textStyle: AuthFonts.chineseTextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w400,
+                          color: AuthPalette.title,
+                        ),
                         inputFormatters: [
                           FilteringTextInputFormatter.digitsOnly,
                           ChinesePhoneNumberFormatter(),

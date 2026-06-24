@@ -336,6 +336,7 @@ cmd_run() {
     apply_build_versions
 
     if [[ "$(uname -s)" == "Darwin" ]]; then
+        run_patch_unity_ios "${PROJECT_ROOT}"
         apply_ios_debug_signing
     fi
 

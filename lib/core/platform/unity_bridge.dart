@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:riverpod/riverpod.dart';
@@ -25,6 +25,13 @@ class UnityBridge {
       '[UnityBridge] send type=${message.type} '
       'dataKeys=${message.data.keys.join(',')} jsonLen=${jsonEncode(message.toJson()).length}',
     );
+    if (message.type == FlutterToUnityMessages.bluetoothState ||
+        message.type == FlutterToUnityMessages.bluetoothToggle) {
+      AppLogger().info(
+        '[BT-Sync] UnityBridge.send type=${message.type} '
+        'data=${message.data} ts=${DateTime.now().toIso8601String()}',
+      );
+    }
     await _channel.invokeMethod('sendToUnity', message.toJson());
   }
 
@@ -32,6 +39,12 @@ class UnityBridge {
     if (call.method == 'onUnityMessage') {
       try {
         final raw = call.arguments;
+        if (raw is String && raw.contains('bluetoothSignal')) {
+          AppLogger().info(
+            '[BT-Sync] UnityBridge.onUnityMessage raw contains bluetoothSignal '
+            'len=${raw.length} ts=${DateTime.now().toIso8601String()}',
+          );
+        }
         AppLogger().info(
           '[UnityBridge] onUnityMessage raw=${raw.runtimeType} '
           'len=${raw is String ? raw.length : -1}',
@@ -43,6 +56,14 @@ class UnityBridge {
           '[UnityBridge] receive type=${message.type} '
           'dataKeys=${message.data.keys.join(',')}',
         );
+        if (message.type == UnityToFlutterMessages.bluetoothSignal ||
+            message.type == UnityToFlutterMessages.bluetoothSignalEnded ||
+            message.type == UnityToFlutterMessages.bluetoothToggle) {
+          AppLogger().info(
+            '[BT-Sync] UnityBridge.receive type=${message.type} '
+            'data=${message.data} ts=${DateTime.now().toIso8601String()}',
+          );
+        }
         _messageController.add(message);
       } catch (error, stackTrace) {
         AppLogger().error(
