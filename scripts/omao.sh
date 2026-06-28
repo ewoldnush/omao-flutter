@@ -8,7 +8,7 @@
 #   bash scripts/omao.sh build <android|ios|all> [staging|release]
 #
 # 配置：scripts/build.config
-# 签名：.env.debug（run）/ .env.staging、.env.release（build，由 scripts/env.template 复制）
+# 签名：.env.debug（macOS run / iOS 真机）/ .env.staging、.env.release（build，由 scripts/env.template 复制）
 
 set -euo pipefail
 
@@ -33,7 +33,8 @@ usage() {
 
 子命令:
   run    本地调试（固定 staging 包名/应用名，debug 模式）
-         iOS 签名从 .env.debug 读取并生成 Signing.Debug.xcconfig
+         Android 使用 debug 临时签名，无需 .env.debug
+         macOS 上会 patch Unity iOS IL2CPP，且需 .env.debug（iOS 真机签名）
          --clean    运行前执行 flutter clean
          --codegen  运行前执行 build_runner
 
@@ -221,9 +222,8 @@ parse_run_args() {
                 RUN_CODEGEN=1
                 shift
                 ;;
-            android|apk|ios|all|staging|release)
-                echo "[ERR] run 不支持 ${1}，请使用: bash scripts/omao.sh build <android|ios|all> [staging|release]" >&2
-                exit 1
+            android|apk|ios|all|staging|release|android/|apk/|ios/|all/)
+                reject_run_platform_token "$1"
                 ;;
             *)
                 FLUTTER_RUN_ARGS+=("$1")
@@ -323,9 +323,6 @@ cmd_run() {
     parse_run_args "$@"
 
     load_build_config "${RUN_CONFIG_TYPE}"
-    require_env_file \
-        "${RUN_ENV_FILE}" \
-        "请复制 scripts/env.template 为 .env.debug 并填写 iOS debug 签名段"
     apply_native_build_env "staging" "${APPLICATION_ID}" "${APP_NAME}"
 
     if [[ "${RUN_CLEAN}" == "1" ]]; then
@@ -336,6 +333,9 @@ cmd_run() {
     apply_build_versions
 
     if [[ "$(uname -s)" == "Darwin" ]]; then
+        require_env_file \
+            "${RUN_ENV_FILE}" \
+            "请复制 scripts/env.template 为 .env.debug 并填写 iOS debug 签名段"
         run_patch_unity_ios "${PROJECT_ROOT}"
         apply_ios_debug_signing
     fi
