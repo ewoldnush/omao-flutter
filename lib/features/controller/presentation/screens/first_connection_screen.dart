@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:url_launcher/url_launcher.dart';
@@ -219,8 +218,8 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          const SizedBox(height: 52),
-          Image.asset(_noDeviceAsset, width: 150, fit: BoxFit.contain),
+          const SizedBox(height: 44),
+          Image.asset(_noDeviceAsset, width: 140, fit: BoxFit.contain),
           const SizedBox(height: 12),
           const Text(
             '暂无已配对设备，快快添加吧～',
@@ -231,7 +230,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
               fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(height: 92),
+          const SizedBox(height: 70),
           const Align(
             alignment: Alignment.centerLeft,
             child: Text(
@@ -239,11 +238,11 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
               style: TextStyle(
                 color: _bodyTextColor,
                 fontSize: 12,
-                height: 1.6,
+                height: 1.2,
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _buildRequirementList(),
           const Spacer(),
           GestureDetector(
@@ -273,11 +272,11 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('1. 请将手机靠近已开机的玩具，请勿遮挡信号；', style: textStyle),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
           const Text('2. 确认玩具已开机，指示灯呼吸闪烁；', style: textStyle),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
           const Text('3. 让玩具尽量靠近手机，切勿遮挡；', style: textStyle),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
           Wrap(
             children: [
               const Text('4. 请开启手机蓝牙和Wi-Fi开关，并授予蓝牙权限，', style: textStyle),
@@ -288,7 +287,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
                   style: TextStyle(
                     color: _bodyTextColor,
                     fontSize: 13,
-                    height: 1.6,
+                    height: 1.2,
                     fontWeight: FontWeight.w500,
                     decoration: TextDecoration.underline,
                     decorationColor: _bodyTextColor,
@@ -312,8 +311,8 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
         children: [
           const SizedBox(height: 72),
           SizedBox(
-            width: 180,
-            height: 180,
+            width: 170,
+            height: 170,
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -321,8 +320,8 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
                   turns: _rotationController,
                   child: Image.asset(
                     isDarkMode ? _searchLoadingDarkAsset : _searchLoadingAsset,
-                    width: 180,
-                    height: 180,
+                    width: 170,
+                    height: 170,
                     fit: BoxFit.contain,
                   ),
                 ),
@@ -334,12 +333,12 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           const Text(
             '设备搜索中...',
             style: TextStyle(
               color: _accentColor,
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -353,7 +352,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
             textAlign: TextAlign.center,
             style: const TextStyle(color: _bodyTextColor, fontSize: 13),
           ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 22),
           if (connectionFlow.hasMultipleDevices)
             Expanded(
               child: Column(
