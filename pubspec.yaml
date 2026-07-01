@@ -83,6 +83,12 @@ dev_dependencies:
   json_serializable: ^6.9.3
   drift_dev: ^2.23.1
 
+# 本地 vendored 的 audio_service：patch 掉 disposeFlutterEngine 的 destroy/remove，
+# 使进程级 omao_engine 在进入 Unity 时不被销毁（保音频 + 保蓝牙）。
+dependency_overrides:
+  audio_service:
+    path: vendor/audio_service
+
 flutter:
   uses-material-design: true
   assets:
