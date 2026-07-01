@@ -58,6 +58,12 @@ android {
         versionName = omaoVersionName ?: "0.0.0"
         resValue("string", "app_name", appDisplayName)
         manifestPlaceholders["applicationName"] = "com.erotouch.omao.OmaoApplication"
+        testInstrumentationRunner = "pl.leancode.patrol.PatrolJUnitRunner"
+        testInstrumentationRunnerArguments["clearPackageData"] = "true"
+    }
+
+    testOptions {
+        execution = "ANDROIDX_TEST_ORCHESTRATOR"
     }
 
     buildTypes {
@@ -72,6 +78,7 @@ android {
 }
 
 dependencies {
+    androidTestUtil("androidx.test:orchestrator:1.5.1")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation(fileTree("../unityLibrary") {
         include("unityLibrary-*.aar")

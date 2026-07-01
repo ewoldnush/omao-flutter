@@ -82,6 +82,14 @@ dev_dependencies:
   freezed: ^2.5.7
   json_serializable: ^6.9.3
   drift_dev: ^2.23.1
+  patrol: ^4.4.0
+
+patrol:
+  app_name: OMAO
+  android:
+    package_name: com.erotouch.omao.staging
+  ios:
+    bundle_id: com.erotouch.omao.staging
 
 flutter:
   uses-material-design: true
