@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:drift/drift.dart';
 
 import '../database/app_database.dart';
@@ -125,8 +123,8 @@ class MediaPathMigration {
       return null;
     }
 
-    final resolved = resolver.resolve(storedPath);
-    if (!await File(resolved).exists()) {
+    final resolved = await resolver.resolveExisting(storedPath);
+    if (resolved == null) {
       return null;
     }
 
