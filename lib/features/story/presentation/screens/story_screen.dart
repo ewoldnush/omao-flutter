@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +10,7 @@ import '../../../../core/platform/unity_message.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/story_providers.dart';
 import '../../application/services/story_bridge_service.dart';
+import '../../application/services/story_entry_gate.dart';
 import '../../domain/models/story_catalog.dart';
 
 /// 剧情入口：进入即启动 Unity 剧情模块（命运航线页面由 Unity 自己渲染）。
@@ -40,6 +41,7 @@ class StoryScreen extends ConsumerStatefulWidget {
 class _StoryScreenState extends ConsumerState<StoryScreen> {
   StreamSubscription<UnityMessage>? _unityMessageSubscription;
   bool _launching = true;
+  bool _checkingGate = true;
   String? _errorText;
   bool _unityVisible = false;
 
@@ -51,7 +53,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     _unityMessageSubscription = unityBridge.messages.listen(_handleUnityMessage);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_launch());
+      unawaited(_enterWithGate());
     });
   }
 
@@ -86,6 +88,24 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
         context.pop();
       }
     }
+  }
+
+  Future<void> _enterWithGate() async {
+    final passed = await StoryEntryGate.check(context, ref);
+    if (!mounted) return;
+    if (!passed) {
+      setState(() {
+        _checkingGate = false;
+        _launching = false;
+      });
+      if (context.canPop()) {
+        context.pop();
+      }
+      return;
+    }
+
+    setState(() => _checkingGate = false);
+    await _launch();
   }
 
   Future<void> _launch() async {
@@ -137,7 +157,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Center(
-          child: _launching
+          child: _checkingGate || _launching
               ? const Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [

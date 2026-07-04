@@ -49,7 +49,7 @@ class ImportState {
     this.current = 0,
     this.total = 0,
     this.zipPassword,
-    this.deferPreviewCleanup = false,
+    this.coverStagingDir,
     this.coverImages = const [],
     this.importedEntries = const [],
     this.coverMatchDraft = const {},
@@ -65,8 +65,8 @@ class ImportState {
   final int total;
   final String? zipPassword;
 
-  /// 为 true 时暂不清理 ZIP 解压缓存，待结果页按钮触发。
-  final bool deferPreviewCleanup;
+  /// 封面手动匹配暂存目录（`omao_cover_staging_*`），会话结束后删除。
+  final String? coverStagingDir;
   final List<ImportCoverImageItem> coverImages;
   final List<ImportCoverMatchEntry> importedEntries;
 
@@ -89,7 +89,8 @@ class ImportState {
     int? total,
     String? zipPassword,
     bool clearZipPassword = false,
-    bool? deferPreviewCleanup,
+    String? coverStagingDir,
+    bool clearCoverStagingDir = false,
     List<ImportCoverImageItem>? coverImages,
     bool clearCoverImages = false,
     List<ImportCoverMatchEntry>? importedEntries,
@@ -107,7 +108,10 @@ class ImportState {
       current: current ?? this.current,
       total: total ?? this.total,
       zipPassword: clearZipPassword ? null : (zipPassword ?? this.zipPassword),
-      deferPreviewCleanup: deferPreviewCleanup ?? this.deferPreviewCleanup,
+      coverStagingDir:
+          clearCoverStagingDir
+              ? null
+              : (coverStagingDir ?? this.coverStagingDir),
       coverImages: clearCoverImages ? const [] : (coverImages ?? this.coverImages),
       importedEntries:
           clearImportedEntries
@@ -149,7 +153,7 @@ ImportState _importState({
   int current = 0,
   int total = 0,
   String? zipPassword,
-  bool deferPreviewCleanup = false,
+  String? coverStagingDir,
   List<ImportCoverImageItem> coverImages = const [],
   List<ImportCoverMatchEntry> importedEntries = const [],
   Map<String, Set<int>> coverMatchDraft = const {},
@@ -163,7 +167,7 @@ ImportState _importState({
   current: current,
   total: total,
   zipPassword: zipPassword,
-  deferPreviewCleanup: deferPreviewCleanup,
+  coverStagingDir: coverStagingDir,
   coverImages: coverImages,
   importedEntries: importedEntries,
   coverMatchDraft: coverMatchDraft,
@@ -176,10 +180,12 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
   @override
   ImportState build() {
     ref.onDispose(() {
-      final preview = state.preview;
-      if (preview != null) {
-        unawaited(_cleanupPreview(preview));
-      }
+      unawaited(
+        _cleanupImportTempArtifacts(
+          preview: state.preview,
+          coverStagingDir: state.coverStagingDir,
+        ),
+      );
     });
     return _importState(status: ImportStatus.idle);
   }
@@ -321,31 +327,41 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
       final shouldManualCoverMatch = outcome.coverMatchImagePaths.isNotEmpty;
 
+      String? coverStagingDir;
+      List<ImportCoverImageItem> coverImages = const [];
       if (shouldManualCoverMatch) {
-        final previewForCleanup = preview.copyWith(
-          extractedDir: outcome.zipExtractedDir,
+        final staged = await importSvc.stageCoverMatchImages(
+          outcome.coverMatchImagePaths,
         );
-        final coverImages = outcome.coverMatchImagePaths
-            .map(
-              (path) => ImportCoverImageItem(id: path, path: path),
-            )
+        coverStagingDir =
+            staged.directory.isEmpty ? null : staged.directory;
+        coverImages = staged.paths
+            .map((path) => ImportCoverImageItem(id: path, path: path))
             .toList(growable: false);
+      }
 
+      await importSvc.cleanupImportArtifacts(
+        preview: preview,
+        extractedDir: outcome.zipExtractedDir,
+      );
+
+      if (shouldManualCoverMatch) {
         state = _importState(
           status: ImportStatus.coverMatching,
-          preview: previewForCleanup,
+          preview: preview,
           result: outcome.result,
           zipPassword: state.zipPassword,
-          deferPreviewCleanup: true,
+          coverStagingDir: coverStagingDir,
           coverImages: coverImages,
           importedEntries: importedEntries,
         );
         return;
       }
 
-      await _cleanupPreview(preview);
       state = _importState(status: ImportStatus.done, result: outcome.result);
     } catch (e) {
+      final importSvc = await ref.read(importServiceProvider.future);
+      await importSvc.cleanupImportArtifacts(preview: preview);
       state = state.copyWith(
         status: ImportStatus.error,
         error: '$e',
@@ -393,7 +409,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     backFromCoverMediaSelection();
   }
 
-  /// 跳过封面匹配：不做映射持久化，直接进入结果页（保留草稿与 ZIP 缓存）。
+  /// 跳过封面匹配：不做映射持久化，直接进入结果页。
   void skipCoverMatching() {
     if (state.result == null) return;
     state = state.copyWith(
@@ -519,9 +535,11 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     return coverEntries;
   }
 
-  /// 结果页按钮：清理 ZIP 缓存并重置状态。
+  /// 结果页按钮：清理封面暂存并重置状态。
   Future<void> finishImportSession() async {
-    await _cleanupDeferredPreviewIfNeeded();
+    await _cleanupImportTempArtifacts(
+      coverStagingDir: state.coverStagingDir,
+    );
     state = _importState(status: ImportStatus.idle);
   }
 
@@ -561,17 +579,21 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     }();
   }
 
-  Future<void> _cleanupDeferredPreviewIfNeeded() async {
-    if (!state.deferPreviewCleanup) {
-      return;
-    }
-    await _cleanupPreview(state.preview);
+  Future<void> _cleanupImportTempArtifacts({
+    ImportPreview? preview,
+    String? extractedDir,
+    String? coverStagingDir,
+  }) async {
+    final importSvc = await ref.read(importServiceProvider.future);
+    await importSvc.cleanupImportArtifacts(
+      preview: preview,
+      extractedDir: extractedDir,
+      coverStagingDir: coverStagingDir ?? state.coverStagingDir,
+    );
   }
 
   Future<void> _cleanupPreview(ImportPreview? preview) async {
-    if (preview == null) return;
-    final importSvc = await ref.read(importServiceProvider.future);
-    await importSvc.cleanupPreview(preview);
+    await _cleanupImportTempArtifacts(preview: preview);
   }
 
   Future<void> _deleteFileIfExists(String path) async {

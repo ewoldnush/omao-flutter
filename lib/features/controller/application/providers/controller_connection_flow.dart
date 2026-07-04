@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../device/application/providers/device_history_providers.dart';
 import '../../domain/models/device_binding.dart';
 import 'controller_providers.dart';
 import 'controller_ui_providers.dart';
@@ -285,6 +286,7 @@ class ControllerConnectionFlowController
             ),
           );
       ref.invalidate(activeDeviceBindingProvider);
+      await _recordDeviceConnectionToBackend(ref, manager, device);
       ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
 
       state = state.copyWith(
@@ -482,4 +484,27 @@ class ControllerConnectionFlowController
               : null,
     );
   }
+}
+
+Future<void> _recordDeviceConnectionToBackend(
+  Ref ref,
+  BleConnectionManager manager,
+  BleDevice device,
+) async {
+  final serial = manager.deviceSerialNumber?.trim();
+  final deviceSn =
+      serial != null && serial.isNotEmpty ? serial : device.id.trim();
+  if (deviceSn.isEmpty) {
+    AppLogger().warning(
+      '[ControllerConnectionFlow] recordConnection skipped: empty deviceSn',
+    );
+    return;
+  }
+
+  final deviceName = device.name.trim();
+  await ref.read(deviceHistoryRepositoryProvider).recordConnection(
+        deviceSn: deviceSn,
+        deviceModel: deviceName.isNotEmpty ? deviceName : null,
+      );
+  ref.invalidate(hasEverConnectedDeviceProvider);
 }

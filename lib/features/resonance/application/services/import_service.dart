@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
@@ -10,6 +10,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/storage/import_temp_artifacts.dart';
 import '../../../../core/platform/audio_artwork_bridge.dart';
 import '../../../../core/platform/audio_embedded_lyrics_extractor.dart';
 import '../../../../core/platform/audio_metadata_bridge.dart';
@@ -181,25 +182,122 @@ class ImportService {
     );
   }
 
-  Future<void> cleanupPreview(ImportPreview? preview) async {
-    if (preview == null) return;
+  /// 清理导入产生的临时数据（解压目录、FilePicker 缓存 ZIP 等）。
+  ///
+  /// [extractedDir] 可覆盖 [preview.extractedDir]，用于导入完成后传入
+  /// `outcome.zipExtractedDir`。
+  Future<void> cleanupImportArtifacts({
+    ImportPreview? preview,
+    String? extractedDir,
+    String? coverStagingDir,
+  }) async {
+    await deleteDirectoryIfExists(
+      extractedDir ?? preview?.extractedDir,
+    );
 
-    final extractedDir = preview.extractedDir;
-    if (extractedDir != null) {
-      final directory = Directory(extractedDir);
+    final archivePath = preview?.archivePath;
+    if (preview?.sourceType == ImportSourceType.zip &&
+        archivePath != null &&
+        ImportTempArtifacts.isDeletableCachedArchive(archivePath)) {
+      await deleteFileIfExists(archivePath);
+    }
+
+    await deleteDirectoryIfExists(coverStagingDir);
+  }
+
+  Future<void> cleanupPreview(ImportPreview? preview) async {
+    await cleanupImportArtifacts(preview: preview);
+  }
+
+  /// 将封面图从解压目录迁到独立暂存目录，便于立即删除整包解压 temp。
+  Future<({String directory, List<String> paths})> stageCoverMatchImages(
+    List<String> sourcePaths,
+  ) async {
+    if (sourcePaths.isEmpty) {
+      return (directory: '', paths: const <String>[]);
+    }
+
+    final stagingDir = await Directory.systemTemp.createTemp(
+      ImportTempArtifacts.coverStagingPrefix,
+    );
+    final stagedPaths = <String>[];
+    final usedNames = <String>{};
+
+    for (final sourcePath in sourcePaths) {
+      final sourceFile = File(sourcePath);
+      if (!await sourceFile.exists()) {
+        continue;
+      }
+
+      final fileName = _uniqueStagingFileName(
+        p.basename(sourcePath),
+        usedNames,
+      );
+      final destPath = p.join(stagingDir.path, fileName);
+
+      try {
+        await sourceFile.rename(destPath);
+      } catch (_) {
+        await _copyFileWithRetry(sourcePath, destPath);
+        await deleteFileIfExists(sourcePath);
+      }
+      stagedPaths.add(destPath);
+    }
+
+    if (stagedPaths.isEmpty) {
+      await deleteDirectoryIfExists(stagingDir.path);
+      return (directory: '', paths: const <String>[]);
+    }
+
+    return (directory: stagingDir.path, paths: stagedPaths);
+  }
+
+  Future<void> deleteDirectoryIfExists(String? directoryPath) async {
+    if (directoryPath == null || directoryPath.isEmpty) {
+      return;
+    }
+    try {
+      final directory = Directory(directoryPath);
       if (await directory.exists()) {
         await directory.delete(recursive: true);
       }
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[Import] failed to delete temp directory: $directoryPath',
+      );
+      AppLogger().debug('[Import] stack: $stackTrace\n$error');
+    }
+  }
+
+  Future<void> deleteFileIfExists(String? filePath) async {
+    if (filePath == null || filePath.isEmpty) {
+      return;
+    }
+    try {
+      final file = File(filePath);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (error, stackTrace) {
+      AppLogger().warning('[Import] failed to delete temp file: $filePath');
+      AppLogger().debug('[Import] stack: $stackTrace\n$error');
+    }
+  }
+
+  String _uniqueStagingFileName(String fileName, Set<String> usedNames) {
+    if (usedNames.add(fileName)) {
+      return fileName;
     }
 
-    final archivePath = preview.archivePath;
-    if (preview.sourceType == ImportSourceType.zip &&
-        archivePath != null &&
-        _shouldDeleteCachedArchive(archivePath)) {
-      final archiveFile = File(archivePath);
-      if (await archiveFile.exists()) {
-        await archiveFile.delete();
+    final baseName = p.basenameWithoutExtension(fileName);
+    final ext = p.extension(fileName);
+    var counter = 1;
+    while (true) {
+      final candidate = '$baseName($counter)$ext';
+      if (usedNames.add(candidate)) {
+        return candidate;
       }
+      counter++;
     }
   }
 
@@ -244,65 +342,64 @@ class ImportService {
     // For ZIP imports: extract now (deferred from preview stage)
     List<String> paths;
     String? tempDir;
-    if (preview.sourceType == ImportSourceType.zip &&
-        preview.extractedDir == null &&
-        preview.archivePath != null) {
-      // Report extraction phase
-      onProgress?.call(-1, 0); // -1 signals "extracting"
-      final extracted = await _extractZip(
-        preview.archivePath!,
-        password: password,
-      );
-      tempDir = extracted.directory;
+    try {
+      if (preview.sourceType == ImportSourceType.zip &&
+          preview.extractedDir == null &&
+          preview.archivePath != null) {
+        // Report extraction phase
+        onProgress?.call(-1, 0); // -1 signals "extracting"
+        final extracted = await _extractZip(
+          preview.archivePath!,
+          password: password,
+        );
+        tempDir = extracted.directory;
 
-      // Filter extracted paths to only include user-selected entries.
-      // preview.selectedPaths contains ZIP entry names (e.g. "dir/song.mp3"),
-      // while extracted.paths are disk paths (e.g. "/tmp/omao_zip_.../dir/song.mp3").
-      // Also include non-media resources (subtitles, covers, etc.) that are
-      // matched to selected media files, so they get imported together.
-      final selectedNames =
-          preview.selectedItems.map((item) => item.path).toSet();
+        // Filter extracted paths to only include user-selected entries.
+        // preview.selectedPaths contains ZIP entry names (e.g. "dir/song.mp3"),
+        // while extracted.paths are disk paths (e.g. "/tmp/omao_zip_.../dir/song.mp3").
+        // Also include non-media resources (subtitles, covers, etc.) that are
+        // matched to selected media files, so they get imported together.
+        final selectedNames =
+            preview.selectedItems.map((item) => item.path).toSet();
 
-      // Collect names of non-media items matched to selected media
-      final matchedResourceNames = <String>{};
-      for (final item in preview.items) {
-        if (!item.isMedia && item.selectable && item.matchedTo != null) {
-          // Check if any selected media item's name matches this item's matchedTo
-          final matchedMediaSelected = preview.selectedMediaItems.any(
-            (media) => media.name == item.matchedTo,
-          );
-          if (matchedMediaSelected) {
-            matchedResourceNames.add(item.path);
+        // Collect names of non-media items matched to selected media
+        final matchedResourceNames = <String>{};
+        for (final item in preview.items) {
+          if (!item.isMedia && item.selectable && item.matchedTo != null) {
+            // Check if any selected media item's name matches this item's matchedTo
+            final matchedMediaSelected = preview.selectedMediaItems.any(
+              (media) => media.name == item.matchedTo,
+            );
+            if (matchedMediaSelected) {
+              matchedResourceNames.add(item.path);
+            }
           }
         }
-      }
 
-      final allowedNames = {...selectedNames, ...matchedResourceNames};
+        final allowedNames = {...selectedNames, ...matchedResourceNames};
 
-      final pathsSet = <String>{};
-      final discardPaths = <String>[];
-      for (final diskPath in extracted.paths) {
-        final relative = p.relative(diskPath, from: extracted.directory);
-        if (allowedNames.contains(relative)) {
-          pathsSet.add(diskPath);
-        } else {
-          discardPaths.add(diskPath);
+        final pathsSet = <String>{};
+        final discardPaths = <String>[];
+        for (final diskPath in extracted.paths) {
+          final relative = p.relative(diskPath, from: extracted.directory);
+          if (allowedNames.contains(relative)) {
+            pathsSet.add(diskPath);
+          } else {
+            discardPaths.add(diskPath);
+          }
         }
-      }
-      paths = pathsSet.toList();
+        paths = pathsSet.toList();
 
-      // Delete unselected extracted files immediately to free disk space.
-      for (final discard in discardPaths) {
-        try {
-          await File(discard).delete();
-        } catch (_) {}
+        // Delete unselected extracted files immediately to free disk space.
+        for (final discard in discardPaths) {
+          await deleteFileIfExists(discard);
+        }
+      } else {
+        paths = preview.selectedPaths;
       }
-    } else {
-      paths = preview.selectedPaths;
-    }
 
-    final succeeded = <ImportedItem>[];
-    final failed = <ImportFailure>[];
+      final succeeded = <ImportedItem>[];
+      final failed = <ImportFailure>[];
 
     // Categorize all files
     final mediaFiles = <String>[];
@@ -492,7 +589,6 @@ class ImportService {
     );
 
     // ZIP：扫描解压目录内全部封面图；文件导入：取本次选中路径中的封面图。
-    // 临时目录由 ImportProgressNotifier 在封面匹配/结果页结束后清理。
     final coverMatchImagePaths =
         preview.sourceType == ImportSourceType.zip
             ? (tempDir != null
@@ -500,11 +596,15 @@ class ImportService {
                 : const <String>[])
             : _collectCoverImagePaths(paths);
 
-    return ImportExecutionOutcome(
-      result: ImportResult(succeeded: succeeded, failed: failed),
-      zipExtractedDir: tempDir,
-      coverMatchImagePaths: coverMatchImagePaths,
-    );
+      return ImportExecutionOutcome(
+        result: ImportResult(succeeded: succeeded, failed: failed),
+        zipExtractedDir: tempDir,
+        coverMatchImagePaths: coverMatchImagePaths,
+      );
+    } catch (error) {
+      await deleteDirectoryIfExists(tempDir);
+      rethrow;
+    }
   }
 
   List<String> _collectCoverImagePaths(List<String> paths) {
@@ -629,7 +729,19 @@ class ImportService {
   Future<String> _copyToImportDir(String sourcePath) async {
     final fileName = p.basename(sourcePath);
     final destPath = await _reserveImportPath(fileName);
+    if (ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
+      try {
+        await File(sourcePath).rename(destPath);
+        return destPath;
+      } catch (_) {
+        // Cross-volume or open handle — fall back to copy + delete source.
+      }
+    }
+
     await _copyFileWithRetry(sourcePath, destPath);
+    if (ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
+      await deleteFileIfExists(sourcePath);
+    }
     return destPath;
   }
 
@@ -747,7 +859,7 @@ class ImportService {
     String? password,
   }) async {
     final extractDir = await Directory.systemTemp.createTemp(
-      'omao_zip_${p.basenameWithoutExtension(zipPath)}_',
+      ImportTempArtifacts.zipExtractPrefix,
     );
 
     try {
@@ -1006,24 +1118,6 @@ class ImportService {
 
     // Otherwise, genuinely different directories.
     return false;
-  }
-
-  bool _shouldDeleteCachedArchive(String archivePath) {
-    final normalizedPath = p.normalize(archivePath).toLowerCase();
-    final normalizedTempDir =
-        p.normalize(Directory.systemTemp.path).toLowerCase();
-
-    if (!normalizedPath.endsWith('.zip')) {
-      return false;
-    }
-
-    if (normalizedPath.startsWith(normalizedTempDir)) {
-      return true;
-    }
-
-    return normalizedPath.contains('file_picker') ||
-        normalizedPath.contains('${p.separator}cache${p.separator}') ||
-        normalizedPath.contains('${p.separator}tmp${p.separator}');
   }
 
   int? _matchRulePriority(String mediaBaseName, String candidateBaseName) {

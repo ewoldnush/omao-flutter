@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -13,9 +13,9 @@ import '../../../device/application/providers/device_history_providers.dart';
 ///   1. 实名认证已通过（VerificationGuard）
 ///   2. 至少有一次成功设备连接：
 ///      a) `GET /userDevices/me` 非空 → 跨设备权威，放行
-///      b) 后端为空 → 看本地 active_binding 兜底
-///      c) 后端不可达 → 同样退到 active_binding
-///      d) 都没有 → 弹紫白对话框，"去连接"跳控制器，"确定"取消
+///      b) 后端明确返回空 → 不放行，弹窗引导去连接
+///      c) 后端不可达（网络断开/超时）→ 本地 active_binding 兜底
+///      d) 兜底也没有 → 弹紫白对话框，"去连接"跳控制器，"确定"取消
 ///
 /// 在跳进 `RouteNames.story` 前调用。这样不通过时弹窗直接出现在调用页面
 /// （首页 / 介绍页等），不会先把用户带进 story_screen 的黑色加载背景。
@@ -50,7 +50,12 @@ class StoryEntryGate {
     if (!context.mounted) return false;
     if (backendHasConnected == true) return true;
 
-    // 后端说"无"或拿不到 → 用本地 active device binding 兜底。
+    // 后端成功响应但无连接记录 → 不以本地数据放行。
+    if (backendHasConnected == false) {
+      return _showNoDeviceDialog(context);
+    }
+
+    // 网络不可用/超时 → 仅在此情况下用本地 active device binding 兜底。
     final localBindingAsync = ref.read(activeDeviceBindingProvider);
     final localBinding = localBindingAsync.valueOrNull;
     if (localBinding != null) return true;
@@ -66,7 +71,10 @@ class StoryEntryGate {
     }
     if (!context.mounted) return false;
 
-    // 都没有 → 弹紫白对话框
+    return _showNoDeviceDialog(context);
+  }
+
+  static Future<bool> _showNoDeviceDialog(BuildContext context) async {
     final goConnect = await showOmaoConfirmDialog(
       context,
       title: '未连接设备',
@@ -77,7 +85,6 @@ class StoryEntryGate {
     );
     if (!context.mounted) return false;
     if (goConnect == true) {
-      // 从首页直接跳设备页（不需要 pop，调用方还没 push 过 story_screen）。
       context.goNamed(RouteNames.controller);
     }
     return false;

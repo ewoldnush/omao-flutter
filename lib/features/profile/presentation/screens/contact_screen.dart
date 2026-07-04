@@ -13,7 +13,7 @@ class ContactScreen extends ConsumerWidget {
   static const _rednoteQrFallback =
       'assets/contact/20260502170632_137b9822b92145a285ba0dca464a01ee.png';
   static const _wxQrFallback =
-      'assets/contact/20260502170710_686f4cab2eb1402bbcc22f85b0ad9f88.png';
+      'assets/contact/20260629-040648-1.jpg';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

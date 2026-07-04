@@ -1,15 +1,17 @@
-import 'dart:io';
+﻿import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../logging/app_logger.dart';
+import '../storage/import_temp_artifacts.dart';
 
 final startupArtifactCleanupProvider = FutureProvider<void>((ref) async {
   await StartupArtifactCleanupService().cleanup();
 });
 
+/// 冷启动时清理导入/导出残留的临时文件与目录。
 class StartupArtifactCleanupService {
   Future<int> cleanup({List<Directory>? scanDirectories}) async {
     final deletedPaths = <String>{};
@@ -20,9 +22,14 @@ class StartupArtifactCleanupService {
         continue;
       }
 
+      if (_isFilePickerDirectory(directory.path)) {
+        deletedPaths.addAll(await _clearDirectoryContents(directory));
+        continue;
+      }
+
       await for (final entity in directory.list(recursive: false)) {
         final path = entity.path;
-        if (!_isStartupCleanupTarget(path)) {
+        if (!_isStartupTempArtifact(path)) {
           continue;
         }
 
@@ -51,6 +58,37 @@ class StartupArtifactCleanupService {
     return deletedPaths.length;
   }
 
+  bool _isStartupTempArtifact(String path) {
+    return ImportTempArtifacts.isStartupTempDirectoryTarget(path) ||
+        ImportTempArtifacts.isStartupExportZipTarget(path);
+  }
+
+  bool _isFilePickerDirectory(String path) {
+    return p.basename(path).toLowerCase() ==
+        ImportTempArtifacts.filePickerDirName;
+  }
+
+  Future<Set<String>> _clearDirectoryContents(Directory directory) async {
+    final deletedPaths = <String>{};
+    await for (final entity in directory.list(recursive: false)) {
+      try {
+        await entity.delete(recursive: true);
+        deletedPaths.add(entity.path);
+      } catch (e, stackTrace) {
+        AppLogger().warning(
+          '[StartupCleanup] failed to delete file_picker artifact: '
+          '${entity.path}',
+        );
+        AppLogger().error(
+          '[StartupCleanup] file_picker delete error',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
+    }
+    return deletedPaths;
+  }
+
   Future<List<Directory>> _resolveScanDirectories(
     List<Directory>? scanDirectories,
   ) async {
@@ -59,7 +97,24 @@ class StartupArtifactCleanupService {
     }
 
     final appTempDir = await getTemporaryDirectory();
-    return _deduplicateDirectories([appTempDir, Directory.systemTemp]);
+    final cacheDir = await getApplicationCacheDirectory();
+    final roots = _deduplicateDirectories([
+      appTempDir,
+      Directory.systemTemp,
+      cacheDir,
+    ]);
+
+    final scanTargets = <Directory>[...roots];
+    for (final root in roots) {
+      final filePickerDir = Directory(
+        ImportTempArtifacts.filePickerDirectoryUnder(root),
+      );
+      if (await filePickerDir.exists()) {
+        scanTargets.add(filePickerDir);
+      }
+    }
+
+    return _deduplicateDirectories(scanTargets);
   }
 
   List<Directory> _deduplicateDirectories(List<Directory> directories) {
@@ -72,15 +127,5 @@ class StartupArtifactCleanupService {
       }
     }
     return deduplicated;
-  }
-
-  bool _isStartupCleanupTarget(String path) {
-    final basename = p.basename(path).toLowerCase();
-
-    final isExportZip =
-        basename.startsWith('omao_') && basename.endsWith('.zip');
-    final isImportExtractDir = basename.startsWith('omao_zip_');
-
-    return isExportZip || isImportExtractDir;
   }
 }

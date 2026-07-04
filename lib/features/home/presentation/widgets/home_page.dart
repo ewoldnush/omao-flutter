@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -9,7 +9,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../auth/application/services/verification_guard.dart';
+import '../../../story/application/services/story_entry_gate.dart';
 import '../../../profile/application/providers/profile_providers.dart';
 
 class HomePage extends ConsumerWidget {
@@ -110,7 +110,7 @@ class HomePage extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
   ) async {
-    final passed = await VerificationGuard.check(context, ref);
+    final passed = await StoryEntryGate.check(context, ref);
     if (passed && context.mounted) {
       context.pushNamed(RouteNames.story);
     }
