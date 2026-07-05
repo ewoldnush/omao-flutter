@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../domain/models/waveform.dart';
 
 class EditWaveformsCommonWaveformsSection extends StatefulWidget {
@@ -54,13 +55,15 @@ class _EditWaveformsCommonWaveformsSectionState
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.controllerAppearanceTokens;
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20),
       padding: const EdgeInsets.fromLTRB(28, 16, 28, 14),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.12),
+        color: tokens.waveformCommonSectionBackground,
         borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.82)),
+        border: Border.all(color: tokens.waveformCommonSectionBorderColor),
       ),
       height: 180,
       child: Column(

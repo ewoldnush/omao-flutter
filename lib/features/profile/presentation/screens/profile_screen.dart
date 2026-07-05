@@ -8,14 +8,17 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_toast.dart';
-import '../../../../core/theme/app_icons.dart';
 import '../../../resonance/application/providers/resonance_providers.dart';
 import '../../../resonance/application/services/export_service.dart';
 import '../../../resonance/presentation/widgets/audio_entry_action_sheet.dart';
 import '../../application/providers/profile_providers.dart';
 import '../../domain/models/profile.dart';
+import '../widgets/appearance_mode_dialog.dart';
 import '../widgets/app_update_dialog.dart';
 import '../widgets/device_activation_dialog.dart';
 import '../widgets/glowing_avatar.dart';
@@ -28,6 +31,8 @@ class ProfileScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final profileAsync = ref.watch(profileNotifierProvider);
     final versionAsync = ref.watch(appVersionProvider);
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final isDarkMode = appearanceMode.isDark;
 
     return Stack(
       children: [
@@ -75,6 +80,26 @@ class ProfileScreen extends ConsumerWidget {
                                 () => context.pushNamed(
                                   RouteNames.accountSecurity,
                                 ),
+                          ),
+                          ProfileMenuItem(
+                            icon: Icons.dark_mode_outlined,
+                            svgPath: AppIcons.vector,
+                            title: '暗色模式',
+                            showDivider: false,
+                            showArrow: false,
+                            trailing: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap:
+                                  () => _toggleDarkMode(context, ref, isDarkMode),
+                              child: Image.asset(
+                                isDarkMode
+                                    ? 'assets/figma/icons/icon_open.png'
+                                    : 'assets/figma/icons/icon_close.png',
+                                width: 42,
+                                height: 26,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
                           ),
                           ProfileMenuItem(
                             icon: Icons.devices_other,
@@ -192,6 +217,22 @@ class ProfileScreen extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+
+  /// 切换暗色模式：写 prefs → 弹框提示 → 已适配页面通过 Provider 自动 rebuild。
+  Future<void> _toggleDarkMode(
+    BuildContext context,
+    WidgetRef ref,
+    bool isDarkMode,
+  ) async {
+    final nextMode =
+        isDarkMode ? AppAppearanceMode.light : AppAppearanceMode.dark;
+    await ref.read(appAppearanceProvider.notifier).setMode(nextMode);
+    if (!context.mounted) return;
+    await showAppearanceModeChangedDialog(
+      context,
+      isDarkEnabled: nextMode.isDark,
     );
   }
 

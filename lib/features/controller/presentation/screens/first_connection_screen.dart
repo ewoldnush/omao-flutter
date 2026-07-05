@@ -7,9 +7,14 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../shared/widgets/top_banner_toast.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../controller_assets.dart';
 import '../widgets/controller_device_connect_item.dart';
+import '../widgets/controller_page_background.dart';
 import '../../../../core/logging/app_logger.dart';
 
 class FirstConnectionScreen extends ConsumerStatefulWidget {
@@ -22,11 +27,11 @@ class FirstConnectionScreen extends ConsumerStatefulWidget {
 
 class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
     with SingleTickerProviderStateMixin {
-  static const _backgroundAsset = ControllerAssets.blueConnectionBackground;
   static const _noDeviceAsset = ControllerAssets.noDevice;
   static const _connectButtonAsset = ControllerAssets.connectButton;
   static const _shopAsset = ControllerAssets.shopEntry;
   static const _searchLoadingAsset = ControllerAssets.searchLoading;
+  static const _searchLoadingDarkAsset = ControllerAssets.searchLoadingDark;
   static const _bluetoothLogoAsset = ControllerAssets.bluetoothLogo;
   static const _bodyTextColor = ControllerAssets.bodyText;
   static const _accentColor = ControllerAssets.accent;
@@ -129,44 +134,38 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
   @override
   Widget build(BuildContext context) {
     final connectionFlow = ref.watch(controllerConnectionFlowProvider);
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return Scaffold(
-      backgroundColor: ControllerAssets.background,
-      body: Stack(
-        children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              child: Image.asset(
-                _backgroundAsset,
-                height: 360,
-                fit: BoxFit.cover,
+    return AppearanceScope.controller(
+      mode: appearanceMode,
+      tokens: controllerTokens,
+      child: Scaffold(
+        body: Stack(
+          children: [
+            const ControllerPageBackground(),
+            SafeArea(
+              child: Column(
+                children: [
+                  _buildTopBar(context),
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      child:
+                          connectionFlow.shouldKeepSearchContent
+                              ? _buildSearchingContent(connectionFlow)
+                              : _buildInitialContent(),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+                    child: _buildShopEntry(),
+                  ),
+                ],
               ),
             ),
-          ),
-          SafeArea(
-            child: Column(
-              children: [
-                _buildTopBar(context),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child:
-                        connectionFlow.shouldKeepSearchContent
-                            ? _buildSearchingContent(connectionFlow)
-                            : _buildInitialContent(),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                  child: _buildShopEntry(),
-                ),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -303,6 +302,8 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
   }
 
   Widget _buildSearchingContent(ControllerConnectionFlowState connectionFlow) {
+    final isDarkMode = ref.watch(appAppearanceProvider).isDark;
+
     return Padding(
       key: const ValueKey('searching-content'),
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -318,7 +319,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
                 RotationTransition(
                   turns: _rotationController,
                   child: Image.asset(
-                    _searchLoadingAsset,
+                    isDarkMode ? _searchLoadingDarkAsset : _searchLoadingAsset,
                     width: 170,
                     height: 170,
                     fit: BoxFit.contain,
@@ -326,7 +327,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
                 ),
                 Image.asset(
                   _bluetoothLogoAsset,
-                  height: 56,
+                  height: 44,
                   fit: BoxFit.contain,
                 ),
               ],

@@ -8,6 +8,9 @@ import 'package:path/path.dart' as p;
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/storage/file_manager.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/import_providers.dart';
 import '../../application/providers/player_providers.dart';
@@ -36,8 +39,12 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
     required AudioEntry entry,
     bool allowCoverImport = false,
   }) {
+    final tokens = AppearanceTokenCatalog.player(
+      ProviderScope.containerOf(context).read(appAppearanceProvider),
+    );
     return showModalBottomSheet(
       context: context,
+      backgroundColor: tokens.sheetBackground,//当前弹框页面的背景
       builder:
           (_) => SubtitleCoverImportSheet(
             entry: entry,
@@ -149,6 +156,10 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = AppearanceTokenCatalog.player(
+      ref.watch(appAppearanceProvider),
+    );
+
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.only(bottom: 16),
@@ -171,7 +182,7 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
                   GestureDetector(
                     onTap: () => ImportInstructionSheet.show(context),
                     child: AppIcons.icon(
-                      AppIcons.search01,
+                      AppIcons.help,
                       size: 22,
                       color: const Color(0xFF79747E),
                     ),
@@ -184,17 +195,20 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
             _ImportOption(
               svgPath: AppIcons.subtitle,
               label: '字幕',
+              tokens: tokens,
               onTap: () => _onTap(context, ref, _ManualImportType.subtitle),
             ),
             _ImportOption(
               svgPath: AppIcons.translate,
               label: '台本',
+              tokens: tokens,
               onTap: () => _onTap(context, ref, _ManualImportType.script),
             ),
             if (allowCoverImport)
               _ImportOption(
                 svgPath: AppIcons.changeCover,
                 label: '封面',
+                tokens: tokens,
                 onTap: () => _onTap(context, ref, _ManualImportType.cover),
               ),
           ],
@@ -518,11 +532,13 @@ class _ImportOption extends StatelessWidget {
   const _ImportOption({
     required this.svgPath,
     required this.label,
+    required this.tokens,
     required this.onTap,
   });
 
   final String svgPath;
   final String label;
+  final PlayerAppearanceTokens tokens;
   final VoidCallback onTap;
 
   @override
@@ -530,7 +546,7 @@ class _ImportOption extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Material(
-        color: const Color(0xFFF5F5F5),
+        color: tokens.sheetOptionCardBackground,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: onTap,
@@ -542,14 +558,14 @@ class _ImportOption extends StatelessWidget {
                 AppIcons.icon(
                   svgPath,
                   size: 24,
-                  color: const Color(0xFF49454F),
+                  color: tokens.sheetActionIconColor,
                 ),
                 const SizedBox(width: 12),
                 Text(
                   label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 16,
-                    color: Color(0xFF1C1B1F),
+                    color: tokens.sheetPrimaryText,
                   ),
                 ),
               ],

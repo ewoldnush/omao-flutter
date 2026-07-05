@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../controller_assets.dart';
 import 'controller_strength_slider.dart';
 
@@ -10,7 +13,7 @@ class ControllerWaveformItemData {
   final bool isEmpty;
 }
 
-class ControllerSettingCard extends StatefulWidget {
+class ControllerSettingCard extends ConsumerStatefulWidget {
   const ControllerSettingCard({
     required this.title,
     required this.headerIconAsset,
@@ -45,10 +48,11 @@ class ControllerSettingCard extends StatefulWidget {
   final void Function(int pageIndex, int itemIndex) onWaveformSelected;
 
   @override
-  State<ControllerSettingCard> createState() => _ControllerSettingCardState();
+  ConsumerState<ControllerSettingCard> createState() =>
+      _ControllerSettingCardState();
 }
 
-class _ControllerSettingCardState extends State<ControllerSettingCard> {
+class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
   late final PageController _pageController;
   late int _currentPageIndex;
 
@@ -76,10 +80,14 @@ class _ControllerSettingCardState extends State<ControllerSettingCard> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AppearanceTokenCatalog.controller(
+      ref.watch(appAppearanceProvider),
+    );
+
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         image: DecorationImage(
-          image: AssetImage(ControllerAssets.settingBackground),
+          image: AssetImage(tokens.settingCardBackgroundAsset),
           fit: BoxFit.fill,
           opacity: 0.74,
         ),

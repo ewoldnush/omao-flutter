@@ -3,14 +3,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../application/providers/sort_providers.dart';
 
 class SortBottomSheet extends ConsumerWidget {
   const SortBottomSheet({super.key});
 
   static Future<void> show(BuildContext context) {
+    final tokens = AppearanceTokenCatalog.player(
+      ProviderScope.containerOf(context).read(appAppearanceProvider),
+    );
     return showModalBottomSheet(
       context: context,
+      backgroundColor: tokens.sheetBackground,// 当前弹框页面的背景是
       builder: (_) => const SortBottomSheet(),
     );
   }
@@ -18,6 +25,9 @@ class SortBottomSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentMode = ref.watch(sortModeNotifierProvider);
+    final tokens = AppearanceTokenCatalog.player(
+      ref.watch(appAppearanceProvider),
+    );
 
     return SafeArea(
       child: Padding(
@@ -45,7 +55,7 @@ class SortBottomSheet extends ConsumerWidget {
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w500,
-                        color: AppColors.primary,
+                        color: Color(0xFF79747E),
                       ),
                     ),
                   ),
@@ -57,6 +67,7 @@ class SortBottomSheet extends ConsumerWidget {
               svgPath: AppIcons.sortAlphaAZ,
               label: '按字母A-Z排序',
               isSelected: currentMode == SortMode.alphabeticalAsc,
+              tokens: tokens,
               onTap: () {
                 ref
                     .read(sortModeNotifierProvider.notifier)
@@ -67,6 +78,7 @@ class SortBottomSheet extends ConsumerWidget {
               svgPath: AppIcons.sortAlphaZA,
               label: '按字母Z-A排序',
               isSelected: currentMode == SortMode.alphabeticalDesc,
+              tokens: tokens,
               onTap: () {
                 ref
                     .read(sortModeNotifierProvider.notifier)
@@ -77,6 +89,7 @@ class SortBottomSheet extends ConsumerWidget {
               svgPath: AppIcons.sortUp,
               label: '按时间正序',
               isSelected: currentMode == SortMode.timeAsc,
+              tokens: tokens,
               onTap: () {
                 ref
                     .read(sortModeNotifierProvider.notifier)
@@ -87,6 +100,7 @@ class SortBottomSheet extends ConsumerWidget {
               svgPath: AppIcons.sortDown,
               label: '按时间倒序',
               isSelected: currentMode == SortMode.timeDesc,
+              tokens: tokens,
               onTap: () {
                 ref
                     .read(sortModeNotifierProvider.notifier)
@@ -105,23 +119,35 @@ class _SortOption extends StatelessWidget {
     required this.svgPath,
     required this.label,
     required this.isSelected,
+    required this.tokens,
     required this.onTap,
   });
 
   final String svgPath;
   final String label;
   final bool isSelected;
+  final PlayerAppearanceTokens tokens;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: AppIcons.icon(svgPath, size: 24, color: isSelected ? AppColors.primary : const Color(0xFF49454F)),
+      leading: AppIcons.icon(
+        svgPath,
+        size: 24,
+        color:
+            isSelected
+                ? AppColors.primary
+                : tokens.sheetActionIconColor,
+      ),
       title: Text(
         label,
         style: TextStyle(
           fontSize: 16,
-          color: isSelected ? AppColors.primary : const Color(0xFF1C1B1F),
+          color:
+              isSelected
+                  ? AppColors.primary
+                  : tokens.sheetPrimaryText,
         ),
       ),
       onTap: onTap,

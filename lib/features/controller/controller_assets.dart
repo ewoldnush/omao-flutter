@@ -6,6 +6,8 @@ class ControllerAssets {
   ControllerAssets._();
 
   static const background = Color(0xFFEAEAEA);
+  /// 暗色模式 Scaffold 背景（Phase 1 示例，由 AppearanceTokenCatalog 使用）。
+  static const backgroundDark = Color(0xFF181818);
   static const background2 = Color(0xFFD8D5DC);
   static const accent = Color(0xFF6A53A7);
   static const bodyText = Color(0xFF797979);
@@ -22,10 +24,14 @@ class ControllerAssets {
   static const shopEntry = 'assets/figma/controller/icon_go_shop.png';
   static const searchLoading =
       'assets/figma/controller/icon_search_loading.png';
+  static const searchLoadingDark =
+      'assets/figma/controller/icon_search_loading_dark.png';
   static const bluetoothLogo = 'assets/figma/controller/icon_blue_logo.png';
 
   static const deviceStatusBackground =
       'assets/figma/controller/icon_control_status_bg.png';
+  static const deviceStatusBackgroundDark =
+      'assets/figma/controller/icon_control_status_bg_dark.png';
   static const deviceLogo = 'assets/figma/controller/icon_device_logo.png';
   static const power = 'assets/figma/controller/icon_power.png';
   static const edit = 'assets/figma/controller/icon_edit.png';
@@ -39,6 +45,8 @@ class ControllerAssets {
       'assets/figma/controller/icon_gradient_sliding_bg.png';
   static const settingBackground =
       'assets/figma/controller/icon_control_setting_bg.png';
+  static const settingBackgroundDark =
+      'assets/figma/controller/icon_control_setting_bg_dark.png';
   static const cardSetting = 'assets/figma/controller/icon_card_setting.png';
   static const settingLineTop =
       'assets/figma/controller/icon_setting_card_line1.png';

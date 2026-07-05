@@ -1,20 +1,37 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 
-class ImportInstructionSheet extends StatelessWidget {
+/// 导入提示弹框
+class ImportInstructionSheet extends ConsumerWidget {
   const ImportInstructionSheet({super.key});
 
   static Future<bool?> show(BuildContext context) {
+    final tokens = AppearanceTokenCatalog.player(
+      ProviderScope.containerOf(context).read(appAppearanceProvider),
+    );
     return showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: tokens.secondarySheetBackground,
       builder: (_) => const ImportInstructionSheet(),
     );
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = AppearanceTokenCatalog.player(
+      ref.watch(appAppearanceProvider),
+    );
+    final bodyStyle = TextStyle(
+      fontSize: 14,
+      height: 1.6,
+      color: tokens.sheetPrimaryText,
+    );
+
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
@@ -22,35 +39,35 @@ class ImportInstructionSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               '导入说明',
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
-                color: Color(0xFF79747E),
+                color: tokens.sheetPrimaryText,
               ),
             ),
             const SizedBox(height: 12),
             const Divider(height: 1),
             const SizedBox(height: 20),
-            const Text(
+            Text(
               '当前支持导入的类型包括媒体文件（音频、视频、字幕/歌词、封面、台本）以及压缩包。压缩包会先进入预览，再导入用户勾选的文件。',
-              style: TextStyle(fontSize: 14, height: 1.6),
+              style: bodyStyle,
             ),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               '当前支持导入的视频，实际上为提取视频中的音频，并在app中存为音频格式',
-              style: TextStyle(fontSize: 14, height: 1.6),
+              style: bodyStyle,
             ),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               '字幕/歌词、封面、台本会按名称自动匹配到对应的音频，匹配不到的资源不会单独导入。',
-              style: TextStyle(fontSize: 14, height: 1.6),
+              style: bodyStyle,
             ),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               '导入的资源中必须至少包含一个音频或视频；普通文件导入仅支持选择同一级目录内的文件。',
-              style: TextStyle(fontSize: 14, height: 1.6),
+              style: bodyStyle,
             ),
             const SizedBox(height: 32),
             SizedBox(

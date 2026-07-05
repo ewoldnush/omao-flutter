@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/features/controller/data/controller_debug_waveform_presets.dart';
 import '../../../../core/error/omao_exception.dart';
-import '../../controller_assets.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../data/controller_waveform_config_codec.dart';
 import '../../domain/models/favorite_slot.dart';
@@ -16,8 +18,10 @@ import '../widgets/edit_waveforms_channel_tabs.dart';
 import '../widgets/edit_waveforms_common_waveforms_section.dart';
 import '../widgets/edit_waveforms_preset_panel.dart';
 import '../widgets/new_waveform_dialog.dart';
+import '../widgets/waveform_editor_page_background.dart';
 // import 'new_waveform_screen.dart';
 
+/// 配置常用波形页面，点击摇摆设置进入
 class EditWaveformsMainScreen extends ConsumerStatefulWidget {
   const EditWaveformsMainScreen({
     this.initialChannel = WaveformChannel.swing,
@@ -45,20 +49,16 @@ class _EditWaveformsMainScreenState
   Widget build(BuildContext context) {
     final favoriteSlotsAsync = ref.watch(favoriteSlotsProvider);
     final waveformsAsync = ref.watch(waveformsProvider);
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return Scaffold(
+    return AppearanceScope.controller(
+      mode: appearanceMode,
+      tokens: controllerTokens,
+      child: Scaffold(
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: false,
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-
-            colors: [Color(0xFF8C7ABF), Color.fromRGBO(250, 250, 250, 0.98)],
-            stops: [0.0, 0.6],
-          ),
-        ),
+      body: WaveformEditorPageBackground(
         child: favoriteSlotsAsync.when(
           loading: () => const SafeArea(child: Center()),
           error:
@@ -172,33 +172,35 @@ class _EditWaveformsMainScreenState
                         const SizedBox(height: 14),
                         Expanded(
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(24),
-                            child: SingleChildScrollView(
-                              physics: const BouncingScrollPhysics(),
-                              child: Column(
-                                children: [
-                                  EditWaveformsPresetPanel(
-                                    officialPresets: officialPresets,
-                                    customPresets: customPresets,
-                                    configuredWaveformIds:
-                                        configuredWaveformIds,
-                                    onOfficialPresetTap:
-                                        (waveform) => _addWaveformToCurrentPage(
-                                          channel: currentChannel,
-                                          waveform: waveform,
-                                        ),
-                                    onCustomPresetAddTap:
-                                        (waveform) => _addWaveformToCurrentPage(
-                                          channel: currentChannel,
-                                          waveform: waveform,
-                                        ),
-                                    onCustomPresetTap:
-                                        (waveform) =>
-                                            _openCustomWaveformEditor(waveform),
-                                    onCreateTap: _showNewWaveformDialog,
-                                  ),
-                                  const SizedBox(height: 20),
-                                ],
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(24),
+                            ),
+                            child: ColoredBox(
+                              color: controllerTokens.waveformEditPanelBackground,
+                              child: SingleChildScrollView(
+                                physics: const BouncingScrollPhysics(),
+                                child: EditWaveformsPresetPanel(
+                                  officialPresets: officialPresets,
+                                  customPresets: customPresets,
+                                  configuredWaveformIds:
+                                      configuredWaveformIds,
+                                  onOfficialPresetTap:
+                                      (waveform) =>
+                                          _addWaveformToCurrentPage(
+                                            channel: currentChannel,
+                                            waveform: waveform,
+                                          ),
+                                  onCustomPresetAddTap:
+                                      (waveform) =>
+                                          _addWaveformToCurrentPage(
+                                            channel: currentChannel,
+                                            waveform: waveform,
+                                          ),
+                                  onCustomPresetTap:
+                                      (waveform) =>
+                                          _openCustomWaveformEditor(waveform),
+                                  onCreateTap: _showNewWaveformDialog,
+                                ),
                               ),
                             ),
                           ),
@@ -206,12 +208,10 @@ class _EditWaveformsMainScreenState
                         Container(
                           padding: const EdgeInsets.fromLTRB(20, 12, 20, 36),
                           decoration: BoxDecoration(
-                            color: ControllerAssets.editBgBackground,
+                            color: controllerTokens.waveformEditPanelBackground,
                             border: Border(
                               top: BorderSide(
-                                color: const Color(
-                                  0xFFDFDFDF,
-                                ).withValues(alpha: 0.5),
+                                color: controllerTokens.waveformEditSectionBorderColor,
                               ),
                             ),
                           ),
@@ -220,7 +220,9 @@ class _EditWaveformsMainScreenState
                               Expanded(
                                 child: _ActionButton(
                                   label: '取消',
-                                  backgroundColor: const Color(0xFFD9D9DA),
+                                  backgroundColor:
+                                      controllerTokens
+                                          .waveformEditCancelButtonBackground,
                                   textColor: const Color(0xFF777777),
                                   onTap: () => Navigator.of(context).maybePop(),
                                 ),
@@ -256,6 +258,7 @@ class _EditWaveformsMainScreenState
                 },
               ),
         ),
+      ),
       ),
     );
   }

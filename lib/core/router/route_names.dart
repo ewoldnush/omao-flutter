@@ -18,7 +18,7 @@ class RouteNames {
   static const controller = 'controller';
   static const editWaveformsMain = 'edit-waveforms-main';
   static const newWaveform = 'new-waveform';
-  static const waveformEditor = 'waveform-editor';
+  // static const waveformEditor = 'waveform-editor';
   static const story = 'story';
   static const storyScene = 'story-scene';
   static const profile = 'profile';
