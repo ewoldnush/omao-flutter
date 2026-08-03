@@ -76,7 +76,7 @@ class ResonanceScreen extends ConsumerWidget {
                             begin: Alignment.bottomCenter,
                             end: Alignment.topCenter,
                             colors: [
-                              playerTokens.resonanceContentGradientBottom.withValues(alpha: 0.2),//这里暗色模式背景为顶部 #A695B4、底部#181818
+                              playerTokens.resonanceContentGradientBottom.withValues(alpha: 0.2),
                               playerTokens.resonanceContentGradientTop.withValues(alpha: 0.2),
 
                               // const Color(0xFFA695B4).withValues(alpha: 0.3),

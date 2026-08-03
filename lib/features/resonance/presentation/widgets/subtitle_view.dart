@@ -3,11 +3,13 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:omao_app/core/storage/app_storage.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
 
+// 播放器字幕相关
 class SubtitleView extends ConsumerStatefulWidget {
   const SubtitleView({super.key, this.onImportTap});
 
@@ -275,14 +277,24 @@ class _SubtitleViewState extends ConsumerState<SubtitleView> {
                                             isActive || isSeekTarget
                                                 ? FontWeight.w600
                                                 : FontWeight.w400,
+                                        // 播放器页面滚动字幕
                                         color:
-                                            isActive
-                                                ? const Color(0xFF4A4A4A)
-                                                : isSeekTarget
-                                                ? const Color(0xFF4A4A4A)
-                                                : const Color(
-                                                  0xFF4A4A4A,
-                                                ).withValues(alpha: 0.28),
+                                            AppStorage.isDarkOpen?
+                                              isActive
+                                                  ? const Color(0xFFFFFFFF).withValues(alpha: 0.68)
+                                                  : isSeekTarget
+                                                  ? const Color(0xFFFFFFFF).withValues(alpha: 0.3)
+                                                  : const Color(
+                                                0xFFFFFFFF,
+                                              ).withValues(alpha: 0.15)
+                                              :
+                                              isActive
+                                                  ? const Color(0xFF4A4A4A)
+                                                  : isSeekTarget
+                                                  ? const Color(0xFF4A4A4A)
+                                                  : const Color(
+                                                    0xFF4A4A4A,
+                                                  ).withValues(alpha: 0.28),
                                       ),
                                     ),
                                     if (translationEnabled &&

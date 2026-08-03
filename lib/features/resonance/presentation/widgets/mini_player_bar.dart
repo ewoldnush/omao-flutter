@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/storage/app_storage.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
@@ -48,10 +49,11 @@ class MiniPlayerBar extends ConsumerStatefulWidget {
             gradient: LinearGradient(
               begin: Alignment.bottomCenter,
               end: Alignment.topCenter,
-              colors: [
-                AppColors.background,
-                AppColors.background.withValues(alpha: 0),
-              ],
+              colors: AppStorage.isDarkOpen?[
+                const Color(0xFF18181A),
+                const Color(0xFF18181A).withValues(alpha: 0),
+              ]:[AppColors.background,
+                AppColors.background.withValues(alpha: 0),],
             ),
           ),
         ),
