@@ -20,6 +20,7 @@ class PlayerAppearanceTokens {
     required this.sheetBackground,
     required this.sheetOptionCardBackground,
     required this.sheetPrimaryText,
+    required this.sheetTopPrimaryText,
     required this.sheetActionIconColor,
     required this.secondarySheetBackground,
     required this.devicePanelCardBackground,
@@ -77,6 +78,9 @@ class PlayerAppearanceTokens {
 
   /// 弹框主文案色。
   final Color sheetPrimaryText;
+
+  /// 弹框主顶部短线颜色
+  final Color sheetTopPrimaryText;
 
   /// 弹框列表项图标色。
   final Color sheetActionIconColor;
@@ -136,6 +140,7 @@ class PlayerAppearanceTokens {
     sheetBackground: Color(0xFFFFFFFF),
     sheetOptionCardBackground: Color(0xFFF5F5F5),
     sheetPrimaryText: Color(0xFF1C1B1F),
+    sheetTopPrimaryText: Color(0xFFDBD4EE),
     sheetActionIconColor: Color(0xFF49454F),
     secondarySheetBackground: Color(0xFFF5F5F5),
     devicePanelCardBackground: Color(0xFFFFFFFF),
@@ -171,6 +176,7 @@ class PlayerAppearanceTokens {
     sheetBackground: Color(0xFF242428),
     sheetOptionCardBackground: Color(0xFF2E2E33),
     sheetPrimaryText: Color(0xEBFFFFFF),
+    sheetTopPrimaryText: Color(0xEB3C3A3F),
     sheetActionIconColor: Color(0xEBFFFFFF),
     secondarySheetBackground: Color(0xFF242428),
     devicePanelCardBackground: Color(0xEB2E2E33),
@@ -184,7 +190,8 @@ class PlayerAppearanceTokens {
     switchOpenAsset: 'assets/figma/icons/icon_open_dark.png',
     switchCloseAsset: 'assets/figma/icons/icon_close_dark.png',
     listItemTitleUnselectedColor: Color(0xFFE8DFF9),
-    listItemSubtitleUnselectedColor: Color(0xFFE8DFF9),
+    // listItemSubtitleUnselectedColor: Color(0xFFE8DFF9),
+    listItemSubtitleUnselectedColor: Color(0xFF8F76BF),
     timerWheelUnselectedTextColor: Color(0x94FFFFFF),
     sheetCancelButtonBackground: Color(0xFF3A3A3F),
   );

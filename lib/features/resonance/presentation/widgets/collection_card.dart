@@ -53,7 +53,7 @@ class CollectionCard extends StatelessWidget {
                       count: collection.entryCount,
                       textStyle: const TextStyle(
                         fontSize: 12,
-                        color: Color(0xCCFFFFFF),
+                        color: Colors.white,
                         height: 18 / 12,
                       ),
                       countColor: Colors.white,

@@ -6,13 +6,11 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../shared/widgets/omao_toast.dart';
-import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
-import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/resonance_providers.dart';
 import '../../application/services/export_service.dart';
@@ -90,7 +88,10 @@ class AudioEntryActionSheet extends ConsumerWidget {
                 ],
               ),
             ),
-            const Divider(height: 1, indent: 20, endIndent: 20),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 20, vertical: 0),
+              child: Divider(height: 1, thickness: 0.5, color: Color(0x44FFFFFF)),
+            ),
             _ActionItem(
               svgPath: AppIcons.exportIcon,
               label: '导出',

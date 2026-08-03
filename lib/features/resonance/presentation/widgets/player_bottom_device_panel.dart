@@ -201,7 +201,7 @@ class _PlayerBottomDevicePanelState
                           width: 40,
                           height: 6,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFDBD4EE),
+                            color: playerTokens.sheetTopPrimaryText,
                             borderRadius: BorderRadius.circular(6),
                           ),
                         ),

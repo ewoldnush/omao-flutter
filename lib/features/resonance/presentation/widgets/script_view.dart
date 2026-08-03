@@ -5,6 +5,7 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../../core/storage/app_storage.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/resonance_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
@@ -202,7 +203,6 @@ class _PdfScriptViewState extends State<_PdfScriptView> {
 
 class _EmptyState extends StatelessWidget {
   const _EmptyState();
-
   @override
   Widget build(BuildContext context) {
     return Center(
@@ -214,7 +214,9 @@ class _EmptyState extends StatelessWidget {
           style: TextStyle(
             fontSize: 14,
             height: 1.45,
-            color: const Color(0xFF4A4A4A).withValues(alpha: 0.45),
+            color: AppStorage.isDarkOpen
+                ? Colors.white.withValues(alpha: 0.45)
+                : const Color(0xFF4A4A4A).withValues(alpha: 0.45),
           ),
         ),
       ),

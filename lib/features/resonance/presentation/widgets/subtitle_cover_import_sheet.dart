@@ -190,7 +190,10 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
                 ],
               ),
             ),
-            const Divider(height: 1),
+            const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20, vertical: 0),
+                child: Divider(height: 1, thickness: 0.5, color: Color(0x44FFFFFF)),
+            ),
             const SizedBox(height: 8),
             _ImportOption(
               svgPath: AppIcons.subtitle,

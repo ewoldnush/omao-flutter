@@ -375,7 +375,8 @@ class ResonanceScreen extends ConsumerWidget {
               tabAlignment: TabAlignment.start,
               padding: EdgeInsets.zero,
               labelPadding: EdgeInsets.symmetric(horizontal: 14),
-              labelColor: Color(0xFF6A53A7),
+              // labelColor: Color(0xFF6A53A7),
+              labelColor: Color(0xFF8F76BF),
               unselectedLabelColor: Colors.white,
               labelStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
               unselectedLabelStyle: TextStyle(

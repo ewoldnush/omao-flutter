@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/error/omao_exception.dart';
+import '../../../../core/storage/app_storage.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
@@ -17,7 +18,6 @@ import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/marquee_text.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
-import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../application/providers/player_providers.dart';
@@ -708,16 +708,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     required String title,
     required String artist,
   }) {
-    const titleStyle = TextStyle(
+    var titleStyle = TextStyle(
       fontSize: 16,
       fontWeight: FontWeight.w500,
       height: 1.0,
-      color: Colors.black,
+      // color: Colors.black,
+      color: AppStorage.isDarkOpen
+          ? Colors.white.withValues(alpha: 0.85)
+          : Colors.black,
     );
-    const artistStyle = TextStyle(
+    final artistStyle = TextStyle(
       fontSize: 11,
       height: 1.0,
-      color: Colors.white,
+      color: Colors.white.withValues(alpha: 0.9),
     );
     final titleSlotHeight = MarqueeText.compactLineHeightFor(titleStyle);
     final artistSlotHeight = MarqueeText.compactLineHeightFor(artistStyle);
@@ -773,10 +776,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Widget _buildSongMeta({required String title, required String artist}) {
-    const titleStyle = TextStyle(
+    var titleStyle = TextStyle(
       fontSize: 24,
       fontWeight: FontWeight.w500,
-      color: Colors.black,
+      color: AppStorage.isDarkOpen
+          ? Colors.white.withValues(alpha: 0.65)
+          : Colors.black,
     );
     const artistStyle = TextStyle(
       fontSize: 14,
