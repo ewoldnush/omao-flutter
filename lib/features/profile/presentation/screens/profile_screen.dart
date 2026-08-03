@@ -232,13 +232,14 @@ class ProfileScreen extends ConsumerWidget {
     await ref.read(appAppearanceProvider.notifier).setMode(nextMode);
     if (!context.mounted) return;
     // 2. 读取本地标记，判断是否已经弹过该弹框
-    final hasOpened = AppStorage.isDarkOpen;
-    if (hasOpened) return; // 已经弹过，本次不再弹
+    final isFirst = AppStorage.getFirstDark();
+    await AppStorage.saveDark(!isDarkMode);
+    if (await isFirst) return; // 已经弹过，本次不再弹
     await showAppearanceModeChangedDialog(
       context,
       isDarkEnabled: nextMode.isDark,
     );
-    await AppStorage.saveDark(true);
+    await AppStorage.saveFirstDark(true);
   }
 
   Widget _buildHeader(
