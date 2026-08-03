@@ -10,8 +10,8 @@ Future<void> showAppearanceModeChangedDialog(
   final title = isDarkEnabled ? '暗色模式已开启' : '暗色模式已关闭';
   final message =
       isDarkEnabled
-          ? '沉浸播放与自由控制功能已调整为暗色模式'
-          : '沉浸播放与自由控制功能已调整为亮色模式';
+          ? '沉浸播放与自由控制功能\n已调整为暗色模式'
+          : '沉浸播放与自由控制功能\n已调整为亮色模式';
 
   return showDialog<void>(
     context: context,
@@ -29,7 +29,7 @@ Future<void> showAppearanceModeChangedDialog(
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF262333),
+                    color: Color(0xFF6A53A7),
                   ),
                 ),
                 const SizedBox(height: 18),
@@ -37,17 +37,24 @@ Future<void> showAppearanceModeChangedDialog(
                   message,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 18,
                     height: 1.45,
                     fontWeight: FontWeight.w500,
-                    color: Color(0xFF4F4A59),
+                    color: Color(0xFF797979),
                   ),
                 ),
                 const SizedBox(height: 24),
-                OmaoDialogActionButton(
-                  label: '确定',
-                  filled: true,
-                  onTap: () => Navigator.of(dialogContext).pop(),
+                // 使用 Align + FractionallySizedBox 缩短按钮宽度并居中
+                Align(
+                  alignment: Alignment.center,
+                  child: FractionallySizedBox(
+                    widthFactor: 0.5, // 宽度设为原来的 50%，你可以按需调整 (如 0.6, 0.4)
+                    child: OmaoDialogActionButton(
+                      label: '确定',
+                      filled: true,
+                      onTap: () => Navigator.of(dialogContext).pop(),
+                    ),
+                  ),
                 ),
               ],
             ),

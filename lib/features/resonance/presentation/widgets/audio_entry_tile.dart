@@ -24,6 +24,7 @@ class AudioEntryTile extends ConsumerWidget {
     this.showMoreButton = true,
     this.selectionMode = false,
     this.selected = false,
+    this.isCollection = false,//用于控制集合页面的item不展示暗色模式
   });
 
   final AudioEntry entry;
@@ -34,6 +35,7 @@ class AudioEntryTile extends ConsumerWidget {
   final bool showMoreButton;
   final bool selectionMode;
   final bool selected;
+  final bool isCollection;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -46,11 +48,11 @@ class AudioEntryTile extends ConsumerWidget {
       ref.watch(appAppearanceProvider),
     );
     final textColor =
-        effectiveSelected || isCurrent
+        effectiveSelected || isCurrent || isCollection
             ? AppColors.primary
             : tokens.listItemTitleUnselectedColor;
     final subColor =
-        effectiveSelected || isCurrent
+        effectiveSelected || isCurrent || isCollection
             ? AppColors.primary.withValues(alpha: 0.72)
             : tokens.listItemSubtitleUnselectedColor;
     final selectionDecoration =

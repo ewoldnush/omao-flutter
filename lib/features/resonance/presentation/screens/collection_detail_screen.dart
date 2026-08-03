@@ -418,6 +418,7 @@ class CollectionDetailScreen extends ConsumerWidget {
                                 collectionId: collectionId,
                               );
                             },
+                            isCollection: true,
                           ),
                       ],
                     ),

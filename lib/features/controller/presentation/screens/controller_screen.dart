@@ -8,6 +8,7 @@ import 'package:omao_app/core/router/route_names.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
+import '../../../../core/storage/app_storage.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
@@ -338,6 +339,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
             ),
           ),
         ),
+        if(!AppStorage.isDarkOpen)
         Positioned(
           top: -20,
           left: 0,

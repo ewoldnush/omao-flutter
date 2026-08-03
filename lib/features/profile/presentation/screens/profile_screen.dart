@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/router/route_names.dart';
+import '../../../../core/storage/app_storage.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../core/theme/appearance/app_appearance_mode.dart';
@@ -81,6 +82,14 @@ class ProfileScreen extends ConsumerWidget {
                                   RouteNames.accountSecurity,
                                 ),
                           ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 20),
+                            child: Divider(
+                              height: 1,
+                              thickness: 0.5,
+                              color: Color(0x668988AB),
+                            ),
+                          ),
                           ProfileMenuItem(
                             icon: Icons.dark_mode_outlined,
                             svgPath: AppIcons.vector,
@@ -107,14 +116,6 @@ class ProfileScreen extends ConsumerWidget {
                             title: '设备验证&激活',
                             showDivider: false,
                             onTap: () => DeviceActivationDialog.show(context),
-                          ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 20),
-                            child: Divider(
-                              height: 1,
-                              thickness: 0.5,
-                              color: Color(0x668988AB),
-                            ),
                           ),
                           ProfileMenuItem(
                             icon: Icons.file_download_outlined,
@@ -230,10 +231,14 @@ class ProfileScreen extends ConsumerWidget {
         isDarkMode ? AppAppearanceMode.light : AppAppearanceMode.dark;
     await ref.read(appAppearanceProvider.notifier).setMode(nextMode);
     if (!context.mounted) return;
+    // 2. 读取本地标记，判断是否已经弹过该弹框
+    final hasOpened = AppStorage.isDarkOpen;
+    if (hasOpened) return; // 已经弹过，本次不再弹
     await showAppearanceModeChangedDialog(
       context,
       isDarkEnabled: nextMode.isDark,
     );
+    await AppStorage.saveDark(true);
   }
 
   Widget _buildHeader(
