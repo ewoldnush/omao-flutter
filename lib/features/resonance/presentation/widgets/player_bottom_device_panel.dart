@@ -152,7 +152,7 @@ class _PlayerBottomDevicePanelState
               ? Duration.zero
               : const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
-      height: panelHeight,
+      height: !showExpanded ? panelHeight + 24 : panelHeight,
       width: double.infinity,
       clipBehavior: Clip.hardEdge,
       decoration: BoxDecoration(
@@ -240,7 +240,7 @@ class _PlayerBottomDevicePanelState
                           )
                         else
                           Padding(
-                            padding: const EdgeInsets.only(top: 4),
+                            padding: const EdgeInsets.only(top: 12, bottom: 12),
                             child: _buildDevicePanelButton(
                               label: actionLabel,
                               enabled: actionEnabled,
