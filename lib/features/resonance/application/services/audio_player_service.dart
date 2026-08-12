@@ -24,6 +24,14 @@ class AudioPlayerService {
   VoidCallback? _onSkipToNext;
   VoidCallback? _onSkipToPrevious;
   StreamSubscription<PlaybackEvent>? _playbackErrorSubscription;
+  StreamSubscription<AudioInterruptionEvent>? _interruptionSubscription;
+  StreamSubscription<void>? _becomingNoisySubscription;
+
+  /// 仅当系统打断导致 pause 时为 true；用户/定时关闭 pause 会清掉，避免误续播。
+  bool _playInterrupted = false;
+
+  /// 自动切歌间隙：对外仍报 loading+playing，降低 iOS 撤掉 Now Playing / 挂起 Dart 的概率。
+  bool _transitionKeepAlive = false;
 
   AudioPlayer get player => _player;
 
@@ -47,10 +55,26 @@ class AudioPlayerService {
   Future<void> _doInitialize() async {
     try {
       final session = await AudioSession.instance;
-      await session.configure(const AudioSessionConfiguration.speech());
+      await session.configure(const AudioSessionConfiguration.music());
+
+      _interruptionSubscription ??= session.interruptionEventStream.listen((
+        event,
+      ) {
+        unawaited(_handleInterruption(event));
+      });
+      _becomingNoisySubscription ??= session.becomingNoisyEventStream.listen((
+        _,
+      ) {
+        // 拔出耳机等：暂停，且不标记为系统打断（不会自动续播）。
+        unawaited(pause());
+      });
 
       _globalAudioHandlerFuture ??= AudioService.init(
-        builder: () => OmaoAudioHandler(_player),
+        builder:
+            () => OmaoAudioHandler(
+              _player,
+              keepAlive: () => _transitionKeepAlive,
+            ),
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.omao.audio',
           androidNotificationChannelName: 'OMAO Playback',
@@ -64,6 +88,8 @@ class AudioPlayerService {
       _audioHandler = await _globalAudioHandlerFuture!;
       _audioHandler.onSkipToNext = _onSkipToNext;
       _audioHandler.onSkipToPrevious = _onSkipToPrevious;
+      _audioHandler.onPlayRequested = play;
+      _audioHandler.onPauseRequested = pause;
       _playbackErrorSubscription ??= _player.playbackEventStream.listen(
         (_) {},
         onError: (Object error, StackTrace stackTrace) {
@@ -91,6 +117,53 @@ class AudioPlayerService {
     }
   }
 
+  /// 曲终自动切歌前调用：先同步保活，再激活 session。
+  Future<void> beginTransitionKeepAlive() async {
+    _transitionKeepAlive = true;
+    if (_initialized) {
+      _audioHandler.rebroadcast();
+    }
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        'beginTransitionKeepAlive setActive failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  void endTransitionKeepAlive() {
+    if (!_transitionKeepAlive) return;
+    _transitionKeepAlive = false;
+    _audioHandler.rebroadcast();
+  }
+
+  Future<void> _handleInterruption(AudioInterruptionEvent event) async {
+    if (event.begin) {
+      if (_player.playing || _transitionKeepAlive) {
+        _playInterrupted = true;
+        _transitionKeepAlive = false;
+        await _player.pause();
+      }
+      return;
+    }
+
+    // 打断结束：仅恢复「因系统打断而暂停」的播放；定时关闭/用户 pause 不会置位。
+    if (!_playInterrupted) return;
+    _playInterrupted = false;
+
+    switch (event.type) {
+      case AudioInterruptionType.pause:
+      case AudioInterruptionType.duck:
+        await play();
+      case AudioInterruptionType.unknown:
+        break;
+    }
+  }
+
   void setSkipHandlers({
     VoidCallback? onSkipToNext,
     VoidCallback? onSkipToPrevious,
@@ -103,7 +176,11 @@ class AudioPlayerService {
     }
   }
 
-  Future<Duration?> setSource(AudioEntry entry) async {
+  /// [skipValidation]：自动切歌时跳过文件头校验，缩短后台静默窗。
+  Future<Duration?> setSource(
+    AudioEntry entry, {
+    bool skipValidation = false,
+  }) async {
     String path = '';
     try {
       path = entry.filePath.trim();
@@ -111,10 +188,12 @@ class AudioPlayerService {
         throw Exception('音频路径为空');
       }
 
-      await ResonanceMediaSupport.ensureLikelyPlayableMediaFile(
-        path,
-        label: '音频文件',
-      );
+      if (!skipValidation) {
+        await ResonanceMediaSupport.ensureLikelyPlayableMediaFile(
+          path,
+          label: '音频文件',
+        );
+      }
 
       final duration = await _player.setFilePath(path);
       _audioHandler.mediaItem.add(
@@ -133,12 +212,6 @@ class AudioPlayerService {
       );
       return duration;
     } catch (e, st) {
-      // await MediaPathDiagnostics.logMissingMediaPath(
-      //   storedPath: path,
-      //   entryId: entry.id,
-      //   entryTitle: entry.title,
-      //   reason: 'playback',
-      // );
       AppLogger().error(
         'Failed to set source, path=$path',
         error: e,
@@ -172,10 +245,16 @@ class AudioPlayerService {
   }
 
   Future<void> play() async {
+    if (_player.processingState == ProcessingState.completed) {
+      await _player.seek(Duration.zero);
+    }
     await _player.play();
   }
 
   Future<void> pause() async {
+    // 主动暂停（含定时关闭）→ 不允许打断结束后自动续播。
+    _playInterrupted = false;
+    _transitionKeepAlive = false;
     await _player.pause();
   }
 
@@ -184,6 +263,8 @@ class AudioPlayerService {
   }
 
   Future<void> stop() async {
+    _playInterrupted = false;
+    _transitionKeepAlive = false;
     await _player.stop();
   }
 
@@ -207,6 +288,8 @@ class AudioPlayerService {
   }
 
   Future<void> dispose() async {
+    await _interruptionSubscription?.cancel();
+    await _becomingNoisySubscription?.cancel();
     await _playbackErrorSubscription?.cancel();
     await _playbackErrorController.close();
     await _player.dispose();
@@ -216,20 +299,51 @@ class AudioPlayerService {
 /// Bridges system media controls (lock screen, notification) to the app.
 class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer _player;
+  final bool Function() keepAlive;
 
-  OmaoAudioHandler(this._player) {
+  OmaoAudioHandler(this._player, {required this.keepAlive}) {
     _player.playbackEventStream.listen(_broadcastState);
   }
 
   VoidCallback? onSkipToNext;
   VoidCallback? onSkipToPrevious;
+  Future<void> Function()? onPlayRequested;
+  Future<void> Function()? onPauseRequested;
+
+  void rebroadcast() {
+    _broadcastState(_player.playbackEvent);
+  }
 
   void _broadcastState(PlaybackEvent event) {
+    final alive = keepAlive();
+    final processing = _player.processingState;
+    final playing = _player.playing;
+
+    // 切歌间隙 / 曲终瞬间不要把 completed 交给系统，否则 iOS 会清空 Now Playing。
+    final AudioProcessingState reportedProcessing;
+    final bool reportedPlaying;
+    if (alive) {
+      reportedProcessing = AudioProcessingState.loading;
+      reportedPlaying = true;
+    } else if (processing == ProcessingState.completed) {
+      reportedProcessing = AudioProcessingState.ready;
+      reportedPlaying = playing;
+    } else {
+      reportedProcessing = switch (processing) {
+        ProcessingState.idle => AudioProcessingState.idle,
+        ProcessingState.loading => AudioProcessingState.loading,
+        ProcessingState.buffering => AudioProcessingState.buffering,
+        ProcessingState.ready => AudioProcessingState.ready,
+        ProcessingState.completed => AudioProcessingState.completed,
+      };
+      reportedPlaying = playing;
+    }
+
     playbackState.add(
       playbackState.value.copyWith(
         controls: [
           MediaControl.skipToPrevious,
-          if (_player.playing) MediaControl.pause else MediaControl.play,
+          if (reportedPlaying) MediaControl.pause else MediaControl.play,
           MediaControl.skipToNext,
         ],
         systemActions: const {
@@ -238,14 +352,8 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
           MediaAction.seekBackward,
         },
         androidCompactActionIndices: const [0, 1, 2],
-        processingState: switch (_player.processingState) {
-          ProcessingState.idle => AudioProcessingState.idle,
-          ProcessingState.loading => AudioProcessingState.loading,
-          ProcessingState.buffering => AudioProcessingState.buffering,
-          ProcessingState.ready => AudioProcessingState.ready,
-          ProcessingState.completed => AudioProcessingState.completed,
-        },
-        playing: _player.playing,
+        processingState: reportedProcessing,
+        playing: reportedPlaying,
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
@@ -255,10 +363,24 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    final requested = onPlayRequested;
+    if (requested != null) {
+      await requested();
+      return;
+    }
+    await _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    final requested = onPauseRequested;
+    if (requested != null) {
+      await requested();
+      return;
+    }
+    await _player.pause();
+  }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
