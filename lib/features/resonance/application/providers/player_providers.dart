@@ -452,7 +452,9 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
         if (generation != _loadGeneration) return;
 
         if (autoplay) {
-          await audioPlayer.play();
+          // just_audio 的 play() 会等到曲终/pause/stop 才返回。
+          // 若在此 await，会占住 _loadChain，导致首次播放后无法切歌。
+          unawaited(audioPlayer.play());
         } else {
           await audioPlayer.pause();
         }
