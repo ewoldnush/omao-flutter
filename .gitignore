@@ -93,3 +93,4 @@ secrets.yaml
 
 # Claude Code
 .claude/
+android/.kotlin/
