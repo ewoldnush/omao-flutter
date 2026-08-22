@@ -208,8 +208,7 @@ class PlaylistService {
         final nextIndex = (_playlist.currentIndex + 1) % _playlist.length;
         _playlist = _playlist.copyWith(currentIndex: nextIndex);
       case RepeatMode.listOne:
-        // 列表一次:手动 next 仍按顺序前进(行为同 sequential)。
-        // 当前曲自然播放完毕后自动暂停的逻辑在 PlayerStateNotifier._onTrackComplete 中实现。
+        // 列表一次：手动 next 仍按顺序前进；播完最后一首是否暂停由 _onTrackComplete 处理。
         final nextIndex = (_playlist.currentIndex + 1) % _playlist.length;
         _playlist = _playlist.copyWith(currentIndex: nextIndex);
       case RepeatMode.shuffle:
