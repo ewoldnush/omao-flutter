@@ -132,6 +132,8 @@ class CollectionDetailScreen extends ConsumerWidget {
           SafeArea(
             bottom: false,
             child: MiniPlayerListChrome(
+              // 合集页无暗色：遮罩与空闲小播放器条保持亮色。
+              forceLightAppearance: true,
               onPlayerTap: () => context.pushNamed(RouteNames.resonancePlayer),
               onPlaylistTap: () => _showPlaylist(context),
               child: Column(
