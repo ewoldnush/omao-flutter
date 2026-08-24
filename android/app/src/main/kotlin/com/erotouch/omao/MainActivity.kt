@@ -38,6 +38,12 @@ class MainActivity : AudioServiceActivity() {
         TextTranslationHost.attach(messenger = messenger)
         AudioAnalysisHost.attach(messenger = messenger)
         MediaStoreHost.attach(messenger = messenger, activity = this)
+        BackgroundControlHost.attach(messenger = messenger, activity = this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        BackgroundControlHost.setActivity(this)
     }
 
     companion object {

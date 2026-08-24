@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,7 @@ import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/providers/controller_ui_providers.dart'
@@ -20,6 +22,8 @@ import '../../application/providers/controller_ui_providers.dart'
 import '../../controller_assets.dart';
 import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
+import '../widgets/android_accessibility_permission_sheet.dart';
+import '../widgets/controller_background_control_card.dart';
 import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_device_status_card.dart';
 import '../widgets/controller_page_background.dart';
@@ -32,7 +36,8 @@ class ControllerScreen extends ConsumerStatefulWidget {
   ConsumerState<ControllerScreen> createState() => _ControllerScreenState();
 }
 
-class _ControllerScreenState extends ConsumerState<ControllerScreen> {
+class _ControllerScreenState extends ConsumerState<ControllerScreen>
+    with WidgetsBindingObserver {
   static const _gradientAsset = ControllerAssets.gradientSliding;
   static const List<int> _strengthValues = [0, 33, 66, 100];
   static const _gradientRevealOffset = 20.0;
@@ -47,6 +52,16 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // 每次进入控制页都关闭开关与悬浮框，需重新打开才能后台控制。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      unawaited(
+        ref.read(backgroundDeviceControlProvider.notifier).disableSwitch(),
+      );
+    });
 
     ref.listenManual<ControllerConnectionFlowState>(
       controllerConnectionFlowProvider,
@@ -143,13 +158,46 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _connectRequiredToastTimer?.cancel();
+    unawaited(
+      ref.read(backgroundDeviceControlProvider.notifier).disableSwitch(),
+    );
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) {
+      return;
+    }
+    unawaited(_handleAppResumed());
+  }
+
+  Future<void> _handleAppResumed() async {
+    if (!Platform.isAndroid) {
+      return;
+    }
+    final bgState = ref.read(backgroundDeviceControlProvider);
+    final notifier = ref.read(backgroundDeviceControlProvider.notifier);
+
+    if (bgState.awaitingAccessibilityGrant && !bgState.isSwitchOn) {
+      final activated = await notifier.retryActivateAfterAccessibilityGrant();
+      if (!mounted || !activated) {
+        return;
+      }
+      TopBannerToast.show(context, message: '悬浮框权限已开启', isError: false);
+      return;
+    }
+
+    // 从桌面回到控制页：关开关、关悬浮框，设备档位保持。
+    await notifier.handleForegroundFromAppEntry();
   }
 
   @override
   Widget build(BuildContext context) {
     final connectionFlow = ref.watch(controllerConnectionFlowProvider);
+    ref.watch(backgroundDeviceControlProvider);
     // Phase 1 示例：监听全局外观模式，解析 Controller Token。
     final appearanceMode = ref.watch(appAppearanceProvider);
     final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
@@ -333,6 +381,27 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
                         );
                       },
                     ),
+                    const SizedBox(height: 12),
+                    if (Platform.isAndroid)
+                      ControllerBackgroundControlCard(
+                        isSwitchOn:
+                            ref
+                                .watch(backgroundDeviceControlProvider)
+                                .isSwitchOn,
+                        onHelpTap:
+                            () => context.pushNamed(
+                              RouteNames.accessibilityHelp,
+                            ),
+                        onSwitchTap:
+                            () => _handleBackgroundControlSwitchTap(
+                              isConnected: isConnected,
+                              isSwitchOn:
+                                  ref
+                                      .read(backgroundDeviceControlProvider)
+                                      .isSwitchOn,
+                            ),
+                      ),
+                    if (Platform.isAndroid) const SizedBox(height: 12),
                   ],
                 ),
               ),
@@ -395,6 +464,49 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _handleBackgroundControlSwitchTap({
+    required bool isConnected,
+    required bool isSwitchOn,
+  }) async {
+    if (!Platform.isAndroid) {
+      return;
+    }
+    if (isSwitchOn) {
+      return;
+    }
+
+    if (!isConnected) {
+      TopBannerToast.show(context, message: '请先连接蓝牙设备');
+      return;
+    }
+
+    final notifier = ref.read(backgroundDeviceControlProvider.notifier);
+    final bridge = ref.read(backgroundDeviceControlBridgeProvider);
+    final hasAccessibility = await bridge.isAccessibilityEnabled();
+    if (!mounted) {
+      return;
+    }
+    if (!hasAccessibility) {
+      final goSettings = await AndroidAccessibilityPermissionSheet.show(
+        context,
+      );
+      if (!mounted) {
+        return;
+      }
+      if (goSettings != true) {
+        return;
+      }
+      notifier.markAwaitingAccessibility();
+      await bridge.openAccessibilitySettings();
+      return;
+    }
+
+    final enabled = await notifier.tryEnableSwitch();
+    if (!enabled && mounted) {
+      TopBannerToast.show(context, message: '开启悬浮控制失败');
+    }
   }
 
   Future<void> _handleConnectionTap(

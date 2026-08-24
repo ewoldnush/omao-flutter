@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="16dp"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+        <RelativeLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/view_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#000000"
+                android:textSize="18sp"
+                android:text="悬浮框权限"/>
+
+            <ImageView
+                android:id="@+id/iv_help"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:background="@mipmap/icon_view_help"
+                android:layout_toRightOf="@+id/view_title"
+                android:layout_marginLeft="6dp"
+                android:layout_centerInParent="true"/>
+
+        </RelativeLayout>
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="#7A7585"
+            android:textSize="14sp"
+            android:text="允许 OMAO 显示在其他应用上层"/>
+
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/iv_open"
+        android:layout_width="72dp"
+        android:layout_height="34dp"
+        android:layout_centerInParent="true"
+        android:layout_alignParentRight="true"
+        android:background="@mipmap/icon_view_help"/>
+    
+</RelativeLayout>

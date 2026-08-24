@@ -16,6 +16,7 @@ class RouteNames {
   static const addToCollection = 'add-to-collection';
   static const importScreen = 'import-screen';
   static const controller = 'controller';
+  static const accessibilityHelp = 'accessibility-help';
   static const editWaveformsMain = 'edit-waveforms-main';
   static const newWaveform = 'new-waveform';
   // static const waveformEditor = 'waveform-editor';

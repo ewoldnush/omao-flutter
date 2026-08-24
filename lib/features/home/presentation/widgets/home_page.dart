@@ -61,18 +61,6 @@ class HomePage extends ConsumerWidget {
                       ),
                       Positioned(
                         left: 30 * scale,
-                        top: 198 * scale,
-                        child: _HomeMenuCard(
-                          scale: scale,
-                          title: '沉浸播放',
-                          subtitleAsset: _HomeAssets.subtitlePlayMusic,
-                          subtitleWidth: 117,
-                          sticker: _PlayerSticker(scale: scale),
-                          onTap: () => context.pushNamed(RouteNames.resonance),
-                        ),
-                      ),
-                      Positioned(
-                        left: 30 * scale,
                         top: 311.8681640625 * scale,
                         child: _HomeMenuCard(
                           scale: scale,
@@ -81,6 +69,18 @@ class HomePage extends ConsumerWidget {
                           subtitleWidth: 105,
                           sticker: _ControllerSticker(scale: scale),
                           onTap: () => context.pushNamed(RouteNames.controller),
+                        ),
+                      ),
+                      Positioned(
+                        left: 30 * scale,
+                        top: 198 * scale,
+                        child: _HomeMenuCard(
+                          scale: scale,
+                          title: '沉浸播放',
+                          subtitleAsset: _HomeAssets.subtitlePlayMusic,
+                          subtitleWidth: 117,
+                          sticker: _PlayerSticker(scale: scale),
+                          onTap: () => context.pushNamed(RouteNames.resonance),
                         ),
                       ),
                       Positioned(
