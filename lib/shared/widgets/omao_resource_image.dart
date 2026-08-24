@@ -232,7 +232,7 @@ List<String> _buildDownloadCandidates(String raw) {
   }
 
   final encoded = Uri.encodeQueryComponent(value);
-  final base = ApiEndpoints.baseUrl;
+  const base = ApiEndpoints.baseUrl;
   final candidates = <String>[
     '$base/common/download?fileName=$encoded',
     '$base/common/download/resource?resource=$encoded',

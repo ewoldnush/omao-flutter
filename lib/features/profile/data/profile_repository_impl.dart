@@ -356,10 +356,30 @@ class ProfileRepositoryImpl implements ProfileRepository {
             (data['latestVersion'] as String?)?.trim() ??
             (data['version'] as String?)?.trim() ??
             currentVersion;
-        final downloadUrl = data['downloadUrl'] as String?;
-        final appStoreUrl = data['appStoreUrl'] as String?;
-        final changelog = data['changelog'] as String?;
+        final downloadUrl = _normalizeOptionalString(
+          _readField(data, const [
+            'downloadUrl',
+            'apkUrl',
+            'androidUrl',
+            'url',
+          ]),
+        );
+        final appStoreUrl = _normalizeOptionalString(
+          _readField(data, const [
+            'appStoreUrl',
+            'iosUrl',
+            'storeUrl',
+          ]),
+        );
+        final changelog = _normalizeOptionalString(
+          _readField(data, const ['changelog']),
+        );
         final hasUpdate = _isNewerVersion(latestVersion, currentVersion);
+        AppLogger().info(
+          '[Profile] checkForUpdate: current=$currentVersion, '
+          'latest=$latestVersion, hasUpdate=$hasUpdate, '
+          'downloadUrl=$downloadUrl, appStoreUrl=$appStoreUrl',
+        );
         return AppVersion(
           version: currentVersion,
           buildNumber: installedVersion.buildNumber,
