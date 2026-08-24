@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../shared/widgets/vertical_dots_icon.dart';
 import '../../application/providers/player_providers.dart';
 import '../../domain/models/audio_entry.dart';
@@ -21,6 +24,7 @@ class AudioEntryTile extends ConsumerWidget {
     this.showMoreButton = true,
     this.selectionMode = false,
     this.selected = false,
+    this.isCollection = false,//用于控制集合页面的item不展示暗色模式
   });
 
   final AudioEntry entry;
@@ -31,6 +35,7 @@ class AudioEntryTile extends ConsumerWidget {
   final bool showMoreButton;
   final bool selectionMode;
   final bool selected;
+  final bool isCollection;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -39,14 +44,17 @@ class AudioEntryTile extends ConsumerWidget {
     );
     final isCurrent = currentEntryId == entry.id;
     final effectiveSelected = selectionMode && selected;
+    final tokens = AppearanceTokenCatalog.player(
+      ref.watch(appAppearanceProvider),
+    );
     final textColor =
-        effectiveSelected || isCurrent
+        effectiveSelected || isCurrent || isCollection
             ? AppColors.primary
-            : const Color(0xFF1C1B1F);
+            : tokens.listItemTitleUnselectedColor;
     final subColor =
-        effectiveSelected || isCurrent
+        effectiveSelected || isCurrent || isCollection
             ? AppColors.primary.withValues(alpha: 0.72)
-            : const Color(0xFF79747E);
+            : tokens.listItemSubtitleUnselectedColor;
     final selectionDecoration =
         effectiveSelected
             ? BoxDecoration(
@@ -91,14 +99,14 @@ class AudioEntryTile extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
+                  Text(//这里是全部tab下列表item中的名字
                     entry.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w500,
-                      color: textColor,
+                      color: textColor,//这里适配暗色模式
                     ),
                   ),
                   const SizedBox(height: 1),
@@ -148,9 +156,9 @@ class AudioEntryTile extends ConsumerWidget {
               ),
             if (trailing != null) trailing!,
             if (!selectionMode && trailing == null && showMoreButton)
-              IconButton(
-                icon: const VerticalDotsIcon(
-                  color: Colors.white,
+              IconButton(//全部列表 右边的三个小圆点
+                icon: VerticalDotsIcon(
+                  color: context.maybePlayerAppearanceTokens.listItemMoreIconColor,// 全部列表item右边的三个小圆点
                   dotSize: 4,
                   spacing: 2,
                 ),

@@ -3,6 +3,7 @@
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../../core/logging/app_logger.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../domain/models/audio_entry.dart';
 import '../../domain/models/player_state.dart';
@@ -41,6 +42,10 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   bool _suppressAutoAdvanceOnNextCompletion = false;
 
+  /// 串行化 setSource/play，避免快速切歌或后台 auto-next 与旧 play() 重叠。
+  int _loadGeneration = 0;
+  Future<void> _loadChain = Future<void>.value();
+
   void _cancelSubscriptions() {
     for (final sub in _subscriptions) {
       unawaited(sub.cancel());
@@ -53,6 +58,8 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     ref.watch(userStorageEpochProvider);
     _cancelSubscriptions();
     _suppressAutoAdvanceOnNextCompletion = false;
+    _loadGeneration++;
+    _loadChain = Future<void>.value();
 
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     unawaited(audioPlayer.stop());
@@ -217,12 +224,16 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     await ref.read(audioPlayerServiceProvider).seekTo(position);
   }
 
-  Future<void> next() async {
+  Future<void> next({bool fromAutoAdvance = false}) async {
     final playlistSvc = ref.read(playlistServiceProvider);
     if (playlistSvc.next()) {
       final entry = playlistSvc.currentPlaylist.currentItem?.entry;
       if (entry != null) {
-        await _loadEntry(entry, autoplay: true);
+        await _loadEntry(
+          entry,
+          autoplay: true,
+          skipValidation: fromAutoAdvance,
+        );
       }
     }
   }
@@ -400,26 +411,65 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       await audioPlayer.pause();
       state = state.copyWith(isPlaying: false, position: Duration.zero);
     } else {
-      await next();
+      // 先保活 Now Playing / session，再切歌，缩短 iOS 后台静默窗口副作用。
+      await audioPlayer.beginTransitionKeepAlive();
+      try {
+        await next(fromAutoAdvance: true);
+      } finally {
+        audioPlayer.endTransitionKeepAlive();
+      }
     }
   }
 
-  Future<void> _loadEntry(AudioEntry entry, {required bool autoplay}) async {
-    _suppressAutoAdvanceOnNextCompletion = false;
-    final audioPlayer = ref.read(audioPlayerServiceProvider);
-    await audioPlayer.setSource(entry);
-    await audioPlayer.setSingleTrackLooping(
-      ref.read(playlistServiceProvider).currentPlaylist.repeatMode ==
-          RepeatMode.single,
-    );
-    if (autoplay) {
-      await audioPlayer.play();
-    } else {
-      await audioPlayer.pause();
-    }
+  Future<void> _loadEntry(
+    AudioEntry entry, {
+    required bool autoplay,
+    bool skipValidation = false,
+  }) {
+    final generation = ++_loadGeneration;
+    final previous = _loadChain;
+    final gate = Completer<void>();
+    _loadChain = gate.future;
+
+    return () async {
+      try {
+        try {
+          await previous;
+        } catch (_) {
+          // 前一次 load 失败不阻断后续切歌。
+        }
+        if (generation != _loadGeneration) return;
+
+        _suppressAutoAdvanceOnNextCompletion = false;
+        final audioPlayer = ref.read(audioPlayerServiceProvider);
+        await audioPlayer.setSource(entry, skipValidation: skipValidation);
+        if (generation != _loadGeneration) return;
+
+        await audioPlayer.setSingleTrackLooping(
+          ref.read(playlistServiceProvider).currentPlaylist.repeatMode ==
+              RepeatMode.single,
+        );
+        if (generation != _loadGeneration) return;
+
+        if (autoplay) {
+          // just_audio 的 play() 会等到曲终/pause/stop 才返回。
+          // 若在此 await，会占住 _loadChain，导致首次播放后无法切歌。
+          unawaited(audioPlayer.play());
+        } else {
+          await audioPlayer.pause();
+        }
+      } finally {
+        if (!gate.isCompleted) {
+          gate.complete();
+        }
+      }
+    }();
   }
 
   Future<void> _handlePlaybackError(Object error) async {
+    AppLogger().error('Playback error', error: error);
+    // 作废进行中的 load，避免错误恢复与新切歌打架。
+    _loadGeneration++;
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     await audioPlayer.stop();
     state = state.copyWith(isPlaying: false, position: Duration.zero);

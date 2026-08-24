@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 
 /// 自定义定时关闭时长选择器。
 /// 由下向上弹出;返回所选秒数,用户取消时返回 null。
-class CustomTimerDialog extends StatefulWidget {
+class CustomTimerDialog extends ConsumerStatefulWidget {
   const CustomTimerDialog({
     super.key,
     this.initialHour = 0,
@@ -37,10 +41,10 @@ class CustomTimerDialog extends StatefulWidget {
   }
 
   @override
-  State<CustomTimerDialog> createState() => _CustomTimerDialogState();
+  ConsumerState<CustomTimerDialog> createState() => _CustomTimerDialogState();
 }
 
-class _CustomTimerDialogState extends State<CustomTimerDialog> {
+class _CustomTimerDialogState extends ConsumerState<CustomTimerDialog> {
   /// 滚轮每行高度。
   static const _itemExtent = 40.0;
 
@@ -68,6 +72,9 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).padding.bottom;
+    final tokens = AppearanceTokenCatalog.player(
+      ref.watch(appAppearanceProvider),
+    );
 
     // 弹框根节点:透明 Material + 内层有色圆角容器
     return Material(
@@ -76,9 +83,9 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
         padding: EdgeInsets.only(bottom: bottomInset),
         child: Container(
           // 弹框背景容器(顶部圆角 24)
-          decoration: const BoxDecoration(
-            color: Color(0xFFF5F5F5),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          decoration: BoxDecoration(
+            color: tokens.secondarySheetBackground,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
           child: Column(
@@ -97,14 +104,14 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
               ),
               const SizedBox(height: 16),
               // —— 弹框标题:自定义关闭(左对齐) ——
-              const Align(
+              Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
                   '自定义关闭',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w500,
-                    color: Color(0xFF1C1B1F),
+                    color: tokens.sheetPrimaryText,
                   ),
                 ),
               ),
@@ -113,7 +120,7 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
               Container(
                 height: 220,
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: tokens.sheetOptionCardBackground,
                   borderRadius: BorderRadius.circular(18),
                 ),
                 padding: const EdgeInsets.symmetric(vertical: 14),
@@ -122,6 +129,7 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
                     // 小时滚轮(0-23)
                     Expanded(
                       child: _buildWheel(
+                        tokens: tokens,
                         controller: _hourController,
                         max: 24,
                         selected: _hour,
@@ -132,6 +140,7 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
                     // 分钟滚轮(0-59)
                     Expanded(
                       child: _buildWheel(
+                        tokens: tokens,
                         controller: _minuteController,
                         max: 60,
                         selected: _minute,
@@ -146,7 +155,7 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
               // —— 底部按钮行:取消 / 确定 ——
               Row(
                 children: [
-                  Expanded(child: _buildCancelButton()),
+                  Expanded(child: _buildCancelButton(tokens)),
                   const SizedBox(width: 12),
                   Expanded(child: _buildConfirmButton()),
                 ],
@@ -165,6 +174,7 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
   /// 委托不传 childCount,允许任意正负 index;builder/onSelectedItemChanged
   /// 拿到的原始 index 都用 `((raw % max) + max) % max` 归一化到 [0, max)。
   Widget _buildWheel({
+    required PlayerAppearanceTokens tokens,
     required FixedExtentScrollController controller,
     required int max,
     required int selected,
@@ -219,8 +229,8 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
                           isSelected ? FontWeight.w600 : FontWeight.w400,
                       color:
                           isSelected
-                              ? const Color(0xFF1C1B1F)
-                              : const Color(0xFFBDBDBD),
+                              ? tokens.sheetPrimaryText
+                              : tokens.timerWheelUnselectedTextColor,
                     ),
                   ),
                   // 仅选中行展示单位文案
@@ -228,9 +238,9 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
                     const SizedBox(width: 6),
                     Text(
                       unit,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
-                        color: Color(0xFF1C1B1F),
+                        color: tokens.sheetPrimaryText,
                       ),
                     ),
                   ],
@@ -244,7 +254,7 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
   }
 
   /// 底部取消按钮:灰底深灰字,pill 圆角,样式对齐 EditWaveformsMainScreen 取消按钮。
-  Widget _buildCancelButton() {
+  Widget _buildCancelButton(PlayerAppearanceTokens tokens) {
     return Material(
       borderRadius: BorderRadius.circular(999),
       color: Colors.transparent,
@@ -255,7 +265,7 @@ class _CustomTimerDialogState extends State<CustomTimerDialog> {
           height: 48,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: const Color(0xFFD9D9DA),
+            color: tokens.sheetCancelButtonBackground,
             borderRadius: BorderRadius.circular(999),
           ),
           child: const Text(

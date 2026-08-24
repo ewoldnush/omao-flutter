@@ -3,11 +3,15 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/storage/app_storage.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/player_providers.dart';
 
+// 共鸣页面及合集页面共用底部小播放器
 class MiniPlayerBar extends ConsumerStatefulWidget {
   const MiniPlayerBar({super.key, this.onTap, this.onPlaylistTap});
 
@@ -45,10 +49,11 @@ class MiniPlayerBar extends ConsumerStatefulWidget {
             gradient: LinearGradient(
               begin: Alignment.bottomCenter,
               end: Alignment.topCenter,
-              colors: [
-                AppColors.background,
-                AppColors.background.withValues(alpha: 0),
-              ],
+              colors: AppStorage.isDarkOpen?[
+                const Color(0xFF18181A),
+                const Color(0xFF18181A).withValues(alpha: 0),
+              ]:[AppColors.background,
+                AppColors.background.withValues(alpha: 0),],
             ),
           ),
         ),
@@ -106,6 +111,10 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
             ? playerState.position.inMilliseconds /
                 playerState.duration.inMilliseconds
             : 0.0;
+    final tokens = AppearanceTokenCatalog.player(
+      ref.watch(appAppearanceProvider),
+    );
+    final idleBackground = tokens.miniPlayerIdleBackground;
 
     return GestureDetector(
       onHorizontalDragEnd:
@@ -148,19 +157,24 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                                   ],
                                   stops: [0.0, 0.56, 1.0],
                                 )
-                                : const LinearGradient(
+                                : LinearGradient(
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                   colors: [
-                                    Color(0xFFC7C0DD),
-                                    Color(0xFFD5CFE6),
-                                    Color(0xFFE3DEEE),
+                                    idleBackground,
+                                    idleBackground,
+                                    idleBackground,
                                   ],
+                                  // colors: [
+                                  //   Color(0xFF242424),
+                                  //   Color(0xFF242424),
+                                  //   Color(0xFF242424),
+                                  // ],
                                   stops: [0.0, 0.56, 1.0],
                                 ),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.08),
-                        ),
+                        // border: Border.all(// 背景白色小边框
+                        //   color: Colors.white.withValues(alpha: 0.08),
+                        // ),
                         boxShadow: [
                           BoxShadow(
                             color: const Color(

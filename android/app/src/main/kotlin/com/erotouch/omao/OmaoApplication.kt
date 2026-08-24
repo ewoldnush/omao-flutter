@@ -2,6 +2,7 @@
 
 import android.app.Application
 import android.util.Log
+import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -14,6 +15,7 @@ class OmaoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        AudioServicePlugin.setFlutterEngineId(MainActivity.FLUTTER_ENGINE_ID)
         ensureFlutterEngineCached()
     }
 

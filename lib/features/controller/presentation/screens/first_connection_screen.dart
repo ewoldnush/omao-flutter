@@ -7,9 +7,14 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../shared/widgets/top_banner_toast.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../controller_assets.dart';
 import '../widgets/controller_device_connect_item.dart';
+import '../widgets/controller_page_background.dart';
 import '../../../../core/logging/app_logger.dart';
 
 class FirstConnectionScreen extends ConsumerStatefulWidget {
@@ -22,11 +27,11 @@ class FirstConnectionScreen extends ConsumerStatefulWidget {
 
 class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
     with SingleTickerProviderStateMixin {
-  static const _backgroundAsset = ControllerAssets.blueConnectionBackground;
   static const _noDeviceAsset = ControllerAssets.noDevice;
   static const _connectButtonAsset = ControllerAssets.connectButton;
   static const _shopAsset = ControllerAssets.shopEntry;
   static const _searchLoadingAsset = ControllerAssets.searchLoading;
+  static const _searchLoadingDarkAsset = ControllerAssets.searchLoadingDark;
   static const _bluetoothLogoAsset = ControllerAssets.bluetoothLogo;
   static const _bodyTextColor = ControllerAssets.bodyText;
   static const _accentColor = ControllerAssets.accent;
@@ -129,44 +134,38 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
   @override
   Widget build(BuildContext context) {
     final connectionFlow = ref.watch(controllerConnectionFlowProvider);
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return Scaffold(
-      backgroundColor: ControllerAssets.background,
-      body: Stack(
-        children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              child: Image.asset(
-                _backgroundAsset,
-                height: 360,
-                fit: BoxFit.cover,
+    return AppearanceScope.controller(
+      mode: appearanceMode,
+      tokens: controllerTokens,
+      child: Scaffold(
+        body: Stack(
+          children: [
+            const ControllerPageBackground(),
+            SafeArea(
+              child: Column(
+                children: [
+                  _buildTopBar(context),
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      child:
+                          connectionFlow.shouldKeepSearchContent
+                              ? _buildSearchingContent(connectionFlow)
+                              : _buildInitialContent(),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+                    child: _buildShopEntry(),
+                  ),
+                ],
               ),
             ),
-          ),
-          SafeArea(
-            child: Column(
-              children: [
-                _buildTopBar(context),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child:
-                        connectionFlow.shouldKeepSearchContent
-                            ? _buildSearchingContent(connectionFlow)
-                            : _buildInitialContent(),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                  child: _buildShopEntry(),
-                ),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -219,8 +218,8 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          const SizedBox(height: 52),
-          Image.asset(_noDeviceAsset, width: 150, fit: BoxFit.contain),
+          const SizedBox(height: 44),
+          Image.asset(_noDeviceAsset, width: 140, fit: BoxFit.contain),
           const SizedBox(height: 12),
           const Text(
             '暂无已配对设备，快快添加吧～',
@@ -231,7 +230,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
               fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(height: 92),
+          const SizedBox(height: 70),
           const Align(
             alignment: Alignment.centerLeft,
             child: Text(
@@ -239,11 +238,11 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
               style: TextStyle(
                 color: _bodyTextColor,
                 fontSize: 12,
-                height: 1.6,
+                height: 1.2,
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _buildRequirementList(),
           const Spacer(),
           GestureDetector(
@@ -273,11 +272,11 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('1. 请将手机靠近已开机的玩具，请勿遮挡信号；', style: textStyle),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
           const Text('2. 确认玩具已开机，指示灯呼吸闪烁；', style: textStyle),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
           const Text('3. 让玩具尽量靠近手机，切勿遮挡；', style: textStyle),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
           Wrap(
             children: [
               const Text('4. 请开启手机蓝牙和Wi-Fi开关，并授予蓝牙权限，', style: textStyle),
@@ -288,7 +287,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
                   style: TextStyle(
                     color: _bodyTextColor,
                     fontSize: 13,
-                    height: 1.6,
+                    height: 1.2,
                     fontWeight: FontWeight.w500,
                     decoration: TextDecoration.underline,
                     decorationColor: _bodyTextColor,
@@ -303,6 +302,8 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
   }
 
   Widget _buildSearchingContent(ControllerConnectionFlowState connectionFlow) {
+    final isDarkMode = ref.watch(appAppearanceProvider).isDark;
+
     return Padding(
       key: const ValueKey('searching-content'),
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -310,34 +311,34 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
         children: [
           const SizedBox(height: 72),
           SizedBox(
-            width: 180,
-            height: 180,
+            width: 170,
+            height: 170,
             child: Stack(
               alignment: Alignment.center,
               children: [
                 RotationTransition(
                   turns: _rotationController,
                   child: Image.asset(
-                    _searchLoadingAsset,
-                    width: 180,
-                    height: 180,
+                    isDarkMode ? _searchLoadingDarkAsset : _searchLoadingAsset,
+                    width: 170,
+                    height: 170,
                     fit: BoxFit.contain,
                   ),
                 ),
                 Image.asset(
                   _bluetoothLogoAsset,
-                  height: 56,
+                  height: 44,
                   fit: BoxFit.contain,
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           const Text(
             '设备搜索中...',
             style: TextStyle(
               color: _accentColor,
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -351,7 +352,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
             textAlign: TextAlign.center,
             style: const TextStyle(color: _bodyTextColor, fontSize: 13),
           ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 22),
           if (connectionFlow.hasMultipleDevices)
             Expanded(
               child: Column(

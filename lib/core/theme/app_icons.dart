@@ -17,6 +17,7 @@ class AppIcons {
   static const close = '$_base/close.svg';
   static const close2 = '$_base/close2.svg';
   static const search01 = '$_base/search-01.svg';
+  static const help = '$_base/help_2.svg';
   static const arrowRotateLeft01 = '$_base/arrow-rotate-left-01.svg';
 
   // Player controls
@@ -85,6 +86,7 @@ class AppIcons {
   static const camera = '$_base/相机.svg';
   static const user = '$_base/user.svg';
   static const accountSecurity = '$_base/账号安全.svg';
+  static const vector = '$_base/暗色模式.svg';
   static const iphone = '$_base/iphone.svg';
   static const lock = '$_base/lock.svg';
   static const logout = '$_base/logout.svg';

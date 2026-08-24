@@ -8,7 +8,11 @@ import 'package:omao_app/core/router/route_names.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
+import '../../../../core/storage/app_storage.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/providers/controller_ui_providers.dart'
@@ -18,6 +22,7 @@ import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
 import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_device_status_card.dart';
+import '../widgets/controller_page_background.dart';
 import '../widgets/controller_setting_card.dart';
 
 class ControllerScreen extends ConsumerStatefulWidget {
@@ -28,7 +33,6 @@ class ControllerScreen extends ConsumerStatefulWidget {
 }
 
 class _ControllerScreenState extends ConsumerState<ControllerScreen> {
-  static const _backgroundAsset = ControllerAssets.blueConnectionBackground;
   static const _gradientAsset = ControllerAssets.gradientSliding;
   static const List<int> _strengthValues = [0, 33, 66, 100];
   static const _gradientRevealOffset = 20.0;
@@ -146,20 +150,17 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
   @override
   Widget build(BuildContext context) {
     final connectionFlow = ref.watch(controllerConnectionFlowProvider);
+    // Phase 1 示例：监听全局外观模式，解析 Controller Token。
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
-    return Scaffold(
-      backgroundColor: ControllerAssets.background,
-      body: Stack(
+    return AppearanceScope.controller(
+      mode: appearanceMode,
+      tokens: controllerTokens,
+      child: Scaffold(
+        body: Stack(
         children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Image.asset(
-                _backgroundAsset,
-                fit: BoxFit.cover,
-                alignment: Alignment.topCenter,
-              ),
-            ),
-          ),
+          const ControllerPageBackground(),
           SafeArea(
             child: Column(
               children: [
@@ -216,6 +217,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -337,6 +339,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
             ),
           ),
         ),
+        if(!AppStorage.isDarkOpen)
         Positioned(
           top: -20,
           left: 0,

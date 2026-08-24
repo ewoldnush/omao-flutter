@@ -1,0 +1,1396 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
+import '../../../../core/bluetooth/models/ble_signal.dart';
+import '../../../../core/logging/app_logger.dart';
+import '../../../../core/network/api_client.dart';
+import '../../../../core/network/api_endpoints.dart';
+import '../../../../core/router/route_names.dart';
+import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../core/theme/appearance/player_appearance_tokens.dart';
+import '../../../../shared/widgets/scaling_slider.dart';
+import '../../../controller/application/providers/controller_providers.dart';
+import '../../../controller/domain/models/waveform.dart';
+import '../../application/providers/signal_providers.dart';
+import '../../domain/models/player_state.dart';
+
+/// 播放器底部设备控制面板：连接设备按钮、同步共鸣 / 使用预设展开区及预设选择弹框。
+class PlayerBottomDevicePanel extends ConsumerStatefulWidget {
+  const PlayerBottomDevicePanel({
+    super.key,
+    required this.playerTokens,
+    required this.appearanceMode,
+    required this.hasEntry,
+    required this.isDeviceConnected,
+    this.deviceName,
+  });
+
+  final PlayerAppearanceTokens playerTokens;
+  final AppAppearanceMode appearanceMode;
+  final bool hasEntry;
+  final bool isDeviceConnected;
+  final String? deviceName;
+
+  /// 主内容区底部留白（折叠面板高度 + 额外间距）。
+  static double contentBottomPadding(double bottomInset) =>
+      collapsedPanelHeight(bottomInset) + 70;
+
+  static double collapsedPanelHeight(double bottomInset) => 78 + bottomInset;
+
+  static double previewPanelHeight(double bottomInset) => 90 + bottomInset;
+
+  static double expandedPanelHeight(BuildContext context, double bottomInset) =>
+      math
+              .min(
+                MediaQuery.sizeOf(context).height * 0.52,
+                445,
+              )
+              .toDouble() +
+      bottomInset;
+
+  @override
+  ConsumerState<PlayerBottomDevicePanel> createState() =>
+      _PlayerBottomDevicePanelState();
+}
+
+class _PlayerBottomDevicePanelState
+    extends ConsumerState<PlayerBottomDevicePanel> {
+  static const _strengthValues = [0, 33, 66, 100];
+
+  double? _devicePanelHeight;
+  bool _isDraggingDevicePanel = false;
+
+  static int _strengthIndexFromValue(int value) {
+    if (value <= 0) return 0;
+    if (value <= 33) return 1;
+    if (value <= 66) return 2;
+    return 3;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final collapsedHeight =
+        PlayerBottomDevicePanel.collapsedPanelHeight(bottomInset);
+    final previewHeight =
+        PlayerBottomDevicePanel.previewPanelHeight(bottomInset);
+    final expandedHeight = PlayerBottomDevicePanel.expandedPanelHeight(
+      context,
+      bottomInset,
+    );
+    final panelHeight = _resolvedDevicePanelHeight(
+      collapsedPanelHeight: collapsedHeight,
+      previewPanelHeight: previewHeight,
+      expandedPanelHeight: expandedHeight,
+    );
+    final panelProgress = _devicePanelProgress(
+      panelHeight: panelHeight,
+      collapsedHeight: collapsedHeight,
+      expandedHeight: expandedHeight,
+    );
+    final showPanelScrim = panelProgress > 0.18;
+    final signalMode = ref.watch(signalModeNotifierProvider);
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            ignoring: !showPanelScrim,
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 220),
+              opacity: showPanelScrim ? panelProgress * 0.52 : 0,
+              child: GestureDetector(
+                onTap: _closeControlPanel,
+                child: Container(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: _buildDevicePanel(
+            signalMode: signalMode,
+            panelHeight: panelHeight,
+            collapsedHeight: collapsedHeight,
+            previewHeight: previewHeight,
+            expandedHeight: expandedHeight,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDevicePanel({
+    required SignalMode signalMode,
+    required double panelHeight,
+    required double collapsedHeight,
+    required double previewHeight,
+    required double expandedHeight,
+  }) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final showExpanded = panelHeight > previewHeight + 36;
+    final actionEnabled = widget.hasEntry;
+    final actionLabel =
+        widget.isDeviceConnected
+            ? '打开控制'
+            : actionEnabled
+            ? '连接设备'
+            : '暂无设备';
+    final playerTokens = widget.playerTokens;
+
+    return AnimatedContainer(
+      duration:
+          _isDraggingDevicePanel
+              ? Duration.zero
+              : const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      height: !showExpanded ? panelHeight + 24 : panelHeight,
+      width: double.infinity,
+      clipBehavior: Clip.hardEdge,
+      decoration: BoxDecoration(
+        color: playerTokens.secondarySheetBackground,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final metrics = _DevicePanelMetrics.fromWidth(constraints.maxWidth);
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (showExpanded) {
+                      _closeControlPanel();
+                    } else {
+                      _openControlPanel();
+                    }
+                  },
+                  onVerticalDragUpdate:
+                      (details) => _handleDevicePanelDragUpdate(
+                        details,
+                        bottomInset: bottomInset,
+                      ),
+                  onVerticalDragEnd:
+                      (details) => _handleDevicePanelDragEnd(
+                        details,
+                        bottomInset: bottomInset,
+                      ),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      metrics.outerHorizontalPadding,
+                      12,
+                      metrics.outerHorizontalPadding,
+                      0,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: playerTokens.sheetTopPrimaryText,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                        ),
+                        if (showExpanded)
+                          Padding(
+                            padding: EdgeInsets.only(top: metrics.headerTopGap),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '收起控制',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: metrics.headerTitleFontSize,
+                                      fontWeight: FontWeight.w500,
+                                      color: playerTokens.sheetPrimaryText,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: _closeControlPanel,
+                                  iconSize: metrics.headerTrailingIconSize,
+                                  constraints: BoxConstraints(
+                                    minWidth: metrics.headerIconButtonSize,
+                                    minHeight: metrics.headerIconButtonSize,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  icon: const Icon(
+                                    Icons.expand_more_rounded,
+                                    color: Color(0xFF8A8A8A),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12, bottom: 12),
+                            child: _buildDevicePanelButton(
+                              label: actionLabel,
+                              enabled: actionEnabled,
+                              metrics: metrics,
+                              onTap:
+                                  actionEnabled
+                                      ? () {
+                                        if (widget.isDeviceConnected) {
+                                          _openControlPanel();
+                                          return;
+                                        }
+                                        context.pushNamed(
+                                          RouteNames.controller,
+                                        );
+                                      }
+                                      : null,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (showExpanded)
+                  Flexible(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        metrics.outerHorizontalPadding,
+                        8,
+                        metrics.outerHorizontalPadding,
+                        12,
+                      ),
+                      child: _buildControlPanelContent(
+                        playerTokens,
+                        signalMode,
+                        metrics,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDevicePanelButton({
+    required String label,
+    required bool enabled,
+    required _DevicePanelMetrics metrics,
+    required VoidCallback? onTap,
+  }) {
+    final playerTokens = widget.playerTokens;
+    final contentColor =
+        enabled ? const Color(0xFF6A53A7) : const Color(0xFF9E9E9E);
+    final buttonShadow = [
+      BoxShadow(
+        color: const Color(
+          0xFFB8AEDA,
+        ).withValues(alpha: enabled ? 0.18 : 0.05),
+        blurRadius: 18,
+        offset: const Offset(0, 10),
+      ),
+    ];
+    final enabledDecoration =
+        widget.appearanceMode.isDark
+            ? BoxDecoration(
+              borderRadius: BorderRadius.circular(35),
+              color: playerTokens.deviceConnectButtonBackground,
+              boxShadow: buttonShadow,
+            )
+            : BoxDecoration(
+              borderRadius: BorderRadius.circular(35),
+              gradient: const LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  Color(0xFFEBE4FF),
+                  Color(0xFFFAF9FF),
+                  Color(0xFFFFFFFF),
+                ],
+                stops: [0.0, 0.53, 0.98],
+              ),
+              boxShadow: buttonShadow,
+            );
+
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        height: metrics.actionButtonHeight,
+        padding: EdgeInsets.symmetric(
+          horizontal: metrics.buttonHorizontalPadding,
+        ),
+        decoration:
+            enabled
+                ? enabledDecoration
+                : BoxDecoration(
+                  borderRadius: BorderRadius.circular(35),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFFE3E3E3), Color(0xFFD8D8D8)],
+                  ),
+                  boxShadow: buttonShadow,
+                ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: metrics.buttonSideSlotWidth,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: AppIcons.asset(
+                  AppIcons.linkBroken,
+                  width: metrics.actionButtonIconSize,
+                  height: metrics.actionButtonIconSize,
+                ),
+              ),
+            ),
+            SizedBox(width: metrics.buttonCenterGap),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: metrics.actionButtonFontSize,
+                  fontWeight: FontWeight.w500,
+                  color: contentColor,
+                ),
+              ),
+            ),
+            SizedBox(width: metrics.buttonCenterGap),
+            SizedBox(
+              width: metrics.buttonSideSlotWidth,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: AppIcons.asset(
+                  AppIcons.tripleArrowRight,
+                  width: metrics.actionButtonIconSize,
+                  height: metrics.actionButtonIconSize,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildControlPanelContent(
+    PlayerAppearanceTokens playerTokens,
+    SignalMode signalMode,
+    _DevicePanelMetrics metrics,
+  ) {
+    final isResonanceMode = signalMode == SignalMode.resonance;
+    final isPresetMode = signalMode == SignalMode.preset;
+    final controllerState = ref.watch(controllerStateNotifierProvider);
+    final resonanceIntensity = ref.watch(resonanceIntensityNotifierProvider);
+    final swingName = controllerState.selectedSwingWaveform?.name ?? '预设名1';
+    final vibrationName =
+        controllerState.selectedVibrationWaveform?.name ?? '预设名1';
+
+    return SingleChildScrollView(
+      physics: const ClampingScrollPhysics(),
+      child: Column(
+        children: [
+          if (isResonanceMode)
+            Container(
+              decoration: BoxDecoration(
+                color: playerTokens.devicePanelCardBackground,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                metrics.cardHorizontalPadding,
+                metrics.cardTopPadding,
+                metrics.cardHorizontalPadding,
+                metrics.cardBottomPadding,
+              ),
+              child: Column(
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '同步共鸣',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: metrics.cardTitleFontSize,
+                        fontWeight: FontWeight.w500,
+                        color: playerTokens.sheetPrimaryText,
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: metrics.cardHeaderGap),
+                  _buildPresetSection(
+                    title: '摇摆',
+                    svgPath: AppIcons.swing,
+                    metrics: metrics,
+                    playerTokens: playerTokens,
+                    value:
+                        _strengthIndexFromValue(
+                          resonanceIntensity.swing,
+                        ).toDouble(),
+                    enabled: true,
+                    onChanged: (value) {
+                      ref
+                          .read(resonanceIntensityNotifierProvider.notifier)
+                          .setSwingIntensity(_strengthValues[value.round()]);
+                    },
+                  ),
+                  SizedBox(height: metrics.sectionGap),
+                  _buildPresetSection(
+                    title: '震动',
+                    svgPath: AppIcons.vibration,
+                    metrics: metrics,
+                    playerTokens: playerTokens,
+                    value:
+                        _strengthIndexFromValue(
+                          resonanceIntensity.vibration,
+                        ).toDouble(),
+                    enabled: true,
+                    onChanged: (value) {
+                      ref
+                          .read(resonanceIntensityNotifierProvider.notifier)
+                          .setVibrationIntensity(
+                            _strengthValues[value.round()],
+                          );
+                    },
+                  ),
+                ],
+              ),
+            )
+          else
+            _buildModeCard(
+              label: '同步共鸣',
+              metrics: metrics,
+              onTap: () async {
+                await ref
+                    .read(signalModeNotifierProvider.notifier)
+                    .setMode(SignalMode.resonance);
+                ref
+                    .read(bleSignalArbitratorProvider)
+                    .releaseSource(SignalSource.preset);
+              },
+              playerTokens: playerTokens,
+            ),
+          const SizedBox(height: 8),
+          if (isPresetMode)
+            Container(
+              decoration: BoxDecoration(
+                color: playerTokens.devicePanelCardBackground,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                metrics.cardHorizontalPadding,
+                metrics.cardTopPadding,
+                metrics.cardHorizontalPadding,
+                metrics.cardBottomPadding,
+              ),
+              child: Column(
+                children: [
+                  _buildPresetSectionWithName(
+                    presetName: swingName,
+                    title: '摇摆',
+                    svgPath: AppIcons.swing,
+                    metrics: metrics,
+                    playerTokens: playerTokens,
+                    value:
+                        _strengthIndexFromValue(
+                          controllerState.swingIntensity,
+                        ).toDouble(),
+                    onChanged: (value) {
+                      ref
+                          .read(controllerStateNotifierProvider.notifier)
+                          .setSwingIntensity(_strengthValues[value.round()]);
+                      _sendPresetSignal();
+                    },
+                    onSettingsTap: _showPresetSelection,
+                  ),
+                  SizedBox(height: metrics.sectionGap),
+                  _buildPresetSectionWithName(
+                    presetName: vibrationName,
+                    title: '震动',
+                    svgPath: AppIcons.vibration,
+                    metrics: metrics,
+                    playerTokens: playerTokens,
+                    value:
+                        _strengthIndexFromValue(
+                          controllerState.vibrationIntensity,
+                        ).toDouble(),
+                    onChanged: (value) {
+                      ref
+                          .read(controllerStateNotifierProvider.notifier)
+                          .setVibrationIntensity(
+                            _strengthValues[value.round()],
+                          );
+                      _sendPresetSignal();
+                    },
+                    onSettingsTap: _showPresetSelection,
+                  ),
+                ],
+              ),
+            )
+          else
+            _buildModeCard(
+              label: '使用预设',
+              metrics: metrics,
+              onTap: _activateOrPickPreset,
+              playerTokens: playerTokens,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeCard({
+    required String label,
+    required _DevicePanelMetrics metrics,
+    required VoidCallback onTap,
+    required PlayerAppearanceTokens playerTokens,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: metrics.modeCardHeight,
+        padding: EdgeInsets.symmetric(
+          horizontal: metrics.cardHorizontalPadding,
+        ),
+        decoration: BoxDecoration(
+          color: playerTokens.devicePanelCardBackground,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: metrics.modeCardFontSize,
+              color: playerTokens.sheetPrimaryText,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPresetSectionWithName({
+    required String presetName,
+    required String title,
+    required String svgPath,
+    required _DevicePanelMetrics metrics,
+    required PlayerAppearanceTokens playerTokens,
+    required double value,
+    required ValueChanged<double> onChanged,
+    required VoidCallback onSettingsTap,
+  }) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                presetName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: metrics.presetNameFontSize,
+                  fontWeight: FontWeight.w500,
+                  color: playerTokens.sheetPrimaryText,
+                ),
+              ),
+            ),
+            SizedBox(width: metrics.presetHeaderGap),
+            GestureDetector(
+              onTap: onSettingsTap,
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: EdgeInsets.all(metrics.presetSwitchPadding),
+                child: AppIcons.asset(
+                  AppIcons.switchPreset,
+                  width: metrics.presetSwitchIconSize,
+                  height: metrics.presetSwitchIconSize,
+                ),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: metrics.presetHeaderBottomGap),
+        _buildPresetSection(
+          title: title,
+          svgPath: svgPath,
+          metrics: metrics,
+          playerTokens: playerTokens,
+          value: value,
+          enabled: true,
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPresetSection({
+    required String title,
+    required String svgPath,
+    required _DevicePanelMetrics metrics,
+    required PlayerAppearanceTokens playerTokens,
+    required double value,
+    required bool enabled,
+    required ValueChanged<double> onChanged,
+  }) {
+    return IgnorePointer(
+      ignoring: !enabled,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.38,
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: metrics.sectionIconContainerSize,
+                  height: metrics.sectionIconContainerSize,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF6A53A7),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: AppIcons.icon(
+                      svgPath,
+                      size: metrics.sectionIconSize,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                SizedBox(width: metrics.sectionTitleGap),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: metrics.sectionTitleFontSize,
+                    color: const Color(0xFF797979),
+                  ),
+                ),
+              ],
+            ),
+            SizedBox(height: metrics.sectionControlsGap),
+            _buildStrengthControl(
+              playerTokens: playerTokens,
+              value: value,
+              metrics: metrics,
+              onChanged: onChanged,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStrengthControl({
+    required PlayerAppearanceTokens playerTokens,
+    required double value,
+    required _DevicePanelMetrics metrics,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Column(
+      children: [
+        SliderTheme(
+          data: SliderThemeData(
+            trackHeight: metrics.sliderTrackHeight,
+            activeTrackColor: playerTokens.sliderActiveTrackColor,
+            inactiveTrackColor: playerTokens.sliderInactiveTrackColor,
+            thumbColor: Colors.white,
+            overlayShape: SliderComponentShape.noOverlay,
+          ),
+          child: ScalingSlider(
+            value: value.clamp(0, 3),
+            min: 0,
+            max: 3,
+            divisions: 3,
+            onChanged: onChanged,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '关',
+                style: TextStyle(
+                  fontSize: metrics.strengthLabelFontSize,
+                  color: const Color(0xFF797979),
+                ),
+              ),
+              Text(
+                '弱',
+                style: TextStyle(
+                  fontSize: metrics.strengthLabelFontSize,
+                  color: const Color(0xFF797979),
+                ),
+              ),
+              Text(
+                '中',
+                style: TextStyle(
+                  fontSize: metrics.strengthLabelFontSize,
+                  color: const Color(0xFF797979),
+                ),
+              ),
+              Text(
+                '强',
+                style: TextStyle(
+                  fontSize: metrics.strengthLabelFontSize,
+                  color: const Color(0xFF797979),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _openControlPanel() {
+    final signalMode = ref.read(signalModeNotifierProvider);
+    if (signalMode == SignalMode.off) {
+      final waveformPlayer = ref.read(waveformPlayerServiceProvider);
+      if (waveformPlayer.isPlaying) {
+        ref
+            .read(signalModeNotifierProvider.notifier)
+            .setMode(SignalMode.preset);
+      }
+    }
+    _snapDevicePanel(
+      _DevicePanelSnap.expanded,
+      bottomInset: MediaQuery.paddingOf(context).bottom,
+    );
+  }
+
+  void _closeControlPanel() {
+    _snapDevicePanel(
+      _DevicePanelSnap.preview,
+      bottomInset: MediaQuery.paddingOf(context).bottom,
+    );
+  }
+
+  double _resolvedDevicePanelHeight({
+    required double collapsedPanelHeight,
+    required double previewPanelHeight,
+    required double expandedPanelHeight,
+  }) {
+    final current = _devicePanelHeight ?? previewPanelHeight;
+    return current.clamp(collapsedPanelHeight, expandedPanelHeight).toDouble();
+  }
+
+  double _devicePanelProgress({
+    required double panelHeight,
+    required double collapsedHeight,
+    required double expandedHeight,
+  }) {
+    if (expandedHeight <= collapsedHeight) return 0;
+    return ((panelHeight - collapsedHeight) /
+            (expandedHeight - collapsedHeight))
+        .clamp(0.0, 1.0);
+  }
+
+  void _snapDevicePanel(_DevicePanelSnap snap, {required double bottomInset}) {
+    final target = switch (snap) {
+      _DevicePanelSnap.collapsed =>
+        PlayerBottomDevicePanel.collapsedPanelHeight(bottomInset),
+      _DevicePanelSnap.preview =>
+        PlayerBottomDevicePanel.previewPanelHeight(bottomInset),
+      _DevicePanelSnap.expanded => PlayerBottomDevicePanel.expandedPanelHeight(
+        context,
+        bottomInset,
+      ),
+    };
+
+    if (snap == _DevicePanelSnap.expanded) {
+      final signalMode = ref.read(signalModeNotifierProvider);
+      if (signalMode == SignalMode.off) {
+        ref
+            .read(signalModeNotifierProvider.notifier)
+            .setMode(SignalMode.resonance);
+      }
+    }
+
+    setState(() {
+      _isDraggingDevicePanel = false;
+      _devicePanelHeight = target;
+    });
+  }
+
+  void _handleDevicePanelDragUpdate(
+    DragUpdateDetails details, {
+    required double bottomInset,
+  }) {
+    final minHeight = PlayerBottomDevicePanel.collapsedPanelHeight(bottomInset);
+    final maxHeight = PlayerBottomDevicePanel.expandedPanelHeight(
+      context,
+      bottomInset,
+    );
+    final current = _resolvedDevicePanelHeight(
+      collapsedPanelHeight: minHeight,
+      previewPanelHeight: PlayerBottomDevicePanel.previewPanelHeight(
+        bottomInset,
+      ),
+      expandedPanelHeight: maxHeight,
+    );
+
+    setState(() {
+      _isDraggingDevicePanel = true;
+      _devicePanelHeight = (current - details.delta.dy).clamp(
+        minHeight,
+        maxHeight,
+      );
+    });
+  }
+
+  void _handleDevicePanelDragEnd(
+    DragEndDetails details, {
+    required double bottomInset,
+  }) {
+    final collapsedHeight =
+        PlayerBottomDevicePanel.collapsedPanelHeight(bottomInset);
+    final previewHeight = PlayerBottomDevicePanel.previewPanelHeight(
+      bottomInset,
+    );
+    final expandedHeight = PlayerBottomDevicePanel.expandedPanelHeight(
+      context,
+      bottomInset,
+    );
+    final current = _resolvedDevicePanelHeight(
+      collapsedPanelHeight: collapsedHeight,
+      previewPanelHeight: previewHeight,
+      expandedPanelHeight: expandedHeight,
+    );
+    final velocity = details.primaryVelocity ?? 0;
+
+    if (velocity <= -650) {
+      if (current < previewHeight - 8) {
+        _snapDevicePanel(_DevicePanelSnap.preview, bottomInset: bottomInset);
+      } else {
+        _snapDevicePanel(_DevicePanelSnap.expanded, bottomInset: bottomInset);
+      }
+      return;
+    }
+
+    if (velocity >= 650) {
+      if (current > previewHeight + 32) {
+        _snapDevicePanel(_DevicePanelSnap.preview, bottomInset: bottomInset);
+      } else {
+        _snapDevicePanel(_DevicePanelSnap.collapsed, bottomInset: bottomInset);
+      }
+      return;
+    }
+
+    final candidates = <_DevicePanelSnap, double>{
+      _DevicePanelSnap.collapsed: collapsedHeight,
+      _DevicePanelSnap.preview: previewHeight,
+      _DevicePanelSnap.expanded: expandedHeight,
+    };
+
+    final nearest = candidates.entries.reduce(
+      (best, candidate) =>
+          (candidate.value - current).abs() < (best.value - current).abs()
+              ? candidate
+              : best,
+    );
+    _snapDevicePanel(nearest.key, bottomInset: bottomInset);
+  }
+
+  void _sendPresetSignal() {
+    final mode = ref.read(signalModeNotifierProvider);
+    final arbitrator = ref.read(bleSignalArbitratorProvider);
+    if (mode != SignalMode.preset) {
+      arbitrator.releaseSource(SignalSource.preset);
+      return;
+    }
+
+    final state = ref.read(controllerStateNotifierProvider);
+    final swing = _strengthIndexFromValue(state.swingIntensity);
+    final vibration = _strengthIndexFromValue(state.vibrationIntensity);
+    if (swing <= 0 && vibration <= 0) {
+      arbitrator.releaseSource(SignalSource.preset);
+      return;
+    }
+
+    arbitrator.submitSignal(
+      BleSignal(
+        swing: swing,
+        vibration: vibration,
+        source: SignalSource.preset,
+      ),
+    );
+  }
+
+  Future<void> _syncPresetsFromRemote() async {
+    final apiClient = ref.read(apiClientProvider);
+    final repository = ref.read(controllerRepositoryProvider);
+
+    Future<void> syncChannel({
+      required WaveformChannel channel,
+      required String endpoint,
+    }) async {
+      var synced = false;
+      try {
+        final response = await apiClient.get(endpoint);
+        synced = await repository.syncChannelConfigFromRemoteResponse(
+          channel,
+          response,
+        );
+      } catch (e) {
+        AppLogger().debug(
+          '[PresetSync] ${channel.name} remote fetch failed: $e',
+        );
+      }
+      if (!synced) {
+        await repository.ensureLocalChannelConfig(channel);
+      }
+    }
+
+    await Future.wait([
+      syncChannel(
+        channel: WaveformChannel.swing,
+        endpoint: ApiEndpoints.querySwing,
+      ),
+      syncChannel(
+        channel: WaveformChannel.vibration,
+        endpoint: ApiEndpoints.queryVibration,
+      ),
+    ]);
+
+    if (!mounted) return;
+    ref.invalidate(waveformsProvider);
+    ref.invalidate(favoriteSlotsProvider);
+  }
+
+  void _activateOrPickPreset() {
+    final state = ref.read(controllerStateNotifierProvider);
+    if (state.selectedSwingWaveform != null &&
+        state.selectedVibrationWaveform != null) {
+      ref.read(signalModeNotifierProvider.notifier).setMode(SignalMode.preset);
+      _sendPresetSignal();
+    } else {
+      _showPresetSelection();
+    }
+  }
+
+  void _showPresetSelection() {
+    final controllerNotifier = ref.read(
+      controllerStateNotifierProvider.notifier,
+    );
+    final currentState = ref.read(controllerStateNotifierProvider);
+
+    Waveform? selectedSwing = currentState.selectedSwingWaveform;
+    Waveform? selectedVibration = currentState.selectedVibrationWaveform;
+
+    unawaited(_syncPresetsFromRemote());
+
+    void Function(void Function())? sheetSetState;
+
+    final sub = ref.listenManual(waveformsProvider, (_, __) {
+      sheetSetState?.call(() {});
+    });
+    final playerTokens = AppearanceTokenCatalog.player(
+      ref.read(appAppearanceProvider),
+    );
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: playerTokens.secondarySheetBackground,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            sheetSetState = setSheetState;
+
+            final allWaveforms = ref.read(waveformsProvider).valueOrNull ?? [];
+            final swingPresets =
+                allWaveforms
+                    .where((w) => w.channel == WaveformChannel.swing)
+                    .toList();
+            final vibrationPresets =
+                allWaveforms
+                    .where((w) => w.channel == WaveformChannel.vibration)
+                    .toList();
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDBD4EE),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Text(
+                        '使用预设',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: playerTokens.sheetPrimaryText,
+                        ),
+                      ),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          if (selectedSwing != null) {
+                            controllerNotifier.selectSwingWaveform(
+                              selectedSwing!,
+                            );
+                          }
+                          if (selectedVibration != null) {
+                            controllerNotifier.selectVibrationWaveform(
+                              selectedVibration!,
+                            );
+                          }
+                          ref
+                              .read(signalModeNotifierProvider.notifier)
+                              .setMode(SignalMode.preset);
+                          _sendPresetSignal();
+                        },
+                        child: const Text(
+                          '完成',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF6A53A7),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            '摇摆预设',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Color(0xFF797979),
+                            ),
+                          ),
+                        ),
+                        ...swingPresets.map((w) {
+                          final isSelected = selectedSwing?.id == w.id;
+                          return _PresetRow(
+                            name: w.name,
+                            isSelected: isSelected,
+                            playerTokens: AppearanceTokenCatalog.player(
+                              ref.read(appAppearanceProvider),
+                            ),
+                            onTap: () => setSheetState(() => selectedSwing = w),
+                          );
+                        }),
+                        const SizedBox(height: 16),
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            '震动预设',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Color(0xFF797979),
+                            ),
+                          ),
+                        ),
+                        ...vibrationPresets.map((w) {
+                          final isSelected = selectedVibration?.id == w.id;
+                          return _PresetRow(
+                            name: w.name,
+                            isSelected: isSelected,
+                            playerTokens: AppearanceTokenCatalog.player(
+                              ref.read(appAppearanceProvider),
+                            ),
+                            onTap:
+                                () =>
+                                    setSheetState(() => selectedVibration = w),
+                          );
+                        }),
+                        const SizedBox(height: 20),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(() {
+      sheetSetState = null;
+      sub.close();
+    });
+  }
+}
+
+class _DevicePanelMetrics {
+  const _DevicePanelMetrics({
+    required this.outerHorizontalPadding,
+    required this.headerTopGap,
+    required this.headerTitleFontSize,
+    required this.headerTrailingIconSize,
+    required this.headerIconButtonSize,
+    required this.actionButtonHeight,
+    required this.buttonHorizontalPadding,
+    required this.buttonSideSlotWidth,
+    required this.buttonCenterGap,
+    required this.actionButtonFontSize,
+    required this.actionButtonIconSize,
+    required this.cardHorizontalPadding,
+    required this.cardTopPadding,
+    required this.cardBottomPadding,
+    required this.cardHeaderGap,
+    required this.cardTitleFontSize,
+    required this.modeCardHeight,
+    required this.modeCardFontSize,
+    required this.sectionGap,
+    required this.presetNameFontSize,
+    required this.presetHeaderGap,
+    required this.presetSwitchPadding,
+    required this.presetSwitchIconSize,
+    required this.presetHeaderBottomGap,
+    required this.sectionIconContainerSize,
+    required this.sectionIconSize,
+    required this.sectionTitleGap,
+    required this.sectionTitleFontSize,
+    required this.sectionControlsGap,
+    required this.sliderTrackHeight,
+    required this.strengthLabelFontSize,
+  });
+
+  final double outerHorizontalPadding;
+  final double headerTopGap;
+  final double headerTitleFontSize;
+  final double headerTrailingIconSize;
+  final double headerIconButtonSize;
+  final double actionButtonHeight;
+  final double buttonHorizontalPadding;
+  final double buttonSideSlotWidth;
+  final double buttonCenterGap;
+  final double actionButtonFontSize;
+  final double actionButtonIconSize;
+  final double cardHorizontalPadding;
+  final double cardTopPadding;
+  final double cardBottomPadding;
+  final double cardHeaderGap;
+  final double cardTitleFontSize;
+  final double modeCardHeight;
+  final double modeCardFontSize;
+  final double sectionGap;
+  final double presetNameFontSize;
+  final double presetHeaderGap;
+  final double presetSwitchPadding;
+  final double presetSwitchIconSize;
+  final double presetHeaderBottomGap;
+  final double sectionIconContainerSize;
+  final double sectionIconSize;
+  final double sectionTitleGap;
+  final double sectionTitleFontSize;
+  final double sectionControlsGap;
+  final double sliderTrackHeight;
+  final double strengthLabelFontSize;
+
+  factory _DevicePanelMetrics.fromWidth(double width) {
+    if (width <= 360) {
+      return const _DevicePanelMetrics(
+        outerHorizontalPadding: 16,
+        headerTopGap: 12,
+        headerTitleFontSize: 15,
+        headerTrailingIconSize: 24,
+        headerIconButtonSize: 36,
+        actionButtonHeight: 50,
+        buttonHorizontalPadding: 14,
+        buttonSideSlotWidth: 24,
+        buttonCenterGap: 6,
+        actionButtonFontSize: 15,
+        actionButtonIconSize: 22,
+        cardHorizontalPadding: 20,
+        cardTopPadding: 14,
+        cardBottomPadding: 16,
+        cardHeaderGap: 12,
+        cardTitleFontSize: 15,
+        modeCardHeight: 50,
+        modeCardFontSize: 15,
+        sectionGap: 18,
+        presetNameFontSize: 14,
+        presetHeaderGap: 6,
+        presetSwitchPadding: 2,
+        presetSwitchIconSize: 22,
+        presetHeaderBottomGap: 10,
+        sectionIconContainerSize: 28,
+        sectionIconSize: 16,
+        sectionTitleGap: 7,
+        sectionTitleFontSize: 15,
+        sectionControlsGap: 10,
+        sliderTrackHeight: 7,
+        strengthLabelFontSize: 11,
+      );
+    }
+
+    if (width <= 390) {
+      return const _DevicePanelMetrics(
+        outerHorizontalPadding: 18,
+        headerTopGap: 13,
+        headerTitleFontSize: 15.5,
+        headerTrailingIconSize: 25,
+        headerIconButtonSize: 38,
+        actionButtonHeight: 51,
+        buttonHorizontalPadding: 15,
+        buttonSideSlotWidth: 26,
+        buttonCenterGap: 7,
+        actionButtonFontSize: 15.5,
+        actionButtonIconSize: 23,
+        cardHorizontalPadding: 22,
+        cardTopPadding: 15,
+        cardBottomPadding: 17,
+        cardHeaderGap: 13,
+        cardTitleFontSize: 15.5,
+        modeCardHeight: 51,
+        modeCardFontSize: 15.5,
+        sectionGap: 19,
+        presetNameFontSize: 15,
+        presetHeaderGap: 7,
+        presetSwitchPadding: 3,
+        presetSwitchIconSize: 23,
+        presetHeaderBottomGap: 11,
+        sectionIconContainerSize: 29,
+        sectionIconSize: 17,
+        sectionTitleGap: 8,
+        sectionTitleFontSize: 15.5,
+        sectionControlsGap: 11,
+        sliderTrackHeight: 7.5,
+        strengthLabelFontSize: 11.5,
+      );
+    }
+
+    return const _DevicePanelMetrics(
+      outerHorizontalPadding: 20,
+      headerTopGap: 14,
+      headerTitleFontSize: 16,
+      headerTrailingIconSize: 26,
+      headerIconButtonSize: 40,
+      actionButtonHeight: 52,
+      buttonHorizontalPadding: 16,
+      buttonSideSlotWidth: 28,
+      buttonCenterGap: 8,
+      actionButtonFontSize: 16,
+      actionButtonIconSize: 24,
+      cardHorizontalPadding: 26,
+      cardTopPadding: 16,
+      cardBottomPadding: 18,
+      cardHeaderGap: 14,
+      cardTitleFontSize: 16,
+      modeCardHeight: 52,
+      modeCardFontSize: 16,
+      sectionGap: 20,
+      presetNameFontSize: 16,
+      presetHeaderGap: 8,
+      presetSwitchPadding: 4,
+      presetSwitchIconSize: 24,
+      presetHeaderBottomGap: 12,
+      sectionIconContainerSize: 30,
+      sectionIconSize: 18,
+      sectionTitleGap: 8,
+      sectionTitleFontSize: 16,
+      sectionControlsGap: 12,
+      sliderTrackHeight: 8,
+      strengthLabelFontSize: 12,
+    );
+  }
+}
+
+enum _DevicePanelSnap { collapsed, preview, expanded }
+
+class _PresetRow extends StatelessWidget {
+  const _PresetRow({
+    required this.name,
+    required this.isSelected,
+    required this.playerTokens,
+    required this.onTap,
+  });
+
+  final String name;
+  final bool isSelected;
+  final PlayerAppearanceTokens playerTokens;
+  final VoidCallback onTap;
+
+  static const _selectedIcon =
+      'assets/figma/import/icon_import_cover_select.png';
+  static const _unselectedIcon =
+      'assets/figma/import/icon_import_cover_select_no.png';
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color:
+              isSelected
+                  ? const Color(0xFFEDE6F8)
+                  : playerTokens.sheetOptionCardBackground,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Image.asset(
+              isSelected ? _selectedIcon : _unselectedIcon,
+              width: 20,
+              height: 20,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                name,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  color: playerTokens.presetRowTextColor,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

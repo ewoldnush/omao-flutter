@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../shared/widgets/vertical_dots_icon.dart';
 import '../../domain/models/audio_collection.dart';
 
@@ -52,7 +53,7 @@ class CollectionCard extends StatelessWidget {
                       count: collection.entryCount,
                       textStyle: const TextStyle(
                         fontSize: 12,
-                        color: Color(0xCCFFFFFF),
+                        color: Colors.white,
                         height: 18 / 12,
                       ),
                       countColor: Colors.white,
@@ -61,9 +62,9 @@ class CollectionCard extends StatelessWidget {
                 ),
               ),
               if (onMoreTap != null)
-                IconButton(
-                  icon: const VerticalDotsIcon(
-                    color: Colors.white,
+                IconButton(//合集列表item 右边的三个点
+                  icon: VerticalDotsIcon(
+                    color: context.maybePlayerAppearanceTokens.listItemMoreIconColor,// 右边的三个点
                     dotSize: 4,
                     spacing: 2,
                   ),
@@ -83,6 +84,7 @@ class CollectionCard extends StatelessWidget {
   }
 }
 
+// 子tab合集下的新建合集及右边+号icon
 class NewCollectionTile extends StatelessWidget {
   const NewCollectionTile({
     super.key,

@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_ui_providers.dart';
 import '../../controller_assets.dart';
 
-class ControllerDeviceStatusCard extends StatefulWidget {
+class ControllerDeviceStatusCard extends ConsumerStatefulWidget {
   const ControllerDeviceStatusCard({
     required this.deviceName,
     required this.batteryLevel,
@@ -22,11 +25,12 @@ class ControllerDeviceStatusCard extends StatefulWidget {
   final VoidCallback onEditTap;
 
   @override
-  State<ControllerDeviceStatusCard> createState() =>
+  ConsumerState<ControllerDeviceStatusCard> createState() =>
       _ControllerDeviceStatusCardState();
 }
 
-class _ControllerDeviceStatusCardState extends State<ControllerDeviceStatusCard>
+class _ControllerDeviceStatusCardState
+    extends ConsumerState<ControllerDeviceStatusCard>
     with SingleTickerProviderStateMixin {
   late final AnimationController _rotationController;
 
@@ -56,14 +60,17 @@ class _ControllerDeviceStatusCardState extends State<ControllerDeviceStatusCard>
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AppearanceTokenCatalog.controller(
+      ref.watch(appAppearanceProvider),
+    );
     final statusConfig = _statusConfig(widget.connectionStatus);
     final buttonLabel = _buttonLabel(widget.connectionStatus);
 
     return Container(
       height: 104,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         image: DecorationImage(
-          image: AssetImage(ControllerAssets.deviceStatusBackground),
+          image: AssetImage(tokens.deviceStatusCardBackgroundAsset),
           fit: BoxFit.fill,
         ),
       ),
