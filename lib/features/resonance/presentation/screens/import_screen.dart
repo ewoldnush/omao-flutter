@@ -169,13 +169,18 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
         children: [
           OmaoBackButton(onTap: onBack),
           Expanded(
-            child: Text(
-              title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
+            child: Semantics(
+              header: true,
+              label: title,
+              identifier: 'resonance.import.top-bar',
+              child: Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
               ),
             ),
           ),

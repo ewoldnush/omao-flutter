@@ -52,21 +52,26 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                     color: AppColors.cardBg,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: TextField(
-                    controller: _controller,
-                    maxLines: null,
-                    expands: true,
-                    textAlignVertical: TextAlignVertical.top,
-                    decoration: const InputDecoration(
-                      hintText: '请输入您的建议或反馈...',
-                      hintStyle: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w300,
-                        color: Color(0xFF787878),
+                  child: Semantics(
+                    textField: true,
+                    label: '建议反馈',
+                    identifier: 'profile.feedback.input',
+                    child: TextField(
+                      controller: _controller,
+                      maxLines: null,
+                      expands: true,
+                      textAlignVertical: TextAlignVertical.top,
+                      decoration: const InputDecoration(
+                        hintText: '请输入您的建议或反馈...',
+                        hintStyle: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w300,
+                          color: Color(0xFF787878),
+                        ),
+                        border: InputBorder.none,
                       ),
-                      border: InputBorder.none,
+                      onChanged: (_) => setState(() {}),
                     ),
-                    onChanged: (_) => setState(() {}),
                   ),
                 ),
               ),
@@ -75,6 +80,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                 child: PurpleGradientButton(
                   text: _submitting ? '提交中...' : '提交',
                   enabled: _controller.text.trim().isNotEmpty && !_submitting,
+                  semanticsIdentifier: 'profile.feedback.submit',
                   onPressed: () async {
                     setState(() => _submitting = true);
                     try {

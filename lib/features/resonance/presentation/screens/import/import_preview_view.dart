@@ -151,23 +151,35 @@ class ImportPreviewView extends StatelessWidget {
                     gradient: AppColors.purpleButtonGradient,
                     borderRadius: BorderRadius.circular(18),
                   ),
-                  child: ElevatedButton(
-                    onPressed:
+                  child: Semantics(
+                    button: true,
+                    label: '开始导入',
+                    identifier: 'resonance.import.confirm',
+                    enabled: !(importing || !preview.hasSelectedMedia),
+                    onTap:
                         importing || !preview.hasSelectedMedia
                             ? null
                             : onImport,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.transparent,
-                      foregroundColor: Colors.white,
-                      shadowColor: Colors.transparent,
-                      disabledBackgroundColor: Colors.transparent,
-                      disabledForegroundColor: Colors.white70,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
+                    child: ExcludeSemantics(
+                      child: ElevatedButton(
+                        onPressed:
+                            importing || !preview.hasSelectedMedia
+                                ? null
+                                : onImport,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          foregroundColor: Colors.white,
+                          shadowColor: Colors.transparent,
+                          disabledBackgroundColor: Colors.transparent,
+                          disabledForegroundColor: Colors.white70,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                        ),
+                        child: const Text('开始导入'),
                       ),
                     ),
-                    child: const Text('开始导入'),
                   ),
                 ),
               ),

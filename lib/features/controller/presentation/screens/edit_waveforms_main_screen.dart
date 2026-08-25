@@ -220,6 +220,8 @@ class _EditWaveformsMainScreenState
                               Expanded(
                                 child: _ActionButton(
                                   label: '取消',
+                                  semanticsIdentifier:
+                                      'controller.waveform.edit.cancel',
                                   backgroundColor:
                                       controllerTokens
                                           .waveformEditCancelButtonBackground,
@@ -231,6 +233,8 @@ class _EditWaveformsMainScreenState
                               Expanded(
                                 child: _ActionButton(
                                   label: '保存',
+                                  semanticsIdentifier:
+                                      'controller.waveform.edit.save',
                                   backgroundGradient: const LinearGradient(
                                     begin: Alignment.centerLeft,
                                     end: Alignment.centerRight,
@@ -581,6 +585,7 @@ class _ActionButton extends StatelessWidget {
     this.backgroundGradient,
     required this.textColor,
     required this.onTap,
+    this.semanticsIdentifier,
   });
 
   final String label;
@@ -588,24 +593,35 @@ class _ActionButton extends StatelessWidget {
   final Gradient? backgroundGradient;
   final Color textColor;
   final VoidCallback onTap;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      borderRadius: BorderRadius.circular(999),
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          height: 48,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: backgroundColor,
-            gradient: backgroundGradient,
+    return Semantics(
+      button: true,
+      label: label,
+      identifier: semanticsIdentifier,
+      child: ExcludeSemantics(
+        child: Material(
+          borderRadius: BorderRadius.circular(999),
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
             borderRadius: BorderRadius.circular(999),
+            child: Container(
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: backgroundColor,
+                gradient: backgroundGradient,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(color: textColor, fontSize: 15),
+              ),
+            ),
           ),
-          child: Text(label, style: TextStyle(color: textColor, fontSize: 15)),
         ),
       ),
     );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/features/controller/controller_assets.dart';
@@ -125,6 +126,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                     Expanded(
                       child: _ActionButton(
                         label: '删除波形',
+                        semanticsIdentifier: 'controller.waveform.editor.delete',
                         backgroundColor: const Color(0xFFD9D9DA),
                         textColor: const Color(0xFF777777),
                         onTap: _delete,
@@ -134,6 +136,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                     Expanded(
                       child: _ActionButton(
                         label: '保存波形',
+                        semanticsIdentifier: 'controller.waveform.editor.save',
                         backgroundGradient: const LinearGradient(
                           begin: Alignment.centerLeft,
                           end: Alignment.centerRight,
@@ -156,6 +159,8 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
+    final title =
+        widget.existingWaveform != null ? '编辑波形' : '自定义波形';
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
       child: SizedBox(
@@ -165,26 +170,37 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
           children: [
             Align(
               alignment: Alignment.centerLeft,
-              child: GestureDetector(
+              child: Semantics(
+                button: true,
+                label: '返回',
+                identifier: 'controller.waveform.editor.back',
                 onTap: _handleBackPressed,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.24),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.chevron_left_rounded,
-                    color: Colors.white,
-                    size: 24,
+                child: ExcludeSemantics(
+                  child: GestureDetector(
+                    onTap: _handleBackPressed,
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.24),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.chevron_left_rounded,
+                        color: Colors.white,
+                        size: 24,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-            Text(
-              widget.existingWaveform != null ? '编辑波形' : '自定义波形',
-              style: const TextStyle(color: Colors.white, fontSize: 18),
+            Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: const TextStyle(color: Colors.white, fontSize: 18),
+              ),
             ),
           ],
         ),
@@ -237,19 +253,27 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                     ),
                     if (_nameController.text.isNotEmpty) ...[
                       const SizedBox(width: 12),
-                      GestureDetector(
+                      Semantics(
+                        button: true,
+                        label: '清除名称',
+                        identifier: 'controller.waveform.editor.clear-name',
                         onTap: () => setState(_nameController.clear),
-                        child: Container(
-                          width: 20,
-                          height: 20,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFB9B9BF),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.close,
-                            size: 12,
-                            color: Colors.white,
+                        child: ExcludeSemantics(
+                          child: GestureDetector(
+                            onTap: () => setState(_nameController.clear),
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFB9B9BF),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.close,
+                                size: 12,
+                                color: Colors.white,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -466,75 +490,122 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
-        return Dialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 24,
-            vertical: 20,
+        return _WaveformConfirmDialog(
+          title: title,
+          message: message,
+          confirmLabel: confirmLabel,
+          cancelLabel: cancelLabel,
+          confirmResult: confirmResult,
+        );
+      },
+    );
+
+    return result ?? false;
+  }
+}
+
+class _WaveformConfirmDialog extends StatefulWidget {
+  const _WaveformConfirmDialog({
+    required this.title,
+    required this.message,
+    required this.confirmLabel,
+    required this.cancelLabel,
+    required this.confirmResult,
+  });
+
+  final String title;
+  final String message;
+  final String confirmLabel;
+  final String cancelLabel;
+  final bool confirmResult;
+
+  @override
+  State<_WaveformConfirmDialog> createState() => _WaveformConfirmDialogState();
+}
+
+class _WaveformConfirmDialogState extends State<_WaveformConfirmDialog> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SemanticsService.announce(widget.title, TextDirection.ltr);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+      backgroundColor: Colors.transparent,
+      shadowColor: Colors.transparent,
+      child: Container(
+        height: 252,
+        decoration: const BoxDecoration(
+          image: DecorationImage(
+            image: AssetImage(ControllerAssets.waveformBg),
+            fit: BoxFit.fill,
           ),
-          backgroundColor: Colors.transparent,
-          shadowColor: Colors.transparent,
-          child: Container(
-            height: 252,
-            decoration: const BoxDecoration(
-              image: DecorationImage(
-                image: AssetImage(ControllerAssets.waveformBg),
-                fit: BoxFit.fill,
-              ),
-            ),
-            padding: const EdgeInsets.fromLTRB(38, 60, 38, 50),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.start,
-              children: [
-                Text(
-                  title,
+        ),
+        padding: const EdgeInsets.fromLTRB(38, 60, 38, 50),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              label: widget.title,
+              child: ExcludeSemantics(
+                child: Text(
+                  widget.title,
                   style: const TextStyle(
                     color: Color(0XFF6A53A7),
                     fontSize: 18,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Color(0xFF6F6F76),
-                    fontSize: 16,
-                    height: 1.25,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              widget.message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF6F6F76),
+                fontSize: 16,
+                height: 1.25,
+              ),
+            ),
+            const Spacer(),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildDialogButton(
+                    label: widget.cancelLabel,
+                    semanticsIdentifier: 'controller.waveform.dialog.cancel',
+                    backgroundColor: const Color(0xFFD9D9DA),
+                    textColor: const Color(0xFF797979),
+                    onTap: () => Navigator.of(context).pop(false),
                   ),
                 ),
-                const Spacer(),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildDialogButton(
-                        label: cancelLabel,
-                        backgroundColor: const Color(0xFFD9D9DA),
-                        textColor: const Color(0xFF797979),
-                        onTap: () => Navigator.of(dialogContext).pop(false),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: _buildDialogButton(
-                        label: confirmLabel,
-                        backgroundColor: const Color(0xFF6A53A7),
-                        textColor: Colors.white,
-                        onTap:
-                            () =>
-                                Navigator.of(dialogContext).pop(confirmResult),
-                      ),
-                    ),
-                  ],
+                const SizedBox(width: 14),
+                Expanded(
+                  child: _buildDialogButton(
+                    label: widget.confirmLabel,
+                    semanticsIdentifier: 'controller.waveform.dialog.confirm',
+                    backgroundColor: const Color(0xFF6A53A7),
+                    textColor: Colors.white,
+                    onTap:
+                        () => Navigator.of(
+                          context,
+                        ).pop(widget.confirmResult),
+                  ),
                 ),
               ],
             ),
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     );
-
-    return result ?? false;
   }
 
   Widget _buildDialogButton({
@@ -542,19 +613,28 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     required Color backgroundColor,
     required Color textColor,
     required VoidCallback onTap,
+    String? semanticsIdentifier,
   }) {
-    return Material(
-      color: backgroundColor,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: SizedBox(
-          height: 42,
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(color: textColor, fontSize: 14),
+    return Semantics(
+      button: true,
+      label: label,
+      identifier: semanticsIdentifier,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(999),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(999),
+            child: SizedBox(
+              height: 42,
+              child: Center(
+                child: Text(
+                  label,
+                  style: TextStyle(color: textColor, fontSize: 14),
+                ),
+              ),
             ),
           ),
         ),
@@ -570,6 +650,7 @@ class _ActionButton extends StatelessWidget {
     this.backgroundGradient,
     required this.textColor,
     required this.onTap,
+    this.semanticsIdentifier,
   });
 
   final String label;
@@ -577,24 +658,36 @@ class _ActionButton extends StatelessWidget {
   final Gradient? backgroundGradient;
   final Color textColor;
   final VoidCallback onTap;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      borderRadius: BorderRadius.circular(999),
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          height: 48,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: backgroundColor,
-            gradient: backgroundGradient,
+    return Semantics(
+      button: true,
+      label: label,
+      identifier: semanticsIdentifier,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          borderRadius: BorderRadius.circular(999),
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
             borderRadius: BorderRadius.circular(999),
+            child: Container(
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: backgroundColor,
+                gradient: backgroundGradient,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(color: textColor, fontSize: 15),
+              ),
+            ),
           ),
-          child: Text(label, style: TextStyle(color: textColor, fontSize: 15)),
         ),
       ),
     );

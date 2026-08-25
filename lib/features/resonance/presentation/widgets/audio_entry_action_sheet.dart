@@ -1,6 +1,7 @@
 ﻿import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
@@ -212,6 +213,11 @@ class AudioEntryActionSheet extends ConsumerWidget {
       Navigator.of(context).pop();
     }
 
+    const progressTitle = '正在打包导出...';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SemanticsService.announce(progressTitle, TextDirection.ltr);
+    });
+
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -228,32 +234,48 @@ class AudioEntryActionSheet extends ConsumerWidget {
                     return Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text(
-                          '正在打包导出...',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF262333),
+                        Semantics(
+                          header: true,
+                          label: progressTitle,
+                          child: const ExcludeSemantics(
+                            child: Text(
+                              progressTitle,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF262333),
+                              ),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 20),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: total > 0 ? ratio : null,
-                            minHeight: 4,
-                            backgroundColor: const Color(0xFFE7E0F1),
-                            valueColor: const AlwaysStoppedAnimation<Color>(
-                              Color(0xFF6A53A7),
+                        ExcludeSemantics(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: total > 0 ? ratio : null,
+                              minHeight: 4,
+                              backgroundColor: const Color(0xFFE7E0F1),
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                Color(0xFF6A53A7),
+                              ),
                             ),
                           ),
                         ),
                         const SizedBox(height: 12),
-                        Text(
-                          total > 0 ? '$current / $total' : '准备中...',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFF797979),
+                        Semantics(
+                          label:
+                              total > 0
+                                  ? '导出进度 $current / $total'
+                                  : '准备中',
+                          child: ExcludeSemantics(
+                            child: Text(
+                              total > 0 ? '$current / $total' : '准备中...',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF797979),
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -292,6 +314,11 @@ class AudioEntryActionSheet extends ConsumerWidget {
   static void showExportSuccessDialog(BuildContext context, String exportPath) {
     final dirPath = p.dirname(exportPath);
     final fileName = p.basename(exportPath);
+    const title = '导出成功';
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SemanticsService.announce(title, TextDirection.ltr);
+    });
 
     showDialog(
       context: context,
@@ -302,15 +329,26 @@ class AudioEntryActionSheet extends ConsumerWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
-                    Icons.check_circle_outline,
-                    color: Color(0xFF6A53A7),
-                    size: 48,
+                  const ExcludeSemantics(
+                    child: Icon(
+                      Icons.check_circle_outline,
+                      color: Color(0xFF6A53A7),
+                      size: 48,
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  const Text(
-                    '导出成功',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  Semantics(
+                    header: true,
+                    label: title,
+                    child: const ExcludeSemantics(
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Text(
@@ -338,6 +376,8 @@ class AudioEntryActionSheet extends ConsumerWidget {
                       Expanded(
                         child: OmaoDialogActionButton(
                           label: '知道了',
+                          semanticsIdentifier:
+                              'resonance.export-success.dismiss',
                           onTap: () => Navigator.of(ctx).pop(),
                         ),
                       ),
@@ -346,6 +386,8 @@ class AudioEntryActionSheet extends ConsumerWidget {
                         child: OmaoDialogActionButton(
                           label: '打开文件夹',
                           filled: true,
+                          semanticsIdentifier:
+                              'resonance.export-success.open-folder',
                           onTap: () {
                             Navigator.of(ctx).pop();
                             openFolder(dirPath);
@@ -511,23 +553,29 @@ class _ActionItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading:
-          svgPath != null
-              ? AppIcons.icon(
-                svgPath!,
-                size: 24,
-                color: tokens.sheetActionIconColor,
-              )
-              : null,
-      title: Text(
-        label,
-        style: TextStyle(
-          fontSize: 16,
-          color: tokens.sheetPrimaryText,
+    return Semantics(
+      button: true,
+      label: label,
+      child: ExcludeSemantics(
+        child: ListTile(
+          leading:
+              svgPath != null
+                  ? AppIcons.icon(
+                    svgPath!,
+                    size: 24,
+                    color: tokens.sheetActionIconColor,
+                  )
+                  : null,
+          title: Text(
+            label,
+            style: TextStyle(
+              fontSize: 16,
+              color: tokens.sheetPrimaryText,
+            ),
+          ),
+          onTap: onTap,
         ),
       ),
-      onTap: onTap,
     );
   }
 }

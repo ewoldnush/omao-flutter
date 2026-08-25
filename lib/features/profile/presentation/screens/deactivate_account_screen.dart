@@ -1,6 +1,7 @@
 ﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -119,6 +120,7 @@ class _DeactivateAccountScreenState
                     width: 228,
                     child: _PrimaryActionButton(
                       text: '取消',
+                      semanticsIdentifier: 'profile.deactivate.cancel',
                       onTap:
                           _isSubmitting
                               ? null
@@ -134,6 +136,7 @@ class _DeactivateAccountScreenState
                     width: 228,
                     child: _PrimaryActionButton(
                       text: _isSubmitting ? '注销中...' : '确定注销',
+                      semanticsIdentifier: 'profile.deactivate.confirm',
                       onTap: _canConfirm ? _handleDeactivatePressed : null,
                       backgroundColor: Colors.white.withValues(
                         alpha: _canConfirm ? 0.96 : 0.86,
@@ -187,22 +190,39 @@ class _DeactivateAccountScreenState
               ),
             ),
             if (_phoneController.text.isNotEmpty)
-              GestureDetector(
+              Semantics(
+                button: true,
+                label: '清除手机号',
+                identifier: 'profile.deactivate.clear-phone',
                 onTap: () {
                   _phoneController.clear();
                   setState(() {
                     _clearCancellationSession(resetCountdown: true);
                   });
                 },
-                child: Container(
-                  width: 22,
-                  height: 22,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF918C9F),
-                    shape: BoxShape.circle,
+                child: ExcludeSemantics(
+                  child: GestureDetector(
+                    onTap: () {
+                      _phoneController.clear();
+                      setState(() {
+                        _clearCancellationSession(resetCountdown: true);
+                      });
+                    },
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF918C9F),
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: const Icon(
+                        Icons.close,
+                        size: 13,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
-                  alignment: Alignment.center,
-                  child: const Icon(Icons.close, size: 13, color: Colors.white),
                 ),
               ),
           ],
@@ -238,37 +258,62 @@ class _DeactivateAccountScreenState
               ),
             ),
             const SizedBox(width: 12),
-            GestureDetector(
-              onTap: _canSendCode ? _sendCode : null,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 100,
-                height: 30,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(15),
-                  gradient: LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors:
-                        _canSendCode
-                            ? const [Color(0xFFC5B2EF), Color(0xFFAF98E4)]
-                            : const [Color(0xFFD2C6EE), Color(0xFFC7BADF)],
+            Builder(
+              builder: (context) {
+                final sendLabel =
+                    _isSendingCode
+                        ? '发送中'
+                        : _remainingSeconds > 0
+                        ? '已发送，剩余$_remainingSeconds秒'
+                        : '获取验证码';
+                return Semantics(
+                  button: true,
+                  label: sendLabel,
+                  identifier: 'profile.deactivate.send-code',
+                  enabled: _canSendCode,
+                  onTap: _canSendCode ? _sendCode : null,
+                  child: ExcludeSemantics(
+                    child: GestureDetector(
+                      onTap: _canSendCode ? _sendCode : null,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        width: 100,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(15),
+                          gradient: LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors:
+                                _canSendCode
+                                    ? const [
+                                      Color(0xFFC5B2EF),
+                                      Color(0xFFAF98E4),
+                                    ]
+                                    : const [
+                                      Color(0xFFD2C6EE),
+                                      Color(0xFFC7BADF),
+                                    ],
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          _isSendingCode
+                              ? '发送中...'
+                              : _remainingSeconds > 0
+                              ? '已发送(${_remainingSeconds}s)'
+                              : '获取验证码',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFFF7F2FF),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  _isSendingCode
-                      ? '发送中...'
-                      : _remainingSeconds > 0
-                      ? '已发送(${_remainingSeconds}s)'
-                      : '获取验证码',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFFF7F2FF),
-                  ),
-                ),
-              ),
+                );
+              },
             ),
           ],
         ),
@@ -420,6 +465,8 @@ class _DeactivateAccountScreenState
             message: '是否要一键导出目前资源',
             leftLabel: '直接注销',
             rightLabel: '一键导出',
+            leftSemanticsIdentifier: 'profile.deactivate.export.skip',
+            rightSemanticsIdentifier: 'profile.deactivate.export.confirm',
             onLeft: () => Navigator.of(ctx).pop(false),
             onRight: () => Navigator.of(ctx).pop(true),
           ),
@@ -438,6 +485,8 @@ class _DeactivateAccountScreenState
             rightLabel: '取消',
             leftFilled: false,
             rightFilled: true,
+            leftSemanticsIdentifier: 'profile.deactivate.warn.confirm',
+            rightSemanticsIdentifier: 'profile.deactivate.warn.cancel',
             onLeft: () => Navigator.of(ctx).pop(true),
             onRight: () => Navigator.of(ctx).pop(false),
           ),
@@ -449,6 +498,8 @@ class _DeactivateAccountScreenState
     final exportService = ExportService(repo);
 
     final progressNotifier = ValueNotifier<(int, int)>((0, 0));
+    const progressTitle = '正在打包导出...';
+    SemanticsService.announce(progressTitle, TextDirection.ltr);
 
     showDialog<void>(
       context: context,
@@ -467,27 +518,37 @@ class _DeactivateAccountScreenState
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text(
-                        '正在打包导出...',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
+                      Semantics(
+                        header: true,
+                        label: progressTitle,
+                        child: const ExcludeSemantics(
+                          child: Text(
+                            progressTitle,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 16),
-                      LinearProgressIndicator(
-                        value: total > 0 ? ratio : null,
-                        backgroundColor: const Color(0xFFE0E0E0),
-                        valueColor: const AlwaysStoppedAnimation<Color>(
-                          Color(0xFF6A53A7),
+                      ExcludeSemantics(
+                        child: LinearProgressIndicator(
+                          value: total > 0 ? ratio : null,
+                          backgroundColor: const Color(0xFFE0E0E0),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            Color(0xFF6A53A7),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(
-                        total > 0 ? '$current / $total' : '准备中...',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF797979),
+                      ExcludeSemantics(
+                        child: Text(
+                          total > 0 ? '$current / $total' : '准备中...',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF797979),
+                          ),
                         ),
                       ),
                     ],
@@ -538,6 +599,7 @@ class _PrimaryActionButton extends StatelessWidget {
     this.gradient,
     this.backgroundColor,
     required this.textColor,
+    this.semanticsIdentifier,
   });
 
   final String text;
@@ -545,35 +607,45 @@ class _PrimaryActionButton extends StatelessWidget {
   final Gradient? gradient;
   final Color? backgroundColor;
   final Color textColor;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: text,
+      identifier: semanticsIdentifier,
+      enabled: onTap != null,
       onTap: onTap,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 160),
-        opacity: onTap == null ? 0.78 : 1,
-        child: Container(
-          height: 37,
-          decoration: BoxDecoration(
-            gradient: gradient,
-            color: gradient == null ? backgroundColor : null,
-            borderRadius: BorderRadius.circular(18.5),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF7D66C9).withValues(alpha: 0.14),
-                blurRadius: 16,
-                offset: const Offset(0, 6),
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 160),
+            opacity: onTap == null ? 0.78 : 1,
+            child: Container(
+              height: 37,
+              decoration: BoxDecoration(
+                gradient: gradient,
+                color: gradient == null ? backgroundColor : null,
+                borderRadius: BorderRadius.circular(18.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF7D66C9).withValues(alpha: 0.14),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
               ),
-            ],
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: textColor,
+              alignment: Alignment.center,
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                  color: textColor,
+                ),
+              ),
             ),
           ),
         ),
@@ -582,7 +654,7 @@ class _PrimaryActionButton extends StatelessWidget {
   }
 }
 
-class _PromptDialog extends StatelessWidget {
+class _PromptDialog extends StatefulWidget {
   const _PromptDialog({
     required this.title,
     required this.message,
@@ -592,6 +664,8 @@ class _PromptDialog extends StatelessWidget {
     required this.onRight,
     this.leftFilled = false,
     this.rightFilled = true,
+    this.leftSemanticsIdentifier,
+    this.rightSemanticsIdentifier,
   });
 
   final String title;
@@ -602,6 +676,22 @@ class _PromptDialog extends StatelessWidget {
   final VoidCallback onRight;
   final bool leftFilled;
   final bool rightFilled;
+  final String? leftSemanticsIdentifier;
+  final String? rightSemanticsIdentifier;
+
+  @override
+  State<_PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<_PromptDialog> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SemanticsService.announce(widget.title, TextDirection.ltr);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -613,17 +703,23 @@ class _PromptDialog extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF9E84E8),
+            Semantics(
+              header: true,
+              label: widget.title,
+              child: ExcludeSemantics(
+                child: Text(
+                  widget.title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF9E84E8),
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 18),
             Text(
-              message,
+              widget.message,
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 15,
@@ -637,17 +733,19 @@ class _PromptDialog extends StatelessWidget {
               children: [
                 Expanded(
                   child: OmaoDialogActionButton(
-                    label: leftLabel,
-                    onTap: onLeft,
-                    filled: leftFilled,
+                    label: widget.leftLabel,
+                    semanticsIdentifier: widget.leftSemanticsIdentifier,
+                    onTap: widget.onLeft,
+                    filled: widget.leftFilled,
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: OmaoDialogActionButton(
-                    label: rightLabel,
-                    onTap: onRight,
-                    filled: rightFilled,
+                    label: widget.rightLabel,
+                    semanticsIdentifier: widget.rightSemanticsIdentifier,
+                    onTap: widget.onRight,
+                    filled: widget.rightFilled,
                   ),
                 ),
               ],

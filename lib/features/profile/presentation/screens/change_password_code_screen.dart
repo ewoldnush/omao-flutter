@@ -70,6 +70,9 @@ class _ChangePasswordCodeScreenState
               VerificationCodeInput(
                 phoneController: _phoneController,
                 codeController: _codeController,
+                phoneSemanticsIdentifier: 'profile.change-password.phone',
+                codeSemanticsIdentifier: 'profile.change-password.code',
+                sendSemanticsIdentifier: 'profile.change-password.send-code',
                 onSendCode:
                     () => ref
                         .read(profileRepositoryProvider)
@@ -85,27 +88,33 @@ class _ChangePasswordCodeScreenState
                 ),
               ),
               const SizedBox(height: 8),
-              TextField(
-                controller: _newPasswordController,
-                obscureText: true,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w300,
-                  color: _labelColor,
-                ),
-                decoration: const InputDecoration(
-                  hintText: '请输入新密码',
-                  hintStyle: TextStyle(
-                    fontSize: 14,
+              Semantics(
+                textField: true,
+                obscured: true,
+                label: '新密码',
+                identifier: 'profile.change-password.new',
+                child: TextField(
+                  controller: _newPasswordController,
+                  obscureText: true,
+                  style: const TextStyle(
+                    fontSize: 16,
                     fontWeight: FontWeight.w300,
-                    color: Color(0xFF787878),
+                    color: _labelColor,
                   ),
-                  border: UnderlineInputBorder(),
-                  enabledBorder: UnderlineInputBorder(
-                    borderSide: BorderSide(color: _dividerColor),
-                  ),
-                  focusedBorder: UnderlineInputBorder(
-                    borderSide: BorderSide(color: _dividerColor),
+                  decoration: const InputDecoration(
+                    hintText: '请输入新密码',
+                    hintStyle: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w300,
+                      color: Color(0xFF787878),
+                    ),
+                    border: UnderlineInputBorder(),
+                    enabledBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: _dividerColor),
+                    ),
+                    focusedBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: _dividerColor),
+                    ),
                   ),
                 ),
               ),
@@ -119,33 +128,43 @@ class _ChangePasswordCodeScreenState
                 ),
               ),
               const SizedBox(height: 8),
-              TextField(
-                controller: _confirmPasswordController,
-                obscureText: true,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w300,
-                  color: _labelColor,
-                ),
-                decoration: const InputDecoration(
-                  hintText: '再次输入新密码',
-                  hintStyle: TextStyle(
-                    fontSize: 14,
+              Semantics(
+                textField: true,
+                obscured: true,
+                label: '确认新密码',
+                identifier: 'profile.change-password.confirm-password',
+                child: TextField(
+                  controller: _confirmPasswordController,
+                  obscureText: true,
+                  style: const TextStyle(
+                    fontSize: 16,
                     fontWeight: FontWeight.w300,
-                    color: Color(0xFF787878),
+                    color: _labelColor,
                   ),
-                  border: UnderlineInputBorder(),
-                  enabledBorder: UnderlineInputBorder(
-                    borderSide: BorderSide(color: _dividerColor),
-                  ),
-                  focusedBorder: UnderlineInputBorder(
-                    borderSide: BorderSide(color: _dividerColor),
+                  decoration: const InputDecoration(
+                    hintText: '再次输入新密码',
+                    hintStyle: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w300,
+                      color: Color(0xFF787878),
+                    ),
+                    border: UnderlineInputBorder(),
+                    enabledBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: _dividerColor),
+                    ),
+                    focusedBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: _dividerColor),
+                    ),
                   ),
                 ),
               ),
               const SizedBox(height: 40),
               Center(
-                child: PurpleGradientButton(text: '确认', onPressed: _submit),
+                child: PurpleGradientButton(
+                  text: '确认',
+                  semanticsIdentifier: 'profile.change-password.confirm',
+                  onPressed: _submit,
+                ),
               ),
             ],
           ),

@@ -23,12 +23,14 @@ class IntensitySlider extends StatelessWidget {
       children: [
         SizedBox(
           width: 40,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: enabled ? AppColors.textPrimary : AppColors.textHint,
+          child: ExcludeSemantics(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: enabled ? AppColors.textPrimary : AppColors.textHint,
+              ),
             ),
           ),
         ),
@@ -47,19 +49,23 @@ class IntensitySlider extends StatelessWidget {
               value: value.toDouble(),
               min: 0,
               max: 100,
+              semanticLabel: label,
+              semanticValueFormatter: (v) => v.round().toString(),
               onChanged: enabled ? (v) => onChanged(v.round()) : null,
             ),
           ),
         ),
-        SizedBox(
-          width: 36,
-          child: Text(
-            '$value',
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: enabled ? AppColors.textPrimary : AppColors.textHint,
+        ExcludeSemantics(
+          child: SizedBox(
+            width: 36,
+            child: Text(
+              '$value',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: enabled ? AppColors.textPrimary : AppColors.textHint,
+              ),
             ),
           ),
         ),

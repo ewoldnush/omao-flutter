@@ -97,33 +97,40 @@ class _SubtitleViewState extends ConsumerState<SubtitleView> {
               const SizedBox(height: 16),
               // Import button — gradient from deep purple to light purple
               if (widget.onImportTap != null)
-                GestureDetector(
-                  onTap: widget.onImportTap,
-                  child: Container(
-                    height: 44,
-                    width: 170,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(22),
-                      gradient: AppColors.purpleButtonGradient,
-                    ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.file_download_outlined,
-                          color: Colors.white,
-                          size: 18,
+                Semantics(
+                  button: true,
+                  label: '导入字幕',
+                  identifier: 'resonance.player.subtitle.import',
+                  child: ExcludeSemantics(
+                    child: GestureDetector(
+                      onTap: widget.onImportTap,
+                      child: Container(
+                        height: 44,
+                        width: 170,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(22),
+                          gradient: AppColors.purpleButtonGradient,
                         ),
-                        SizedBox(width: 6),
-                        Text(
-                          '导入',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                            color: Colors.white,
-                          ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.file_download_outlined,
+                              color: Colors.white,
+                              size: 18,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              '导入',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -241,105 +248,121 @@ class _SubtitleViewState extends ConsumerState<SubtitleView> {
                         index,
                         () => GlobalKey(),
                       );
-                      return GestureDetector(
+                      return Semantics(
                         key: key,
-                        onTap: () => _seekToCue(cue, index),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 44,
-                                child:
-                                    isSeekTarget
-                                        ? Text(
-                                          _formatDuration(cue.start),
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                            color: Color(0xFF6A53A7),
+                        button: true,
+                        selected: isActive,
+                        label:
+                            translatedText != null && translatedText.isNotEmpty
+                                ? '字幕：${cue.text}，$translatedText'
+                                : '字幕：${cue.text}',
+                        child: ExcludeSemantics(
+                          child: GestureDetector(
+                            onTap: () => _seekToCue(cue, index),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 44,
+                                    child:
+                                        isSeekTarget
+                                            ? Text(
+                                              _formatDuration(cue.start),
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w500,
+                                                color: Color(0xFF6A53A7),
+                                              ),
+                                            )
+                                            : null,
+                                  ),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          cue.text,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize:
+                                                isActive || isSeekTarget
+                                                    ? 16
+                                                    : 14,
+                                            height: 1.5,
+                                            fontWeight:
+                                                isActive || isSeekTarget
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w400,
+                                            // 播放器页面滚动字幕
+                                            color:
+                                                AppStorage.isDarkOpen
+                                                    ? isActive
+                                                        ? const Color(
+                                                          0xFFFFFFFF,
+                                                        ).withValues(
+                                                          alpha: 0.68,
+                                                        )
+                                                        : isSeekTarget
+                                                        ? const Color(
+                                                          0xFFFFFFFF,
+                                                        ).withValues(alpha: 0.3)
+                                                        : const Color(
+                                                          0xFFFFFFFF,
+                                                        ).withValues(
+                                                          alpha: 0.15,
+                                                        )
+                                                    : isActive
+                                                    ? const Color(0xFF4A4A4A)
+                                                    : isSeekTarget
+                                                    ? const Color(0xFF4A4A4A)
+                                                    : const Color(
+                                                      0xFF4A4A4A,
+                                                    ).withValues(alpha: 0.28),
                                           ),
-                                        )
-                                        : null,
-                              ),
-                              Expanded(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      cue.text,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize:
-                                            isActive || isSeekTarget ? 16 : 14,
-                                        height: 1.5,
-                                        fontWeight:
-                                            isActive || isSeekTarget
-                                                ? FontWeight.w600
-                                                : FontWeight.w400,
-                                        // 播放器页面滚动字幕
-                                        color:
-                                            AppStorage.isDarkOpen?
-                                              isActive
-                                                  ? const Color(0xFFFFFFFF).withValues(alpha: 0.68)
-                                                  : isSeekTarget
-                                                  ? const Color(0xFFFFFFFF).withValues(alpha: 0.3)
-                                                  : const Color(
-                                                0xFFFFFFFF,
-                                              ).withValues(alpha: 0.15)
-                                              :
-                                              isActive
-                                                  ? const Color(0xFF4A4A4A)
-                                                  : isSeekTarget
-                                                  ? const Color(0xFF4A4A4A)
-                                                  : const Color(
-                                                    0xFF4A4A4A,
-                                                  ).withValues(alpha: 0.28),
-                                      ),
-                                    ),
-                                    if (translationEnabled &&
-                                        translatedText != null &&
-                                        translatedText.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        translatedText,
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          fontSize:
-                                              isActive || isSeekTarget
-                                                  ? 13
-                                                  : 12,
-                                          height: 1.4,
-                                          fontWeight: FontWeight.w400,
-                                          color:
-                                              isActive || isSeekTarget
-                                                  ? const Color(
-                                                    0xFF6A53A7,
-                                                  ).withValues(alpha: 0.88)
-                                                  : const Color(
-                                                    0xFF6A53A7,
-                                                  ).withValues(alpha: 0.42),
                                         ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              SizedBox(
-                                width: 30,
-                                child:
-                                    isSeekTarget
-                                        ? GestureDetector(
-                                          onTap: () => _seekToCue(cue, index),
-                                          child: const Icon(
-                                            Icons.play_arrow_rounded,
-                                            size: 22,
-                                            color: Color(0xFF6A53A7),
+                                        if (translationEnabled &&
+                                            translatedText != null &&
+                                            translatedText.isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            translatedText,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontSize:
+                                                  isActive || isSeekTarget
+                                                      ? 13
+                                                      : 12,
+                                              height: 1.4,
+                                              fontWeight: FontWeight.w400,
+                                              color:
+                                                  isActive || isSeekTarget
+                                                      ? const Color(
+                                                        0xFF6A53A7,
+                                                      ).withValues(alpha: 0.88)
+                                                      : const Color(
+                                                        0xFF6A53A7,
+                                                      ).withValues(alpha: 0.42),
+                                            ),
                                           ),
-                                        )
-                                        : null,
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 30,
+                                    child:
+                                        isSeekTarget
+                                            ? const Icon(
+                                              Icons.play_arrow_rounded,
+                                              size: 22,
+                                              color: Color(0xFF6A53A7),
+                                            )
+                                            : null,
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       );

@@ -366,29 +366,40 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
           children: [
             Align(
               alignment: Alignment.centerLeft,
-              child: GestureDetector(
+              child: Semantics(
+                button: true,
+                label: '返回',
+                identifier: 'controller.screen.back',
                 onTap: () => Navigator.of(context).maybePop(),
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.24),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.chevron_left_rounded,
-                    color: Colors.white,
-                    size: 24,
+                child: ExcludeSemantics(
+                  child: GestureDetector(
+                    onTap: () => Navigator.of(context).maybePop(),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.24),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.chevron_left_rounded,
+                        color: Colors.white,
+                        size: 24,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-            const Text(
-              '控制',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w500,
+            Semantics(
+              header: true,
+              child: const Text(
+                '控制',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ],
@@ -614,23 +625,34 @@ class _ControllerDeviceSheetState
           children: [
             Row(
               children: [
-                const Text(
-                  '发现附近设备',
-                  style: TextStyle(
-                    color: Color(0xFF333333),
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    '发现附近设备',
+                    style: TextStyle(
+                      color: Color(0xFF333333),
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 const Spacer(),
-                GestureDetector(
+                Semantics(
+                  button: true,
+                  label: '取消',
+                  identifier: 'controller.connection.sheet.cancel',
                   onTap: () => Navigator.of(context).pop(),
-                  child: const Text(
-                    '取消',
-                    style: TextStyle(
-                      color: ControllerAssets.accent,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
+                  child: ExcludeSemantics(
+                    child: GestureDetector(
+                      onTap: () => Navigator.of(context).pop(),
+                      child: const Text(
+                        '取消',
+                        style: TextStyle(
+                          color: ControllerAssets.accent,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ),
                   ),
                 ),

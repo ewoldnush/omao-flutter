@@ -176,35 +176,59 @@ class _ControllerDeviceStatusCardState
               ),
             ),
             const SizedBox(width: 12),
-            GestureDetector(
+            Semantics(
+              button: true,
+              label: buttonLabel,
+              identifier: 'controller.connection.toggle',
+              enabled:
+                  widget.connectionStatus != DeviceConnectionStatus.connecting,
+              liveRegion: true,
               onTap:
                   widget.connectionStatus == DeviceConnectionStatus.connecting
                       ? null
                       : widget.onConnectionTap,
-              child: Container(
-                width: 92,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                alignment: Alignment.center,
-                child:
-                    widget.connectionStatus == DeviceConnectionStatus.connecting
-                        ? Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            RotationTransition(
-                              turns: _rotationController,
-                              child: Image.asset(
-                                ControllerAssets.connectionLoading,
-                                width: 16,
-                                height: 16,
-                                fit: BoxFit.contain,
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
+              child: ExcludeSemantics(
+                child: GestureDetector(
+                  onTap:
+                      widget.connectionStatus ==
+                              DeviceConnectionStatus.connecting
+                          ? null
+                          : widget.onConnectionTap,
+                  child: Container(
+                    width: 92,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    alignment: Alignment.center,
+                    child:
+                        widget.connectionStatus ==
+                                DeviceConnectionStatus.connecting
+                            ? Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                RotationTransition(
+                                  turns: _rotationController,
+                                  child: Image.asset(
+                                    ControllerAssets.connectionLoading,
+                                    width: 16,
+                                    height: 16,
+                                    fit: BoxFit.contain,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  buttonLabel,
+                                  style: const TextStyle(
+                                    color: ControllerAssets.accent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            )
+                            : Text(
                               buttonLabel,
                               style: const TextStyle(
                                 color: ControllerAssets.accent,
@@ -212,16 +236,8 @@ class _ControllerDeviceStatusCardState
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                          ],
-                        )
-                        : Text(
-                          buttonLabel,
-                          style: const TextStyle(
-                            color: ControllerAssets.accent,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                  ),
+                ),
               ),
             ),
           ],

@@ -181,6 +181,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         controller: _phoneController,
                                         hintText: '请输入手机号码',
                                         leadingText: '+86 |',
+                                        semanticsIdentifier: 'auth.login.phone-field',
                                         textStyle: AuthFonts.chineseTextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.w400,
@@ -208,6 +209,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         label: '发送验证码',
                                         enabled: _canSubmit,
                                         loading: _isLoading,
+                                        semanticsIdentifier:
+                                            'auth.login.send-code',
                                         onTap:
                                             _canSubmit
                                                 ? _sendCodeAndNavigate

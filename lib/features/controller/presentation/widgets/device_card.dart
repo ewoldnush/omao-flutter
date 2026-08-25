@@ -82,14 +82,24 @@ class DeviceCard extends StatelessWidget {
                 ),
               ),
               if (isConnected)
-                TextButton(
-                  onPressed: onDisconnect,
-                  child: const Text('断开'),
+                Semantics(
+                  button: true,
+                  label: '断开设备连接',
+                  identifier: 'controller.connection.disconnect',
+                  child: TextButton(
+                    onPressed: onDisconnect,
+                    child: const Text('断开'),
+                  ),
                 )
               else
-                TextButton(
-                  onPressed: onConnect,
-                  child: const Text('去连接'),
+                Semantics(
+                  button: true,
+                  label: '去连接设备',
+                  identifier: 'controller.connection.go-connect',
+                  child: TextButton(
+                    onPressed: onConnect,
+                    child: const Text('去连接'),
+                  ),
                 ),
             ],
           ),

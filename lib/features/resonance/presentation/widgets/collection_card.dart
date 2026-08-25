@@ -22,62 +22,89 @@ class CollectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadii.md),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 52),
-          child: Row(
-            children: [
-              CollectionArtwork(coverPath: collection.coverPath),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      collection.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white,
-                      ),
+    final semanticLabel = '合集：${collection.title}，${collection.entryCount} 首';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                button: true,
+                label: semanticLabel,
+                identifier: 'resonance.collection.item.${collection.id}',
+                onTap: onTap,
+                child: ExcludeSemantics(
+                  child: InkWell(
+                    onTap: onTap,
+                    borderRadius: BorderRadius.circular(AppRadii.md),
+                    child: Row(
+                      children: [
+                        CollectionArtwork(coverPath: collection.coverPath),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                collection.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                              CollectionCountText(
+                                count: collection.entryCount,
+                                textStyle: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white,
+                                  height: 18 / 12,
+                                ),
+                                countColor: Colors.white,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 1),
-                    CollectionCountText(
-                      count: collection.entryCount,
-                      textStyle: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.white,
-                        height: 18 / 12,
-                      ),
-                      countColor: Colors.white,
-                    ),
-                  ],
+                  ),
                 ),
               ),
-              if (onMoreTap != null)
-                IconButton(//合集列表item 右边的三个点
-                  icon: VerticalDotsIcon(
-                    color: context.maybePlayerAppearanceTokens.listItemMoreIconColor,// 右边的三个点
-                    dotSize: 4,
-                    spacing: 2,
+            ),
+            if (onMoreTap != null)
+              Semantics(
+                button: true,
+                label: '更多操作',
+                identifier: 'resonance.collection.item.${collection.id}.more',
+                onTap: onMoreTap,
+                child: ExcludeSemantics(
+                  child: IconButton(
+                    icon: VerticalDotsIcon(
+                      color:
+                          context
+                              .maybePlayerAppearanceTokens
+                              .listItemMoreIconColor,
+                      dotSize: 4,
+                      spacing: 2,
+                    ),
+                    onPressed: onMoreTap,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 32,
+                    ),
+                    splashRadius: 16,
                   ),
-                  onPressed: onMoreTap,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 28,
-                    minHeight: 32,
-                  ),
-                  splashRadius: 16,
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );
@@ -101,26 +128,34 @@ class NewCollectionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return Semantics(
+      button: true,
+      label: label,
+      identifier: 'resonance.collection.create',
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadii.md),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        child: Row(
-          children: [
-            const CollectionArtwork(isCreateTile: true),
-            const SizedBox(width: 12),
-            Text(
-              label,
-              style:
-                  labelStyle ??
-                  const TextStyle(
-                    fontSize: 15,
-                    color: Colors.white,
-                    height: 20 / 15,
-                  ),
+      child: ExcludeSemantics(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            child: Row(
+              children: [
+                const CollectionArtwork(isCreateTile: true),
+                const SizedBox(width: 12),
+                Text(
+                  label,
+                  style:
+                      labelStyle ??
+                      const TextStyle(
+                        fontSize: 15,
+                        color: Colors.white,
+                        height: 20 / 15,
+                      ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

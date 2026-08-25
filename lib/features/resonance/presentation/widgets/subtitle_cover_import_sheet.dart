@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -24,7 +25,7 @@ import '../../domain/models/subtitle.dart';
 import '../../domain/repositories/resonance_repository.dart';
 import 'import_instruction_sheet.dart';
 
-class SubtitleCoverImportSheet extends ConsumerWidget {
+class SubtitleCoverImportSheet extends ConsumerStatefulWidget {
   const SubtitleCoverImportSheet({
     super.key,
     required this.entry,
@@ -33,6 +34,8 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
 
   final AudioEntry entry;
   final bool allowCoverImport;
+
+  static const _title = '导入资源';
 
   static Future<void> show(
     BuildContext context, {
@@ -155,7 +158,27 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SubtitleCoverImportSheet> createState() =>
+      _SubtitleCoverImportSheetState();
+}
+
+class _SubtitleCoverImportSheetState
+    extends ConsumerState<SubtitleCoverImportSheet> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SemanticsService.announce(
+        SubtitleCoverImportSheet._title,
+        TextDirection.ltr,
+      );
+    });
+  }
+
+  AudioEntry get entry => widget.entry;
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = AppearanceTokenCatalog.player(
       ref.watch(appAppearanceProvider),
     );
@@ -171,20 +194,33 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    '导入资源',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF79747E),
+                  Semantics(
+                    header: true,
+                    label: SubtitleCoverImportSheet._title,
+                    child: const ExcludeSemantics(
+                      child: Text(
+                        SubtitleCoverImportSheet._title,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF79747E),
+                        ),
+                      ),
                     ),
                   ),
-                  GestureDetector(
-                    onTap: () => ImportInstructionSheet.show(context),
-                    child: AppIcons.icon(
-                      AppIcons.help,
-                      size: 22,
-                      color: const Color(0xFF79747E),
+                  Semantics(
+                    button: true,
+                    label: '帮助',
+                    identifier: 'resonance.import.resource.help',
+                    child: ExcludeSemantics(
+                      child: GestureDetector(
+                        onTap: () => ImportInstructionSheet.show(context),
+                        child: AppIcons.icon(
+                          AppIcons.help,
+                          size: 22,
+                          color: const Color(0xFF79747E),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -198,21 +234,24 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
             _ImportOption(
               svgPath: AppIcons.subtitle,
               label: '字幕',
+              semanticsIdentifier: 'resonance.import.resource.subtitle',
               tokens: tokens,
-              onTap: () => _onTap(context, ref, _ManualImportType.subtitle),
+              onTap: () => _onTap(context, _ManualImportType.subtitle),
             ),
             _ImportOption(
               svgPath: AppIcons.translate,
               label: '台本',
+              semanticsIdentifier: 'resonance.import.resource.script',
               tokens: tokens,
-              onTap: () => _onTap(context, ref, _ManualImportType.script),
+              onTap: () => _onTap(context, _ManualImportType.script),
             ),
-            if (allowCoverImport)
+            if (widget.allowCoverImport)
               _ImportOption(
                 svgPath: AppIcons.changeCover,
                 label: '封面',
+                semanticsIdentifier: 'resonance.import.resource.cover',
                 tokens: tokens,
-                onTap: () => _onTap(context, ref, _ManualImportType.cover),
+                onTap: () => _onTap(context, _ManualImportType.cover),
               ),
           ],
         ),
@@ -220,7 +259,7 @@ class SubtitleCoverImportSheet extends ConsumerWidget {
     );
   }
 
-  void _onTap(BuildContext context, WidgetRef ref, _ManualImportType type) {
+  void _onTap(BuildContext context, _ManualImportType type) {
     // 在 pop 之前把所有需要的 provider 值读出来，避免 dispose 后使用 ref
     final feedbackOverlay = Navigator.of(context, rootNavigator: true).overlay;
     final feedbackTopPadding = MediaQuery.paddingOf(context).top;
@@ -535,43 +574,52 @@ class _ImportOption extends StatelessWidget {
   const _ImportOption({
     required this.svgPath,
     required this.label,
+    required this.semanticsIdentifier,
     required this.tokens,
     required this.onTap,
   });
 
   final String svgPath;
   final String label;
+  final String semanticsIdentifier;
   final PlayerAppearanceTokens tokens;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Material(
-        color: tokens.sheetOptionCardBackground,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                AppIcons.icon(
-                  svgPath,
-                  size: 24,
-                  color: tokens.sheetActionIconColor,
+    return Semantics(
+      button: true,
+      label: label,
+      identifier: semanticsIdentifier,
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Material(
+            color: tokens.sheetOptionCardBackground,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    AppIcons.icon(
+                      svgPath,
+                      size: 24,
+                      color: tokens.sheetActionIconColor,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 16,
+                        color: tokens.sheetPrimaryText,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: tokens.sheetPrimaryText,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

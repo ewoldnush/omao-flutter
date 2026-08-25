@@ -378,6 +378,8 @@ class AuthUnderlineField extends StatelessWidget {
     this.obscureText = false,
     this.onChanged,
     this.textStyle,
+    this.semanticLabel,
+    this.semanticsIdentifier,
   });
 
   final String? label;
@@ -390,6 +392,15 @@ class AuthUnderlineField extends StatelessWidget {
   final bool obscureText;
   final ValueChanged<String>? onChanged;
   final TextStyle? textStyle;
+  final String? semanticLabel;
+  final String? semanticsIdentifier;
+
+  String get _resolvedSemanticLabel {
+    if (semanticLabel != null) return semanticLabel!;
+    if (label != null) return label!;
+    if (obscureText) return '密码';
+    return hintText;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -397,12 +408,14 @@ class AuthUnderlineField extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (label != null) ...[
-          Text(
-            label!,
-            style: AuthFonts.chineseTextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: AuthPalette.body,
+          ExcludeSemantics(
+            child: Text(
+              label!,
+              style: AuthFonts.chineseTextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: AuthPalette.body,
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -415,41 +428,50 @@ class AuthUnderlineField extends StatelessWidget {
           child: Row(
             children: [
               if (leadingText != null)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: Text(
-                    leadingText!,
-                    style: AuthFonts.styleForText(
+                ExcludeSemantics(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Text(
                       leadingText!,
-                      fontSize: 16,
-                      color: AuthPalette.title,
+                      style: AuthFonts.styleForText(
+                        leadingText!,
+                        fontSize: 16,
+                        color: AuthPalette.title,
+                      ),
                     ),
                   ),
                 ),
               Expanded(
-                child: TextField(
-                  controller: controller,
-                  keyboardType: keyboardType,
-                  inputFormatters: inputFormatters,
-                  obscureText: obscureText,
-                  cursorColor: AuthPalette.link,
-                  style:
-                      textStyle ??
-                      AuthFonts.englishTextStyle(
+                child: Semantics(
+                  textField: true,
+                  label: _resolvedSemanticLabel,
+                  identifier: semanticsIdentifier,
+                  obscured: obscureText,
+                  excludeSemantics: true,
+                  child: TextField(
+                    controller: controller,
+                    keyboardType: keyboardType,
+                    inputFormatters: inputFormatters,
+                    obscureText: obscureText,
+                    cursorColor: AuthPalette.link,
+                    style:
+                        textStyle ??
+                        AuthFonts.englishTextStyle(
+                          fontSize: 16,
+                          color: AuthPalette.title,
+                        ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: hintText,
+                      hintStyle: AuthFonts.chineseTextStyle(
                         fontSize: 16,
-                        color: AuthPalette.title,
+                        color: AuthPalette.hint,
                       ),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: hintText,
-                    hintStyle: AuthFonts.chineseTextStyle(
-                      fontSize: 16,
-                      color: AuthPalette.hint,
+                      contentPadding: EdgeInsets.zero,
+                      border: InputBorder.none,
                     ),
-                    contentPadding: EdgeInsets.zero,
-                    border: InputBorder.none,
+                    onChanged: onChanged,
                   ),
-                  onChanged: onChanged,
                 ),
               ),
               if (trailing != null) ...[const SizedBox(width: 8), trailing!],
@@ -468,88 +490,120 @@ class AuthPrimaryButton extends StatelessWidget {
     required this.onTap,
     this.enabled = true,
     this.loading = false,
+    this.semanticLabel,
+    this.semanticsIdentifier,
   });
 
   final String label;
   final VoidCallback? onTap;
   final bool enabled;
   final bool loading;
+  final String? semanticLabel;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
     final canTap = enabled && !loading && onTap != null;
+    final effectiveLabel =
+        loading ? '${semanticLabel ?? label}，加载中' : (semanticLabel ?? label);
 
-    return PressableScale(
-      onTap: canTap ? onTap : null,
+    return Semantics(
+      button: true,
+      label: effectiveLabel,
+      identifier: semanticsIdentifier,
       enabled: canTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        height: 52,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: const Alignment(-0.05, -1.0),
-            end: const Alignment(0.05, 1.0),
-            colors:
-                canTap
-                    ? const [Color(0xFF8B6ED6), Color(0xFF543A99)]
-                    : const [
-                      AuthPalette.buttonDisabledTop,
-                      AuthPalette.buttonDisabledBottom,
-                    ],
-          ),
-          borderRadius: BorderRadius.circular(35),
-          boxShadow:
-              canTap
-                  ? [
-                    BoxShadow(
-                      color: const Color(0xFF7B5EDB).withValues(alpha: 0.3),
-                      blurRadius: 24,
-                      offset: const Offset(0, 10),
+      onTap: canTap ? onTap : null,
+      child: ExcludeSemantics(
+        child: PressableScale(
+          onTap: canTap ? onTap : null,
+          enabled: canTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            height: 52,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: const Alignment(-0.05, -1.0),
+                end: const Alignment(0.05, 1.0),
+                colors:
+                    canTap
+                        ? const [Color(0xFF8B6ED6), Color(0xFF543A99)]
+                        : const [
+                          AuthPalette.buttonDisabledTop,
+                          AuthPalette.buttonDisabledBottom,
+                        ],
+              ),
+              borderRadius: BorderRadius.circular(35),
+              boxShadow:
+                  canTap
+                      ? [
+                        BoxShadow(
+                          color: const Color(
+                            0xFF7B5EDB,
+                          ).withValues(alpha: 0.3),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
+                        ),
+                      ]
+                      : null,
+            ),
+            alignment: Alignment.center,
+            child:
+                loading
+                    ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: Colors.white,
+                      ),
+                    )
+                    : Text(
+                      label,
+                      style: AuthFonts.chineseTextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white,
+                      ),
                     ),
-                  ]
-                  : null,
+          ),
         ),
-        alignment: Alignment.center,
-        child:
-            loading
-                ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: Colors.white,
-                  ),
-                )
-                : Text(
-                  label,
-                  style: AuthFonts.chineseTextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white,
-                  ),
-                ),
       ),
     );
   }
 }
 
 class AuthClearButton extends StatelessWidget {
-  const AuthClearButton({super.key, required this.onTap});
+  const AuthClearButton({
+    super.key,
+    required this.onTap,
+    this.semanticLabel = '清除',
+    this.semanticsIdentifier,
+  });
 
   final VoidCallback onTap;
+  final String semanticLabel;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      identifier: semanticsIdentifier,
       onTap: onTap,
-      child: Container(
-        width: 18,
-        height: 18,
-        decoration: BoxDecoration(
-          color: const Color(0xFF9893A6).withValues(alpha: 0.9),
-          shape: BoxShape.circle,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 18,
+            height: 18,
+            decoration: BoxDecoration(
+              color: const Color(0xFF9893A6).withValues(alpha: 0.9),
+              shape: BoxShape.circle,
+            ),
+            child: AppIcons.icon(AppIcons.close2, size: 12, color: Colors.white),
+          ),
         ),
-        child: AppIcons.icon(AppIcons.close2, size: 12, color: Colors.white),
       ),
     );
   }
@@ -575,29 +629,38 @@ class AuthAgreementRow extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        GestureDetector(
+        Semantics(
+          button: true,
+          checked: agreed,
+          label: agreed ? '已同意用户协议与隐私政策' : '同意用户协议与隐私政策',
+          identifier: 'auth.agreement.toggle',
           onTap: onToggle,
-          child: Container(
-            width: 14,
-            height: 14,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: agreed ? AuthPalette.link : AuthPalette.hint,
-                width: 1,
+          child: ExcludeSemantics(
+            child: GestureDetector(
+              onTap: onToggle,
+              child: Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: agreed ? AuthPalette.link : AuthPalette.hint,
+                    width: 1,
+                  ),
+                  color: agreed ? AuthPalette.link : Colors.transparent,
+                ),
+                child:
+                    agreed
+                        ? const Center(
+                          child: Icon(
+                            Icons.check_rounded,
+                            size: 11,
+                            color: Colors.white,
+                          ),
+                        )
+                        : null,
               ),
-              color: agreed ? AuthPalette.link : Colors.transparent,
             ),
-            child:
-                agreed
-                    ? const Center(
-                      child: Icon(
-                        Icons.check_rounded,
-                        size: 11,
-                        color: Colors.white,
-                      ),
-                    )
-                    : null,
           ),
         ),
         const SizedBox(width: 8),
@@ -611,26 +674,42 @@ class AuthAgreementRow extends StatelessWidget {
             children: [
               const TextSpan(text: '我已阅读并同意'),
               WidgetSpan(
-                child: GestureDetector(
+                child: Semantics(
+                  button: true,
+                  label: '用户协议',
+                  identifier: 'auth.agreement.user',
                   onTap: onUserAgreementTap,
-                  child: Text(
-                    '《用户协议》',
-                    style: AuthFonts.chineseTextStyle(
-                      fontSize: 10.5,
-                      color: AuthPalette.link,
+                  child: ExcludeSemantics(
+                    child: GestureDetector(
+                      onTap: onUserAgreementTap,
+                      child: Text(
+                        '《用户协议》',
+                        style: AuthFonts.chineseTextStyle(
+                          fontSize: 10.5,
+                          color: AuthPalette.link,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
               const TextSpan(text: '和'),
               WidgetSpan(
-                child: GestureDetector(
+                child: Semantics(
+                  button: true,
+                  label: '隐私政策',
+                  identifier: 'auth.agreement.privacy',
                   onTap: onPrivacyTap,
-                  child: Text(
-                    '《隐私政策》',
-                    style: AuthFonts.chineseTextStyle(
-                      fontSize: 10.5,
-                      color: AuthPalette.link,
+                  child: ExcludeSemantics(
+                    child: GestureDetector(
+                      onTap: onPrivacyTap,
+                      child: Text(
+                        '《隐私政策》',
+                        style: AuthFonts.chineseTextStyle(
+                          fontSize: 10.5,
+                          color: AuthPalette.link,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -657,25 +736,32 @@ class AuthGhostLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: label,
       onTap: onTap,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: AuthFonts.styleForText(
-              label,
-              fontSize: 13,
-              fontWeight: FontWeight.w400,
-              color: AuthPalette.link,
-            ),
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: AuthFonts.styleForText(
+                  label,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                  color: AuthPalette.link,
+                ),
+              ),
+              if (trailingIcon != null) ...[
+                const SizedBox(width: 4),
+                trailingIcon!,
+              ],
+            ],
           ),
-          if (trailingIcon != null) ...[
-            const SizedBox(width: 4),
-            trailingIcon!,
-          ],
-        ],
+        ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 ﻿import 'dart:async';
 
 import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_icons.dart';
@@ -57,6 +58,9 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SemanticsService.announce('播放设置', TextDirection.ltr);
+    });
     unawaited(_bootstrap());
   }
 
@@ -103,13 +107,15 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             // —— 顶部横条(drag handle) ——
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFDBD4EE),
-                  borderRadius: BorderRadius.circular(2),
+            ExcludeSemantics(
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDBD4EE),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
             ),
@@ -137,12 +143,18 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
       alignment: Alignment.centerLeft,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w500,
-            color: tokens.sheetPrimaryText,
+        child: Semantics(
+          header: true,
+          label: text,
+          child: ExcludeSemantics(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                color: tokens.sheetPrimaryText,
+              ),
+            ),
           ),
         ),
       ),
@@ -217,50 +229,59 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     final isSelected = _bootstrapped && _repeatMode == mode;
     final unselectedBackground =
         appearanceMode.isDark ? Colors.transparent : Colors.white;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      enabled: _bootstrapped,
       onTap: _bootstrapped ? () => _selectRepeatMode(mode, label) : null,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // —— 图标容器(选中紫底 / 未选中白底+灰边),仅包裹图标 ——
-          Container(
-            width: 44,
-            height: 36,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: isSelected ? _purple : unselectedBackground,// 选中时背景色值不变，未选中时Colors.transparent透明色
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isSelected ? _purple : _borderGrey,
-                width: 1,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _bootstrapped ? () => _selectRepeatMode(mode, label) : null,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // —— 图标容器(选中紫底 / 未选中白底+灰边),仅包裹图标 ——
+              Container(
+                width: 44,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: isSelected ? _purple : unselectedBackground,// 选中时背景色值不变，未选中时Colors.transparent透明色
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isSelected ? _purple : _borderGrey,
+                    width: 1,
+                  ),
+                ),
+                child: AppIcons.icon(
+                  _repeatItemIconPath(mode),
+                  size: 22,
+                  color:
+                      isSelected
+                          ? tokens.repeatModeSelectedIconColor
+                          : tokens.repeatModeUnselectedIconColor,
+                ),
               ),
-            ),
-            child: AppIcons.icon(
-              _repeatItemIconPath(mode),
-              size: 22,
-              color:
-                  isSelected
-                      ? tokens.repeatModeSelectedIconColor
-                      : tokens.repeatModeUnselectedIconColor,
-            ),
+              const SizedBox(height: 6),
+              // —— item 文案(无背景,跟随选中态切色) ——
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color:
+                      isSelected
+                          ? tokens.sheetPrimaryText
+                          : tokens.secondaryTextColor,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 6),
-          // —— item 文案(无背景,跟随选中态切色) ——
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color:
-                  isSelected
-                      ? tokens.sheetPrimaryText
-                      : tokens.secondaryTextColor,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -394,14 +415,22 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
           ),
         ),
         // —— 右侧开关图标(打开/关闭分别对应一张 PNG) ——
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        Semantics(
+          button: true,
+          checked: timer.enabled,
+          label: '定时关闭',
           onTap: () => _toggleSwitch(!timer.enabled),
-          child: Image.asset(// 定时开关
-            timer.enabled ? tokens.switchOpenAsset : tokens.switchCloseAsset,
-            width: 42,
-            height: 26,
-            fit: BoxFit.contain,
+          child: ExcludeSemantics(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _toggleSwitch(!timer.enabled),
+              child: Image.asset(// 定时开关
+                timer.enabled ? tokens.switchOpenAsset : tokens.switchCloseAsset,
+                width: 42,
+                height: 26,
+                fit: BoxFit.contain,
+              ),
+            ),
           ),
         ),
       ],
@@ -444,29 +473,37 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   }) {
     final unselectedBackground =
         appearanceMode.isDark ? Colors.transparent : Colors.white;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '$minutes 分钟',
       onTap: () => _selectChip(minutes),
-      child: Container(
-        height: 34,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: isSelected ? _purple : unselectedBackground,// 选中时背景色值不变，未选中时Colors.transparent透明色
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isSelected ? _purple : _borderGrey,
-            width: 1,
-          ),
-        ),
-        child: Text(
-          '$minutes',
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color:
-                isSelected
-                    ? Colors.white
-                    : tokens.sheetPrimaryText,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _selectChip(minutes),
+          child: Container(
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: isSelected ? _purple : unselectedBackground,// 选中时背景色值不变，未选中时Colors.transparent透明色
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isSelected ? _purple : _borderGrey,
+                width: 1,
+              ),
+            ),
+            child: Text(
+              '$minutes',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color:
+                    isSelected
+                        ? Colors.white
+                        : tokens.sheetPrimaryText,
+              ),
+            ),
           ),
         ),
       ),
@@ -485,22 +522,30 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
         (isCustom && customMinutes != null)
             ? '自定义 $customMinutes 分钟'
             : '自定义';
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return Semantics(
+      button: true,
+      selected: isCustom,
+      label: label,
       onTap: _onCustomTap,
-      child: Container(
-        width: double.infinity,
-        height: 32,
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color:
-                isCustom
-                    ? _purple
-                    : tokens.secondaryTextColor,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _onCustomTap,
+          child: Container(
+            width: double.infinity,
+            height: 32,
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color:
+                    isCustom
+                        ? _purple
+                        : tokens.secondaryTextColor,
+              ),
+            ),
           ),
         ),
       ),

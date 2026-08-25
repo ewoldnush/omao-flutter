@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -14,6 +15,8 @@ class PinCodeInput extends StatefulWidget {
     this.gap = 0,
     this.minItemWidth = 34,
     this.minGap = 6,
+    this.semanticLabel,
+    this.semanticsIdentifier,
   });
 
   final ValueChanged<String> onCompleted;
@@ -23,6 +26,12 @@ class PinCodeInput extends StatefulWidget {
   final double minItemWidth;
   final double minGap;
 
+  /// 读屏标签；默认「N 位验证码」。
+  final String? semanticLabel;
+
+  /// Patrol / E2E 锚点；关键路径建议传入。
+  final String? semanticsIdentifier;
+
   @override
   State<PinCodeInput> createState() => _PinCodeInputState();
 }
@@ -30,6 +39,9 @@ class PinCodeInput extends StatefulWidget {
 class _PinCodeInputState extends State<PinCodeInput> {
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
+
+  String get _resolvedLabel =>
+      widget.semanticLabel ?? '${widget.length} 位验证码';
 
   @override
   void initState() {
@@ -50,101 +62,111 @@ class _PinCodeInputState extends State<PinCodeInput> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => _focusNode.requestFocus(),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final resolvedMetrics = _PinCodeMetrics.resolve(
-            availableWidth: constraints.maxWidth,
-            length: widget.length,
-            preferredItemWidth: widget.itemWidth,
-            preferredGap: widget.gap,
-            minItemWidth: widget.minItemWidth,
-            minGap: widget.minGap,
-          );
+    return Semantics(
+      textField: true,
+      label: _resolvedLabel,
+      identifier: widget.semanticsIdentifier,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: () => _focusNode.requestFocus(),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final resolvedMetrics = _PinCodeMetrics.resolve(
+              availableWidth: constraints.maxWidth,
+              length: widget.length,
+              preferredItemWidth: widget.itemWidth,
+              preferredGap: widget.gap,
+              minItemWidth: widget.minItemWidth,
+              minGap: widget.minGap,
+            );
 
-          return Stack(
-            children: [
-              Center(
-                child: SizedBox(
-                  width: resolvedMetrics.totalWidth,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    children: List.generate(widget.length, (index) {
-                      final hasValue = index < _controller.text.length;
-                      final char = hasValue ? _controller.text[index] : '';
-                      return Padding(
-                        padding: EdgeInsets.only(
-                          right:
-                              index == widget.length - 1
-                                  ? 0
-                                  : resolvedMetrics.gap,
-                        ),
-                        child: SizedBox(
-                          width: resolvedMetrics.itemWidth,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                height: 42,
-                                child: Center(
-                                  child: Text(
-                                    char,
-                                    style: TextStyle(
-                                      fontSize: 26,
-                                      fontWeight: FontWeight.w500,
-                                      color:
-                                          hasValue
-                                              ? const Color(0xFF2D2A36)
-                                              : AppColors.textPrimary,
+            return Stack(
+              children: [
+                Center(
+                  child: SizedBox(
+                    width: resolvedMetrics.totalWidth,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      children: List.generate(widget.length, (index) {
+                        final hasValue = index < _controller.text.length;
+                        final char = hasValue ? _controller.text[index] : '';
+                        return Padding(
+                          padding: EdgeInsets.only(
+                            right:
+                                index == widget.length - 1
+                                    ? 0
+                                    : resolvedMetrics.gap,
+                          ),
+                          child: SizedBox(
+                            width: resolvedMetrics.itemWidth,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  height: 42,
+                                  child: Center(
+                                    child: Text(
+                                      char,
+                                      style: TextStyle(
+                                        fontSize: 26,
+                                        fontWeight: FontWeight.w500,
+                                        color:
+                                            hasValue
+                                                ? const Color(0xFF2D2A36)
+                                                : AppColors.textPrimary,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              Container(
-                                height: 1.8,
-                                color:
-                                    hasValue
-                                        ? const Color(0xFF65606F)
-                                        : const Color(0xFF8E889E),
-                              ),
-                            ],
+                                Container(
+                                  height: 1.8,
+                                  color:
+                                      hasValue
+                                          ? const Color(0xFF65606F)
+                                          : const Color(0xFF8E889E),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      );
-                    }),
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: Opacity(
-                  opacity: 0,
-                  child: TextField(
-                    controller: _controller,
-                    focusNode: _focusNode,
-                    keyboardType: TextInputType.number,
-                    showCursor: false,
-                    enableInteractiveSelection: false,
-                    inputFormatters: [
-                      FilteringTextInputFormatter.digitsOnly,
-                      LengthLimitingTextInputFormatter(widget.length),
-                    ],
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      counterText: '',
+                        );
+                      }),
                     ),
-                    onChanged: (value) {
-                      setState(() {});
-                      if (value.length == widget.length) {
-                        widget.onCompleted(value);
-                      }
-                    },
                   ),
                 ),
-              ),
-            ],
-          );
-        },
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: 0,
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _focusNode,
+                      keyboardType: TextInputType.number,
+                      showCursor: false,
+                      enableInteractiveSelection: false,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(widget.length),
+                      ],
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        counterText: '',
+                      ),
+                      onChanged: (value) {
+                        setState(() {});
+                        if (value.length == widget.length) {
+                          SemanticsService.announce(
+                            '验证码已输入完成',
+                            TextDirection.ltr,
+                          );
+                          widget.onCompleted(value);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

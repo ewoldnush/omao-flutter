@@ -49,6 +49,7 @@ class AccountSecurityScreen extends ConsumerWidget {
               icon: Icons.smartphone,
               svgPath: AppIcons.phoneCall,
               title: '手机号',
+              semanticsIdentifier: 'profile.security.phone',
               trailing: Text(
                 maskedPhone,
                 style: TextStyle(
@@ -62,6 +63,7 @@ class AccountSecurityScreen extends ConsumerWidget {
               icon: Icons.lock_outline,
               svgPath: AppIcons.lock,
               title: '修改密码',
+              semanticsIdentifier: 'profile.security.change-password',
               onTap: () => context.pushNamed(RouteNames.changePassword),
               showDivider: false,
             ),
@@ -77,11 +79,13 @@ class AccountSecurityScreen extends ConsumerWidget {
               icon: Icons.exit_to_app,
               svgPath: AppIcons.logout,
               title: '退出登录',
+              semanticsIdentifier: 'profile.security.logout',
               onTap: () => _showLogoutDialog(context, ref),
             ),
             ProfileMenuItem(
               icon: Icons.person_off_outlined,
               title: '注销账号',
+              semanticsIdentifier: 'profile.security.deactivate',
               onTap: () => context.pushNamed(RouteNames.deactivateAccount),
               showDivider: false,
             ),

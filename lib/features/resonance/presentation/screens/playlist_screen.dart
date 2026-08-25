@@ -81,6 +81,7 @@ class PlaylistScreen extends ConsumerWidget {
                                 title: item.entry.title,
                                 artist: item.entry.artist ?? '',
                                 isCurrent: isCurrent,
+                                itemUid: item.uid,
                                 tokens: tokens,
                                 appearance: appearance,
                                 onTap: () => playItem(item.uid),
@@ -211,6 +212,7 @@ class _PlaylistItem extends StatelessWidget {
     required this.title,
     required this.artist,
     required this.isCurrent,
+    required this.itemUid,
     required this.tokens,
     required this.appearance,
     required this.onTap,
@@ -220,6 +222,7 @@ class _PlaylistItem extends StatelessWidget {
   final String title;
   final String artist;
   final bool isCurrent;
+  final String itemUid;
   final PlayerAppearanceTokens tokens;
   final AppAppearanceMode appearance;
   final VoidCallback onTap;
@@ -244,64 +247,99 @@ class _PlaylistItem extends StatelessWidget {
         appearance.isDark
             ? tokens.sheetOptionCardBackground
             : Colors.black.withValues(alpha: 0.06);
+    final itemLabel =
+        artist.isNotEmpty
+            ? (isCurrent ? '正在播放，$title，$artist' : '$title，$artist')
+            : (isCurrent ? '正在播放，$title' : title);
 
     return Material(
       color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          decoration:
-              isCurrent
-                  ? BoxDecoration(color: currentBackground)
-                  : null,
-          child: Row(
-            children: [
-              if (isCurrent) ...[
-                AudioWaveAnimation(color: waveColor, size: 12),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                child: RichText(
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  text: TextSpan(
-                    children: [
-                      TextSpan(
-                        text: title,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w400,
-                          color: primaryColor,
-                        ),
+      child: Container(
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration:
+            isCurrent ? BoxDecoration(color: currentBackground) : null,
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: isCurrent,
+                label: itemLabel,
+                identifier: 'resonance.playlist.item.$itemUid',
+                child: ExcludeSemantics(
+                  child: InkWell(
+                    onTap: onTap,
+                    child: SizedBox(
+                      height: 44,
+                      child: Row(
+                        children: [
+                          if (isCurrent) ...[
+                            AudioWaveAnimation(color: waveColor, size: 12),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: RichText(
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              text: TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: title,
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w400,
+                                      color: primaryColor,
+                                    ),
+                                  ),
+                                  if (artist.isNotEmpty) ...[
+                                    TextSpan(
+                                      text: ' • ',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: secondaryColor,
+                                      ),
+                                    ),
+                                    TextSpan(
+                                      text: artist,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: secondaryColor,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      if (artist.isNotEmpty) ...[
-                        TextSpan(
-                          text: ' • ',
-                          style: TextStyle(fontSize: 14, color: secondaryColor),
-                        ),
-                        TextSpan(
-                          text: artist,
-                          style: TextStyle(fontSize: 14, color: secondaryColor),
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
                 ),
               ),
-              IconButton(
-                icon: AppIcons.icon(
-                  AppIcons.close2,
-                  size: 18,
-                  color: closeIconColor,
+            ),
+            Semantics(
+              button: true,
+              label: '从播放列表移除',
+              identifier: 'resonance.playlist.remove.$itemUid',
+              child: ExcludeSemantics(
+                child: IconButton(
+                  icon: AppIcons.icon(
+                    AppIcons.close2,
+                    size: 18,
+                    color: closeIconColor,
+                  ),
+                  onPressed: onRemove,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
                 ),
-                onPressed: onRemove,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

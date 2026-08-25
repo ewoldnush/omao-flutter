@@ -66,17 +66,25 @@ class _CollectionPickerDialogState
                   '添加到合集',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
                 ),
-                GestureDetector(
+                Semantics(
+                  button: true,
+                  label: '完成',
+                  enabled: _selectedCollectionIds.isNotEmpty,
                   onTap: _selectedCollectionIds.isEmpty ? null : _confirm,
-                  child: Text(
-                    '完成',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                      color:
-                          _selectedCollectionIds.isEmpty
-                              ? const Color(0xFF79747E)
-                              : AppColors.primary,
+                  child: ExcludeSemantics(
+                    child: GestureDetector(
+                      onTap: _selectedCollectionIds.isEmpty ? null : _confirm,
+                      child: Text(
+                        '完成',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color:
+                              _selectedCollectionIds.isEmpty
+                                  ? const Color(0xFF79747E)
+                                  : AppColors.primary,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -190,63 +198,77 @@ class _CollectionItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
-      opacity: isDisabled ? 0.45 : 1.0,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Row(
-            children: [
-              _SelectionIndicator(
-                isSelected: isSelected,
-                isDisabled: isDisabled,
-              ),
-              const SizedBox(width: 12),
-              CollectionArtwork(coverPath: collection.coverPath),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      collection.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
+    final semanticLabel =
+        isDisabled
+            ? '合集：${collection.title}，已添加，${collection.entryCount} 首'
+            : '合集：${collection.title}，${collection.entryCount} 首';
+
+    return Semantics(
+      button: true,
+      checked: isSelected,
+      label: semanticLabel,
+      enabled: !isDisabled,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Opacity(
+          opacity: isDisabled ? 0.45 : 1.0,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Row(
+                children: [
+                  _SelectionIndicator(
+                    isSelected: isSelected,
+                    isDisabled: isDisabled,
+                  ),
+                  const SizedBox(width: 12),
+                  CollectionArtwork(coverPath: collection.coverPath),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (isDisabled)
-                          const Padding(
-                            padding: EdgeInsets.only(right: 6),
-                            child: Text(
-                              '已添加',
-                              style: TextStyle(
-                                fontSize: 13,
+                        Text(
+                          collection.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            if (isDisabled)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 6),
+                                child: Text(
+                                  '已添加',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Color(0xFF797979),
+                                  ),
+                                ),
+                              ),
+                            CollectionCountText(
+                              count: collection.entryCount,
+                              textStyle: const TextStyle(
+                                fontSize: 14,
                                 color: Color(0xFF797979),
+                                height: 22 / 14,
                               ),
                             ),
-                          ),
-                        CollectionCountText(
-                          count: collection.entryCount,
-                          textStyle: const TextStyle(
-                            fontSize: 14,
-                            color: Color(0xFF797979),
-                            height: 22 / 14,
-                          ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

@@ -11,6 +11,7 @@ class OmaoBackButton extends StatelessWidget {
     this.showBackground = true,
     this.iconColor = const Color(0xFF000000),
     this.semanticLabel = '返回',
+    this.semanticsIdentifier = 'common.back',
   });
 
   static const _backgroundAsset = 'assets/figma/icons/arrow-left-button.png';
@@ -20,6 +21,7 @@ class OmaoBackButton extends StatelessWidget {
   final bool showBackground;
   final Color iconColor;
   final String semanticLabel;
+  final String? semanticsIdentifier;
 
   void _handleTap(BuildContext context) {
     if (onTap != null) {
@@ -38,28 +40,31 @@ class OmaoBackButton extends StatelessWidget {
     return Semantics(
       button: true,
       label: semanticLabel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _handleTap(context),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child:
-              showBackground
-                  ? Image.asset(
-                    _backgroundAsset,
-                    width: size,
-                    height: size,
-                    fit: BoxFit.contain,
-                    filterQuality: FilterQuality.high,
-                  )
-                  : Center(
-                    child: AppIcons.icon(
-                      AppIcons.arrowLeft,
-                      size: size * 0.5,
-                      color: iconColor,
+      identifier: semanticsIdentifier,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _handleTap(context),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child:
+                showBackground
+                    ? Image.asset(
+                      _backgroundAsset,
+                      width: size,
+                      height: size,
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.high,
+                    )
+                    : Center(
+                      child: AppIcons.icon(
+                        AppIcons.arrowLeft,
+                        size: size * 0.5,
+                        color: iconColor,
+                      ),
                     ),
-                  ),
+          ),
         ),
       ),
     );

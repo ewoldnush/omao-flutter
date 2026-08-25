@@ -69,6 +69,7 @@ class ImportSelectMediaView extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
           child: ImportGradientButton(
             label: '确定并返回上一级',
+            semanticsIdentifier: 'resonance.import.cover-media.confirm',
             onPressed: onConfirm,
           ),
         ),

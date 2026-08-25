@@ -36,12 +36,15 @@ class ImportSourceView extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '选择导入来源',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
+          Semantics(
+            header: true,
+            child: const Text(
+              '选择导入来源',
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -62,6 +65,7 @@ class ImportSourceView extends StatelessWidget {
             ),
             title: '文件导入',
             subtitle: '从同一级目录选择音频、视频和关联资源',
+            semanticsIdentifier: 'resonance.import.source.files',
             onTap: busy ? null : onPickFiles,
           ),
           const SizedBox(height: 14),
@@ -73,6 +77,7 @@ class ImportSourceView extends StatelessWidget {
             ),
             title: '压缩包导入',
             subtitle: '先预览 ZIP 内容，再选择要导入的文件',
+            semanticsIdentifier: 'resonance.import.source.zip',
             onTap: busy ? null : onPickZip,
           ),
           const SizedBox(height: 18),
@@ -97,16 +102,23 @@ class ImportSourceView extends StatelessWidget {
                 if (useZipPassword)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-                    child: TextField(
-                      controller: passwordController,
-                      obscureText: true,
-                      decoration: InputDecoration(
-                        hintText: '输入压缩包密码',
-                        filled: true,
-                        fillColor: const Color(0xFFF6F2FB),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide.none,
+                    child: Semantics(
+                      textField: true,
+                      label: '压缩包密码',
+                      identifier: 'resonance.import.zip-password',
+                      obscured: true,
+                      excludeSemantics: true,
+                      child: TextField(
+                        controller: passwordController,
+                        obscureText: true,
+                        decoration: InputDecoration(
+                          hintText: '输入压缩包密码',
+                          filled: true,
+                          fillColor: const Color(0xFFF6F2FB),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide.none,
+                          ),
                         ),
                       ),
                     ),

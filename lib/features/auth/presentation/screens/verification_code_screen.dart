@@ -249,6 +249,7 @@ class _VerificationCodeScreenState
                   width: 116,
                   child: AuthPrimaryButton(
                     label: '确定',
+                    semanticsIdentifier: 'auth.verification.reset-success',
                     onTap: () {
                       Navigator.of(dialogContext).pop();
                       context.goNamed(RouteNames.passwordLogin);
@@ -333,6 +334,8 @@ class _VerificationCodeScreenState
                                   gap: _isRegisterFlow ? 10 : 8,
                                   minItemWidth: _isRegisterFlow ? 34 : 35,
                                   minGap: _isRegisterFlow ? 8 : 6,
+                                  semanticLabel: '6 位验证码',
+                                  semanticsIdentifier: 'auth.verification.code',
                                 ),
                               ),
                               const SizedBox(height: 22),
@@ -351,21 +354,35 @@ class _VerificationCodeScreenState
                                     ),
                                   ),
                                   const SizedBox(width: 10),
-                                  GestureDetector(
+                                  Semantics(
+                                    button: true,
+                                    label:
+                                        _remaining > 0
+                                            ? '$_remaining 秒后再次发送'
+                                            : '再次发送',
+                                    identifier: 'auth.verification.resend',
+                                    enabled: _remaining <= 0,
                                     onTap: _remaining > 0 ? null : _resend,
-                                    child: Text(
-                                      _remaining > 0
-                                          ? '$_remaining 秒后再次发送'
-                                          : '再次发送',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.visible,
-                                      style: TextStyle(
-                                        fontSize: _isRegisterFlow ? 12 : 13,
-                                        fontWeight: FontWeight.w600,
-                                        color:
-                                            _remaining > 0
-                                                ? AuthPalette.hint
-                                                : AuthPalette.link,
+                                    child: ExcludeSemantics(
+                                      child: GestureDetector(
+                                        onTap:
+                                            _remaining > 0 ? null : _resend,
+                                        child: Text(
+                                          _remaining > 0
+                                              ? '$_remaining 秒后再次发送'
+                                              : '再次发送',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.visible,
+                                          style: TextStyle(
+                                            fontSize:
+                                                _isRegisterFlow ? 12 : 13,
+                                            fontWeight: FontWeight.w600,
+                                            color:
+                                                _remaining > 0
+                                                    ? AuthPalette.hint
+                                                    : AuthPalette.link,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),

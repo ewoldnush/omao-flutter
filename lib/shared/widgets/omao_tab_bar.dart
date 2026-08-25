@@ -16,7 +16,6 @@ class OmaoTabBar extends StatelessWidget {
 
   static const _designWidth = 237.0;
   static const _designHeight = 58.0;
-  static const _designItemWidth = 75.0;
   static const _designItemHeight = 46.0;
   static const _designBottomOffset = 52.0;
   static const _designSafeGap = 18.0;
@@ -70,28 +69,32 @@ class OmaoTabBar extends StatelessWidget {
                       return Stack(
                         children: [
                           // 选中胶囊改为独立滑块，切换时用位移动画保证过渡更顺。
-                          AnimatedPositioned(
-                            duration: const Duration(milliseconds: 280),
-                            curve: Curves.easeOutCubic,
-                            left: itemWidth * selectedIndex,
-                            top: 0,
-                            bottom: 0,
-                            width: itemWidth,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.96),
-                                borderRadius: BorderRadius.circular(26 * scale),
+                          ExcludeSemantics(
+                            child: AnimatedPositioned(
+                              duration: const Duration(milliseconds: 280),
+                              curve: Curves.easeOutCubic,
+                              left: itemWidth * selectedIndex,
+                              top: 0,
+                              bottom: 0,
+                              width: itemWidth,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.96),
+                                  borderRadius: BorderRadius.circular(26 * scale),
+                                ),
                               ),
                             ),
                           ),
                           Row(
                             children: List.generate(3, (index) {
-                              return _TabItem(
-                                scale: scale,
-                                index: index,
-                                selected: index == selectedIndex,
-                                showUnreadDot: index == 1 && unreadCount > 0,
-                                onTap: () => onTap(index),
+                              return Expanded(
+                                child: _TabItem(
+                                  scale: scale,
+                                  index: index,
+                                  selected: index == selectedIndex,
+                                  unreadCount: index == 1 ? unreadCount : 0,
+                                  onTap: () => onTap(index),
+                                ),
                               );
                             }),
                           ),
@@ -114,15 +117,28 @@ class _TabItem extends StatelessWidget {
     required this.scale,
     required this.index,
     required this.selected,
-    required this.showUnreadDot,
+    required this.unreadCount,
     required this.onTap,
   });
 
   final double scale;
   final int index;
   final bool selected;
-  final bool showUnreadDot;
+  final int unreadCount;
   final VoidCallback onTap;
+
+  String get _semanticLabel => switch (index) {
+    1 when unreadCount > 0 => '消息，$unreadCount 条未读',
+    1 => '消息',
+    2 => '我的',
+    _ => '主页',
+  };
+
+  String get _semanticsIdentifier => switch (index) {
+    1 => 'tab.message',
+    2 => 'tab.profile',
+    _ => 'tab.home',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -132,48 +148,57 @@ class _TabItem extends StatelessWidget {
       2 => '我的',
       _ => '主页',
     };
+    final showUnreadDot = index == 1 && unreadCount > 0;
 
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: _semanticLabel,
+      identifier: _semanticsIdentifier,
+      selected: selected,
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: OmaoTabBar._designItemWidth * scale,
-        height: OmaoTabBar._designItemHeight * scale,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _TabIcon(index: index, selected: selected, color: color),
-                  SizedBox(height: 2 * scale),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 11.5 * scale,
-                      height: 14 / 12,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: SizedBox(
+            height: OmaoTabBar._designItemHeight * scale,
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _TabIcon(index: index, selected: selected, color: color),
+                    SizedBox(height: 2 * scale),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 11.5 * scale,
+                        height: 14 / 12,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+                if (showUnreadDot)
+                  Positioned(
+                    right: 18 * scale,
+                    top: 8 * scale,
+                    child: Container(
+                      width: 8 * scale,
+                      height: 8 * scale,
+                      decoration: const BoxDecoration(
+                        color: AppColors.unreadDot,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
-            if (showUnreadDot)
-              Positioned(
-                right: 18 * scale,
-                top: 8 * scale,
-                child: Container(
-                  width: 8 * scale,
-                  height: 8 * scale,
-                  decoration: const BoxDecoration(
-                    color: AppColors.unreadDot,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );

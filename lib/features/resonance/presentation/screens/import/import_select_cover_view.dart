@@ -92,6 +92,7 @@ class ImportSelectCoverView extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
           child: ImportGradientButton(
             label: '确定匹配',
+            semanticsIdentifier: 'resonance.import.cover.confirm',
             onPressed: onConfirm,
           ),
         ),

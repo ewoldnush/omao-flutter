@@ -1,8 +1,9 @@
 ﻿import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../../../shared/widgets/omao_dialog.dart';
 
-class VerificationPromptDialog extends StatelessWidget {
+class VerificationPromptDialog extends StatefulWidget {
   const VerificationPromptDialog({super.key});
 
   static Future<bool?> show(BuildContext context) {
@@ -15,6 +16,22 @@ class VerificationPromptDialog extends StatelessWidget {
   }
 
   @override
+  State<VerificationPromptDialog> createState() =>
+      _VerificationPromptDialogState();
+}
+
+class _VerificationPromptDialogState extends State<VerificationPromptDialog> {
+  static const _title = '认证提示';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SemanticsService.announce(_title, TextDirection.ltr);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     return OmaoDialogFrame(
       child: Padding(
@@ -22,12 +39,18 @@ class VerificationPromptDialog extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              '认证提示',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF262333),
+            Semantics(
+              header: true,
+              label: _title,
+              child: const ExcludeSemantics(
+                child: Text(
+                  _title,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF262333),
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -46,6 +69,7 @@ class VerificationPromptDialog extends StatelessWidget {
                 Expanded(
                   child: OmaoDialogActionButton(
                     label: '返回',
+                    semanticsIdentifier: 'auth.verification.prompt.back',
                     onTap: () => Navigator.of(context).pop(false),
                   ),
                 ),
@@ -54,6 +78,7 @@ class VerificationPromptDialog extends StatelessWidget {
                   child: OmaoDialogActionButton(
                     label: '去认证',
                     filled: true,
+                    semanticsIdentifier: 'auth.verification.prompt.confirm',
                     onTap: () => Navigator.of(context).pop(true),
                   ),
                 ),

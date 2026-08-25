@@ -180,29 +180,40 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
           children: [
             Align(
               alignment: Alignment.centerLeft,
-              child: GestureDetector(
+              child: Semantics(
+                button: true,
+                label: '返回',
+                identifier: 'controller.first-connection.back',
                 onTap: _handleBackTap,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.24),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.chevron_left_rounded,
-                    color: Colors.white,
-                    size: 24,
+                child: ExcludeSemantics(
+                  child: GestureDetector(
+                    onTap: _handleBackTap,
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.24),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.chevron_left_rounded,
+                        color: Colors.white,
+                        size: 24,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-            const Text(
-              '控制',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w500,
+            Semantics(
+              header: true,
+              child: const Text(
+                '控制',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ],
@@ -245,11 +256,19 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
           const SizedBox(height: 12),
           _buildRequirementList(),
           const Spacer(),
-          GestureDetector(
+          Semantics(
+            button: true,
+            label: '开始连接设备',
+            identifier: 'controller.first-connection.start',
             onTap: _handleConnectTap,
-            child: AspectRatio(
-              aspectRatio: 960 / 156,
-              child: Image.asset(_connectButtonAsset, fit: BoxFit.cover),
+            child: ExcludeSemantics(
+              child: GestureDetector(
+                onTap: _handleConnectTap,
+                child: AspectRatio(
+                  aspectRatio: 960 / 156,
+                  child: Image.asset(_connectButtonAsset, fit: BoxFit.cover),
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -280,17 +299,25 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
           Wrap(
             children: [
               const Text('4. 请开启手机蓝牙和Wi-Fi开关，并授予蓝牙权限，', style: textStyle),
-              GestureDetector(
+              Semantics(
+                button: true,
+                label: '打开系统蓝牙设置',
+                identifier: 'controller.first-connection.bluetooth-settings',
                 onTap: _openBluetoothSettings,
-                child: const Text(
-                  '打开系统蓝牙设置>',
-                  style: TextStyle(
-                    color: _bodyTextColor,
-                    fontSize: 13,
-                    height: 1.2,
-                    fontWeight: FontWeight.w500,
-                    decoration: TextDecoration.underline,
-                    decorationColor: _bodyTextColor,
+                child: ExcludeSemantics(
+                  child: GestureDetector(
+                    onTap: _openBluetoothSettings,
+                    child: const Text(
+                      '打开系统蓝牙设置>',
+                      style: TextStyle(
+                        color: _bodyTextColor,
+                        fontSize: 13,
+                        height: 1.2,
+                        fontWeight: FontWeight.w500,
+                        decoration: TextDecoration.underline,
+                        decorationColor: _bodyTextColor,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -416,33 +443,46 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
   }
 
   Widget _buildShopEntry() {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: '前往购买 OMAO',
+      identifier: 'controller.first-connection.shop',
       onTap: _handleShopTap,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Text.rich(
-            TextSpan(
-              text: '还没拥有OMAO？',
-              style: TextStyle(
-                color: _accentColor,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-              children: [
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: _handleShopTap,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Text.rich(
                 TextSpan(
-                  text: '前往购买',
+                  text: '还没拥有OMAO？',
                   style: TextStyle(
-                    decoration: TextDecoration.underline,
-                    decorationColor: _accentColor,
+                    color: _accentColor,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
                   ),
+                  children: [
+                    TextSpan(
+                      text: '前往购买',
+                      style: TextStyle(
+                        decoration: TextDecoration.underline,
+                        decorationColor: _accentColor,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 4),
+              Image.asset(
+                _shopAsset,
+                width: 14,
+                height: 14,
+                fit: BoxFit.contain,
+              ),
+            ],
           ),
-          const SizedBox(width: 4),
-          Image.asset(_shopAsset, width: 14, height: 14, fit: BoxFit.contain),
-        ],
+        ),
       ),
     );
   }

@@ -126,6 +126,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 controller: _phoneController,
                                 hintText: '请输入手机号码',
                                 leadingText: '+86 |',
+                                semanticsIdentifier: 'auth.register.phone-field',
                                 textStyle: AuthFonts.chineseTextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w400,
@@ -152,6 +153,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 label: '发送验证码',
                                 enabled: _canSubmit,
                                 loading: _isLoading,
+                                semanticsIdentifier: 'auth.register.send-code',
                                 onTap: _canSubmit ? _sendCodeAndNavigate : null,
                               ),
                               const SizedBox(height: 14),

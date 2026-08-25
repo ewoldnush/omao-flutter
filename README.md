@@ -121,7 +121,14 @@ flutter run
 
 ## 文档
 
-- [技术架构决策](docs/技术架构决策.md)
-- [APP 接口](docs/APP接口.md)
-- [实名认证接口](docs/实名认证接口更新，关于未成年后认证的处理.md)
-- [需求文档](需求文档/)
+开发与协作的文档统一从此节进入。**使用 Agent / AI 辅助改代码时，请先阅读 [`docs/AGENTS.md`](docs/AGENTS.md)。**
+
+### Agent 与开发约定（`docs/`）
+
+| 文档 | 说明 |
+|------|------|
+| [AGENTS.md](docs/AGENTS.md) | Agent 项目指南：概述、架构分层、Riverpod 约定、代码风格、关键命令 |
+| [UI组件与无障碍约定.md](docs/UI组件与无障碍约定.md) | 自定义控件、Semantics、滑块、Toast 播报等 UI / 无障碍约定 |
+
+
+后续技术说明（如架构决策、接口字段说明等）亦请维护在 `docs/` 目录，并与上表一并在此节更新索引。

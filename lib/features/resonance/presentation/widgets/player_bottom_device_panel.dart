@@ -187,24 +187,29 @@ class _PlayerBottomDevicePanelState
                         details,
                         bottomInset: bottomInset,
                       ),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      metrics.outerHorizontalPadding,
-                      12,
-                      metrics.outerHorizontalPadding,
-                      0,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: playerTokens.sheetTopPrimaryText,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
+                  child: Semantics(
+                    button: true,
+                    label: showExpanded ? '收起设备控制' : '展开设备控制',
+                    identifier: 'resonance.player.device-panel.toggle',
+                    child: ExcludeSemantics(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          metrics.outerHorizontalPadding,
+                          12,
+                          metrics.outerHorizontalPadding,
+                          0,
                         ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: playerTokens.sheetTopPrimaryText,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            ),
                         if (showExpanded)
                           Padding(
                             padding: EdgeInsets.only(top: metrics.headerTopGap),
@@ -260,6 +265,8 @@ class _PlayerBottomDevicePanelState
                             ),
                           ),
                       ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -327,64 +334,72 @@ class _PlayerBottomDevicePanelState
               boxShadow: buttonShadow,
             );
 
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        height: metrics.actionButtonHeight,
-        padding: EdgeInsets.symmetric(
-          horizontal: metrics.buttonHorizontalPadding,
-        ),
-        decoration:
-            enabled
-                ? enabledDecoration
-                : BoxDecoration(
-                  borderRadius: BorderRadius.circular(35),
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFE3E3E3), Color(0xFFD8D8D8)],
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      identifier: 'resonance.player.device-panel.action',
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            height: metrics.actionButtonHeight,
+            padding: EdgeInsets.symmetric(
+              horizontal: metrics.buttonHorizontalPadding,
+            ),
+            decoration:
+                enabled
+                    ? enabledDecoration
+                    : BoxDecoration(
+                      borderRadius: BorderRadius.circular(35),
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFE3E3E3), Color(0xFFD8D8D8)],
+                      ),
+                      boxShadow: buttonShadow,
+                    ),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: metrics.buttonSideSlotWidth,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: AppIcons.asset(
+                      AppIcons.linkBroken,
+                      width: metrics.actionButtonIconSize,
+                      height: metrics.actionButtonIconSize,
+                    ),
                   ),
-                  boxShadow: buttonShadow,
                 ),
-        child: Row(
-          children: [
-            SizedBox(
-              width: metrics.buttonSideSlotWidth,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: AppIcons.asset(
-                  AppIcons.linkBroken,
-                  width: metrics.actionButtonIconSize,
-                  height: metrics.actionButtonIconSize,
+                SizedBox(width: metrics.buttonCenterGap),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: metrics.actionButtonFontSize,
+                      fontWeight: FontWeight.w500,
+                      color: contentColor,
+                    ),
+                  ),
                 ),
-              ),
+                SizedBox(width: metrics.buttonCenterGap),
+                SizedBox(
+                  width: metrics.buttonSideSlotWidth,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: AppIcons.asset(
+                      AppIcons.tripleArrowRight,
+                      width: metrics.actionButtonIconSize,
+                      height: metrics.actionButtonIconSize,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            SizedBox(width: metrics.buttonCenterGap),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: metrics.actionButtonFontSize,
-                  fontWeight: FontWeight.w500,
-                  color: contentColor,
-                ),
-              ),
-            ),
-            SizedBox(width: metrics.buttonCenterGap),
-            SizedBox(
-              width: metrics.buttonSideSlotWidth,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: AppIcons.asset(
-                  AppIcons.tripleArrowRight,
-                  width: metrics.actionButtonIconSize,
-                  height: metrics.actionButtonIconSize,
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -562,26 +577,32 @@ class _PlayerBottomDevicePanelState
     required VoidCallback onTap,
     required PlayerAppearanceTokens playerTokens,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: metrics.modeCardHeight,
-        padding: EdgeInsets.symmetric(
-          horizontal: metrics.cardHorizontalPadding,
-        ),
-        decoration: BoxDecoration(
-          color: playerTokens.devicePanelCardBackground,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: metrics.modeCardFontSize,
-              color: playerTokens.sheetPrimaryText,
+    return Semantics(
+      button: true,
+      label: label,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            height: metrics.modeCardHeight,
+            padding: EdgeInsets.symmetric(
+              horizontal: metrics.cardHorizontalPadding,
+            ),
+            decoration: BoxDecoration(
+              color: playerTokens.devicePanelCardBackground,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: metrics.modeCardFontSize,
+                  color: playerTokens.sheetPrimaryText,
+                ),
+              ),
             ),
           ),
         ),
@@ -616,15 +637,22 @@ class _PlayerBottomDevicePanelState
               ),
             ),
             SizedBox(width: metrics.presetHeaderGap),
-            GestureDetector(
-              onTap: onSettingsTap,
-              behavior: HitTestBehavior.opaque,
-              child: Padding(
-                padding: EdgeInsets.all(metrics.presetSwitchPadding),
-                child: AppIcons.asset(
-                  AppIcons.switchPreset,
-                  width: metrics.presetSwitchIconSize,
-                  height: metrics.presetSwitchIconSize,
+            Semantics(
+              button: true,
+              label: '切换预设',
+              identifier: 'resonance.player.preset.switch',
+              child: ExcludeSemantics(
+                child: GestureDetector(
+                  onTap: onSettingsTap,
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: EdgeInsets.all(metrics.presetSwitchPadding),
+                    child: AppIcons.asset(
+                      AppIcons.switchPreset,
+                      width: metrics.presetSwitchIconSize,
+                      height: metrics.presetSwitchIconSize,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -720,6 +748,13 @@ class _PlayerBottomDevicePanelState
             min: 0,
             max: 3,
             divisions: 3,
+            semanticLabel: '设备强度',
+            semanticsIdentifier: 'resonance.player.device-strength',
+            semanticValueFormatter: (v) {
+              const labels = ['关', '弱', '中', '强'];
+              final index = v.round().clamp(0, labels.length - 1);
+              return labels[index];
+            },
             onChanged: onChanged,
           ),
         ),
@@ -1061,30 +1096,37 @@ class _PlayerBottomDevicePanelState
                         ),
                       ),
                       const Spacer(),
-                      GestureDetector(
-                        onTap: () {
-                          Navigator.of(sheetContext).pop();
-                          if (selectedSwing != null) {
-                            controllerNotifier.selectSwingWaveform(
-                              selectedSwing!,
-                            );
-                          }
-                          if (selectedVibration != null) {
-                            controllerNotifier.selectVibrationWaveform(
-                              selectedVibration!,
-                            );
-                          }
-                          ref
-                              .read(signalModeNotifierProvider.notifier)
-                              .setMode(SignalMode.preset);
-                          _sendPresetSignal();
-                        },
-                        child: const Text(
-                          '完成',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                            color: Color(0xFF6A53A7),
+                      Semantics(
+                        button: true,
+                        label: '完成使用预设',
+                        identifier: 'resonance.player.preset.done',
+                        child: ExcludeSemantics(
+                          child: GestureDetector(
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              if (selectedSwing != null) {
+                                controllerNotifier.selectSwingWaveform(
+                                  selectedSwing!,
+                                );
+                              }
+                              if (selectedVibration != null) {
+                                controllerNotifier.selectVibrationWaveform(
+                                  selectedVibration!,
+                                );
+                              }
+                              ref
+                                  .read(signalModeNotifierProvider.notifier)
+                                  .setMode(SignalMode.preset);
+                              _sendPresetSignal();
+                            },
+                            child: const Text(
+                              '完成',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF6A53A7),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -1355,40 +1397,47 @@ class _PresetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          color:
-              isSelected
-                  ? const Color(0xFFEDE6F8)
-                  : playerTokens.sheetOptionCardBackground,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            Image.asset(
-              isSelected ? _selectedIcon : _unselectedIcon,
-              width: 20,
-              height: 20,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: name,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color:
+                  isSelected
+                      ? const Color(0xFFEDE6F8)
+                      : playerTokens.sheetOptionCardBackground,
+              borderRadius: BorderRadius.circular(12),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                name,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
-                  color: playerTokens.presetRowTextColor,
+            child: Row(
+              children: [
+                Image.asset(
+                  isSelected ? _selectedIcon : _unselectedIcon,
+                  width: 20,
+                  height: 20,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    name,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: playerTokens.presetRowTextColor,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

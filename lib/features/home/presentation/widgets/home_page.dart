@@ -55,6 +55,8 @@ class HomePage extends ConsumerWidget {
                         child: _AvatarButton(
                           imageUrl: profile?.avatarUrl,
                           size: 40 * scale,
+                          semanticLabel: '编辑个人资料',
+                          semanticsIdentifier: 'home.avatar',
                           onTap:
                               () => context.pushNamed(RouteNames.profileEdit),
                         ),
@@ -68,6 +70,7 @@ class HomePage extends ConsumerWidget {
                           subtitleAsset: _HomeAssets.subtitlePlayMusic,
                           subtitleWidth: 117,
                           sticker: _PlayerSticker(scale: scale),
+                          semanticsIdentifier: 'home.menu.resonance',
                           onTap: () => context.pushNamed(RouteNames.resonance),
                         ),
                       ),
@@ -80,6 +83,7 @@ class HomePage extends ConsumerWidget {
                           subtitleAsset: _HomeAssets.subtitleController,
                           subtitleWidth: 105,
                           sticker: _ControllerSticker(scale: scale),
+                          semanticsIdentifier: 'home.menu.controller',
                           onTap: () => context.pushNamed(RouteNames.controller),
                         ),
                       ),
@@ -92,6 +96,7 @@ class HomePage extends ConsumerWidget {
                           subtitleAsset: _HomeAssets.subtitleWatchPlot,
                           subtitleWidth: 125,
                           sticker: _StorySticker(scale: scale),
+                          semanticsIdentifier: 'home.menu.story',
                           onTap: () => _handleStoryFeature(context, ref),
                         ),
                       ),
@@ -223,25 +228,36 @@ class _AvatarButton extends StatelessWidget {
     required this.imageUrl,
     required this.size,
     required this.onTap,
+    required this.semanticLabel,
+    this.semanticsIdentifier,
   });
 
   final String? imageUrl;
   final double size;
   final VoidCallback onTap;
+  final String semanticLabel;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 1),
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      identifier: semanticsIdentifier,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 1),
+            ),
+            child: ClipOval(child: _buildAvatarImage()),
+          ),
         ),
-        child: ClipOval(child: _buildAvatarImage()),
       ),
     );
   }
@@ -301,6 +317,7 @@ class _HomeMenuCard extends StatelessWidget {
     required this.subtitleWidth,
     required this.sticker,
     required this.onTap,
+    this.semanticsIdentifier,
   });
 
   final double scale;
@@ -309,13 +326,19 @@ class _HomeMenuCard extends StatelessWidget {
   final double subtitleWidth;
   final Widget sticker;
   final VoidCallback onTap;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
+    return Semantics(
+      button: true,
+      label: title,
+      identifier: semanticsIdentifier,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
         width: 333 * scale,
         height: 100 * scale,
         decoration: BoxDecoration(
@@ -364,6 +387,8 @@ class _HomeMenuCard extends StatelessWidget {
               child: SvgPicture.asset(_HomeAssets.arrow, fit: BoxFit.fill),
             ),
           ],
+        ),
+          ),
         ),
       ),
     );

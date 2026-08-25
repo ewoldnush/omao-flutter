@@ -38,58 +38,79 @@ class CollectionActionSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 8),
-            ListTile(
-              leading: Image.asset(
-                _CollectionActionAssets.edit,
-                width: 24,
-                height: 24,
-                filterQuality: FilterQuality.high,
+            Semantics(
+              button: true,
+              label: '重命名',
+              identifier: 'resonance.collection-action.rename',
+              child: ExcludeSemantics(
+                child: ListTile(
+                  leading: Image.asset(
+                    _CollectionActionAssets.edit,
+                    width: 24,
+                    height: 24,
+                    filterQuality: FilterQuality.high,
+                  ),
+                  title: const Text('重命名'),
+                  onTap: () {
+                    final service = ref.read(collectionServiceProvider);
+                    Navigator.of(context).pop();
+                    _showRenameDialog(context, ref: ref, service: service);
+                  },
+                ),
               ),
-              title: const Text('重命名'),
-              onTap: () {
-                final service = ref.read(collectionServiceProvider);
-                Navigator.of(context).pop();
-                _showRenameDialog(context, ref: ref, service: service);
-              },
             ),
-            ListTile(
-              leading: Image.asset(
-                _CollectionActionAssets.delete,
-                width: 24,
-                height: 24,
-                filterQuality: FilterQuality.high,
+            Semantics(
+              button: true,
+              label: '删除合集',
+              identifier: 'resonance.collection-action.delete',
+              child: ExcludeSemantics(
+                child: ListTile(
+                  leading: Image.asset(
+                    _CollectionActionAssets.delete,
+                    width: 24,
+                    height: 24,
+                    filterQuality: FilterQuality.high,
+                  ),
+                  title: const Text('删除合集'),
+                  onTap: () {
+                    final service = ref.read(collectionServiceProvider);
+                    Navigator.of(context).pop();
+                    _showDeleteDialog(context, ref: ref, service: service);
+                  },
+                ),
               ),
-              title: const Text('删除合集'),
-              onTap: () {
-                final service = ref.read(collectionServiceProvider);
-                Navigator.of(context).pop();
-                _showDeleteDialog(context, ref: ref, service: service);
-              },
             ),
-            ListTile(
-              leading: Image.asset(
-                _CollectionActionAssets.changeCover,
-                width: 24,
-                height: 24,
-                filterQuality: FilterQuality.high,
+            Semantics(
+              button: true,
+              label: '修改合集封面',
+              identifier: 'resonance.collection-action.change-cover',
+              child: ExcludeSemantics(
+                child: ListTile(
+                  leading: Image.asset(
+                    _CollectionActionAssets.changeCover,
+                    width: 24,
+                    height: 24,
+                    filterQuality: FilterQuality.high,
+                  ),
+                  title: const Text('修改合集封面'),
+                  onTap: () {
+                    final container = ProviderScope.containerOf(
+                      context,
+                      listen: false,
+                    );
+                    final overlay = Overlay.of(context);
+                    final fileManager = ref.read(fileManagerProvider);
+                    final collectionService = ref.read(collectionServiceProvider);
+                    Navigator.of(context).pop();
+                    _pickCover(
+                      container: container,
+                      overlay: overlay,
+                      fileManager: fileManager,
+                      collectionService: collectionService,
+                    );
+                  },
+                ),
               ),
-              title: const Text('修改合集封面'),
-              onTap: () {
-                final container = ProviderScope.containerOf(
-                  context,
-                  listen: false,
-                );
-                final overlay = Overlay.of(context);
-                final fileManager = ref.read(fileManagerProvider);
-                final collectionService = ref.read(collectionServiceProvider);
-                Navigator.of(context).pop();
-                _pickCover(
-                  container: container,
-                  overlay: overlay,
-                  fileManager: fileManager,
-                  collectionService: collectionService,
-                );
-              },
             ),
           ],
         ),

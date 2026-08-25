@@ -88,23 +88,30 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
           child: Column(
             children: [
               const SizedBox(height: 32),
-              GestureDetector(
-                onTap: () => _showAvatarPicker(context),
-                child: Column(
-                  children: [
-                    GlowingAvatar(
-                      imageUrl: profileAsync.valueOrNull?.avatarUrl,
-                      size: 96,
+              Semantics(
+                button: true,
+                label: '编辑头像',
+                identifier: 'profile.edit.avatar',
+                child: ExcludeSemantics(
+                  child: GestureDetector(
+                    onTap: () => _showAvatarPicker(context),
+                    child: Column(
+                      children: [
+                        GlowingAvatar(
+                          imageUrl: profileAsync.valueOrNull?.avatarUrl,
+                          size: 96,
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          '编辑头像',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      '编辑头像',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
               const SizedBox(height: 40),

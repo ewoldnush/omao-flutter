@@ -418,17 +418,24 @@ class _SortButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => SortBottomSheet.show(context),
-      child: SizedBox(
-        width: 40,
-        height: 40,
-        child: Center(
-          child: AppIcons.icon(
-            AppIcons.sort,
-            size: 30,
-            color: const Color(0xFF5B5666),
+    return Semantics(
+      button: true,
+      label: '排序',
+      identifier: 'resonance.sort',
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => SortBottomSheet.show(context),
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Center(
+              child: AppIcons.icon(
+                AppIcons.sort,
+                size: 30,
+                color: const Color(0xFF5B5666),
+              ),
+            ),
           ),
         ),
       ),
@@ -668,19 +675,26 @@ class _AllEntriesTabState extends ConsumerState<_AllEntriesTab> {
             onTap: () => _deleteSelected(context),
           ),
           const SizedBox(width: 4),
-          GestureDetector(
-            onTap: _clearSelection,
-            child: Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(
-                Icons.close_rounded,
-                size: 16,
-                color: Color(0xFF6A6472),
+          Semantics(
+            button: true,
+            label: '取消选择',
+            identifier: 'resonance.selection.clear',
+            child: ExcludeSemantics(
+              child: GestureDetector(
+                onTap: _clearSelection,
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.close_rounded,
+                    size: 16,
+                    color: Color(0xFF6A6472),
+                  ),
+                ),
               ),
             ),
           ),
@@ -792,29 +806,36 @@ class _SelectionToolbarAction extends StatelessWidget {
     final color =
         enabled ? foregroundColor : foregroundColor.withValues(alpha: 0.35);
 
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        decoration: BoxDecoration(
-          color: foregroundColor.withValues(alpha: enabled ? 0.06 : 0.03),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: color,
-              ),
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              color: foregroundColor.withValues(alpha: enabled ? 0.06 : 0.03),
+              borderRadius: BorderRadius.circular(999),
             ),
-          ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: color),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: color,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

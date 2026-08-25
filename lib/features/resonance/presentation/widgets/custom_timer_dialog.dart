@@ -255,22 +255,30 @@ class _CustomTimerDialogState extends ConsumerState<CustomTimerDialog> {
 
   /// 底部取消按钮:灰底深灰字,pill 圆角,样式对齐 EditWaveformsMainScreen 取消按钮。
   Widget _buildCancelButton(PlayerAppearanceTokens tokens) {
-    return Material(
-      borderRadius: BorderRadius.circular(999),
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () => Navigator.of(context).pop(),
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          height: 48,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: tokens.sheetCancelButtonBackground,
+    return Semantics(
+      button: true,
+      label: '取消',
+      identifier: 'resonance.player.timer.cancel',
+      onTap: () => Navigator.of(context).pop(),
+      child: ExcludeSemantics(
+        child: Material(
+          borderRadius: BorderRadius.circular(999),
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => Navigator.of(context).pop(),
             borderRadius: BorderRadius.circular(999),
-          ),
-          child: const Text(
-            '取消',
-            style: TextStyle(fontSize: 15, color: Color(0xFF777777)),
+            child: Container(
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tokens.sheetCancelButtonBackground,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: const Text(
+                '取消',
+                style: TextStyle(fontSize: 15, color: Color(0xFF777777)),
+              ),
+            ),
           ),
         ),
       ),
@@ -279,28 +287,36 @@ class _CustomTimerDialogState extends ConsumerState<CustomTimerDialog> {
 
   /// 底部确定按钮:紫色渐变 + 白字,样式对齐 EditWaveformsMainScreen 保存按钮。
   Widget _buildConfirmButton() {
-    return Material(
-      borderRadius: BorderRadius.circular(999),
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: _onConfirm,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          height: 48,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
+    return Semantics(
+      button: true,
+      label: '确定',
+      identifier: 'resonance.player.timer.confirm',
+      onTap: _onConfirm,
+      child: ExcludeSemantics(
+        child: Material(
+          borderRadius: BorderRadius.circular(999),
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: _onConfirm,
             borderRadius: BorderRadius.circular(999),
-            gradient: const LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: [Color(0xFFA89AE9), Color(0xFF543A99)],
-              stops: [0.0608, 0.8518],
-              transform: GradientRotation(4.314),
+            child: Container(
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                gradient: const LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [Color(0xFFA89AE9), Color(0xFF543A99)],
+                  stops: [0.0608, 0.8518],
+                  transform: GradientRotation(4.314),
+                ),
+              ),
+              child: const Text(
+                '确定',
+                style: TextStyle(fontSize: 15, color: Colors.white),
+              ),
             ),
-          ),
-          child: const Text(
-            '确定',
-            style: TextStyle(fontSize: 15, color: Colors.white),
           ),
         ),
       ),

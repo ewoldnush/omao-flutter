@@ -149,54 +149,66 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
                     children: [
                       const AuthFieldLabel(label: '用户名'),
                       const SizedBox(height: 14),
-                      TextField(
-                        controller: _usernameController,
-                        maxLength: _maxNameLength,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          color: AuthPalette.title,
-                          fontWeight: FontWeight.w500,
+                      Semantics(
+                        textField: true,
+                        label: '用户名',
+                        identifier: 'auth.setup-password.username',
+                        child: TextField(
+                          controller: _usernameController,
+                          maxLength: _maxNameLength,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: AuthPalette.title,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          decoration: authUnderlineInputDecoration(
+                            hintText: '请输入不超过8个字符用户名',
+                            suffixText:
+                                '${_usernameController.text.length}/$_maxNameLength',
+                            counterText: '',
+                          ),
+                          onChanged: (_) => setState(() {}),
                         ),
-                        decoration: authUnderlineInputDecoration(
-                          hintText: '请输入不超过8个字符用户名',
-                          suffixText:
-                              '${_usernameController.text.length}/$_maxNameLength',
-                          counterText: '',
-                        ),
-                        onChanged: (_) => setState(() {}),
                       ),
                       const SizedBox(height: 28),
                       const AuthFieldLabel(label: '密码'),
                       const SizedBox(height: 14),
-                      TextField(
-                        controller: _passwordController,
-                        obscureText: true,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          color: AuthPalette.title,
-                          fontWeight: FontWeight.w500,
+                      Semantics(
+                        textField: true,
+                        obscured: true,
+                        label: '密码',
+                        identifier: 'auth.setup-password.password',
+                        child: TextField(
+                          controller: _passwordController,
+                          obscureText: true,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: AuthPalette.title,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          decoration: authUnderlineInputDecoration(
+                            hintText: '请输入密码',
+                            suffixIcon:
+                                _passwordController.text.isNotEmpty
+                                    ? Padding(
+                                      padding: const EdgeInsets.only(right: 2),
+                                      child: AuthClearButton(
+                                        onTap: () {
+                                          _passwordController.clear();
+                                          setState(() {});
+                                        },
+                                      ),
+                                    )
+                                    : null,
+                          ),
+                          onChanged: (_) => setState(() {}),
                         ),
-                        decoration: authUnderlineInputDecoration(
-                          hintText: '请输入密码',
-                          suffixIcon:
-                              _passwordController.text.isNotEmpty
-                                  ? Padding(
-                                    padding: const EdgeInsets.only(right: 2),
-                                    child: AuthClearButton(
-                                      onTap: () {
-                                        _passwordController.clear();
-                                        setState(() {});
-                                      },
-                                    ),
-                                  )
-                                  : null,
-                        ),
-                        onChanged: (_) => setState(() {}),
                       ),
                       const SizedBox(height: 34),
                       AuthPrimaryButton(
                         label: '完成',
                         loading: _isLoading,
+                        semanticsIdentifier: 'auth.setup-password.submit',
                         onTap: _submit,
                       ),
                     ],
@@ -219,71 +231,81 @@ class _SetupAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Stack(
-        children: [
-          Container(
-            width: 104,
-            height: 104,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: avatarPath == null
-                  ? const RadialGradient(
-                      colors: [
-                        Color(0xFFF5B8CC),
-                        Color(0xFFC5B6F6),
-                        Color(0x44FFFFFF),
-                      ],
-                      stops: [0.0, 0.7, 1.0],
-                    )
-                  : null,
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.72),
-              ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x66FFFFFF),
-                  blurRadius: 18,
-                  spreadRadius: 1,
-                ),
-              ],
-              image: avatarPath != null
-                  ? DecorationImage(
-                      image: FileImage(File(avatarPath!)),
-                      fit: BoxFit.cover,
-                    )
-                  : null,
-            ),
-            child: avatarPath == null
-                ? const Center(
-                    child: Icon(
-                      Icons.air_rounded,
-                      size: 38,
-                      color: Color(0xFFFFF2A0),
+    return Semantics(
+      button: true,
+      label: '选择头像',
+      identifier: 'auth.setup-password.avatar',
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Stack(
+            children: [
+              Container(
+                width: 104,
+                height: 104,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient:
+                      avatarPath == null
+                          ? const RadialGradient(
+                            colors: [
+                              Color(0xFFF5B8CC),
+                              Color(0xFFC5B6F6),
+                              Color(0x44FFFFFF),
+                            ],
+                            stops: [0.0, 0.7, 1.0],
+                          )
+                          : null,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.72),
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x66FFFFFF),
+                      blurRadius: 18,
+                      spreadRadius: 1,
                     ),
-                  )
-                : null,
-          ),
-          Positioned(
-            right: 0,
-            bottom: 0,
-            child: Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: const Color(0xFF7B6BA8),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2),
+                  ],
+                  image:
+                      avatarPath != null
+                          ? DecorationImage(
+                            image: FileImage(File(avatarPath!)),
+                            fit: BoxFit.cover,
+                          )
+                          : null,
+                ),
+                child:
+                    avatarPath == null
+                        ? const Center(
+                          child: Icon(
+                            Icons.air_rounded,
+                            size: 38,
+                            color: Color(0xFFFFF2A0),
+                          ),
+                        )
+                        : null,
               ),
-              child: const Icon(
-                Icons.camera_alt_rounded,
-                size: 16,
-                color: Colors.white,
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF7B6BA8),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                  child: const Icon(
+                    Icons.camera_alt_rounded,
+                    size: 16,
+                    color: Colors.white,
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

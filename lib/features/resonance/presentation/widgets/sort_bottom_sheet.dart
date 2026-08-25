@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -8,7 +9,7 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../application/providers/sort_providers.dart';
 
-class SortBottomSheet extends ConsumerWidget {
+class SortBottomSheet extends ConsumerStatefulWidget {
   const SortBottomSheet({super.key});
 
   static Future<void> show(BuildContext context) {
@@ -17,13 +18,26 @@ class SortBottomSheet extends ConsumerWidget {
     );
     return showModalBottomSheet(
       context: context,
-      backgroundColor: tokens.sheetBackground,// 当前弹框页面的背景是
+      backgroundColor: tokens.sheetBackground, // 当前弹框页面的背景是
       builder: (_) => const SortBottomSheet(),
     );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SortBottomSheet> createState() => _SortBottomSheetState();
+}
+
+class _SortBottomSheetState extends ConsumerState<SortBottomSheet> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SemanticsService.announce('排序', TextDirection.ltr);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final currentMode = ref.watch(sortModeNotifierProvider);
     final tokens = AppearanceTokenCatalog.player(
       ref.watch(appAppearanceProvider),
@@ -40,22 +54,35 @@ class SortBottomSheet extends ConsumerWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    '排序',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF79747E),
+                  Semantics(
+                    header: true,
+                    label: '排序',
+                    child: const ExcludeSemantics(
+                      child: Text(
+                        '排序',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF79747E),
+                        ),
+                      ),
                     ),
                   ),
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).pop(),
-                    child: const Text(
-                      '完成',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF79747E),
+                  Semantics(
+                    button: true,
+                    label: '完成',
+                    identifier: 'resonance.sort.done',
+                    child: ExcludeSemantics(
+                      child: GestureDetector(
+                        onTap: () => Navigator.of(context).pop(),
+                        child: const Text(
+                          '完成',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF79747E),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -64,7 +91,11 @@ class SortBottomSheet extends ConsumerWidget {
             ),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 20, vertical: 0),
-              child: Divider(height: 1, thickness: 0.5, color: Color(0x44FFFFFF)),
+              child: Divider(
+                height: 1,
+                thickness: 0.5,
+                color: Color(0x44FFFFFF),
+              ),
             ),
             _SortOption(
               svgPath: AppIcons.sortAlphaAZ,
@@ -134,26 +165,29 @@ class _SortOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: AppIcons.icon(
-        svgPath,
-        size: 24,
-        color:
-            isSelected
-                ? AppColors.primary
-                : tokens.sheetActionIconColor,
-      ),
-      title: Text(
-        label,
-        style: TextStyle(
-          fontSize: 16,
-          color:
-              isSelected
-                  ? AppColors.primary
-                  : tokens.sheetPrimaryText,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      child: ExcludeSemantics(
+        child: ListTile(
+          leading: AppIcons.icon(
+            svgPath,
+            size: 24,
+            color:
+                isSelected ? AppColors.primary : tokens.sheetActionIconColor,
+          ),
+          title: Text(
+            label,
+            style: TextStyle(
+              fontSize: 16,
+              color:
+                  isSelected ? AppColors.primary : tokens.sheetPrimaryText,
+            ),
+          ),
+          onTap: onTap,
         ),
       ),
-      onTap: onTap,
     );
   }
 }

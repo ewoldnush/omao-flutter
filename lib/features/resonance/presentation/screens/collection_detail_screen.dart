@@ -259,6 +259,9 @@ class CollectionDetailScreen extends ConsumerWidget {
                           _HeaderIconButton(
                             assetPath: _CollectionDetailAssets.edit,
                             iconSize: 18,
+                            semanticLabel: '重命名',
+                            semanticsIdentifier:
+                                'resonance.collection-detail.rename',
                             onTap:
                                 () =>
                                     _showRenameDialog(context, ref, collection),
@@ -270,12 +273,18 @@ class CollectionDetailScreen extends ConsumerWidget {
                     _HeaderIconButton(
                       assetPath: _CollectionDetailAssets.delete,
                       iconSize: 20,
+                      semanticLabel: '删除合集',
+                      semanticsIdentifier:
+                          'resonance.collection-detail.delete',
                       onTap: () => _confirmDelete(context, ref),
                     ),
                     const SizedBox(width: 8),
                     _HeaderIconButton(
                       assetPath: _CollectionDetailAssets.addAudio,
                       iconSize: 20,
+                      semanticLabel: '添加音频',
+                      semanticsIdentifier:
+                          'resonance.collection-detail.add-audio',
                       onTap: () => _navigateToAddAudio(context),
                     ),
                   ],
@@ -331,52 +340,67 @@ class CollectionDetailScreen extends ConsumerWidget {
           child: Row(
             children: [
               Expanded(
-                child: Opacity(
-                  opacity: sorted.isEmpty ? 0.38 : 1.0,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(28),
-                      onTap:
-                          sorted.isEmpty
-                              ? null
-                              : () => _playCollection(
-                                context,
-                                ref,
-                                sorted.first,
-                                sorted,
-                                collection?.title ?? '合集播放',
+                child: Semantics(
+                  button: true,
+                  label: '播放全部',
+                  enabled: sorted.isNotEmpty,
+                  identifier: 'resonance.collection-detail.play-all',
+                  child: ExcludeSemantics(
+                    child: Opacity(
+                      opacity: sorted.isEmpty ? 0.38 : 1.0,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(28),
+                          onTap:
+                              sorted.isEmpty
+                                  ? null
+                                  : () => _playCollection(
+                                    context,
+                                    ref,
+                                    sorted.first,
+                                    sorted,
+                                    collection?.title ?? '合集播放',
+                                  ),
+                          child: Row(
+                            children: [
+                              Image.asset(
+                                _CollectionDetailAssets.playAll,
+                                width: 46,
+                                height: 32,
+                                filterQuality: FilterQuality.high,
                               ),
-                      child: Row(
-                        children: [
-                          Image.asset(
-                            _CollectionDetailAssets.playAll,
-                            width: 46,
-                            height: 32,
-                            filterQuality: FilterQuality.high,
+                              const SizedBox(width: 12),
+                              Text(
+                                '播放全部',
+                                style: TextStyle(
+                                  fontSize: _fs(context, 16),
+                                  fontWeight: FontWeight.w500,
+                                  color: const Color(0xFF1C1B1F),
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 12),
-                          Text(
-                            '播放全部',
-                            style: TextStyle(
-                              fontSize: _fs(context, 16),
-                              fontWeight: FontWeight.w500,
-                              color: const Color(0xFF1C1B1F),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-              IconButton(
-                icon: AppIcons.icon(
-                  AppIcons.sort,
-                  size: 22,
-                  color: const Color(0xFF49454F),
+              Semantics(
+                button: true,
+                label: '排序',
+                identifier: 'resonance.collection-detail.sort',
+                child: ExcludeSemantics(
+                  child: IconButton(
+                    icon: AppIcons.icon(
+                      AppIcons.sort,
+                      size: 22,
+                      color: const Color(0xFF49454F),
+                    ),
+                    onPressed: () => SortBottomSheet.show(context),
+                  ),
                 ),
-                onPressed: () => SortBottomSheet.show(context),
               ),
             ],
           ),
@@ -625,25 +649,36 @@ class _HeaderIconButton extends StatelessWidget {
     required this.assetPath,
     required this.onTap,
     required this.iconSize,
+    required this.semanticLabel,
+    this.semanticsIdentifier,
   });
 
   final String assetPath;
   final VoidCallback onTap;
   final double iconSize;
+  final String semanticLabel;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 24,
-        height: 24,
-        child: Image.asset(
-          assetPath,
-          width: iconSize,
-          height: iconSize,
-          filterQuality: FilterQuality.high,
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      identifier: semanticsIdentifier,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: Image.asset(
+              assetPath,
+              width: iconSize,
+              height: iconSize,
+              filterQuality: FilterQuality.high,
+            ),
+          ),
         ),
       ),
     );

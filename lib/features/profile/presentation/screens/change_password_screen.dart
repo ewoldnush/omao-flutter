@@ -69,31 +69,37 @@ class _OptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-        decoration: BoxDecoration(
-          color: AppColors.cardBg,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 16,
-                color: AppColors.textPrimary,
-              ),
+    return Semantics(
+      button: true,
+      label: title,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+            decoration: BoxDecoration(
+              color: AppColors.cardBg,
+              borderRadius: BorderRadius.circular(12),
             ),
-            const Icon(
-              Icons.chevron_right,
-              color: AppColors.textHint,
-              size: 20,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const Icon(
+                  Icons.chevron_right,
+                  color: AppColors.textHint,
+                  size: 20,
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -186,22 +192,29 @@ class _OriginalPasswordScreenState
               _buildPasswordField(_confirmPasswordController),
               const SizedBox(height: 32),
               Center(
-                child: GestureDetector(
-                  onTap: _submit,
-                  child: Container(
-                    width: 253,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      gradient: AppColors.purpleButtonGradient,
-                      borderRadius: BorderRadius.circular(25),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      '确认',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w400,
-                        color: Colors.white,
+                child: Semantics(
+                  button: true,
+                  label: '确认',
+                  identifier: 'profile.original-password.confirm',
+                  child: ExcludeSemantics(
+                    child: GestureDetector(
+                      onTap: _submit,
+                      child: Container(
+                        width: 253,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          gradient: AppColors.purpleButtonGradient,
+                          borderRadius: BorderRadius.circular(25),
+                        ),
+                        alignment: Alignment.center,
+                        child: const Text(
+                          '确认',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w400,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -221,12 +234,18 @@ class _OriginalPasswordScreenState
       decoration: InputDecoration(
         suffixIcon:
             controller.text.isNotEmpty
-                ? IconButton(
-                  icon: const Icon(Icons.cancel, size: 20),
-                  onPressed: () {
-                    controller.clear();
-                    setState(() {});
-                  },
+                ? Semantics(
+                  button: true,
+                  label: '清除',
+                  child: ExcludeSemantics(
+                    child: IconButton(
+                      icon: const Icon(Icons.cancel, size: 20),
+                      onPressed: () {
+                        controller.clear();
+                        setState(() {});
+                      },
+                    ),
+                  ),
                 )
                 : null,
         border: const UnderlineInputBorder(),

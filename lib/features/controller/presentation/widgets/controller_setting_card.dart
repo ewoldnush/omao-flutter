@@ -78,6 +78,18 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
     super.dispose();
   }
 
+  String get _strengthSemanticLabel {
+    if (widget.title.contains('摇摆')) return '摇摆强度';
+    if (widget.title.contains('震动')) return '震动强度';
+    return '强度';
+  }
+
+  String get _strengthSemanticsIdentifier {
+    if (widget.title.contains('摇摆')) return 'controller.swing.strength';
+    if (widget.title.contains('震动')) return 'controller.vibration.strength';
+    return 'controller.strength';
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = AppearanceTokenCatalog.controller(
@@ -300,12 +312,14 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
               fit: BoxFit.fill,
             ),
             const SizedBox(height: 10),
-            const Text(
-              '强度',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
+            const ExcludeSemantics(
+              child: Text(
+                '强度',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -315,6 +329,8 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
               onChanged: widget.onStrengthChanged,
               enabled: widget.isStrengthEnabled,
               onDisabledInteraction: widget.onStrengthDisabledInteraction,
+              semanticLabel: _strengthSemanticLabel,
+              semanticsIdentifier: _strengthSemanticsIdentifier,
             ),
           ],
         ),

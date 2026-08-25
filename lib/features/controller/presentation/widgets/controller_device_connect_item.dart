@@ -69,36 +69,45 @@ class ControllerDeviceConnectItem extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 12),
-          GestureDetector(
+          Semantics(
+            button: true,
+            label: isConnecting ? '正在连接 ${device.name}' : '连接 ${device.name}',
+            identifier: 'controller.connection.connect.${device.id}',
+            enabled: !isConnecting,
             onTap: isConnecting ? null : onConnect,
-            child: Container(
-              width: 72,
-              height: 28,
-              decoration: BoxDecoration(
-                color: tokens.deviceConnectItemConnectButtonBackground,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              alignment: Alignment.center,
-              child:
-                  isConnecting
-                      ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            ControllerAssets.accent,
+            child: ExcludeSemantics(
+              child: GestureDetector(
+                onTap: isConnecting ? null : onConnect,
+                child: Container(
+                  width: 72,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: tokens.deviceConnectItemConnectButtonBackground,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  alignment: Alignment.center,
+                  child:
+                      isConnecting
+                          ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                ControllerAssets.accent,
+                              ),
+                            ),
+                          )
+                          : const Text(
+                            '连接',
+                            style: TextStyle(
+                              color: ControllerAssets.accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
-                      )
-                      : const Text(
-                        '连接',
-                        style: TextStyle(
-                          color: ControllerAssets.accent,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                ),
+              ),
             ),
           ),
         ],

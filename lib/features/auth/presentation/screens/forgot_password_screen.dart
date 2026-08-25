@@ -130,6 +130,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                         controller: _phoneController,
                         hintText: '请输入手机号',
                         leadingText: '+86 |',
+                        semanticsIdentifier: 'auth.forgot-password.phone-field',
                         keyboardType: TextInputType.phone,
                         textStyle: AuthFonts.chineseTextStyle(
                           fontSize: 16,
@@ -157,6 +158,9 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                         controller: _passwordController,
                         hintText: '请输入新密码',
                         obscureText: true,
+                        semanticLabel: '新密码',
+                        semanticsIdentifier:
+                            'auth.forgot-password.password-field',
                         trailing:
                             _passwordController.text.isEmpty
                                 ? null
@@ -174,6 +178,9 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                         controller: _confirmController,
                         hintText: '再次输入新密码',
                         obscureText: true,
+                        semanticLabel: '确认新密码',
+                        semanticsIdentifier:
+                            'auth.forgot-password.confirm-password-field',
                         trailing:
                             _confirmController.text.isEmpty
                                 ? null
@@ -189,6 +196,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                       AuthPrimaryButton(
                         label: '发送验证码',
                         loading: _isLoading,
+                        semanticsIdentifier: 'auth.forgot-password.send-code',
                         onTap: () async {
                           try {
                             await _sendCodeAndNavigate();

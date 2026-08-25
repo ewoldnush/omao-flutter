@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -23,6 +24,8 @@ class NewWaveformDialog extends ConsumerStatefulWidget {
 }
 
 class _NewWaveformDialogState extends ConsumerState<NewWaveformDialog> {
+  static const _title = '新建波形';
+
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
 
@@ -32,15 +35,10 @@ class _NewWaveformDialogState extends ConsumerState<NewWaveformDialog> {
     _controller = TextEditingController();
     _focusNode = FocusNode();
     _controller.addListener(_onNameChanged);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _focusNode.requestFocus();
-      }
+      if (!mounted) return;
+      SemanticsService.announce(_title, TextDirection.ltr);
+      _focusNode.requestFocus();
     });
   }
 
@@ -82,12 +80,18 @@ class _NewWaveformDialogState extends ConsumerState<NewWaveformDialog> {
         padding: const EdgeInsets.fromLTRB(38, 38, 38, 38),
         child: Column(
           children: [
-            const Text(
-              '新建波形',
-              style: TextStyle(
-                color: Color(0XFF020202),
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
+            Semantics(
+              header: true,
+              label: _title,
+              child: const ExcludeSemantics(
+                child: Text(
+                  _title,
+                  style: TextStyle(
+                    color: Color(0XFF020202),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 18),
@@ -97,15 +101,21 @@ class _NewWaveformDialogState extends ConsumerState<NewWaveformDialog> {
               duration: const Duration(milliseconds: 180),
               child:
                   duplicateName
-                      ? const SizedBox(
-                        key: ValueKey('duplicate-name-warning'),
-                        height: 18,
-                        child: Text(
-                          '名称已存在',
-                          style: TextStyle(
-                            color: Color(0xFFD94B4B),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w400,
+                      ? Semantics(
+                        key: const ValueKey('duplicate-name-warning'),
+                        liveRegion: true,
+                        label: '错误：名称已存在',
+                        child: const ExcludeSemantics(
+                          child: SizedBox(
+                            height: 18,
+                            child: Text(
+                              '名称已存在',
+                              style: TextStyle(
+                                color: Color(0xFFD94B4B),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w400,
+                              ),
+                            ),
                           ),
                         ),
                       )
@@ -120,6 +130,7 @@ class _NewWaveformDialogState extends ConsumerState<NewWaveformDialog> {
                 Expanded(
                   child: _DialogButton(
                     label: '取消',
+                    semanticsIdentifier: 'controller.waveform.new.cancel',
                     backgroundColor: const Color(0xFFD9D9DA),
                     textColor: const Color(0xFF797979),
                     onTap: () => Navigator.of(context).pop(),
@@ -129,6 +140,7 @@ class _NewWaveformDialogState extends ConsumerState<NewWaveformDialog> {
                 Expanded(
                   child: _DialogButton(
                     label: '确定',
+                    semanticsIdentifier: 'controller.waveform.new.confirm',
                     backgroundColor:
                         canConfirm
                             ? const Color(0xFF6A53A7)
@@ -212,12 +224,14 @@ class _NameInputField extends StatelessWidget {
           AnimatedBuilder(
             animation: controller,
             builder: (context, _) {
-              return Text(
-                '${controller.text.length}/10',
-                style: const TextStyle(
-                  color: Color(0xC2A9A9AE),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w400,
+              return ExcludeSemantics(
+                child: Text(
+                  '${controller.text.length}/10',
+                  style: const TextStyle(
+                    color: Color(0xC2A9A9AE),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w400,
+                  ),
                 ),
               );
             },
@@ -234,31 +248,42 @@ class _DialogButton extends StatelessWidget {
     required this.backgroundColor,
     required this.textColor,
     required this.onTap,
+    this.semanticsIdentifier,
   });
 
   final String label;
   final Color backgroundColor;
   final Color textColor;
   final VoidCallback? onTap;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
     final isEnabled = onTap != null;
 
-    return Material(
-      color: backgroundColor,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Opacity(
-          opacity: isEnabled ? 1.0 : 0.65,
-          child: SizedBox(
-            height: 42,
-            child: Center(
-              child: Text(
-                label,
-                style: TextStyle(color: textColor, fontSize: 14),
+    return Semantics(
+      button: true,
+      label: label,
+      identifier: semanticsIdentifier,
+      enabled: isEnabled,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(999),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: onTap,
+            child: Opacity(
+              opacity: isEnabled ? 1.0 : 0.65,
+              child: SizedBox(
+                height: 42,
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(color: textColor, fontSize: 14),
+                  ),
+                ),
               ),
             ),
           ),

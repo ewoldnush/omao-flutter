@@ -191,12 +191,23 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                   Positioned(
                     left: metrics.coverLeft,
                     top: metrics.coverTop,
-                    child: GestureDetector(
-                      onTap: hasEntry ? widget.onTap : null,
-                      child: _buildCover(
-                        currentEntry?.coverPath,
-                        hasEntry,
-                        metrics,
+                    child: Semantics(
+                      button: true,
+                      enabled: hasEntry,
+                      label:
+                          hasEntry
+                              ? '打开播放器，${currentEntry!.title}'
+                              : '无播放',
+                      identifier: 'resonance.mini-player.open',
+                      child: ExcludeSemantics(
+                        child: GestureDetector(
+                          onTap: hasEntry ? widget.onTap : null,
+                          child: _buildCover(
+                            currentEntry?.coverPath,
+                            hasEntry,
+                            metrics,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -211,51 +222,65 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                     child: Row(
                       children: [
                         Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: hasEntry ? widget.onTap : null,
-                            // 只有封面和文本区域负责打开播放器，避免点击控制按钮时误跳转。
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                right: metrics.textTrailingGap,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    hasEntry ? currentEntry.title : '无播放',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: metrics.titleFontSize,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: -0.2,
-                                      color: Colors.white,
-                                    ),
+                          child: Semantics(
+                            button: true,
+                            enabled: hasEntry,
+                            label:
+                                hasEntry
+                                    ? '打开播放器，${currentEntry!.title}，${currentEntry.artist ?? 'Unknown Artist'}'
+                                    : '无播放',
+                            identifier: 'resonance.mini-player.open-meta',
+                            child: ExcludeSemantics(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: hasEntry ? widget.onTap : null,
+                                // 只有封面和文本区域负责打开播放器，避免点击控制按钮时误跳转。
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    right: metrics.textTrailingGap,
                                   ),
-                                  SizedBox(height: metrics.subtitleGap),
-                                  Text(
-                                    hasEntry
-                                        ? (currentEntry.artist ??
-                                            'Unknown Artist')
-                                        : 'nobody',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: metrics.subtitleFontSize,
-                                      letterSpacing: -0.1,
-                                      color:
-                                          hasEntry
-                                              ? Colors.white.withValues(
-                                                alpha: 0.58,
-                                              )
-                                              : Colors.white.withValues(
-                                                alpha: 0.7,
-                                              ),
-                                    ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        hasEntry
+                                            ? currentEntry!.title
+                                            : '无播放',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: metrics.titleFontSize,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: -0.2,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      SizedBox(height: metrics.subtitleGap),
+                                      Text(
+                                        hasEntry
+                                            ? (currentEntry!.artist ??
+                                                'Unknown Artist')
+                                            : 'nobody',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: metrics.subtitleFontSize,
+                                          letterSpacing: -0.1,
+                                          color:
+                                              hasEntry
+                                                  ? Colors.white.withValues(
+                                                    alpha: 0.58,
+                                                  )
+                                                  : Colors.white.withValues(
+                                                    alpha: 0.7,
+                                                  ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
@@ -365,26 +390,34 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
       );
     }
 
-    return GestureDetector(
-      onTap: () {
-        final notifier = ref.read(playerStateNotifierProvider.notifier);
-        isPlaying ? notifier.pause() : notifier.play();
-      },
-      child: SizedBox(
-        width: metrics.actionButtonSize,
-        height: metrics.actionButtonSize,
-        child: CustomPaint(
-          painter: _ProgressRingPainter(
-            progress: progress,
-            trackColor: Colors.white.withValues(alpha: 0.22),
-            progressColor: Colors.white,
-            strokeWidth: metrics.progressStrokeWidth,
-          ),
-          child: Center(
-            child: AppIcons.icon(
-              isPlaying ? AppIcons.pause : AppIcons.play,
-              size: metrics.playIconSize,
-              color: Colors.white,
+    final label = isPlaying ? '暂停' : '播放';
+    return Semantics(
+      button: true,
+      label: label,
+      identifier: 'resonance.mini-player.play-pause',
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: () {
+            final notifier = ref.read(playerStateNotifierProvider.notifier);
+            isPlaying ? notifier.pause() : notifier.play();
+          },
+          child: SizedBox(
+            width: metrics.actionButtonSize,
+            height: metrics.actionButtonSize,
+            child: CustomPaint(
+              painter: _ProgressRingPainter(
+                progress: progress,
+                trackColor: Colors.white.withValues(alpha: 0.22),
+                progressColor: Colors.white,
+                strokeWidth: metrics.progressStrokeWidth,
+              ),
+              child: Center(
+                child: AppIcons.icon(
+                  isPlaying ? AppIcons.pause : AppIcons.play,
+                  size: metrics.playIconSize,
+                  color: Colors.white,
+                ),
+              ),
             ),
           ),
         ),
@@ -393,16 +426,24 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
   }
 
   Widget _buildPlaylistButton(bool hasEntry, _MiniPlayerMetrics metrics) {
-    return GestureDetector(
-      onTap: hasEntry ? widget.onPlaylistTap : null,
-      child: SizedBox(
-        width: metrics.actionButtonSize,
-        height: metrics.actionButtonSize,
-        child: Center(
-          child: AppIcons.asset(
-            AppIcons.playlistMini,
-            width: metrics.playlistInnerSize,
-            height: metrics.playlistInnerSize,
+    return Semantics(
+      button: true,
+      enabled: hasEntry,
+      label: '播放列表',
+      identifier: 'resonance.mini-player.playlist',
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: hasEntry ? widget.onPlaylistTap : null,
+          child: SizedBox(
+            width: metrics.actionButtonSize,
+            height: metrics.actionButtonSize,
+            child: Center(
+              child: AppIcons.asset(
+                AppIcons.playlistMini,
+                width: metrics.playlistInnerSize,
+                height: metrics.playlistInnerSize,
+              ),
+            ),
           ),
         ),
       ),
@@ -414,21 +455,29 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
     required VoidCallback? onTap,
     required _MiniPlayerMetrics metrics,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: SizedBox(
-        width: metrics.actionButtonSize,
-        height: metrics.actionButtonSize,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: 0.18),
-          ),
-          child: Center(
-            child: AppIcons.icon(
-              icon,
-              size: metrics.inactiveIconSize,
-              color: Colors.white,
+    return Semantics(
+      button: true,
+      enabled: false,
+      label: '播放',
+      identifier: 'resonance.mini-player.play-pause',
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: SizedBox(
+            width: metrics.actionButtonSize,
+            height: metrics.actionButtonSize,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.18),
+              ),
+              child: Center(
+                child: AppIcons.icon(
+                  icon,
+                  size: metrics.inactiveIconSize,
+                  color: Colors.white,
+                ),
+              ),
             ),
           ),
         ),

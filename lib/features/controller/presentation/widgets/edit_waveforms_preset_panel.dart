@@ -69,6 +69,9 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                           (waveform) => _PresetChip(
                             width: chipWidth,
                             label: waveform.name,
+                            selected: configuredWaveformIds.contains(
+                              waveform.id,
+                            ),
                             enabled:
                                 waveform.name.trim().isNotEmpty &&
                                 !configuredWaveformIds.contains(waveform.id),
@@ -93,6 +96,8 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                                     : null,
                             onLeftTap: null,
                             onTap: null,
+                            addSemanticsIdentifier:
+                                'controller.waveform.preset.add.${waveform.id}',
                           ),
                         )
                         .toList(),
@@ -138,6 +143,7 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                     (waveform) => _PresetChip(
                       width: chipWidth,
                       label: waveform.name,
+                      selected: configuredWaveformIds.contains(waveform.id),
                       enabled:
                           waveform.name.trim().isNotEmpty &&
                           !configuredWaveformIds.contains(waveform.id),
@@ -161,6 +167,10 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                           trailingBadgeIsAdd(waveform, configuredWaveformIds)
                               ? () => onCustomPresetAddTap(waveform)
                               : null,
+                      editSemanticsIdentifier:
+                          'controller.waveform.preset.edit.${waveform.id}',
+                      addSemanticsIdentifier:
+                          'controller.waveform.preset.add.${waveform.id}',
                     ),
                   ),
                   _PresetActionButton(
@@ -183,6 +193,7 @@ class _PresetChip extends StatelessWidget {
     required this.width,
     required this.label,
     required this.enabled,
+    required this.selected,
     required this.leadingIconAsset,
     required this.trailingBadge,
     required this.backgroundColor,
@@ -191,11 +202,14 @@ class _PresetChip extends StatelessWidget {
     required this.onTap,
     required this.onBadgeTap,
     required this.onLeftTap,
+    this.editSemanticsIdentifier,
+    this.addSemanticsIdentifier,
   });
 
   final double width;
   final String label;
   final bool enabled;
+  final bool selected;
   final String? leadingIconAsset;
   final _PresetBadge trailingBadge;
   final Color backgroundColor;
@@ -204,6 +218,8 @@ class _PresetChip extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onBadgeTap;
   final VoidCallback? onLeftTap;
+  final String? editSemanticsIdentifier;
+  final String? addSemanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
@@ -211,84 +227,110 @@ class _PresetChip extends StatelessWidget {
     final effectiveBorderColor = canTap ? borderColor : const Color(0xFFD1D1D6);
     final effectiveTextColor =
         canTap ? textColor : AppColors.textHint.withValues(alpha: 0.55);
+    final chipLabel =
+        selected ? '预设$label，已添加' : '预设$label';
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: canTap ? onTap : null,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          width: width,
-          height: 42,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: backgroundColor,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: effectiveBorderColor),
-          ),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (leadingIconAsset != null) ...[
-                      GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onTap: onLeftTap,
-                        child: SizedBox(
-                          width: 25,
-                          height: 40,
-                          child: Center(
-                            child: Image.asset(
-                              leadingIconAsset!,
-                              width: 15,
-                              height: 15,
+    return Semantics(
+      label: chipLabel,
+      selected: selected,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: canTap ? onTap : null,
+          borderRadius: BorderRadius.circular(999),
+          child: Container(
+            width: width,
+            height: 42,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: backgroundColor,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: effectiveBorderColor),
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (leadingIconAsset != null) ...[
+                        Semantics(
+                          button: true,
+                          label: '编辑预设$label',
+                          identifier: editSemanticsIdentifier,
+                          enabled: onLeftTap != null,
+                          onTap: onLeftTap,
+                          child: ExcludeSemantics(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: onLeftTap,
+                              child: SizedBox(
+                                width: 25,
+                                height: 40,
+                                child: Center(
+                                  child: Image.asset(
+                                    leadingIconAsset!,
+                                    width: 15,
+                                    height: 15,
+                                    color: effectiveTextColor,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 0),
+                      ],
+                      Flexible(
+                        child: ExcludeSemantics(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
                               color: effectiveTextColor,
+                              fontSize: 14,
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 0),
                     ],
-                    Flexible(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: effectiveTextColor,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              if (trailingBadge != _PresetBadge.none)
-                Positioned(
-                  right: -12,
-                  top: -14,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: onBadgeTap,
-                    child: SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: Center(
-                        child: Image.asset(
-                          trailingBadge == _PresetBadge.add
-                              ? ControllerAssets.waveformAdd
-                              : ControllerAssets.waveformEditGary,
-                          width: 18,
-                          height: 18,
+                if (trailingBadge != _PresetBadge.none)
+                  Positioned(
+                    right: -12,
+                    top: -14,
+                    child: Semantics(
+                      button: true,
+                      label: '添加预设$label',
+                      identifier: addSemanticsIdentifier,
+                      enabled: onBadgeTap != null,
+                      onTap: onBadgeTap,
+                      child: ExcludeSemantics(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: onBadgeTap,
+                          child: SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: Center(
+                              child: Image.asset(
+                                trailingBadge == _PresetBadge.add
+                                    ? ControllerAssets.waveformAdd
+                                    : ControllerAssets.waveformEditGary,
+                                width: 18,
+                                height: 18,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -319,33 +361,41 @@ class _PresetActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          width: width,
-          height: 42,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: backgroundColor,
+    return Semantics(
+      button: true,
+      label: '新建波形',
+      identifier: 'controller.waveform.preset.create',
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: const Color(0xFF8C7ABF), width: 1.2),
-          ),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.add, size: 18, color: Color(0xFF8C7ABF)),
-              SizedBox(width: 6),
-              Text(
-                '新建波形',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Color(0xFF8C7ABF), fontSize: 14),
+            child: Container(
+              width: width,
+              height: 42,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: backgroundColor,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: const Color(0xFF8C7ABF), width: 1.2),
               ),
-            ],
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.add, size: 18, color: Color(0xFF8C7ABF)),
+                  SizedBox(width: 6),
+                  Text(
+                    '新建波形',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Color(0xFF8C7ABF), fontSize: 14),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

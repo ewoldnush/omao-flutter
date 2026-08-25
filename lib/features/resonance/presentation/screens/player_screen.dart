@@ -298,48 +298,63 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             children: [
                               _SmallIconButton(
                                 icon: Icons.more_horiz,
+                                semanticLabel: '字幕选项',
+                                semanticsIdentifier:
+                                    'resonance.player.subtitle-options',
                                 onTap: _showSubtitleOptions,
                               ),
                               const SizedBox(width: 12),
-                              GestureDetector(
-                                onTap:
-                                    () => _setSubtitleTranslationEnabled(
-                                      cRef,
-                                      !translationEnabled,
-                                    ),
-                                child: Container(
-                                  width: 24,
-                                  height: 24,
-                                  decoration: BoxDecoration(
-                                    border: Border.all(
-                                      color:
-                                          translationEnabled
-                                              ? const Color(0xFF6A53A7)
-                                              : const Color(
-                                                0xFF797979,
-                                              ).withValues(alpha: 0.7),
-                                      width: 1.5,
-                                    ),
-                                    borderRadius: BorderRadius.circular(6),
-                                    color:
-                                        translationEnabled
-                                            ? const Color(
-                                              0xFF6A53A7,
-                                            ).withValues(alpha: 0.1)
-                                            : null,
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      '译',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w500,
+                              Semantics(
+                                button: true,
+                                label:
+                                    translationEnabled
+                                        ? '关闭字幕翻译'
+                                        : '开启字幕翻译',
+                                selected: translationEnabled,
+                                identifier:
+                                    'resonance.player.subtitle-translate',
+                                child: ExcludeSemantics(
+                                  child: GestureDetector(
+                                    onTap:
+                                        () => _setSubtitleTranslationEnabled(
+                                          cRef,
+                                          !translationEnabled,
+                                        ),
+                                    child: Container(
+                                      width: 24,
+                                      height: 24,
+                                      decoration: BoxDecoration(
+                                        border: Border.all(
+                                          color:
+                                              translationEnabled
+                                                  ? const Color(0xFF6A53A7)
+                                                  : const Color(
+                                                    0xFF797979,
+                                                  ).withValues(alpha: 0.7),
+                                          width: 1.5,
+                                        ),
+                                        borderRadius: BorderRadius.circular(6),
                                         color:
                                             translationEnabled
-                                                ? const Color(0xFF6A53A7)
-                                                : const Color(
-                                                  0xFF797979,
-                                                ).withValues(alpha: 0.7),
+                                                ? const Color(
+                                                  0xFF6A53A7,
+                                                ).withValues(alpha: 0.1)
+                                                : null,
+                                      ),
+                                      child: Center(
+                                        child: Text(
+                                          '译',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color:
+                                                translationEnabled
+                                                    ? const Color(0xFF6A53A7)
+                                                    : const Color(
+                                                      0xFF797979,
+                                                    ).withValues(alpha: 0.7),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -354,6 +369,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                         : _displayMode == 1
                                         ? Icons.description_outlined
                                         : Icons.album_outlined,
+                                semanticLabel: switch (_displayMode) {
+                                  0 => '切换到字幕',
+                                  1 => '切换到剧本',
+                                  _ => '切换到封面',
+                                },
+                                semanticsIdentifier:
+                                    'resonance.player.display-mode',
                                 onTap: _cycleDisplayMode,
                               ),
                             ],
@@ -1044,30 +1066,44 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 }
 
 class _SmallIconButton extends StatelessWidget {
-  const _SmallIconButton({this.icon, required this.onTap});
+  const _SmallIconButton({
+    this.icon,
+    required this.onTap,
+    required this.semanticLabel,
+    this.semanticsIdentifier,
+  });
 
   final IconData? icon;
   final VoidCallback onTap;
+  final String semanticLabel;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 24,
-        height: 24,
-        decoration: BoxDecoration(
-          border: Border.all(
-            color: const Color(0xFF797979).withValues(alpha: 0.7),
-            width: 1.5,
-          ),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Center(
-          child: Icon(
-            icon,
-            size: 16,
-            color: const Color(0xFF797979).withValues(alpha: 0.7),
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      identifier: semanticsIdentifier,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: const Color(0xFF797979).withValues(alpha: 0.7),
+                width: 1.5,
+              ),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Center(
+              child: Icon(
+                icon,
+                size: 16,
+                color: const Color(0xFF797979).withValues(alpha: 0.7),
+              ),
+            ),
           ),
         ),
       ),

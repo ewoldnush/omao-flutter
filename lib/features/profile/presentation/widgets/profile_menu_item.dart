@@ -12,6 +12,8 @@ class ProfileMenuItem extends StatelessWidget {
     this.onTap,
     this.showDivider = true,
     this.showArrow = true,
+    this.semanticLabel,
+    this.semanticsIdentifier,
   });
 
   final IconData icon;
@@ -21,6 +23,12 @@ class ProfileMenuItem extends StatelessWidget {
   final VoidCallback? onTap;
   final bool showDivider;
   final bool showArrow;
+
+  /// 读屏标签；默认 [title]。可合并状态，如「暗色模式，已开启」。
+  final String? semanticLabel;
+
+  /// Patrol / E2E 锚点。
+  final String? semanticsIdentifier;
 
   static const _iconColor = Color(0xFF6A53A7);
   static const _dividerColor = Color(0x668988AB); // #8988AB @ 0.4
@@ -35,9 +43,10 @@ class ProfileMenuItem extends StatelessWidget {
             width: 28,
             height: 28,
             child: Center(
-              child: svgPath != null
-                  ? AppIcons.icon(svgPath!, size: 24, color: _iconColor)
-                  : Icon(icon, size: 24, color: _iconColor),
+              child:
+                  svgPath != null
+                      ? AppIcons.icon(svgPath!, size: 24, color: _iconColor)
+                      : Icon(icon, size: 24, color: _iconColor),
             ),
           ),
           const SizedBox(width: 12),
@@ -55,8 +64,7 @@ class ProfileMenuItem extends StatelessWidget {
             trailing!,
             if (showArrow) const SizedBox(width: 4),
           ],
-          if (onTap != null)
-            if (showArrow)
+          if (onTap != null && showArrow)
             AppIcons.icon(
               AppIcons.arrowRight,
               size: 20,
@@ -66,17 +74,26 @@ class ProfileMenuItem extends StatelessWidget {
       ),
     );
 
+    final interactive =
+        onTap != null
+            ? Semantics(
+              button: true,
+              label: semanticLabel ?? title,
+              identifier: semanticsIdentifier,
+              onTap: onTap,
+              child: ExcludeSemantics(
+                child: InkWell(onTap: onTap, child: row),
+              ),
+            )
+            : row;
+
     return Column(
       children: [
-        onTap != null ? InkWell(onTap: onTap, child: row) : row,
+        interactive,
         if (showDivider)
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 20),
-            child: Divider(
-              height: 1,
-              thickness: 0.5,
-              color: _dividerColor,
-            ),
+            child: Divider(height: 1, thickness: 0.5, color: _dividerColor),
           ),
       ],
     );

@@ -116,6 +116,8 @@ class _PasswordLoginScreenState extends ConsumerState<PasswordLoginScreen> {
                                 controller: _phoneController,
                                 hintText: '请输入手机号码',
                                 leadingText: '+86 |',
+                                semanticsIdentifier:
+                                    'auth.password-login.phone-field',
                                 textStyle: AuthFonts.chineseTextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w400,
@@ -167,6 +169,9 @@ class _PasswordLoginScreenState extends ConsumerState<PasswordLoginScreen> {
                                     controller: _passwordController,
                                     hintText: '请输入密码',
                                     obscureText: true,
+                                    semanticLabel: '密码',
+                                    semanticsIdentifier:
+                                        'auth.password-login.password-field',
                                     trailing:
                                         _passwordController.text.isEmpty
                                             ? null
@@ -185,6 +190,8 @@ class _PasswordLoginScreenState extends ConsumerState<PasswordLoginScreen> {
                                 label: '登录',
                                 enabled: _canLogin,
                                 loading: _isLoading,
+                                semanticsIdentifier:
+                                    'auth.password-login.submit',
                                 onTap: _canLogin ? _login : null,
                               ),
                               const SizedBox(height: 14),

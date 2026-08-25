@@ -23,6 +23,15 @@ class _SeekBarState extends ConsumerState<SeekBar> {
         totalMs > 0 ? (position.inMilliseconds / totalMs).clamp(0.0, 1.0) : 0.0;
     final effectiveProgress = (_dragFraction ?? progress).clamp(0.0, 1.0);
 
+    final displayPosition =
+        _dragFraction == null
+            ? position
+            : Duration(
+              milliseconds: (totalMs * _dragFraction!.clamp(0.0, 1.0)).round(),
+            );
+    final positionLabel = _formatDuration(displayPosition);
+    final durationLabel = _formatDuration(duration);
+
     return Column(
       children: [
         LayoutBuilder(
@@ -48,104 +57,131 @@ class _SeekBarState extends ConsumerState<SeekBar> {
                   );
             }
 
-            return GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTapDown:
-                  totalMs > 0
-                      ? (details) {
-                        updateFraction(details.localPosition);
-                        commitFraction(details.localPosition.dx / width);
-                      }
-                      : null,
-              onHorizontalDragStart:
-                  totalMs > 0
-                      ? (details) => updateFraction(details.localPosition)
-                      : null,
-              onHorizontalDragUpdate:
-                  totalMs > 0
-                      ? (details) => updateFraction(details.localPosition)
-                      : null,
-              onHorizontalDragEnd: totalMs > 0 ? (_) => commitFraction() : null,
-              onHorizontalDragCancel:
-                  () => setState(() => _dragFraction = null),
-              child: SizedBox(
-                height: 20,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.centerLeft,
-                  children: [
-                    Container(
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD9D9D9),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
-                    FractionallySizedBox(
-                      widthFactor: effectiveProgress,
-                      child: Container(
-                        height: 4,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF605591), Color(0xFFC5B8FF)],
-                          ),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: (knobOffset - 5).clamp(0.0, width - 10),
-                      child: Opacity(
-                        opacity: _dragFraction != null ? 1.0 : 0.0,
-                        child: Container(
-                          width: 10,
-                          height: 10,
+            void seekBy(double deltaFraction) {
+              if (totalMs <= 0) return;
+              final next = (effectiveProgress + deltaFraction).clamp(0.0, 1.0);
+              commitFraction(next);
+            }
+
+            return Semantics(
+              slider: true,
+              enabled: totalMs > 0,
+              label: '播放进度',
+              value: '$positionLabel / $durationLabel',
+              increasedValue: _formatDuration(
+                Duration(
+                  milliseconds:
+                      (totalMs * (effectiveProgress + 0.05).clamp(0.0, 1.0))
+                          .round(),
+                ),
+              ),
+              decreasedValue: _formatDuration(
+                Duration(
+                  milliseconds:
+                      (totalMs * (effectiveProgress - 0.05).clamp(0.0, 1.0))
+                          .round(),
+                ),
+              ),
+              onIncrease: totalMs > 0 ? () => seekBy(0.05) : null,
+              onDecrease: totalMs > 0 ? () => seekBy(-0.05) : null,
+              identifier: 'resonance.player.seek',
+              child: ExcludeSemantics(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTapDown:
+                      totalMs > 0
+                          ? (details) {
+                            updateFraction(details.localPosition);
+                            commitFraction(details.localPosition.dx / width);
+                          }
+                          : null,
+                  onHorizontalDragStart:
+                      totalMs > 0
+                          ? (details) => updateFraction(details.localPosition)
+                          : null,
+                  onHorizontalDragUpdate:
+                      totalMs > 0
+                          ? (details) => updateFraction(details.localPosition)
+                          : null,
+                  onHorizontalDragEnd:
+                      totalMs > 0 ? (_) => commitFraction() : null,
+                  onHorizontalDragCancel:
+                      () => setState(() => _dragFraction = null),
+                  child: SizedBox(
+                    height: 20,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        Container(
+                          height: 4,
                           decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.white,
-                            border: Border.all(
-                              color: const Color(0xFFE5DFFF),
-                              width: 1.5,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(
-                                  0xFFBCAAF1,
-                                ).withValues(alpha: 0.42),
-                                blurRadius: 10,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
+                            color: const Color(0xFFD9D9D9),
+                            borderRadius: BorderRadius.circular(6),
                           ),
                         ),
-                      ),
+                        FractionallySizedBox(
+                          widthFactor: effectiveProgress,
+                          child: Container(
+                            height: 4,
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF605591), Color(0xFFC5B8FF)],
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: (knobOffset - 5).clamp(0.0, width - 10),
+                          child: Opacity(
+                            opacity: _dragFraction != null ? 1.0 : 0.0,
+                            child: Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white,
+                                border: Border.all(
+                                  color: const Color(0xFFE5DFFF),
+                                  width: 1.5,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(
+                                      0xFFBCAAF1,
+                                    ).withValues(alpha: 0.42),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             );
           },
         ),
         const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              _formatDuration(
-                _dragFraction == null
-                    ? position
-                    : Duration(
-                      milliseconds:
-                          (totalMs * _dragFraction!.clamp(0.0, 1.0)).round(),
-                    ),
+        ExcludeSemantics(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                positionLabel,
+                style: const TextStyle(fontSize: 12, color: Color(0xFFC0C0C0)),
               ),
-              style: const TextStyle(fontSize: 12, color: Color(0xFFC0C0C0)),
-            ),
-            Text(
-              _formatDuration(duration),
-              style: const TextStyle(fontSize: 12, color: Color(0xFFC0C0C0)),
-            ),
-          ],
+              Text(
+                durationLabel,
+                style: const TextStyle(fontSize: 12, color: Color(0xFFC0C0C0)),
+              ),
+            ],
+          ),
         ),
       ],
     );

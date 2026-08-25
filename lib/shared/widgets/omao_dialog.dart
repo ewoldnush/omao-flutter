@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../core/theme/app_colors.dart';
 import 'pressable_scale.dart';
@@ -71,11 +72,13 @@ class _OmaoDialogFrameState extends State<OmaoDialogFrame> {
           fit: StackFit.expand,
           clipBehavior: Clip.none,
           children: [
-            Image.asset(
-              omaoDialogBackgroundAsset,
-              width: widget.maxWidth,
-              height: frameHeight,
-              fit: BoxFit.fill,
+            ExcludeSemantics(
+              child: Image.asset(
+                omaoDialogBackgroundAsset,
+                width: widget.maxWidth,
+                height: frameHeight,
+                fit: BoxFit.fill,
+              ),
             ),
             if (_contentHeight == null)
               Positioned(
@@ -157,6 +160,8 @@ class OmaoDialogActionButton extends StatelessWidget {
     this.filled = false,
     this.enabled = true,
     this.textColor,
+    this.semanticLabel,
+    this.semanticsIdentifier,
   });
 
   final String label;
@@ -164,6 +169,8 @@ class OmaoDialogActionButton extends StatelessWidget {
   final bool filled;
   final bool enabled;
   final Color? textColor;
+  final String? semanticLabel;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
@@ -177,42 +184,58 @@ class OmaoDialogActionButton extends StatelessWidget {
     final effectiveTextColor =
         textColor ??
         (filled ? Colors.white : const Color(0xFFACA5B7));
+    final effectiveSemanticLabel = semanticLabel ?? label;
 
-    return PressableScale(
-      onTap: enabled ? onTap : null,
+    return Semantics(
+      button: true,
+      label: effectiveSemanticLabel,
+      identifier: semanticsIdentifier,
       enabled: enabled,
-      child: Container(
-        height: 44,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          gradient: effectiveFilled ? AppColors.purpleButtonGradient : null,
-          borderRadius: BorderRadius.circular(22),
-          border:
-              filled
-                  ? null
-                  : Border.all(color: Colors.white.withValues(alpha: 0.42)),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(
-                0xFF7D66C9,
-              ).withValues(alpha: effectiveFilled ? 0.18 : 0.05),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
+      onTap: enabled ? onTap : null,
+      child: ExcludeSemantics(
+        child: PressableScale(
+          onTap: enabled ? onTap : null,
+          enabled: enabled,
+          child: Container(
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: backgroundColor,
+              gradient: effectiveFilled ? AppColors.purpleButtonGradient : null,
+              borderRadius: BorderRadius.circular(22),
+              border:
+                  filled
+                      ? null
+                      : Border.all(color: Colors.white.withValues(alpha: 0.42)),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(
+                    0xFF7D66C9,
+                  ).withValues(alpha: effectiveFilled ? 0.18 : 0.05),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
-          ],
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-            color: effectiveTextColor,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: effectiveTextColor,
+              ),
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+void _announceDialogTitle(String title) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    SemanticsService.announce(title, TextDirection.ltr);
+  });
 }
 
 Future<bool?> showOmaoConfirmDialog(
@@ -224,7 +247,10 @@ Future<bool?> showOmaoConfirmDialog(
   bool confirmFilled = true,
   bool barrierDismissible = true,
   TextAlign messageAlign = TextAlign.center,
+  String? cancelSemanticsIdentifier,
+  String? confirmSemanticsIdentifier,
 }) {
+  _announceDialogTitle(title);
   return showDialog<bool>(
     context: context,
     useRootNavigator: true,
@@ -236,13 +262,19 @@ Future<bool?> showOmaoConfirmDialog(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF262333),
+                Semantics(
+                  header: true,
+                  label: title,
+                  child: ExcludeSemantics(
+                    child: Text(
+                      title,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF262333),
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 18),
@@ -262,6 +294,9 @@ Future<bool?> showOmaoConfirmDialog(
                     Expanded(
                       child: OmaoDialogActionButton(
                         label: cancelLabel,
+                        semanticLabel: cancelLabel,
+                        semanticsIdentifier:
+                            cancelSemanticsIdentifier ?? 'common.dialog.cancel',
                         onTap: () => Navigator.of(dialogContext).pop(false),
                       ),
                     ),
@@ -269,6 +304,10 @@ Future<bool?> showOmaoConfirmDialog(
                     Expanded(
                       child: OmaoDialogActionButton(
                         label: confirmLabel,
+                        semanticLabel: confirmLabel,
+                        semanticsIdentifier:
+                            confirmSemanticsIdentifier ??
+                            'common.dialog.confirm',
                         filled: confirmFilled,
                         onTap: () => Navigator.of(dialogContext).pop(true),
                       ),
@@ -289,7 +328,9 @@ Future<void> showOmaoSuccessDialog(
   String confirmLabel = '确定',
   VoidCallback? onConfirmed,
   bool barrierDismissible = false,
+  String? confirmSemanticsIdentifier,
 }) {
+  _announceDialogTitle(message);
   return showDialog<void>(
     context: context,
     useRootNavigator: true,
@@ -302,33 +343,44 @@ Future<void> showOmaoSuccessDialog(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xFFECF9FD), Color(0xFF533A99)],
+                ExcludeSemantics(
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xFFECF9FD), Color(0xFF533A99)],
+                      ),
                     ),
+                    child: const Icon(Icons.check, size: 18, color: Colors.white),
                   ),
-                  child: const Icon(Icons.check, size: 18, color: Colors.white),
                 ),
                 const SizedBox(height: 16),
-                Text(
-                  message,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w400,
-                    letterSpacing: 1.6,
-                    color: Color(0xFF5B5561),
-                    decoration: TextDecoration.none,
+                Semantics(
+                  header: true,
+                  label: message,
+                  child: ExcludeSemantics(
+                    child: Text(
+                      message,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w400,
+                        letterSpacing: 1.6,
+                        color: Color(0xFF5B5561),
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 24),
                 OmaoDialogActionButton(
                   label: confirmLabel,
+                  semanticLabel: confirmLabel,
+                  semanticsIdentifier:
+                      confirmSemanticsIdentifier ?? 'common.dialog.confirm',
                   filled: true,
                   onTap: () {
                     Navigator.of(dialogContext).pop();

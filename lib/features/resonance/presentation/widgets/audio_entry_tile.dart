@@ -67,10 +67,20 @@ class AudioEntryTile extends ConsumerWidget {
             )
             : null;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadii.md),
-      onLongPress: onLongPress,
+    final artistPart =
+        (entry.artist == null || entry.artist!.isEmpty)
+            ? ''
+            : '，${entry.artist}';
+    final statusParts = <String>[
+      if (selectionMode) (effectiveSelected ? '已选中' : '未选中'),
+      if (isCurrent) '正在播放',
+    ];
+    final statusSuffix =
+        statusParts.isEmpty ? '' : '，${statusParts.join('，')}';
+    final semanticLabel = '音频：${entry.title}$artistPart$statusSuffix';
+
+    return Padding(
+      padding: EdgeInsets.zero,
       child: Container(
         constraints: const BoxConstraints(minHeight: 70),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -84,88 +94,125 @@ class AudioEntryTile extends ConsumerWidget {
                 : null),
         child: Row(
           children: [
-            SizedBox(
-              width: 56,
-              height: 56,
-              child: _buildCover(
-                isCurrent,
-                selectionMode: selectionMode,
-                selected: effectiveSelected,
-              ),
-            ),
-            const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(//这里是全部tab下列表item中的名字
-                    entry.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: textColor,//这里适配暗色模式
-                    ),
-                  ),
-                  const SizedBox(height: 1),
-                  Text(
-                    entry.artist ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: subColor),
-                  ),
-                ],
-              ),
-            ),
-            if (selectionMode)
-              Padding(
-                padding: const EdgeInsets.only(left: 10),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    color:
-                        effectiveSelected
-                            ? AppColors.primary.withValues(alpha: 0.92)
-                            : Colors.white.withValues(alpha: 0.92),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color:
-                          effectiveSelected
-                              ? AppColors.primary
-                              : const Color(0xFFD2CBDD),
-                    ),
-                    boxShadow: AppShadows.subtle(),
-                  ),
-                  child: Center(
-                    child: AppIcons.icon(
-                      effectiveSelected
-                          ? AppIcons.circleCheck
-                          : AppIcons.circleUnchecked,
-                      size: 14,
-                      color:
-                          effectiveSelected
-                              ? Colors.white
-                              : const Color(0xFFB8B2BE),
+              child: Semantics(
+                button: true,
+                checked: selectionMode ? effectiveSelected : null,
+                label: semanticLabel,
+                identifier: 'resonance.audio.item.${entry.id}',
+                onTap: onTap,
+                onLongPress: onLongPress,
+                child: ExcludeSemantics(
+                  child: InkWell(
+                    onTap: onTap,
+                    onLongPress: onLongPress,
+                    borderRadius: BorderRadius.circular(AppRadii.md),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 56,
+                          height: 56,
+                          child: _buildCover(
+                            isCurrent,
+                            selectionMode: selectionMode,
+                            selected: effectiveSelected,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                entry.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  color: textColor,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                              Text(
+                                entry.artist ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: subColor),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (selectionMode)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 10),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              width: 22,
+                              height: 22,
+                              decoration: BoxDecoration(
+                                color:
+                                    effectiveSelected
+                                        ? AppColors.primary.withValues(
+                                          alpha: 0.92,
+                                        )
+                                        : Colors.white.withValues(alpha: 0.92),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color:
+                                      effectiveSelected
+                                          ? AppColors.primary
+                                          : const Color(0xFFD2CBDD),
+                                ),
+                                boxShadow: AppShadows.subtle(),
+                              ),
+                              child: Center(
+                                child: AppIcons.icon(
+                                  effectiveSelected
+                                      ? AppIcons.circleCheck
+                                      : AppIcons.circleUnchecked,
+                                  size: 14,
+                                  color:
+                                      effectiveSelected
+                                          ? Colors.white
+                                          : const Color(0xFFB8B2BE),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
               ),
+            ),
             if (trailing != null) trailing!,
             if (!selectionMode && trailing == null && showMoreButton)
-              IconButton(//全部列表 右边的三个小圆点
-                icon: VerticalDotsIcon(
-                  color: context.maybePlayerAppearanceTokens.listItemMoreIconColor,// 全部列表item右边的三个小圆点
-                  dotSize: 4,
-                  spacing: 2,
+              Semantics(
+                button: true,
+                label: '更多操作',
+                identifier: 'resonance.audio.item.${entry.id}.more',
+                onTap: onMoreTap,
+                child: ExcludeSemantics(
+                  child: IconButton(
+                    icon: VerticalDotsIcon(
+                      color:
+                          context
+                              .maybePlayerAppearanceTokens
+                              .listItemMoreIconColor,
+                      dotSize: 4,
+                      spacing: 2,
+                    ),
+                    onPressed: onMoreTap,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 32,
+                    ),
+                    splashRadius: 16,
+                  ),
                 ),
-                onPressed: onMoreTap,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
-                splashRadius: 16,
               ),
           ],
         ),

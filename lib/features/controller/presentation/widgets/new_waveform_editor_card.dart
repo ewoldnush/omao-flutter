@@ -154,30 +154,78 @@ class NewWaveformEditorCard extends StatelessWidget {
                               return Expanded(
                                 child: LayoutBuilder(
                                   builder: (context, segmentConstraints) {
-                                    return GestureDetector(
-                                      behavior: HitTestBehavior.translucent,
-                                      onTapDown: isEnabled
-                                          ? (details) => _updateValueFromLocalY(
+                                    final second =
+                                        pageIndex * values.length + index + 1;
+                                    final current = values[index].clamp(0, 100);
+                                    final increased =
+                                        (current + 5).clamp(0, 100);
+                                    final decreased =
+                                        (current - 5).clamp(0, 100);
+                                    return Semantics(
+                                      slider: true,
+                                      label: '第$second秒强度',
+                                      identifier:
+                                          'controller.waveform.editor.point.$index',
+                                      enabled: isEnabled,
+                                      value: '$current',
+                                      increasedValue: '$increased',
+                                      decreasedValue: '$decreased',
+                                      onIncrease:
+                                          isEnabled
+                                              ? () => onValueChanged(
                                                 index,
-                                                details.localPosition.dy,
-                                                segmentConstraints.maxHeight,
+                                                increased,
                                               )
-                                          : null,
-                                      onVerticalDragStart: isEnabled
-                                          ? (details) => _updateValueFromLocalY(
+                                              : null,
+                                      onDecrease:
+                                          isEnabled
+                                              ? () => onValueChanged(
                                                 index,
-                                                details.localPosition.dy,
-                                                segmentConstraints.maxHeight,
+                                                decreased,
                                               )
-                                          : null,
-                                      onVerticalDragUpdate: isEnabled
-                                          ? (details) => _updateValueFromLocalY(
-                                                index,
-                                                details.localPosition.dy,
-                                                segmentConstraints.maxHeight,
-                                              )
-                                          : null,
-                                      child: const SizedBox.expand(),
+                                              : null,
+                                      child: ExcludeSemantics(
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.translucent,
+                                          onTapDown:
+                                              isEnabled
+                                                  ? (details) =>
+                                                      _updateValueFromLocalY(
+                                                        index,
+                                                        details
+                                                            .localPosition
+                                                            .dy,
+                                                        segmentConstraints
+                                                            .maxHeight,
+                                                      )
+                                                  : null,
+                                          onVerticalDragStart:
+                                              isEnabled
+                                                  ? (details) =>
+                                                      _updateValueFromLocalY(
+                                                        index,
+                                                        details
+                                                            .localPosition
+                                                            .dy,
+                                                        segmentConstraints
+                                                            .maxHeight,
+                                                      )
+                                                  : null,
+                                          onVerticalDragUpdate:
+                                              isEnabled
+                                                  ? (details) =>
+                                                      _updateValueFromLocalY(
+                                                        index,
+                                                        details
+                                                            .localPosition
+                                                            .dy,
+                                                        segmentConstraints
+                                                            .maxHeight,
+                                                      )
+                                                  : null,
+                                          child: const SizedBox.expand(),
+                                        ),
+                                      ),
                                     );
                                   },
                                 ),
@@ -436,27 +484,36 @@ class _ToggleButton extends StatelessWidget {
   Widget build(BuildContext context) {
     const activeColor = Color(0xFF8B77C8);
     const inactiveColor = AppColors.textHint;
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: '停用本段波形',
+      identifier: 'controller.waveform.editor.disable',
+      enabled: enabled,
       onTap: enabled ? onTap : null,
-      behavior: HitTestBehavior.opaque,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.remove_circle_outline_rounded,
-            size: 16,
-            color: enabled ? activeColor : const Color(0xFFBFBFC7),
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: enabled ? onTap : null,
+          behavior: HitTestBehavior.opaque,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.remove_circle_outline_rounded,
+                size: 16,
+                color: enabled ? activeColor : const Color(0xFFBFBFC7),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '停用',
+                style: TextStyle(
+                  color: enabled ? activeColor : inactiveColor,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 4),
-          Text(
-            '停用',
-            style: TextStyle(
-              color: enabled ? activeColor : inactiveColor,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -469,27 +526,35 @@ class _ResetButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: '重置本段波形',
+      identifier: 'controller.waveform.editor.reset',
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: const Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.restart_alt_rounded,
-            size: 18,
-            color: Color(0xFF8B77C8),
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.restart_alt_rounded,
+                size: 18,
+                color: Color(0xFF8B77C8),
+              ),
+              SizedBox(width: 4),
+              Text(
+                '重置',
+                style: TextStyle(
+                  color: Color(0xFF8B77C8),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
           ),
-          SizedBox(width: 4),
-          Text(
-            '重置',
-            style: TextStyle(
-              color: Color(0xFF8B77C8),
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -502,25 +567,32 @@ class _EnableButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-          decoration: BoxDecoration(
+    return Semantics(
+      button: true,
+      label: '启用本段波形',
+      identifier: 'controller.waveform.editor.enable',
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(999),
+          child: InkWell(
+            onTap: onTap,
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: const Color(0xFFE7DDFB)),
-          ),
-          child: const Text(
-            '启用',
-            style: TextStyle(
-              color: Color(0xFF8B77C8),
-              fontSize: 15,
-              
-              fontWeight: FontWeight.w600,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: const Color(0xFFE7DDFB)),
+              ),
+              child: const Text(
+                '启用',
+                style: TextStyle(
+                  color: Color(0xFF8B77C8),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
           ),
         ),
@@ -543,13 +615,22 @@ class _ArrowButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = enabled ? const Color(0xFF8B77C8) : const Color(0xFFD1CFE3);
-    return GestureDetector(
+    final isPrevious = icon == Icons.chevron_left_rounded;
+    return Semantics(
+      button: true,
+      label: isPrevious ? '上一段波形' : '下一段波形',
+      identifier:
+          isPrevious
+              ? 'controller.waveform.editor.prev'
+              : 'controller.waveform.editor.next',
+      enabled: enabled,
       onTap: enabled ? onTap : null,
-      behavior: HitTestBehavior.opaque,
-      child: Icon(
-        icon,
-        size: 30,
-        color: color,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: enabled ? onTap : null,
+          behavior: HitTestBehavior.opaque,
+          child: Icon(icon, size: 30, color: color),
+        ),
       ),
     );
   }

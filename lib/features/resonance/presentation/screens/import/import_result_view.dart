@@ -72,6 +72,7 @@ class ImportResultView extends StatelessWidget {
                     ),
                     title: '封面匹配',
                     subtitle: '因封面命名与音频不匹配需要手动匹配音频封面',
+                    semanticsIdentifier: 'resonance.import.cover-match-entry',
                     onTap: onOpenCoverMatching,
                   ),
                 ],
@@ -128,37 +129,53 @@ class ImportResultView extends StatelessWidget {
           child: Row(
             children: [
               Expanded(
-                child: OutlinedButton(
-                  onPressed: onImportAgain,
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
+                child: Semantics(
+                  button: true,
+                  label: '继续导入',
+                  identifier: 'resonance.import.again',
+                  onTap: onImportAgain,
+                  child: ExcludeSemantics(
+                    child: OutlinedButton(
+                      onPressed: onImportAgain,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        side: const BorderSide(color: Color(0xFFD6CCE4)),
+                      ),
+                      child: const Text('继续导入'),
                     ),
-                    side: const BorderSide(color: Color(0xFFD6CCE4)),
                   ),
-                  child: const Text('继续导入'),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: AppColors.purpleButtonGradient,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: ElevatedButton(
-                    onPressed: onFinish,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.transparent,
-                      foregroundColor: Colors.white,
-                      shadowColor: Colors.transparent,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
+                child: Semantics(
+                  button: true,
+                  label: '返回全部',
+                  identifier: 'resonance.import.finish',
+                  onTap: onFinish,
+                  child: ExcludeSemantics(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: AppColors.purpleButtonGradient,
                         borderRadius: BorderRadius.circular(18),
                       ),
+                      child: ElevatedButton(
+                        onPressed: onFinish,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          foregroundColor: Colors.white,
+                          shadowColor: Colors.transparent,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                        ),
+                        child: const Text('返回全部'),
+                      ),
                     ),
-                    child: const Text('返回全部'),
                   ),
                 ),
               ),

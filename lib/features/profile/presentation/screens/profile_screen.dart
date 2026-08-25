@@ -2,6 +2,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -76,6 +77,7 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.security_outlined,
                             svgPath: AppIcons.accountSecurity,
                             title: '账号与安全',
+                            semanticsIdentifier: 'profile.account-security',
                             showDivider: false,
                             onTap:
                                 () => context.pushNamed(
@@ -94,21 +96,21 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.dark_mode_outlined,
                             svgPath: AppIcons.vector,
                             title: '暗色模式',
+                            semanticLabel:
+                                isDarkMode ? '暗色模式，已开启' : '暗色模式，已关闭',
+                            semanticsIdentifier: 'profile.dark-mode',
                             showDivider: false,
                             showArrow: false,
-                            trailing: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap:
-                                  () => _toggleDarkMode(context, ref, isDarkMode),
-                              child: Image.asset(
-                                isDarkMode
-                                    ? 'assets/figma/icons/icon_open.png'
-                                    : 'assets/figma/icons/icon_close.png',
-                                width: 42,
-                                height: 26,
-                                fit: BoxFit.contain,
-                              ),
+                            trailing: Image.asset(
+                              isDarkMode
+                                  ? 'assets/figma/icons/icon_open.png'
+                                  : 'assets/figma/icons/icon_close.png',
+                              width: 42,
+                              height: 26,
+                              fit: BoxFit.contain,
                             ),
+                            onTap:
+                                () => _toggleDarkMode(context, ref, isDarkMode),
                           ),
                           ProfileMenuItem(
                             icon: Icons.devices_other,
@@ -128,6 +130,7 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.feedback_outlined,
                             svgPath: AppIcons.notificationSquare,
                             title: '建议反馈',
+                            semanticsIdentifier: 'profile.feedback',
                             showDivider: false,
                             onTap: () => context.pushNamed(RouteNames.feedback),
                           ),
@@ -253,40 +256,49 @@ class ProfileScreen extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: GestureDetector(
-              onTap: () => context.pushNamed(RouteNames.profileEdit),
-              child: Row(
-                children: [
-                  Text(
-                    profileAsync.whenOrNull(
-                          data: (p) {
-                            final nickname = p.nickname?.trim();
-                            return nickname == null || nickname.isEmpty
-                                ? '未设置昵称'
-                                : nickname;
-                          },
-                        ) ??
-                        '加载中...',
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w500,
-                      height: 1.0,
-                      color: Colors.white,
-                    ),
+            child: Semantics(
+              button: true,
+              label: '编辑个人资料',
+              identifier: 'profile.header.edit',
+              child: ExcludeSemantics(
+                child: GestureDetector(
+                  onTap: () => context.pushNamed(RouteNames.profileEdit),
+                  child: Row(
+                    children: [
+                      Text(
+                        profileAsync.whenOrNull(
+                              data: (p) {
+                                final nickname = p.nickname?.trim();
+                                return nickname == null || nickname.isEmpty
+                                    ? '未设置昵称'
+                                    : nickname;
+                              },
+                            ) ??
+                            '加载中...',
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w500,
+                          height: 1.0,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      AppIcons.icon(
+                        AppIcons.arrowRight,
+                        size: 24,
+                        color: Colors.white,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 4),
-                  AppIcons.icon(
-                    AppIcons.arrowRight,
-                    size: 24,
-                    color: Colors.white,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
           GlowingAvatar(
             imageUrl: profileAsync.whenOrNull(data: (p) => p.avatarUrl),
             size: 80,
+            semanticLabel: '编辑个人资料',
+            semanticsIdentifier: 'profile.avatar',
             onTap: () => context.pushNamed(RouteNames.profileEdit),
           ),
         ],
@@ -320,6 +332,11 @@ class ProfileScreen extends ConsumerWidget {
       Navigator.of(context).pop();
     }
 
+    const exportTitle = '正在打包导出...';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SemanticsService.announce(exportTitle, TextDirection.ltr);
+    });
+
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -337,12 +354,18 @@ class ProfileScreen extends ConsumerWidget {
                     return Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text(
-                          '正在打包导出...',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF262333),
+                        Semantics(
+                          header: true,
+                          label: exportTitle,
+                          child: const ExcludeSemantics(
+                            child: Text(
+                              exportTitle,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF262333),
+                              ),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 20),
@@ -366,16 +389,23 @@ class ProfileScreen extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(height: 18),
-                        GestureDetector(
-                          onTap: () {
-                            cancelToken.cancel();
-                            popDialog();
-                          },
-                          child: const Text(
-                            '取消导出',
-                            style: TextStyle(
-                              fontSize: 15,
-                              color: Color(0xFF6A53A7),
+                        Semantics(
+                          button: true,
+                          label: '取消导出',
+                          identifier: 'profile.export.cancel',
+                          child: ExcludeSemantics(
+                            child: GestureDetector(
+                              onTap: () {
+                                cancelToken.cancel();
+                                popDialog();
+                              },
+                              child: const Text(
+                                '取消导出',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  color: Color(0xFF6A53A7),
+                                ),
+                              ),
                             ),
                           ),
                         ),
