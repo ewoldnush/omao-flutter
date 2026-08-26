@@ -565,7 +565,7 @@ class AuthAgreementRow extends StatelessWidget {
   });
 
   /// 勾选热区边长（不改变视觉圆点）。
-  static const double _checkboxHitSize = 64;
+  static const double _checkboxHitSize = 48;
   static const double _checkboxVisualSize = 14;
 
   final bool agreed;
@@ -580,6 +580,7 @@ class AuthAgreementRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: onToggle,
           child: SizedBox(
             width: _checkboxHitSize,
