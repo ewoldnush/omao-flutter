@@ -14,6 +14,8 @@ import '../domain/models/profile_exception.dart';
 import '../domain/models/app_version.dart';
 import '../domain/models/cancellation_session.dart';
 import '../domain/models/profile.dart';
+import '../domain/models/update_check_failure.dart';
+import '../domain/models/update_check_result.dart';
 import '../domain/repositories/profile_repository.dart';
 
 class ProfileRepositoryImpl implements ProfileRepository {
@@ -342,7 +344,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
   }
 
   @override
-  Future<AppVersion> checkForUpdate() async {
+  Future<UpdateCheckResult> checkForUpdate() async {
     final installedVersion = await getInstalledVersion();
     final currentVersion = installedVersion.version;
 
@@ -380,21 +382,39 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'latest=$latestVersion, hasUpdate=$hasUpdate, '
           'downloadUrl=$downloadUrl, appStoreUrl=$appStoreUrl',
         );
-        return AppVersion(
-          version: currentVersion,
-          buildNumber: installedVersion.buildNumber,
-          hasUpdate: hasUpdate,
-          latestVersion: latestVersion,
-          downloadUrl: downloadUrl,
-          appStoreUrl: appStoreUrl,
-          changelog: changelog,
+        return UpdateCheckSuccess(
+          AppVersion(
+            version: currentVersion,
+            buildNumber: installedVersion.buildNumber,
+            hasUpdate: hasUpdate,
+            latestVersion: latestVersion,
+            downloadUrl: downloadUrl,
+            appStoreUrl: appStoreUrl,
+            changelog: changelog,
+          ),
         );
       }
-    } catch (_) {
-      // 网络异常时返回当前版本，不阻塞 UI
-    }
 
-    return installedVersion;
+      return UpdateCheckFailure(
+        reason: UpdateCheckFailureReason.server,
+        message: json['message'] as String?,
+        installedVersion: installedVersion,
+      );
+    } on DioException catch (error, stackTrace) {
+      AppLogger().warning('[Profile] checkForUpdate network error: $error');
+      AppLogger().debug('[Profile] checkForUpdate stackTrace: $stackTrace');
+      return UpdateCheckFailure(
+        reason: UpdateCheckFailureReason.network,
+        installedVersion: installedVersion,
+      );
+    } catch (error, stackTrace) {
+      AppLogger().warning('[Profile] checkForUpdate parse error: $error');
+      AppLogger().debug('[Profile] checkForUpdate stackTrace: $stackTrace');
+      return UpdateCheckFailure(
+        reason: UpdateCheckFailureReason.parse,
+        installedVersion: installedVersion,
+      );
+    }
   }
 
   /// 比较语义版本号，latestVersion > currentVersion 时返回 true

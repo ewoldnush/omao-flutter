@@ -96,11 +96,6 @@ class ProfileNotifier extends _$ProfileNotifier {
 }
 
 @riverpod
-Future<AppVersion> appVersion(Ref ref) async {
-  return ref.watch(profileRepositoryProvider).checkForUpdate();
-}
-
-@riverpod
 Future<AppVersion> installedAppVersion(Ref ref) async {
   return ref.watch(profileRepositoryProvider).getInstalledVersion();
 }

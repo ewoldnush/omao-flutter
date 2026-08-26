@@ -1,14 +1,28 @@
 ﻿import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../features/profile/application/services/app_update_download_service.dart';
 import '../logging/app_logger.dart';
 import '../storage/import_temp_artifacts.dart';
 
 final startupArtifactCleanupProvider = FutureProvider<void>((ref) async {
   await StartupArtifactCleanupService().cleanup();
+  if (!Platform.isAndroid) {
+    return;
+  }
+  try {
+    final info = await PackageInfo.fromPlatform();
+    await AppUpdateDownloadService.instance.cleanupStaleApks(
+      installedVersion: info.version,
+    );
+  } catch (error, stackTrace) {
+    AppLogger().warning('[StartupCleanup] apk cleanup failed: $error');
+    AppLogger().debug('[StartupCleanup] apk cleanup stackTrace: $stackTrace');
+  }
 });
 
 /// 冷启动时清理导入/导出残留的临时文件与目录。

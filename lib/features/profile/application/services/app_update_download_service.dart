@@ -1,13 +1,32 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 
 import '../../../../core/logging/app_logger.dart';
 
+enum AppUpdateDownloadStartResult {
+  /// 新入队下载。
+  started,
+
+  /// 同版本/同链接已在下载中。
+  alreadyDownloading,
+
+  /// 缓存中已有有效 APK，已调起安装。
+  alreadyDownloaded,
+
+  failed,
+}
+
 /// Android 应用内 APK 更新下载（通知栏进度 + 完成后调起安装）。
+///
+/// APK 落在应用缓存目录（`BaseDirectory.temporary` → Android `cacheDir`），
+/// 可被「清除缓存」回收；并配套 7 天 TTL 与冷启动清理。
 class AppUpdateDownloadService {
   AppUpdateDownloadService._();
 
@@ -16,13 +35,123 @@ class AppUpdateDownloadService {
   static const _apkMimeType = 'application/vnd.android.package-archive';
   static const _directory = 'app_updates';
   static const _taskGroup = 'app_update';
+  static const _activeTaskId = 'app_update_active';
+  static const _manifestName = 'current.json';
+  static const apkTtl = Duration(days: 7);
 
   bool _initialized = false;
-  bool _downloadInFlight = false;
+  String? _activeDownloadUrl;
+  String? _activeDownloadVersion;
+  String? _activeDownloadFilename;
+  bool _installOnComplete = false;
   StreamSubscription<TaskUpdate>? _updatesSubscription;
 
-  /// 开始后台下载 APK。成功入队返回 true。
-  Future<bool> startApkDownload({
+  /// 开始或替换后台 APK 下载；若缓存已有有效包则直接安装。
+  Future<AppUpdateDownloadStartResult> startApkDownload({
+    required String downloadUrl,
+    String? versionLabel,
+  }) async {
+    if (!Platform.isAndroid) {
+      return AppUpdateDownloadStartResult.failed;
+    }
+
+    final url = downloadUrl.trim();
+    if (url.isEmpty) {
+      return AppUpdateDownloadStartResult.failed;
+    }
+
+    final version = versionLabel?.trim();
+    await _ensureInitialized();
+    await _ensureNotificationPermission();
+
+    // 先从库恢复的 task / DB 回填 in-flight，再清理，避免误删正在下的包。
+    await _restoreInFlightFromPersistedState();
+
+    try {
+      final info = await PackageInfo.fromPlatform();
+      await cleanupStaleApks(installedVersion: info.version);
+    } catch (_) {
+      // cleanup best-effort
+    }
+
+    if (_isSameInFlight(url: url, version: version)) {
+      _installOnComplete = true;
+      AppLogger().info(
+        '[AppUpdate] reuse in-flight download for same target (memory)',
+      );
+      return AppUpdateDownloadStartResult.alreadyDownloading;
+    }
+
+    final cached = await _resolveCachedApk(url: url, version: version);
+    if (cached != null) {
+      AppLogger().info('[AppUpdate] using cached apk: ${cached.path}');
+      final opened = await _openApkPath(cached.path);
+      return opened
+          ? AppUpdateDownloadStartResult.alreadyDownloaded
+          : AppUpdateDownloadStartResult.failed;
+    }
+
+    final existing = await _findPersistedActiveTask();
+    if (existing != null) {
+      if (_taskMatchesTarget(existing, url: url, version: version)) {
+        _adoptInFlightTask(existing, installOnComplete: true);
+        AppLogger().info(
+          '[AppUpdate] reuse persisted download for same url/version',
+        );
+        return AppUpdateDownloadStartResult.alreadyDownloading;
+      }
+
+      AppLogger().info(
+        '[AppUpdate] cancel different download before enqueue: '
+        'existingUrl=${existing.url}',
+      );
+      await FileDownloader().cancelTaskWithId(_activeTaskId);
+      _clearActiveDownload();
+      _installOnComplete = false;
+    }
+
+    final filename = _buildFilename(url, version);
+    await _cleanupDirectoryKeep(keepFilename: filename);
+
+    final task = DownloadTask(
+      taskId: _activeTaskId,
+      url: url,
+      filename: filename,
+      baseDirectory: BaseDirectory.temporary,
+      directory: _directory,
+      group: _taskGroup,
+      updates: Updates.statusAndProgress,
+      retries: 3,
+      allowPause: true,
+      displayName:
+          version == null || version.isEmpty ? 'OMAO 更新' : 'OMAO v$version',
+      metaData: _encodeMeta(url: url, version: version),
+    );
+
+    final enqueued = await FileDownloader().enqueue(task);
+    if (enqueued) {
+      _activeDownloadUrl = url;
+      _activeDownloadVersion = version;
+      _activeDownloadFilename = filename;
+      _installOnComplete = true;
+      await _writeManifest(
+        url: url,
+        version: version,
+        filename: filename,
+        completed: false,
+      );
+      AppLogger().info('[AppUpdate] enqueued apk download: $filename');
+      return AppUpdateDownloadStartResult.started;
+    }
+
+    AppLogger().warning('[AppUpdate] failed to enqueue apk download');
+    return AppUpdateDownloadStartResult.failed;
+  }
+
+  /// 是否已有同 url + version 的进行中下载。
+  ///
+  /// 命中时会回填内存态，并打开「完成后自动安装」，供冷启动自动检查跳过弹窗。
+  Future<bool> isDownloadingTarget({
     required String downloadUrl,
     String? versionLabel,
   }) async {
@@ -34,40 +163,42 @@ class AppUpdateDownloadService {
     if (url.isEmpty) {
       return false;
     }
+    final version = versionLabel?.trim();
 
-    if (_downloadInFlight) {
-      AppLogger().info('[AppUpdate] download already in flight, skip enqueue');
+    await _ensureInitialized();
+    await _restoreInFlightFromPersistedState();
+
+    if (_isSameInFlight(url: url, version: version)) {
+      _installOnComplete = true;
       return true;
     }
 
-    await _ensureInitialized();
-    await _ensureNotificationPermission();
-
-    final filename = _buildFilename(url, versionLabel);
-    final task = DownloadTask(
-      url: url,
-      filename: filename,
-      baseDirectory: BaseDirectory.applicationSupport,
-      directory: _directory,
-      group: _taskGroup,
-      updates: Updates.statusAndProgress,
-      retries: 3,
-      allowPause: true,
-      displayName:
-          versionLabel == null || versionLabel.trim().isEmpty
-              ? 'OMAO 更新'
-              : 'OMAO v${versionLabel.trim()}',
-      metaData: 'app_update',
-    );
-
-    final enqueued = await FileDownloader().enqueue(task);
-    if (enqueued) {
-      _downloadInFlight = true;
-      AppLogger().info('[AppUpdate] enqueued apk download: $filename');
-    } else {
-      AppLogger().warning('[AppUpdate] failed to enqueue apk download');
+    final existing = await _findPersistedActiveTask();
+    if (existing != null &&
+        _taskMatchesTarget(existing, url: url, version: version)) {
+      _adoptInFlightTask(existing, installOnComplete: true);
+      return true;
     }
-    return enqueued;
+
+    return false;
+  }
+
+  /// 冷启动 / 检查前清理过期或已过时 APK。
+  Future<int> cleanupStaleApks({required String installedVersion}) async {
+    var deleted = 0;
+    deleted += await _cleanupOneRoot(
+      await _cacheUpdatesDirectory(),
+      installedVersion: installedVersion,
+    );
+    // 兼容旧版落在 applicationSupport 的包。
+    deleted += await _cleanupOneRoot(
+      await _legacySupportUpdatesDirectory(),
+      installedVersion: installedVersion,
+    );
+    if (deleted > 0) {
+      AppLogger().info('[AppUpdate] cleaned $deleted stale apk artifact(s)');
+    }
+    return deleted;
   }
 
   Future<void> _ensureInitialized() async {
@@ -94,8 +225,104 @@ class AppUpdateDownloadService {
     );
 
     _updatesSubscription ??= FileDownloader().updates.listen(_onTaskUpdate);
+    // 保持库默认：resumeFromBackground + rescheduleKilledTasks。
     await FileDownloader().start();
+    await _restoreInFlightFromPersistedState();
     _initialized = true;
+  }
+
+  /// 进程恢复后，从原生队列 / DB / manifest 回填 in-flight 内存态。
+  Future<void> _restoreInFlightFromPersistedState() async {
+    if (_activeDownloadUrl != null && _activeDownloadUrl!.isNotEmpty) {
+      return;
+    }
+
+    final task = await _findPersistedActiveTask();
+    if (task == null) {
+      return;
+    }
+
+    _adoptInFlightTask(task, installOnComplete: false);
+    AppLogger().info(
+      '[AppUpdate] restored in-flight from persisted task: '
+      'url=$_activeDownloadUrl version=$_activeDownloadVersion',
+    );
+  }
+
+  Future<Task?> _findPersistedActiveTask() async {
+    final running = await FileDownloader().taskForId(_activeTaskId);
+    if (running != null) {
+      return running;
+    }
+
+    try {
+      final record = await FileDownloader().database.recordForId(
+        _activeTaskId,
+      );
+      if (record == null) {
+        return null;
+      }
+      const activeStatuses = {
+        TaskStatus.enqueued,
+        TaskStatus.running,
+        TaskStatus.waitingToRetry,
+        TaskStatus.paused,
+      };
+      if (!activeStatuses.contains(record.status)) {
+        return null;
+      }
+      return record.task;
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[AppUpdate] recordForId failed: $error',
+      );
+      AppLogger().debug('[AppUpdate] recordForId stackTrace: $stackTrace');
+      return null;
+    }
+  }
+
+  void _adoptInFlightTask(Task task, {required bool installOnComplete}) {
+    final meta = _decodeMeta(task.metaData);
+    final metaUrl = (meta?['url'] as String?)?.trim();
+    final metaVersion = (meta?['version'] as String?)?.trim();
+
+    _activeDownloadUrl =
+        (metaUrl != null && metaUrl.isNotEmpty) ? metaUrl : task.url.trim();
+    _activeDownloadVersion =
+        (metaVersion != null && metaVersion.isNotEmpty)
+            ? metaVersion
+            : _versionFromFilename(task.filename);
+    _activeDownloadFilename = task.filename;
+    _installOnComplete = installOnComplete;
+  }
+
+  bool _taskMatchesTarget(
+    Task task, {
+    required String url,
+    String? version,
+  }) {
+    final meta = _decodeMeta(task.metaData);
+    final taskUrl =
+        ((meta?['url'] as String?)?.trim().isNotEmpty ?? false)
+            ? (meta!['url'] as String).trim()
+            : task.url.trim();
+    if (taskUrl != url) {
+      return false;
+    }
+
+    final nextVersion = version?.trim();
+    if (nextVersion == null || nextVersion.isEmpty) {
+      return true;
+    }
+
+    final taskVersion =
+        ((meta?['version'] as String?)?.trim().isNotEmpty ?? false)
+            ? (meta!['version'] as String).trim()
+            : _versionFromFilename(task.filename);
+    if (taskVersion == null || taskVersion.isEmpty) {
+      return true;
+    }
+    return taskVersion == nextVersion;
   }
 
   Future<void> _ensureNotificationPermission() async {
@@ -119,12 +346,29 @@ class AppUpdateDownloadService {
 
     switch (update.status) {
       case TaskStatus.complete:
-        _downloadInFlight = false;
-        await _installApk(update.task);
+        final shouldInstall = _installOnComplete;
+        final url = _activeDownloadUrl;
+        final version = _activeDownloadVersion;
+        _installOnComplete = false;
+        _clearActiveDownload();
+        await _writeManifest(
+          url: url,
+          version: version,
+          filename: update.task.filename,
+          completed: true,
+        );
+        if (shouldInstall) {
+          await _installApk(update.task);
+        } else {
+          AppLogger().info(
+            '[AppUpdate] ignore complete without user-initiated download',
+          );
+        }
       case TaskStatus.failed:
       case TaskStatus.canceled:
       case TaskStatus.notFound:
-        _downloadInFlight = false;
+        _installOnComplete = false;
+        _clearActiveDownload();
         AppLogger().warning(
           '[AppUpdate] download ended with status=${update.status}',
         );
@@ -152,6 +396,26 @@ class AppUpdateDownloadService {
     }
   }
 
+  Future<bool> _openApkPath(String filePath) async {
+    try {
+      await _ensureInstallPermission();
+      final opened = await FileDownloader().openFile(
+        filePath: filePath,
+        mimeType: _apkMimeType,
+      );
+      if (!opened) {
+        AppLogger().warning(
+          '[AppUpdate] openFile returned false for path=$filePath',
+        );
+      }
+      return opened;
+    } catch (error, stackTrace) {
+      AppLogger().warning('[AppUpdate] open apk path failed: $error');
+      AppLogger().debug('[AppUpdate] open path stackTrace: $stackTrace');
+      return false;
+    }
+  }
+
   Future<void> _ensureInstallPermission() async {
     if (!Platform.isAndroid) {
       return;
@@ -166,6 +430,246 @@ class AppUpdateDownloadService {
     AppLogger().info('[AppUpdate] install packages permission=$result');
   }
 
+  Future<File?> _resolveCachedApk({
+    required String url,
+    String? version,
+  }) async {
+    final dir = await _cacheUpdatesDirectory();
+    if (!await dir.exists()) {
+      return null;
+    }
+
+    final filename = _buildFilename(url, version);
+    final file = File(p.join(dir.path, filename));
+    if (!await file.exists()) {
+      return null;
+    }
+
+    final stat = await file.stat();
+    final age = DateTime.now().difference(stat.modified);
+    if (age > apkTtl) {
+      AppLogger().info(
+        '[AppUpdate] cached apk expired age=${age.inDays}d path=${file.path}',
+      );
+      return null;
+    }
+
+    final manifest = await _readManifest(dir);
+    if (manifest != null) {
+      final sameUrl = (manifest['url'] as String?)?.trim() == url;
+      final sameVersion =
+          version == null ||
+          version.isEmpty ||
+          (manifest['version'] as String?)?.trim() == version;
+      final sameFile = (manifest['filename'] as String?)?.trim() == filename;
+      if (!sameUrl || !sameVersion || !sameFile) {
+        // 文件名碰巧相同但清单不一致：宁可重下，避免装错包。
+        AppLogger().info(
+          '[AppUpdate] cached apk manifest mismatch, will re-download',
+        );
+        return null;
+      }
+    }
+
+    return file;
+  }
+
+  Future<int> _cleanupOneRoot(
+    Directory dir, {
+    required String installedVersion,
+  }) async {
+    if (!await dir.exists()) {
+      return 0;
+    }
+
+    var deleted = 0;
+    final keepActive = _activeDownloadVersion;
+    final keepFilename = _activeDownloadFilename;
+    final now = DateTime.now();
+
+    await for (final entity in dir.list(recursive: false)) {
+      if (entity is! File) {
+        continue;
+      }
+      final name = p.basename(entity.path);
+      if (!name.toLowerCase().endsWith('.apk')) {
+        if (name == _manifestName) {
+          continue;
+        }
+        continue;
+      }
+
+      if (keepFilename != null &&
+          keepFilename.isNotEmpty &&
+          name == keepFilename) {
+        continue;
+      }
+
+      final apkVersion = _versionFromFilename(name);
+      final isActiveTarget =
+          keepActive != null &&
+          keepActive.isNotEmpty &&
+          apkVersion == keepActive;
+      if (isActiveTarget) {
+        continue;
+      }
+
+      var shouldDelete = false;
+      if (apkVersion != null &&
+          !_isNewerVersion(apkVersion, installedVersion)) {
+        shouldDelete = true;
+      } else {
+        try {
+          final age = now.difference((await entity.stat()).modified);
+          if (age > apkTtl) {
+            shouldDelete = true;
+          }
+        } catch (_) {
+          shouldDelete = true;
+        }
+      }
+
+      if (!shouldDelete) {
+        continue;
+      }
+
+      try {
+        await entity.delete();
+        deleted++;
+      } catch (error, stackTrace) {
+        AppLogger().warning(
+          '[AppUpdate] failed to delete stale apk: ${entity.path} error=$error',
+        );
+        AppLogger().debug('[AppUpdate] delete stackTrace: $stackTrace');
+      }
+    }
+
+    return deleted;
+  }
+
+  Future<void> _cleanupDirectoryKeep({required String keepFilename}) async {
+    final dir = await _cacheUpdatesDirectory();
+    if (!await dir.exists()) {
+      return;
+    }
+
+    await for (final entity in dir.list(recursive: false)) {
+      if (entity is! File) {
+        continue;
+      }
+      final name = p.basename(entity.path);
+      if (name == keepFilename || name == _manifestName) {
+        continue;
+      }
+      if (!name.toLowerCase().endsWith('.apk')) {
+        continue;
+      }
+      try {
+        await entity.delete();
+      } catch (_) {
+        // ignore
+      }
+    }
+  }
+
+  Future<Directory> _cacheUpdatesDirectory() async {
+    final root = await getTemporaryDirectory();
+    return Directory(p.join(root.path, _directory));
+  }
+
+  Future<Directory> _legacySupportUpdatesDirectory() async {
+    final root = await getApplicationSupportDirectory();
+    return Directory(p.join(root.path, _directory));
+  }
+
+  Future<void> _writeManifest({
+    required String? url,
+    required String? version,
+    required String filename,
+    required bool completed,
+  }) async {
+    try {
+      final dir = await _cacheUpdatesDirectory();
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final file = File(p.join(dir.path, _manifestName));
+      await file.writeAsString(
+        jsonEncode({
+          'url': url,
+          'version': version,
+          'filename': filename,
+          'completed': completed,
+          'updatedAt': DateTime.now().toIso8601String(),
+        }),
+      );
+    } catch (error, stackTrace) {
+      AppLogger().warning('[AppUpdate] write manifest failed: $error');
+      AppLogger().debug('[AppUpdate] manifest stackTrace: $stackTrace');
+    }
+  }
+
+  Future<Map<String, dynamic>?> _readManifest(Directory dir) async {
+    try {
+      final file = File(p.join(dir.path, _manifestName));
+      if (!await file.exists()) {
+        return null;
+      }
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+    } catch (_) {
+      // ignore corrupt manifest
+    }
+    return null;
+  }
+
+  void _clearActiveDownload() {
+    _activeDownloadUrl = null;
+    _activeDownloadVersion = null;
+    _activeDownloadFilename = null;
+  }
+
+  bool _isSameInFlight({required String url, String? version}) {
+    final activeUrl = _activeDownloadUrl?.trim();
+    final activeVersion = _activeDownloadVersion?.trim();
+    final nextVersion = version?.trim();
+    if (activeUrl == null || activeUrl.isEmpty) {
+      return false;
+    }
+    if (activeUrl != url) {
+      return false;
+    }
+    if (activeVersion == null ||
+        activeVersion.isEmpty ||
+        nextVersion == null ||
+        nextVersion.isEmpty) {
+      return true;
+    }
+    return activeVersion == nextVersion;
+  }
+
+  String _encodeMeta({required String url, String? version}) {
+    return jsonEncode({'url': url, 'version': version});
+  }
+
+  Map<String, dynamic>? _decodeMeta(String? raw) {
+    final text = raw?.trim();
+    if (text == null || text.isEmpty) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+    } catch (_) {
+      // ignore
+    }
+    return null;
+  }
+
   String _buildFilename(String url, String? versionLabel) {
     final fromUrl = p.basename(Uri.tryParse(url)?.path ?? '');
     if (fromUrl.toLowerCase().endsWith('.apk') && !fromUrl.contains('..')) {
@@ -178,5 +682,32 @@ class AppUpdateDownloadService {
       return 'omao-$safe.apk';
     }
     return 'omao-update.apk';
+  }
+
+  String? _versionFromFilename(String filename) {
+    final match = RegExp(
+      r'^omao-(.+)\.apk$',
+      caseSensitive: false,
+    ).firstMatch(filename);
+    return match?.group(1);
+  }
+
+  /// latest > current 时返回 true。
+  bool _isNewerVersion(String latest, String current) {
+    final latestParts =
+        latest.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final currentParts =
+        current.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final length =
+        latestParts.length > currentParts.length
+            ? latestParts.length
+            : currentParts.length;
+    for (var i = 0; i < length; i++) {
+      final l = i < latestParts.length ? latestParts[i] : 0;
+      final c = i < currentParts.length ? currentParts[i] : 0;
+      if (l > c) return true;
+      if (l < c) return false;
+    }
+    return false;
   }
 }
