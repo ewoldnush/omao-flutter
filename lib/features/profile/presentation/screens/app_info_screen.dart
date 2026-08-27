@@ -25,7 +25,7 @@ class AppInfoScreen extends ConsumerWidget {
     final installedVersionAsync = ref.watch(installedAppVersionProvider);
 
     // final appinfo = resourceAsync.valueOrNull?.appinfo ?? _fallbackAppinfo;
-    final appinfo = _fallbackAppinfo;
+    const appinfo = _fallbackAppinfo;
     final copyright = _resolveCopyright(resourceAsync.valueOrNull?.copyright);
     final icp = resourceAsync.valueOrNull?.icp ?? _fallbackIcp;
 
