@@ -91,6 +91,17 @@ class AppUpdateDownloadService {
           : AppUpdateDownloadStartResult.failed;
     }
 
+    final completedFile = await _findCompletedApkFile(url: url, version: version);
+    if (completedFile != null) {
+      AppLogger().info(
+        '[AppUpdate] using completed download record: ${completedFile.path}',
+      );
+      final opened = await _openApkPath(completedFile.path);
+      return opened
+          ? AppUpdateDownloadStartResult.alreadyDownloaded
+          : AppUpdateDownloadStartResult.failed;
+    }
+
     final existing = await _findPersistedActiveTask();
     if (existing != null) {
       if (_taskMatchesTarget(existing, url: url, version: version)) {
@@ -247,6 +258,38 @@ class AppUpdateDownloadService {
       '[AppUpdate] restored in-flight from persisted task: '
       'url=$_activeDownloadUrl version=$_activeDownloadVersion',
     );
+  }
+
+  /// 库中已 complete 且文件仍在的有效包（杀进程后内存态丢失时兜底）。
+  Future<File?> _findCompletedApkFile({
+    required String url,
+    String? version,
+  }) async {
+    try {
+      final record = await FileDownloader().database.recordForId(_activeTaskId);
+      if (record == null || record.status != TaskStatus.complete) {
+        return null;
+      }
+      if (!_taskMatchesTarget(record.task, url: url, version: version)) {
+        return null;
+      }
+      final path = await record.task.filePath();
+      final file = File(path);
+      if (!await file.exists()) {
+        return null;
+      }
+      final age = DateTime.now().difference((await file.stat()).modified);
+      if (age > apkTtl) {
+        return null;
+      }
+      return file;
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[AppUpdate] findCompletedApkFile failed: $error',
+      );
+      AppLogger().debug('[AppUpdate] findCompletedApkFile stackTrace: $stackTrace');
+      return null;
+    }
   }
 
   Future<Task?> _findPersistedActiveTask() async {
@@ -439,6 +482,28 @@ class AppUpdateDownloadService {
       return null;
     }
 
+    final manifest = await _readManifest(dir);
+
+    // 后端链接常不带版本号（如 omao-release-latest.apk），优先按 manifest 落盘名查找。
+    final manifestFilename = (manifest?['filename'] as String?)?.trim();
+    if (manifest != null &&
+        manifestFilename != null &&
+        manifestFilename.isNotEmpty &&
+        _manifestMatchesTarget(manifest, url: url, version: version)) {
+      final manifestFile = File(p.join(dir.path, manifestFilename));
+      if (await manifestFile.exists()) {
+        final stat = await manifestFile.stat();
+        final age = DateTime.now().difference(stat.modified);
+        if (age <= apkTtl) {
+          return manifestFile;
+        }
+        AppLogger().info(
+          '[AppUpdate] manifest apk expired age=${age.inDays}d '
+          'path=${manifestFile.path}',
+        );
+      }
+    }
+
     final filename = _buildFilename(url, version);
     final file = File(p.join(dir.path, filename));
     if (!await file.exists()) {
@@ -454,24 +519,30 @@ class AppUpdateDownloadService {
       return null;
     }
 
-    final manifest = await _readManifest(dir);
-    if (manifest != null) {
-      final sameUrl = (manifest['url'] as String?)?.trim() == url;
-      final sameVersion =
-          version == null ||
-          version.isEmpty ||
-          (manifest['version'] as String?)?.trim() == version;
-      final sameFile = (manifest['filename'] as String?)?.trim() == filename;
-      if (!sameUrl || !sameVersion || !sameFile) {
-        // 文件名碰巧相同但清单不一致：宁可重下，避免装错包。
-        AppLogger().info(
-          '[AppUpdate] cached apk manifest mismatch, will re-download',
-        );
-        return null;
-      }
+    if (manifest != null && !_manifestMatchesTarget(manifest, url: url, version: version)) {
+      AppLogger().info(
+        '[AppUpdate] cached apk manifest mismatch, will re-download',
+      );
+      return null;
     }
 
     return file;
+  }
+
+  bool _manifestMatchesTarget(
+    Map<String, dynamic> manifest, {
+    required String url,
+    String? version,
+  }) {
+    final sameUrl = (manifest['url'] as String?)?.trim() == url;
+    if (!sameUrl) {
+      return false;
+    }
+    final nextVersion = version?.trim();
+    if (nextVersion == null || nextVersion.isEmpty) {
+      return true;
+    }
+    return (manifest['version'] as String?)?.trim() == nextVersion;
   }
 
   Future<int> _cleanupOneRoot(
@@ -486,6 +557,9 @@ class AppUpdateDownloadService {
     final keepActive = _activeDownloadVersion;
     final keepFilename = _activeDownloadFilename;
     final now = DateTime.now();
+    final manifest = await _readManifest(dir);
+    final manifestFilename = (manifest?['filename'] as String?)?.trim();
+    final manifestVersion = (manifest?['version'] as String?)?.trim();
 
     await for (final entity in dir.list(recursive: false)) {
       if (entity is! File) {
@@ -493,9 +567,6 @@ class AppUpdateDownloadService {
       }
       final name = p.basename(entity.path);
       if (!name.toLowerCase().endsWith('.apk')) {
-        if (name == _manifestName) {
-          continue;
-        }
         continue;
       }
 
@@ -505,31 +576,22 @@ class AppUpdateDownloadService {
         continue;
       }
 
-      final apkVersion = _versionFromFilename(name);
       final isActiveTarget =
           keepActive != null &&
           keepActive.isNotEmpty &&
-          apkVersion == keepActive;
+          (keepActive == _resolveApkVersion(name, manifest) ||
+              (manifestFilename == name && manifestVersion == keepActive));
       if (isActiveTarget) {
         continue;
       }
 
-      var shouldDelete = false;
-      if (apkVersion != null &&
-          !_isNewerVersion(apkVersion, installedVersion)) {
-        shouldDelete = true;
-      } else {
-        try {
-          final age = now.difference((await entity.stat()).modified);
-          if (age > apkTtl) {
-            shouldDelete = true;
-          }
-        } catch (_) {
-          shouldDelete = true;
-        }
-      }
-
-      if (!shouldDelete) {
+      if (!_shouldDeleteStaleApk(
+        filename: name,
+        installedVersion: installedVersion,
+        manifest: manifest,
+        modifiedAt: (await entity.stat()).modified,
+        now: now,
+      )) {
         continue;
       }
 
@@ -544,7 +606,82 @@ class AppUpdateDownloadService {
       }
     }
 
+    deleted += await _cleanupOrphanManifest(dir, manifest: manifest);
+
     return deleted;
+  }
+
+  /// 删除无对应 APK 的 manifest，避免「有清单无包」误导后续逻辑。
+  Future<int> _cleanupOrphanManifest(
+    Directory dir, {
+    Map<String, dynamic>? manifest,
+  }) async {
+    if (manifest == null) {
+      return 0;
+    }
+    final manifestFilename = (manifest['filename'] as String?)?.trim();
+    if (manifestFilename == null || manifestFilename.isEmpty) {
+      return 0;
+    }
+    final apkFile = File(p.join(dir.path, manifestFilename));
+    if (await apkFile.exists()) {
+      return 0;
+    }
+    final manifestFile = File(p.join(dir.path, _manifestName));
+    if (!await manifestFile.exists()) {
+      return 0;
+    }
+    try {
+      await manifestFile.delete();
+      AppLogger().info(
+        '[AppUpdate] removed orphan manifest (apk missing: $manifestFilename)',
+      );
+      return 1;
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[AppUpdate] failed to delete orphan manifest: $error',
+      );
+      AppLogger().debug('[AppUpdate] orphan manifest stackTrace: $stackTrace');
+      return 0;
+    }
+  }
+
+  bool _shouldDeleteStaleApk({
+    required String filename,
+    required String installedVersion,
+    required Map<String, dynamic>? manifest,
+    required DateTime modifiedAt,
+    required DateTime now,
+  }) {
+    final age = now.difference(modifiedAt);
+    if (age > apkTtl) {
+      return true;
+    }
+
+    final resolvedVersion = _resolveApkVersion(filename, manifest);
+    if (resolvedVersion != null) {
+      return !_isNewerVersion(resolvedVersion, installedVersion);
+    }
+
+    // 文件名不含 semver（如 omao-release-latest.apk）时，不按文件名误删。
+    return false;
+  }
+
+  /// 解析 APK 对应业务版本：manifest 优先，其次文件名中的 semver。
+  String? _resolveApkVersion(String filename, Map<String, dynamic>? manifest) {
+    final manifestFilename = (manifest?['filename'] as String?)?.trim();
+    final manifestVersion = (manifest?['version'] as String?)?.trim();
+    if (manifestFilename == filename &&
+        manifestVersion != null &&
+        manifestVersion.isNotEmpty &&
+        _looksLikeSemver(manifestVersion)) {
+      return manifestVersion;
+    }
+    return _versionFromFilename(filename);
+  }
+
+  bool _looksLikeSemver(String version) {
+    return RegExp(r'^\d+(\.\d+)*$').hasMatch(version.trim());
   }
 
   Future<void> _cleanupDirectoryKeep({required String keepFilename}) async {
@@ -689,7 +826,14 @@ class AppUpdateDownloadService {
       r'^omao-(.+)\.apk$',
       caseSensitive: false,
     ).firstMatch(filename);
-    return match?.group(1);
+    final candidate = match?.group(1)?.trim();
+    if (candidate == null || candidate.isEmpty) {
+      return null;
+    }
+    if (!_looksLikeSemver(candidate)) {
+      return null;
+    }
+    return candidate;
   }
 
   /// latest > current 时返回 true。
