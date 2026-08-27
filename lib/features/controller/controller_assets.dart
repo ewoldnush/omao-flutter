@@ -70,4 +70,9 @@ class ControllerAssets {
   static const waveformAdd = 'assets/figma/controller/icon_wave_add.png';
   static const waveformEdit = 'assets/figma/controller/icon_wave_edit.png';
   static const waveformEditGary = 'assets/figma/controller/icon_wave_edit_gray.png';
+
+  static const backgroundControlHelp =
+      'assets/figma/controller/icon_view_help.svg';
+  static const backgroundControlClose = 'assets/figma/icons/icon_close.png';
+  static const backgroundControlOpen = 'assets/figma/icons/icon_open.png';
 }

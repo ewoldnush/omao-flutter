@@ -7,13 +7,19 @@ import 'package:omao_app/core/storage/app_storage.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/player_providers.dart';
 
 // 共鸣页面及合集页面共用底部小播放器
 class MiniPlayerBar extends ConsumerStatefulWidget {
-  const MiniPlayerBar({super.key, this.onTap, this.onPlaylistTap});
+  const MiniPlayerBar({
+    super.key,
+    this.onTap,
+    this.onPlaylistTap,
+    this.forceLightAppearance = false,
+  });
 
   /// 迷你播放器条高度（与 [build] 内 Container 一致）。
   static const double barHeight = 85;
@@ -37,7 +43,16 @@ class MiniPlayerBar extends ConsumerStatefulWidget {
   /// 列表底部淡出遮罩：自播放栏垂直中线至栏顶上方 8px，自下不透明向上透明。
   ///
   /// 置于播放栏图层之下，仅淡出列表内容；播放栏本体保持不透明。
-  static Widget listFadeOverlay(BuildContext context) {
+  /// [fadeMaskColor] 非空时强制使用该色（合集页不支持暗色，固定亮色底）。
+  static Widget listFadeOverlay(
+    BuildContext context, {
+    Color? fadeMaskColor,
+  }) {
+    final color =
+        fadeMaskColor ??
+        (AppStorage.isDarkOpen
+            ? const Color(0xFF18181A)
+            : AppColors.background);
     return Positioned(
       left: 0,
       right: 0,
@@ -49,11 +64,10 @@ class MiniPlayerBar extends ConsumerStatefulWidget {
             gradient: LinearGradient(
               begin: Alignment.bottomCenter,
               end: Alignment.topCenter,
-              colors: AppStorage.isDarkOpen?[
-                const Color(0xFF18181A),
-                const Color(0xFF18181A).withValues(alpha: 0),
-              ]:[AppColors.background,
-                AppColors.background.withValues(alpha: 0),],
+              colors: [
+                color,
+                color.withValues(alpha: 0),
+              ],
             ),
           ),
         ),
@@ -63,6 +77,9 @@ class MiniPlayerBar extends ConsumerStatefulWidget {
 
   final VoidCallback? onTap;
   final VoidCallback? onPlaylistTap;
+
+  /// 为 true 时空闲背景使用亮色 token，不跟随全局暗色（合集详情页）。
+  final bool forceLightAppearance;
 
   @override
   ConsumerState<MiniPlayerBar> createState() => _MiniPlayerBarState();
@@ -112,8 +129,11 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                 playerState.duration.inMilliseconds
             : 0.0;
     final tokens = AppearanceTokenCatalog.player(
-      ref.watch(appAppearanceProvider),
+      widget.forceLightAppearance
+          ? AppAppearanceMode.light
+          : ref.watch(appAppearanceProvider),
     );
+    // 合集页 forceLightAppearance 时用亮色空闲底 #C0C0C0，避免暗色下未播放呈黑条。
     final idleBackground = tokens.miniPlayerIdleBackground;
 
     return GestureDetector(

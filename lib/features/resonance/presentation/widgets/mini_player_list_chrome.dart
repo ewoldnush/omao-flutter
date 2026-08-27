@@ -1,5 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_colors.dart';
 import 'mini_player_bar.dart';
 
 /// 列表页底部迷你播放栏区域：淡出遮罩 + 播放栏，坐标与共鸣「全部」页一致。
@@ -9,11 +10,15 @@ class MiniPlayerListChrome extends StatelessWidget {
     required this.child,
     required this.onPlayerTap,
     required this.onPlaylistTap,
+    this.forceLightAppearance = false,
   });
 
   final Widget child;
   final VoidCallback onPlayerTap;
   final VoidCallback onPlaylistTap;
+
+  /// 合集详情页不支持暗色：淡出遮罩与空闲播放条强制亮色。
+  final bool forceLightAppearance;
 
   /// 列表可视区域底边与播放栏标题区垂直中线对齐时的 padding。
   static EdgeInsets viewportPadding(BuildContext context) {
@@ -33,7 +38,10 @@ class MiniPlayerListChrome extends StatelessWidget {
     return Stack(
       children: [
         child,
-        MiniPlayerBar.listFadeOverlay(context),
+        MiniPlayerBar.listFadeOverlay(
+          context,
+          fadeMaskColor: forceLightAppearance ? AppColors.background : null,
+        ),
         Positioned(
           left: 0,
           right: 0,
@@ -45,6 +53,7 @@ class MiniPlayerListChrome extends StatelessWidget {
             child: MiniPlayerBar(
               onTap: onPlayerTap,
               onPlaylistTap: onPlaylistTap,
+              forceLightAppearance: forceLightAppearance,
             ),
           ),
         ),
