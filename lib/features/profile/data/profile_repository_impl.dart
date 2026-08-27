@@ -349,7 +349,13 @@ class ProfileRepositoryImpl implements ProfileRepository {
     final currentVersion = installedVersion.version;
 
     try {
-      final json = await _apiClient.get(ApiEndpoints.checkUpdate);
+      final json = await _apiClient.get(
+        ApiEndpoints.checkUpdate,
+        queryParameters: {
+          'platform': _resolveUpdatePlatform(),
+          'version': currentVersion,
+        },
+      );
       final code = json['code'] as int?;
       final data = json['data'] as Map<String, dynamic>?;
 
@@ -378,9 +384,10 @@ class ProfileRepositoryImpl implements ProfileRepository {
         );
         final hasUpdate = _isNewerVersion(latestVersion, currentVersion);
         AppLogger().info(
-          '[Profile] checkForUpdate: current=$currentVersion, '
-          'latest=$latestVersion, hasUpdate=$hasUpdate, '
-          'downloadUrl=$downloadUrl, appStoreUrl=$appStoreUrl',
+          '[Profile] checkForUpdate: platform=${_resolveUpdatePlatform()}, '
+          'current=$currentVersion, latest=$latestVersion, '
+          'hasUpdate=$hasUpdate, downloadUrl=$downloadUrl, '
+          'appStoreUrl=$appStoreUrl',
         );
         return UpdateCheckSuccess(
           AppVersion(
@@ -480,6 +487,16 @@ class ProfileRepositoryImpl implements ProfileRepository {
       'deviceOs': Platform.operatingSystem,
       'deviceType': _resolveDeviceType(),
     };
+  }
+
+  String _resolveUpdatePlatform() {
+    if (Platform.isAndroid) {
+      return 'android';
+    }
+    if (Platform.isIOS) {
+      return 'ios';
+    }
+    return Platform.operatingSystem;
   }
 
   String _resolveDeviceType() {
