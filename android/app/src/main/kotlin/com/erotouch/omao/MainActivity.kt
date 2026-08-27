@@ -44,6 +44,7 @@ class MainActivity : AudioServiceActivity() {
     override fun onResume() {
         super.onResume()
         BackgroundControlHost.setActivity(this)
+        BackgroundControlHost.onHostResume()
     }
 
     companion object {

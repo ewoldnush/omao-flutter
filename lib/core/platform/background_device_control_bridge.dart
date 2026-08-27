@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Flutter 与 Android 无障碍悬浮框的 MethodChannel 桥接。
+/// Flutter 与 Android 悬浮窗设备控制的 MethodChannel 桥接。
 class BackgroundDeviceControlBridge {
   static const _channel = MethodChannel('com.omao/background_control');
 
@@ -17,19 +17,19 @@ class BackgroundDeviceControlBridge {
     _channel.setMethodCallHandler(_handleNativeCall);
   }
 
-  Future<bool> isAccessibilityEnabled() async {
+  Future<bool> isOverlayPermissionGranted() async {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return false;
     }
-    final result = await _channel.invokeMethod<bool>('isAccessibilityEnabled');
+    final result = await _channel.invokeMethod<bool>('isOverlayPermissionGranted');
     return result ?? false;
   }
 
-  Future<void> openAccessibilitySettings() async {
+  Future<void> openOverlayPermissionSettings() async {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    await _channel.invokeMethod<void>('openAccessibilitySettings');
+    await _channel.invokeMethod<void>('openOverlayPermissionSettings');
   }
 
   Future<void> showFloatingWindow() async {
@@ -90,9 +90,9 @@ class BackgroundDeviceControlBridge {
         );
       case 'onOpenAppFromFloating':
         _actionController.add(const BackgroundControlNativeAction.openApp());
-      case 'onAccessibilityGranted':
+      case 'onOverlayPermissionGranted':
         _actionController.add(
-          const BackgroundControlNativeAction.accessibilityGranted(),
+          const BackgroundControlNativeAction.overlayPermissionGranted(),
         );
     }
   }
@@ -106,7 +106,7 @@ class BackgroundDeviceControlBridge {
 enum BackgroundControlActionType {
   channelLevel,
   openApp,
-  accessibilityGranted,
+  overlayPermissionGranted,
 }
 
 class BackgroundControlNativeAction {
@@ -120,8 +120,8 @@ class BackgroundControlNativeAction {
       channel = null,
       intensity = null;
 
-  const BackgroundControlNativeAction.accessibilityGranted()
-    : type = BackgroundControlActionType.accessibilityGranted,
+  const BackgroundControlNativeAction.overlayPermissionGranted()
+    : type = BackgroundControlActionType.overlayPermissionGranted,
       channel = null,
       intensity = null;
 

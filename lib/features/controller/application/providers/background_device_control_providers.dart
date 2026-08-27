@@ -14,20 +14,20 @@ import 'controller_providers.dart';
 class BackgroundDeviceControlUiState {
   const BackgroundDeviceControlUiState({
     this.isSwitchOn = false,
-    this.awaitingAccessibilityGrant = false,
+    this.awaitingOverlayGrant = false,
   });
 
   final bool isSwitchOn;
-  final bool awaitingAccessibilityGrant;
+  final bool awaitingOverlayGrant;
 
   BackgroundDeviceControlUiState copyWith({
     bool? isSwitchOn,
-    bool? awaitingAccessibilityGrant,
+    bool? awaitingOverlayGrant,
   }) {
     return BackgroundDeviceControlUiState(
       isSwitchOn: isSwitchOn ?? this.isSwitchOn,
-      awaitingAccessibilityGrant:
-          awaitingAccessibilityGrant ?? this.awaitingAccessibilityGrant,
+      awaitingOverlayGrant:
+          awaitingOverlayGrant ?? this.awaitingOverlayGrant,
     );
   }
 }
@@ -70,7 +70,6 @@ class BackgroundDeviceControlNotifier
           }
         });
 
-    // 控制页强度变化时同步到大悬浮框，保持两边档位一致。
     ref.listen(controllerStateNotifierProvider, (previous, next) {
       if (!state.isSwitchOn) {
         return;
@@ -99,9 +98,9 @@ class BackgroundDeviceControlNotifier
     }
 
     final bridge = ref.read(backgroundDeviceControlBridgeProvider);
-    final enabled = await bridge.isAccessibilityEnabled();
-    if (!enabled) {
-      state = state.copyWith(awaitingAccessibilityGrant: true);
+    final granted = await bridge.isOverlayPermissionGranted();
+    if (!granted) {
+      state = state.copyWith(awaitingOverlayGrant: true);
       return false;
     }
 
@@ -109,16 +108,16 @@ class BackgroundDeviceControlNotifier
     return true;
   }
 
-  Future<void> onAccessibilityGranted() async {
-    if (!state.awaitingAccessibilityGrant || state.isSwitchOn) {
+  Future<void> onOverlayPermissionGranted() async {
+    if (!state.awaitingOverlayGrant || state.isSwitchOn) {
       return;
     }
     await _activate();
   }
 
-  /// 从系统设置返回后重试检测无障碍权限（部分机型 Settings 更新有延迟）。
-  Future<bool> retryActivateAfterAccessibilityGrant() async {
-    if (!state.awaitingAccessibilityGrant || state.isSwitchOn) {
+  /// 从系统设置返回后重试检测悬浮窗权限（部分机型 Settings 更新有延迟）。
+  Future<bool> retryActivateAfterOverlayGrant() async {
+    if (!state.awaitingOverlayGrant || state.isSwitchOn) {
       return false;
     }
 
@@ -133,20 +132,19 @@ class BackgroundDeviceControlNotifier
       if (delay > Duration.zero) {
         await Future<void>.delayed(delay);
       }
-      final enabled = await bridge.isAccessibilityEnabled();
-      if (enabled) {
-        await onAccessibilityGranted();
+      final granted = await bridge.isOverlayPermissionGranted();
+      if (granted) {
+        await onOverlayPermissionGranted();
         return true;
       }
     }
     return false;
   }
 
-  void markAwaitingAccessibility() {
-    state = state.copyWith(awaitingAccessibilityGrant: true);
+  void markAwaitingOverlayGrant() {
+    state = state.copyWith(awaitingOverlayGrant: true);
   }
 
-  /// 从桌面图标回到前台：关开关、关悬浮框，设备强度保持不变。
   Future<void> handleForegroundFromAppEntry() async {
     if (!state.isSwitchOn || _isActivating) {
       return;
@@ -161,15 +159,14 @@ class BackgroundDeviceControlNotifier
     await disableSwitch();
   }
 
-  /// 关闭底部开关并隐藏悬浮框；不复位控制页强度，设备继续按当前档位输出。
   Future<void> disableSwitch() async {
-    if (!state.isSwitchOn && !state.awaitingAccessibilityGrant) {
+    if (!state.isSwitchOn && !state.awaitingOverlayGrant) {
       await ref.read(backgroundDeviceControlBridgeProvider).hideFloatingWindow();
       return;
     }
     state = state.copyWith(
       isSwitchOn: false,
-      awaitingAccessibilityGrant: false,
+      awaitingOverlayGrant: false,
     );
     await ref.read(backgroundDeviceControlBridgeProvider).hideFloatingWindow();
     AppLogger().info('$_tag: switch disabled, device intensity kept');
@@ -181,7 +178,7 @@ class BackgroundDeviceControlNotifier
     try {
       state = state.copyWith(
         isSwitchOn: true,
-        awaitingAccessibilityGrant: false,
+        awaitingOverlayGrant: false,
       );
       final bridge = ref.read(backgroundDeviceControlBridgeProvider);
       await bridge.showFloatingWindow();
@@ -214,8 +211,8 @@ class BackgroundDeviceControlNotifier
 
   Future<void> _onNativeAction(BackgroundControlNativeAction action) async {
     switch (action.type) {
-      case BackgroundControlActionType.accessibilityGranted:
-        await onAccessibilityGranted();
+      case BackgroundControlActionType.overlayPermissionGranted:
+        await onOverlayPermissionGranted();
       case BackgroundControlActionType.openApp:
         await disableSwitch();
       case BackgroundControlActionType.channelLevel:

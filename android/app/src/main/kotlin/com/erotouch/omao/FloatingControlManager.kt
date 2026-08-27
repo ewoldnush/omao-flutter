@@ -2,6 +2,7 @@ package com.erotouch.omao
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Build
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -17,31 +18,21 @@ import kotlin.math.hypot
  * 全局悬浮窗：小按钮吸附左右边缘，点击展开 view_layout 大面板。
  */
 object FloatingControlManager {
-    private var service: FloatingAccessibilityService? = null
+    private var appContext: Context? = null
     private var floatingWindow: FloatingWindow? = null
 
     private var lastSwingStatus = "摇摆 关"
     private var lastVibrationStatus = "震动 关"
     private var lastIsConnected = false
 
-    fun onServiceConnected(accessibilityService: FloatingAccessibilityService) {
-        service = accessibilityService
-        if (floatingWindow == null) {
-            floatingWindow = FloatingWindow(accessibilityService)
-        }
-        floatingWindow?.updateUi(lastSwingStatus, lastVibrationStatus, lastIsConnected)
-    }
-
-    fun onServiceDisconnected() {
-        floatingWindow?.destroy()
-        floatingWindow = null
-        service = null
+    fun init(context: Context) {
+        appContext = context.applicationContext
     }
 
     fun showFloatingWindow() {
-        val accessibilityService = service ?: return
+        val context = appContext ?: return
         if (floatingWindow == null) {
-            floatingWindow = FloatingWindow(accessibilityService)
+            floatingWindow = FloatingWindow(context)
         }
         floatingWindow?.show()
         floatingWindow?.updateUi(lastSwingStatus, lastVibrationStatus, lastIsConnected)
@@ -49,6 +40,7 @@ object FloatingControlManager {
 
     fun hideFloatingWindow() {
         floatingWindow?.destroy()
+        floatingWindow = null
     }
 
     fun syncFloatingUi(swingStatus: String, vibrationStatus: String, isConnected: Boolean) {
@@ -246,12 +238,19 @@ class FloatingWindow(private val context: Context) {
         WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            overlayLayoutType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+        }
+
+    private fun overlayLayoutType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
         }
 
     private fun addToWindow(view: View, params: WindowManager.LayoutParams) {

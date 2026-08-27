@@ -4,9 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 
-/// Android 无障碍悬浮框权限引导弹框（展示方式对齐 ImportInstructionSheet）。
-class AndroidAccessibilityPermissionSheet extends ConsumerWidget {
-  const AndroidAccessibilityPermissionSheet({super.key});
+/// Android 悬浮窗权限引导弹框（展示方式对齐 ImportInstructionSheet）。
+class AndroidOverlayPermissionSheet extends ConsumerWidget {
+  const AndroidOverlayPermissionSheet({super.key});
 
   static Future<bool?> show(BuildContext context) {
     final tokens = AppearanceTokenCatalog.player(
@@ -16,7 +16,7 @@ class AndroidAccessibilityPermissionSheet extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: tokens.secondarySheetBackground,
-      builder: (_) => const AndroidAccessibilityPermissionSheet(),
+      builder: (_) => const AndroidOverlayPermissionSheet(),
     );
   }
 
@@ -61,7 +61,7 @@ class AndroidAccessibilityPermissionSheet extends ConsumerWidget {
             _StepRow(
               index: 1,
               title: '前往系统设置',
-              subtitle: '点击下方按钮打开应用权限页',
+              subtitle: '点击下方按钮打开悬浮窗权限页',
               titleColor: titleColor,
               subtitleColor: descriptionColor,
             ),

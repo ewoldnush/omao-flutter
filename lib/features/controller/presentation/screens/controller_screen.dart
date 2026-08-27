@@ -22,7 +22,7 @@ import '../../application/providers/controller_ui_providers.dart'
 import '../../controller_assets.dart';
 import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
-import '../widgets/android_accessibility_permission_sheet.dart';
+import '../widgets/android_overlay_permission_sheet.dart';
 import '../widgets/controller_background_control_card.dart';
 import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_device_status_card.dart';
@@ -181,8 +181,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     final bgState = ref.read(backgroundDeviceControlProvider);
     final notifier = ref.read(backgroundDeviceControlProvider.notifier);
 
-    if (bgState.awaitingAccessibilityGrant && !bgState.isSwitchOn) {
-      final activated = await notifier.retryActivateAfterAccessibilityGrant();
+    if (bgState.awaitingOverlayGrant && !bgState.isSwitchOn) {
+      final activated = await notifier.retryActivateAfterOverlayGrant();
       if (!mounted || !activated) {
         return;
       }
@@ -390,7 +390,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                                 .isSwitchOn,
                         onHelpTap:
                             () => context.pushNamed(
-                              RouteNames.accessibilityHelp,
+                              RouteNames.overlayHelp,
                             ),
                         onSwitchTap:
                             () => _handleBackgroundControlSwitchTap(
@@ -484,12 +484,12 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
 
     final notifier = ref.read(backgroundDeviceControlProvider.notifier);
     final bridge = ref.read(backgroundDeviceControlBridgeProvider);
-    final hasAccessibility = await bridge.isAccessibilityEnabled();
+    final hasOverlay = await bridge.isOverlayPermissionGranted();
     if (!mounted) {
       return;
     }
-    if (!hasAccessibility) {
-      final goSettings = await AndroidAccessibilityPermissionSheet.show(
+    if (!hasOverlay) {
+      final goSettings = await AndroidOverlayPermissionSheet.show(
         context,
       );
       if (!mounted) {
@@ -498,8 +498,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       if (goSettings != true) {
         return;
       }
-      notifier.markAwaitingAccessibility();
-      await bridge.openAccessibilitySettings();
+      notifier.markAwaitingOverlayGrant();
+      await bridge.openOverlayPermissionSettings();
       return;
     }
 
