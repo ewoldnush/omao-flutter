@@ -57,6 +57,7 @@ class ImportSelectMediaView extends StatelessWidget {
               return ImportCoverMediaTile(
                 title: entry.title,
                 artist: entry.displayArtist,
+                entryId: entry.entryId,
                 claimedElsewhere: claimedElsewhere,
                 selected: selected,
                 onTap:
@@ -83,6 +84,7 @@ class ImportCoverMediaTile extends StatelessWidget {
     super.key,
     required this.title,
     required this.artist,
+    required this.entryId,
     required this.claimedElsewhere,
     required this.selected,
     this.onTap,
@@ -90,6 +92,7 @@ class ImportCoverMediaTile extends StatelessWidget {
 
   final String title;
   final String artist;
+  final int entryId;
   final bool claimedElsewhere;
   final bool selected;
   final VoidCallback? onTap;
@@ -108,46 +111,62 @@ class ImportCoverMediaTile extends StatelessWidget {
             ? ImportCoverIcons.select
             : ImportCoverIcons.selectNo;
 
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          child: Row(
-            children: [
-              Image.asset(iconAsset, width: 24, height: 24),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: textColor,
-                      ),
+    final label =
+        claimedElsewhere
+            ? '已被其他封面匹配，$title'
+            : selected
+            ? '已选中，$title，$artist'
+            : '$title，$artist';
+
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      checked: selected,
+      label: label,
+      identifier: 'resonance.import.cover-media.item.$entryId',
+      child: ExcludeSemantics(
+        child: Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              child: Row(
+                children: [
+                  Image.asset(iconAsset, width: 24, height: 24),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: textColor,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: subtitleColor,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: subtitleColor,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

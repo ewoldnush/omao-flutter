@@ -14,6 +14,7 @@ class ProfileMenuItem extends StatelessWidget {
     this.showArrow = true,
     this.semanticLabel,
     this.semanticsIdentifier,
+    this.excludeContentSemantics = false,
   });
 
   final IconData icon;
@@ -30,35 +31,49 @@ class ProfileMenuItem extends StatelessWidget {
   /// Patrol / E2E 锚点。
   final String? semanticsIdentifier;
 
+  /// 为 true 时左侧图标与标题不参与读屏（开关等控件在 [trailing] 上单独语义）。
+  final bool excludeContentSemantics;
+
   static const _iconColor = Color(0xFF6A53A7);
   static const _dividerColor = Color(0x668988AB); // #8988AB @ 0.4
 
   @override
   Widget build(BuildContext context) {
+    final titleRow = Row(
+      children: [
+        SizedBox(
+          width: 28,
+          height: 28,
+          child: Center(
+            child:
+                svgPath != null
+                    ? AppIcons.icon(svgPath!, size: 24, color: _iconColor)
+                    : Icon(icon, size: 24, color: _iconColor),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w400,
+              color: Color(0xFF000000),
+            ),
+          ),
+        ),
+      ],
+    );
+
     final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
         children: [
-          SizedBox(
-            width: 28,
-            height: 28,
-            child: Center(
-              child:
-                  svgPath != null
-                      ? AppIcons.icon(svgPath!, size: 24, color: _iconColor)
-                      : Icon(icon, size: 24, color: _iconColor),
-            ),
-          ),
-          const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w400,
-                color: Color(0xFF000000),
-              ),
-            ),
+            child:
+                excludeContentSemantics
+                    ? ExcludeSemantics(child: titleRow)
+                    : titleRow,
           ),
           if (trailing != null) ...[
             trailing!,

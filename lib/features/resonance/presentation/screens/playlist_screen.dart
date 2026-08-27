@@ -125,12 +125,21 @@ class PlaylistScreen extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
       child: Row(
         children: [
-          IconButton(
-            icon: _repeatModeIcon(playlist.repeatMode, iconColor),
-            color: tokens.secondaryTextColor,
-            onPressed: () {
-              ref.read(playerStateNotifierProvider.notifier).cycleRepeatMode();
-            },
+          Semantics(
+            button: true,
+            label: _repeatModeLabel(playlist.repeatMode),
+            identifier: 'resonance.playlist.repeat-mode',
+            child: ExcludeSemantics(
+              child: IconButton(
+                icon: _repeatModeIcon(playlist.repeatMode, iconColor),
+                color: tokens.secondaryTextColor,
+                onPressed: () {
+                  ref
+                      .read(playerStateNotifierProvider.notifier)
+                      .cycleRepeatMode();
+                },
+              ),
+            ),
           ),
           Expanded(
             child: Text(
@@ -144,12 +153,19 @@ class PlaylistScreen extends ConsumerWidget {
               ),
             ),
           ),
-          IconButton(
-            icon: AppIcons.icon(AppIcons.delete, size: 24, color: iconColor),
-            //TODO 需要做合并处理与上面一行代码
-            // icon: AppIcons.asset(AppIcons.delete, width: 24, height: 24),
-            color: tokens.secondaryTextColor,
-            onPressed: () => _showClearDialog(context, ref),
+          Semantics(
+            button: true,
+            label: '清空播放列表',
+            identifier: 'resonance.playlist.clear',
+            child: ExcludeSemantics(
+              child: IconButton(
+                icon: AppIcons.icon(AppIcons.delete, size: 24, color: iconColor),
+                //TODO 需要做合并处理与上面一行代码
+                // icon: AppIcons.asset(AppIcons.delete, width: 24, height: 24),
+                color: tokens.secondaryTextColor,
+                onPressed: () => _showClearDialog(context, ref),
+              ),
+            ),
           ),
         ],
       ),
@@ -178,6 +194,15 @@ class PlaylistScreen extends ConsumerWidget {
         size: 24,
         color: iconColor,
       ),
+    };
+  }
+
+  String _repeatModeLabel(RepeatMode mode) {
+    return switch (mode) {
+      RepeatMode.sequential => '播放模式：顺序播放',
+      RepeatMode.single => '播放模式：单曲循环',
+      RepeatMode.shuffle => '播放模式：随机播放',
+      RepeatMode.listOne => '播放模式：列表循环',
     };
   }
 

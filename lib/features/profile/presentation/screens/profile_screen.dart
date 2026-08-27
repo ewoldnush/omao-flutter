@@ -96,21 +96,43 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.dark_mode_outlined,
                             svgPath: AppIcons.vector,
                             title: '暗色模式',
-                            semanticLabel:
-                                isDarkMode ? '暗色模式，已开启' : '暗色模式，已关闭',
-                            semanticsIdentifier: 'profile.dark-mode',
                             showDivider: false,
                             showArrow: false,
-                            trailing: Image.asset(
-                              isDarkMode
-                                  ? 'assets/figma/icons/icon_open.png'
-                                  : 'assets/figma/icons/icon_close.png',
-                              width: 42,
-                              height: 26,
-                              fit: BoxFit.contain,
+                            excludeContentSemantics: true,
+                            trailing: Semantics(
+                              button: true,
+                              checked: isDarkMode,
+                              label:
+                                  isDarkMode
+                                      ? '暗色模式，已开启'
+                                      : '暗色模式，已关闭',
+                              identifier: 'profile.dark-mode',
+                              child: ExcludeSemantics(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap:
+                                      () => _toggleDarkMode(
+                                        context,
+                                        ref,
+                                        isDarkMode,
+                                      ),
+                                  child: SizedBox(
+                                    width: 44,
+                                    height: 44,
+                                    child: Center(
+                                      child: Image.asset(
+                                        isDarkMode
+                                            ? 'assets/figma/icons/icon_open.png'
+                                            : 'assets/figma/icons/icon_close.png',
+                                        width: 42,
+                                        height: 26,
+                                        fit: BoxFit.contain,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
-                            onTap:
-                                () => _toggleDarkMode(context, ref, isDarkMode),
                           ),
                           ProfileMenuItem(
                             icon: Icons.devices_other,
@@ -237,7 +259,9 @@ class ProfileScreen extends ConsumerWidget {
     // 2. 读取本地标记，判断是否已经弹过该弹框
     final isFirst = AppStorage.getFirstDark();
     await AppStorage.saveDark(!isDarkMode);
+    if (!context.mounted) return;
     if (await isFirst) return; // 已经弹过，本次不再弹
+    if (!context.mounted) return;
     await showAppearanceModeChangedDialog(
       context,
       isDarkEnabled: nextMode.isDark,

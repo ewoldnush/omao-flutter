@@ -56,6 +56,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                     textField: true,
                     label: '建议反馈',
                     identifier: 'profile.feedback.input',
+                    excludeSemantics: true,
                     child: TextField(
                       controller: _controller,
                       maxLines: null,
@@ -89,10 +90,12 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                           .submitFeedback(_controller.text.trim());
                       if (!mounted) return;
                       OmaoToast.show(context, '感谢您的反馈');
+                      if (!mounted) return;
                       Navigator.of(context).pop();
                     } catch (e) {
                       if (!mounted) return;
                       setState(() => _submitting = false);
+                      if (!mounted) return;
                       OmaoToast.show(context, '提交失败: $e', isSuccess: false);
                     }
                   },

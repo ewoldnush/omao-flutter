@@ -80,22 +80,29 @@ class _MessageListScreenState extends ConsumerState<MessageListScreen> {
                 alignment: Alignment.centerRight,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      ref
-                          .read(messageNotifierProvider.notifier)
-                          .markAllAsRead();
-                    },
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 6),
-                      child: Text(
-                        '全部已读',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w400,
-                          color: Colors.white,
-                          letterSpacing: 0.8,
+                  child: Semantics(
+                    button: true,
+                    label: '全部已读',
+                    identifier: 'message.mark-all-read',
+                    child: ExcludeSemantics(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          ref
+                              .read(messageNotifierProvider.notifier)
+                              .markAllAsRead();
+                        },
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            '全部已读',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
+                              color: Colors.white,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
                         ),
                       ),
                     ),

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -12,7 +13,6 @@ import '../../application/providers/auth_providers.dart';
 import '../../domain/models/auth_exception.dart';
 import '../../../profile/application/providers/profile_providers.dart';
 import '../widgets/auth_chrome.dart';
-import '../widgets/auth_fields.dart';
 
 class SetupPasswordScreen extends ConsumerStatefulWidget {
   const SetupPasswordScreen({
@@ -147,62 +147,52 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const AuthFieldLabel(label: '用户名'),
-                      const SizedBox(height: 14),
-                      Semantics(
-                        textField: true,
+                      AuthUnderlineField(
                         label: '用户名',
-                        identifier: 'auth.setup-password.username',
-                        child: TextField(
-                          controller: _usernameController,
-                          maxLength: _maxNameLength,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            color: AuthPalette.title,
-                            fontWeight: FontWeight.w500,
-                          ),
-                          decoration: authUnderlineInputDecoration(
-                            hintText: '请输入不超过8个字符用户名',
-                            suffixText:
-                                '${_usernameController.text.length}/$_maxNameLength',
-                            counterText: '',
-                          ),
-                          onChanged: (_) => setState(() {}),
+                        controller: _usernameController,
+                        hintText: '请输入不超过8个字符用户名',
+                        semanticsIdentifier: 'auth.setup-password.username',
+                        inputFormatters: [
+                          LengthLimitingTextInputFormatter(_maxNameLength),
+                        ],
+                        textStyle: const TextStyle(
+                          fontSize: 15,
+                          color: AuthPalette.title,
+                          fontWeight: FontWeight.w500,
                         ),
+                        trailing: ExcludeSemantics(
+                          child: Text(
+                            '${_usernameController.text.length}/$_maxNameLength',
+                            style: AuthFonts.chineseTextStyle(
+                              fontSize: 14,
+                              color: AuthPalette.hint,
+                            ),
+                          ),
+                        ),
+                        onChanged: (_) => setState(() {}),
                       ),
                       const SizedBox(height: 28),
-                      const AuthFieldLabel(label: '密码'),
-                      const SizedBox(height: 14),
-                      Semantics(
-                        textField: true,
-                        obscured: true,
+                      AuthUnderlineField(
                         label: '密码',
-                        identifier: 'auth.setup-password.password',
-                        child: TextField(
-                          controller: _passwordController,
-                          obscureText: true,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            color: AuthPalette.title,
-                            fontWeight: FontWeight.w500,
-                          ),
-                          decoration: authUnderlineInputDecoration(
-                            hintText: '请输入密码',
-                            suffixIcon:
-                                _passwordController.text.isNotEmpty
-                                    ? Padding(
-                                      padding: const EdgeInsets.only(right: 2),
-                                      child: AuthClearButton(
-                                        onTap: () {
-                                          _passwordController.clear();
-                                          setState(() {});
-                                        },
-                                      ),
-                                    )
-                                    : null,
-                          ),
-                          onChanged: (_) => setState(() {}),
+                        controller: _passwordController,
+                        hintText: '请输入密码',
+                        obscureText: true,
+                        semanticsIdentifier: 'auth.setup-password.password',
+                        textStyle: const TextStyle(
+                          fontSize: 15,
+                          color: AuthPalette.title,
+                          fontWeight: FontWeight.w500,
                         ),
+                        trailing:
+                            _passwordController.text.isNotEmpty
+                                ? AuthClearButton(
+                                  onTap: () {
+                                    _passwordController.clear();
+                                    setState(() {});
+                                  },
+                                )
+                                : null,
+                        onChanged: (_) => setState(() {}),
                       ),
                       const SizedBox(height: 34),
                       AuthPrimaryButton(

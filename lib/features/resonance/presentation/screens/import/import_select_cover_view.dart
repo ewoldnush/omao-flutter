@@ -82,6 +82,7 @@ class ImportSelectCoverView extends StatelessWidget {
               final matched = state.isCoverMatched(image.id);
               return ImportCoverGridTile(
                 imagePath: image.path,
+                coverId: image.id,
                 matched: matched,
                 onTap: () => onOpenCover(image.id),
               );
@@ -105,44 +106,61 @@ class ImportCoverGridTile extends StatelessWidget {
   const ImportCoverGridTile({
     super.key,
     required this.imagePath,
+    required this.coverId,
     required this.matched,
     required this.onTap,
   });
 
   final String imagePath;
+  final String coverId;
   final bool matched;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.file(
-              File(imagePath),
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const ColoredBox(
-                color: Color(0xFFF1EBFA),
-                child: Icon(Icons.broken_image_outlined, color: AppColors.textHint),
-              ),
-            ),
-            if (matched)
-              Positioned(
-                top: 6,
-                left: 6,
-                child: Image.asset(
-                  ImportCoverIcons.select,
-                  width: 22,
-                  height: 22,
+    final fileName = imagePath.split(Platform.pathSeparator).last;
+    final label =
+        matched ? '封面已匹配，$fileName' : '选择封面，$fileName';
+
+    return Semantics(
+      button: true,
+      checked: matched,
+      label: label,
+      identifier: 'resonance.import.cover.item.$coverId',
+      child: ExcludeSemantics(
+        child: Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.file(
+                  File(imagePath),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const ColoredBox(
+                    color: Color(0xFFF1EBFA),
+                    child: Icon(
+                      Icons.broken_image_outlined,
+                      color: AppColors.textHint,
+                    ),
+                  ),
                 ),
-              ),
-          ],
+                if (matched)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Image.asset(
+                      ImportCoverIcons.select,
+                      width: 22,
+                      height: 22,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

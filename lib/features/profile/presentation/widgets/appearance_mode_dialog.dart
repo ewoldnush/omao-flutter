@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../../../shared/widgets/omao_dialog.dart';
 
@@ -16,15 +17,51 @@ Future<void> showAppearanceModeChangedDialog(
   return showDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder:
-        (dialogContext) => OmaoDialogFrame(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
+    builder: (dialogContext) => _AppearanceModeChangedDialog(
+      title: title,
+      message: message,
+    ),
+  );
+}
+
+class _AppearanceModeChangedDialog extends StatefulWidget {
+  const _AppearanceModeChangedDialog({
+    required this.title,
+    required this.message,
+  });
+
+  final String title;
+  final String message;
+
+  @override
+  State<_AppearanceModeChangedDialog> createState() =>
+      _AppearanceModeChangedDialogState();
+}
+
+class _AppearanceModeChangedDialogState
+    extends State<_AppearanceModeChangedDialog> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SemanticsService.announce(widget.title, TextDirection.ltr);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OmaoDialogFrame(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(
+              header: true,
+              label: widget.title,
+              child: ExcludeSemantics(
+                child: Text(
+                  widget.title,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 18,
@@ -32,33 +69,35 @@ Future<void> showAppearanceModeChangedDialog(
                     color: Color(0xFF6A53A7),
                   ),
                 ),
-                const SizedBox(height: 18),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    height: 1.45,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF797979),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                // 使用 Align + FractionallySizedBox 缩短按钮宽度并居中
-                Align(
-                  alignment: Alignment.center,
-                  child: FractionallySizedBox(
-                    widthFactor: 0.5, // 宽度设为原来的 50%，你可以按需调整 (如 0.6, 0.4)
-                    child: OmaoDialogActionButton(
-                      label: '确定',
-                      filled: true,
-                      onTap: () => Navigator.of(dialogContext).pop(),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
+            const SizedBox(height: 18),
+            Text(
+              widget.message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 18,
+                height: 1.45,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF797979),
+              ),
+            ),
+            const SizedBox(height: 24),
+            Align(
+              alignment: Alignment.center,
+              child: FractionallySizedBox(
+                widthFactor: 0.5,
+                child: OmaoDialogActionButton(
+                  label: '确定',
+                  filled: true,
+                  semanticsIdentifier: 'profile.appearance.confirm',
+                  onTap: () => Navigator.of(context).pop(),
+                ),
+              ),
+            ),
+          ],
         ),
-  );
+      ),
+    );
+  }
 }

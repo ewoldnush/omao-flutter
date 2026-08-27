@@ -1,6 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/logging/app_logger.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
@@ -79,12 +80,14 @@ class _ChangePasswordCodeScreenState
                         .sendPasswordResetCode(_phoneController.text),
               ),
               const SizedBox(height: 24),
-              const Text(
-                '输入新密码',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w300,
-                  color: _labelColor,
+              const ExcludeSemantics(
+                child: Text(
+                  '输入新密码',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w300,
+                    color: _labelColor,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -93,6 +96,7 @@ class _ChangePasswordCodeScreenState
                 obscured: true,
                 label: '新密码',
                 identifier: 'profile.change-password.new',
+                excludeSemantics: true,
                 child: TextField(
                   controller: _newPasswordController,
                   obscureText: true,
@@ -119,12 +123,14 @@ class _ChangePasswordCodeScreenState
                 ),
               ),
               const SizedBox(height: 24),
-              const Text(
-                '再次输入新密码',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w300,
-                  color: _labelColor,
+              const ExcludeSemantics(
+                child: Text(
+                  '再次输入新密码',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w300,
+                    color: _labelColor,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -133,6 +139,7 @@ class _ChangePasswordCodeScreenState
                 obscured: true,
                 label: '确认新密码',
                 identifier: 'profile.change-password.confirm-password',
+                excludeSemantics: true,
                 child: TextField(
                   controller: _confirmPasswordController,
                   obscureText: true,
@@ -204,8 +211,11 @@ class _ChangePasswordCodeScreenState
         },
       );
     } catch (e, st) {
-      debugPrint('[ChangePasswordCode UI] catch: ${e.runtimeType}: $e');
-      debugPrint('[ChangePasswordCode UI] stack: $st');
+      AppLogger().error(
+        '[ChangePasswordCode] submit failed',
+        error: e,
+        stackTrace: st,
+      );
       final message = e.errorDisplayMessage;
       if (context.mounted) {
         OmaoToast.show(context, message, isSuccess: false);
