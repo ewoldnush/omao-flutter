@@ -100,8 +100,8 @@ class FloatingWindow(private val context: Context) {
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             )
-            floatParams!!.width = view.measuredWidth + 66
-            floatParams!!.height = view.measuredHeight + 66
+            floatParams!!.width = view.measuredWidth + 56
+            floatParams!!.height = view.measuredHeight + 56
             // 初始化默认靠右吸附。
             floatParams!!.x = screenWidth - view.measuredWidth
             isSnappedLeft = false
