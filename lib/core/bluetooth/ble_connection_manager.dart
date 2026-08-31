@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -26,6 +26,12 @@ class BleScanException implements Exception {
 class BleConnectionManager {
   static const _tag = 'BleConnectionManager';
 
+  /// 连续写失败达到该次数才考虑降级，单次失败视为瞬时抖动。
+  static const _maxConsecutiveWriteFailures = 3;
+
+  /// 单个 GATT 读/订阅操作的超时，避免设备无响应时阻塞整条串行队列。
+  static const _gattOperationTimeout = Duration(seconds: 3);
+
   BluetoothDevice? _connectedDevice;
   BluetoothCharacteristic? _writeCharacteristic;
   BluetoothCharacteristic? _notifyCharacteristic;
@@ -37,6 +43,16 @@ class BleConnectionManager {
 
   StreamSubscription<BluetoothConnectionState>? _connectionSub;
   StreamSubscription<List<int>>? _notifySub;
+  final List<StreamSubscription<List<int>>> _deviceInfoSubs =
+      <StreamSubscription<List<int>>>[];
+
+  /// Android GATT 同一时刻只允许一个操作在飞，服务发现/信息读取期间持有此锁，
+  /// 发包帧遇到锁则直接丢弃（实时信号，补发无意义）。
+  Future<void>? _gattExclusiveOp;
+  bool _hasLoggedGattBusySkip = false;
+
+  int _consecutiveWriteFailures = 0;
+  bool _isRecoveringWrite = false;
 
   BleDevice? _currentDevice;
   BleDevice? _lastKnownDevice;
@@ -248,6 +264,7 @@ class BleConnectionManager {
       _currentDevice = device.copyWith(isConnected: true);
       _lastKnownDevice = device;
       _lastDeviceInfo = {'deviceName': device.name};
+      _consecutiveWriteFailures = 0;
 
       _connectionSub = btDevice.connectionState.listen((state) {
         AppLogger().info(
@@ -357,6 +374,17 @@ class BleConnectionManager {
       return;
     }
 
+    if (_gattExclusiveOp != null) {
+      if (!_hasLoggedGattBusySkip) {
+        _hasLoggedGattBusySkip = true;
+        AppLogger().info(
+          '$_tag: [BT-Sync] skip writePayload, gatt busy with exclusive op',
+        );
+      }
+      return;
+    }
+    _hasLoggedGattBusySkip = false;
+
     try {
       final writeCharacteristic = _writeCharacteristic!;
       final withoutResponse =
@@ -372,19 +400,79 @@ class BleConnectionManager {
         payload.toList(),
         withoutResponse: withoutResponse,
       );
+      _consecutiveWriteFailures = 0;
     } catch (e, stackTrace) {
-      AppLogger().error(
-        '$_tag: write failed',
-        error: e,
-        stackTrace: stackTrace,
+      await _handleWriteFailure(e, stackTrace);
+    }
+  }
+
+  /// 写失败不再等同于断连：先容忍瞬时抖动，达到阈值后以平台连接状态为准，
+  /// 链路仍在则尝试刷新特征句柄，确认掉线才走断连流程。
+  Future<void> _handleWriteFailure(Object error, StackTrace stackTrace) async {
+    _consecutiveWriteFailures++;
+
+    if (_consecutiveWriteFailures < _maxConsecutiveWriteFailures) {
+      AppLogger().info(
+        '$_tag: [BT-Sync] write failed '
+        '($_consecutiveWriteFailures/$_maxConsecutiveWriteFailures), '
+        'tolerated: $error',
+      );
+      return;
+    }
+
+    AppLogger().error(
+      '$_tag: write failed $_consecutiveWriteFailures times consecutively',
+      error: error,
+      stackTrace: stackTrace,
+    );
+
+    if (!_isLinkAliveOnPlatform()) {
+      AppLogger().warning(
+        '$_tag: [BT-Sync] platform reports link down, treating as disconnected',
       );
       _onDisconnected();
+      return;
     }
+
+    if (_isRecoveringWrite) {
+      return;
+    }
+
+    AppLogger().warning(
+      '$_tag: [BT-Sync] link still alive, refreshing characteristics '
+      'instead of disconnecting',
+    );
+    _isRecoveringWrite = true;
+    _consecutiveWriteFailures = 0;
+    try {
+      final device = _connectedDevice;
+      if (device != null) {
+        await _discoverAndSetupServices(device);
+      }
+    } catch (e, st) {
+      AppLogger().error(
+        '$_tag: [BT-Sync] characteristic refresh failed, keeping link',
+        error: e,
+        stackTrace: st,
+      );
+    } finally {
+      _isRecoveringWrite = false;
+    }
+  }
+
+  /// 以平台连接状态为准判断链路是否还活着，而非仅凭一次写异常。
+  bool _isLinkAliveOnPlatform() {
+    final device = _connectedDevice;
+    if (device == null) {
+      return false;
+    }
+    return device.isConnected;
   }
 
   void dispose() {
     _connectionSub?.cancel();
     _notifySub?.cancel();
+    unawaited(_cancelDeviceInfoSubs());
     _connectedDevice?.disconnect();
     _connectionStateController.close();
     _deviceInfoController.close();
@@ -416,7 +504,29 @@ class BleConnectionManager {
     return nameMatch;
   }
 
-  Future<void> _discoverAndSetupServices(BluetoothDevice device) async {
+  /// 串行执行 GATT 操作，防止服务发现、特征读取与周期发包互相踩。
+  Future<T> _runExclusiveGatt<T>(Future<T> Function() action) async {
+    while (_gattExclusiveOp != null) {
+      await _gattExclusiveOp;
+    }
+
+    final completer = Completer<void>();
+    _gattExclusiveOp = completer.future;
+    try {
+      return await action();
+    } finally {
+      _gattExclusiveOp = null;
+      completer.complete();
+    }
+  }
+
+  Future<void> _discoverAndSetupServices(BluetoothDevice device) {
+    return _runExclusiveGatt(() => _discoverAndSetupServicesLocked(device));
+  }
+
+  Future<void> _discoverAndSetupServicesLocked(BluetoothDevice device) async {
+    await _cancelDeviceInfoSubs();
+
     final services = await device.discoverServices();
     _writeCharacteristic = null;
     _notifyCharacteristic = null;
@@ -450,7 +560,11 @@ class BleConnectionManager {
 
     if (_notifyCharacteristic != null) {
       try {
-        await _notifyCharacteristic!.setNotifyValue(true);
+        await _notifySub?.cancel();
+        _notifySub = null;
+        await _notifyCharacteristic!.setNotifyValue(true).timeout(
+          _gattOperationTimeout,
+        );
         _notifySub = _notifyCharacteristic!.lastValueStream.listen(
           _onCharacteristicNotified,
         );
@@ -467,10 +581,12 @@ class BleConnectionManager {
       }
     }
 
-    _readDeviceInfo(services);
+    await _readDeviceInfo(services);
   }
 
-  void _readDeviceInfo(List<BluetoothService> services) {
+  /// 逐个串行读取/订阅设备信息特征。并发发起会与服务发现、周期发包争抢
+  /// 同一条 GATT 队列，导致间歇性失败。
+  Future<void> _readDeviceInfo(List<BluetoothService> services) async {
     for (final service in services) {
       for (final char in service.characteristics) {
         final uuid = char.uuid.str128.toUpperCase();
@@ -481,18 +597,15 @@ class BleConnectionManager {
           BleDeviceProtocol.serialNumberCharacteristicUuid,
         )) {
           if (char.properties.read) {
-            char
-                .read()
-                .then((value) {
-                  if (value.isNotEmpty) {
-                    _deviceSerialNumber = String.fromCharCodes(value).trim();
-                    AppLogger().info(
-                      '$_tag: device serial number: $_deviceSerialNumber',
-                    );
-                  }
-                })
-                .catchError((_) {});
+            final value = await _safeRead(char);
+            if (value != null && value.isNotEmpty) {
+              _deviceSerialNumber = String.fromCharCodes(value).trim();
+              AppLogger().info(
+                '$_tag: device serial number: $_deviceSerialNumber',
+              );
+            }
           }
+          continue;
         }
 
         if (_matchesUuid(uuid, BleDeviceProtocol.batteryCharacteristicUuid) ||
@@ -513,25 +626,50 @@ class BleConnectionManager {
               BleDeviceProtocol.controlSourceCharacteristicUuid,
             )) {
           if (char.properties.read) {
-            char
-                .read()
-                .then((value) {
-                  _handleCharacteristicValue(uuid, value);
-                })
-                .catchError((_) {});
+            final value = await _safeRead(char);
+            if (value != null) {
+              _handleCharacteristicValue(uuid, value);
+            }
           }
-          if (char.properties.notify) {
-            char
-                .setNotifyValue(true)
-                .then((_) {
-                  char.lastValueStream.listen((value) {
-                    _handleCharacteristicValue(uuid, value);
-                  });
-                })
-                .catchError((_) {});
+          if (char.properties.notify && await _safeSetNotify(char)) {
+            _deviceInfoSubs.add(
+              char.lastValueStream.listen((value) {
+                _handleCharacteristicValue(uuid, value);
+              }),
+            );
           }
         }
       }
+    }
+  }
+
+  Future<List<int>?> _safeRead(BluetoothCharacteristic char) async {
+    try {
+      return await char.read().timeout(_gattOperationTimeout);
+    } catch (e) {
+      AppLogger().warning('$_tag: read ${char.uuid.str} failed: $e');
+      return null;
+    }
+  }
+
+  Future<bool> _safeSetNotify(BluetoothCharacteristic char) async {
+    try {
+      await char.setNotifyValue(true).timeout(_gattOperationTimeout);
+      return true;
+    } catch (e) {
+      AppLogger().warning('$_tag: setNotify ${char.uuid.str} failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> _cancelDeviceInfoSubs() async {
+    if (_deviceInfoSubs.isEmpty) {
+      return;
+    }
+    final subs = List<StreamSubscription<List<int>>>.from(_deviceInfoSubs);
+    _deviceInfoSubs.clear();
+    for (final sub in subs) {
+      await sub.cancel();
     }
   }
 
@@ -582,10 +720,13 @@ class BleConnectionManager {
     _notifyCharacteristic = null;
     _deviceSerialNumber = null;
     _currentDevice = _currentDevice?.copyWith(isConnected: false);
+    _consecutiveWriteFailures = 0;
+    _hasLoggedGattBusySkip = false;
     _connectionSub?.cancel();
     _connectionSub = null;
     _notifySub?.cancel();
     _notifySub = null;
+    unawaited(_cancelDeviceInfoSubs());
     _connectionStateController.add(BleConnectionState.disconnected);
   }
 }
