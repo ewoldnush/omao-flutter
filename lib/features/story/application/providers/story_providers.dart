@@ -1,10 +1,9 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/story_progress.dart';
@@ -16,7 +15,6 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/platform/native_bridge.dart';
 import '../../../../core/platform/page_switcher.dart';
 import '../../../../core/platform/unity_bridge.dart';
-import '../../../controller/application/providers/controller_providers.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../services/story_bridge_service.dart';
 
@@ -74,48 +72,53 @@ StoryBridgeService storyBridgeService(Ref ref) {
     await service.publishBluetoothUiStateToUnity();
   }
 
-  Future<bool> _ensureBleReadyForUnity() async {
-    if (await bleConnectionManager.ensureReadyForSignals()) {
-      return true;
-    }
-
-    final binding =
-        await ref.read(controllerRepositoryProvider).getActiveDeviceBinding();
-    if (binding == null) {
-      AppLogger().info(
-        '[BT-Sync] _ensureBleReadyForUnity no active device binding '
-        'visit=${service.unityVisitCount}',
-      );
-      return false;
-    }
-
-    AppLogger().info(
-      '[BT-Sync] _ensureBleReadyForUnity connect binding '
-      'device=${binding.deviceName} visit=${service.unityVisitCount}',
-    );
-    try {
-      await bleConnectionManager.connect(
-        BleDevice(
-          id: binding.deviceId,
-          name: binding.deviceName,
-          rssi: 0,
-        ),
-      );
-      return bleConnectionManager.isConnected;
-    } catch (error, stackTrace) {
-      AppLogger().error(
-        '[BT-Sync] _ensureBleReadyForUnity connect failed: $error',
-        error: error,
-        stackTrace: stackTrace,
-      );
-      return false;
-    }
+  Future<bool> ensureBleReadyForUnity() async {
+    // Unity may recover only inside the current in-memory user-authorized BLE
+    // session. A persisted binding alone must never create a connection.
+    return bleConnectionManager.ensureReadyForSignals();
   }
 
-  Future<void> prepareBluetoothForUnity({String reason = 'unknown'}) async {
-    service.resetBluetoothForwardingForUnity();
+  // 同一次 Unity 会话内只做一次连接准备：showUnity 与 onAfterUnityShown 都会
+  // 调用本方法，重复连接会放大订阅泄漏与重连 churn。仅成功结果参与去重，失败
+  // 仍允许重试（Unity 可能稍后才就绪）。
+  int? bleReadyPreparedVisit;
+  int? bleReadyPreparingVisit;
+  int? bluetoothResetVisit;
+  Future<bool>? bleReadyInFlight;
+  var lastBleReady = false;
 
-    final bleReady = await _ensureBleReadyForUnity();
+  Future<void> prepareBluetoothForUnity({String reason = 'unknown'}) async {
+    final visit = service.unityVisitCount;
+    if (bluetoothResetVisit != visit) {
+      service.resetBluetoothForwardingForUnity();
+      bluetoothResetVisit = visit;
+    }
+
+    final bool bleReady;
+    if (bleReadyPreparedVisit == visit && lastBleReady) {
+      bleReady = true;
+      AppLogger().info(
+        '[BT-Sync] prepareBluetoothForUnity reuse prepared ble '
+        'reason=$reason visit=$visit',
+      );
+    } else if (bleReadyPreparingVisit == visit && bleReadyInFlight != null) {
+      bleReady = await bleReadyInFlight!;
+    } else {
+      final preparing = ensureBleReadyForUnity();
+      bleReadyPreparingVisit = visit;
+      bleReadyInFlight = preparing;
+      try {
+        bleReady = await preparing;
+        bleReadyPreparedVisit = visit;
+        lastBleReady = bleReady;
+      } finally {
+        if (bleReadyPreparingVisit == visit) {
+          bleReadyPreparingVisit = null;
+          bleReadyInFlight = null;
+        }
+      }
+    }
+
     AppLogger().info(
       '[BT-Sync] prepareBluetoothForUnity reason=$reason '
       'visit=${service.unityVisitCount} bleReady=$bleReady '
@@ -179,7 +182,8 @@ StoryBridgeService storyBridgeService(Ref ref) {
         ),
     invalidateStoryCheckpoints:
         (storyId) => ref.invalidate(storyCheckpointsProvider(storyId: storyId)),
-    onAfterUnityShown: () => prepareBluetoothForUnity(reason: 'onAfterUnityShown'),
+    onAfterUnityShown:
+        () => prepareBluetoothForUnity(reason: 'onAfterUnityShown'),
   );
 
   Future<void> syncBluetoothState(BleConnectionState state) {
@@ -189,10 +193,10 @@ StoryBridgeService storyBridgeService(Ref ref) {
       'managerConnected=${bleConnectionManager.isConnected} '
       'ts=${DateTime.now().toIso8601String()}',
     );
-    if (state == BleConnectionState.connected) {
+    if (state == BleConnectionState.ready) {
       service.prepareSignalSenderForUnity();
     }
-    final connected = state == BleConnectionState.connected;
+    final connected = state == BleConnectionState.ready;
     final connectedDevice = bleConnectionManager.connectedDevice;
     return service.syncBluetoothState(
       connected: connected,

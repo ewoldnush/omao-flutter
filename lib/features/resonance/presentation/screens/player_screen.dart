@@ -148,7 +148,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final connectedDevice =
         ref.watch(bleConnectionManagerProvider).connectedDevice;
     final isDeviceConnected =
-        connectionState == BleConnectionState.connected &&
+        connectionState == BleConnectionState.ready &&
         connectedDevice != null;
     final showSubtitleStage = hasEntry && _displayMode == 1;
     final showScriptStage = hasEntry && _displayMode == 2;

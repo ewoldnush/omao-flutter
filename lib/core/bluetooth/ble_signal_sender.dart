@@ -1,16 +1,16 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:typed_data';
 
 import '../logging/app_logger.dart';
-import 'ble_connection_manager.dart';
 import 'ble_device_protocol.dart';
+import 'ble_signal_transport.dart';
 import 'models/ble_signal.dart';
 
 /// Sends BLE signals at 200ms intervals via a timed queue.
 class BleSignalSender {
   static const _tag = 'BleSignalSender';
 
-  final BleConnectionManager _connectionManager;
+  final BleSignalTransport _connectionManager;
   final BleDeviceProtocol _protocol;
 
   Timer? _timer;
@@ -18,6 +18,7 @@ class BleSignalSender {
   Uint8List? _lastPayload;
   bool _stopAfterCurrentSend = false;
   bool _hasLoggedDisconnectedSkip = false;
+  bool _sendInFlight = false;
 
   static const sendInterval = Duration(milliseconds: 200);
 
@@ -60,41 +61,51 @@ class BleSignalSender {
   }
 
   Future<void> _sendSignal() async {
-    if (_currentSignal == null) return;
+    if (_currentSignal == null || _sendInFlight) return;
 
     final signal = _currentSignal!;
-    if (!_connectionManager.isConnected) {
-      if (_isIdleSignal(signal)) {
-        AppLogger().info(
-          '$_tag: [BT-Sync] idle signal skipped, not connected, stopping sender',
-        );
-        stop();
-        return;
-      }
-
+    final isIdle = _isIdleSignal(signal);
+    if (!_connectionManager.isConnected && !isIdle) {
       if (!_hasLoggedDisconnectedSkip) {
         _hasLoggedDisconnectedSkip = true;
         AppLogger().info(
-          '$_tag: [BT-Sync] skip send, device not connected '
+          '$_tag: [BT-Sync] skip send, device not ready '
           'swing=${signal.swing} vibration=${signal.vibration}',
         );
       }
       return;
     }
+    if (!_connectionManager.hasActiveLink) {
+      if (isIdle) {
+        AppLogger().info(
+          '$_tag: [BT-Sync] idle signal skipped, not connected, stopping sender',
+        );
+        stop();
+      }
+      return;
+    }
 
+    _sendInFlight = true;
     _hasLoggedDisconnectedSkip = false;
-    final payload = _protocol.encodeSignal(signal);
-    _lastPayload = payload;
-    AppLogger().info(
-      '$_tag: [BT-Sync] writePayload source=${signal.source.name} '
-      'swing=${signal.swing} vibration=${signal.vibration} '
-      'payloadLen=${payload.length}',
-    );
-    await _connectionManager.writePayload(payload);
+    try {
+      final payload = _protocol.encodeSignal(signal);
+      _lastPayload = payload;
+      AppLogger().info(
+        '$_tag: [BT-Sync] writePayload source=${signal.source.name} '
+        'swing=${signal.swing} vibration=${signal.vibration} '
+        'payloadLen=${payload.length}',
+      );
+      final written = await _connectionManager.writePayload(
+        payload,
+        isSafetyStop: isIdle,
+      );
 
-    if (_stopAfterCurrentSend && _isIdleSignal(signal)) {
-      AppLogger().debug('$_tag: idle signal sent once, stopping sender');
-      stop();
+      if (written && _stopAfterCurrentSend && isIdle) {
+        AppLogger().debug('$_tag: idle signal sent once, stopping sender');
+        stop();
+      }
+    } finally {
+      _sendInFlight = false;
     }
   }
 
