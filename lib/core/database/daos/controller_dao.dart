@@ -113,7 +113,11 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   }
 
   Future<void> deleteWaveform(int id) async {
-    await (delete(waveforms)..where((t) => t.id.equals(id))).go();
+    await transaction(() async {
+      await deleteKeyframesForWaveform(id);
+      await deleteFavoriteSlotsForWaveform(id);
+      await (delete(waveforms)..where((t) => t.id.equals(id))).go();
+    });
   }
 
   Future<void> insertKeyframes(

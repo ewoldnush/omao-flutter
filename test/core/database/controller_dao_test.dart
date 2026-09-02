@@ -106,9 +106,6 @@ void main() {
         ),
       );
 
-      await database.db.controllerDao.deleteFavoriteSlotsForWaveform(
-        waveformId,
-      );
       await database.db.controllerDao.deleteWaveform(waveformId);
 
       expect(
