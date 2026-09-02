@@ -4,18 +4,18 @@ class ApiEndpoints {
 
   static const String baseUrl = 'https://app.erotouch.cn/api';
 
-  // Auth (all auth endpoints use query parameters, not JSON body)
-  static const String loginByCode = '/auth/loginByCode';
-  static const String loginByPassword = '/auth/login';
-  static const String register = '/auth/registerApp';
-  static const String setupPassword = '/auth/setPassword';
+  // Auth v2（参数走 JSON Body，与 /auth 下旧接口等价）
+  static const String loginByCode = '/auth/v2/loginByCode';
+  static const String loginByPassword = '/auth/v2/login';
+  static const String register = '/auth/v2/registerApp';
+  static const String setupPassword = '/auth/v2/setPassword';
   static const String resetPassword = '/auth/resetPassword';
   static const String changePassword = '/auth/changePassword';
   static const String updatePwd = '/auth/updatePwd';
-  static const String forgotPwd = '/auth/forgotPwd';
-  static const String forgotPwdSendCode = '/auth/forgot-pwd/send-code';
-  static const String sendLoginCode = '/auth/sendLoginCode';
-  static const String sendRegisterCode = '/auth/sendRegisterCode';
+  static const String forgotPwd = '/auth/v2/forgotPwd';
+  static const String forgotPwdSendCode = '/auth/v2/forgot-pwd/send-code';
+  static const String sendLoginCode = '/auth/v2/sendLoginCode';
+  static const String sendRegisterCode = '/auth/v2/sendRegisterCode';
   static const String sendCancelCode = '/auth/sendCancelCode';
   static const String logout = '/auth/logout';
   static const String deactivateAccount = '/auth/cancel';

@@ -220,7 +220,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
     try {
       final json = await _apiClient.post(
         ApiEndpoints.forgotPwd,
-        queryParameters: {
+        data: {
           'mobile': phoneValue,
           'code': codeValue,
           'newPwd': passwordValue,
@@ -256,7 +256,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
 
     final json = await _apiClient.post(
       ApiEndpoints.forgotPwdSendCode,
-      queryParameters: {'mobile': phoneValue},
+      data: {'mobile': phoneValue},
     );
     final code = json['code'] as int?;
     final msg = '${json['message'] ?? json['msg'] ?? ''}'.trim();
