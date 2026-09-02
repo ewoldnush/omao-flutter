@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/storage/media_path_resolver.dart';
@@ -13,9 +13,9 @@ void main() {
     final userRoot = p.join(tempRoot.path, 'users', '8');
     final importDirectory = p.join(userRoot, 'imports');
     await Directory(importDirectory).create(recursive: true);
-    await Directory(p.join(importDirectory, 'translated_subtitles')).create(
-      recursive: true,
-    );
+    await Directory(
+      p.join(importDirectory, 'translated_subtitles'),
+    ).create(recursive: true);
 
     resolver = MediaPathResolver(
       importDirectory: importDirectory,
@@ -29,7 +29,7 @@ void main() {
     }
   });
 
-  test('toStoredPath keeps imports subdirectory relative path', () {
+  test('core.storage.media-path.relative.preserves', () {
     final absolute = p.join(
       resolver.importDirectory,
       'translated_subtitles',
@@ -42,13 +42,13 @@ void main() {
     );
   });
 
-  test('toStoredPath keeps flat imports file as basename', () {
+  test('core.storage.media-path.flat-file.preserves-name', () {
     final absolute = p.join(resolver.importDirectory, 'vtt测试.vtt');
 
     expect(resolver.toStoredPath(absolute), 'vtt测试.vtt');
   });
 
-  test('resolve restores imports subdirectory from stored relative path', () {
+  test('core.storage.media-path.resolve.restores-subdirectory', () {
     final resolved = resolver.resolve(
       'translated_subtitles/entry_132_test_zh.srt',
     );
@@ -63,14 +63,16 @@ void main() {
     );
   });
 
-  test('resolveExisting finds legacy basename-only translated subtitle', () async {
+  test('core.storage.media-path.legacy.resolves', () async {
     const stored = 'entry_132_test_zh.srt';
     final legacyPath = p.join(
       resolver.importDirectory,
       'translated_subtitles',
       stored,
     );
-    await File(legacyPath).writeAsString('1\n00:00:00,000 --> 00:00:01,000\nhi\n');
+    await File(
+      legacyPath,
+    ).writeAsString('1\n00:00:00,000 --> 00:00:01,000\nhi\n');
 
     final existing = await resolver.resolveExisting(stored);
 
