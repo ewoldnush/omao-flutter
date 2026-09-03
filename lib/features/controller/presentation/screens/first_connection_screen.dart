@@ -292,7 +292,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
         children: [
           const Text('1. 请将手机靠近已开机的玩具，请勿遮挡信号；', style: textStyle),
           const SizedBox(height: 2),
-          const Text('2. 确认玩具已开机，指示灯呼吸闪烁；', style: textStyle),
+          const Text('2. 确认玩具已开机，指示灯亮起；', style: textStyle),
           const SizedBox(height: 2),
           const Text('3. 让玩具尽量靠近手机，切勿遮挡；', style: textStyle),
           const SizedBox(height: 2),

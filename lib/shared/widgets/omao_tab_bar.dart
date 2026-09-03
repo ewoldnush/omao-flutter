@@ -69,14 +69,14 @@ class OmaoTabBar extends StatelessWidget {
                       return Stack(
                         children: [
                           // 选中胶囊改为独立滑块，切换时用位移动画保证过渡更顺。
-                          ExcludeSemantics(
-                            child: AnimatedPositioned(
-                              duration: const Duration(milliseconds: 280),
-                              curve: Curves.easeOutCubic,
-                              left: itemWidth * selectedIndex,
-                              top: 0,
-                              bottom: 0,
-                              width: itemWidth,
+                          AnimatedPositioned(
+                            duration: const Duration(milliseconds: 280),
+                            curve: Curves.easeOutCubic,
+                            left: itemWidth * selectedIndex,
+                            top: 0,
+                            bottom: 0,
+                            width: itemWidth,
+                            child: ExcludeSemantics(
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   color: Colors.white.withValues(alpha: 0.96),

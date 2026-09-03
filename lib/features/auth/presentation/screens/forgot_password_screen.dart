@@ -57,7 +57,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
           .read(apiClientProvider)
           .post(
             ApiEndpoints.forgotPwdSendCode,
-            queryParameters: {'mobile': _phoneDigits},
+            data: {'mobile': _phoneDigits},
           );
       if (!isApiSuccess(json)) {
         final respCode = json['code'] as int?;

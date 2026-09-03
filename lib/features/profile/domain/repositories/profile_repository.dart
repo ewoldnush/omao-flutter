@@ -1,6 +1,7 @@
 ﻿import '../models/app_version.dart';
 import '../models/cancellation_session.dart';
 import '../models/profile.dart';
+import '../models/update_check_result.dart';
 
 abstract class ProfileRepository {
   Future<Profile> getProfile();
@@ -20,7 +21,7 @@ abstract class ProfileRepository {
   Future<CancellationSession> sendDeactivateCode(String phone);
   Future<void> submitFeedback(String content);
   Future<AppVersion> getInstalledVersion();
-  Future<AppVersion> checkForUpdate();
+  Future<UpdateCheckResult> checkForUpdate();
   Future<void> deactivateAccount({
     required CancellationSession session,
     required String code,

@@ -404,9 +404,14 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     if (playlist.repeatMode == RepeatMode.single) {
       return;
     } else if (playlist.repeatMode == RepeatMode.listOne) {
-      // 列表一次:当前曲自然播放结束 → 暂停,不自动切下一首。
-      await audioPlayer.pause();
-      state = state.copyWith(isPlaying: false, position: Duration.zero);
+      // 列表一次：按顺序播完当前列表；最后一首自然结束才暂停，不循环回第一首。
+      final isLastTrack = playlist.currentIndex >= playlist.length - 1;
+      if (isLastTrack || playlist.length <= 1) {
+        await audioPlayer.pause();
+        state = state.copyWith(isPlaying: false, position: Duration.zero);
+      } else {
+        await next();
+      }
     } else if (playlist.length <= 1) {
       await audioPlayer.pause();
       state = state.copyWith(isPlaying: false, position: Duration.zero);

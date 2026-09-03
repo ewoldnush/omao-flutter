@@ -102,7 +102,7 @@ class _VerificationCodeScreenState
               .read(apiClientProvider)
               .post(
                 ApiEndpoints.forgotPwdSendCode,
-                queryParameters: {'mobile': widget.phone},
+                data: {'mobile': widget.phone},
               );
           if (!isApiSuccess(json)) {
             final msg = '${json['message'] ?? ''}'.trim();
@@ -183,7 +183,7 @@ class _VerificationCodeScreenState
     try {
       final json = await ref.read(apiClientProvider).post(
             ApiEndpoints.forgotPwd,
-            queryParameters: {
+            data: {
               'mobile': widget.phone,
               'code': code,
               'newPwd': newPassword,

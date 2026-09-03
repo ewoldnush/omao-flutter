@@ -14,6 +14,7 @@ import '../../features/auth/presentation/screens/startup_screen.dart';
 import '../../features/auth/presentation/screens/verification_code_screen.dart';
 import '../../features/controller/domain/models/waveform.dart';
 import '../../features/controller/presentation/screens/edit_waveforms_main_screen.dart';
+import '../../features/controller/presentation/screens/floating_overlay_help_screen.dart';
 import '../../features/controller/presentation/screens/controller_entry_screen.dart';
 import '../../features/controller/presentation/screens/new_waveform_screen.dart';
 // import '../../features/controller/presentation/screens/waveform_editor_screen.dart';
@@ -167,6 +168,11 @@ GoRouter appRouter(Ref ref) {
         path: '/controller',
         name: RouteNames.controller,
         builder: (context, state) => const ControllerEntryScreen(),
+      ),
+      GoRoute(
+        path: '/overlay-help',
+        name: RouteNames.overlayHelp,
+        builder: (context, state) => const FloatingOverlayHelpScreen(),
       ),
       GoRoute(
         path: '/edit-waveforms',

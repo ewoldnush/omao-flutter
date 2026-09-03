@@ -21,7 +21,7 @@ class AuthRepositoryImpl implements AuthRepository {
     required String phone,
     required String code,
   }) async {
-    final json = await _postWithQuery(ApiEndpoints.loginByCode, {
+    final json = await _postWithBody(ApiEndpoints.loginByCode, {
       'mobile': phone,
       'code': code,
     });
@@ -38,7 +38,7 @@ class AuthRepositoryImpl implements AuthRepository {
     required String phone,
     required String password,
   }) async {
-    final json = await _postWithQuery(ApiEndpoints.loginByPassword, {
+    final json = await _postWithBody(ApiEndpoints.loginByPassword, {
       'mobile': phone,
       'password': password,
     });
@@ -56,7 +56,7 @@ class AuthRepositoryImpl implements AuthRepository {
     required String code,
     String? password,
   }) async {
-    final json = await _postWithQuery(ApiEndpoints.register, {
+    final json = await _postWithBody(ApiEndpoints.register, {
       'mobile': phone,
       'code': code,
       if (password != null) 'password': password,
@@ -96,9 +96,8 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<void> setupPassword({required String password}) async {
-    await _postWithQuery(ApiEndpoints.setupPassword, {
+    await _postWithBody(ApiEndpoints.setupPassword, {
       'password': password,
-      'veryPassword': password,
     });
   }
 
@@ -109,7 +108,7 @@ class AuthRepositoryImpl implements AuthRepository {
   }) async {
     final endpoint =
         isRegister ? ApiEndpoints.sendRegisterCode : ApiEndpoints.sendLoginCode;
-    await _postWithQuery(endpoint, {'mobile': phone});
+    await _postWithBody(endpoint, {'mobile': phone});
   }
 
   @override
@@ -119,7 +118,7 @@ class AuthRepositoryImpl implements AuthRepository {
   }) async {
     // 服务端 @RequestBody —— 必须走 JSON body，不能用 queryParameters。
     // 另外：服务端所有非 200 结果都是 Result.error(code, ...)，
-    // 带业务 code（1000/1004/1005/1007/1008…），不能走 _postWithQuery
+    // 带业务 code（1000/1004/1005/1007/1008…），不能走 _postWithBody
     // 否则会被统一当异常吞掉。
     Map<String, dynamic> json;
     try {
@@ -290,12 +289,12 @@ class AuthRepositoryImpl implements AuthRepository {
 
   // ── Helpers ──
 
-  Future<Map<String, dynamic>> _postWithQuery(
+  Future<Map<String, dynamic>> _postWithBody(
     String path,
-    Map<String, dynamic> params,
+    Map<String, dynamic> body,
   ) async {
     try {
-      final json = await _apiClient.post(path, queryParameters: params);
+      final json = await _apiClient.post(path, data: body);
       final code = json['code'] as int?;
 
       if (code == 200 || code == 0) return json;

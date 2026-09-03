@@ -4,6 +4,7 @@ import 'core/network/session_heartbeat.dart';
 import 'core/router/app_router.dart';
 import 'core/startup/startup_artifact_cleanup.dart';
 import 'core/theme/app_theme.dart';
+import 'features/profile/application/services/app_update_checker.dart';
 import 'features/story/application/services/story_account_sync.dart';
 
 class OmaoApp extends ConsumerStatefulWidget {
@@ -21,6 +22,7 @@ class _OmaoAppState extends ConsumerState<OmaoApp> {
     ref.watch(sessionHeartbeatProvider);
     ref.watch(startupArtifactCleanupProvider);
     ref.watch(storyAccountSyncProvider);
+    ref.watch(appUpdateCheckerProvider);
 
     return MediaQuery.withClampedTextScaling(
       minScaleFactor: 1.0,

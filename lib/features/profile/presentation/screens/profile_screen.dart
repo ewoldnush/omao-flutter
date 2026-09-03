@@ -19,9 +19,10 @@ import '../../../resonance/application/providers/resonance_providers.dart';
 import '../../../resonance/application/services/export_service.dart';
 import '../../../resonance/presentation/widgets/audio_entry_action_sheet.dart';
 import '../../application/providers/profile_providers.dart';
+import '../../application/services/app_update_coordinator.dart';
+import '../../domain/models/app_version.dart';
 import '../../domain/models/profile.dart';
 import '../widgets/appearance_mode_dialog.dart';
-import '../widgets/app_update_dialog.dart';
 import '../widgets/device_activation_dialog.dart';
 import '../widgets/glowing_avatar.dart';
 import '../widgets/profile_menu_item.dart';
@@ -32,7 +33,8 @@ class ProfileScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profileAsync = ref.watch(profileNotifierProvider);
-    final versionAsync = ref.watch(appVersionProvider);
+    final installedVersionAsync = ref.watch(installedAppVersionProvider);
+    final updateUi = ref.watch(appUpdateCoordinatorProvider);
     final appearanceMode = ref.watch(appAppearanceProvider);
     final isDarkMode = appearanceMode.isDark;
 
@@ -200,38 +202,15 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.system_update_outlined,
                             svgPath: AppIcons.send01,
                             title: '版本信息&检查更新',
-                            trailing: versionAsync.when(
-                              data:
-                                  (v) => Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        v.version,
-                                        style: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w400,
-                                          color: Color(0xFF000000),
-                                        ),
-                                      ),
-                                      if (v.hasUpdate)
-                                        Container(
-                                          width: 10,
-                                          height: 10,
-                                          margin: const EdgeInsets.only(
-                                            left: 4,
-                                          ),
-                                          decoration: const BoxDecoration(
-                                            color: AppColors.unreadDot,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                              loading: () => const SizedBox.shrink(),
-                              error: (_, __) => const SizedBox.shrink(),
+                            trailing: _buildVersionTrailing(
+                              installedVersionAsync,
+                              updateUi.hasUpdateAvailable,
                             ),
                             showDivider: false,
-                            onTap: () => _checkAppUpdate(context, ref),
+                            onTap:
+                                updateUi.isManualChecking
+                                    ? null
+                                    : () => _checkAppUpdate(context, ref),
                           ),
                         ],
                       ),
@@ -330,16 +309,41 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
+  Widget _buildVersionTrailing(
+    AsyncValue<AppVersion> installedVersionAsync,
+    bool hasUpdateAvailable,
+  ) {
+    const textStyle = TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w400,
+      color: Color(0xFF000000),
+    );
+
+    return installedVersionAsync.when(
+      data:
+          (installed) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(installed.version, style: textStyle),
+              if (hasUpdateAvailable)
+                Container(
+                  width: 10,
+                  height: 10,
+                  margin: const EdgeInsets.only(left: 4),
+                  decoration: const BoxDecoration(
+                    color: AppColors.unreadDot,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+            ],
+          ),
+      loading: () => const SizedBox.shrink(),
+      error: (_, __) => const SizedBox.shrink(),
+    );
+  }
+
   Future<void> _checkAppUpdate(BuildContext context, WidgetRef ref) async {
-    ref.invalidate(appVersionProvider);
-    try {
-      final version = await ref.read(appVersionProvider.future);
-      if (!context.mounted) return;
-      await presentAppUpdate(context, version);
-    } catch (_) {
-      if (!context.mounted) return;
-      OmaoToast.show(context, '检查更新失败，请稍后重试', isSuccess: false);
-    }
+    await ref.read(appUpdateCoordinatorProvider.notifier).runManualCheck(context);
   }
 
   Future<void> _exportAll(BuildContext context, WidgetRef ref) async {

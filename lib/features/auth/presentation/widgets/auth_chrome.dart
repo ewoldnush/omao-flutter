@@ -618,6 +618,10 @@ class AuthAgreementRow extends StatelessWidget {
     required this.onPrivacyTap,
   });
 
+  /// 勾选热区边长（不改变视觉圆点）。
+  static const double _checkboxHitSize = 48;
+  static const double _checkboxVisualSize = 14;
+
   final bool agreed;
   final VoidCallback onToggle;
   final VoidCallback onUserAgreementTap;
@@ -637,33 +641,39 @@ class AuthAgreementRow extends StatelessWidget {
           onTap: onToggle,
           child: ExcludeSemantics(
             child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: onToggle,
-              child: Container(
-                width: 14,
-                height: 14,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: agreed ? AuthPalette.link : AuthPalette.hint,
-                    width: 1,
+              child: SizedBox(
+                width: _checkboxHitSize,
+                height: _checkboxHitSize,
+                child: Center(
+                  child: Container(
+                    width: _checkboxVisualSize,
+                    height: _checkboxVisualSize,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: agreed ? AuthPalette.link : AuthPalette.hint,
+                        width: 1,
+                      ),
+                      color: agreed ? AuthPalette.link : Colors.transparent,
+                    ),
+                    child:
+                        agreed
+                            ? const Center(
+                              child: Icon(
+                                Icons.check_rounded,
+                                size: 11,
+                                color: Colors.white,
+                              ),
+                            )
+                            : null,
                   ),
-                  color: agreed ? AuthPalette.link : Colors.transparent,
                 ),
-                child:
-                    agreed
-                        ? const Center(
-                          child: Icon(
-                            Icons.check_rounded,
-                            size: 11,
-                            color: Colors.white,
-                          ),
-                        )
-                        : null,
               ),
             ),
           ),
         ),
-        const SizedBox(width: 8),
         Text.rich(
           TextSpan(
             style: TextStyle(
@@ -674,6 +684,7 @@ class AuthAgreementRow extends StatelessWidget {
             children: [
               const TextSpan(text: '我已阅读并同意'),
               WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
                 child: Semantics(
                   button: true,
                   label: '用户协议',
@@ -681,12 +692,19 @@ class AuthAgreementRow extends StatelessWidget {
                   onTap: onUserAgreementTap,
                   child: ExcludeSemantics(
                     child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
                       onTap: onUserAgreementTap,
-                      child: Text(
-                        '《用户协议》',
-                        style: AuthFonts.chineseTextStyle(
-                          fontSize: 10.5,
-                          color: AuthPalette.link,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 10,
+                        ),
+                        child: Text(
+                          '《用户协议》',
+                          style: AuthFonts.chineseTextStyle(
+                            fontSize: 10.5,
+                            color: AuthPalette.link,
+                          ),
                         ),
                       ),
                     ),
@@ -695,6 +713,7 @@ class AuthAgreementRow extends StatelessWidget {
               ),
               const TextSpan(text: '和'),
               WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
                 child: Semantics(
                   button: true,
                   label: '隐私政策',
@@ -702,12 +721,19 @@ class AuthAgreementRow extends StatelessWidget {
                   onTap: onPrivacyTap,
                   child: ExcludeSemantics(
                     child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
                       onTap: onPrivacyTap,
-                      child: Text(
-                        '《隐私政策》',
-                        style: AuthFonts.chineseTextStyle(
-                          fontSize: 10.5,
-                          color: AuthPalette.link,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 10,
+                        ),
+                        child: Text(
+                          '《隐私政策》',
+                          style: AuthFonts.chineseTextStyle(
+                            fontSize: 10.5,
+                            color: AuthPalette.link,
+                          ),
                         ),
                       ),
                     ),
