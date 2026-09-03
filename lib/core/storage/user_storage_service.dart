@@ -16,12 +16,52 @@ part 'user_storage_service.g.dart';
 
 final userStorageEpochProvider = StateProvider<int>((ref) => 0);
 
+typedef UserStorageDatabaseFactory = AppDatabase Function(File databaseFile);
+typedef UserStorageFactory = Future<UserStorageService> Function(String userId);
+
+/// 用户存储所需的环境能力。
+///
+/// 生产环境使用 [production]；测试可替换目录和数据库创建方式，而不改变
+/// 用户目录规则、迁移逻辑或 [UserStorageService] 的业务行为。
+class UserStorageDependencies {
+  const UserStorageDependencies({
+    required this.getDocumentsDirectory,
+    required this.openDatabase,
+  });
+
+  final Future<Directory> Function() getDocumentsDirectory;
+  final UserStorageDatabaseFactory openDatabase;
+
+  static const production = UserStorageDependencies(
+    getDocumentsDirectory: getApplicationDocumentsDirectory,
+    openDatabase: _openProductionDatabase,
+  );
+}
+
+AppDatabase _openProductionDatabase(File databaseFile) {
+  return AppDatabase(
+    NativeDatabase.createInBackground(
+      databaseFile,
+      setup: (db) {
+        db.execute('PRAGMA journal_mode=WAL');
+        db.execute('PRAGMA busy_timeout=5000');
+      },
+    ),
+  );
+}
+
+/// 创建用户存储的入口；测试可 override 为使用临时目录和内存数据库的工厂。
+final userStorageFactoryProvider = Provider<UserStorageFactory>((ref) {
+  return (userId) => UserStorageService.create(userId);
+});
+
 /// 管理用户隔离的存储路径和数据库生命周期。
 class UserStorageService {
-  UserStorageService._(this.userId, this._userRoot);
+  UserStorageService._(this.userId, this._userRoot, this._openDatabase);
 
   final String userId;
   final String _userRoot;
+  final UserStorageDatabaseFactory _openDatabase;
   AppDatabase? _db;
 
   String get userRoot => _userRoot;
@@ -38,14 +78,22 @@ class UserStorageService {
   }
 
   /// 创建用户目录结构 + 打开数据库。
-  static Future<UserStorageService> create(String userId) async {
-    final appDir = await getApplicationDocumentsDirectory();
+  static Future<UserStorageService> create(
+    String userId, {
+    UserStorageDependencies? dependencies,
+  }) async {
+    final environment = dependencies ?? UserStorageDependencies.production;
+    final appDir = await environment.getDocumentsDirectory();
     final userRoot = p.join(appDir.path, 'users', userId);
     AppLogger().info(
       '[UserStorage] create: userId=$userId, '
       'appDir=${appDir.path}, userRoot=$userRoot',
     );
-    final service = UserStorageService._(userId, userRoot);
+    final service = UserStorageService._(
+      userId,
+      userRoot,
+      environment.openDatabase,
+    );
     await service._initialize();
     return service;
   }
@@ -66,25 +114,14 @@ class UserStorageService {
       'dbExists=${await dbFile.exists()}, '
       'importsDir=$importDirectory',
     );
-    _db = AppDatabase(
-      NativeDatabase.createInBackground(
-        dbFile,
-        setup: (db) {
-          db.execute('PRAGMA journal_mode=WAL');
-          db.execute('PRAGMA busy_timeout=5000');
-        },
-      ),
-    );
+    _db = _openDatabase(dbFile);
 
     final pathResolver = MediaPathResolver(
       importDirectory: importDirectory,
       userRoot: _userRoot,
       avatarDirectory: avatarDirectory,
     );
-    await MediaPathMigration.repairStoredPaths(
-      _db!.resonanceDao,
-      pathResolver,
-    );
+    await MediaPathMigration.repairStoredPaths(_db!.resonanceDao, pathResolver);
 
     // await MediaPathDiagnostics.logUserStorageSnapshot(
     //   userId: userId,
@@ -171,7 +208,9 @@ class UserStorageNotifier extends _$UserStorageNotifier {
       // 关闭旧数据库
       await _current?.dispose();
 
-      final service = await UserStorageService.create(normalizedUserId);
+      final service = await ref.read(userStorageFactoryProvider)(
+        normalizedUserId,
+      );
       _current = service;
       state = AsyncData(service);
       _bumpEpoch('switchUser:$normalizedUserId:force=$force');

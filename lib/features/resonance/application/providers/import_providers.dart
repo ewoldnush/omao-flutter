@@ -12,8 +12,8 @@ import '../models/import_preview.dart';
 import '../../domain/models/audio_entry.dart';
 import '../../domain/models/import_result.dart';
 import '../../domain/models/subtitle.dart';
-import '../services/audio_analysis_service.dart';
 import '../services/import_service.dart';
+import 'audio_analysis_providers.dart';
 import 'resonance_providers.dart';
 
 part 'import_providers.g.dart';
@@ -112,7 +112,8 @@ class ImportState {
           clearCoverStagingDir
               ? null
               : (coverStagingDir ?? this.coverStagingDir),
-      coverImages: clearCoverImages ? const [] : (coverImages ?? this.coverImages),
+      coverImages:
+          clearCoverImages ? const [] : (coverImages ?? this.coverImages),
       importedEntries:
           clearImportedEntries
               ? const []
@@ -213,7 +214,10 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
   Future<void> pickZipForPreview({String? zipPassword}) async {
     final previousPreview = state.preview;
-    state = _importState(status: ImportStatus.picking, zipPassword: zipPassword);
+    state = _importState(
+      status: ImportStatus.picking,
+      zipPassword: zipPassword,
+    );
 
     try {
       final importSvc = await ref.read(importServiceProvider.future);
@@ -263,8 +267,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     if (preview == null) return;
 
     final updatedItems = preview.items
-        .map((item) =>
-            item.selectable ? item.copyWith(selected: true) : item)
+        .map((item) => item.selectable ? item.copyWith(selected: true) : item)
         .toList(growable: false);
 
     state = state.copyWith(
@@ -278,8 +281,10 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     if (preview == null) return;
 
     final updatedItems = preview.items
-        .map((item) =>
-            item.selectable ? item.copyWith(selected: !item.selected) : item)
+        .map(
+          (item) =>
+              item.selectable ? item.copyWith(selected: !item.selected) : item,
+        )
         .toList(growable: false);
 
     state = state.copyWith(
@@ -333,8 +338,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         final staged = await importSvc.stageCoverMatchImages(
           outcome.coverMatchImagePaths,
         );
-        coverStagingDir =
-            staged.directory.isEmpty ? null : staged.directory;
+        coverStagingDir = staged.directory.isEmpty ? null : staged.directory;
         coverImages = staged.paths
             .map((path) => ImportCoverImageItem(id: path, path: path))
             .toList(growable: false);
@@ -362,10 +366,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     } catch (e) {
       final importSvc = await ref.read(importServiceProvider.future);
       await importSvc.cleanupImportArtifacts(preview: preview);
-      state = state.copyWith(
-        status: ImportStatus.error,
-        error: '$e',
-      );
+      state = state.copyWith(status: ImportStatus.error, error: '$e');
     }
   }
 
@@ -447,7 +448,8 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
           if (entry == null) continue;
 
           final oldCover = entry.coverPath;
-          if (oldCover != null && p.normalize(oldCover) != p.normalize(destCoverPath)) {
+          if (oldCover != null &&
+              p.normalize(oldCover) != p.normalize(destCoverPath)) {
             await _deleteFileIfExists(oldCover);
           }
 
@@ -537,9 +539,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
   /// 结果页按钮：清理封面暂存并重置状态。
   Future<void> finishImportSession() async {
-    await _cleanupImportTempArtifacts(
-      coverStagingDir: state.coverStagingDir,
-    );
+    await _cleanupImportTempArtifacts(coverStagingDir: state.coverStagingDir);
     state = _importState(status: ImportStatus.idle);
   }
 
@@ -553,7 +553,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     final repo = ref.read(resonanceRepositoryProvider);
     final fileManager = ref.read(fileManagerProvider);
     final importDir = fileManager.getImportDirectory();
-    final analysisService = AudioAnalysisService();
+    final analysisService = ref.read(audioAnalysisServiceProvider);
 
     () async {
       for (final entryId in entryIds) {

@@ -9,25 +9,29 @@ import 'api_endpoints.dart';
 
 part 'session_heartbeat.g.dart';
 
+/// 心跳检查间隔。生产环境固定 30 秒；测试可 override 为短间隔。
+final sessionHeartbeatIntervalProvider = Provider<Duration>(
+  (_) => const Duration(seconds: 30),
+);
+
 /// Periodically checks session validity by calling a lightweight API.
 /// When the server returns 401 (e.g. user logged in on another device),
 /// the [AuthInterceptor] triggers [forceLogout] automatically.
 @Riverpod(keepAlive: true)
 class SessionHeartbeat extends _$SessionHeartbeat {
-  static const _interval = Duration(seconds: 30);
-
   Timer? _timer;
 
   @override
   void build() {
     final authState = ref.watch(authNotifierProvider);
     final isLoggedIn = authState.valueOrNull != null;
+    final interval = ref.watch(sessionHeartbeatIntervalProvider);
 
     _timer?.cancel();
     _timer = null;
 
     if (isLoggedIn) {
-      _timer = Timer.periodic(_interval, (_) => _check());
+      _timer = Timer.periodic(interval, (_) => _check());
     }
 
     ref.onDispose(() {
@@ -38,9 +42,7 @@ class SessionHeartbeat extends _$SessionHeartbeat {
 
   Future<void> _check() async {
     try {
-      await ref.read(apiClientProvider).get(
-        ApiEndpoints.getCurrentUserInfo,
-      );
+      await ref.read(apiClientProvider).get(ApiEndpoints.getCurrentUserInfo);
     } catch (e) {
       // 401 is handled by AuthInterceptor → forceLogout.
       // Other errors (network, timeout) are harmless — just skip.

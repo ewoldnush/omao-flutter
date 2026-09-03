@@ -12,8 +12,8 @@ import '../../../../core/storage/file_manager.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../domain/models/player_state.dart';
 import '../../domain/models/signal_timeline.dart';
-import '../services/audio_analysis_service.dart';
 import '../services/signal_sync_service.dart';
+import 'audio_analysis_providers.dart';
 import 'player_providers.dart';
 import 'resonance_providers.dart';
 
@@ -126,7 +126,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       ref.read(signalAnalysisStatusProvider.notifier).state =
           SignalAnalysisStatus.analyzing;
       try {
-        final analysisService = AudioAnalysisService();
+        final analysisService = ref.read(audioAnalysisServiceProvider);
         final fileManager = ref.read(fileManagerProvider);
         final generatedPath = await analysisService.analyzeAndSave(
           audioFilePath: entry.filePath,
