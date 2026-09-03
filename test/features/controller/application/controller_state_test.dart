@@ -1,0 +1,142 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
+import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
+import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:riverpod/riverpod.dart';
+
+import '../../../support/test_database.dart';
+
+void main() {
+  late _ControllerHarness harness;
+
+  setUp(() => harness = _ControllerHarness());
+  tearDown(() => harness.dispose());
+
+  test('controller.favorite-slot.select-updates-player', () async {
+    final waveform = _waveform;
+    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+
+    notifier.selectVibrationWaveform(waveform);
+    notifier.setVibrationIntensity(47);
+
+    expect(
+      harness.container
+          .read(controllerStateNotifierProvider)
+          .selectedVibrationWaveform,
+      waveform,
+    );
+    expect(harness.player.vibrationWaveform, waveform);
+    expect(harness.player.isPlaying, isTrue);
+  });
+
+  test('controller.connection.disconnected-resets-intensity', () async {
+    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    notifier.selectVibrationWaveform(_waveform);
+    notifier.setSwingIntensity(30);
+    notifier.setVibrationIntensity(60);
+    expect(harness.player.isPlaying, isTrue);
+
+    // 让 Riverpod 完成 connectionState stream 的首次订阅；真实应用中该订阅
+    // 在控制器状态创建后持续存在。
+    await Future<void>.delayed(Duration.zero);
+    harness.manager.emitDisconnected();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    final state = harness.container.read(controllerStateNotifierProvider);
+    expect(state.swingIntensity, 0);
+    expect(state.vibrationIntensity, 0);
+    expect(harness.player.isPlaying, isFalse);
+    expect(harness.player.swingWaveform, isNull);
+    expect(harness.player.vibrationWaveform, isNull);
+  });
+}
+
+const _waveform = Waveform(
+  id: 7,
+  name: '常用波形',
+  channel: WaveformChannel.vibration,
+  isBuiltIn: false,
+  keyframes: [WaveformKeyframe(timeMs: 0, value: 60)],
+);
+
+class _ControllerHarness {
+  _ControllerHarness()
+    : database = TestDatabase(),
+      manager = _TestBleConnectionManager() {
+    repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    final arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    player = WaveformPlayerService(arbitrator);
+    container = ProviderContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        waveformsProvider.overrideWith((ref) async => const [_waveform]),
+        favoriteSlotsProvider.overrideWith((ref) async => const []),
+        bleConnectionManagerProvider.overrideWithValue(manager),
+        waveformPlayerServiceProvider.overrideWithValue(player),
+        waveformUsageLogServiceProvider.overrideWithValue(
+          WaveformUsageLogService(
+            repository: repository,
+            apiClient: ApiClient(Dio()),
+            bleConnectionManager: manager,
+          ),
+        ),
+      ],
+    );
+    _arbitrator = arbitrator;
+    _subscription = container.listen(controllerStateNotifierProvider, (_, __) {});
+  }
+
+  final TestDatabase database;
+  final _TestBleConnectionManager manager;
+  late final ControllerRepositoryImpl repository;
+  late final WaveformPlayerService player;
+  late final ProviderContainer container;
+  late final BleSignalArbitrator _arbitrator;
+  late final ProviderSubscription<ControllerUiState> _subscription;
+
+  Future<void> dispose() async {
+    _subscription.close();
+    container.dispose();
+    player.dispose();
+    _arbitrator.dispose();
+    manager.dispose();
+    await database.close();
+  }
+}
+
+class _TestBleConnectionManager extends BleConnectionManager {
+  final _states = StreamController<BleConnectionState>.broadcast();
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  Stream<BleConnectionState> get connectionStateStream => _states.stream;
+
+  void emitDisconnected() => _states.add(BleConnectionState.disconnected);
+
+  @override
+  Future<void> writePayload(Uint8List payload) async {}
+
+  @override
+  void dispose() {
+    _states.close();
+  }
+}

@@ -1,0 +1,114 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
+import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/waveform.dart';
+
+import '../../../support/test_database.dart';
+
+const _fixturePath =
+    'test/features/controller/fixtures/custom_waveform_output_baseline.json';
+
+void main() {
+  testWidgets('controller.waveform.custom.output-matches-baseline', (
+    tester,
+  ) async {
+    final database = TestDatabase();
+    addTearDown(database.close);
+    final repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    final fixture = jsonDecode(File(_fixturePath).readAsStringSync())
+        as Map<String, dynamic>;
+    final definition = fixture['waveform'] as Map<String, dynamic>;
+    final id = await repository.saveWaveform(
+      Waveform(
+        id: 0,
+        name: definition['name'] as String,
+        channel: WaveformChannel.values.byName(definition['channel'] as String),
+        durationMs: definition['durationMs'] as int,
+        isBuiltIn: false,
+        keyframes: [
+          for (final raw in (definition['keyframes'] as List))
+            WaveformKeyframe(
+              timeMs: (raw as List)[0] as int,
+              value: raw[1] as int,
+            ),
+        ],
+      ),
+    );
+    final waveform = await repository.getWaveformById(id);
+    expect(waveform, isNotNull);
+
+    final harness = _OutputHarness();
+    harness.player.update(
+      swingWaveform: null,
+      vibrationWaveform: waveform,
+      swingIntensity: 0,
+      vibrationIntensity: fixture['strength'] as int,
+    );
+
+    final writes = <String>[];
+    for (var elapsedMs = 200; elapsedMs <= 1200; elapsedMs += 200) {
+      final count = harness.payloads.length;
+      await tester.pump(const Duration(milliseconds: 200));
+      writes.addAll(
+        harness.payloads
+            .skip(count)
+            .map((payload) => '$elapsedMs:$payload'),
+      );
+    }
+
+    expect(writes, (fixture['traces'] as List).cast<String>());
+    harness.dispose();
+  });
+}
+
+class _OutputHarness {
+  _OutputHarness() {
+    manager = _RecordingBleConnectionManager();
+    arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    player = WaveformPlayerService(arbitrator);
+  }
+
+  late final _RecordingBleConnectionManager manager;
+  late final BleSignalArbitrator arbitrator;
+  late final WaveformPlayerService player;
+
+  List<String> get payloads => manager.payloads;
+
+  void dispose() {
+    player.dispose();
+    arbitrator.dispose();
+  }
+}
+
+class _RecordingBleConnectionManager extends BleConnectionManager {
+  _RecordingBleConnectionManager();
+  final List<String> payloads = [];
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  Stream<BleConnectionState> get connectionStateStream => const Stream.empty();
+
+  @override
+  Future<void> writePayload(Uint8List payload) async {
+    payloads.add(
+      payload.map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase()).join(),
+    );
+  }
+}
