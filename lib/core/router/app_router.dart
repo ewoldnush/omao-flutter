@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../logging/app_logger.dart';
 import '../../features/auth/application/providers/auth_providers.dart';
 import '../../features/auth/presentation/screens/forgot_password_screen.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
@@ -57,6 +58,11 @@ GoRouter appRouter(Ref ref) {
     navigatorKey: rootNavigatorKey,
     initialLocation: debugInitialLocation ?? '/startup',
     refreshListenable: notifier,
+    onException: (_, state, __) {
+      // GoRouter 在 onException 后会保留当前 RouterDelegate 配置。
+      // App 内部误跳转到未知地址时不打断用户，也不展示默认错误页。
+      AppLogger().warning('[Router] ignored unknown route: ${state.uri}');
+    },
     routes: [
       GoRoute(
         path: '/startup',
