@@ -28,13 +28,6 @@ class FileManager {
     return totalSize;
   }
 
-  Future<void> clearCache() async {
-    final cacheDir = Directory(_importDir);
-    if (await cacheDir.exists()) {
-      await cacheDir.delete(recursive: true);
-      await cacheDir.create(recursive: true);
-    }
-  }
 }
 
 @Riverpod(keepAlive: true)
