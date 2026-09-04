@@ -17,6 +17,19 @@ class MainActivity : AudioServiceActivity() {
 
     override fun shouldDestroyEngineWithHost(): Boolean = false
 
+    /**
+     * Flutter 已无可回退路由时的兜底处理。
+     *
+     * 默认行为是 finish 掉本 Activity，但 UnityPlayerHostActivity 在用户进过剧情后会一直
+     * 压在返回栈下方，finish 会让 Unity 重新显示。改为把整个 task 移到后台，返回栈保持
+     * MainActivity 在栈顶，再次回到应用时仍停在 Flutter 页面。
+     */
+    override fun popSystemNavigator(): Boolean {
+        val moved = moveTaskToBack(true)
+        Log.d(tag, "popSystemNavigator moveTaskToBack=$moved")
+        return moved
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         // Keep the cached engine, MethodChannels, and Dart isolate alive while
         // UnityPlayerHostActivity is in the foreground.

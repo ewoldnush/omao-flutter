@@ -1,4 +1,5 @@
-﻿import 'dart:async';
+import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -7,11 +8,23 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../logging/app_logger.dart';
 import 'ble_device_protocol.dart';
+import 'ble_signal_transport.dart';
+import 'gatt_command_queue.dart';
 import 'models/ble_device.dart';
 
 part 'ble_connection_manager.g.dart';
 
-enum BleConnectionState { disconnected, connecting, connected, disconnecting }
+enum BleConnectionState {
+  disconnected,
+  connecting,
+  discovering,
+  ready,
+  degraded,
+  reconnecting,
+  disconnecting,
+}
+
+enum BleDisconnectReason { userDisconnect, linkLost, recoveryReset, dispose }
 
 class BleScanException implements Exception {
   const BleScanException(this.message);
@@ -23,8 +36,23 @@ class BleScanException implements Exception {
 }
 
 /// Manages BLE scanning, connection, and disconnection.
-class BleConnectionManager {
+class BleConnectionManager implements BleSignalTransport {
   static const _tag = 'BleConnectionManager';
+
+  /// 连续写失败达到该次数才考虑降级，单次失败视为瞬时抖动。
+  static const _maxConsecutiveWriteFailures = 3;
+
+  /// 单个 GATT 读/订阅操作的超时，避免设备无响应时阻塞整条串行队列。
+  static const _gattOperationTimeout = Duration(seconds: 3);
+  static const _serviceDiscoveryTimeout = Duration(seconds: 10);
+
+  /// 信号通路丢失后的原地恢复退避序列，用尽仍失败则真断开链路。
+  static const _signalPathRecoveryDelays = <Duration>[
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+  ];
+  static const _maxRecoveryCyclesPerIntent = 3;
+  static const _connectionIntentLifetime = Duration(minutes: 10);
 
   BluetoothDevice? _connectedDevice;
   BluetoothCharacteristic? _writeCharacteristic;
@@ -37,6 +65,23 @@ class BleConnectionManager {
 
   StreamSubscription<BluetoothConnectionState>? _connectionSub;
   StreamSubscription<List<int>>? _notifySub;
+  final List<StreamSubscription<List<int>>> _deviceInfoSubs =
+      <StreamSubscription<List<int>>>[];
+
+  final GattCommandQueue _gattQueue = GattCommandQueue();
+  bool _hasLoggedGattBusySkip = false;
+
+  int _consecutiveWriteFailures = 0;
+  Future<bool>? _recoveryInFlight;
+  Future<void> _supervisorTail = Future<void>.value();
+
+  /// 连接代数，用于让上一轮连接残留的平台事件失效。
+  int _connectionGeneration = 0;
+  int _connectionSessionId = 0;
+  int _intentGeneration = 0;
+  _ConnectionIntent? _connectionIntent;
+  BleConnectionState _state = BleConnectionState.disconnected;
+  final Random _recoveryJitter = Random();
 
   BleDevice? _currentDevice;
   BleDevice? _lastKnownDevice;
@@ -45,6 +90,8 @@ class BleConnectionManager {
 
   Stream<BleConnectionState> get connectionStateStream =>
       _connectionStateController.stream;
+
+  BleConnectionState get connectionState => _state;
 
   /// 设备上报信息流（电池、档位等）
   Stream<Map<String, dynamic>> get deviceInfoStream =>
@@ -56,10 +103,20 @@ class BleConnectionManager {
   /// container switches that drop the GATT session.
   BleDevice? get lastKnownDevice => _lastKnownDevice;
 
+  bool get hasConnectionIntent => _connectionIntent != null;
+
   /// 已连接设备的序列号（如 DVS251NRWWST20250930001）
   String? get deviceSerialNumber => _deviceSerialNumber;
 
-  bool get isConnected => _connectedDevice != null;
+  /// 物理链路是否仍在。仅供内部恢复流程判断，不代表可以发信。
+  @override
+  bool get hasActiveLink => _connectedDevice != null;
+
+  /// 对外的「已连接」语义 = 链路在 **且** 信号通路可用。
+  /// 平台仍报连接但特征句柄丢失时按未连接对外呈现，避免用户以为能下发强度。
+  @override
+  bool get isConnected =>
+      _connectedDevice != null && _writeCharacteristic != null;
 
   Map<String, dynamic> get lastDeviceInfo =>
       Map<String, dynamic>.unmodifiable(_lastDeviceInfo);
@@ -231,48 +288,123 @@ class BleConnectionManager {
     await FlutterBluePlus.stopScan();
   }
 
-  /// 连接指定设备
-  Future<void> connect(BleDevice device) async {
-    _connectionStateController.add(BleConnectionState.connecting);
+  /// Creates an in-memory user-authorized connection intent and connects.
+  /// App restarts intentionally lose this intent, so background flows cannot
+  /// reconnect merely because a persisted device binding exists.
+  Future<void> requestConnect(BleDevice device) {
+    final intent = _ConnectionIntent(
+      generation: ++_intentGeneration,
+      device: device,
+    );
+    _connectionIntent = intent;
+    _lastKnownDevice = device;
+    return _runSupervisor(
+      () => _connectLocked(device, intent, isRecovery: false),
+    );
+  }
+
+  /// Backwards-compatible user initiated entry point.
+  Future<void> connect(BleDevice device) => requestConnect(device);
+
+  Future<void> _connectLocked(
+    BleDevice device,
+    _ConnectionIntent intent, {
+    required bool isRecovery,
+  }) async {
+    if (isConnected && _currentDevice?.id == device.id) {
+      AppLogger().info(
+        '$_tag: [BT-Sync] connect skipped, already ready device=${device.name}',
+      );
+      _transition(BleConnectionState.ready, reason: 'alreadyReady');
+      return;
+    }
+
+    if (_connectedDevice != null) {
+      await _disconnectLocked(BleDisconnectReason.recoveryReset);
+    }
+
+    _assertIntent(intent);
+    _transition(
+      isRecovery
+          ? BleConnectionState.reconnecting
+          : BleConnectionState.connecting,
+      reason: isRecovery ? 'authorizedRecovery' : 'userConnect',
+    );
     AppLogger().info('$_tag: connecting to ${device.name} (${device.id})');
 
+    // 旧订阅必须先取消，否则上一轮设备的 disconnected 事件会把新连接一并清掉。
+    await _connectionSub?.cancel();
+    _connectionSub = null;
+    final generation = ++_connectionGeneration;
+    BluetoothDevice? btDevice;
+
     try {
-      final btDevice = BluetoothDevice.fromId(device.id);
+      btDevice = BluetoothDevice.fromId(device.id);
 
       await btDevice.connect(
         autoConnect: false,
         timeout: const Duration(seconds: 15),
       );
+      _assertIntent(intent);
 
       _connectedDevice = btDevice;
       _currentDevice = device.copyWith(isConnected: true);
-      _lastKnownDevice = device;
       _lastDeviceInfo = {'deviceName': device.name};
+      _consecutiveWriteFailures = 0;
 
       _connectionSub = btDevice.connectionState.listen((state) {
+        if (generation != _connectionGeneration) {
+          AppLogger().info(
+            '$_tag: [BT-Sync] ignore stale connectionState=$state '
+            'generation=$generation current=$_connectionGeneration',
+          );
+          return;
+        }
         AppLogger().info(
           '$_tag: [BT-Sync] platform connectionState=$state '
           'device=${device.name} ts=${DateTime.now().toIso8601String()}',
         );
         if (state == BluetoothConnectionState.disconnected) {
-          _onDisconnected();
+          _onPlatformDisconnected(generation);
         }
       });
 
-      await _discoverAndSetupServices(btDevice);
+      _transition(BleConnectionState.discovering, reason: 'linkConnected');
+      await _discoverAndSetupServices(btDevice, generation);
+      _assertIntent(intent);
+      if (generation != _connectionGeneration ||
+          _writeCharacteristic == null ||
+          _state == BleConnectionState.degraded) {
+        throw StateError('GATT setup completed without a valid write path');
+      }
 
-      _connectionStateController.add(BleConnectionState.connected);
+      _connectionSessionId++;
+      _transition(BleConnectionState.ready, reason: 'gattReady');
       AppLogger().info(
         '$_tag: [BT-Sync] connected to ${device.name} '
         'write=${_writeCharacteristic != null} notify=${_notifyCharacteristic != null} '
+        'session=$_connectionSessionId generation=$generation '
         'ts=${DateTime.now().toIso8601String()}',
       );
-    } catch (e) {
+    } catch (e, stackTrace) {
       AppLogger().error('$_tag: connection failed', error: e);
-      _connectedDevice = null;
-      _currentDevice = null;
-      _lastDeviceInfo = <String, dynamic>{};
-      _connectionStateController.add(BleConnectionState.disconnected);
+      _connectionGeneration++;
+      await _connectionSub?.cancel();
+      _connectionSub = null;
+      // A physical link can exist even when discovery/setup failed. Explicitly
+      // release it so the peripheral can advertise again.
+      try {
+        await btDevice?.disconnect();
+      } catch (disconnectError, disconnectStackTrace) {
+        AppLogger().error(
+          '$_tag: cleanup disconnect after setup failure failed',
+          error: disconnectError,
+          stackTrace: disconnectStackTrace,
+        );
+      }
+      await _clearConnectionFields(clearCurrentDevice: true);
+      _transition(BleConnectionState.disconnected, reason: 'connectFailed');
+      AppLogger().debug('$_tag: connect failure stackTrace=$stackTrace');
       rethrow;
     }
   }
@@ -281,110 +413,199 @@ class BleConnectionManager {
   /// the link looks connected but characteristics were cleared, or reconnects
   /// the last known device after an implicit disconnect.
   Future<bool> ensureReadyForSignals() async {
-    if (isConnected) {
-      if (_writeCharacteristic != null) {
-        return true;
-      }
+    if (isConnected) return true;
 
+    final intent = _connectionIntent;
+    if (intent == null) {
       AppLogger().info(
-        '$_tag: [BT-Sync] ensureReadyForSignals rediscover services '
-        'device=${_currentDevice?.name}',
+        '$_tag: [BT-Sync] ensureReadyForSignals denied, no user intent',
       );
-      try {
-        await _discoverAndSetupServices(_connectedDevice!);
-        if (_writeCharacteristic != null) {
-          _connectionStateController.add(BleConnectionState.connected);
-          return true;
-        }
-      } catch (error, stackTrace) {
-        AppLogger().error(
-          '$_tag: [BT-Sync] service rediscovery failed: $error',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
-      _onDisconnected();
-    }
-
-    final device = _lastKnownDevice;
-    if (device == null) {
-      AppLogger().info('$_tag: [BT-Sync] ensureReadyForSignals no last device');
       return false;
     }
 
-    AppLogger().info(
-      '$_tag: [BT-Sync] ensureReadyForSignals reconnect ${device.name}',
-    );
+    final existing = _recoveryInFlight;
+    if (existing != null) return existing;
+
+    final recovery = _runSupervisor(() => _recoverLocked(intent));
+    _recoveryInFlight = recovery;
     try {
-      await connect(device);
-      return _writeCharacteristic != null;
-    } catch (error, stackTrace) {
-      AppLogger().error(
-        '$_tag: [BT-Sync] ensureReadyForSignals reconnect failed: $error',
-        error: error,
-        stackTrace: stackTrace,
-      );
-      return false;
+      return await recovery;
+    } finally {
+      if (identical(_recoveryInFlight, recovery)) {
+        _recoveryInFlight = null;
+      }
     }
   }
 
-  /// 断开当前连接
-  Future<void> disconnect() async {
-    if (_connectedDevice == null) return;
-    _connectionStateController.add(BleConnectionState.disconnecting);
-    AppLogger().info('$_tag: disconnecting');
+  Future<void> requestDisconnect({
+    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+  }) {
+    if (reason == BleDisconnectReason.userDisconnect ||
+        reason == BleDisconnectReason.dispose) {
+      _connectionIntent = null;
+      _intentGeneration++;
+    }
+    _connectionGeneration++;
+    _gattQueue.cancelPending();
+    return _runSupervisor(() => _disconnectLocked(reason));
+  }
+
+  /// Backwards-compatible user initiated disconnect entry point.
+  Future<void> disconnect() => requestDisconnect();
+
+  Future<void> _disconnectLocked(BleDisconnectReason reason) async {
+    _connectionGeneration++;
+    final device = _connectedDevice;
+    if (device == null) {
+      await _clearConnectionFields();
+      _transition(BleConnectionState.disconnected, reason: reason.name);
+      return;
+    }
+    _transition(BleConnectionState.disconnecting, reason: reason.name);
+    AppLogger().info('$_tag: disconnecting reason=${reason.name}');
 
     try {
       await _notifySub?.cancel();
       _notifySub = null;
-      await _connectedDevice?.disconnect();
+      await device.disconnect();
     } catch (e) {
       AppLogger().error('$_tag: disconnect error', error: e);
     } finally {
-      _onDisconnected();
+      await _clearConnectionFields();
+      _transition(BleConnectionState.disconnected, reason: reason.name);
     }
   }
 
   /// 写入原始蓝牙负载
-  Future<void> writePayload(Uint8List payload) async {
-    if (_connectedDevice == null || _writeCharacteristic == null) {
+  @override
+  Future<bool> writePayload(
+    Uint8List payload, {
+    bool isSafetyStop = false,
+  }) async {
+    if (_connectedDevice == null ||
+        (!isSafetyStop && _writeCharacteristic == null)) {
       AppLogger().info(
         '$_tag: [BT-Sync] skip writePayload '
         'connected=${_connectedDevice != null} '
         'hasWrite=${_writeCharacteristic != null} '
         'payloadLen=${payload.length}',
       );
-      return;
+      return false;
     }
 
+    final generation = _connectionGeneration;
+    Future<bool> performWrite() async {
+      if (generation != _connectionGeneration) return false;
+      final writeCharacteristic = _writeCharacteristic;
+      if (writeCharacteristic == null) return false;
+      try {
+        final withoutResponse =
+            writeCharacteristic.properties.writeWithoutResponse;
+        await writeCharacteristic
+            .write(payload.toList(), withoutResponse: withoutResponse)
+            .timeout(_gattOperationTimeout);
+        if (generation != _connectionGeneration) return false;
+        _consecutiveWriteFailures = 0;
+        return true;
+      } catch (e, stackTrace) {
+        await _handleWriteFailure(e, stackTrace);
+        return false;
+      }
+    }
+
+    final Future<bool>? queued;
+    if (isSafetyStop) {
+      queued = _gattQueue.run<bool>(
+        type: 'safetyStop',
+        priority: GattCommandPriority.safety,
+        action: performWrite,
+        onLog: _logGattCommand,
+      );
+    } else {
+      queued = _gattQueue.tryRun<bool>(
+        type: 'write',
+        action: performWrite,
+        onLog: _logGattCommand,
+      );
+    }
+
+    if (queued == null) {
+      if (!_hasLoggedGattBusySkip) {
+        _hasLoggedGattBusySkip = true;
+        AppLogger().info(
+          '$_tag: [BT-Sync] skip normal writePayload, gatt queue busy',
+        );
+      }
+      return false;
+    }
+    _hasLoggedGattBusySkip = false;
     try {
-      final writeCharacteristic = _writeCharacteristic!;
-      final withoutResponse =
-          writeCharacteristic.properties.writeWithoutResponse;
-      // AppLogger().debug(
-      //   '$_tag: write payload=${payload.toList()} '
-      //   'char=${writeCharacteristic.uuid.str} '
-      //   'withoutResponse=$withoutResponse '
-      //   'write=${writeCharacteristic.properties.write} '
-      //   'writeWithoutResponse=${writeCharacteristic.properties.writeWithoutResponse}',
-      // );
-      await writeCharacteristic.write(
-        payload.toList(),
-        withoutResponse: withoutResponse,
-      );
-    } catch (e, stackTrace) {
-      AppLogger().error(
-        '$_tag: write failed',
-        error: e,
-        stackTrace: stackTrace,
-      );
-      _onDisconnected();
+      return await queued;
+    } on GattCommandCancelled {
+      // A disconnect/dispose cancels queued safety stops. At this transport
+      // boundary cancellation means the packet was not sent, rather than an
+      // application error that a periodic sender needs to surface.
+      AppLogger().info('$_tag: write cancelled while disconnecting');
+      return false;
     }
   }
 
+  /// 写失败不再等同于断连：先容忍瞬时抖动，达到阈值后以平台连接状态为准，
+  /// 链路仍在则尝试刷新特征句柄，确认掉线才走断连流程。
+  Future<void> _handleWriteFailure(Object error, StackTrace stackTrace) async {
+    _consecutiveWriteFailures++;
+
+    if (_consecutiveWriteFailures < _maxConsecutiveWriteFailures) {
+      AppLogger().info(
+        '$_tag: [BT-Sync] write failed '
+        '($_consecutiveWriteFailures/$_maxConsecutiveWriteFailures), '
+        'tolerated: $error',
+      );
+      return;
+    }
+
+    AppLogger().error(
+      '$_tag: write failed $_consecutiveWriteFailures times consecutively',
+      error: error,
+      stackTrace: stackTrace,
+    );
+
+    if (!_isLinkAliveOnPlatform()) {
+      AppLogger().warning(
+        '$_tag: [BT-Sync] platform reports link down, treating as disconnected',
+      );
+      _onPlatformDisconnected(_connectionGeneration);
+      return;
+    }
+
+    AppLogger().warning(
+      '$_tag: [BT-Sync] link still alive, degrading signal path',
+    );
+    _consecutiveWriteFailures = 0;
+    _writeCharacteristic = null;
+    _notifyCharacteristic = null;
+    _transition(BleConnectionState.degraded, reason: 'writeFailureThreshold');
+    // Never await recovery from inside the GATT consumer itself.
+    unawaited(ensureReadyForSignals());
+  }
+
+  /// 以平台连接状态为准判断链路是否还活着，而非仅凭一次写异常。
+  bool _isLinkAliveOnPlatform() {
+    final device = _connectedDevice;
+    if (device == null) {
+      return false;
+    }
+    return device.isConnected;
+  }
+
   void dispose() {
+    _connectionIntent = null;
+    _intentGeneration++;
+    _connectionGeneration++;
+    _gattQueue.cancelPending();
     _connectionSub?.cancel();
     _notifySub?.cancel();
+    unawaited(_cancelDeviceInfoSubs());
     _connectedDevice?.disconnect();
     _connectionStateController.close();
     _deviceInfoController.close();
@@ -416,10 +637,26 @@ class BleConnectionManager {
     return nameMatch;
   }
 
-  Future<void> _discoverAndSetupServices(BluetoothDevice device) async {
-    final services = await device.discoverServices();
+  Future<void> _discoverAndSetupServices(
+    BluetoothDevice device,
+    int generation,
+  ) async {
+    // Invalidate handles before discovery starts. A thrown discovery must not
+    // leave a characteristic from the previous connection generation usable.
     _writeCharacteristic = null;
     _notifyCharacteristic = null;
+    await _cancelDeviceInfoSubs();
+
+    final services = await _gattQueue.run<List<BluetoothService>>(
+      type: 'discover',
+      action: () => device.discoverServices().timeout(_serviceDiscoveryTimeout),
+      onLog: _logGattCommand,
+    );
+    if (generation != _connectionGeneration) {
+      throw const GattCommandCancelled();
+    }
+    BluetoothCharacteristic? discoveredWrite;
+    BluetoothCharacteristic? discoveredNotify;
 
     for (final service in services) {
       final serviceUuid = service.uuid.str128.toUpperCase();
@@ -433,10 +670,10 @@ class BleConnectionManager {
 
         if (isTargetService) {
           if (_matchesUuid(uuid, BleDeviceProtocol.writeCharacteristicUuid)) {
-            _writeCharacteristic = char;
+            discoveredWrite = char;
           }
           if (_matchesUuid(uuid, BleDeviceProtocol.notifyCharacteristicUuid)) {
-            _notifyCharacteristic = char;
+            discoveredNotify = char;
           }
         }
       }
@@ -444,14 +681,30 @@ class BleConnectionManager {
 
     AppLogger().info(
       '$_tag: service discovery '
-      'write=${_writeCharacteristic != null} '
-      'notify=${_notifyCharacteristic != null}',
+      'write=${discoveredWrite != null} notify=${discoveredNotify != null} '
+      'generation=$generation',
     );
+    // Publish only the handle discovered for this generation. This must happen
+    // before notify/info setup so a queued safety stop can run immediately
+    // after the discover command instead of waiting for optional metadata.
+    _writeCharacteristic = discoveredWrite;
 
-    if (_notifyCharacteristic != null) {
+    if (discoveredNotify != null) {
       try {
-        await _notifyCharacteristic!.setNotifyValue(true);
-        _notifySub = _notifyCharacteristic!.lastValueStream.listen(
+        await _notifySub?.cancel();
+        _notifySub = null;
+        await _gattQueue.run<void>(
+          type: 'setNotify:${discoveredNotify.uuid.str}',
+          action:
+              () => discoveredNotify!
+                  .setNotifyValue(true)
+                  .timeout(_gattOperationTimeout),
+          onLog: _logGattCommand,
+        );
+        if (generation != _connectionGeneration) {
+          throw const GattCommandCancelled();
+        }
+        _notifySub = discoveredNotify.lastValueStream.listen(
           _onCharacteristicNotified,
         );
       } catch (e, stackTrace) {
@@ -463,14 +716,21 @@ class BleConnectionManager {
           error: e,
           stackTrace: stackTrace,
         );
-        _notifyCharacteristic = null;
+        discoveredNotify = null;
       }
     }
 
-    _readDeviceInfo(services);
+    await _readDeviceInfo(services);
+    if (generation != _connectionGeneration) {
+      throw const GattCommandCancelled();
+    }
+    _writeCharacteristic = discoveredWrite;
+    _notifyCharacteristic = discoveredNotify;
   }
 
-  void _readDeviceInfo(List<BluetoothService> services) {
+  /// 逐个串行读取/订阅设备信息特征。并发发起会与服务发现、周期发包争抢
+  /// 同一条 GATT 队列，导致间歇性失败。
+  Future<void> _readDeviceInfo(List<BluetoothService> services) async {
     for (final service in services) {
       for (final char in service.characteristics) {
         final uuid = char.uuid.str128.toUpperCase();
@@ -481,18 +741,15 @@ class BleConnectionManager {
           BleDeviceProtocol.serialNumberCharacteristicUuid,
         )) {
           if (char.properties.read) {
-            char
-                .read()
-                .then((value) {
-                  if (value.isNotEmpty) {
-                    _deviceSerialNumber = String.fromCharCodes(value).trim();
-                    AppLogger().info(
-                      '$_tag: device serial number: $_deviceSerialNumber',
-                    );
-                  }
-                })
-                .catchError((_) {});
+            final value = await _safeRead(char);
+            if (value != null && value.isNotEmpty) {
+              _deviceSerialNumber = String.fromCharCodes(value).trim();
+              AppLogger().info(
+                '$_tag: device serial number: $_deviceSerialNumber',
+              );
+            }
           }
+          continue;
         }
 
         if (_matchesUuid(uuid, BleDeviceProtocol.batteryCharacteristicUuid) ||
@@ -513,25 +770,58 @@ class BleConnectionManager {
               BleDeviceProtocol.controlSourceCharacteristicUuid,
             )) {
           if (char.properties.read) {
-            char
-                .read()
-                .then((value) {
-                  _handleCharacteristicValue(uuid, value);
-                })
-                .catchError((_) {});
+            final value = await _safeRead(char);
+            if (value != null) {
+              _handleCharacteristicValue(uuid, value);
+            }
           }
-          if (char.properties.notify) {
-            char
-                .setNotifyValue(true)
-                .then((_) {
-                  char.lastValueStream.listen((value) {
-                    _handleCharacteristicValue(uuid, value);
-                  });
-                })
-                .catchError((_) {});
+          if (char.properties.notify && await _safeSetNotify(char)) {
+            _deviceInfoSubs.add(
+              char.lastValueStream.listen((value) {
+                _handleCharacteristicValue(uuid, value);
+              }),
+            );
           }
         }
       }
+    }
+  }
+
+  Future<List<int>?> _safeRead(BluetoothCharacteristic char) async {
+    try {
+      return await _gattQueue.run<List<int>>(
+        type: 'read:${char.uuid.str}',
+        action: () => char.read().timeout(_gattOperationTimeout),
+        onLog: _logGattCommand,
+      );
+    } catch (e) {
+      AppLogger().warning('$_tag: read ${char.uuid.str} failed: $e');
+      return null;
+    }
+  }
+
+  Future<bool> _safeSetNotify(BluetoothCharacteristic char) async {
+    try {
+      await _gattQueue.run<void>(
+        type: 'setNotify:${char.uuid.str}',
+        action: () => char.setNotifyValue(true).timeout(_gattOperationTimeout),
+        onLog: _logGattCommand,
+      );
+      return true;
+    } catch (e) {
+      AppLogger().warning('$_tag: setNotify ${char.uuid.str} failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> _cancelDeviceInfoSubs() async {
+    if (_deviceInfoSubs.isEmpty) {
+      return;
+    }
+    final subs = List<StreamSubscription<List<int>>>.from(_deviceInfoSubs);
+    _deviceInfoSubs.clear();
+    for (final sub in subs) {
+      await sub.cancel();
     }
   }
 
@@ -571,22 +861,220 @@ class BleConnectionManager {
     );
   }
 
-  void _onDisconnected() {
+  Future<bool> _recoverLocked(_ConnectionIntent intent) async {
+    if (!_isCurrentIntent(intent)) return false;
+    if (isConnected) return true;
+    if (!intent.canStartRecovery(
+      maxCycles: _maxRecoveryCyclesPerIntent,
+      lifetime: _connectionIntentLifetime,
+    )) {
+      AppLogger().warning(
+        '$_tag: [BT-Sync] recovery authorization exhausted '
+        'device=${intent.device.name} cycles=${intent.recoveryCycles}',
+      );
+      _connectionIntent = null;
+      _intentGeneration++;
+      if (hasActiveLink) {
+        await _disconnectLocked(BleDisconnectReason.recoveryReset);
+      }
+      return false;
+    }
+    intent.recoveryCycles++;
+
+    // Prefer rediscovery while the physical link is still alive.
+    if (hasActiveLink && _isLinkAliveOnPlatform()) {
+      _transition(BleConnectionState.degraded, reason: 'signalPathUnavailable');
+      for (
+        var attempt = 0;
+        attempt < _signalPathRecoveryDelays.length;
+        attempt++
+      ) {
+        await _recoveryDelay(attempt);
+        if (!_isCurrentIntent(intent)) return false;
+        final device = _connectedDevice;
+        if (device == null || !_isLinkAliveOnPlatform()) break;
+
+        final generation = _connectionGeneration;
+        _transition(BleConnectionState.discovering, reason: 'rediscovery');
+        try {
+          await _discoverAndSetupServices(device, generation);
+          _assertIntent(intent);
+          if (generation == _connectionGeneration &&
+              _writeCharacteristic != null &&
+              _state == BleConnectionState.discovering) {
+            _consecutiveWriteFailures = 0;
+            _connectionSessionId++;
+            _transition(BleConnectionState.ready, reason: 'rediscovered');
+            return true;
+          }
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '$_tag: signal path rediscovery failed',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          _transition(BleConnectionState.degraded, reason: 'rediscoveryFailed');
+          if (!_isCurrentIntent(intent)) return false;
+        }
+      }
+
+      await _disconnectLocked(BleDisconnectReason.recoveryReset);
+    }
+
+    // Reconnect is bounded and only valid for the same in-memory user intent.
+    for (
+      var attempt = 0;
+      attempt < _signalPathRecoveryDelays.length;
+      attempt++
+    ) {
+      await _recoveryDelay(attempt);
+      if (!_isCurrentIntent(intent)) return false;
+      try {
+        await _connectLocked(intent.device, intent, isRecovery: true);
+        return isConnected;
+      } catch (error) {
+        AppLogger().warning(
+          '$_tag: authorized reconnect attempt ${attempt + 1}/'
+          '${_signalPathRecoveryDelays.length} failed: $error',
+        );
+      }
+    }
+    return false;
+  }
+
+  Future<void> _recoveryDelay(int attempt) {
+    final base = _signalPathRecoveryDelays[attempt];
+    final jitter = Duration(milliseconds: _recoveryJitter.nextInt(251));
+    return Future<void>.delayed(base + jitter);
+  }
+
+  void _onPlatformDisconnected(int generation) {
+    if (generation != _connectionGeneration) return;
+    unawaited(_handlePlatformDisconnected(generation));
+  }
+
+  Future<void> _handlePlatformDisconnected(int generation) async {
+    if (generation != _connectionGeneration) return;
+    _connectionGeneration++;
     AppLogger().info(
       '$_tag: [BT-Sync] disconnected '
       'hadDevice=${_connectedDevice != null} '
+      'generation=$generation intent=${_connectionIntent != null} '
       'ts=${DateTime.now().toIso8601String()}',
     );
+    await _clearConnectionFields();
+    _transition(BleConnectionState.disconnected, reason: 'linkLost');
+    if (_connectionIntent != null) {
+      unawaited(ensureReadyForSignals());
+    }
+  }
+
+  Future<void> _clearConnectionFields({bool clearCurrentDevice = false}) async {
     _connectedDevice = null;
     _writeCharacteristic = null;
     _notifyCharacteristic = null;
     _deviceSerialNumber = null;
-    _currentDevice = _currentDevice?.copyWith(isConnected: false);
-    _connectionSub?.cancel();
+    _currentDevice =
+        clearCurrentDevice
+            ? null
+            : _currentDevice?.copyWith(isConnected: false);
+    _consecutiveWriteFailures = 0;
+    _hasLoggedGattBusySkip = false;
+    await _connectionSub?.cancel();
     _connectionSub = null;
-    _notifySub?.cancel();
+    await _notifySub?.cancel();
     _notifySub = null;
-    _connectionStateController.add(BleConnectionState.disconnected);
+    await _cancelDeviceInfoSubs();
+  }
+
+  Future<T> _runSupervisor<T>(Future<T> Function() operation) {
+    final completer = Completer<T>();
+    final previous = _supervisorTail;
+    _supervisorTail = previous.catchError((_) {}).then((_) async {
+      try {
+        completer.complete(await operation());
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
+  bool _isCurrentIntent(_ConnectionIntent intent) {
+    return identical(_connectionIntent, intent) &&
+        intent.generation == _intentGeneration;
+  }
+
+  void _assertIntent(_ConnectionIntent intent) {
+    if (!_isCurrentIntent(intent)) {
+      throw StateError('Connection intent expired');
+    }
+  }
+
+  void _transition(BleConnectionState next, {required String reason}) {
+    final previous = _state;
+    if (previous == next) return;
+    if (!_isLegalTransition(previous, next)) {
+      AppLogger().error(
+        '$_tag: [BT-Sync] illegal state transition '
+        '${previous.name}->${next.name} reason=$reason',
+      );
+    }
+    _state = next;
+    AppLogger().info(
+      '$_tag: [BT-Sync] state ${previous.name}->${next.name} '
+      'reason=$reason session=$_connectionSessionId '
+      'generation=$_connectionGeneration intent=${_connectionIntent != null}',
+    );
+    if (!_connectionStateController.isClosed) {
+      _connectionStateController.add(next);
+    }
+  }
+
+  void _logGattCommand(String message) {
+    AppLogger().info(
+      '$_tag: [BT-Sync] GattQueue $message '
+      'generation=$_connectionGeneration session=$_connectionSessionId',
+    );
+  }
+
+  bool _isLegalTransition(BleConnectionState from, BleConnectionState to) {
+    if (to == BleConnectionState.disconnected) return true;
+    return switch (from) {
+      BleConnectionState.disconnected =>
+        to == BleConnectionState.connecting ||
+            to == BleConnectionState.reconnecting,
+      BleConnectionState.connecting || BleConnectionState.reconnecting =>
+        to == BleConnectionState.discovering ||
+            to == BleConnectionState.disconnecting,
+      BleConnectionState.discovering =>
+        to == BleConnectionState.ready ||
+            to == BleConnectionState.degraded ||
+            to == BleConnectionState.disconnecting,
+      BleConnectionState.ready =>
+        to == BleConnectionState.degraded ||
+            to == BleConnectionState.disconnecting,
+      BleConnectionState.degraded =>
+        to == BleConnectionState.discovering ||
+            to == BleConnectionState.reconnecting ||
+            to == BleConnectionState.disconnecting,
+      BleConnectionState.disconnecting => false,
+    };
+  }
+}
+
+class _ConnectionIntent {
+  _ConnectionIntent({required this.generation, required this.device})
+    : createdAt = DateTime.now();
+
+  final int generation;
+  final BleDevice device;
+  final DateTime createdAt;
+  int recoveryCycles = 0;
+
+  bool canStartRecovery({required int maxCycles, required Duration lifetime}) {
+    return recoveryCycles < maxCycles &&
+        DateTime.now().difference(createdAt) <= lifetime;
   }
 }
 

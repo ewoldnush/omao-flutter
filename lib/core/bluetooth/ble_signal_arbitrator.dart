@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -29,10 +29,16 @@ class BleSignalArbitrator {
         'isConnected=${_connectionManager.isConnected} '
         'ts=${DateTime.now().toIso8601String()}',
       );
-      if (state == BleConnectionState.disconnected) {
+      if (state == BleConnectionState.disconnected ||
+          state == BleConnectionState.degraded) {
         _onDisconnected();
-      } else if (state == BleConnectionState.connected) {
-        _sender.start();
+      } else if (state == BleConnectionState.ready) {
+        // Every new/recovered connection session starts from zero. This avoids
+        // replaying a stale non-zero signal after a link loss.
+        _activeSource = null;
+        _sender.updateSignal(
+          const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
+        );
       }
     });
   }

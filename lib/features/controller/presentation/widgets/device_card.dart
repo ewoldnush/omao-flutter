@@ -20,7 +20,7 @@ class DeviceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isConnected = connectionState == BleConnectionState.connected;
+    final isConnected = connectionState == BleConnectionState.ready;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -110,12 +110,16 @@ class DeviceCard extends StatelessWidget {
 
   String get _statusText {
     switch (connectionState) {
-      case BleConnectionState.connected:
+      case BleConnectionState.ready:
         return '已连接';
       case BleConnectionState.connecting:
+      case BleConnectionState.discovering:
+      case BleConnectionState.reconnecting:
         return '连接中...';
       case BleConnectionState.disconnecting:
         return '断开中...';
+      case BleConnectionState.degraded:
+        return '连接异常';
       default:
         return '未连接';
     }

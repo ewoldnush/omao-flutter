@@ -1,59 +1,91 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:logger/logger.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
+import 'package:omao_app/core/bluetooth/gatt_command_queue.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 
 void main() {
-  Logger.level = Level.off;
+  test('a slow write never overlaps the next 200ms tick', () async {
+    final transport = _FakeTransport();
+    final writeGate = Completer<bool>();
+    transport.onWrite = (_, {required isSafetyStop}) => writeGate.future;
+    final sender = BleSignalSender(transport, BleDeviceProtocol());
 
-  group('core.bluetooth.sender', () {
-    test('idle.stops-timer-after-one-final-write', () async {
-      final manager = _RecordingBleConnectionManager(isConnected: true);
-      final sender = BleSignalSender(manager, BleDeviceProtocol());
-      addTearDown(sender.stop);
+    sender.updateSignal(
+      const BleSignal(swing: 33, vibration: 66, source: SignalSource.preset),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+
+    expect(transport.writeCount, 1);
+    writeGate.complete(true);
+    await Future<void>.delayed(Duration.zero);
+    sender.stop();
+  });
+
+  test(
+    'idle sender stops only after the safety payload really succeeds',
+    () async {
+      final transport = _FakeTransport()..results.addAll([false, true]);
+      final sender = BleSignalSender(transport, BleDeviceProtocol());
 
       sender.updateSignal(
         const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
       );
-      await Future<void>.delayed(BleSignalSender.sendInterval * 2);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(sender.isRunning, isTrue);
+      expect(transport.safetyFlags, [true]);
 
-      expect(manager.payloads, [
-        Uint8List.fromList([0, 0, 0, 200, 0]),
-      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 220));
       expect(sender.isRunning, isFalse);
-      expect(sender.currentSignal, isNull);
-    });
+      expect(transport.safetyFlags, [true, true]);
+    },
+  );
 
-    test('disconnected.idle-stops-without-write', () async {
-      final manager = _RecordingBleConnectionManager(isConnected: false);
-      final sender = BleSignalSender(manager, BleDeviceProtocol());
-      addTearDown(sender.stop);
+  test('a cancelled safety write is ignored while disconnecting', () async {
+    final transport = _FakeTransport()
+      ..onWrite = (_, {required isSafetyStop}) =>
+          Future<bool>.error(const GattCommandCancelled());
+    final sender = BleSignalSender(transport, BleDeviceProtocol());
+    addTearDown(sender.stop);
 
-      sender.updateSignal(
-        const BleSignal(swing: 0, vibration: 0, source: SignalSource.story),
-      );
-      await Future<void>.delayed(BleSignalSender.sendInterval * 2);
+    sender.updateSignal(
+      const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
 
-      expect(manager.payloads, isEmpty);
-      expect(sender.isRunning, isFalse);
-    });
+    expect(sender.isRunning, isTrue);
+    expect(transport.safetyFlags, [true]);
   });
 }
 
-class _RecordingBleConnectionManager extends BleConnectionManager {
-  _RecordingBleConnectionManager({required this.isConnected});
+class _FakeTransport implements BleSignalTransport {
+  @override
+  bool hasActiveLink = true;
 
   @override
-  final bool isConnected;
+  bool isConnected = true;
 
-  final payloads = <Uint8List>[];
+  final List<bool> results = <bool>[];
+  final List<bool> safetyFlags = <bool>[];
+  int writeCount = 0;
+  Future<bool> Function(Uint8List payload, {required bool isSafetyStop})?
+  onWrite;
 
   @override
-  Future<void> writePayload(Uint8List payload) async {
-    payloads.add(payload);
+  Future<bool> writePayload(
+    Uint8List payload, {
+    bool isSafetyStop = false,
+  }) async {
+    writeCount++;
+    safetyFlags.add(isSafetyStop);
+    final handler = onWrite;
+    if (handler != null) {
+      return handler(payload, isSafetyStop: isSafetyStop);
+    }
+    return results.removeAt(0);
   }
 }

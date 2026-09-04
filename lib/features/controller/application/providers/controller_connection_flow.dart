@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -274,7 +274,7 @@ class ControllerConnectionFlowController
     );
 
     try {
-      await manager.connect(device);
+      await manager.requestConnect(device);
 
       await ref
           .read(controllerRepositoryProvider)
@@ -316,7 +316,7 @@ class ControllerConnectionFlowController
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
-    await ref.read(bleConnectionManagerProvider).disconnect();
+    await ref.read(bleConnectionManagerProvider).requestDisconnect();
   }
 
   void clearTimeoutFlag() {
@@ -411,7 +411,7 @@ class ControllerConnectionFlowController
       'ts=${DateTime.now().toIso8601String()}',
     );
     switch (connectionState) {
-      case BleConnectionState.connected:
+      case BleConnectionState.ready:
         final connectedDevice =
             ref.read(bleConnectionManagerProvider).connectedDevice;
         state = state.copyWith(
@@ -425,11 +425,14 @@ class ControllerConnectionFlowController
         );
         return;
       case BleConnectionState.connecting:
+      case BleConnectionState.discovering:
+      case BleConnectionState.reconnecting:
         state = state.copyWith(
           connectionStatus: DeviceConnectionStatus.connecting,
         );
         return;
       case BleConnectionState.disconnected:
+      case BleConnectionState.degraded:
         state = state.copyWith(
           connectionStatus: DeviceConnectionStatus.disconnected,
           connectedDevice: null,
@@ -502,7 +505,9 @@ Future<void> _recordDeviceConnectionToBackend(
   }
 
   final deviceName = device.name.trim();
-  await ref.read(deviceHistoryRepositoryProvider).recordConnection(
+  await ref
+      .read(deviceHistoryRepositoryProvider)
+      .recordConnection(
         deviceSn: deviceSn,
         deviceModel: deviceName.isNotEmpty ? deviceName : null,
       );

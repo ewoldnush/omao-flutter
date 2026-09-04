@@ -110,15 +110,12 @@ Future<domain.DeviceBinding?> activeDeviceBinding(Ref ref) {
 Stream<BleConnectionState> connectionState(Ref ref) {
   final manager = ref.watch(bleConnectionManagerProvider);
   // 广播流不会重放最新事件，需要先发出当前状态，否则新订阅者看不到已连接状态。
-  final initial =
-      manager.isConnected
-          ? BleConnectionState.connected
-          : BleConnectionState.disconnected;
+  final initial = manager.connectionState;
   return manager.connectionStateStream.transform(
     StreamTransformer<BleConnectionState, BleConnectionState>.fromBind(
       (stream) async* {
-        yield initial;
-        yield* stream;
+      yield initial;
+      yield* stream;
       },
     ),
   );
@@ -143,7 +140,8 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
 
     ref.listen(connectionStateProvider, (prev, next) {
       next.whenData((connState) {
-        if (connState == BleConnectionState.disconnected) {
+        if (connState == BleConnectionState.disconnected ||
+            connState == BleConnectionState.degraded) {
           _onDisconnected();
         }
       });

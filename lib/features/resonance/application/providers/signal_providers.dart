@@ -55,7 +55,8 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // 蓝牙断开时重置信号模式为 off，停止同步服务。
     ref.listen(connectionStateProvider, (prev, next) {
       final connState = next.valueOrNull;
-      if (connState == BleConnectionState.disconnected &&
+      if ((connState == BleConnectionState.disconnected ||
+              connState == BleConnectionState.degraded) &&
           state != SignalMode.off) {
         final syncService = ref.read(signalSyncServiceProvider);
         syncService.stop();
@@ -180,7 +181,8 @@ class ResonanceIntensityNotifier extends _$ResonanceIntensityNotifier {
     // 蓝牙断开时两个电机强度归零。
     ref.listen(connectionStateProvider, (prev, next) {
       final connState = next.valueOrNull;
-      if (connState == BleConnectionState.disconnected) {
+      if (connState == BleConnectionState.disconnected ||
+          connState == BleConnectionState.degraded) {
         state = (swing: 0, vibration: 0);
       }
     });
