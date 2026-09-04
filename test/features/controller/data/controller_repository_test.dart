@@ -36,6 +36,82 @@ void main() {
     expect((await repository.getWaveformById(customId))!.isBuiltIn, isFalse);
   });
 
+  test('controller.waveform.custom.name-duplicate.rejects', () async {
+    await repository.saveWaveform(_customWaveform(name: '重复名称'));
+
+    await expectLater(
+      repository.saveWaveform(_customWaveform(name: '重复名称')),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('controller.waveform.custom.update-missing-id.rejects', () async {
+    await expectLater(
+      repository.saveWaveform(
+        _customWaveform(id: 999999, name: '不存在的波形', keyframes: const []),
+      ),
+      throwsA(anything),
+    );
+  });
+
+  test('controller.waveform.custom.save-failure.rolls-back', () async {
+    final id = await repository.saveWaveform(
+      _customWaveform(
+        name: '回滚前',
+        keyframes: const [WaveformKeyframe(timeMs: 0, value: 30)],
+      ),
+    );
+    await database.db.customStatement('''
+      CREATE TRIGGER reject_test_keyframe
+      BEFORE INSERT ON waveform_keyframes
+      WHEN NEW.value = 99
+      BEGIN
+        SELECT RAISE(ABORT, 'test keyframe write failure');
+      END;
+    ''');
+
+    await expectLater(
+      repository.saveWaveform(
+        _customWaveform(
+          id: id,
+          name: '不应保存的新名称',
+          keyframes: const [WaveformKeyframe(timeMs: 0, value: 99)],
+        ),
+      ),
+      throwsA(anything),
+    );
+
+    final restored = await database.db.controllerDao.getWaveformById(id);
+    expect(restored!.waveform.name, '回滚前');
+    expect(
+      restored.keyframes.map((keyframe) => keyframe.value),
+      [30],
+    );
+  });
+
+  test('controller.waveform.custom.save-success.completes-before-return', () async {
+    final id = await repository.saveWaveform(
+      _customWaveform(
+        name: '立即读回',
+        keyframes: const [
+          WaveformKeyframe(timeMs: 0, value: 25),
+          WaveformKeyframe(timeMs: 1000, value: 80),
+        ],
+      ),
+    );
+
+    final saved = await database.db.controllerDao.getWaveformById(id);
+    expect(saved, isNotNull);
+    expect(saved!.waveform.name, '立即读回');
+    expect(
+      saved.keyframes.map((keyframe) => [keyframe.timeMs, keyframe.value]),
+      [
+        [0, 25],
+        [1000, 80],
+      ],
+    );
+  });
+
   test('controller.waveform.custom.save-persists', () async {
     final waveform = _customWaveform(
       name: '晚风',
