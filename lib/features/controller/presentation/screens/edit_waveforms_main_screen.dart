@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
-import 'package:omao_app/features/controller/data/controller_debug_waveform_presets.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
@@ -11,6 +10,7 @@ import '../../application/providers/controller_providers.dart';
 import '../../data/controller_waveform_config_codec.dart';
 import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
+import '../../domain/services/waveform_policy.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../shared/widgets/omao_toast.dart';
@@ -56,213 +56,217 @@ class _EditWaveformsMainScreenState
       mode: appearanceMode,
       tokens: controllerTokens,
       child: Scaffold(
-      backgroundColor: Colors.transparent,
-      resizeToAvoidBottomInset: false,
-      body: WaveformEditorPageBackground(
-        child: favoriteSlotsAsync.when(
-          loading: () => const SafeArea(child: Center()),
-          error:
-              (error, _) => SafeArea(
-                child: Center(
-                  child: Text(
-                    '常用波形加载失败',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.9),
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: false,
+        body: WaveformEditorPageBackground(
+          child: favoriteSlotsAsync.when(
+            loading: () => const SafeArea(child: Center()),
+            error:
+                (error, _) => SafeArea(
+                  child: Center(
+                    child: Text(
+                      '常用波形加载失败',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.9),
+                      ),
                     ),
                   ),
                 ),
-              ),
-          data:
-              (favoriteSlots) => waveformsAsync.when(
-                loading: () => const SafeArea(child: Center()),
-                error:
-                    (error, _) => SafeArea(
-                      child: Center(
-                        child: Text(
-                          '波形数据加载失败',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.9),
+            data:
+                (favoriteSlots) => waveformsAsync.when(
+                  loading: () => const SafeArea(child: Center()),
+                  error:
+                      (error, _) => SafeArea(
+                        child: Center(
+                          child: Text(
+                            '波形数据加载失败',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.9),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                data: (waveforms) {
-                  _seedDraftFavoriteSlotsIfNeeded(favoriteSlots);
+                  data: (waveforms) {
+                    _seedDraftFavoriteSlotsIfNeeded(favoriteSlots);
 
-                  final currentChannel =
-                      _selectedChannelIndex == 0
-                          ? WaveformChannel.swing
-                          : WaveformChannel.vibration;
-                  final currentCommonPageIndex =
-                      _selectedCommonPageIndices[_selectedChannelIndex];
-                  final currentChannelSlots = _draftFavoriteSlotsForChannel(
-                    currentChannel,
-                  );
-                  final allDraftFavoriteSlots = _allDraftFavoriteSlots();
-                  final configuredWaveformIds =
-                      currentChannelSlots
-                          .map((slot) => slot.waveformId)
-                          .toSet();
-                  final officialPresets = _buildOfficialPresets(
-                    currentChannel,
-                    waveforms,
-                  );
-                  final customPresets = _buildCustomPresets(
-                    currentChannel,
-                    waveforms,
-                  );
-                  final pages = _buildCurrentCommonWaveformPages(
-                    allDraftFavoriteSlots,
-                    waveforms,
-                  );
+                    final currentChannel =
+                        _selectedChannelIndex == 0
+                            ? WaveformChannel.swing
+                            : WaveformChannel.vibration;
+                    final currentCommonPageIndex =
+                        _selectedCommonPageIndices[_selectedChannelIndex];
+                    final currentChannelSlots = _draftFavoriteSlotsForChannel(
+                      currentChannel,
+                    );
+                    final allDraftFavoriteSlots = _allDraftFavoriteSlots();
+                    final configuredWaveformIds =
+                        currentChannelSlots
+                            .map((slot) => slot.waveformId)
+                            .toSet();
+                    final officialPresets = _buildOfficialPresets(
+                      currentChannel,
+                      waveforms,
+                    );
+                    final customPresets = _buildCustomPresets(
+                      currentChannel,
+                      waveforms,
+                    );
+                    final pages = _buildCurrentCommonWaveformPages(
+                      allDraftFavoriteSlots,
+                      waveforms,
+                    );
 
-                  return SafeArea(
-                    bottom: false,
-                    child: Column(
-                      children: [
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(20, 10, 20, 0),
-                          child: SizedBox(
-                            height: 44,
-                            child: Stack(
-                              alignment: Alignment.center,
+                    return SafeArea(
+                      bottom: false,
+                      child: Column(
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(20, 10, 20, 0),
+                            child: SizedBox(
+                              height: 44,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Text(
+                                    '配置常用波形',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w400,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 75),
+                            child: EditWaveformsChannelTabs(
+                              selectedIndex: _selectedChannelIndex,
+                              onChanged: (index) {
+                                setState(() {
+                                  _selectedChannelIndex = index;
+                                });
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          EditWaveformsCommonWaveformsSection(
+                            pages: pages,
+                            initialPageIndex: currentCommonPageIndex,
+                            onPageChanged: (index) {
+                              setState(() {
+                                _selectedCommonPageIndices[_selectedChannelIndex] =
+                                    index;
+                              });
+                            },
+                            onRemoveTap:
+                                (pageIndex, itemIndex, _) =>
+                                    _removeCurrentPageSlot(
+                                      channel: currentChannel,
+                                      pageIndex: pageIndex,
+                                      itemIndex: itemIndex,
+                                    ),
+                          ),
+                          const SizedBox(height: 14),
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(24),
+                              ),
+                              child: ColoredBox(
+                                color:
+                                    controllerTokens
+                                        .waveformEditPanelBackground,
+                                child: SingleChildScrollView(
+                                  physics: const BouncingScrollPhysics(),
+                                  child: EditWaveformsPresetPanel(
+                                    officialPresets: officialPresets,
+                                    customPresets: customPresets,
+                                    configuredWaveformIds:
+                                        configuredWaveformIds,
+                                    onOfficialPresetTap:
+                                        (waveform) => _addWaveformToCurrentPage(
+                                          channel: currentChannel,
+                                          waveform: waveform,
+                                        ),
+                                    onCustomPresetAddTap:
+                                        (waveform) => _addWaveformToCurrentPage(
+                                          channel: currentChannel,
+                                          waveform: waveform,
+                                        ),
+                                    onCustomPresetTap:
+                                        (waveform) =>
+                                            _openCustomWaveformEditor(waveform),
+                                    onCreateTap: _showNewWaveformDialog,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.fromLTRB(20, 12, 20, 36),
+                            decoration: BoxDecoration(
+                              color:
+                                  controllerTokens.waveformEditPanelBackground,
+                              border: Border(
+                                top: BorderSide(
+                                  color:
+                                      controllerTokens
+                                          .waveformEditSectionBorderColor,
+                                ),
+                              ),
+                            ),
+                            child: Row(
                               children: [
-                                Text(
-                                  '配置常用波形',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w400,
+                                Expanded(
+                                  child: _ActionButton(
+                                    label: '取消',
+                                    semanticsIdentifier:
+                                        'controller.waveform.edit.cancel',
+                                    backgroundColor:
+                                        controllerTokens
+                                            .waveformEditCancelButtonBackground,
+                                    textColor: const Color(0xFF777777),
+                                    onTap:
+                                        () => Navigator.of(context).maybePop(),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: _ActionButton(
+                                    label: '保存',
+                                    semanticsIdentifier:
+                                        'controller.waveform.edit.save',
+                                    backgroundGradient: const LinearGradient(
+                                      begin: Alignment.centerLeft,
+                                      end: Alignment.centerRight,
+                                      colors: [
+                                        Color(0xFFA89AE9),
+                                        Color(0xFF543A99),
+                                      ],
+                                      stops: [0.0608, 0.8518],
+                                      transform: GradientRotation(4.314),
+                                    ),
+                                    textColor: Colors.white,
+                                    onTap:
+                                        () => _saveCurrentChannelConfig(
+                                          currentChannel: currentChannel,
+                                          pages: pages,
+                                        ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 75),
-                          child: EditWaveformsChannelTabs(
-                            selectedIndex: _selectedChannelIndex,
-                            onChanged: (index) {
-                              setState(() {
-                                _selectedChannelIndex = index;
-                              });
-                            },
-                          ),
-                        ),
-                        const SizedBox(height: 24),
-                        EditWaveformsCommonWaveformsSection(
-                          pages: pages,
-                          initialPageIndex: currentCommonPageIndex,
-                          onPageChanged: (index) {
-                            setState(() {
-                              _selectedCommonPageIndices[_selectedChannelIndex] =
-                                  index;
-                            });
-                          },
-                          onRemoveTap:
-                              (pageIndex, itemIndex, _) =>
-                                  _removeCurrentPageSlot(
-                                    channel: currentChannel,
-                                    pageIndex: pageIndex,
-                                    itemIndex: itemIndex,
-                                  ),
-                        ),
-                        const SizedBox(height: 14),
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(24),
-                            ),
-                            child: ColoredBox(
-                              color: controllerTokens.waveformEditPanelBackground,
-                              child: SingleChildScrollView(
-                                physics: const BouncingScrollPhysics(),
-                                child: EditWaveformsPresetPanel(
-                                  officialPresets: officialPresets,
-                                  customPresets: customPresets,
-                                  configuredWaveformIds:
-                                      configuredWaveformIds,
-                                  onOfficialPresetTap:
-                                      (waveform) =>
-                                          _addWaveformToCurrentPage(
-                                            channel: currentChannel,
-                                            waveform: waveform,
-                                          ),
-                                  onCustomPresetAddTap:
-                                      (waveform) =>
-                                          _addWaveformToCurrentPage(
-                                            channel: currentChannel,
-                                            waveform: waveform,
-                                          ),
-                                  onCustomPresetTap:
-                                      (waveform) =>
-                                          _openCustomWaveformEditor(waveform),
-                                  onCreateTap: _showNewWaveformDialog,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 36),
-                          decoration: BoxDecoration(
-                            color: controllerTokens.waveformEditPanelBackground,
-                            border: Border(
-                              top: BorderSide(
-                                color: controllerTokens.waveformEditSectionBorderColor,
-                              ),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: _ActionButton(
-                                  label: '取消',
-                                  semanticsIdentifier:
-                                      'controller.waveform.edit.cancel',
-                                  backgroundColor:
-                                      controllerTokens
-                                          .waveformEditCancelButtonBackground,
-                                  textColor: const Color(0xFF777777),
-                                  onTap: () => Navigator.of(context).maybePop(),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _ActionButton(
-                                  label: '保存',
-                                  semanticsIdentifier:
-                                      'controller.waveform.edit.save',
-                                  backgroundGradient: const LinearGradient(
-                                    begin: Alignment.centerLeft,
-                                    end: Alignment.centerRight,
-                                    colors: [
-                                      Color(0xFFA89AE9),
-                                      Color(0xFF543A99),
-                                    ],
-                                    stops: [0.0608, 0.8518],
-                                    transform: GradientRotation(4.314),
-                                  ),
-                                  textColor: Colors.white,
-                                  onTap:
-                                      () => _saveCurrentChannelConfig(
-                                        currentChannel: currentChannel,
-                                        pages: pages,
-                                      ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+          ),
         ),
-      ),
       ),
     );
   }
@@ -365,9 +369,8 @@ class _EditWaveformsMainScreenState
         .where(
           (waveform) =>
               waveform.channel == channel &&
-              waveform.isBuiltIn &&
-              waveform.name.trim().isNotEmpty &&
-              ControllerDebugWaveformPresets.isBuiltIn(waveform),
+              WaveformPolicy.isOfficial(waveform) &&
+              waveform.name.trim().isNotEmpty,
         )
         .toList();
   }
@@ -380,7 +383,7 @@ class _EditWaveformsMainScreenState
         .where(
           (waveform) =>
               waveform.channel == channel &&
-              !waveform.isBuiltIn &&
+              WaveformPolicy.canEdit(waveform) &&
               waveform.name.trim().isNotEmpty,
         )
         .toList();
@@ -440,11 +443,7 @@ class _EditWaveformsMainScreenState
       if (!mounted) {
         return;
       }
-      OmaoToast.show(
-        context,
-        error.errorDisplayMessage,
-        isSuccess: false,
-      );
+      OmaoToast.show(context, error.errorDisplayMessage, isSuccess: false);
     } finally {
       if (mounted) {
         setState(() {
@@ -545,7 +544,7 @@ class _EditWaveformsMainScreenState
             .where(
               (waveform) =>
                   waveform.channel == channel &&
-                  !waveform.isBuiltIn &&
+                  WaveformPolicy.canEdit(waveform) &&
                   waveform.name.trim().isNotEmpty,
             )
             .length;

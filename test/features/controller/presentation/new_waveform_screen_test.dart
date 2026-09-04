@@ -50,9 +50,7 @@ void main() {
     await tester.tapAt(Offset(point.center.dx, point.top + 1));
     await tester.pump();
 
-    await tester.tap(
-      find.bySemanticsLabel('保存波形', skipOffstage: false),
-    );
+    await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
     await tester.pumpAndSettle();
 
     final waveforms = await repository.getWaveformsByChannel(
@@ -65,8 +63,14 @@ void main() {
     expect(saved.isBuiltIn, isFalse);
     expect(saved.durationMs, 8000);
     expect(saved.keyframes, hasLength(8));
-    expect(saved.keyframes.first, const WaveformKeyframe(timeMs: 0, value: 100));
-    expect(saved.keyframes.skip(1).every((keyframe) => keyframe.value == 0), isTrue);
+    expect(
+      saved.keyframes.first,
+      const WaveformKeyframe(timeMs: 0, value: 100),
+    );
+    expect(
+      saved.keyframes.skip(1).every((keyframe) => keyframe.value == 0),
+      isTrue,
+    );
 
     final manager = _RecordingBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
@@ -96,12 +100,21 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   bool get isConnected => true;
 
   @override
+  bool get hasActiveLink => true;
+
+  @override
   Stream<BleConnectionState> get connectionStateStream => const Stream.empty();
 
   @override
-  Future<void> writePayload(Uint8List payload) async {
+  Future<bool> writePayload(
+    Uint8List payload, {
+    bool isSafetyStop = false,
+  }) async {
     payloads.add(
-      payload.map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase()).join(),
+      payload
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())
+          .join(),
     );
+    return true;
   }
 }

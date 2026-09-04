@@ -39,7 +39,10 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
 
 @riverpod
 Future<List<Waveform>> waveforms(Ref ref) {
-  return ref.watch(controllerRepositoryProvider).getAllWaveforms();
+  final repository = ref.watch(controllerRepositoryProvider);
+  return repository.initializeOfficialCatalog().then(
+    (_) => repository.getAllWaveforms(),
+  );
 }
 
 /// Sync waveform presets from remote API, then refresh local provider.
@@ -61,7 +64,9 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
       );
       if (ok) synced = true;
     } catch (e) {
-      AppLogger().debug('[WaveformSync] ${channel.name} remote fetch failed: $e');
+      AppLogger().debug(
+        '[WaveformSync] ${channel.name} remote fetch failed: $e',
+      );
     }
     if (!synced) {
       await repository.ensureLocalChannelConfig(channel);
@@ -88,7 +93,10 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
 
 @riverpod
 Future<List<domain.FavoriteSlot>> favoriteSlots(Ref ref) {
-  return ref.watch(controllerRepositoryProvider).getAllFavoriteSlots();
+  final repository = ref.watch(controllerRepositoryProvider);
+  return repository.initializeOfficialCatalog().then(
+    (_) => repository.getAllFavoriteSlots(),
+  );
 }
 
 @riverpod
@@ -112,12 +120,12 @@ Stream<BleConnectionState> connectionState(Ref ref) {
   // 广播流不会重放最新事件，需要先发出当前状态，否则新订阅者看不到已连接状态。
   final initial = manager.connectionState;
   return manager.connectionStateStream.transform(
-    StreamTransformer<BleConnectionState, BleConnectionState>.fromBind(
-      (stream) async* {
+    StreamTransformer<BleConnectionState, BleConnectionState>.fromBind((
+      stream,
+    ) async* {
       yield initial;
       yield* stream;
-      },
-    ),
+    }),
   );
 }
 

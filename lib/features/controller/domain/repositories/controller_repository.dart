@@ -1,4 +1,5 @@
 import '../models/waveform.dart';
+import '../models/official_waveform_change.dart';
 import '../models/favorite_slot.dart';
 import '../models/device_binding.dart';
 import '../models/usage_log.dart';
@@ -10,6 +11,10 @@ abstract class ControllerRepository {
   Future<Waveform?> getWaveformById(int id);
   Future<int> saveWaveform(Waveform waveform);
   Future<void> deleteWaveform(int id);
+  Future<void> initializeOfficialCatalog();
+  Future<void> applyOfficialCatalogChanges(
+    List<OfficialWaveformChange> changes,
+  );
 
   // --- 常用波形配置（每通道 12 槽位）---
   Future<List<FavoriteSlot>> getAllFavoriteSlots();

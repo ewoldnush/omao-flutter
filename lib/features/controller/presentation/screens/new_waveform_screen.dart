@@ -126,7 +126,8 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                     Expanded(
                       child: _ActionButton(
                         label: '删除波形',
-                        semanticsIdentifier: 'controller.waveform.editor.delete',
+                        semanticsIdentifier:
+                            'controller.waveform.editor.delete',
                         backgroundColor: const Color(0xFFD9D9DA),
                         textColor: const Color(0xFF777777),
                         onTap: _delete,
@@ -159,8 +160,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
-    final title =
-        widget.existingWaveform != null ? '编辑波形' : '自定义波形';
+    final title = widget.existingWaveform != null ? '编辑波形' : '自定义波形';
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
       child: SizedBox(
@@ -371,6 +371,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
       name: name,
       channel: widget.channel,
       durationMs: enabledPages.length * _pageSeconds * 1000,
+      kind: WaveformKind.custom,
       isBuiltIn: false,
       keyframes: keyframes,
     );
@@ -595,9 +596,7 @@ class _WaveformConfirmDialogState extends State<_WaveformConfirmDialog> {
                     backgroundColor: const Color(0xFF6A53A7),
                     textColor: Colors.white,
                     onTap:
-                        () => Navigator.of(
-                          context,
-                        ).pop(widget.confirmResult),
+                        () => Navigator.of(context).pop(widget.confirmResult),
                   ),
                 ),
               ],

@@ -284,14 +284,21 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   bool get isConnected => true;
 
   @override
+  bool get hasActiveLink => true;
+
+  @override
   Stream<BleConnectionState> get connectionStateStream => const Stream.empty();
 
   @override
-  Future<void> writePayload(Uint8List payload) async {
+  Future<bool> writePayload(
+    Uint8List payload, {
+    bool isSafetyStop = false,
+  }) async {
     payloads.add(
       payload
           .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())
           .join(),
     );
+    return true;
   }
 }

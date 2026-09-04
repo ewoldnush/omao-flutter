@@ -7,9 +7,11 @@ import '../../../core/database/daos/controller_dao.dart';
 import '../../../core/database/daos/user_dao.dart';
 import '../domain/models/device_binding.dart';
 import '../domain/models/favorite_slot.dart';
+import '../domain/models/official_waveform_change.dart';
 import '../domain/models/usage_log.dart';
 import '../domain/models/waveform.dart';
 import '../domain/services/waveform_strength_policy.dart';
+import 'bundled_official_waveform_catalog.dart';
 import 'controller_debug_waveform_presets.dart';
 import 'controller_waveform_config_codec.dart';
 import '../domain/repositories/controller_repository.dart';
@@ -17,7 +19,7 @@ import '../domain/repositories/controller_repository.dart';
 class ControllerRepositoryImpl implements ControllerRepository {
   final ControllerDao _dao;
   final UserDao _userDao;
-  Future<void>? _ensureDebugDataFuture;
+  Future<void>? _initializeOfficialCatalogFuture;
 
   ControllerRepositoryImpl(this._dao, this._userDao);
 
@@ -30,50 +32,174 @@ class ControllerRepositoryImpl implements ControllerRepository {
     );
   }
 
+  @override
+  Future<void> initializeOfficialCatalog() {
+    final inFlight = _initializeOfficialCatalogFuture;
+    if (inFlight != null) return inFlight;
+
+    final future = _initializeOfficialCatalogInternal();
+    _initializeOfficialCatalogFuture = future.whenComplete(() {
+      if (identical(_initializeOfficialCatalogFuture, future)) {
+        _initializeOfficialCatalogFuture = null;
+      }
+    });
+    return _initializeOfficialCatalogFuture!;
+  }
+
+  Future<void> _initializeOfficialCatalogInternal() async {
+    final bundled = BundledOfficialWaveformCatalog.buildAll();
+    final existing =
+        (await _dao.getAllWaveforms()).map(_toWaveformDomain).toList();
+
+    if (existing
+        .where((waveform) => waveform.effectiveKind == WaveformKind.official)
+        .isEmpty) {
+      await applyOfficialCatalogChanges(
+        bundled.map(OfficialWaveformChange.upsert).toList(growable: false),
+      );
+    } else {
+      for (final official in bundled) {
+        final legacy = existing.where(
+          (waveform) =>
+              waveform.isBuiltIn &&
+              waveform.officialKey == null &&
+              waveform.channel == official.channel &&
+              waveform.name == official.name,
+        );
+        if (legacy.isEmpty) continue;
+        final waveform = legacy.first;
+        await _saveWaveformUnchecked(
+          waveform.copyWith(
+            kind: WaveformKind.official,
+            officialKey: official.officialKey,
+            contentRevision: official.contentRevision,
+            isBuiltIn: true,
+          ),
+        );
+      }
+    }
+
+    final allWaveforms =
+        (await _dao.getAllWaveforms()).map(_toWaveformDomain).toList();
+    final allSlots = await _dao.getAllFavoriteSlots();
+    await _ensureDefaultFavoriteSlots(
+      channel: WaveformChannel.swing,
+      waveforms: allWaveforms,
+      existingSlots: allSlots,
+      orderedNames: BundledOfficialWaveformCatalog.buildForChannel(
+        WaveformChannel.swing,
+      ).map((waveform) => waveform.name).toList(growable: false),
+    );
+    await _ensureDefaultFavoriteSlots(
+      channel: WaveformChannel.vibration,
+      waveforms: allWaveforms,
+      existingSlots: allSlots,
+      orderedNames: BundledOfficialWaveformCatalog.buildForChannel(
+        WaveformChannel.vibration,
+      ).map((waveform) => waveform.name).toList(growable: false),
+    );
+  }
+
   // --- 波形 CRUD ---
 
   @override
   Future<List<Waveform>> getAllWaveforms() async {
-    await _ensureLocalDebugWaveformData();
     final rows = await _dao.getAllWaveforms();
     return rows.map(_toWaveformDomain).toList();
   }
 
   @override
   Future<List<Waveform>> getWaveformsByChannel(WaveformChannel channel) async {
-    await _ensureLocalDebugWaveformData();
     final rows = await _dao.getWaveformsByChannel(channel.name);
     return rows.map(_toWaveformDomain).toList();
   }
 
   @override
   Future<Waveform?> getWaveformById(int id) async {
-    await _ensureLocalDebugWaveformData();
     final row = await _dao.getWaveformById(id);
     return row != null ? _toWaveformDomain(row) : null;
   }
 
   @override
   Future<int> saveWaveform(Waveform waveform) async {
-    final normalizedKeyframes = _normalizeKeyframes(waveform.keyframes);
+    if (waveform.effectiveKind != WaveformKind.custom) {
+      throw ArgumentError('Official waveforms must be changed by catalog sync');
+    }
+    return _saveWaveformUnchecked(waveform);
+  }
 
-    if (waveform.id == 0) {
-      final waveformId = await _dao.insertWaveform(
-        WaveformsCompanion.insert(
-          name: waveform.name,
-          channel: waveform.channel.name,
+  Future<int> _saveWaveformUnchecked(Waveform waveform) {
+    return _dao.runInTransaction(() async {
+      final normalizedKeyframes = _normalizeKeyframes(waveform.keyframes);
+      final persistedKind = waveform.effectiveKind;
+      final sameChannel = await _dao.getWaveformsByChannel(
+        waveform.channel.name,
+      );
+      final duplicate = sameChannel.any(
+        (row) =>
+            row.waveform.id != waveform.id &&
+            row.waveform.name.trim() == waveform.name.trim(),
+      );
+      if (duplicate) {
+        throw StateError('Waveform name already exists in this channel');
+      }
+
+      if (waveform.id == 0) {
+        final waveformId = await _dao.insertWaveform(
+          WaveformsCompanion.insert(
+            name: waveform.name,
+            channel: waveform.channel.name,
+            durationMs: Value(waveform.durationMs),
+            signalIntervalMs: Value(waveform.signalIntervalMs),
+            signalDelayMs: Value(waveform.signalDelayMs),
+            kind: Value(persistedKind.name),
+            officialKey: Value(waveform.officialKey),
+            contentRevision: Value(waveform.contentRevision),
+            isBuiltIn: Value(persistedKind == WaveformKind.official),
+          ),
+        );
+        if (normalizedKeyframes.isNotEmpty) {
+          await _dao.insertKeyframes(
+            normalizedKeyframes
+                .map(
+                  (kf) => WaveformKeyframesCompanion.insert(
+                    waveformId: waveformId,
+                    timeMs: kf.timeMs,
+                    value: kf.value,
+                  ),
+                )
+                .toList(),
+          );
+        }
+        return waveformId;
+      }
+
+      if (await _dao.getWaveformById(waveform.id) == null) {
+        throw StateError('Cannot update a waveform that does not exist');
+      }
+
+      await _dao.updateWaveform(
+        WaveformsCompanion(
+          id: Value(waveform.id),
+          name: Value(waveform.name),
+          channel: Value(waveform.channel.name),
           durationMs: Value(waveform.durationMs),
           signalIntervalMs: Value(waveform.signalIntervalMs),
           signalDelayMs: Value(waveform.signalDelayMs),
-          isBuiltIn: Value(waveform.isBuiltIn),
+          kind: Value(persistedKind.name),
+          officialKey: Value(waveform.officialKey),
+          contentRevision: Value(waveform.contentRevision),
+          isBuiltIn: Value(persistedKind == WaveformKind.official),
         ),
       );
+
+      await _dao.deleteKeyframesForWaveform(waveform.id);
       if (normalizedKeyframes.isNotEmpty) {
         await _dao.insertKeyframes(
           normalizedKeyframes
               .map(
                 (kf) => WaveformKeyframesCompanion.insert(
-                  waveformId: waveformId,
+                  waveformId: waveform.id,
                   timeMs: kf.timeMs,
                   value: kf.value,
                 ),
@@ -81,49 +207,65 @@ class ControllerRepositoryImpl implements ControllerRepository {
               .toList(),
         );
       }
-      return waveformId;
-    }
-
-    await _dao.updateWaveform(
-      WaveformsCompanion(
-        id: Value(waveform.id),
-        name: Value(waveform.name),
-        channel: Value(waveform.channel.name),
-        durationMs: Value(waveform.durationMs),
-        signalIntervalMs: Value(waveform.signalIntervalMs),
-        signalDelayMs: Value(waveform.signalDelayMs),
-        isBuiltIn: Value(waveform.isBuiltIn),
-      ),
-    );
-
-    await _dao.deleteKeyframesForWaveform(waveform.id);
-    if (normalizedKeyframes.isNotEmpty) {
-      await _dao.insertKeyframes(
-        normalizedKeyframes
-            .map(
-              (kf) => WaveformKeyframesCompanion.insert(
-                waveformId: waveform.id,
-                timeMs: kf.timeMs,
-                value: kf.value,
-              ),
-            )
-            .toList(),
-      );
-    }
-    return waveform.id;
+      return waveform.id;
+    });
   }
 
   @override
   Future<void> deleteWaveform(int id) async {
+    final waveform = await getWaveformById(id);
+    if (waveform?.effectiveKind != WaveformKind.custom) {
+      throw ArgumentError('Official waveforms must be removed by catalog sync');
+    }
     await _dao.deleteFavoriteSlotsForWaveform(id);
     await _dao.deleteWaveform(id);
   }
+
+  @override
+  Future<void> applyOfficialCatalogChanges(
+    List<OfficialWaveformChange> changes,
+  ) => _dao.runInTransaction(() async {
+    for (final change in changes) {
+      final key = change.officialKey;
+      if (key == null || key.isEmpty) {
+        throw ArgumentError('Official catalog change requires officialKey');
+      }
+      switch (change.type) {
+        case OfficialWaveformChangeType.upsert:
+          final incoming = change.waveform;
+          if (incoming == null ||
+              incoming.effectiveKind != WaveformKind.official) {
+            throw ArgumentError(
+              'Official upsert requires an official waveform',
+            );
+          }
+          final existing = await _dao.getWaveformByOfficialKey(key);
+          if (existing != null &&
+              existing.waveform.channel != incoming.channel.name) {
+            throw StateError('An official waveform cannot change channel');
+          }
+          await _saveWaveformUnchecked(
+            incoming.copyWith(
+              id: existing?.waveform.id ?? 0,
+              kind: WaveformKind.official,
+              isBuiltIn: true,
+            ),
+          );
+        case OfficialWaveformChangeType.delete:
+          final existing = await _dao.getWaveformByOfficialKey(key);
+          if (existing != null &&
+              existing.waveform.kind == WaveformKind.official.name) {
+            await _dao.deleteFavoriteSlotsForWaveform(existing.waveform.id);
+            await _dao.deleteWaveform(existing.waveform.id);
+          }
+      }
+    }
+  });
 
   // --- 常用波形配置 ---
 
   @override
   Future<List<FavoriteSlot>> getAllFavoriteSlots() async {
-    await _ensureLocalDebugWaveformData();
     // final rows = await _dao.getAllFavoriteSlots();
     // return rows
     //     .map(
@@ -143,7 +285,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
   Future<List<FavoriteSlot>> getFavoriteSlotsByChannel(
     WaveformChannel channel,
   ) async {
-    await _ensureLocalDebugWaveformData();
     // final rows = await _dao.getFavoriteSlotsByChannel(channel.name);
     // return rows
     //     .map(
@@ -263,12 +404,19 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
       final waveformName = decodedSlot.waveform.name.trim();
       final existing = existingByName[waveformName];
-      final waveformId = await saveWaveform(
-        decodedSlot.waveform.copyWith(id: existing?.id ?? 0),
-      );
-      existingByName[waveformName] = decodedSlot.waveform.copyWith(
-        id: waveformId,
-      );
+      final int waveformId;
+      if (existing?.effectiveKind == WaveformKind.official) {
+        // A legacy channel configuration can reference an official waveform,
+        // but must never overwrite its catalog-controlled content.
+        waveformId = existing!.id;
+      } else {
+        waveformId = await saveWaveform(
+          decodedSlot.waveform.copyWith(id: existing?.id ?? 0),
+        );
+        existingByName[waveformName] = decodedSlot.waveform.copyWith(
+          id: waveformId,
+        );
+      }
       favoriteSlots.add(
         FavoriteSlot(
           channel: channel,
@@ -289,7 +437,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
           durationMs: 0,
           signalIntervalMs: 200,
           signalDelayMs: 0,
-          isBuiltIn: true,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
           keyframes: const [],
         ),
       );
@@ -301,8 +450,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
   @override
   Future<void> ensureLocalChannelConfig(WaveformChannel channel) async {
-    await _ensureLocalDebugWaveformData();
-
     final channelSlots = await _dao.getFavoriteSlotsByChannel(channel.name);
     if (channelSlots.isNotEmpty) {
       return;
@@ -346,111 +493,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
   @override
   Future<void> deactivateAllBindings() => _userDao.deactivateAllBindings();
-
-  Future<void> _ensureLocalDebugWaveformData() {
-    final inFlight = _ensureDebugDataFuture;
-    if (inFlight != null) {
-      return inFlight;
-    }
-
-    final future = _ensureLocalDebugWaveformDataInternal();
-    _ensureDebugDataFuture = future.whenComplete(() {
-      if (identical(_ensureDebugDataFuture, future)) {
-        _ensureDebugDataFuture = null;
-      }
-    });
-    return _ensureDebugDataFuture!;
-  }
-
-  Future<void> _ensureLocalDebugWaveformDataInternal() async {
-    final swingDebugWaveforms =
-        ControllerDebugWaveformPresets.buildSwingWaveforms();
-    final vibrationDebugWaveforms =
-        ControllerDebugWaveformPresets.buildVibrationWaveforms();
-
-    var allWaveforms =
-        (await _dao.getAllWaveforms()).map(_toWaveformDomain).toList();
-
-    await _ensureDebugWaveformsExist(
-      existingWaveforms: allWaveforms,
-      debugWaveforms: swingDebugWaveforms,
-    );
-    await _ensureDebugWaveformsExist(
-      existingWaveforms: allWaveforms,
-      debugWaveforms: vibrationDebugWaveforms,
-    );
-
-    allWaveforms =
-        (await _dao.getAllWaveforms()).map(_toWaveformDomain).toList();
-    final allSlots = await _dao.getAllFavoriteSlots();
-
-    await _ensureDefaultFavoriteSlots(
-      channel: WaveformChannel.swing,
-      waveforms: allWaveforms,
-      existingSlots: allSlots,
-      orderedNames:
-          swingDebugWaveforms.map((waveform) => waveform.name).toList(),
-    );
-    await _ensureDefaultFavoriteSlots(
-      channel: WaveformChannel.vibration,
-      waveforms: allWaveforms,
-      existingSlots: allSlots,
-      orderedNames:
-          vibrationDebugWaveforms.map((waveform) => waveform.name).toList(),
-    );
-  }
-
-  Future<void> _ensureDebugWaveformsExist({
-    required List<Waveform> existingWaveforms,
-    required List<Waveform> debugWaveforms,
-  }) async {
-    final existingByKey = <String, Waveform>{
-      for (final waveform in existingWaveforms)
-        '${waveform.channel.name}::${waveform.name}': waveform,
-    };
-
-    for (final waveform in debugWaveforms) {
-      final key = '${waveform.channel.name}::${waveform.name}';
-      final existing = existingByKey[key];
-      if (existing == null) {
-        final waveformId = await saveWaveform(waveform);
-        existingByKey[key] = waveform.copyWith(id: waveformId);
-        continue;
-      }
-
-      if (!_shouldSyncDebugWaveform(existing, waveform)) {
-        continue;
-      }
-
-      final syncedWaveform = waveform.copyWith(id: existing.id);
-      await saveWaveform(syncedWaveform);
-      existingByKey[key] = syncedWaveform;
-    }
-  }
-
-  bool _shouldSyncDebugWaveform(Waveform existing, Waveform desired) {
-    if (existing.durationMs != desired.durationMs ||
-        existing.signalIntervalMs != desired.signalIntervalMs ||
-        existing.signalDelayMs != desired.signalDelayMs ||
-        existing.isBuiltIn != desired.isBuiltIn) {
-      return true;
-    }
-
-    if (existing.keyframes.length != desired.keyframes.length) {
-      return true;
-    }
-
-    for (var index = 0; index < existing.keyframes.length; index++) {
-      final existingKeyframe = existing.keyframes[index];
-      final desiredKeyframe = desired.keyframes[index];
-      if (existingKeyframe.timeMs != desiredKeyframe.timeMs ||
-          existingKeyframe.value != desiredKeyframe.value) {
-        return true;
-      }
-    }
-
-    return false;
-  }
 
   Future<void> _ensureDefaultFavoriteSlots({
     required WaveformChannel channel,
@@ -604,6 +646,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
       durationMs: row.waveform.durationMs,
       signalIntervalMs: row.waveform.signalIntervalMs,
       signalDelayMs: row.waveform.signalDelayMs,
+      kind: WaveformKind.values.byName(row.waveform.kind),
+      officialKey: row.waveform.officialKey,
+      contentRevision: row.waveform.contentRevision,
       isBuiltIn: row.waveform.isBuiltIn,
       keyframes:
           row.keyframes

@@ -103,6 +103,25 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     return WaveformWithKeyframes(waveform: waveform, keyframes: keyframes);
   }
 
+  Future<WaveformWithKeyframes?> getWaveformByOfficialKey(
+    String officialKey,
+  ) async {
+    final waveform =
+        await (select(waveforms)
+          ..where((t) => t.officialKey.equals(officialKey))).getSingleOrNull();
+    if (waveform == null) return null;
+
+    final keyframes =
+        await (select(waveformKeyframes)
+              ..where((t) => t.waveformId.equals(waveform.id))
+              ..orderBy([(t) => OrderingTerm.asc(t.timeMs)]))
+            .get();
+    return WaveformWithKeyframes(waveform: waveform, keyframes: keyframes);
+  }
+
+  Future<T> runInTransaction<T>(Future<T> Function() action) =>
+      transaction(action);
+
   Future<int> insertWaveform(WaveformsCompanion waveform) =>
       into(waveforms).insert(waveform);
 

@@ -51,6 +51,6 @@ void main() {
     expect(find.text('自定义预设'), findsOneWidget);
     // 一处在已配置的常用槽位，另一处在“自定义预设”列表。
     expect(find.text('雨夜脉冲'), findsNWidgets(2));
-    expect(find.text('官方波形'), findsNothing);
+    expect(find.text('官方波形'), findsOneWidget);
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
+import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
 import '../../../support/test_database.dart';
@@ -20,19 +21,32 @@ void main() {
   tearDown(() => database.close());
 
   test('controller.waveform.catalog.type-round-trips', () async {
-    final officialId = await repository.saveWaveform(
-      Waveform(
-        id: 0,
-        name: '官方目录项',
-        channel: WaveformChannel.swing,
-        isBuiltIn: true,
+    await repository.applyOfficialCatalogChanges([
+      OfficialWaveformChange.upsert(
+        Waveform(
+          id: 0,
+          name: '官方目录项',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.official,
+          officialKey: 'official.swing.test',
+          isBuiltIn: true,
+        ),
       ),
-    );
+    ]);
+    final official = (await repository.getWaveformsByChannel(
+      WaveformChannel.swing,
+    )).singleWhere((waveform) => waveform.officialKey == 'official.swing.test');
     final customId = await repository.saveWaveform(
       _customWaveform(name: '用户目录项'),
     );
 
-    expect((await repository.getWaveformById(officialId))!.isBuiltIn, isTrue);
+    expect(official.kind, WaveformKind.official);
+    expect(official.isBuiltIn, isTrue);
+    expect(official.officialKey, 'official.swing.test');
+    expect(
+      (await repository.getWaveformById(customId))!.kind,
+      WaveformKind.custom,
+    );
     expect((await repository.getWaveformById(customId))!.isBuiltIn, isFalse);
   });
 
@@ -83,34 +97,34 @@ void main() {
 
     final restored = await database.db.controllerDao.getWaveformById(id);
     expect(restored!.waveform.name, '回滚前');
-    expect(
-      restored.keyframes.map((keyframe) => keyframe.value),
-      [30],
-    );
+    expect(restored.keyframes.map((keyframe) => keyframe.value), [30]);
   });
 
-  test('controller.waveform.custom.save-success.completes-before-return', () async {
-    final id = await repository.saveWaveform(
-      _customWaveform(
-        name: '立即读回',
-        keyframes: const [
-          WaveformKeyframe(timeMs: 0, value: 25),
-          WaveformKeyframe(timeMs: 1000, value: 80),
+  test(
+    'controller.waveform.custom.save-success.completes-before-return',
+    () async {
+      final id = await repository.saveWaveform(
+        _customWaveform(
+          name: '立即读回',
+          keyframes: const [
+            WaveformKeyframe(timeMs: 0, value: 25),
+            WaveformKeyframe(timeMs: 1000, value: 80),
+          ],
+        ),
+      );
+
+      final saved = await database.db.controllerDao.getWaveformById(id);
+      expect(saved, isNotNull);
+      expect(saved!.waveform.name, '立即读回');
+      expect(
+        saved.keyframes.map((keyframe) => [keyframe.timeMs, keyframe.value]),
+        [
+          [0, 25],
+          [1000, 80],
         ],
-      ),
-    );
-
-    final saved = await database.db.controllerDao.getWaveformById(id);
-    expect(saved, isNotNull);
-    expect(saved!.waveform.name, '立即读回');
-    expect(
-      saved.keyframes.map((keyframe) => [keyframe.timeMs, keyframe.value]),
-      [
-        [0, 25],
-        [1000, 80],
-      ],
-    );
-  });
+      );
+    },
+  );
 
   test('controller.waveform.custom.save-persists', () async {
     final waveform = _customWaveform(

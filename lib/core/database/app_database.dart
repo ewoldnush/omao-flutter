@@ -48,7 +48,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration {
@@ -103,6 +103,16 @@ class AppDatabase extends _$AppDatabase {
             'is_synced FROM usage_logs_old',
           );
           await customStatement('DROP TABLE usage_logs_old');
+        }
+        // v8 → v9: 官方目录稳定身份与内容版本。
+        if (from < 9) {
+          await m.addColumn(waveforms, waveforms.kind);
+          await m.addColumn(waveforms, waveforms.officialKey);
+          await m.addColumn(waveforms, waveforms.contentRevision);
+          await customStatement(
+            'CREATE UNIQUE INDEX IF NOT EXISTS waveforms_official_key_unique '
+            'ON waveforms(official_key)',
+          );
         }
       },
     );

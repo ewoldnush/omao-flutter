@@ -8,6 +8,10 @@ class Waveforms extends Table {
   IntColumn get signalIntervalMs =>
       integer().withDefault(const Constant(200))();
   IntColumn get signalDelayMs => integer().withDefault(const Constant(0))();
+  TextColumn get kind => text().withDefault(const Constant('official'))();
+  TextColumn get officialKey => text().nullable()();
+  IntColumn get contentRevision => integer().nullable()();
+  // Kept temporarily so existing on-device rows can migrate safely.
   BoolColumn get isBuiltIn => boolean().withDefault(const Constant(true))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();

@@ -27,8 +27,9 @@ void main() {
       database.db.controllerDao,
       database.db.userDao,
     );
-    final fixture = jsonDecode(File(_fixturePath).readAsStringSync())
-        as Map<String, dynamic>;
+    final fixture =
+        jsonDecode(File(_fixturePath).readAsStringSync())
+            as Map<String, dynamic>;
     final definition = fixture['waveform'] as Map<String, dynamic>;
     final id = await repository.saveWaveform(
       Waveform(
@@ -62,9 +63,7 @@ void main() {
       final count = harness.payloads.length;
       await tester.pump(const Duration(milliseconds: 200));
       writes.addAll(
-        harness.payloads
-            .skip(count)
-            .map((payload) => '$elapsedMs:$payload'),
+        harness.payloads.skip(count).map((payload) => '$elapsedMs:$payload'),
       );
     }
 
@@ -103,12 +102,21 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   bool get isConnected => true;
 
   @override
+  bool get hasActiveLink => true;
+
+  @override
   Stream<BleConnectionState> get connectionStateStream => const Stream.empty();
 
   @override
-  Future<void> writePayload(Uint8List payload) async {
+  Future<bool> writePayload(
+    Uint8List payload, {
+    bool isSafetyStop = false,
+  }) async {
     payloads.add(
-      payload.map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase()).join(),
+      payload
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())
+          .join(),
     );
+    return true;
   }
 }

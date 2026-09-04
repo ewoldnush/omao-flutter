@@ -25,7 +25,9 @@ void main() {
 
   test('controller.favorite-slot.select-updates-player', () async {
     final waveform = _waveform;
-    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
 
     notifier.selectVibrationWaveform(waveform);
     notifier.setVibrationIntensity(47);
@@ -41,7 +43,9 @@ void main() {
   });
 
   test('controller.connection.disconnected-resets-intensity', () async {
-    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setSwingIntensity(30);
     notifier.setVibrationIntensity(60);
@@ -100,7 +104,10 @@ class _ControllerHarness {
       ],
     );
     _arbitrator = arbitrator;
-    _subscription = container.listen(controllerStateNotifierProvider, (_, __) {});
+    _subscription = container.listen(
+      controllerStateNotifierProvider,
+      (_, __) {},
+    );
   }
 
   final TestDatabase database;
@@ -128,12 +135,18 @@ class _TestBleConnectionManager extends BleConnectionManager {
   bool get isConnected => true;
 
   @override
+  bool get hasActiveLink => true;
+
+  @override
   Stream<BleConnectionState> get connectionStateStream => _states.stream;
 
   void emitDisconnected() => _states.add(BleConnectionState.disconnected);
 
   @override
-  Future<void> writePayload(Uint8List payload) async {}
+  Future<bool> writePayload(
+    Uint8List payload, {
+    bool isSafetyStop = false,
+  }) async => true;
 
   @override
   void dispose() {
