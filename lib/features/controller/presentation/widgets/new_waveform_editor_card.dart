@@ -91,7 +91,7 @@ class NewWaveformEditorCard extends StatelessWidget {
                     ),
                     Align(
                       alignment: Alignment.centerRight,
-                      child: _ResetButton(onTap: onReset),
+                      child: _ResetButton(enabled: isEnabled, onTap: onReset),
                     ),
                   ],
                 ),
@@ -520,8 +520,9 @@ class _ToggleButton extends StatelessWidget {
 }
 
 class _ResetButton extends StatelessWidget {
-  const _ResetButton({required this.onTap});
+  const _ResetButton({required this.enabled, required this.onTap});
 
+  final bool enabled;
   final VoidCallback onTap;
 
   @override
@@ -530,24 +531,29 @@ class _ResetButton extends StatelessWidget {
       button: true,
       label: '重置本段波形',
       identifier: 'controller.waveform.editor.reset',
-      onTap: onTap,
+      enabled: enabled,
+      onTap: enabled ? onTap : null,
       child: ExcludeSemantics(
         child: GestureDetector(
-          onTap: onTap,
+          onTap: enabled ? onTap : null,
           behavior: HitTestBehavior.opaque,
-          child: const Row(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
                 Icons.restart_alt_rounded,
                 size: 18,
-                color: Color(0xFF8B77C8),
+                color: enabled
+                    ? const Color(0xFF8B77C8)
+                    : const Color(0xFFBFBFC7),
               ),
-              SizedBox(width: 4),
+              const SizedBox(width: 4),
               Text(
                 '重置',
                 style: TextStyle(
-                  color: Color(0xFF8B77C8),
+                  color: enabled
+                      ? const Color(0xFF8B77C8)
+                      : AppColors.textHint,
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
                 ),
