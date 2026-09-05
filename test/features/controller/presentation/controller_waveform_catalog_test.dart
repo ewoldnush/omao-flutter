@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/theme/app_colors.dart';
 import 'package:omao_app/core/theme/appearance/app_appearance_mode.dart';
 import 'package:omao_app/core/theme/appearance/appearance_scope.dart';
 import 'package:omao_app/core/theme/appearance/controller_appearance_tokens.dart';
@@ -140,6 +141,32 @@ void main() {
 
     expect(find.bySemanticsLabel('添加预设远程官方波形'), findsNothing);
     expect(find.bySemanticsLabel('添加预设我的自定义波形'), findsNothing);
+  });
+
+  testWidgets('controller.waveform.cannot-add.styles-all-presets-gray', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _panel(
+        officialPresets: const [official],
+        customPresets: const [custom],
+        configuredIds: {official.id, custom.id},
+      ),
+    );
+
+    final disabledTextColor = AppColors.textHint.withValues(alpha: 0.55);
+    for (final name in ['远程官方波形', '我的自定义波形']) {
+      final text = find.text(name);
+      expect(text, findsOneWidget);
+      expect(tester.widget<Text>(text).style?.color, disabledTextColor);
+
+      final chip = find
+          .ancestor(of: text, matching: find.byType(Container))
+          .first;
+      final decoration = tester.widget<Container>(chip).decoration! as BoxDecoration;
+      final border = decoration.border! as Border;
+      expect(border.top.color, const Color(0xFFD1D1D6));
+    }
   });
 
   testWidgets('controller.waveform.config-page-full.disables-candidates', (
