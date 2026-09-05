@@ -48,7 +48,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration {
@@ -112,6 +112,25 @@ class AppDatabase extends _$AppDatabase {
           await customStatement(
             'CREATE UNIQUE INDEX IF NOT EXISTS waveforms_official_key_unique '
             'ON waveforms(official_key)',
+          );
+        }
+        // v9 → v10: 清理旧版远端常用配置遗留的错误预设。
+        // 仅按通道与精确名称匹配，保留摇摆通道中正确的“深海潜流”。
+        if (from < 10) {
+          const obsoleteWaveformsWhere = """
+            (channel = 'swing' AND name IN ('丝绒摩挲', '耳鬓厮磨'))
+            OR (channel = 'vibration' AND name = '深海潜流')
+          """;
+          await customStatement(
+            'DELETE FROM favorite_slots WHERE waveform_id IN '
+            '(SELECT id FROM waveforms WHERE $obsoleteWaveformsWhere)',
+          );
+          await customStatement(
+            'DELETE FROM waveform_keyframes WHERE waveform_id IN '
+            '(SELECT id FROM waveforms WHERE $obsoleteWaveformsWhere)',
+          );
+          await customStatement(
+            'DELETE FROM waveforms WHERE $obsoleteWaveformsWhere',
           );
         }
       },
