@@ -42,6 +42,31 @@ void main() {
     expect(harness.player.isPlaying, isTrue);
   });
 
+  test('controller.favorite-slot.select-swing-updates-player', () async {
+    const waveform = Waveform(
+      id: 8,
+      name: '摇摆常用波形',
+      channel: WaveformChannel.swing,
+      isBuiltIn: false,
+      keyframes: [WaveformKeyframe(timeMs: 0, value: 60)],
+    );
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
+
+    notifier.selectSwingWaveform(waveform);
+    notifier.setSwingIntensity(47);
+
+    expect(
+      harness.container
+          .read(controllerStateNotifierProvider)
+          .selectedSwingWaveform,
+      waveform,
+    );
+    expect(harness.player.swingWaveform, waveform);
+    expect(harness.player.isPlaying, isTrue);
+  });
+
   test('controller.connection.disconnected-resets-intensity', () async {
     final notifier = harness.container.read(
       controllerStateNotifierProvider.notifier,
