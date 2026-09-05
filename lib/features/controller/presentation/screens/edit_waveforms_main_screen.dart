@@ -186,6 +186,9 @@ class _EditWaveformsMainScreenState
                                     customPresets: customPresets,
                                     configuredWaveformIds:
                                         configuredWaveformIds,
+                                    canAddToCurrentPage: _canAddToCurrentPage(
+                                      currentChannel,
+                                    ),
                                     onOfficialPresetTap:
                                         (waveform) => _addWaveformToCurrentPage(
                                           channel: currentChannel,
@@ -483,6 +486,13 @@ class _EditWaveformsMainScreenState
     setState(() {
       _setDraftFavoriteSlotsForChannel(channel, updatedSlots);
     });
+  }
+
+  bool _canAddToCurrentPage(WaveformChannel channel) {
+    final slots = _draftFavoriteSlotsForChannel(channel);
+    final currentPageIndex = _selectedCommonPageIndices[_selectedChannelIndex];
+    return slots.length < 12 &&
+        slots.where((slot) => slot.page == currentPageIndex).length < 4;
   }
 
   void _removeCurrentPageSlot({

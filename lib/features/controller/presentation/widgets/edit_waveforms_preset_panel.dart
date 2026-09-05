@@ -12,6 +12,7 @@ class EditWaveformsPresetPanel extends StatelessWidget {
     required this.officialPresets,
     required this.customPresets,
     required this.configuredWaveformIds,
+    this.canAddToCurrentPage = true,
     required this.onOfficialPresetTap,
     required this.onCustomPresetAddTap,
     required this.onCustomPresetTap,
@@ -22,6 +23,7 @@ class EditWaveformsPresetPanel extends StatelessWidget {
   final List<Waveform> officialPresets;
   final List<Waveform> customPresets;
   final Set<int> configuredWaveformIds;
+  final bool canAddToCurrentPage;
   final ValueChanged<Waveform> onOfficialPresetTap;
   final ValueChanged<Waveform> onCustomPresetAddTap;
   final ValueChanged<Waveform> onCustomPresetTap;
@@ -64,43 +66,33 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                 runAlignment: WrapAlignment.center,
                 alignment: WrapAlignment.center,
                 children:
-                    officialPresets
-                        .map(
-                          (waveform) => _PresetChip(
-                            width: chipWidth,
-                            label: waveform.name,
-                            selected: configuredWaveformIds.contains(
-                              waveform.id,
-                            ),
-                            enabled:
-                                waveform.name.trim().isNotEmpty &&
-                                !configuredWaveformIds.contains(waveform.id),
-                            leadingIconAsset: null,
-                            trailingBadge:
-                                waveform.name.trim().isEmpty
-                                    ? _PresetBadge.none
-                                    : configuredWaveformIds.contains(
-                                      waveform.id,
-                                    )
-                                    ? _PresetBadge.none
-                                    : _PresetBadge.add,
-                            backgroundColor: tokens.waveformPresetChipBackground,
-                            borderColor: const Color(0xFF8C7ABF),
-                            textColor: const Color(0xFF8C7ABF),
-                            onBadgeTap:
-                                trailingBadgeIsAdd(
-                                      waveform,
-                                      configuredWaveformIds,
-                                    )
-                                    ? () => onOfficialPresetTap(waveform)
-                                    : null,
-                            onLeftTap: null,
-                            onTap: null,
-                            addSemanticsIdentifier:
-                                'controller.waveform.preset.add.${waveform.id}',
-                          ),
-                        )
-                        .toList(),
+                    officialPresets.map((waveform) {
+                      final canAdd =
+                          canAddToCurrentPage &&
+                          trailingBadgeIsAdd(waveform, configuredWaveformIds);
+                      return _PresetChip(
+                        width: chipWidth,
+                        label: waveform.name,
+                        selected: configuredWaveformIds.contains(waveform.id),
+                        enabled: canAdd,
+                        leadingIconAsset: null,
+                        trailingBadge:
+                            waveform.name.trim().isEmpty
+                                ? _PresetBadge.none
+                                : configuredWaveformIds.contains(waveform.id)
+                                ? _PresetBadge.none
+                                : _PresetBadge.add,
+                        backgroundColor: tokens.waveformPresetChipBackground,
+                        borderColor: const Color(0xFF8C7ABF),
+                        textColor: const Color(0xFF8C7ABF),
+                        onBadgeTap:
+                            canAdd ? () => onOfficialPresetTap(waveform) : null,
+                        onLeftTap: null,
+                        onTap: null,
+                        addSemanticsIdentifier:
+                            'controller.waveform.preset.add.${waveform.id}',
+                      );
+                    }).toList(),
               );
             },
           ),
@@ -139,17 +131,17 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                 runSpacing: 12,
                 runAlignment: WrapAlignment.center,
                 children: [
-                  ...customPresets.map(
-                    (waveform) => _PresetChip(
+                  ...customPresets.map((waveform) {
+                    final canAdd =
+                        canAddToCurrentPage &&
+                        trailingBadgeIsAdd(waveform, configuredWaveformIds);
+                    return _PresetChip(
                       width: chipWidth,
                       label: waveform.name,
                       selected: configuredWaveformIds.contains(waveform.id),
-                      enabled:
-                          waveform.name.trim().isNotEmpty &&
-                          !configuredWaveformIds.contains(waveform.id),
+                      enabled: canAdd,
                       leadingIconAsset:
-                          waveform.name.trim().isNotEmpty &&
-                                  !configuredWaveformIds.contains(waveform.id)
+                          waveform.name.trim().isNotEmpty
                               ? ControllerAssets.waveformEdit
                               : ControllerAssets.waveformEditGary,
                       trailingBadge:
@@ -164,15 +156,13 @@ class EditWaveformsPresetPanel extends StatelessWidget {
                       onTap: null,
                       onLeftTap: () => onCustomPresetTap(waveform),
                       onBadgeTap:
-                          trailingBadgeIsAdd(waveform, configuredWaveformIds)
-                              ? () => onCustomPresetAddTap(waveform)
-                              : null,
+                          canAdd ? () => onCustomPresetAddTap(waveform) : null,
                       editSemanticsIdentifier:
                           'controller.waveform.preset.edit.${waveform.id}',
                       addSemanticsIdentifier:
                           'controller.waveform.preset.add.${waveform.id}',
-                    ),
-                  ),
+                    );
+                  }),
                   _PresetActionButton(
                     width: chipWidth,
                     backgroundColor: tokens.waveformPresetChipBackground,
@@ -227,12 +217,16 @@ class _PresetChip extends StatelessWidget {
     final effectiveBorderColor = canTap ? borderColor : const Color(0xFFD1D1D6);
     final effectiveTextColor =
         canTap ? textColor : AppColors.textHint.withValues(alpha: 0.55);
-    final chipLabel =
-        selected ? '预设$label，已添加' : '预设$label';
+    final effectiveLeadingIconColor =
+        onLeftTap != null ? textColor : effectiveTextColor;
+    final chipLabel = selected ? '预设$label，已添加' : '预设$label';
 
     return Semantics(
+      container: true,
+      explicitChildNodes: true,
       label: chipLabel,
       selected: selected,
+      enabled: onTap != null || onLeftTap != null || onBadgeTap != null,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -256,6 +250,7 @@ class _PresetChip extends StatelessWidget {
                     children: [
                       if (leadingIconAsset != null) ...[
                         Semantics(
+                          container: true,
                           button: true,
                           label: '编辑预设$label',
                           identifier: editSemanticsIdentifier,
@@ -269,11 +264,11 @@ class _PresetChip extends StatelessWidget {
                                 width: 25,
                                 height: 40,
                                 child: Center(
-                                  child: Image.asset(
-                                    leadingIconAsset!,
+                                  child: Image(
+                                    image: AssetImage(leadingIconAsset!),
                                     width: 15,
                                     height: 15,
-                                    color: effectiveTextColor,
+                                    color: effectiveLeadingIconColor,
                                   ),
                                 ),
                               ),
@@ -303,6 +298,7 @@ class _PresetChip extends StatelessWidget {
                     right: -12,
                     top: -14,
                     child: Semantics(
+                      container: true,
                       button: true,
                       label: '添加预设$label',
                       identifier: addSemanticsIdentifier,

@@ -43,7 +43,11 @@ class _EditWaveformsCommonWaveformsSectionState
     if (oldWidget.initialPageIndex != widget.initialPageIndex &&
         widget.initialPageIndex < widget.pages.length) {
       _currentPage = widget.initialPageIndex;
-      _pageController.jumpToPage(widget.initialPageIndex);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _pageController.jumpToPage(widget.initialPageIndex);
+        }
+      });
     }
   }
 
@@ -132,22 +136,11 @@ class _EditWaveformsCommonWaveformsSectionState
                 label: '常用波形第${index + 1}页',
                 selected: active,
                 identifier: 'controller.waveform.common.page.$index',
-                onTap: () {
-                  _pageController.animateToPage(
-                    index,
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOut,
-                  );
-                },
+                onTap: () => _selectPage(index),
                 child: ExcludeSemantics(
                   child: GestureDetector(
-                    onTap: () {
-                      _pageController.animateToPage(
-                        index,
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeOut,
-                      );
-                    },
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _selectPage(index),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 200),
                       margin: const EdgeInsets.symmetric(horizontal: 3),
@@ -168,6 +161,19 @@ class _EditWaveformsCommonWaveformsSectionState
           ),
         ],
       ),
+    );
+  }
+
+  void _selectPage(int index) {
+    if (index == _currentPage) return;
+    setState(() {
+      _currentPage = index;
+    });
+    widget.onPageChanged(index);
+    _pageController.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
     );
   }
 }
