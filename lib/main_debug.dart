@@ -1,0 +1,37 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'app.dart';
+import 'core/storage/app_storage.dart';
+import 'features/controller/application/providers/controller_providers.dart';
+import 'features/controller/domain/models/device_binding.dart';
+
+/// Local-debug entry point.
+///
+/// It only makes the controller entry regard a virtual device as previously
+/// bound, so local debugging can reach the waveform menus after hot restart or
+/// reinstall. It neither writes a binding to the database nor simulates a BLE
+/// connection; BLE-dependent controls remain governed by the real connection
+/// state.
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  AppStorage.init();
+  SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+  ]);
+  runApp(
+    ProviderScope(
+      overrides: [
+        activeDeviceBindingProvider.overrideWith(
+          (ref) async => DeviceBinding(
+            deviceId: 'debug-controller-device',
+            deviceName: 'Debug OMAO',
+            boundAt: DateTime.fromMillisecondsSinceEpoch(0),
+          ),
+        ),
+      ],
+      child: const OmaoApp(),
+    ),
+  );
+}

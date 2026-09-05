@@ -19,6 +19,7 @@ IOS_BUILD_XCCONFIG="${PROJECT_ROOT}/ios/Flutter/BuildAppName.xcconfig"
 IOS_SIGNING_DEBUG_XCCONFIG="${PROJECT_ROOT}/ios/Flutter/Signing.Debug.xcconfig"
 RUN_CONFIG_TYPE="staging"
 RUN_ENV_FILE="${PROJECT_ROOT}/.env.debug"
+RUN_ENTRYPOINT="lib/main_debug.dart"
 
 # shellcheck source=omao_build_lib.sh
 source "${PROJECT_ROOT}/scripts/omao_build_lib.sh"
@@ -32,7 +33,7 @@ usage() {
   bash scripts/omao.sh build --platform <android|ios|all> --type <staging|release>
 
 子命令:
-  run    本地调试（固定 staging 包名/应用名，debug 模式）
+  run    本地调试（固定 staging 包名/应用名，debug 模式；入口为 lib/main_debug.dart）
          Android 使用 debug 临时签名，无需 .env.debug
          macOS 上会 patch Unity iOS IL2CPP，且需 .env.debug（iOS 真机签名）
          --clean    运行前执行 flutter clean
@@ -345,6 +346,7 @@ cmd_run() {
     fi
 
     echo "[$(date '+%F %T')] flutter run (debug, staging config)"
+    echo "  entrypoint:      ${RUN_ENTRYPOINT}"
     echo "  company:         ${COMPANY}"
     echo "  app_name:        ${APP_NAME}"
     echo "  application_id:  ${APPLICATION_ID}"
@@ -352,9 +354,9 @@ cmd_run() {
     echo "  build_number:    ${BUILD_NUMBER:-<empty>}"
 
     if ((${#FLUTTER_RUN_ARGS[@]} > 0)); then
-        flutter run "${FLUTTER_RUN_ARGS[@]}"
+        flutter run -t "${RUN_ENTRYPOINT}" "${FLUTTER_RUN_ARGS[@]}"
     else
-        flutter run
+        flutter run -t "${RUN_ENTRYPOINT}"
     fi
 }
 
