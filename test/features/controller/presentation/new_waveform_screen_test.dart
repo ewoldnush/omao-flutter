@@ -17,6 +17,46 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../support/test_database.dart';
 
 void main() {
+  testWidgets('controller.waveform.custom.empty-name-does-not-save', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues({});
+    final database = TestDatabase();
+    addTearDown(database.close);
+    final repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+        ],
+        child: const MaterialApp(
+          home: NewWaveformScreen(
+            initialName: '   ',
+            channel: WaveformChannel.swing,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
+    await tester.pump();
+
+    expect(find.byType(NewWaveformScreen), findsOneWidget);
+    expect(
+      await repository.getWaveformsByChannel(WaveformChannel.swing),
+      isEmpty,
+    );
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('controller.waveform.custom.mapping-preserves-input', (
     tester,
   ) async {
