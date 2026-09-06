@@ -90,6 +90,10 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
     return 'controller.strength';
   }
 
+  String get _waveformSemanticsChannel {
+    return widget.title.contains('震动') ? 'vibration' : 'swing';
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = AppearanceTokenCatalog.controller(
@@ -128,16 +132,25 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
                   ),
                 ),
                 const Spacer(),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
+                Semantics(
+                  button: true,
+                  label: '${widget.title}常用波形配置',
+                  identifier:
+                      'controller.waveform.$_waveformSemanticsChannel.settings',
                   onTap: widget.onSettingsTap,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Image.asset(
-                      ControllerAssets.cardSetting,
-                      width: 18,
-                      height: 18,
-                      fit: BoxFit.contain,
+                  child: ExcludeSemantics(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onSettingsTap,
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Image.asset(
+                          ControllerAssets.cardSetting,
+                          width: 18,
+                          height: 18,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -207,70 +220,87 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
                                   !item.isEmpty &&
                                   widget.selectedPageIndex == pageIndex &&
                                   widget.selectedItemIndex == itemIndex;
+                              final onTap =
+                                  item.isEmpty
+                                      ? null
+                                      : () => widget.onWaveformSelected(
+                                        pageIndex,
+                                        itemIndex,
+                                      );
 
-                              return GestureDetector(
-                                onTap:
-                                    item.isEmpty
-                                        ? null
-                                        : () => widget.onWaveformSelected(
-                                          pageIndex,
-                                          itemIndex,
+                              return Semantics(
+                                button: true,
+                                label: item.isEmpty ? '空波形槽位' : item.name,
+                                identifier:
+                                    'controller.waveform.$_waveformSemanticsChannel.item.$pageIndex.$itemIndex',
+                                selected: isSelected,
+                                enabled: !item.isEmpty,
+                                onTap: onTap,
+                                child: ExcludeSemantics(
+                                  child: GestureDetector(
+                                    onTap: onTap,
+                                    child: AnimatedScale(
+                                      duration: const Duration(
+                                        milliseconds: 220,
+                                      ),
+                                      curve: Curves.easeOutBack,
+                                      scale: isSelected ? 1.0 : 1.0,
+                                      child: Container(
+                                        width: itemWidth,
+                                        height: 44,
+                                        //item 背景
+                                        decoration: BoxDecoration(
+                                          image: DecorationImage(
+                                            image: AssetImage(
+                                              isSelected
+                                                  ? ControllerAssets
+                                                      .settingItemSelected
+                                                  : ControllerAssets
+                                                      .settingItem,
+                                            ),
+                                            fit: BoxFit.fill,
+                                          ),
                                         ),
-                                child: AnimatedScale(
-                                  duration: const Duration(milliseconds: 220),
-                                  curve: Curves.easeOutBack,
-                                  scale: isSelected ? 1.0 : 1.0,
-                                  child: Container(
-                                    width: itemWidth,
-                                    height: 44,
-                                    //item 背景
-                                    decoration: BoxDecoration(
-                                      image: DecorationImage(
-                                        image: AssetImage(
-                                          isSelected
-                                              ? ControllerAssets
-                                                  .settingItemSelected
-                                              : ControllerAssets.settingItem,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
                                         ),
-                                        fit: BoxFit.fill,
+                                        child:
+                                            item.isEmpty
+                                                ? const SizedBox.expand()
+                                                // item 布局 图片+文案
+                                                : Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    _WaveformItemIcon(
+                                                      isSelected: isSelected,
+                                                      staticIconAsset:
+                                                          widget
+                                                              .waveformIconAsset,
+                                                      animationAsset:
+                                                          widget
+                                                              .waveformSelectedAnimationAsset,
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    Flexible(
+                                                      child: Text(
+                                                        item.name,
+                                                        maxLines: 1,
+                                                        overflow:
+                                                            TextOverflow
+                                                                .ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontSize: 14,
+                                                          fontWeight:
+                                                              FontWeight.w500,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
                                       ),
                                     ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                    ),
-                                    child:
-                                        item.isEmpty
-                                            ? const SizedBox.expand()
-                                        // item 布局 图片+文案
-                                            : Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                _WaveformItemIcon(
-                                                  isSelected: isSelected,
-                                                  staticIconAsset:
-                                                      widget.waveformIconAsset,
-                                                  animationAsset:
-                                                      widget
-                                                          .waveformSelectedAnimationAsset,
-                                                ),
-                                                const SizedBox(width: 8),
-                                                Flexible(
-                                                  child: Text(
-                                                    item.name,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      color: Colors.white,
-                                                      fontSize: 14,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
                                   ),
                                 ),
                               );
@@ -289,17 +319,26 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: List.generate(widget.waveformPages.length, (index) {
                 final isActive = index == _currentPageIndex;
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  width: isActive ? 18 : 7,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color:
-                        isActive
-                            ? ControllerAssets.accent
-                            : ControllerAssets.indicatorInactive,
-                    borderRadius: BorderRadius.circular(999),
+                return Semantics(
+                  container: true,
+                  label: '${widget.title}第${index + 1}页',
+                  identifier:
+                      'controller.waveform.$_waveformSemanticsChannel.page.$index',
+                  selected: isActive,
+                  child: ExcludeSemantics(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: isActive ? 18 : 7,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color:
+                            isActive
+                                ? ControllerAssets.accent
+                                : ControllerAssets.indicatorInactive,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
                   ),
                 );
               }),
@@ -354,9 +393,7 @@ class _WaveformItemIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final showAnimation =
-        isSelected &&
-        animationAsset != null &&
-        animationAsset!.isNotEmpty;
+        isSelected && animationAsset != null && animationAsset!.isNotEmpty;
 
     return SizedBox(
       width: 20,

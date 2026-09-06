@@ -311,97 +311,103 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                 }
                 return false;
               },
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-                child: Column(
-                  children: [
-                    ControllerSettingCard(
-                      title: '摇摆设置',
-                      headerIconAsset: ControllerAssets.swingTag,
-                      waveformIconAsset: ControllerAssets.swingItemTag,
-                      waveformSelectedAnimationAsset:
-                          ControllerAssets.swingItemAnimation,
-                      waveformPages: swingPages,
-                      selectedPageIndex: swingSelection.pageIndex,
-                      selectedItemIndex: swingSelection.itemIndex,
-                      strengthIndex: _strengthIndexFromValue(
-                        uiState.swingIntensity,
-                      ),
-                      onWaveformSelected:
-                          (pageIndex, itemIndex) => _selectWaveform(
-                            channel: WaveformChannel.swing,
-                            pageIndex: pageIndex,
-                            itemIndex: itemIndex,
-                            slots: slots,
-                            waveforms: waveforms,
-                          ),
-                      onStrengthChanged:
-                          (index) => ref
-                              .read(controllerStateNotifierProvider.notifier)
-                              .setSwingIntensity(_strengthValues[index]),
-                      isStrengthEnabled: isConnected,
-                      onStrengthDisabledInteraction: _showConnectRequiredToast,
-                      onSettingsTap: () {
-                        context.pushNamed(
-                          RouteNames.editWaveformsMain,
-                          extra: WaveformChannel.swing,
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    ControllerSettingCard(
-                      title: '震动设置',
-                      headerIconAsset: ControllerAssets.vibratingTag,
-                      waveformIconAsset: ControllerAssets.vibratingItemTag,
-                      waveformSelectedAnimationAsset:
-                          ControllerAssets.vibratingItemAnimation,
-                      waveformPages: vibrationPages,
-                      selectedPageIndex: vibrationSelection.pageIndex,
-                      selectedItemIndex: vibrationSelection.itemIndex,
-                      strengthIndex: _strengthIndexFromValue(
-                        uiState.vibrationIntensity,
-                      ),
-                      onWaveformSelected:
-                          (pageIndex, itemIndex) => _selectWaveform(
-                            channel: WaveformChannel.vibration,
-                            pageIndex: pageIndex,
-                            itemIndex: itemIndex,
-                            slots: slots,
-                            waveforms: waveforms,
-                          ),
-                      onStrengthChanged:
-                          (index) => ref
-                              .read(controllerStateNotifierProvider.notifier)
-                              .setVibrationIntensity(_strengthValues[index]),
-                      isStrengthEnabled: isConnected,
-                      onStrengthDisabledInteraction: _showConnectRequiredToast,
-                      onSettingsTap: () {
-                        context.pushNamed(
-                          RouteNames.editWaveformsMain,
-                          extra: WaveformChannel.vibration,
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    if (Platform.isAndroid)
-                      ControllerBackgroundControlCard(
-                        isSwitchOn:
-                            ref
-                                .watch(backgroundDeviceControlProvider)
-                                .isSwitchOn,
-                        onHelpTap:
-                            () => context.pushNamed(RouteNames.overlayHelp),
-                        onSwitchTap:
-                            () => _handleBackgroundControlSwitchTap(
-                              isConnected: isConnected,
-                              isSwitchOn:
-                                  ref
-                                      .read(backgroundDeviceControlProvider)
-                                      .isSwitchOn,
+              child: Semantics(
+                container: true,
+                identifier: 'controller.content.scroll',
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                  child: Column(
+                    children: [
+                      ControllerSettingCard(
+                        title: '摇摆设置',
+                        headerIconAsset: ControllerAssets.swingTag,
+                        waveformIconAsset: ControllerAssets.swingItemTag,
+                        waveformSelectedAnimationAsset:
+                            ControllerAssets.swingItemAnimation,
+                        waveformPages: swingPages,
+                        selectedPageIndex: swingSelection.pageIndex,
+                        selectedItemIndex: swingSelection.itemIndex,
+                        strengthIndex: _strengthIndexFromValue(
+                          uiState.swingIntensity,
+                        ),
+                        onWaveformSelected:
+                            (pageIndex, itemIndex) => _selectWaveform(
+                              channel: WaveformChannel.swing,
+                              pageIndex: pageIndex,
+                              itemIndex: itemIndex,
+                              slots: slots,
+                              waveforms: waveforms,
                             ),
+                        onStrengthChanged:
+                            (index) => ref
+                                .read(controllerStateNotifierProvider.notifier)
+                                .setSwingIntensity(_strengthValues[index]),
+                        isStrengthEnabled: isConnected,
+                        onStrengthDisabledInteraction:
+                            _showConnectRequiredToast,
+                        onSettingsTap: () {
+                          context.pushNamed(
+                            RouteNames.editWaveformsMain,
+                            extra: WaveformChannel.swing,
+                          );
+                        },
                       ),
-                    if (Platform.isAndroid) const SizedBox(height: 12),
-                  ],
+                      const SizedBox(height: 12),
+                      ControllerSettingCard(
+                        title: '震动设置',
+                        headerIconAsset: ControllerAssets.vibratingTag,
+                        waveformIconAsset: ControllerAssets.vibratingItemTag,
+                        waveformSelectedAnimationAsset:
+                            ControllerAssets.vibratingItemAnimation,
+                        waveformPages: vibrationPages,
+                        selectedPageIndex: vibrationSelection.pageIndex,
+                        selectedItemIndex: vibrationSelection.itemIndex,
+                        strengthIndex: _strengthIndexFromValue(
+                          uiState.vibrationIntensity,
+                        ),
+                        onWaveformSelected:
+                            (pageIndex, itemIndex) => _selectWaveform(
+                              channel: WaveformChannel.vibration,
+                              pageIndex: pageIndex,
+                              itemIndex: itemIndex,
+                              slots: slots,
+                              waveforms: waveforms,
+                            ),
+                        onStrengthChanged:
+                            (index) => ref
+                                .read(controllerStateNotifierProvider.notifier)
+                                .setVibrationIntensity(_strengthValues[index]),
+                        isStrengthEnabled: isConnected,
+                        onStrengthDisabledInteraction:
+                            _showConnectRequiredToast,
+                        onSettingsTap: () {
+                          context.pushNamed(
+                            RouteNames.editWaveformsMain,
+                            extra: WaveformChannel.vibration,
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      if (Platform.isAndroid)
+                        ControllerBackgroundControlCard(
+                          isSwitchOn:
+                              ref
+                                  .watch(backgroundDeviceControlProvider)
+                                  .isSwitchOn,
+                          onHelpTap:
+                              () => context.pushNamed(RouteNames.overlayHelp),
+                          onSwitchTap:
+                              () => _handleBackgroundControlSwitchTap(
+                                isConnected: isConnected,
+                                isSwitchOn:
+                                    ref
+                                        .read(backgroundDeviceControlProvider)
+                                        .isSwitchOn,
+                              ),
+                        ),
+                      if (Platform.isAndroid) const SizedBox(height: 12),
+                    ],
+                  ),
                 ),
               ),
             ),
