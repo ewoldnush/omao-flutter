@@ -303,6 +303,9 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   }
 
   void _resetCurrentPage() {
+    if (!_pageEnabled[_currentPage]) {
+      return;
+    }
     setState(() {
       _pageValues[_currentPage] = List<int>.filled(_controllerCount, 0);
     });
