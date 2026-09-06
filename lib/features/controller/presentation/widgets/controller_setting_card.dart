@@ -320,23 +320,37 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
               children: List.generate(widget.waveformPages.length, (index) {
                 final isActive = index == _currentPageIndex;
                 return Semantics(
-                  container: true,
+                  button: true,
                   label: '${widget.title}第${index + 1}页',
                   identifier:
                       'controller.waveform.$_waveformSemanticsChannel.page.$index',
                   selected: isActive,
+                  onTap:
+                      () => _pageController.animateToPage(
+                        index,
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOut,
+                      ),
                   child: ExcludeSemantics(
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: isActive ? 18 : 7,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color:
-                            isActive
-                                ? ControllerAssets.accent
-                                : ControllerAssets.indicatorInactive,
-                        borderRadius: BorderRadius.circular(999),
+                    child: GestureDetector(
+                      onTap:
+                          () => _pageController.animateToPage(
+                            index,
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOut,
+                          ),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        width: isActive ? 18 : 7,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color:
+                              isActive
+                                  ? ControllerAssets.accent
+                                  : ControllerAssets.indicatorInactive,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
                       ),
                     ),
                   ),

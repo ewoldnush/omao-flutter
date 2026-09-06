@@ -69,6 +69,7 @@ class _CollectionPickerDialogState
                 Semantics(
                   button: true,
                   label: '完成',
+                  identifier: 'resonance.collection-picker.done',
                   enabled: _selectedCollectionIds.isNotEmpty,
                   onTap: _selectedCollectionIds.isEmpty ? null : _confirm,
                   child: ExcludeSemantics(
@@ -94,6 +95,7 @@ class _CollectionPickerDialogState
           const Divider(height: 1),
           NewCollectionTile(
             onTap: _showNewCollectionDialog,
+            semanticsIdentifier: 'resonance.collection-picker.new',
             labelStyle: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w500,
@@ -207,6 +209,7 @@ class _CollectionItem extends StatelessWidget {
       button: true,
       checked: isSelected,
       label: semanticLabel,
+      identifier: 'resonance.collection-picker.item.${collection.id}',
       enabled: !isDisabled,
       onTap: onTap,
       child: ExcludeSemantics(

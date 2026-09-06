@@ -221,20 +221,23 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
         child: Row(
           children: [
             Expanded(
-              child: TextField(
-                controller: _nameController,
-                maxLength: 10,
-                maxLengthEnforcement: MaxLengthEnforcement.enforced,
-                style: const TextStyle(
-                  color: Color(0xFF1F1F24),
-                  fontSize: 16,
-                  fontWeight: FontWeight.w400,
-                ),
-                inputFormatters: [LengthLimitingTextInputFormatter(10)],
-                decoration: const InputDecoration(
-                  hintText: '请输入名称',
-                  border: InputBorder.none,
-                  counterText: '',
+              child: Semantics(
+                identifier: 'controller.waveform.editor.name',
+                child: TextField(
+                  controller: _nameController,
+                  maxLength: 10,
+                  maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                  style: const TextStyle(
+                    color: Color(0xFF1F1F24),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                  ),
+                  inputFormatters: [LengthLimitingTextInputFormatter(10)],
+                  decoration: const InputDecoration(
+                    hintText: '请输入名称',
+                    border: InputBorder.none,
+                    counterText: '',
+                  ),
                 ),
               ),
             ),

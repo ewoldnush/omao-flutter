@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_icons.dart';
 
@@ -89,18 +89,29 @@ class ProfileMenuItem extends StatelessWidget {
       ),
     );
 
-    final interactive =
-        onTap != null
-            ? Semantics(
-              button: true,
-              label: semanticLabel ?? title,
-              identifier: semanticsIdentifier,
-              onTap: onTap,
-              child: ExcludeSemantics(
-                child: InkWell(onTap: onTap, child: row),
-              ),
-            )
-            : row;
+    final Widget interactive;
+    if (onTap != null) {
+      interactive = Semantics(
+        button: true,
+        label: semanticLabel ?? title,
+        identifier: semanticsIdentifier,
+        onTap: onTap,
+        child: ExcludeSemantics(child: InkWell(onTap: onTap, child: row)),
+      );
+    } else if (semanticsIdentifier != null || semanticLabel != null) {
+      // 不可点的条目（如「手机号」）也需要 E2E 锚点。这里不声明 button、
+      // 不加 onTap，交互行为与原来的裸 row 完全一致。
+      //
+      // 也不 ExcludeSemantics：子树里的标题与 trailing（如掩码号码）应继续
+      // 被读屏念出，包一层只是为了挂 identifier。
+      interactive = Semantics(
+        identifier: semanticsIdentifier,
+        label: semanticLabel,
+        child: row,
+      );
+    } else {
+      interactive = row;
+    }
 
     return Column(
       children: [

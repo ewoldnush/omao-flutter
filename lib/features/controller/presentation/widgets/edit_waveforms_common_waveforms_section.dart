@@ -112,6 +112,8 @@ class _EditWaveformsCommonWaveformsSectionState
                   itemBuilder: (context, itemIndex) {
                     return _WaveformPill(
                       items[itemIndex],
+                      semanticsIdentifier:
+                          'controller.waveform.common.item.$pageIndex.$itemIndex',
                       onRemoveTap:
                           items[itemIndex].name.trim().isEmpty
                               ? null
@@ -179,9 +181,14 @@ class _EditWaveformsCommonWaveformsSectionState
 }
 
 class _WaveformPill extends StatelessWidget {
-  const _WaveformPill(this.waveform, {this.onRemoveTap});
+  const _WaveformPill(
+    this.waveform, {
+    this.semanticsIdentifier,
+    this.onRemoveTap,
+  });
 
   final Waveform waveform;
+  final String? semanticsIdentifier;
   final VoidCallback? onRemoveTap;
 
   @override
@@ -191,6 +198,7 @@ class _WaveformPill extends StatelessWidget {
     return Semantics(
       label: isEmpty ? '空波形位' : '常用波形${waveform.name}',
       selected: !isEmpty,
+      identifier: semanticsIdentifier,
       child: Stack(
         clipBehavior: Clip.none,
         children: [

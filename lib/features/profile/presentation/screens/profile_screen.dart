@@ -1,4 +1,4 @@
-﻿import 'dart:math' as math;
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -101,14 +101,19 @@ class ProfileScreen extends ConsumerWidget {
                             showDivider: false,
                             showArrow: false,
                             excludeContentSemantics: true,
+                            // container: ListView 会给每个子项包一层 IndexedSemantics，
+                            // 不自成节点就会被并进整行，读屏焦点框和命中区域都会放大到
+                            // 整行；onTap: 内层 GestureDetector 的语义被 ExcludeSemantics
+                            // 剥掉了，不在这里声明的话读屏双击无法激活开关。
                             trailing: Semantics(
+                              container: true,
                               button: true,
                               checked: isDarkMode,
-                              label:
-                                  isDarkMode
-                                      ? '暗色模式，已开启'
-                                      : '暗色模式，已关闭',
+                              label: isDarkMode ? '暗色模式，已开启' : '暗色模式，已关闭',
                               identifier: 'profile.dark-mode',
+                              onTap:
+                                  () =>
+                                      _toggleDarkMode(context, ref, isDarkMode),
                               child: ExcludeSemantics(
                                 child: GestureDetector(
                                   behavior: HitTestBehavior.opaque,
@@ -140,6 +145,7 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.devices_other,
                             svgPath: AppIcons.deviceLink,
                             title: '设备验证&激活',
+                            semanticsIdentifier: 'profile.device-activation',
                             showDivider: false,
                             onTap: () => DeviceActivationDialog.show(context),
                           ),
@@ -162,6 +168,7 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.support_agent_outlined,
                             svgPath: AppIcons.phoneCall,
                             title: '联系我们',
+                            semanticsIdentifier: 'profile.contact',
                             onTap: () => context.pushNamed(RouteNames.contact),
                             showDivider: false,
                           ),
@@ -177,6 +184,7 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.description_outlined,
                             svgPath: AppIcons.fileEdit,
                             title: '用户协议',
+                            semanticsIdentifier: 'profile.user-agreement',
                             showDivider: false,
                             onTap:
                                 () =>
@@ -186,6 +194,7 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.privacy_tip_outlined,
                             svgPath: AppIcons.fileEye,
                             title: '隐私政策',
+                            semanticsIdentifier: 'profile.privacy-policy',
                             showDivider: false,
                             onTap:
                                 () =>
@@ -195,6 +204,7 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.info_outline,
                             svgPath: AppIcons.infoCircle,
                             title: 'app信息和备案信息',
+                            semanticsIdentifier: 'profile.app-info',
                             showDivider: false,
                             onTap: () => context.pushNamed(RouteNames.appInfo),
                           ),
@@ -202,6 +212,7 @@ class ProfileScreen extends ConsumerWidget {
                             icon: Icons.system_update_outlined,
                             svgPath: AppIcons.send01,
                             title: '版本信息&检查更新',
+                            semanticsIdentifier: 'profile.check-update',
                             trailing: _buildVersionTrailing(
                               installedVersionAsync,
                               updateUi.hasUpdateAvailable,
@@ -343,7 +354,9 @@ class ProfileScreen extends ConsumerWidget {
   }
 
   Future<void> _checkAppUpdate(BuildContext context, WidgetRef ref) async {
-    await ref.read(appUpdateCoordinatorProvider.notifier).runManualCheck(context);
+    await ref
+        .read(appUpdateCoordinatorProvider.notifier)
+        .runManualCheck(context);
   }
 
   Future<void> _exportAll(BuildContext context, WidgetRef ref) async {
@@ -370,79 +383,79 @@ class ProfileScreen extends ConsumerWidget {
       barrierDismissible: false,
       builder:
           (_) => OmaoDialogFrame(
-              maxWidth: 360,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-                child: ValueListenableBuilder<(int, int)>(
-                  valueListenable: progressNotifier,
-                  builder: (_, progress, __) {
-                    final current = progress.$1;
-                    final total = progress.$2;
-                    final ratio = total > 0 ? current / total : 0.0;
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Semantics(
-                          header: true,
-                          label: exportTitle,
-                          child: const ExcludeSemantics(
-                            child: Text(
-                              exportTitle,
+            maxWidth: 360,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+              child: ValueListenableBuilder<(int, int)>(
+                valueListenable: progressNotifier,
+                builder: (_, progress, __) {
+                  final current = progress.$1;
+                  final total = progress.$2;
+                  final ratio = total > 0 ? current / total : 0.0;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Semantics(
+                        header: true,
+                        label: exportTitle,
+                        child: const ExcludeSemantics(
+                          child: Text(
+                            exportTitle,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF262333),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: total > 0 ? ratio : null,
+                          minHeight: 4,
+                          backgroundColor: const Color(0xFFE7E0F1),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            Color(0xFF6A53A7),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        total > 0 ? '$current / $total' : '准备中...',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF797979),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Semantics(
+                        button: true,
+                        label: '取消导出',
+                        identifier: 'profile.export.cancel',
+                        child: ExcludeSemantics(
+                          child: GestureDetector(
+                            onTap: () {
+                              cancelToken.cancel();
+                              popDialog();
+                            },
+                            child: const Text(
+                              '取消导出',
                               style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF262333),
+                                fontSize: 15,
+                                color: Color(0xFF6A53A7),
                               ),
                             ),
                           ),
                         ),
-                        const SizedBox(height: 20),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: total > 0 ? ratio : null,
-                            minHeight: 4,
-                            backgroundColor: const Color(0xFFE7E0F1),
-                            valueColor: const AlwaysStoppedAnimation<Color>(
-                              Color(0xFF6A53A7),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          total > 0 ? '$current / $total' : '准备中...',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFF797979),
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-                        Semantics(
-                          button: true,
-                          label: '取消导出',
-                          identifier: 'profile.export.cancel',
-                          child: ExcludeSemantics(
-                            child: GestureDetector(
-                              onTap: () {
-                                cancelToken.cancel();
-                                popDialog();
-                              },
-                              child: const Text(
-                                '取消导出',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Color(0xFF6A53A7),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
+          ),
     );
 
     try {

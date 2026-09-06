@@ -100,6 +100,7 @@ class _SortBottomSheetState extends ConsumerState<SortBottomSheet> {
             _SortOption(
               svgPath: AppIcons.sortAlphaAZ,
               label: '按字母A-Z排序',
+              identifier: 'resonance.sort.option.alphabetical-asc',
               isSelected: currentMode == SortMode.alphabeticalAsc,
               tokens: tokens,
               onTap: () {
@@ -111,6 +112,7 @@ class _SortBottomSheetState extends ConsumerState<SortBottomSheet> {
             _SortOption(
               svgPath: AppIcons.sortAlphaZA,
               label: '按字母Z-A排序',
+              identifier: 'resonance.sort.option.alphabetical-desc',
               isSelected: currentMode == SortMode.alphabeticalDesc,
               tokens: tokens,
               onTap: () {
@@ -122,6 +124,7 @@ class _SortBottomSheetState extends ConsumerState<SortBottomSheet> {
             _SortOption(
               svgPath: AppIcons.sortUp,
               label: '按时间正序',
+              identifier: 'resonance.sort.option.time-asc',
               isSelected: currentMode == SortMode.timeAsc,
               tokens: tokens,
               onTap: () {
@@ -133,6 +136,7 @@ class _SortBottomSheetState extends ConsumerState<SortBottomSheet> {
             _SortOption(
               svgPath: AppIcons.sortDown,
               label: '按时间倒序',
+              identifier: 'resonance.sort.option.time-desc',
               isSelected: currentMode == SortMode.timeDesc,
               tokens: tokens,
               onTap: () {
@@ -152,6 +156,7 @@ class _SortOption extends StatelessWidget {
   const _SortOption({
     required this.svgPath,
     required this.label,
+    required this.identifier,
     required this.isSelected,
     required this.tokens,
     required this.onTap,
@@ -159,6 +164,7 @@ class _SortOption extends StatelessWidget {
 
   final String svgPath;
   final String label;
+  final String identifier;
   final bool isSelected;
   final PlayerAppearanceTokens tokens;
   final VoidCallback onTap;
@@ -169,6 +175,7 @@ class _SortOption extends StatelessWidget {
       button: true,
       selected: isSelected,
       label: label,
+      identifier: identifier,
       child: ExcludeSemantics(
         child: ListTile(
           leading: AppIcons.icon(

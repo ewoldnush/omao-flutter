@@ -12,8 +12,7 @@ class AppInfoScreen extends ConsumerWidget {
   const AppInfoScreen({super.key});
 
   static const _fallbackIcp = '沪ICP备2025135544号-4A';
-  static const _fallbackCopyright =
-      'Copyright 2025-2026\n上海爱洛拓奇科技有限公司 版权所有';
+  static const _fallbackCopyright = 'Copyright 2025-2026\n上海爱洛拓奇科技有限公司 版权所有';
   static const _fallbackAppinfo =
       // 'OMAO 是一款蓝牙硬件配套应用，提供 Live2D 角色交互、'
       // '沉浸式音频播放与蓝牙设备控制功能，为用户带来全新的智能陪伴体验。';
@@ -84,30 +83,45 @@ class AppInfoScreen extends ConsumerWidget {
                       error: (_, __) => const SizedBox.shrink(),
                     ),
                     const SizedBox(height: 4),
-                    RichText(
-                      text: TextSpan(
-                        text: 'ICP 备案号: ',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: AppColors.textHint,
-                        ),
-                        children: [
-                          TextSpan(
-                            text: icp,
+                    Semantics(
+                      button: true,
+                      label: 'ICP 备案号: $icp',
+                      identifier: 'profile.app-info.icp',
+                      onTap: () {
+                        launchUrl(
+                          Uri.parse('https://beian.miit.gov.cn/'),
+                          mode: LaunchMode.externalApplication,
+                        );
+                      },
+                      child: ExcludeSemantics(
+                        child: RichText(
+                          text: TextSpan(
+                            text: 'ICP 备案号: ',
                             style: const TextStyle(
                               fontSize: 13,
-                              color: AppColors.primary,
+                              color: AppColors.textHint,
                             ),
-                            recognizer:
-                                TapGestureRecognizer()
-                                  ..onTap = () {
-                                    launchUrl(
-                                      Uri.parse('https://beian.miit.gov.cn/'),
-                                      mode: LaunchMode.externalApplication,
-                                    );
-                                  },
+                            children: [
+                              TextSpan(
+                                text: icp,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.primary,
+                                ),
+                                recognizer:
+                                    TapGestureRecognizer()
+                                      ..onTap = () {
+                                        launchUrl(
+                                          Uri.parse(
+                                            'https://beian.miit.gov.cn/',
+                                          ),
+                                          mode: LaunchMode.externalApplication,
+                                        );
+                                      },
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ],
