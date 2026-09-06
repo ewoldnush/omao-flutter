@@ -54,7 +54,7 @@ void main() {
           channelInitialSlot,
           FavoriteSlot(
             channel: channel,
-            page: 0,
+            page: 1,
             index: 0,
             waveformId: second.id,
           ),
