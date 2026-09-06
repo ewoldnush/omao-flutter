@@ -306,6 +306,73 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  for (final channel in WaveformChannel.values) {
+    testWidgets(
+      'controller.waveform.playing.edit-save-is-blocked.${channel.name}',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(800, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        SharedPreferences.setMockInitialValues({});
+        final database = TestDatabase();
+        addTearDown(database.close);
+        final repository = ControllerRepositoryImpl(
+          database.db.controllerDao,
+          database.db.userDao,
+        );
+        final waveformId = await repository.saveWaveform(
+          Waveform(
+            id: 0,
+            name: '播放中的原名称',
+            channel: channel,
+            kind: WaveformKind.custom,
+            isBuiltIn: false,
+          ),
+        );
+        final existing = (await repository.getWaveformById(waveformId))!;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              controllerRepositoryProvider.overrideWithValue(repository),
+              waveformsProvider.overrideWith((ref) async => [existing]),
+              controllerStateNotifierProvider.overrideWith(
+                () => _FixedControllerStateNotifier(
+                  channel == WaveformChannel.swing
+                      ? ControllerUiState(
+                        selectedSwingWaveform: existing,
+                        swingIntensity: 66,
+                      )
+                      : ControllerUiState(
+                        selectedVibrationWaveform: existing,
+                        vibrationIntensity: 66,
+                      ),
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              home: NewWaveformScreen(
+                initialName: existing.name,
+                channel: channel,
+                existingWaveform: existing,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.bySemanticsLabel('清除名称'));
+        await tester.enterText(find.byType(TextField), '不应写入的新名称');
+        await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
+        await tester.pump();
+
+        expect(find.text('当前波形正在播放，请先停止后再操作'), findsOneWidget);
+        expect(find.byType(NewWaveformScreen), findsOneWidget);
+        expect((await repository.getWaveformById(waveformId))!.name, '播放中的原名称');
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+  }
+
   testWidgets('controller.waveform.custom.mapping-preserves-input', (
     tester,
   ) async {
@@ -427,6 +494,15 @@ Future<void> _setPointToMaximum(
 
 bool _isSemanticsEnabled(WidgetTester tester, Finder finder) =>
     tester.getSemantics(finder).hasFlag(SemanticsFlag.isEnabled);
+
+class _FixedControllerStateNotifier extends ControllerStateNotifier {
+  _FixedControllerStateNotifier(this._state);
+
+  final ControllerUiState _state;
+
+  @override
+  ControllerUiState build() => _state;
+}
 
 String? _semanticsValue(WidgetTester tester, String label) =>
     tester.widget<Semantics>(find.bySemanticsLabel(label)).properties.value;
