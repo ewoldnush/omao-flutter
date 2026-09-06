@@ -563,7 +563,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     return waveforms.any(
       (waveform) =>
           waveform.channel == channel &&
-          waveform.isBuiltIn &&
+          waveform.effectiveKind == WaveformKind.custom &&
           waveform.name.trim().isEmpty,
     );
   }
