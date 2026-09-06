@@ -50,6 +50,7 @@ class BackgroundDeviceControlNotifier
 
   StreamSubscription<BackgroundControlNativeAction>? _nativeActionSub;
   StreamSubscription<BleConnectionState>? _connectionSub;
+  BackgroundDeviceControlBridge? _bridge;
   DateTime? _selfBackgroundedAt;
   bool _isActivating = false;
 
@@ -58,6 +59,7 @@ class BackgroundDeviceControlNotifier
     ref.onDispose(_disposeSubscriptions);
 
     final bridge = ref.read(backgroundDeviceControlBridgeProvider);
+    _bridge = bridge;
     _nativeActionSub ??= bridge.actionStream.listen(_onNativeAction);
 
     _connectionSub ??= ref
@@ -233,8 +235,11 @@ class BackgroundDeviceControlNotifier
   void _disposeSubscriptions() {
     unawaited(_nativeActionSub?.cancel());
     unawaited(_connectionSub?.cancel());
-    unawaited(
-      ref.read(backgroundDeviceControlBridgeProvider).hideFloatingWindow(),
-    );
+    // onDispose 时 ProviderContainer 已开始释放，不能再通过 ref 读取依赖。
+    // bridge 在 build 阶段已取得，直接使用它完成悬浮窗清理。
+    final bridge = _bridge;
+    if (bridge != null) {
+      unawaited(bridge.hideFloatingWindow());
+    }
   }
 }

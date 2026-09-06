@@ -47,20 +47,22 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   bool _showTopGradient = false;
   bool _isConnectRequiredToastVisible = false;
   Timer? _connectRequiredToastTimer;
+  late final BackgroundDeviceControlNotifier _backgroundDeviceControl;
   late final Future<void> _waveformConfigBootstrapFuture;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _backgroundDeviceControl = ref.read(
+      backgroundDeviceControlProvider.notifier,
+    );
     // 每次进入控制页都关闭开关与悬浮框，需重新打开才能后台控制。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
-      unawaited(
-        ref.read(backgroundDeviceControlProvider.notifier).disableSwitch(),
-      );
+      unawaited(_backgroundDeviceControl.disableSwitch());
     });
 
     ref.listenManual<ControllerConnectionFlowState>(
@@ -160,9 +162,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _connectRequiredToastTimer?.cancel();
-    unawaited(
-      ref.read(backgroundDeviceControlProvider.notifier).disableSwitch(),
-    );
+    // ConsumerState 的 ref 在 dispose 阶段已不可读；使用 initState 缓存的
+    // notifier 关闭悬浮窗，避免页面跳转时触发生命周期异常。
+    unawaited(_backgroundDeviceControl.disableSwitch());
     super.dispose();
   }
 
