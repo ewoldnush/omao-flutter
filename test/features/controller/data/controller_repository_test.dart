@@ -50,6 +50,99 @@ void main() {
     expect((await repository.getWaveformById(customId))!.isBuiltIn, isFalse);
   });
 
+  test('controller.waveform.official.normal-crud-rejects', () async {
+    final official = await _saveOfficialWaveform(
+      repository,
+      _officialWaveform(
+        name: '不可普通修改',
+        officialKey: 'official.vibration.crud-rejects',
+      ),
+    );
+
+    await expectLater(
+      repository.saveWaveform(official.copyWith(name: '不应写入')),
+      throwsA(isA<ArgumentError>()),
+    );
+    await expectLater(
+      repository.deleteWaveform(official.id),
+      throwsA(isA<ArgumentError>()),
+    );
+
+    expect((await repository.getWaveformById(official.id))!.name, '不可普通修改');
+  });
+
+  test(
+    'controller.waveform.official.upsert-preserves-id-and-favorite-slot',
+    () async {
+      final original = await _saveOfficialWaveform(
+        repository,
+        _officialWaveform(
+          name: '官方旧内容',
+          officialKey: 'official.swing.stable-identity',
+          channel: WaveformChannel.swing,
+          keyframes: const [WaveformKeyframe(timeMs: 0, value: 20)],
+        ),
+      );
+      const slot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 1,
+        index: 2,
+        waveformId: 0,
+      );
+      await repository.setFavoriteSlot(slot.copyWith(waveformId: original.id));
+
+      await repository.applyOfficialCatalogChanges([
+        OfficialWaveformChange.upsert(
+          _officialWaveform(
+            name: '官方新内容',
+            officialKey: 'official.swing.stable-identity',
+            channel: WaveformChannel.swing,
+            keyframes: const [WaveformKeyframe(timeMs: 1000, value: 80)],
+          ),
+        ),
+      ]);
+
+      final updated = await repository.getWaveformById(original.id);
+      expect(updated, isNotNull);
+      expect(updated!.id, original.id);
+      expect(updated.name, '官方新内容');
+      expect(updated.officialKey, 'official.swing.stable-identity');
+      expect(updated.keyframes, const [WaveformKeyframe(timeMs: 1000, value: 80)]);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [slot.copyWith(waveformId: original.id)],
+      );
+    },
+  );
+
+  test('controller.waveform.official.delete-cleans-favorite-slots', () async {
+    final official = await _saveOfficialWaveform(
+      repository,
+      _officialWaveform(
+        name: '待下架官方项',
+        officialKey: 'official.vibration.retired',
+      ),
+    );
+    await repository.setFavoriteSlot(
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: official.id,
+      ),
+    );
+
+    await repository.applyOfficialCatalogChanges(const [
+      OfficialWaveformChange.delete('official.vibration.retired'),
+    ]);
+
+    expect(await repository.getWaveformById(official.id), isNull);
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+      isEmpty,
+    );
+  });
+
   test('controller.waveform.custom.name-duplicate.rejects', () async {
     await repository.saveWaveform(_customWaveform(name: '重复名称'));
 
@@ -382,6 +475,38 @@ Waveform _customWaveform({
     channel: channel,
     durationMs: 8000,
     isBuiltIn: false,
+    keyframes: keyframes,
+  );
+}
+
+Future<Waveform> _saveOfficialWaveform(
+  ControllerRepositoryImpl repository,
+  Waveform waveform,
+) async {
+  await repository.applyOfficialCatalogChanges([
+    OfficialWaveformChange.upsert(waveform),
+  ]);
+  return (await repository.getWaveformsByChannel(
+    waveform.channel,
+  )).singleWhere((item) => item.officialKey == waveform.officialKey);
+}
+
+Waveform _officialWaveform({
+  required String name,
+  required String officialKey,
+  WaveformChannel channel = WaveformChannel.vibration,
+  List<WaveformKeyframe> keyframes = const [
+    WaveformKeyframe(timeMs: 0, value: 20),
+  ],
+}) {
+  return Waveform(
+    id: 0,
+    name: name,
+    channel: channel,
+    durationMs: 8000,
+    kind: WaveformKind.official,
+    officialKey: officialKey,
+    isBuiltIn: true,
     keyframes: keyframes,
   );
 }
