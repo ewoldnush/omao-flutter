@@ -189,9 +189,13 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       waveforms: allWaveforms,
     );
 
+    final shouldClearIntensities =
+        nextSwingWaveform == null || nextVibrationWaveform == null;
     final didChange =
         nextSwingWaveform?.id != state.selectedSwingWaveform?.id ||
-        nextVibrationWaveform?.id != state.selectedVibrationWaveform?.id;
+        nextVibrationWaveform?.id != state.selectedVibrationWaveform?.id ||
+        (shouldClearIntensities &&
+            (state.swingIntensity != 0 || state.vibrationIntensity != 0));
     if (!didChange) {
       return;
     }
@@ -207,8 +211,8 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       lastSelectedPage: state.lastSelectedPage,
       selectedSwingWaveform: nextSwingWaveform,
       selectedVibrationWaveform: nextVibrationWaveform,
-      swingIntensity: state.swingIntensity,
-      vibrationIntensity: state.vibrationIntensity,
+      swingIntensity: shouldClearIntensities ? 0 : state.swingIntensity,
+      vibrationIntensity: shouldClearIntensities ? 0 : state.vibrationIntensity,
     );
     _updatePlayer();
   }
