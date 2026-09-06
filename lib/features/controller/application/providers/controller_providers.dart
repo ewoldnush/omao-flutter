@@ -228,11 +228,17 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
         (slot) =>
             slot.channel == channel && slot.waveformId == currentWaveform.id,
       );
-      if (stillExists && currentWaveform.name.trim().isNotEmpty) {
-        return waveforms
-                .where((waveform) => waveform.id == currentWaveform.id)
-                .firstOrNull ??
-            currentWaveform;
+      final currentInChannel =
+          waveforms
+              .where(
+                (waveform) =>
+                    waveform.id == currentWaveform.id &&
+                    waveform.channel == channel &&
+                    waveform.name.trim().isNotEmpty,
+              )
+              .firstOrNull;
+      if (stillExists && currentInChannel != null) {
+        return currentInChannel;
       }
     }
 
@@ -259,9 +265,21 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       return null;
     }
 
-    return waveforms
-        .where((waveform) => waveform.id == channelSlots.first.waveformId)
-        .firstOrNull;
+    for (final slot in channelSlots) {
+      final waveform =
+          waveforms
+              .where(
+                (waveform) =>
+                    waveform.id == slot.waveformId &&
+                    waveform.channel == channel &&
+                    waveform.name.trim().isNotEmpty,
+              )
+              .firstOrNull;
+      if (waveform != null) {
+        return waveform;
+      }
+    }
+    return null;
   }
 
   void selectPage(int page) {

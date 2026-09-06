@@ -332,6 +332,12 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   }
 
   Future<void> _save() async {
+    final existing = widget.existingWaveform;
+    if (existing != null && _isWaveformPlaying(existing)) {
+      OmaoToast.show(context, '当前波形正在播放，请先停止后再操作', isSuccess: false);
+      return;
+    }
+
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       OmaoToast.show(context, '请输入波形名称', isSuccess: false);
@@ -397,6 +403,14 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
       return 15;
     }
     return clampedValue;
+  }
+
+  bool _isWaveformPlaying(Waveform waveform) {
+    final state = ref.read(controllerStateNotifierProvider);
+    return (state.selectedSwingWaveform?.id == waveform.id &&
+            state.swingIntensity > 0) ||
+        (state.selectedVibrationWaveform?.id == waveform.id &&
+            state.vibrationIntensity > 0);
   }
 
   bool _isDuplicateName(String name, List<Waveform> waveforms) {
