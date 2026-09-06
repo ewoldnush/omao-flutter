@@ -26,8 +26,7 @@ class BackgroundDeviceControlUiState {
   }) {
     return BackgroundDeviceControlUiState(
       isSwitchOn: isSwitchOn ?? this.isSwitchOn,
-      awaitingOverlayGrant:
-          awaitingOverlayGrant ?? this.awaitingOverlayGrant,
+      awaitingOverlayGrant: awaitingOverlayGrant ?? this.awaitingOverlayGrant,
     );
   }
 }
@@ -50,7 +49,7 @@ class BackgroundDeviceControlNotifier
 
   StreamSubscription<BackgroundControlNativeAction>? _nativeActionSub;
   StreamSubscription<BleConnectionState>? _connectionSub;
-  BackgroundDeviceControlBridge? _bridge;
+  late final BackgroundDeviceControlBridge _bridge;
   DateTime? _selfBackgroundedAt;
   bool _isActivating = false;
 
@@ -58,9 +57,8 @@ class BackgroundDeviceControlNotifier
   BackgroundDeviceControlUiState build() {
     ref.onDispose(_disposeSubscriptions);
 
-    final bridge = ref.read(backgroundDeviceControlBridgeProvider);
-    _bridge = bridge;
-    _nativeActionSub ??= bridge.actionStream.listen(_onNativeAction);
+    _bridge = ref.read(backgroundDeviceControlBridgeProvider);
+    _nativeActionSub ??= _bridge.actionStream.listen(_onNativeAction);
 
     _connectionSub ??= ref
         .read(bleConnectionManagerProvider)
@@ -163,13 +161,12 @@ class BackgroundDeviceControlNotifier
 
   Future<void> disableSwitch() async {
     if (!state.isSwitchOn && !state.awaitingOverlayGrant) {
-      await ref.read(backgroundDeviceControlBridgeProvider).hideFloatingWindow();
+      await ref
+          .read(backgroundDeviceControlBridgeProvider)
+          .hideFloatingWindow();
       return;
     }
-    state = state.copyWith(
-      isSwitchOn: false,
-      awaitingOverlayGrant: false,
-    );
+    state = state.copyWith(isSwitchOn: false, awaitingOverlayGrant: false);
     await ref.read(backgroundDeviceControlBridgeProvider).hideFloatingWindow();
     AppLogger().info('$_tag: switch disabled, device intensity kept');
   }
@@ -178,10 +175,7 @@ class BackgroundDeviceControlNotifier
     _isActivating = true;
     _selfBackgroundedAt = DateTime.now();
     try {
-      state = state.copyWith(
-        isSwitchOn: true,
-        awaitingOverlayGrant: false,
-      );
+      state = state.copyWith(isSwitchOn: true, awaitingOverlayGrant: false);
       final bridge = ref.read(backgroundDeviceControlBridgeProvider);
       await bridge.showFloatingWindow();
       await _syncFloatingUi();
@@ -235,11 +229,6 @@ class BackgroundDeviceControlNotifier
   void _disposeSubscriptions() {
     unawaited(_nativeActionSub?.cancel());
     unawaited(_connectionSub?.cancel());
-    // onDispose 时 ProviderContainer 已开始释放，不能再通过 ref 读取依赖。
-    // bridge 在 build 阶段已取得，直接使用它完成悬浮窗清理。
-    final bridge = _bridge;
-    if (bridge != null) {
-      unawaited(bridge.hideFloatingWindow());
-    }
+    unawaited(_bridge.hideFloatingWindow());
   }
 }

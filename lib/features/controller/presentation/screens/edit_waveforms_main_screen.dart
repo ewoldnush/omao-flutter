@@ -162,11 +162,12 @@ class _EditWaveformsMainScreenState
                               });
                             },
                             onRemoveTap:
-                                (pageIndex, itemIndex, _) =>
+                                (pageIndex, itemIndex, waveform) =>
                                     _removeCurrentPageSlot(
                                       channel: currentChannel,
                                       pageIndex: pageIndex,
                                       itemIndex: itemIndex,
+                                      waveform: waveform,
                                     ),
                           ),
                           const SizedBox(height: 14),
@@ -499,7 +500,12 @@ class _EditWaveformsMainScreenState
     required WaveformChannel channel,
     required int pageIndex,
     required int itemIndex,
+    required Waveform waveform,
   }) {
+    if (_isWaveformPlaying(waveform)) {
+      OmaoToast.show(context, '当前波形正在播放，请先停止后再操作', isSuccess: false);
+      return;
+    }
     final channelSlots = _draftFavoriteSlotsForChannel(channel);
     if (channelSlots.length <= 1) {
       OmaoToast.show(context, '至少添加1个波形预设', isSuccess: false);
@@ -535,11 +541,23 @@ class _EditWaveformsMainScreenState
   }
 
   Future<void> _openCustomWaveformEditor(Waveform waveform) async {
+    if (_isWaveformPlaying(waveform)) {
+      OmaoToast.show(context, '当前波形正在播放，请先停止后再操作', isSuccess: false);
+      return;
+    }
     await _openNewWaveformScreen(
       initialName: waveform.name,
       channel: waveform.channel,
       existingWaveform: waveform,
     );
+  }
+
+  bool _isWaveformPlaying(Waveform waveform) {
+    final state = ref.read(controllerStateNotifierProvider);
+    return (state.selectedSwingWaveform?.id == waveform.id &&
+            state.swingIntensity > 0) ||
+        (state.selectedVibrationWaveform?.id == waveform.id &&
+            state.vibrationIntensity > 0);
   }
 
   Future<void> _showNewWaveformDialog() async {

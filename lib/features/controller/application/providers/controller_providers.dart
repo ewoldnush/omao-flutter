@@ -189,9 +189,13 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       waveforms: allWaveforms,
     );
 
+    final shouldClearIntensities =
+        nextSwingWaveform == null || nextVibrationWaveform == null;
     final didChange =
         nextSwingWaveform?.id != state.selectedSwingWaveform?.id ||
-        nextVibrationWaveform?.id != state.selectedVibrationWaveform?.id;
+        nextVibrationWaveform?.id != state.selectedVibrationWaveform?.id ||
+        (shouldClearIntensities &&
+            (state.swingIntensity != 0 || state.vibrationIntensity != 0));
     if (!didChange) {
       return;
     }
@@ -207,8 +211,8 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       lastSelectedPage: state.lastSelectedPage,
       selectedSwingWaveform: nextSwingWaveform,
       selectedVibrationWaveform: nextVibrationWaveform,
-      swingIntensity: state.swingIntensity,
-      vibrationIntensity: state.vibrationIntensity,
+      swingIntensity: shouldClearIntensities ? 0 : state.swingIntensity,
+      vibrationIntensity: shouldClearIntensities ? 0 : state.vibrationIntensity,
     );
     _updatePlayer();
   }
@@ -224,11 +228,17 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
         (slot) =>
             slot.channel == channel && slot.waveformId == currentWaveform.id,
       );
-      if (stillExists && currentWaveform.name.trim().isNotEmpty) {
-        return waveforms
-                .where((waveform) => waveform.id == currentWaveform.id)
-                .firstOrNull ??
-            currentWaveform;
+      final currentInChannel =
+          waveforms
+              .where(
+                (waveform) =>
+                    waveform.id == currentWaveform.id &&
+                    waveform.channel == channel &&
+                    waveform.name.trim().isNotEmpty,
+              )
+              .firstOrNull;
+      if (stillExists && currentInChannel != null) {
+        return currentInChannel;
       }
     }
 
@@ -244,18 +254,32 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     required List<domain.FavoriteSlot> slots,
     required List<Waveform> waveforms,
   }) {
-    final pageZeroSlots =
-        slots
-            .where((slot) => slot.channel == channel && slot.page == 0)
-            .toList()
-          ..sort((a, b) => a.index.compareTo(b.index));
-    if (pageZeroSlots.isEmpty) {
+    final channelSlots =
+        slots.where((slot) => slot.channel == channel).toList()..sort((a, b) {
+          final pageComparison = a.page.compareTo(b.page);
+          return pageComparison != 0
+              ? pageComparison
+              : a.index.compareTo(b.index);
+        });
+    if (channelSlots.isEmpty) {
       return null;
     }
 
-    return waveforms
-        .where((waveform) => waveform.id == pageZeroSlots.first.waveformId)
-        .firstOrNull;
+    for (final slot in channelSlots) {
+      final waveform =
+          waveforms
+              .where(
+                (waveform) =>
+                    waveform.id == slot.waveformId &&
+                    waveform.channel == channel &&
+                    waveform.name.trim().isNotEmpty,
+              )
+              .firstOrNull;
+      if (waveform != null) {
+        return waveform;
+      }
+    }
+    return null;
   }
 
   void selectPage(int page) {

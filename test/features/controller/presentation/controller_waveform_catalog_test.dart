@@ -140,7 +140,8 @@ void main() {
         (widget) =>
             widget is Image &&
             widget.image is AssetImage &&
-            (widget.image as AssetImage).assetName == ControllerAssets.waveformEdit,
+            (widget.image as AssetImage).assetName ==
+                ControllerAssets.waveformEdit,
       ),
       findsOneWidget,
       reason: '已入选只应禁用添加，不应把自定义波形的编辑入口显示为灰色',
@@ -182,10 +183,10 @@ void main() {
       expect(text, findsOneWidget);
       expect(tester.widget<Text>(text).style?.color, disabledTextColor);
 
-      final chip = find
-          .ancestor(of: text, matching: find.byType(Container))
-          .first;
-      final decoration = tester.widget<Container>(chip).decoration! as BoxDecoration;
+      final chip =
+          find.ancestor(of: text, matching: find.byType(Container)).first;
+      final decoration =
+          tester.widget<Container>(chip).decoration! as BoxDecoration;
       final border = decoration.border! as Border;
       expect(border.top.color, const Color(0xFFD1D1D6));
     }
@@ -194,7 +195,13 @@ void main() {
   testWidgets('controller.waveform.config-page-full.disables-candidates', (
     tester,
   ) async {
-    final waveforms = [_waveform(10), _waveform(11), _waveform(12), _waveform(13), custom];
+    final waveforms = [
+      _waveform(10),
+      _waveform(11),
+      _waveform(12),
+      _waveform(13),
+      custom,
+    ];
     await _pumpConfigurationScreen(
       tester,
       waveforms: waveforms,
@@ -214,13 +221,41 @@ void main() {
     expect(_isSemanticsEnabled(tester, add), isFalse);
   });
 
+  testWidgets(
+    'controller.waveform.official.config-page-full.disables-candidate-gray',
+    (tester) async {
+      final waveforms = [
+        _waveform(10),
+        _waveform(11),
+        _waveform(12),
+        _waveform(13),
+        official,
+      ];
+      await _pumpConfigurationScreen(
+        tester,
+        waveforms: waveforms,
+        slots: [
+          for (var index = 0; index < 4; index++)
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 0,
+              index: index,
+              waveformId: 10 + index,
+            ),
+        ],
+      );
+
+      final add = find.bySemanticsLabel('添加预设远程官方波形');
+      expect(add, findsOneWidget);
+      expect(_isSemanticsEnabled(tester, add), isFalse);
+      _expectDisabledPresetStyle(tester, '远程官方波形');
+    },
+  );
+
   testWidgets('controller.waveform.config-channel-full.disables-candidates', (
     tester,
   ) async {
-    final waveforms = [
-      for (var id = 10; id < 22; id++) _waveform(id),
-      custom,
-    ];
+    final waveforms = [for (var id = 10; id < 22; id++) _waveform(id), custom];
     await _pumpConfigurationScreen(
       tester,
       waveforms: waveforms,
@@ -241,10 +276,48 @@ void main() {
     expect(_isSemanticsEnabled(tester, add), isFalse);
   });
 
+  testWidgets(
+    'controller.waveform.official.config-channel-full.disables-candidate-gray',
+    (tester) async {
+      final waveforms = [
+        for (var id = 10; id < 22; id++) _waveform(id),
+        official,
+      ];
+      await _pumpConfigurationScreen(
+        tester,
+        waveforms: waveforms,
+        slots: [
+          for (var page = 0; page < 3; page++)
+            for (var index = 0; index < 4; index++)
+              FavoriteSlot(
+                channel: WaveformChannel.vibration,
+                page: page,
+                index: index,
+                waveformId: 10 + page * 4 + index,
+              ),
+        ],
+      );
+
+      final add = find.bySemanticsLabel('添加预设远程官方波形');
+      expect(add, findsOneWidget);
+      expect(_isSemanticsEnabled(tester, add), isFalse);
+      _expectDisabledPresetStyle(tester, '远程官方波形');
+    },
+  );
+
   testWidgets('controller.waveform.config-page-switch.refreshes-candidates', (
     tester,
   ) async {
-    final waveforms = [_waveform(10), _waveform(11), _waveform(12), _waveform(13), _waveform(14), _waveform(15), _waveform(16), custom];
+    final waveforms = [
+      _waveform(10),
+      _waveform(11),
+      _waveform(12),
+      _waveform(13),
+      _waveform(14),
+      _waveform(15),
+      _waveform(16),
+      custom,
+    ];
     await _pumpConfigurationScreen(
       tester,
       waveforms: waveforms,
@@ -273,6 +346,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(_isSemanticsEnabled(tester, add), isTrue);
   });
+
+  testWidgets(
+    'controller.waveform.official.config-page-switch.refreshes-candidate',
+    (tester) async {
+      final waveforms = [
+        _waveform(10),
+        _waveform(11),
+        _waveform(12),
+        _waveform(13),
+        _waveform(14),
+        _waveform(15),
+        _waveform(16),
+        official,
+      ];
+      await _pumpConfigurationScreen(
+        tester,
+        waveforms: waveforms,
+        slots: [
+          for (var index = 0; index < 4; index++)
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 0,
+              index: index,
+              waveformId: 10 + index,
+            ),
+          for (var index = 0; index < 3; index++)
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 1,
+              index: index,
+              waveformId: 14 + index,
+            ),
+        ],
+      );
+
+      final add = find.bySemanticsLabel('添加预设远程官方波形');
+      expect(_isSemanticsEnabled(tester, add), isFalse);
+      _expectDisabledPresetStyle(tester, '远程官方波形');
+
+      await tester.tap(find.bySemanticsLabel('常用波形第2页'));
+      await tester.pumpAndSettle();
+      expect(_isSemanticsEnabled(tester, add), isTrue);
+    },
+  );
 }
 
 Waveform _waveform(int id) => Waveform(
@@ -330,4 +447,18 @@ Future<void> _pumpConfigurationScreen(
 
 bool _isSemanticsEnabled(WidgetTester tester, Finder finder) {
   return tester.widget<Semantics>(finder).properties.enabled ?? false;
+}
+
+void _expectDisabledPresetStyle(WidgetTester tester, String name) {
+  final text = find.text(name);
+  expect(text, findsOneWidget);
+  expect(
+    tester.widget<Text>(text).style?.color,
+    AppColors.textHint.withValues(alpha: 0.55),
+  );
+  final chip = find.ancestor(of: text, matching: find.byType(Container)).first;
+  final decoration =
+      tester.widget<Container>(chip).decoration! as BoxDecoration;
+  final border = decoration.border! as Border;
+  expect(border.top.color, const Color(0xFFD1D1D6));
 }

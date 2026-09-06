@@ -12,6 +12,7 @@ import 'package:omao_app/features/controller/application/providers/controller_pr
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:riverpod/riverpod.dart';
 
@@ -42,6 +43,31 @@ void main() {
     expect(harness.player.isPlaying, isTrue);
   });
 
+  test('controller.favorite-slot.select-swing-updates-player', () async {
+    const waveform = Waveform(
+      id: 8,
+      name: '摇摆常用波形',
+      channel: WaveformChannel.swing,
+      isBuiltIn: false,
+      keyframes: [WaveformKeyframe(timeMs: 0, value: 60)],
+    );
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
+
+    notifier.selectSwingWaveform(waveform);
+    notifier.setSwingIntensity(47);
+
+    expect(
+      harness.container
+          .read(controllerStateNotifierProvider)
+          .selectedSwingWaveform,
+      waveform,
+    );
+    expect(harness.player.swingWaveform, waveform);
+    expect(harness.player.isPlaying, isTrue);
+  });
+
   test('controller.connection.disconnected-resets-intensity', () async {
     final notifier = harness.container.read(
       controllerStateNotifierProvider.notifier,
@@ -64,7 +90,301 @@ void main() {
     expect(harness.player.swingWaveform, isNull);
     expect(harness.player.vibrationWaveform, isNull);
   });
+
+  test(
+    'controller.favorite-slot.defaults-select-one-waveform-per-channel',
+    () async {
+      await harness.dispose();
+      harness = _ControllerHarness(
+        waveforms: const [
+          _swingWaveform,
+          _secondSwingWaveform,
+          _waveform,
+          _secondVibrationWaveform,
+        ],
+        favoriteSlots: const [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: 6,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 1,
+            waveformId: 9,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: 7,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 1,
+            waveformId: 10,
+          ),
+        ],
+      );
+
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      final state = harness.container.read(controllerStateNotifierProvider);
+      expect(state.selectedSwingWaveform, _swingWaveform);
+      expect(state.selectedVibrationWaveform, _waveform);
+      expect(
+        [state.selectedSwingWaveform, state.selectedVibrationWaveform],
+        hasLength(2),
+        reason: 'ControllerState only retains one current waveform per channel',
+      );
+    },
+  );
+
+  test('controller.favorite-slot.defaults-select-from-later-pages', () async {
+    await harness.dispose();
+    harness = _ControllerHarness(
+      waveforms: const [_swingWaveform, _waveform],
+      favoriteSlots: const [
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 1,
+          index: 2,
+          waveformId: 6,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 2,
+          index: 1,
+          waveformId: 7,
+        ),
+      ],
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    final state = harness.container.read(controllerStateNotifierProvider);
+    expect(state.selectedSwingWaveform, _swingWaveform);
+    expect(state.selectedVibrationWaveform, _waveform);
+  });
+
+  test(
+    'controller.favorite-slot.removing-selected-falls-back-to-next',
+    () async {
+      final waveformsSource = StateProvider<List<Waveform>>(
+        (ref) => const [_swingWaveform, _secondSwingWaveform, _waveform],
+      );
+      final slotsSource = StateProvider<List<FavoriteSlot>>(
+        (ref) => const [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: 6,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 1,
+            waveformId: 9,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: 7,
+          ),
+        ],
+      );
+      await harness.dispose();
+      harness = _ControllerHarness(
+        waveformSource: waveformsSource,
+        favoriteSlotsSource: slotsSource,
+      );
+      await _waitForProviderUpdates();
+
+      harness.container
+          .read(controllerStateNotifierProvider.notifier)
+          .selectSwingWaveform(_swingWaveform);
+      harness.container.read(slotsSource.notifier).state = const [
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: 9,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 0,
+          index: 0,
+          waveformId: 7,
+        ),
+      ];
+      await _waitForProviderUpdates();
+
+      expect(
+        harness.container
+            .read(controllerStateNotifierProvider)
+            .selectedSwingWaveform,
+        _secondSwingWaveform,
+      );
+    },
+  );
+
+  test('controller.waveform.deleting-selected-falls-back-to-next', () async {
+    final waveformsSource = StateProvider<List<Waveform>>(
+      (ref) => const [_swingWaveform, _secondSwingWaveform, _waveform],
+    );
+    final slotsSource = StateProvider<List<FavoriteSlot>>(
+      (ref) => const [
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: 6,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 1,
+          waveformId: 9,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 0,
+          index: 0,
+          waveformId: 7,
+        ),
+      ],
+    );
+    await harness.dispose();
+    harness = _ControllerHarness(
+      waveformSource: waveformsSource,
+      favoriteSlotsSource: slotsSource,
+    );
+    await _waitForProviderUpdates();
+
+    harness.container
+        .read(controllerStateNotifierProvider.notifier)
+        .selectSwingWaveform(_swingWaveform);
+    harness.container.read(waveformsSource.notifier).state = const [
+      _secondSwingWaveform,
+      _waveform,
+    ];
+    await _waitForProviderUpdates();
+
+    expect(
+      harness.container
+          .read(controllerStateNotifierProvider)
+          .selectedSwingWaveform,
+      _secondSwingWaveform,
+    );
+  });
+
+  test(
+    'controller.waveform.moving-selected-out-of-channel-falls-back',
+    () async {
+      final waveformsSource = StateProvider<List<Waveform>>(
+        (ref) => const [_swingWaveform, _secondSwingWaveform, _waveform],
+      );
+      final slotsSource = StateProvider<List<FavoriteSlot>>(
+        (ref) => const [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: 6,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 1,
+            waveformId: 9,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: 7,
+          ),
+        ],
+      );
+      await harness.dispose();
+      harness = _ControllerHarness(
+        waveformSource: waveformsSource,
+        favoriteSlotsSource: slotsSource,
+      );
+      await _waitForProviderUpdates();
+
+      harness.container
+          .read(controllerStateNotifierProvider.notifier)
+          .selectSwingWaveform(_swingWaveform);
+      harness.container.read(waveformsSource.notifier).state = [
+        _swingWaveform.copyWith(channel: WaveformChannel.vibration),
+        _secondSwingWaveform,
+        _waveform,
+      ];
+      await _waitForProviderUpdates();
+
+      expect(
+        harness.container
+            .read(controllerStateNotifierProvider)
+            .selectedSwingWaveform,
+        _secondSwingWaveform,
+      );
+    },
+  );
+
+  test(
+    'controller.favorite-slot.empty-clears-selection-and-intensity',
+    () async {
+      await harness.dispose();
+      harness = _ControllerHarness(
+        waveforms: const [_swingWaveform, _waveform],
+        favoriteSlots: const [],
+      );
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      final notifier = harness.container.read(
+        controllerStateNotifierProvider.notifier,
+      );
+      notifier.selectSwingWaveform(_swingWaveform);
+      notifier.selectVibrationWaveform(_waveform);
+      notifier.setSwingIntensity(66);
+      notifier.setVibrationIntensity(33);
+
+      harness.container.invalidate(favoriteSlotsProvider);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      final state = harness.container.read(controllerStateNotifierProvider);
+      expect(state.selectedSwingWaveform, isNull);
+      expect(state.selectedVibrationWaveform, isNull);
+      expect(state.swingIntensity, 0);
+      expect(state.vibrationIntensity, 0);
+      expect(harness.player.isPlaying, isFalse);
+    },
+  );
 }
+
+const _swingWaveform = Waveform(
+  id: 6,
+  name: '摇摆常用波形',
+  channel: WaveformChannel.swing,
+  isBuiltIn: false,
+  keyframes: [WaveformKeyframe(timeMs: 0, value: 60)],
+);
+
+const _secondSwingWaveform = Waveform(
+  id: 9,
+  name: '另一条摇摆波形',
+  channel: WaveformChannel.swing,
+  isBuiltIn: false,
+);
 
 const _waveform = Waveform(
   id: 7,
@@ -74,10 +394,21 @@ const _waveform = Waveform(
   keyframes: [WaveformKeyframe(timeMs: 0, value: 60)],
 );
 
+const _secondVibrationWaveform = Waveform(
+  id: 10,
+  name: '另一条震动波形',
+  channel: WaveformChannel.vibration,
+  isBuiltIn: false,
+);
+
 class _ControllerHarness {
-  _ControllerHarness()
-    : database = TestDatabase(),
-      manager = _TestBleConnectionManager() {
+  _ControllerHarness({
+    this.waveforms = const [_waveform],
+    this.favoriteSlots = const [],
+    this.waveformSource,
+    this.favoriteSlotsSource,
+  }) : database = TestDatabase(),
+       manager = _TestBleConnectionManager() {
     repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
@@ -90,8 +421,16 @@ class _ControllerHarness {
     container = ProviderContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
-        waveformsProvider.overrideWith((ref) async => const [_waveform]),
-        favoriteSlotsProvider.overrideWith((ref) async => const []),
+        waveformsProvider.overrideWith(
+          (ref) async =>
+              waveformSource == null ? waveforms : ref.watch(waveformSource!),
+        ),
+        favoriteSlotsProvider.overrideWith(
+          (ref) async =>
+              favoriteSlotsSource == null
+                  ? favoriteSlots
+                  : ref.watch(favoriteSlotsSource!),
+        ),
         bleConnectionManagerProvider.overrideWithValue(manager),
         waveformPlayerServiceProvider.overrideWithValue(player),
         waveformUsageLogServiceProvider.overrideWithValue(
@@ -112,6 +451,10 @@ class _ControllerHarness {
 
   final TestDatabase database;
   final _TestBleConnectionManager manager;
+  final List<Waveform> waveforms;
+  final List<FavoriteSlot> favoriteSlots;
+  final StateProvider<List<Waveform>>? waveformSource;
+  final StateProvider<List<FavoriteSlot>>? favoriteSlotsSource;
   late final ControllerRepositoryImpl repository;
   late final WaveformPlayerService player;
   late final ProviderContainer container;
@@ -126,6 +469,11 @@ class _ControllerHarness {
     manager.dispose();
     await database.close();
   }
+}
+
+Future<void> _waitForProviderUpdates() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
 }
 
 class _TestBleConnectionManager extends BleConnectionManager {
