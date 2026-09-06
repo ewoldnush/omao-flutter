@@ -58,6 +58,28 @@ void main() {
     expect(find.bySemanticsLabel('编辑预设远程官方波形'), findsNothing);
   });
 
+  testWidgets('controller.waveform.official.delete-is-unavailable', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _panel(
+        officialPresets: const [official],
+        customPresets: const [],
+        configuredIds: const {},
+      ),
+    );
+
+    expect(find.bySemanticsLabel('删除波形'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            (widget.properties.label ?? '').startsWith('删除'),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('controller.waveform.custom.edit-is-available', (tester) async {
     var editCount = 0;
     await tester.pumpWidget(

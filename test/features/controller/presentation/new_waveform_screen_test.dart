@@ -1,15 +1,18 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/theme/app_colors.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,6 +20,252 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../support/test_database.dart';
 
 void main() {
+  testWidgets('controller.waveform.editor.boundary-pages.disable-navigation', (
+    tester,
+  ) async {
+    await _pumpEditor(tester);
+
+    final previous = find.bySemanticsLabel('上一段波形');
+    expect(_isSemanticsEnabled(tester, previous), isFalse);
+    expect(
+      _iconColor(tester, previous, Icons.chevron_left_rounded),
+      const Color(0xFFD1CFE3),
+    );
+    await tester.tap(previous);
+    await tester.pump();
+    expect(find.text('1s~8s'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('下一段波形'));
+    await tester.pump();
+    await _enableCurrentPage(tester);
+    await tester.tap(find.bySemanticsLabel('下一段波形'));
+    await tester.pump();
+    await _enableCurrentPage(tester);
+    await tester.tap(find.bySemanticsLabel('下一段波形'));
+    await tester.pump();
+
+    final next = find.bySemanticsLabel('下一段波形');
+    expect(find.text('25s~32s'), findsOneWidget);
+    expect(_isSemanticsEnabled(tester, next), isFalse);
+    expect(
+      _iconColor(tester, next, Icons.chevron_right_rounded),
+      const Color(0xFFD1CFE3),
+    );
+    await tester.tap(next);
+    await tester.pump();
+    expect(find.text('25s~32s'), findsOneWidget);
+  });
+
+  testWidgets('controller.waveform.editor.next-requires-current-page-enabled', (
+    tester,
+  ) async {
+    await _pumpEditor(tester);
+
+    final next = find.bySemanticsLabel('下一段波形');
+    expect(_isSemanticsEnabled(tester, next), isTrue);
+    expect(
+      _iconColor(tester, next, Icons.chevron_right_rounded),
+      const Color(0xFF8B77C8),
+    );
+    await tester.tap(next);
+    await tester.pump();
+    expect(find.text('9s~16s'), findsOneWidget);
+
+    expect(_isSemanticsEnabled(tester, next), isFalse);
+    expect(
+      _iconColor(tester, next, Icons.chevron_right_rounded),
+      const Color(0xFFD1CFE3),
+    );
+    await tester.tap(next);
+    await tester.pump();
+    expect(find.text('9s~16s'), findsOneWidget);
+  });
+
+  testWidgets('controller.waveform.editor.disable-follows-page-enabled-state', (
+    tester,
+  ) async {
+    await _pumpEditor(tester);
+    await tester.tap(find.bySemanticsLabel('下一段波形'));
+    await tester.pump();
+
+    final disable = find.bySemanticsLabel('停用本段波形');
+    expect(_isSemanticsEnabled(tester, disable), isFalse);
+    expect(
+      _iconColor(tester, disable, Icons.remove_circle_outline_rounded),
+      const Color(0xFFBFBFC7),
+    );
+    expect(_textColor(tester, '停用'), AppColors.textHint);
+
+    await _enableCurrentPage(tester);
+    expect(_isSemanticsEnabled(tester, disable), isTrue);
+    expect(
+      _iconColor(tester, disable, Icons.remove_circle_outline_rounded),
+      const Color(0xFF8B77C8),
+    );
+    expect(_textColor(tester, '停用'), const Color(0xFF8B77C8));
+
+    await tester.tap(disable);
+    await tester.pump();
+    expect(_isSemanticsEnabled(tester, disable), isFalse);
+    expect(
+      _iconColor(tester, disable, Icons.remove_circle_outline_rounded),
+      const Color(0xFFBFBFC7),
+    );
+  });
+
+  testWidgets('controller.waveform.editor.disabled-page-values-are-not-saved', (
+    tester,
+  ) async {
+    final repository = await _pumpEditor(tester);
+    await tester.tap(find.bySemanticsLabel('下一段波形'));
+    await tester.pump();
+    await _enableCurrentPage(tester);
+    await _setPointToMaximum(tester, second: 9);
+    expect(_semanticsValue(tester, '第9秒强度'), '100');
+
+    await tester.tap(find.bySemanticsLabel('停用本段波形'));
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
+    await tester.pumpAndSettle();
+
+    final saved = (await repository.getWaveformsByChannel(
+      WaveformChannel.swing,
+    )).single;
+    expect(saved.durationMs, 8000);
+    expect(saved.keyframes, hasLength(8));
+    expect(saved.keyframes.every((keyframe) => keyframe.timeMs < 8000), isTrue);
+    expect(saved.keyframes.every((keyframe) => keyframe.value == 0), isTrue);
+  });
+
+  testWidgets('controller.waveform.editor.disabled-page-disables-reset', (
+    tester,
+  ) async {
+    await _pumpEditor(tester);
+    await tester.tap(find.bySemanticsLabel('下一段波形'));
+    await tester.pump();
+    await _enableCurrentPage(tester);
+    await _setPointToMaximum(tester, second: 9);
+    await tester.tap(find.bySemanticsLabel('停用本段波形'));
+    await tester.pump();
+
+    final reset = find.bySemanticsLabel('重置本段波形');
+    expect(_isSemanticsEnabled(tester, reset), isFalse);
+    expect(
+      _iconColor(tester, reset, Icons.restart_alt_rounded),
+      const Color(0xFFBFBFC7),
+    );
+    expect(_textColor(tester, '重置'), AppColors.textHint);
+    await tester.tap(reset);
+    await tester.pump();
+    expect(_semanticsValue(tester, '第9秒强度'), '100');
+  });
+
+  testWidgets('controller.waveform.editor.reset-clears-current-page-values', (
+    tester,
+  ) async {
+    await _pumpEditor(tester);
+    await _setPointToMaximum(tester, second: 1);
+    await _setPointToMaximum(tester, second: 4);
+
+    await tester.tap(find.bySemanticsLabel('重置本段波形'));
+    await tester.pump();
+
+    for (var second = 1; second <= 8; second++) {
+      expect(_semanticsValue(tester, '第$second秒强度'), '0');
+    }
+  });
+
+  testWidgets('controller.waveform.editor.reset-does-not-change-other-pages', (
+    tester,
+  ) async {
+    await _pumpEditor(tester);
+    await _setPointToMaximum(tester, second: 1);
+    await tester.tap(find.bySemanticsLabel('下一段波形'));
+    await tester.pump();
+    await _enableCurrentPage(tester);
+    await _setPointToMaximum(tester, second: 9);
+
+    await tester.tap(find.bySemanticsLabel('上一段波形'));
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('重置本段波形'));
+    await tester.pump();
+    expect(_semanticsValue(tester, '第1秒强度'), '0');
+
+    await tester.tap(find.bySemanticsLabel('下一段波形'));
+    await tester.pump();
+    expect(_semanticsValue(tester, '第9秒强度'), '100');
+  });
+
+  testWidgets('controller.waveform.custom.delete-cleans-all-persisted-data', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues({});
+    final database = TestDatabase();
+    addTearDown(database.close);
+    final repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    final waveformId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: '待完整删除',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: [
+          WaveformKeyframe(timeMs: 0, value: 20),
+          WaveformKeyframe(timeMs: 1000, value: 80),
+        ],
+      ),
+    );
+    await repository.setFavoriteSlot(
+      FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: waveformId,
+      ),
+    );
+    final existing = (await repository.getWaveformById(waveformId))!;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => [existing]),
+        ],
+        child: MaterialApp(
+          home: NewWaveformScreen(
+            initialName: existing.name,
+            channel: existing.channel,
+            existingWaveform: existing,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.bySemanticsLabel('删除波形', skipOffstage: false));
+    await tester.pumpAndSettle();
+    expect(find.text('确定要删除自定义波形吗？'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('删除'));
+    await tester.pumpAndSettle();
+
+    expect(await repository.getWaveformById(waveformId), isNull);
+    final keyframes = await (database.db.select(database.db.waveformKeyframes)
+          ..where((table) => table.waveformId.equals(waveformId)))
+        .get();
+    expect(keyframes, isEmpty);
+    expect(
+      (await repository.getFavoriteSlotsByChannel(WaveformChannel.swing))
+          .where((slot) => slot.waveformId == waveformId),
+      isEmpty,
+    );
+  });
+
   testWidgets('controller.waveform.custom.empty-name-does-not-save', (
     tester,
   ) async {
@@ -132,6 +381,65 @@ void main() {
     arbitrator.dispose();
   });
 }
+
+Future<ControllerRepositoryImpl> _pumpEditor(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(800, 900));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  SharedPreferences.setMockInitialValues({});
+  final database = TestDatabase();
+  addTearDown(database.close);
+  final repository = ControllerRepositoryImpl(
+    database.db.controllerDao,
+    database.db.userDao,
+  );
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+      ],
+      child: const MaterialApp(
+        home: NewWaveformScreen(
+          initialName: '测试波形',
+          channel: WaveformChannel.swing,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return repository;
+}
+
+Future<void> _enableCurrentPage(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('启用本段波形'));
+  await tester.pump();
+}
+
+Future<void> _setPointToMaximum(
+  WidgetTester tester, {
+  required int second,
+}) async {
+  final point = tester.getRect(find.bySemanticsLabel('第$second秒强度'));
+  await tester.tapAt(Offset(point.center.dx, point.top + 1));
+  await tester.pump();
+}
+
+bool _isSemanticsEnabled(WidgetTester tester, Finder finder) =>
+    tester.getSemantics(finder).hasFlag(SemanticsFlag.isEnabled);
+
+String? _semanticsValue(WidgetTester tester, String label) =>
+    tester.widget<Semantics>(find.bySemanticsLabel(label)).properties.value;
+
+Color? _iconColor(WidgetTester tester, Finder button, IconData icon) =>
+    tester
+        .widget<Icon>(
+          find.descendant(of: button, matching: find.byIcon(icon)),
+        )
+        .color;
+
+Color? _textColor(WidgetTester tester, String text) =>
+    tester.widget<Text>(find.text(text)).style?.color;
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   final List<String> payloads = [];
