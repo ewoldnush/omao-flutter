@@ -59,12 +59,14 @@ android {
         resValue("string", "app_name", appDisplayName)
         manifestPlaceholders["applicationName"] = "com.erotouch.omao.OmaoApplication"
         testInstrumentationRunner = "pl.leancode.patrol.PatrolJUnitRunner"
-        testInstrumentationRunnerArguments["clearPackageData"] = "true"
     }
 
-    testOptions {
-        execution = "ANDROIDX_TEST_ORCHESTRATOR"
-    }
+    // 不启用 ANDROIDX_TEST_ORCHESTRATOR：真机用例发现阶段的结果
+    // 无法回报给 orchestrator 进程（Failure reporting to instrumentation watcher），
+    // orchestrator 收不到清单后永久挂起。
+    //
+    // 代价：PatrolAppService 的 Completer 是一次性的，一个应用进程只能执行一个
+    // Dart 用例，因此必须由外部为每个用例单独发起一次 instrumentation。
 
     buildTypes {
         release {
@@ -78,7 +80,6 @@ android {
 }
 
 dependencies {
-    androidTestUtil("androidx.test:orchestrator:1.5.1")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation(fileTree("../unityLibrary") {
         include("unityLibrary-*.aar")

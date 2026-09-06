@@ -1,27 +1,15 @@
-﻿import 'dart:io';
-
-import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart';
+﻿import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
+
+import 'support/patrol_harness.dart';
 
 void main() {
   patrolTest(
-    'patrol setup smoke test',
+    'smoke.setup.01: patrol setup and minimal widget',
     ($) async {
-      await $.pumpWidgetAndSettle(
-        const MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: Text('patrol-ready'),
-            ),
-          ),
-        ),
-      );
+      await PatrolHarness.pumpReadyWidget($);
 
-      expect($('patrol-ready'), findsOneWidget);
-      if (!Platform.isMacOS) {
-        await $.native.pressHome();
-      }
+      expect($(PatrolHarness.readyLabel), findsOneWidget);
     },
   );
 }
