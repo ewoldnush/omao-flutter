@@ -248,17 +248,19 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     required List<domain.FavoriteSlot> slots,
     required List<Waveform> waveforms,
   }) {
-    final pageZeroSlots =
-        slots
-            .where((slot) => slot.channel == channel && slot.page == 0)
-            .toList()
-          ..sort((a, b) => a.index.compareTo(b.index));
-    if (pageZeroSlots.isEmpty) {
+    final channelSlots =
+        slots.where((slot) => slot.channel == channel).toList()..sort((a, b) {
+          final pageComparison = a.page.compareTo(b.page);
+          return pageComparison != 0
+              ? pageComparison
+              : a.index.compareTo(b.index);
+        });
+    if (channelSlots.isEmpty) {
       return null;
     }
 
     return waveforms
-        .where((waveform) => waveform.id == pageZeroSlots.first.waveformId)
+        .where((waveform) => waveform.id == channelSlots.first.waveformId)
         .firstOrNull;
   }
 

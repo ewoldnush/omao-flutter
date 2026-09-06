@@ -48,19 +48,21 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   bool _isConnectRequiredToastVisible = false;
   Timer? _connectRequiredToastTimer;
   late final Future<void> _waveformConfigBootstrapFuture;
+  late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _backgroundControlNotifier = ref.read(
+      backgroundDeviceControlProvider.notifier,
+    );
     // 每次进入控制页都关闭开关与悬浮框，需重新打开才能后台控制。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
-      unawaited(
-        ref.read(backgroundDeviceControlProvider.notifier).disableSwitch(),
-      );
+      unawaited(_backgroundControlNotifier.disableSwitch());
     });
 
     ref.listenManual<ControllerConnectionFlowState>(
@@ -160,9 +162,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _connectRequiredToastTimer?.cancel();
-    unawaited(
-      ref.read(backgroundDeviceControlProvider.notifier).disableSwitch(),
-    );
+    unawaited(_backgroundControlNotifier.disableSwitch());
     super.dispose();
   }
 
@@ -207,65 +207,66 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       tokens: controllerTokens,
       child: Scaffold(
         body: Stack(
-        children: [
-          const ControllerPageBackground(),
-          SafeArea(
-            child: Column(
-              children: [
-                _buildTopBar(context),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-                  child: ControllerDeviceStatusCard(
-                    deviceName: connectionFlow.deviceName,
-                    batteryLevel: connectionFlow.batteryLevel,
-                    connectionStatus: connectionFlow.connectionStatus,
-                    onConnectionTap: () => _handleConnectionTap(connectionFlow),
-                    onEditTap: () {},
+          children: [
+            const ControllerPageBackground(),
+            SafeArea(
+              child: Column(
+                children: [
+                  _buildTopBar(context),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                    child: ControllerDeviceStatusCard(
+                      deviceName: connectionFlow.deviceName,
+                      batteryLevel: connectionFlow.batteryLevel,
+                      connectionStatus: connectionFlow.connectionStatus,
+                      onConnectionTap:
+                          () => _handleConnectionTap(connectionFlow),
+                      onEditTap: () {},
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: FutureBuilder<void>(
-                    future: _waveformConfigBootstrapFuture,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
-                        return const Center();
-                      }
-
-                      final uiState = ref.watch(
-                        controllerStateNotifierProvider,
-                      );
-                      final favoriteSlotsAsync = ref.watch(
-                        favoriteSlotsProvider,
-                      );
-                      final waveformsAsync = ref.watch(waveformsProvider);
-
-                      return favoriteSlotsAsync.when(
-                        data:
-                            (slots) => waveformsAsync.when(
-                              data:
-                                  (waveforms) => _buildControlContent(
-                                    slots,
-                                    waveforms,
-                                    uiState,
-                                    connectionFlow.isConnected,
-                                  ),
-                              loading: () => const Center(),
-                              error: (error, _) => const Center(),
-                            ),
-                        loading: () => const Center(),
-                        error: (error, _) {
-                          AppLogger().debug('error=$error');
+                  Expanded(
+                    child: FutureBuilder<void>(
+                      future: _waveformConfigBootstrapFuture,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState != ConnectionState.done) {
                           return const Center();
-                        },
-                      );
-                    },
+                        }
+
+                        final uiState = ref.watch(
+                          controllerStateNotifierProvider,
+                        );
+                        final favoriteSlotsAsync = ref.watch(
+                          favoriteSlotsProvider,
+                        );
+                        final waveformsAsync = ref.watch(waveformsProvider);
+
+                        return favoriteSlotsAsync.when(
+                          data:
+                              (slots) => waveformsAsync.when(
+                                data:
+                                    (waveforms) => _buildControlContent(
+                                      slots,
+                                      waveforms,
+                                      uiState,
+                                      connectionFlow.isConnected,
+                                    ),
+                                loading: () => const Center(),
+                                error: (error, _) => const Center(),
+                              ),
+                          loading: () => const Center(),
+                          error: (error, _) {
+                            AppLogger().debug('error=$error');
+                            return const Center();
+                          },
+                        );
+                      },
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
@@ -389,9 +390,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                                 .watch(backgroundDeviceControlProvider)
                                 .isSwitchOn,
                         onHelpTap:
-                            () => context.pushNamed(
-                              RouteNames.overlayHelp,
-                            ),
+                            () => context.pushNamed(RouteNames.overlayHelp),
                         onSwitchTap:
                             () => _handleBackgroundControlSwitchTap(
                               isConnected: isConnected,
@@ -408,19 +407,23 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
             ),
           ),
         ),
-        if(!AppStorage.isDarkOpen)
-        Positioned(
-          top: -20,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 180),
-              opacity: _showTopGradient ? 1 : 0,
-              child: Image.asset(_gradientAsset, height: 60, fit: BoxFit.fill),
+        if (!AppStorage.isDarkOpen)
+          Positioned(
+            top: -20,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 180),
+                opacity: _showTopGradient ? 1 : 0,
+                child: Image.asset(
+                  _gradientAsset,
+                  height: 60,
+                  fit: BoxFit.fill,
+                ),
+              ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -500,9 +503,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       return;
     }
     if (!hasOverlay) {
-      final goSettings = await AndroidOverlayPermissionSheet.show(
-        context,
-      );
+      final goSettings = await AndroidOverlayPermissionSheet.show(context);
       if (!mounted) {
         return;
       }
