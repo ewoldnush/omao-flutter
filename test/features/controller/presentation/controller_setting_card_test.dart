@@ -57,6 +57,34 @@ void main() {
     expect(selections, isEmpty);
   });
 
+  testWidgets('controller.waveform.no-config-disables-strength', (
+    tester,
+  ) async {
+    final changedValues = <int>[];
+    await _pumpCard(
+      tester,
+      waveformPages: const [
+        [
+          ControllerWaveformItemData(name: '', isEmpty: true),
+          ControllerWaveformItemData(name: '', isEmpty: true),
+          ControllerWaveformItemData(name: '', isEmpty: true),
+          ControllerWaveformItemData(name: '', isEmpty: true),
+        ],
+      ],
+      isStrengthEnabled: false,
+      onStrengthChanged: changedValues.add,
+    );
+
+    final slider = find.bySemanticsLabel('摇摆强度');
+    expect(
+      tester.getSemantics(slider).hasFlag(SemanticsFlag.isEnabled),
+      isFalse,
+    );
+    await tester.tap(slider);
+    await tester.pump();
+    expect(changedValues, isEmpty);
+  });
+
   testWidgets('controller.waveform.selected-item-opens-its-page', (
     tester,
   ) async {

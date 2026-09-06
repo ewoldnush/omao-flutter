@@ -140,6 +140,35 @@ void main() {
       reason: 'ControllerState only retains one current waveform per channel',
     );
   });
+
+  test('controller.favorite-slot.empty-clears-selection-and-intensity', () async {
+    await harness.dispose();
+    harness = _ControllerHarness(
+      waveforms: const [_swingWaveform, _waveform],
+      favoriteSlots: const [],
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
+    notifier.selectSwingWaveform(_swingWaveform);
+    notifier.selectVibrationWaveform(_waveform);
+    notifier.setSwingIntensity(66);
+    notifier.setVibrationIntensity(33);
+
+    harness.container.invalidate(favoriteSlotsProvider);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    final state = harness.container.read(controllerStateNotifierProvider);
+    expect(state.selectedSwingWaveform, isNull);
+    expect(state.selectedVibrationWaveform, isNull);
+    expect(state.swingIntensity, 0);
+    expect(state.vibrationIntensity, 0);
+    expect(harness.player.isPlaying, isFalse);
+  });
 }
 
 const _swingWaveform = Waveform(

@@ -244,11 +244,133 @@ void main() {
       ],
     );
   });
+
+  test('controller.favorite-slot.remove-compacts-page-and-keeps-other-channel', () async {
+    final firstId = await repository.saveWaveform(
+      _customWaveform(name: '震动甲'),
+    );
+    final secondId = await repository.saveWaveform(
+      _customWaveform(name: '震动乙'),
+    );
+    final thirdId = await repository.saveWaveform(
+      _customWaveform(name: '震动丙'),
+    );
+    final swingId = await repository.saveWaveform(
+      _customWaveform(name: '摇摆甲', channel: WaveformChannel.swing),
+    );
+    await repository.replaceFavoriteSlotsForChannel(
+      WaveformChannel.vibration,
+      [
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 1,
+          index: 0,
+          waveformId: firstId,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 1,
+          index: 1,
+          waveformId: secondId,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 1,
+          index: 2,
+          waveformId: thirdId,
+        ),
+      ],
+    );
+    const swingSlot = FavoriteSlot(
+      channel: WaveformChannel.swing,
+      page: 0,
+      index: 0,
+      waveformId: 0,
+    );
+    await repository.setFavoriteSlot(swingSlot.copyWith(waveformId: swingId));
+
+    await repository.removeFavoriteSlot(
+      channel: WaveformChannel.vibration,
+      page: 1,
+      index: 1,
+    );
+
+    expect(await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration), [
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 1,
+        index: 0,
+        waveformId: firstId,
+      ),
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 1,
+        index: 1,
+        waveformId: thirdId,
+      ),
+    ]);
+    expect(await repository.getFavoriteSlotsByChannel(WaveformChannel.swing), [
+      swingSlot.copyWith(waveformId: swingId),
+    ]);
+  });
+
+  test('controller.favorite-slot.reorder-persists-page-order', () async {
+    final firstId = await repository.saveWaveform(_customWaveform(name: '甲'));
+    final secondId = await repository.saveWaveform(_customWaveform(name: '乙'));
+    final thirdId = await repository.saveWaveform(_customWaveform(name: '丙'));
+
+    await repository.reorderFavoriteSlotsOnPage(
+      WaveformChannel.vibration,
+      2,
+      [
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 2,
+          index: 0,
+          waveformId: thirdId,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 2,
+          index: 1,
+          waveformId: firstId,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 2,
+          index: 2,
+          waveformId: secondId,
+        ),
+      ],
+    );
+
+    expect(await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration), [
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 2,
+        index: 0,
+        waveformId: thirdId,
+      ),
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 2,
+        index: 1,
+        waveformId: firstId,
+      ),
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 2,
+        index: 2,
+        waveformId: secondId,
+      ),
+    ]);
+  });
 }
 
 Waveform _customWaveform({
   int id = 0,
   required String name,
+  WaveformChannel channel = WaveformChannel.vibration,
   List<WaveformKeyframe> keyframes = const [
     WaveformKeyframe(timeMs: 0, value: 20),
     WaveformKeyframe(timeMs: 1000, value: 80),
@@ -257,7 +379,7 @@ Waveform _customWaveform({
   return Waveform(
     id: id,
     name: name,
-    channel: WaveformChannel.vibration,
+    channel: channel,
     durationMs: 8000,
     isBuiltIn: false,
     keyframes: keyframes,

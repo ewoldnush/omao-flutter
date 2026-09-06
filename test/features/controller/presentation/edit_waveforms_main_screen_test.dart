@@ -54,7 +54,7 @@ void main() {
           channelInitialSlot,
           FavoriteSlot(
             channel: channel,
-            page: 1,
+            page: 0,
             index: 0,
             waveformId: second.id,
           ),
@@ -166,6 +166,7 @@ void main() {
         ]);
       },
     );
+
   }
 
   testWidgets('controller.waveform.custom.displays-as-custom', (tester) async {
