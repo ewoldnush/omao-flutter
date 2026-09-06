@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -12,8 +12,7 @@ class ContactScreen extends ConsumerWidget {
 
   static const _rednoteQrFallback =
       'assets/contact/20260502170632_137b9822b92145a285ba0dca464a01ee.png';
-  static const _wxQrFallback =
-      'assets/contact/20260629-040648-1.jpg';
+  static const _wxQrFallback = 'assets/contact/20260629-040648-1.jpg';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -32,62 +31,67 @@ class ContactScreen extends ConsumerWidget {
           ),
           leadingWidth: 56,
         ),
-        body: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          child: contactQrAsync.when(
-            data:
-                (info) => Column(
-                  children: [
-                    _QrCard(
-                      title: '小红书',
-                      imageSource: info.rednoteQr,
-                      fallbackAsset: _rednoteQrFallback,
-                      logTag: 'rednoteQR',
-                    ),
-                    const SizedBox(height: 24),
-                    _QrCard(
-                      title: '企业微信',
-                      imageSource: info.wxQr,
-                      fallbackAsset: _wxQrFallback,
-                      logTag: 'wxQR',
-                    ),
-                  ],
+        body: contactQrAsync.when(
+          data:
+              (info) => ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 24,
                 ),
-            loading:
-                () => const Column(
-                  children: [
-                    _QrCard(
-                      title: '小红书',
-                      fallbackAsset: _rednoteQrFallback,
-                      logTag: 'rednoteQR',
-                    ),
-                    SizedBox(height: 24),
-                    _QrCard(
-                      title: '企业微信',
-                      fallbackAsset: _wxQrFallback,
-                      logTag: 'wxQR',
-                    ),
-                  ],
-                ),
-            error:
-                (_, __) => const Column(
-                  children: [
-                    _QrCard(
-                      title: '小红书',
-                      fallbackAsset: _rednoteQrFallback,
-                      logTag: 'rednoteQR',
-                    ),
-                    SizedBox(height: 24),
-                    _QrCard(
-                      title: '企业微信',
-                      fallbackAsset: _wxQrFallback,
-                      logTag: 'wxQR',
-                    ),
-                  ],
-                ),
-          ),
+                children: [
+                  _QrCard(
+                    title: '小红书',
+                    imageSource: info.rednoteQr,
+                    fallbackAsset: _rednoteQrFallback,
+                    logTag: 'rednoteQR',
+                  ),
+                  const SizedBox(height: 24),
+                  _QrCard(
+                    title: '企业微信',
+                    imageSource: info.wxQr,
+                    fallbackAsset: _wxQrFallback,
+                    logTag: 'wxQR',
+                  ),
+                ],
+              ),
+          loading:
+              () => const _ContactList(
+                rednoteQrFallback: _rednoteQrFallback,
+                wxQrFallback: _wxQrFallback,
+              ),
+          error:
+              (_, __) => const _ContactList(
+                rednoteQrFallback: _rednoteQrFallback,
+                wxQrFallback: _wxQrFallback,
+              ),
         ),
       ),
+    );
+  }
+}
+
+class _ContactList extends StatelessWidget {
+  const _ContactList({
+    required this.rednoteQrFallback,
+    required this.wxQrFallback,
+  });
+
+  final String rednoteQrFallback;
+  final String wxQrFallback;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      children: [
+        _QrCard(
+          title: '小红书',
+          fallbackAsset: rednoteQrFallback,
+          logTag: 'rednoteQR',
+        ),
+        const SizedBox(height: 24),
+        _QrCard(title: '企业微信', fallbackAsset: wxQrFallback, logTag: 'wxQR'),
+      ],
     );
   }
 }
