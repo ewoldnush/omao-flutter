@@ -346,6 +346,109 @@ void main() {
     expect(slots.where((slot) => slot.waveformId == id), isEmpty);
   });
 
+  test('controller.config.remote-valid-response-persists-slots-and-waveform', (
+    ) async {
+      final synced = await repository.syncChannelConfigFromRemoteResponse(
+        WaveformChannel.swing,
+        _remoteResponse(
+          name: '远程摇摆',
+          values: const [20, 30, 40, 50, 60, 70, 80, 90],
+        ),
+      );
+
+      expect(synced, isTrue);
+      final waveform = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).single;
+      expect(waveform.name, '远程摇摆');
+      expect(waveform.durationMs, 8000);
+      expect(waveform.keyframes, const [
+        WaveformKeyframe(timeMs: 1000, value: 20),
+        WaveformKeyframe(timeMs: 2000, value: 30),
+        WaveformKeyframe(timeMs: 3000, value: 40),
+        WaveformKeyframe(timeMs: 4000, value: 50),
+        WaveformKeyframe(timeMs: 5000, value: 60),
+        WaveformKeyframe(timeMs: 6000, value: 70),
+        WaveformKeyframe(timeMs: 7000, value: 80),
+        WaveformKeyframe(timeMs: 8000, value: 90),
+      ]);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: waveform.id,
+          ),
+        ],
+      );
+    },
+  );
+
+  test('controller.config.remote-invalid-response-keeps-local-config', () async {
+    final waveformId = await repository.saveWaveform(
+      _customWaveform(name: '本地保留项'),
+    );
+    const localSlot = FavoriteSlot(
+      channel: WaveformChannel.vibration,
+      page: 1,
+      index: 2,
+      waveformId: 0,
+    );
+    await repository.setFavoriteSlot(localSlot.copyWith(waveformId: waveformId));
+
+    final synced = await repository.syncChannelConfigFromRemoteResponse(
+      WaveformChannel.vibration,
+      const {'code': 500, 'data': {}},
+    );
+
+    expect(synced, isFalse);
+    expect(
+      (await repository.getWaveformById(waveformId))!.name,
+      '本地保留项',
+    );
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+      [localSlot.copyWith(waveformId: waveformId)],
+    );
+  });
+
+  test('controller.config.remote-empty-response-creates-empty-marker', () async {
+    await repository.initializeOfficialCatalog();
+    final synced = await repository.syncChannelConfigFromRemoteResponse(
+      WaveformChannel.vibration,
+      const {
+        'code': 200,
+        'data': {'optionalWaveformsData': []},
+      },
+    );
+
+    expect(synced, isTrue);
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+      isEmpty,
+    );
+    final waveforms = await repository.getWaveformsByChannel(
+      WaveformChannel.vibration,
+    );
+    expect(
+      waveforms,
+      contains(
+        isA<Waveform>()
+            .having((waveform) => waveform.name, 'name', '')
+            .having((waveform) => waveform.durationMs, 'durationMs', 0)
+            .having((waveform) => waveform.keyframes, 'keyframes', isEmpty),
+      ),
+    );
+
+    await repository.ensureLocalChannelConfig(WaveformChannel.vibration);
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+      isEmpty,
+    );
+  });
+
   test('controller.favorite-slot.save-persists', () async {
     final firstId = await repository.saveWaveform(_customWaveform(name: '甲'));
     final secondId = await repository.saveWaveform(_customWaveform(name: '乙'));
@@ -558,4 +661,27 @@ Waveform _officialWaveform({
     isBuiltIn: true,
     keyframes: keyframes,
   );
+}
+
+Map<String, dynamic> _remoteResponse({
+  required String name,
+  required List<int> values,
+}) {
+  assert(values.length == 8);
+  return {
+    'code': 200,
+    'data': {
+      'optionalWaveformsData': [
+        {
+          'waveformName': name,
+          'sliderValue': [
+            {
+              for (var index = 0; index < values.length; index++)
+                'value${index + 1}': values[index],
+            },
+          ],
+        },
+      ],
+    },
+  };
 }
