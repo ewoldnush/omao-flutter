@@ -23,8 +23,7 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
       id: row.id,
       title: row.title,
       filePath: _paths.resolve(row.filePath),
-      coverPath:
-          row.coverPath == null ? null : _paths.resolve(row.coverPath!),
+      coverPath: row.coverPath == null ? null : _paths.resolve(row.coverPath!),
       durationMs: row.durationMs,
       signalFilePath:
           row.signalFilePath == null
@@ -70,8 +69,7 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     return AudioCollection(
       id: row.id,
       title: row.title,
-      coverPath:
-          row.coverPath == null ? null : _paths.resolve(row.coverPath!),
+      coverPath: row.coverPath == null ? null : _paths.resolve(row.coverPath!),
       description: row.description,
       entryIds: entryIds,
       entryCount: entryCount,
@@ -165,6 +163,11 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
     if (entry != null) {
       await deleteFile(entry.filePath);
       await deleteFile(entry.coverPath);
+      // Older entries may also keep a legacy signal path directly on the
+      // audio row, in addition to the normalized signal_files child row.
+      if (entry.signalFilePath != signalPath) {
+        await deleteFile(entry.signalFilePath);
+      }
     }
     for (final sub in subtitles) {
       await deleteFile(sub.filePath);
@@ -189,10 +192,8 @@ class ResonanceRepositoryImpl implements ResonanceRepository {
       for (final entry in entries)
         if (entry.coverPath != null) _paths.resolve(entry.coverPath!),
       for (final subtitle in subtitles) _paths.resolve(subtitle.filePath),
-      for (final signalFile in signalFiles)
-        _paths.resolve(signalFile.filePath),
-      for (final scriptFile in scriptFiles)
-        _paths.resolve(scriptFile.filePath),
+      for (final signalFile in signalFiles) _paths.resolve(signalFile.filePath),
+      for (final scriptFile in scriptFiles) _paths.resolve(scriptFile.filePath),
     };
 
     for (final path in paths) {
