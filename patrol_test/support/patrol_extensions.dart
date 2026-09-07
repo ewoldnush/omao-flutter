@@ -146,19 +146,20 @@ extension PatrolSemanticsExtensions on PatrolIntegrationTester {
     int maxAttempts = 100,
   }) async {
     final target = semanticsId(identifier);
+    final scrollableStateFinder = _scrollableStateFinder(scrollable);
     for (
       var i = 0;
       i < maxAttempts && target.hitTestable().evaluate().isEmpty;
       i++
     ) {
-      final state = tester.state<ScrollableState>(scrollable);
+      final state = tester.state<ScrollableState>(scrollableStateFinder);
       if (state.position.maxScrollExtent > 0 &&
           state.position.pixels >= state.position.maxScrollExtent - 1) {
         state.position.jumpTo(state.position.maxScrollExtent);
         await tester.pump();
         break;
       }
-      await tester.drag(scrollable, delta);
+      await tester.drag(scrollableStateFinder, delta);
       await tester.pump(const Duration(milliseconds: 100));
     }
     await waitForSemanticsId(identifier);
@@ -170,21 +171,42 @@ extension PatrolSemanticsExtensions on PatrolIntegrationTester {
     Offset delta = const Offset(0, -700),
     int maxAttempts = 100,
   }) async {
+    final scrollableStateFinder = _scrollableStateFinder(scrollable);
     for (var i = 0; i < maxAttempts; i++) {
-      final state = tester.state<ScrollableState>(scrollable);
+      final state = tester.state<ScrollableState>(scrollableStateFinder);
       if (state.position.pixels >= state.position.maxScrollExtent - 1) {
         state.position.jumpTo(state.position.maxScrollExtent);
         await tester.pump();
         break;
       }
-      await tester.drag(scrollable, delta);
+      await tester.drag(scrollableStateFinder, delta);
       await tester.pump(const Duration(milliseconds: 100));
     }
-    final state = tester.state<ScrollableState>(scrollable);
+    final state = tester.state<ScrollableState>(scrollableStateFinder);
     if (state.position.pixels > state.position.maxScrollExtent) {
       state.position.jumpTo(state.position.maxScrollExtent);
       await tester.pump();
     }
     expect(state.position.pixels, closeTo(state.position.maxScrollExtent, 1));
+  }
+
+  /// ListView / SingleChildScrollView 自身不一定是 StatefulWidget；真正持有
+  /// ScrollPosition 的是其内部 Scrollable。滚动辅助统一解析到后者，避免
+  /// `WidgetController.state` 对外层 widget 抛错。
+  Finder _scrollableStateFinder(Finder container) {
+    final descendants = find.descendant(
+      of: container,
+      matching: find.byType(Scrollable),
+    );
+    if (descendants.evaluate().isNotEmpty) {
+      return descendants.last;
+    }
+
+    if (container
+        .evaluate()
+        .any((element) => element.widget is Scrollable)) {
+      return container;
+    }
+    throw TestFailure('未在指定滚动容器内找到 Scrollable');
   }
 }

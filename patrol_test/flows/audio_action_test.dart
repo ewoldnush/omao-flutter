@@ -553,7 +553,7 @@ void main() {
       await expectLastEntryAboveMiniPlayer(
         $,
         SemanticsIds.resonanceAudioItemFor(ctx.ids.first),
-        find.byType(SingleChildScrollView),
+        find.byType(SingleChildScrollView).last,
       );
     },
     skip: skipUnlessHome,

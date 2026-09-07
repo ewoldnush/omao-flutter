@@ -1,10 +1,16 @@
-import 'dart:ui' show Offset;
+import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/storage/file_manager.dart';
+import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
+import 'package:omao_app/features/resonance/application/services/play_settings_storage.dart';
+import 'package:omao_app/features/resonance/domain/models/playlist.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
 import '../support/db_seed.dart';
+import '../support/media_fixtures.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
@@ -564,6 +570,182 @@ void main() {
     skip: skipUnlessHome,
   );
 
+  /// 移除正在播放的列表项：单曲循环应停止，其余模式应续播列表中的下一项。
+  ///
+  /// 这里刻意走播放列表面板的移除按钮，而不是直接调 notifier；后者虽能覆盖
+  /// 业务分支，却测不到 UI 是否把当前项 uid 正确传进 `removeFromPlaylist`。
+  patrolTest(
+    'resonance.play.09: removing the playing item follows each repeat mode',
+    ($) async {
+      final container = await PatrolAppLauncher.launchHome(
+        $,
+        activateTestUser: true,
+      );
+      var resonanceScreenOpen = false;
+
+      for (final mode in RepeatMode.values) {
+        final uids = await _seedPlayablePlaylist($, container);
+        final playlistService = container.read(playlistServiceProvider);
+        await _setRepeatModeForTest($, container, mode);
+
+        final before = playlistService.currentPlaylist;
+        final playingUid = before.currentItem!.uid;
+        final expectedNextUid = before.items[before.currentIndex + 1].uid;
+        await _startPlaylistItem($, container, playingUid);
+
+        if (!resonanceScreenOpen) {
+          await $.tapById(SemanticsIds.homeMenuResonance);
+          resonanceScreenOpen = true;
+        }
+        await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
+        await $.waitForSemanticsId(
+          SemanticsIds.resonancePlaylistRemoveFor(playingUid),
+        );
+        await $.tapById(SemanticsIds.resonancePlaylistRemoveFor(playingUid));
+        await $.waitUntilSemanticsIdAbsent(
+          SemanticsIds.resonancePlaylistItemFor(playingUid),
+        );
+
+        if (mode == RepeatMode.single) {
+          await _waitForPlayer(
+            $,
+            container,
+            isPlaying: false,
+            reason: '单曲循环移除当前曲目后应停止播放',
+          );
+        } else {
+          await _waitForPlayer(
+            $,
+            container,
+            entryUid: expectedNextUid,
+            isPlaying: true,
+            reason: '$mode 移除当前曲目后应续播下一首',
+          );
+        }
+
+        // 播放列表是 Material bottom sheet，不存在 Cupertino 页面返回按钮；点击
+        // 遮罩关闭它，防止上轮遮挡下一轮的共振入口。
+        await $.tester.tapAt(const Offset(10, 10));
+        await $.tester.pump(const Duration(milliseconds: 200));
+        expect(uids, hasLength(3));
+      }
+    },
+    skip: skipUnlessHome,
+  );
+
+  /// 非末项点击「下一首」：单曲循环保持本曲，其余三种模式切到列表后项。
+  patrolTest(
+    'resonance.play.10: next keeps single repeat and advances other modes before the last item',
+    ($) async {
+      final container = await PatrolAppLauncher.launchHome(
+        $,
+        activateTestUser: true,
+      );
+      var playerScreenOpen = false;
+
+      for (final mode in RepeatMode.values) {
+        await _seedPlayablePlaylist($, container);
+        final playlistService = container.read(playlistServiceProvider);
+        await _setRepeatModeForTest($, container, mode);
+
+        final before = playlistService.currentPlaylist;
+        final currentUid = before.currentItem!.uid;
+        final expectedUid =
+            mode == RepeatMode.single
+                ? currentUid
+                : before.items[before.currentIndex + 1].uid;
+        await _startPlaylistItem($, container, currentUid);
+
+        if (!playerScreenOpen) {
+          await $.tapById(SemanticsIds.homeMenuResonance);
+          await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
+          await $.waitForSemanticsId(SemanticsIds.resonancePlayerNext);
+          playerScreenOpen = true;
+        }
+        await $.tapById(SemanticsIds.resonancePlayerNext);
+        await _waitForPlayer(
+          $,
+          container,
+          entryUid: expectedUid,
+          isPlaying: true,
+          reason: '$mode 在非末项点击下一首后的当前曲目不正确',
+        );
+      }
+    },
+    skip: skipUnlessHome,
+  );
+
+  /// 末项点击「下一首」的边界规则：列表一次停止、列表循环回首、随机重建列表。
+  patrolTest(
+    'resonance.play.11: next at the last item respects stop loop and shuffle boundaries',
+    ($) async {
+      final container = await PatrolAppLauncher.launchHome(
+        $,
+        activateTestUser: true,
+      );
+      var playerScreenOpen = false;
+
+      for (final mode in RepeatMode.values) {
+        await _seedPlayablePlaylist($, container);
+        final playlistService = container.read(playlistServiceProvider);
+        await _setRepeatModeForTest($, container, mode);
+        final lastUid = playlistService.currentPlaylist.items.last.uid;
+        await _startPlaylistItem($, container, lastUid);
+
+        if (!playerScreenOpen) {
+          await $.tapById(SemanticsIds.homeMenuResonance);
+          await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
+          await $.waitForSemanticsId(SemanticsIds.resonancePlayerNext);
+          playerScreenOpen = true;
+        }
+        await $.tapById(SemanticsIds.resonancePlayerNext);
+
+        switch (mode) {
+          case RepeatMode.single:
+            await _waitForPlayer(
+              $,
+              container,
+              entryUid: lastUid,
+              isPlaying: true,
+              reason: '单曲循环在末项点击下一首应保持本曲播放',
+            );
+          case RepeatMode.listOne:
+            await _waitForPlayer(
+              $,
+              container,
+              entryUid: lastUid,
+              isPlaying: false,
+              reason: '列表一次在末项点击下一首应停止播放',
+            );
+          case RepeatMode.sequential:
+            final firstUid = playlistService.currentPlaylist.items.first.uid;
+            await _waitForPlayer(
+              $,
+              container,
+              entryUid: firstUid,
+              isPlaying: true,
+              reason: '列表循环在末项点击下一首应回到第一首',
+            );
+          case RepeatMode.shuffle:
+            await _waitForPlayer(
+              $,
+              container,
+              isPlaying: true,
+              reason: '随机播放在末项点击下一首应继续播放',
+            );
+            final shuffled = playlistService.currentPlaylist;
+            expect(shuffled.currentIndex, 0, reason: '随机播放应生成新列表并从首项开始');
+            expect(
+              shuffled.currentItem!.uid,
+              isNot(lastUid),
+              reason: '新随机列表的第一首不能仍是刚播完的末项',
+            );
+        }
+      }
+    },
+    skip: skipUnlessHome,
+  );
+
   /// 多选态的进入与退出。
   ///
   /// 只验证选中与取消，**不点删除**：那会真的删库并删文件，且删除是不可逆的
@@ -603,5 +785,112 @@ void main() {
       $.expectSemanticsIdVisible(second);
     },
     skip: skipUnlessHome,
+  );
+}
+
+/// 建立真正可播放的三曲列表。WAV 由设备端测试进程生成，路径可被 just_audio 直接读取。
+Future<List<String>> _seedPlayablePlaylist(
+  PatrolIntegrationTester $,
+  ProviderContainer container,
+) async {
+  await container.read(playerStateNotifierProvider.notifier).clearPlaylist();
+  final dir = await MediaFixtures.createDir();
+  final importDirectory = container
+      .read(fileManagerProvider)
+      .getImportDirectory();
+  await Directory(importDirectory).create(recursive: true);
+  final paths = <String>[];
+  for (var i = 0; i < 3; i++) {
+    final name = 'resonance_play_${DateTime.now().microsecondsSinceEpoch}_$i';
+    final temporaryPath = await MediaFixtures.writeWav(
+      dir,
+      name: name,
+      // 一条用例会切多次歌，时长不能短到在断言前自然播完。
+      duration: const Duration(seconds: 20),
+    );
+    // MediaPathResolver 会把用户根目录外的路径降级为 basename，再从 imports
+    // 目录解析；因此不能直接把系统临时目录的 fixture 写进 DB，必须先复制到
+    // 当前测试用户的导入目录，和真实导入后的媒体路径保持一致。
+    final stored = File('$importDirectory/$name.wav');
+    await File(temporaryPath).copy(stored.path);
+    paths.add(stored.path);
+  }
+  final uids = await PlaylistSeed.seed(container, filePaths: paths);
+  await $.tester.pump(const Duration(milliseconds: 200));
+  return uids;
+}
+
+/// 先切到另一项，再从 UI 同路径的 notifier 选择目标，保证目标真的会 setSource 并起播。
+Future<void> _startPlaylistItem(
+  PatrolIntegrationTester $,
+  ProviderContainer container,
+  String uid,
+) async {
+  // 正常用户先从音声列表起播，playAllEntry 已完成 initialize；本用例直接预置
+  // 纯内存播放列表，需补上同一前置，否则 setSource 会访问未初始化的 audioHandler。
+  await container.read(audioPlayerServiceProvider).initialize();
+  final playlistService = container.read(playlistServiceProvider);
+  final items = playlistService.currentPlaylist.items;
+  final targetIndex = items.indexWhere((item) => item.uid == uid);
+  expect(targetIndex, greaterThanOrEqualTo(0), reason: '目标曲目必须在播放列表中');
+
+  final currentUid = playlistService.currentPlaylist.currentItem?.uid;
+  if (currentUid == uid && items.length > 1) {
+    final pivot = items[(targetIndex + 1) % items.length].uid;
+    playlistService.playItem(pivot);
+    await $.tester.pump(const Duration(milliseconds: 100));
+  }
+  await container
+      .read(playerStateNotifierProvider.notifier)
+      .playPlaylistItem(uid);
+  await _waitForPlayer(
+    $,
+    container,
+    entryUid: uid,
+    isPlaying: true,
+    reason: '测试前置：目标曲目未能开始播放',
+  );
+}
+
+/// [PlayerStateNotifier] 启动时会异步恢复持久化播放模式。若直接设内存状态，
+/// 恢复任务可能随后覆盖它（尤其会把列表改成随机顺序），使模式分支测试不确定。
+Future<void> _setRepeatModeForTest(
+  PatrolIntegrationTester $,
+  ProviderContainer container,
+  RepeatMode mode,
+) async {
+  // 此时 notifier 已由 PlaylistSeed 初始化；留出恢复任务完成的帧窗口。
+  await $.tester.pump(const Duration(seconds: 1));
+  await PlaySettingsStorage().setRepeatMode(mode);
+  final playlistService = container.read(playlistServiceProvider);
+  playlistService.setRepeatMode(mode);
+  await $.tester.pump(const Duration(milliseconds: 100));
+  expect(playlistService.currentPlaylist.repeatMode, mode);
+}
+
+/// 等待播放器状态与播放列表当前 uid 收敛；不能用 pumpAndSettle，播放中的进度流会持续出帧。
+Future<void> _waitForPlayer(
+  PatrolIntegrationTester $,
+  ProviderContainer container, {
+  String? entryUid,
+  bool? isPlaying,
+  required String reason,
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (DateTime.now().isBefore(deadline)) {
+    final playlist = container.read(playlistServiceProvider).currentPlaylist;
+    final player = container.read(playerStateNotifierProvider);
+    final currentUid = playlist.currentItem?.uid;
+    final entryMatches = entryUid == null || currentUid == entryUid;
+    final playingMatches = isPlaying == null || player.isPlaying == isPlaying;
+    if (entryMatches && playingMatches) return;
+    await $.tester.pump(const Duration(milliseconds: 100));
+  }
+
+  final playlist = container.read(playlistServiceProvider).currentPlaylist;
+  final player = container.read(playerStateNotifierProvider);
+  throw TestFailure(
+    '$reason（实际 uid=${playlist.currentItem?.uid}，isPlaying=${player.isPlaying}）',
   );
 }
