@@ -395,6 +395,25 @@ class ControllerRepositoryImpl implements ControllerRepository {
     final existingByName = <String, Waveform>{
       for (final waveform in existingWaveforms) waveform.name.trim(): waveform,
     };
+    final officialByKey = <String, Waveform>{
+      for (final waveform in existingWaveforms)
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null)
+          waveform.officialKey!: waveform,
+    };
+
+    // Official references are stable identities. Validate all of them before
+    // writing any custom waveform or replacing favorite slots.
+    for (final decodedSlot in decodedSlots) {
+      final officialKey = decodedSlot.officialKey;
+      if (officialKey == null) {
+        continue;
+      }
+      final official = officialByKey[officialKey];
+      if (official == null || official.channel != channel) {
+        return false;
+      }
+    }
 
     final favoriteSlots = <FavoriteSlot>[];
     for (final decodedSlot in decodedSlots) {
@@ -403,19 +422,23 @@ class ControllerRepositoryImpl implements ControllerRepository {
       }
 
       final waveformName = decodedSlot.waveform.name.trim();
-      final existing = existingByName[waveformName];
+      final officialKey = decodedSlot.officialKey;
       final int waveformId;
-      if (existing?.effectiveKind == WaveformKind.official) {
-        // A legacy channel configuration can reference an official waveform,
-        // but must never overwrite its catalog-controlled content.
-        waveformId = existing!.id;
+      if (officialKey != null) {
+        // A keyed official reference must never overwrite catalog content.
+        waveformId = officialByKey[officialKey]!.id;
       } else {
-        waveformId = await saveWaveform(
-          decodedSlot.waveform.copyWith(id: existing?.id ?? 0),
-        );
-        existingByName[waveformName] = decodedSlot.waveform.copyWith(
-          id: waveformId,
-        );
+        // Legacy responses do not carry officialKey. Match their name against
+        // the local record for compatibility, but always retain local content.
+        final existing = existingByName[waveformName];
+        if (existing != null) {
+          waveformId = existing.id;
+        } else {
+          waveformId = await saveWaveform(decodedSlot.waveform);
+          existingByName[waveformName] = decodedSlot.waveform.copyWith(
+            id: waveformId,
+          );
+        }
       }
       favoriteSlots.add(
         FavoriteSlot(

@@ -65,6 +65,7 @@ class ControllerWaveformConfigCodec {
               ? _asStringMap(optionalWaveformsData[flatIndex])
               : null;
       final name = (rawItem?['waveformName'] as String? ?? '').trim();
+      final officialKey = (rawItem?['officialKey'] as String?)?.trim();
       final sliderValues = _decodeSliderValues(rawItem?['sliderValue']);
       final keyframes = _buildKeyframes(sliderValues);
       final durationMs = keyframes.isEmpty ? 0 : keyframes.last.timeMs;
@@ -72,6 +73,8 @@ class ControllerWaveformConfigCodec {
       return DecodedWaveformSlot(
         page: page,
         index: index,
+        officialKey:
+            officialKey == null || officialKey.isEmpty ? null : officialKey,
         waveform: Waveform(
           id: 0,
           name: name,
@@ -101,6 +104,9 @@ class ControllerWaveformConfigCodec {
 
     return {
       'waveformName': name,
+      if (waveform.effectiveKind == WaveformKind.official &&
+          waveform.officialKey != null)
+        'officialKey': waveform.officialKey,
       if (sliderValue.isNotEmpty) 'sliderValue': sliderValue,
     };
   }
@@ -205,12 +211,14 @@ class DecodedWaveformSlot {
   const DecodedWaveformSlot({
     required this.page,
     required this.index,
+    required this.officialKey,
     required this.waveform,
   });
 
   final int page;
   final int index;
+  final String? officialKey;
   final Waveform waveform;
 
-  bool get isEmpty => waveform.name.trim().isEmpty;
+  bool get isEmpty => officialKey == null && waveform.name.trim().isEmpty;
 }

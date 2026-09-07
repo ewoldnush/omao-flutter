@@ -91,7 +91,10 @@ class NewWaveformEditorCard extends StatelessWidget {
                     ),
                     Align(
                       alignment: Alignment.centerRight,
-                      child: _ResetButton(enabled: isEnabled, onTap: onReset),
+                      child: _ResetButton(
+                        enabled: isEnabled,
+                        onTap: onReset,
+                      ),
                     ),
                   ],
                 ),
@@ -527,6 +530,9 @@ class _ResetButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final iconColor =
+        enabled ? const Color(0xFF8B77C8) : const Color(0xFFBFBFC7);
+    final textColor = enabled ? const Color(0xFF8B77C8) : AppColors.textHint;
     return Semantics(
       button: true,
       label: '重置本段波形',
@@ -543,17 +549,13 @@ class _ResetButton extends StatelessWidget {
               Icon(
                 Icons.restart_alt_rounded,
                 size: 18,
-                color: enabled
-                    ? const Color(0xFF8B77C8)
-                    : const Color(0xFFBFBFC7),
+                color: iconColor,
               ),
               const SizedBox(width: 4),
-              Text(
-                '重置',
-                style: TextStyle(
-                  color: enabled
-                      ? const Color(0xFF8B77C8)
-                      : AppColors.textHint,
+                Text(
+                  '重置',
+                  style: TextStyle(
+                  color: textColor,
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
                 ),

@@ -50,25 +50,26 @@ Future<List<Waveform>> waveforms(Ref ref) {
 Future<bool> syncWaveformsFromRemote(Ref ref) async {
   final apiClient = ref.read(apiClientProvider);
   final repository = ref.read(controllerRepositoryProvider);
-  var synced = false;
+  var anyChannelSynced = false;
 
   Future<void> syncChannel({
     required WaveformChannel channel,
     required String endpoint,
   }) async {
+    var channelSynced = false;
     try {
       final response = await apiClient.get(endpoint);
-      final ok = await repository.syncChannelConfigFromRemoteResponse(
+      channelSynced = await repository.syncChannelConfigFromRemoteResponse(
         channel,
         response,
       );
-      if (ok) synced = true;
+      if (channelSynced) anyChannelSynced = true;
     } catch (e) {
       AppLogger().debug(
         '[WaveformSync] ${channel.name} remote fetch failed: $e',
       );
     }
-    if (!synced) {
+    if (!channelSynced) {
       await repository.ensureLocalChannelConfig(channel);
     }
   }
@@ -88,7 +89,7 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
   ref.invalidate(waveformsProvider);
   ref.invalidate(favoriteSlotsProvider);
 
-  return synced;
+  return anyChannelSynced;
 }
 
 @riverpod
