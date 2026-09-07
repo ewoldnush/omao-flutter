@@ -71,6 +71,22 @@ class BlePlatformCharacteristicProperties {
   final bool notify;
 }
 
+/// Converts the plugin stream into the connection events understood by the
+/// app. The plugin documents `connecting` and `disconnecting` as deprecated
+/// stream values; filtering them preserves the previous behaviour of only
+/// reacting to an explicit disconnect.
+Stream<bool> mapPlatformConnectionState(
+  Stream<BluetoothConnectionState> source,
+) {
+  return source
+      .where(
+        (state) =>
+            state == BluetoothConnectionState.connected ||
+            state == BluetoothConnectionState.disconnected,
+      )
+      .map((state) => state == BluetoothConnectionState.connected);
+}
+
 /// Production implementation. It deliberately forwards plugin calls without
 /// changing their arguments, streams or exception behaviour.
 class FlutterBluePlusPlatformAdapter implements BlePlatformAdapter {
@@ -120,9 +136,8 @@ class _FlutterBluePlusPlatformDevice implements BlePlatformDevice {
   bool get isConnected => _device.isConnected;
 
   @override
-  Stream<bool> get connectionState => _device.connectionState.map(
-    (state) => state == BluetoothConnectionState.connected,
-  );
+  Stream<bool> get connectionState =>
+      mapPlatformConnectionState(_device.connectionState);
 
   @override
   Future<void> connect({

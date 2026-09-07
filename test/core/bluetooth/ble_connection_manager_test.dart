@@ -21,6 +21,37 @@ void main() {
     expect(written, isFalse);
   });
 
+  test('connection, scan and write preserve platform options', () async {
+    final characteristic = _FakeBlePlatformCharacteristic(
+      properties: const BlePlatformCharacteristicProperties(
+        writeWithoutResponse: true,
+        read: false,
+        notify: false,
+      ),
+    );
+    final device = _readyDevice(characteristic);
+    final adapter = _FakeBlePlatformAdapter(device);
+    final manager = BleConnectionManager(platform: adapter);
+    addTearDown(manager.dispose);
+
+    await manager.requestConnect(
+      const BleDevice(id: 'fake-device', name: 'OMAO fake', rssi: -42),
+    );
+    expect(device.lastAutoConnect, isFalse);
+    expect(device.lastConnectTimeout, const Duration(seconds: 15));
+
+    expect(await manager.writePayload(Uint8List.fromList([10])), isTrue);
+    expect(characteristic.lastWithoutResponse, isTrue);
+
+    final subscription = manager
+        .scanDevices(timeout: const Duration(seconds: 7))
+        .listen((_) {});
+    await adapter.startScanStarted.future;
+    expect(adapter.startScanTimeout, const Duration(seconds: 7));
+    expect(adapter.lastAndroidUsesFineLocation, isTrue);
+    await subscription.cancel();
+  });
+
   test(
     'normal writes drop while busy and safety stop waits for the lane',
     () async {
@@ -367,6 +398,209 @@ void main() {
     expect(manager.lastDeviceInfo['batteryLevel'], 88);
     expect(manager.lastDeviceInfo['currentGear'], <int>[3]);
   });
+
+  test('reconnect cancels old notify and device-info subscriptions', () async {
+    _FakeBlePlatformCharacteristic battery(String value) =>
+        _FakeBlePlatformCharacteristic(
+          uuid: BleDeviceProtocol.batteryCharacteristicUuid,
+          properties: const BlePlatformCharacteristicProperties(
+            writeWithoutResponse: false,
+            read: true,
+            notify: true,
+          ),
+          readValue: <int>[int.parse(value)],
+        );
+
+    final firstBattery = battery('20');
+    final secondBattery = battery('40');
+    final firstDevice = _FakeBlePlatformDevice(
+      services: <BlePlatformService>[
+        _FakeBlePlatformService(
+          BleDeviceProtocol.serviceUuid,
+          <BlePlatformCharacteristic>[
+            _FakeBlePlatformCharacteristic(),
+            firstBattery,
+          ],
+        ),
+      ],
+    );
+    final secondDevice = _FakeBlePlatformDevice(
+      services: <BlePlatformService>[
+        _FakeBlePlatformService(
+          BleDeviceProtocol.serviceUuid,
+          <BlePlatformCharacteristic>[
+            _FakeBlePlatformCharacteristic(),
+            secondBattery,
+          ],
+        ),
+      ],
+    );
+    final manager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(
+        firstDevice,
+        devices: <String, _FakeBlePlatformDevice>{
+          'first': firstDevice,
+          'second': secondDevice,
+        },
+      ),
+    );
+    addTearDown(manager.dispose);
+
+    await manager.requestConnect(
+      const BleDevice(id: 'first', name: 'OMAO first', rssi: -42),
+    );
+    await manager.requestConnect(
+      const BleDevice(id: 'second', name: 'OMAO second', rssi: -42),
+    );
+    expect(manager.lastDeviceInfo['batteryLevel'], 40);
+
+    firstBattery.emitValue(<int>[99]);
+    await Future<void>.delayed(Duration.zero);
+    expect(manager.lastDeviceInfo['batteryLevel'], 40);
+  });
+
+  test('operation timeouts release the queue and degrade safely', () async {
+    final neverDiscover = Completer<List<BlePlatformService>>();
+    final discoveryDevice = _FakeBlePlatformDevice(
+      discoverServicesFuture: neverDiscover.future,
+    );
+    final discoveryManager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(discoveryDevice),
+      serviceDiscoveryTimeout: const Duration(milliseconds: 1),
+    );
+    addTearDown(discoveryManager.dispose);
+    await expectLater(
+      discoveryManager.requestConnect(
+        const BleDevice(id: 'timeout', name: 'OMAO fake', rssi: -42),
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(discoveryManager.connectionState, BleConnectionState.disconnected);
+    expect(discoveryDevice.disconnectCalls, 1);
+
+    final neverRead = Completer<List<int>>();
+    final optionalInfo = _FakeBlePlatformCharacteristic(
+      uuid: BleDeviceProtocol.batteryCharacteristicUuid,
+      properties: const BlePlatformCharacteristicProperties(
+        writeWithoutResponse: false,
+        read: true,
+        notify: false,
+      ),
+      readFuture: neverRead.future,
+    );
+    final writable = _FakeBlePlatformCharacteristic();
+    final optionalInfoDevice = _FakeBlePlatformDevice(
+      services: <BlePlatformService>[
+        _FakeBlePlatformService(
+          BleDeviceProtocol.serviceUuid,
+          <BlePlatformCharacteristic>[writable, optionalInfo],
+        ),
+      ],
+    );
+    final optionalInfoManager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(optionalInfoDevice),
+      gattOperationTimeout: const Duration(milliseconds: 1),
+    );
+    addTearDown(optionalInfoManager.dispose);
+    await optionalInfoManager.requestConnect(
+      const BleDevice(id: 'info-timeout', name: 'OMAO fake', rssi: -42),
+    );
+    expect(optionalInfoManager.isConnected, isTrue);
+    expect(
+      await optionalInfoManager.writePayload(Uint8List.fromList([7])),
+      isTrue,
+    );
+
+    final neverNotify = Completer<void>();
+    final notifyCharacteristic = _FakeBlePlatformCharacteristic(
+      uuid: BleDeviceProtocol.notifyCharacteristicUuid,
+      properties: const BlePlatformCharacteristicProperties(
+        writeWithoutResponse: false,
+        read: false,
+        notify: true,
+      ),
+      setNotifyFuture: neverNotify.future,
+    );
+    final optionalNotifyDevice = _FakeBlePlatformDevice(
+      services: <BlePlatformService>[
+        _FakeBlePlatformService(
+          BleDeviceProtocol.serviceUuid,
+          <BlePlatformCharacteristic>[
+            _FakeBlePlatformCharacteristic(),
+            notifyCharacteristic,
+          ],
+        ),
+      ],
+    );
+    final optionalNotifyManager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(optionalNotifyDevice),
+      gattOperationTimeout: const Duration(milliseconds: 1),
+    );
+    addTearDown(optionalNotifyManager.dispose);
+    await optionalNotifyManager.requestConnect(
+      const BleDevice(id: 'notify-timeout', name: 'OMAO fake', rssi: -42),
+    );
+    expect(optionalNotifyManager.isConnected, isTrue);
+    expect(
+      await optionalNotifyManager.writePayload(Uint8List.fromList([8])),
+      isTrue,
+    );
+
+    final blockedWrite = Completer<void>();
+    final timeoutWrite = _FakeBlePlatformCharacteristic(
+      writeGates: Queue<Completer<void>>()..add(blockedWrite),
+    );
+    final timeoutWriteManager = await _readyManager(
+      timeoutWrite,
+      gattOperationTimeout: const Duration(milliseconds: 1),
+    );
+    addTearDown(timeoutWriteManager.dispose);
+    expect(
+      await timeoutWriteManager.writePayload(Uint8List.fromList([1])),
+      isFalse,
+    );
+    expect(
+      await timeoutWriteManager.writePayload(Uint8List.fromList([2])),
+      isTrue,
+    );
+  });
+
+  test('concurrent recovery calls share one in-flight recovery', () async {
+    final characteristic = _FakeBlePlatformCharacteristic(
+      writeErrors:
+          Queue<Object>()..addAll(<Object>[
+            StateError('one'),
+            StateError('two'),
+            StateError('three'),
+          ]),
+    );
+    final device = _readyDevice(characteristic);
+    final recoveryStarted = Completer<void>();
+    final releaseRecovery = Completer<void>();
+    final manager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(device),
+      signalPathRecoveryDelays: const <Duration>[Duration.zero],
+      recoveryDelay: (_) {
+        recoveryStarted.complete();
+        return releaseRecovery.future;
+      },
+    );
+    addTearDown(manager.dispose);
+    await manager.requestConnect(
+      const BleDevice(id: 'fake-device', name: 'OMAO fake', rssi: -42),
+    );
+    for (var index = 0; index < 3; index++) {
+      expect(await manager.writePayload(Uint8List.fromList([index])), isFalse);
+    }
+    await recoveryStarted.future;
+
+    final first = manager.ensureReadyForSignals();
+    final second = manager.ensureReadyForSignals();
+    releaseRecovery.complete();
+    expect(await first, isTrue);
+    expect(await second, isTrue);
+    expect(device.discoverServicesCalls, 2);
+  });
 }
 
 ScanResult _scanResult({
@@ -402,8 +636,9 @@ _FakeBlePlatformCharacteristic _infoCharacteristic(
 );
 
 Future<BleConnectionManager> _readyManager(
-  _FakeBlePlatformCharacteristic characteristic,
-) async {
+  _FakeBlePlatformCharacteristic characteristic, {
+  Duration? gattOperationTimeout,
+}) async {
   final device = _FakeBlePlatformDevice(
     services: <BlePlatformService>[
       _FakeBlePlatformService(
@@ -414,6 +649,7 @@ Future<BleConnectionManager> _readyManager(
   );
   final manager = BleConnectionManager(
     platform: _FakeBlePlatformAdapter(device),
+    gattOperationTimeout: gattOperationTimeout,
   );
   await manager.requestConnect(
     const BleDevice(id: 'fake-device', name: 'OMAO fake', rssi: -42),
@@ -446,6 +682,8 @@ class _FakeBlePlatformAdapter implements BlePlatformAdapter {
   final Completer<void> startScanStarted = Completer<void>();
   var _isScanningNow = false;
   var stopScanCalls = 0;
+  Duration? startScanTimeout;
+  bool? lastAndroidUsesFineLocation;
 
   @override
   Stream<BluetoothAdapterState> get adapterState =>
@@ -471,6 +709,8 @@ class _FakeBlePlatformAdapter implements BlePlatformAdapter {
     required Duration timeout,
     required bool androidUsesFineLocation,
   }) async {
+    startScanTimeout = timeout;
+    lastAndroidUsesFineLocation = androidUsesFineLocation;
     _isScanningNow = true;
     _scanning.add(true);
     startScanStarted.complete();
@@ -494,16 +734,22 @@ class _FakeBlePlatformAdapter implements BlePlatformAdapter {
 }
 
 class _FakeBlePlatformDevice implements BlePlatformDevice {
-  _FakeBlePlatformDevice({List<BlePlatformService>? services})
-    : _services = services ?? const <BlePlatformService>[];
+  _FakeBlePlatformDevice({
+    List<BlePlatformService>? services,
+    Future<List<BlePlatformService>>? discoverServicesFuture,
+  }) : _services = services ?? const <BlePlatformService>[],
+       _discoverServicesFuture = discoverServicesFuture;
 
   final List<BlePlatformService> _services;
+  final Future<List<BlePlatformService>>? _discoverServicesFuture;
   final StreamController<bool> _connectionStates =
       StreamController<bool>.broadcast();
   var _isConnected = false;
   var connectCalls = 0;
   var disconnectCalls = 0;
   var discoverServicesCalls = 0;
+  bool? lastAutoConnect;
+  Duration? lastConnectTimeout;
 
   @override
   Stream<bool> get connectionState => _connectionStates.stream;
@@ -517,12 +763,16 @@ class _FakeBlePlatformDevice implements BlePlatformDevice {
     required Duration timeout,
   }) async {
     connectCalls++;
+    lastAutoConnect = autoConnect;
+    lastConnectTimeout = timeout;
     _isConnected = true;
   }
 
   @override
   Future<List<BlePlatformService>> discoverServices() async {
     discoverServicesCalls++;
+    final future = _discoverServicesFuture;
+    if (future != null) return future;
     return _services;
   }
 
@@ -554,6 +804,8 @@ class _FakeBlePlatformCharacteristic implements BlePlatformCharacteristic {
     String? uuid,
     BlePlatformCharacteristicProperties? properties,
     List<int>? readValue,
+    Future<List<int>>? readFuture,
+    Future<void>? setNotifyFuture,
     Queue<Completer<void>>? writeGates,
     Queue<Object>? writeErrors,
   }) : _uuid = uuid ?? BleDeviceProtocol.writeCharacteristicUuid,
@@ -565,17 +817,23 @@ class _FakeBlePlatformCharacteristic implements BlePlatformCharacteristic {
              notify: false,
            ),
        _readValue = readValue ?? <int>[],
+       _readFuture = readFuture,
+       _setNotifyFuture = setNotifyFuture,
        _writeGates = writeGates ?? Queue<Completer<void>>(),
        _writeErrors = writeErrors ?? Queue<Object>();
 
   final String _uuid;
   final BlePlatformCharacteristicProperties _properties;
   final List<int> _readValue;
+  final Future<List<int>>? _readFuture;
+  final Future<void>? _setNotifyFuture;
   final Queue<Completer<void>> _writeGates;
   final Queue<Object> _writeErrors;
   final List<List<int>> writes = <List<int>>[];
   final StreamController<List<int>> _values =
       StreamController<List<int>>.broadcast();
+  bool? lastWithoutResponse;
+  var setNotifyCalls = 0;
 
   @override
   Stream<List<int>> get lastValueStream => _values.stream;
@@ -587,14 +845,23 @@ class _FakeBlePlatformCharacteristic implements BlePlatformCharacteristic {
   String get uuid => _uuid;
 
   @override
-  Future<List<int>> read() async => List<int>.from(_readValue);
+  Future<List<int>> read() async {
+    final future = _readFuture;
+    if (future != null) return future;
+    return List<int>.from(_readValue);
+  }
 
   @override
-  Future<void> setNotifyValue(bool enabled) async {}
+  Future<void> setNotifyValue(bool enabled) async {
+    setNotifyCalls++;
+    final future = _setNotifyFuture;
+    if (future != null) await future;
+  }
 
   @override
   Future<void> write(List<int> value, {required bool withoutResponse}) async {
     writes.add(List<int>.from(value));
+    lastWithoutResponse = withoutResponse;
     if (_writeErrors.isNotEmpty) {
       throw _writeErrors.removeFirst();
     }

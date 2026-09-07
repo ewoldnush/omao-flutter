@@ -60,15 +60,27 @@ class BleConnectionManager implements BleSignalTransport {
     List<Duration>? signalPathRecoveryDelays,
     Random? recoveryJitter,
     Future<void> Function(int attempt)? recoveryDelay,
+    Duration? gattOperationTimeout,
+    Duration? serviceDiscoveryTimeout,
   }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
        _signalPathRecoveryDelays =
            signalPathRecoveryDelays ?? _defaultSignalPathRecoveryDelays,
        _recoveryJitter = recoveryJitter ?? Random(),
-       _recoveryDelayOverride = recoveryDelay;
+       _recoveryDelayOverride = recoveryDelay,
+       _gattOperationTimeoutOverride = gattOperationTimeout,
+       _serviceDiscoveryTimeoutOverride = serviceDiscoveryTimeout;
 
   final BlePlatformAdapter _platform;
   final List<Duration> _signalPathRecoveryDelays;
   final Future<void> Function(int attempt)? _recoveryDelayOverride;
+  final Duration? _gattOperationTimeoutOverride;
+  final Duration? _serviceDiscoveryTimeoutOverride;
+
+  Duration get _effectiveGattOperationTimeout =>
+      _gattOperationTimeoutOverride ?? _gattOperationTimeout;
+
+  Duration get _effectiveServiceDiscoveryTimeout =>
+      _serviceDiscoveryTimeoutOverride ?? _serviceDiscoveryTimeout;
 
   BlePlatformDevice? _connectedDevice;
   BlePlatformCharacteristic? _writeCharacteristic;
@@ -522,7 +534,7 @@ class BleConnectionManager implements BleSignalTransport {
             writeCharacteristic.properties.writeWithoutResponse;
         await writeCharacteristic
             .write(payload.toList(), withoutResponse: withoutResponse)
-            .timeout(_gattOperationTimeout);
+            .timeout(_effectiveGattOperationTimeout);
         if (generation != _connectionGeneration) return false;
         _consecutiveWriteFailures = 0;
         return true;
@@ -668,7 +680,10 @@ class BleConnectionManager implements BleSignalTransport {
 
     final services = await _gattQueue.run<List<BlePlatformService>>(
       type: 'discover',
-      action: () => device.discoverServices().timeout(_serviceDiscoveryTimeout),
+      action:
+          () => device.discoverServices().timeout(
+            _effectiveServiceDiscoveryTimeout,
+          ),
       onLog: _logGattCommand,
     );
     if (generation != _connectionGeneration) {
@@ -717,7 +732,7 @@ class BleConnectionManager implements BleSignalTransport {
           action:
               () => discoveredNotify!
                   .setNotifyValue(true)
-                  .timeout(_gattOperationTimeout),
+                  .timeout(_effectiveGattOperationTimeout),
           onLog: _logGattCommand,
         );
         if (generation != _connectionGeneration) {
@@ -811,7 +826,7 @@ class BleConnectionManager implements BleSignalTransport {
     try {
       return await _gattQueue.run<List<int>>(
         type: 'read:${char.uuid}',
-        action: () => char.read().timeout(_gattOperationTimeout),
+        action: () => char.read().timeout(_effectiveGattOperationTimeout),
         onLog: _logGattCommand,
       );
     } catch (e) {
@@ -824,7 +839,10 @@ class BleConnectionManager implements BleSignalTransport {
     try {
       await _gattQueue.run<void>(
         type: 'setNotify:${char.uuid}',
-        action: () => char.setNotifyValue(true).timeout(_gattOperationTimeout),
+        action:
+            () => char
+                .setNotifyValue(true)
+                .timeout(_effectiveGattOperationTimeout),
         onLog: _logGattCommand,
       );
       return true;
