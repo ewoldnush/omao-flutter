@@ -8,6 +8,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../logging/app_logger.dart';
 import 'ble_device_protocol.dart';
+import 'ble_platform_adapter.dart';
 import 'ble_signal_transport.dart';
 import 'gatt_command_queue.dart';
 import 'models/ble_device.dart';
@@ -54,16 +55,21 @@ class BleConnectionManager implements BleSignalTransport {
   static const _maxRecoveryCyclesPerIntent = 3;
   static const _connectionIntentLifetime = Duration(minutes: 10);
 
-  BluetoothDevice? _connectedDevice;
-  BluetoothCharacteristic? _writeCharacteristic;
-  BluetoothCharacteristic? _notifyCharacteristic;
+  BleConnectionManager({BlePlatformAdapter? platform})
+    : _platform = platform ?? const FlutterBluePlusPlatformAdapter();
+
+  final BlePlatformAdapter _platform;
+
+  BlePlatformDevice? _connectedDevice;
+  BlePlatformCharacteristic? _writeCharacteristic;
+  BlePlatformCharacteristic? _notifyCharacteristic;
 
   final _connectionStateController =
       StreamController<BleConnectionState>.broadcast();
   final _deviceInfoController =
       StreamController<Map<String, dynamic>>.broadcast();
 
-  StreamSubscription<BluetoothConnectionState>? _connectionSub;
+  StreamSubscription<bool>? _connectionSub;
   StreamSubscription<List<int>>? _notifySub;
   final List<StreamSubscription<List<int>>> _deviceInfoSubs =
       <StreamSubscription<List<int>>>[];
@@ -186,19 +192,19 @@ class BleConnectionManager implements BleSignalTransport {
 
     controller.onCancel = () async {
       await cancelSubscriptions();
-      if (FlutterBluePlus.isScanningNow) {
-        await FlutterBluePlus.stopScan();
+      if (_platform.isScanningNow) {
+        await _platform.stopScan();
       }
     };
 
     try {
-      final isSupported = await FlutterBluePlus.isSupported;
+      final isSupported = await _platform.isSupported;
       if (!isSupported) {
         throw const BleScanException('当前设备不支持蓝牙');
       }
 
       // iOS CoreBluetooth 冷启动时首个状态是 unknown，需等其过渡到确定状态
-      final adapterState = await FlutterBluePlus.adapterState
+      final adapterState = await _platform.adapterState
           .where((s) => s != BluetoothAdapterState.unknown)
           .first
           .timeout(
@@ -209,9 +215,9 @@ class BleConnectionManager implements BleSignalTransport {
         throw const BleScanException('请先开启蓝牙');
       }
 
-      await FlutterBluePlus.stopScan();
+      await _platform.stopScan();
 
-      scanSub = FlutterBluePlus.onScanResults.listen(
+      scanSub = _platform.scanResults.listen(
         (results) {
           for (final result in results) {
             if (!_isTargetDevice(result)) {
@@ -247,7 +253,7 @@ class BleConnectionManager implements BleSignalTransport {
       );
 
       var hasStartedScanning = false;
-      scanStateSub = FlutterBluePlus.isScanning.listen((scanning) {
+      scanStateSub = _platform.isScanning.listen((scanning) {
         if (scanning) {
           hasStartedScanning = true;
           return;
@@ -261,7 +267,7 @@ class BleConnectionManager implements BleSignalTransport {
         unawaited(closeController());
       });
 
-      await FlutterBluePlus.startScan(
+      await _platform.startScan(
         timeout: timeout,
         androidUsesFineLocation: true,
       );
@@ -285,7 +291,7 @@ class BleConnectionManager implements BleSignalTransport {
 
   /// 停止扫描
   Future<void> stopScan() async {
-    await FlutterBluePlus.stopScan();
+    await _platform.stopScan();
   }
 
   /// Creates an in-memory user-authorized connection intent and connects.
@@ -336,10 +342,10 @@ class BleConnectionManager implements BleSignalTransport {
     await _connectionSub?.cancel();
     _connectionSub = null;
     final generation = ++_connectionGeneration;
-    BluetoothDevice? btDevice;
+    BlePlatformDevice? btDevice;
 
     try {
-      btDevice = BluetoothDevice.fromId(device.id);
+      btDevice = _platform.deviceFromId(device.id);
 
       await btDevice.connect(
         autoConnect: false,
@@ -364,7 +370,7 @@ class BleConnectionManager implements BleSignalTransport {
           '$_tag: [BT-Sync] platform connectionState=$state '
           'device=${device.name} ts=${DateTime.now().toIso8601String()}',
         );
-        if (state == BluetoothConnectionState.disconnected) {
+        if (!state) {
           _onPlatformDisconnected(generation);
         }
       });
@@ -638,7 +644,7 @@ class BleConnectionManager implements BleSignalTransport {
   }
 
   Future<void> _discoverAndSetupServices(
-    BluetoothDevice device,
+    BlePlatformDevice device,
     int generation,
   ) async {
     // Invalidate handles before discovery starts. A thrown discovery must not
@@ -647,7 +653,7 @@ class BleConnectionManager implements BleSignalTransport {
     _notifyCharacteristic = null;
     await _cancelDeviceInfoSubs();
 
-    final services = await _gattQueue.run<List<BluetoothService>>(
+    final services = await _gattQueue.run<List<BlePlatformService>>(
       type: 'discover',
       action: () => device.discoverServices().timeout(_serviceDiscoveryTimeout),
       onLog: _logGattCommand,
@@ -655,18 +661,18 @@ class BleConnectionManager implements BleSignalTransport {
     if (generation != _connectionGeneration) {
       throw const GattCommandCancelled();
     }
-    BluetoothCharacteristic? discoveredWrite;
-    BluetoothCharacteristic? discoveredNotify;
+    BlePlatformCharacteristic? discoveredWrite;
+    BlePlatformCharacteristic? discoveredNotify;
 
     for (final service in services) {
-      final serviceUuid = service.uuid.str128.toUpperCase();
+      final serviceUuid = service.uuid.toUpperCase();
       final isTargetService = _matchesUuid(
         serviceUuid,
         BleDeviceProtocol.serviceUuid,
       );
 
       for (final char in service.characteristics) {
-        final uuid = char.uuid.str128.toUpperCase();
+        final uuid = char.uuid.toUpperCase();
 
         if (isTargetService) {
           if (_matchesUuid(uuid, BleDeviceProtocol.writeCharacteristicUuid)) {
@@ -694,7 +700,7 @@ class BleConnectionManager implements BleSignalTransport {
         await _notifySub?.cancel();
         _notifySub = null;
         await _gattQueue.run<void>(
-          type: 'setNotify:${discoveredNotify.uuid.str}',
+          type: 'setNotify:${discoveredNotify.uuid}',
           action:
               () => discoveredNotify!
                   .setNotifyValue(true)
@@ -730,10 +736,10 @@ class BleConnectionManager implements BleSignalTransport {
 
   /// 逐个串行读取/订阅设备信息特征。并发发起会与服务发现、周期发包争抢
   /// 同一条 GATT 队列，导致间歇性失败。
-  Future<void> _readDeviceInfo(List<BluetoothService> services) async {
+  Future<void> _readDeviceInfo(List<BlePlatformService> services) async {
     for (final service in services) {
       for (final char in service.characteristics) {
-        final uuid = char.uuid.str128.toUpperCase();
+        final uuid = char.uuid.toUpperCase();
 
         // Read serial number from Device Information Service
         if (_matchesUuid(
@@ -787,29 +793,29 @@ class BleConnectionManager implements BleSignalTransport {
     }
   }
 
-  Future<List<int>?> _safeRead(BluetoothCharacteristic char) async {
+  Future<List<int>?> _safeRead(BlePlatformCharacteristic char) async {
     try {
       return await _gattQueue.run<List<int>>(
-        type: 'read:${char.uuid.str}',
+        type: 'read:${char.uuid}',
         action: () => char.read().timeout(_gattOperationTimeout),
         onLog: _logGattCommand,
       );
     } catch (e) {
-      AppLogger().warning('$_tag: read ${char.uuid.str} failed: $e');
+      AppLogger().warning('$_tag: read ${char.uuid} failed: $e');
       return null;
     }
   }
 
-  Future<bool> _safeSetNotify(BluetoothCharacteristic char) async {
+  Future<bool> _safeSetNotify(BlePlatformCharacteristic char) async {
     try {
       await _gattQueue.run<void>(
-        type: 'setNotify:${char.uuid.str}',
+        type: 'setNotify:${char.uuid}',
         action: () => char.setNotifyValue(true).timeout(_gattOperationTimeout),
         onLog: _logGattCommand,
       );
       return true;
     } catch (e) {
-      AppLogger().warning('$_tag: setNotify ${char.uuid.str} failed: $e');
+      AppLogger().warning('$_tag: setNotify ${char.uuid} failed: $e');
       return false;
     }
   }
