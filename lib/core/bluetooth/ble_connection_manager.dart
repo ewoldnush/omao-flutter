@@ -48,17 +48,27 @@ class BleConnectionManager implements BleSignalTransport {
   static const _serviceDiscoveryTimeout = Duration(seconds: 10);
 
   /// 信号通路丢失后的原地恢复退避序列，用尽仍失败则真断开链路。
-  static const _signalPathRecoveryDelays = <Duration>[
+  static const _defaultSignalPathRecoveryDelays = <Duration>[
     Duration(seconds: 1),
     Duration(seconds: 2),
   ];
   static const _maxRecoveryCyclesPerIntent = 3;
   static const _connectionIntentLifetime = Duration(minutes: 10);
 
-  BleConnectionManager({BlePlatformAdapter? platform})
-    : _platform = platform ?? const FlutterBluePlusPlatformAdapter();
+  BleConnectionManager({
+    BlePlatformAdapter? platform,
+    List<Duration>? signalPathRecoveryDelays,
+    Random? recoveryJitter,
+    Future<void> Function(int attempt)? recoveryDelay,
+  }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
+       _signalPathRecoveryDelays =
+           signalPathRecoveryDelays ?? _defaultSignalPathRecoveryDelays,
+       _recoveryJitter = recoveryJitter ?? Random(),
+       _recoveryDelayOverride = recoveryDelay;
 
   final BlePlatformAdapter _platform;
+  final List<Duration> _signalPathRecoveryDelays;
+  final Future<void> Function(int attempt)? _recoveryDelayOverride;
 
   BlePlatformDevice? _connectedDevice;
   BlePlatformCharacteristic? _writeCharacteristic;
@@ -87,7 +97,7 @@ class BleConnectionManager implements BleSignalTransport {
   int _intentGeneration = 0;
   _ConnectionIntent? _connectionIntent;
   BleConnectionState _state = BleConnectionState.disconnected;
-  final Random _recoveryJitter = Random();
+  final Random _recoveryJitter;
 
   BleDevice? _currentDevice;
   BleDevice? _lastKnownDevice;
@@ -248,7 +258,10 @@ class BleConnectionManager implements BleSignalTransport {
             stackTrace: stackTrace,
           );
           controller.addError(error, stackTrace);
-          unawaited(closeController());
+          unawaited(() async {
+            await _platform.stopScan();
+            await closeController();
+          }());
         },
       );
 
@@ -763,6 +776,7 @@ class BleConnectionManager implements BleSignalTransport {
               uuid,
               BleDeviceProtocol.deviceNameCharacteristicUuid,
             ) ||
+            _matchesUuid(uuid, BleDeviceProtocol.notifyCharacteristicUuid) ||
             _matchesUuid(
               uuid,
               BleDeviceProtocol.vibrationTypeCharacteristicUuid,
@@ -949,6 +963,8 @@ class BleConnectionManager implements BleSignalTransport {
   }
 
   Future<void> _recoveryDelay(int attempt) {
+    final override = _recoveryDelayOverride;
+    if (override != null) return override(attempt);
     final base = _signalPathRecoveryDelays[attempt];
     final jitter = Duration(milliseconds: _recoveryJitter.nextInt(251));
     return Future<void>.delayed(base + jitter);
