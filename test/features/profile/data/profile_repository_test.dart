@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,11 +9,15 @@ import 'package:omao_app/features/profile/domain/models/profile_exception.dart';
 import 'package:omao_app/features/profile/domain/models/update_check_failure.dart';
 import 'package:omao_app/features/profile/domain/models/update_check_result.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/recording_http_adapter.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     PackageInfo.setMockInitialValues(
       appName: 'OMAO',
       packageName: 'com.omao.test',
@@ -89,6 +94,150 @@ void main() {
     });
   });
 
+  group('account.profile-and-password', () {
+    test('maps-profile-fields-and-masks-phone', () async {
+      final directory = await Directory.systemTemp.createTemp('omao-profile-');
+      addTearDown(() => directory.delete(recursive: true));
+      final repository = _repository(
+        RecordingHttpAdapter(
+          (_) => _jsonResponse({
+            'code': 200,
+            'data': {
+              'userId': 7,
+              'userName': ' 小猫 ',
+              'mobile': '13812345678',
+              'residentStatus': 1,
+              'avatar': 'https://example.test/avatar.png',
+            },
+          }),
+        ),
+        avatarDirectory: directory.path,
+      );
+
+      final profile = await repository.getProfile();
+
+      expect(profile.userId, '7');
+      expect(profile.nickname, '小猫');
+      expect(profile.phone, '138****5678');
+      expect(profile.isVerified, isTrue);
+      expect(profile.avatarUrl, 'https://example.test/avatar.png');
+    });
+
+    test(
+      'falls-back-to-cached-user-id-and-local-avatar-on-read-failure',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'current_user_id': 'cached-user',
+        });
+        final directory = await Directory.systemTemp.createTemp(
+          'omao-profile-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final avatar = File('${directory.path}/avatar_cached.png');
+        await avatar.writeAsBytes([1]);
+
+        final profile =
+            await _repository(
+              RecordingHttpAdapter((_) => _jsonResponse({'code': 500})),
+              avatarDirectory: directory.path,
+            ).getProfile();
+
+        expect(profile.userId, 'cached-user');
+        expect(profile.avatarUrl, avatar.path);
+      },
+    );
+
+    test('trims-nickname-before-sending-update-request', () async {
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 200}));
+
+      await _repository(adapter).updateNickname('  新昵称  ');
+
+      final request = adapter.requests.single;
+      expect(request.method, 'PUT');
+      expect(request.path, '/userAccounts/updateUserName');
+      expect(request.queryParameters, {'userName': '新昵称'});
+    });
+
+    test('copies-avatar-and-removes-previous-local-avatar', () async {
+      final root = await Directory.systemTemp.createTemp('omao-avatar-');
+      addTearDown(() => root.delete(recursive: true));
+      final source = File('${root.path}/source.png');
+      final avatars = Directory('${root.path}/avatars');
+      await source.writeAsBytes([1, 2, 3]);
+      await avatars.create();
+      await File('${avatars.path}/avatar_old.png').writeAsBytes([9]);
+
+      await _repository(
+        RecordingHttpAdapter((_) => _jsonResponse({'code': 200})),
+        avatarDirectory: avatars.path,
+      ).updateAvatar(source.path);
+
+      final files =
+          await avatars
+              .list()
+              .where((entity) => entity is File)
+              .cast<File>()
+              .toList();
+      expect(files, hasLength(1));
+      expect(files.single.path, contains('avatar_'));
+      expect(await files.single.readAsBytes(), [1, 2, 3]);
+    });
+
+    test(
+      'account.password.original.repository-sends-payload-and-accepts-401',
+      () async {
+        final adapter = RecordingHttpAdapter(
+          (_) => _jsonResponse({'message': 'token invalid'}, statusCode: 401),
+        );
+
+        await _repository(adapter).changePassword(
+          oldPassword: ' old-password ',
+          newPassword: ' new-password ',
+        );
+
+        final request = adapter.requests.single;
+        expect(request.path, '/auth/updatePwd');
+        expect(request.data, {
+          'oldPwd': 'old-password',
+          'newPwd': 'new-password',
+          'confirmPassword': 'new-password',
+        });
+      },
+    );
+
+    test('account.password.code.repository-sends-trimmed-payload', () async {
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 200}));
+
+      await _repository(adapter).changePasswordByCode(
+        phone: ' 13812345678 ',
+        code: ' 123456 ',
+        newPassword: ' new-password ',
+      );
+
+      expect(adapter.requests.single.path, '/auth/v2/forgotPwd');
+      expect(adapter.requests.single.data, {
+        'mobile': '13812345678',
+        'code': '123456',
+        'newPwd': 'new-password',
+      });
+    });
+
+    test('account.deactivate.repository-sends-session-and-code', () async {
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 200}));
+      final repository = _repository(adapter);
+
+      final session = await repository.sendDeactivateCode(' 13812345678 ');
+      await repository.deactivateAccount(session: session, code: ' 654321 ');
+
+      expect(adapter.requests[0].path, '/auth/sendCancelCode');
+      expect(adapter.requests[1].path, '/auth/cancel');
+      expect(
+        (adapter.requests[1].data as Map<String, dynamic>)['verificationCode'],
+        '654321',
+      );
+    });
+  });
+
   group('profile.repository.check-for-update', () {
     test(
       'uses-installed-version-and-recognizes-newer-semantic-version',
@@ -153,10 +302,13 @@ void main() {
   });
 }
 
-ProfileRepositoryImpl _repository(RecordingHttpAdapter adapter) {
+ProfileRepositoryImpl _repository(
+  RecordingHttpAdapter adapter, {
+  String avatarDirectory = '/tmp/omao-test-avatar',
+}) {
   return ProfileRepositoryImpl(
     _client(adapter),
-    avatarDirectory: '/tmp/omao-test-avatar',
+    avatarDirectory: avatarDirectory,
   );
 }
 
@@ -166,10 +318,10 @@ ApiClient _client(RecordingHttpAdapter adapter) {
   return ApiClient(dio);
 }
 
-ResponseBody _jsonResponse(Map<String, dynamic> body) {
+ResponseBody _jsonResponse(Map<String, dynamic> body, {int statusCode = 200}) {
   return ResponseBody.fromString(
     jsonEncode(body),
-    200,
+    statusCode,
     headers: {
       Headers.contentTypeHeader: [Headers.jsonContentType],
     },

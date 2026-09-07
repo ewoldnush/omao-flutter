@@ -10,7 +10,7 @@ import 'package:omao_app/features/profile/presentation/screens/user_agreement_sc
 
 void main() {
   group('profile.legal-documents', () {
-    testWidgets('user-agreement-prefers-nonblank-remote-content', (
+    testWidgets('profile.legal.user-agreement.prefers-remote-content', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -28,7 +28,7 @@ void main() {
       expect(find.text('本地用户协议'), findsNothing);
     });
 
-    testWidgets('user-agreement-falls-back-when-remote-content-is-blank', (
+    testWidgets('profile.legal.user-agreement.falls-back-on-blank', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -45,7 +45,7 @@ void main() {
       expect(find.text('本地用户协议'), findsOneWidget);
     });
 
-    testWidgets('privacy-policy-uses-local-content-after-remote-error', (
+    testWidgets('profile.legal.privacy-policy.falls-back-on-error', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -66,8 +66,10 @@ void main() {
   });
 
   group('profile.contact', () {
-    testWidgets('does-not-overflow-on-small-viewport', (tester) async {
-        tester.view.physicalSize = const Size(393, 568);
+    testWidgets('profile.contact.small-viewport-does-not-overflow', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(393, 568);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -91,9 +93,7 @@ void main() {
       );
     });
 
-    testWidgets('renders-both-contact-methods-when-remote-config-fails', (
-      tester,
-    ) async {
+    testWidgets('profile.contact.fallback-renders-channels', (tester) async {
       tester.view.physicalSize = const Size(800, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -118,9 +118,7 @@ void main() {
   });
 
   group('profile.app-info', () {
-    testWidgets('uses-remote-registration-and-copyright-values', (
-      tester,
-    ) async {
+    testWidgets('profile.app-info.uses-remote-values', (tester) async {
       await tester.pumpWidget(
         _scope(
           const AppInfoScreen(),
@@ -148,7 +146,7 @@ void main() {
       expect(find.text('版本 2.3.4'), findsOneWidget);
     });
 
-    testWidgets('falls-back-to-bundled-registration-and-copyright', (
+    testWidgets('profile.app-info.falls-back-to-bundled-values', (
       tester,
     ) async {
       await tester.pumpWidget(

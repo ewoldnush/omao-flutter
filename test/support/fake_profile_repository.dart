@@ -5,23 +5,44 @@ import 'package:omao_app/features/profile/domain/models/update_check_result.dart
 import 'package:omao_app/features/profile/domain/repositories/profile_repository.dart';
 
 class FakeProfileRepository implements ProfileRepository {
-  FakeProfileRepository({this.onSubmitFeedback, this.resourceInfo = const {}});
+  FakeProfileRepository({
+    this.onSubmitFeedback,
+    this.resourceInfo = const {},
+    this.profile = const Profile(userId: 'test-user'),
+    this.onUpdateNickname,
+    this.onChangePassword,
+    this.onChangePasswordByCode,
+    this.onSendPasswordResetCode,
+    this.onSendDeactivateCode,
+    this.onDeactivateAccount,
+  });
 
   final Future<void> Function(String content)? onSubmitFeedback;
   final Map<String, String?> resourceInfo;
+  final Profile profile;
+  final Future<void> Function(String nickname)? onUpdateNickname;
+  final Future<void> Function(String oldPassword, String newPassword)?
+  onChangePassword;
+  final Future<void> Function(String phone, String code, String newPassword)?
+  onChangePasswordByCode;
+  final Future<void> Function(String phone)? onSendPasswordResetCode;
+  final Future<CancellationSession> Function(String phone)?
+  onSendDeactivateCode;
+  final Future<void> Function(CancellationSession session, String code)?
+  onDeactivateAccount;
 
   @override
   Future<void> changePassword({
     required String oldPassword,
     required String newPassword,
-  }) async {}
+  }) async => onChangePassword?.call(oldPassword, newPassword);
 
   @override
   Future<void> changePasswordByCode({
     required String phone,
     required String code,
     required String newPassword,
-  }) async {}
+  }) async => onChangePasswordByCode?.call(phone, code, newPassword);
 
   @override
   Future<UpdateCheckResult> checkForUpdate() {
@@ -32,10 +53,10 @@ class FakeProfileRepository implements ProfileRepository {
   Future<void> deactivateAccount({
     required CancellationSession session,
     required String code,
-  }) async {}
+  }) async => onDeactivateAccount?.call(session, code);
 
   @override
-  Future<Profile> getProfile() async => const Profile(userId: 'test-user');
+  Future<Profile> getProfile() async => profile;
 
   @override
   Future<String?> getResourceInfo(String resourceKey) async =>
@@ -51,12 +72,13 @@ class FakeProfileRepository implements ProfileRepository {
       const AppVersion(version: '1.0.0');
 
   @override
-  Future<CancellationSession> sendDeactivateCode(String phone) {
-    throw UnimplementedError();
-  }
+  Future<CancellationSession> sendDeactivateCode(String phone) async =>
+      onSendDeactivateCode?.call(phone) ??
+      CancellationSession.fromJson({'mobile': phone});
 
   @override
-  Future<void> sendPasswordResetCode(String phone) async {}
+  Future<void> sendPasswordResetCode(String phone) async =>
+      onSendPasswordResetCode?.call(phone);
 
   @override
   Future<void> submitFeedback(String content) async {
@@ -67,7 +89,8 @@ class FakeProfileRepository implements ProfileRepository {
   Future<void> updateAvatar(String avatarUrl) async {}
 
   @override
-  Future<void> updateNickname(String nickname) async {}
+  Future<void> updateNickname(String nickname) async =>
+      onUpdateNickname?.call(nickname);
 
   @override
   Future<void> updateProfile(Profile profile) async {}
