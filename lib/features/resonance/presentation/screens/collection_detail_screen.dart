@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -276,8 +276,7 @@ class CollectionDetailScreen extends ConsumerWidget {
                       assetPath: _CollectionDetailAssets.delete,
                       iconSize: 20,
                       semanticLabel: '删除合集',
-                      semanticsIdentifier:
-                          'resonance.collection-detail.delete',
+                      semanticsIdentifier: 'resonance.collection-detail.delete',
                       onTap: () => _confirmDelete(context, ref),
                     ),
                     const SizedBox(width: 8),
@@ -332,7 +331,7 @@ class CollectionDetailScreen extends ConsumerWidget {
     AudioCollection? collection,
   ) {
     final sortMode = ref.watch(sortModeNotifierProvider);
-    final sorted = _sortEntries(entries, sortMode);
+    final sorted = sortEntries(entries, sortMode);
 
     return Column(
       children: [
@@ -452,33 +451,6 @@ class CollectionDetailScreen extends ConsumerWidget {
         ),
       ],
     );
-  }
-
-  List<AudioEntry> _sortEntries(List<AudioEntry> entries, SortMode mode) {
-    final sorted = List<AudioEntry>.of(entries);
-    switch (mode) {
-      case SortMode.alphabeticalAsc:
-        sorted.sort(
-          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        );
-      case SortMode.alphabeticalDesc:
-        sorted.sort(
-          (a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()),
-        );
-      case SortMode.timeAsc:
-        sorted.sort(
-          (a, b) => (a.createdAt ?? DateTime(0)).compareTo(
-            b.createdAt ?? DateTime(0),
-          ),
-        );
-      case SortMode.timeDesc:
-        sorted.sort(
-          (a, b) => (b.createdAt ?? DateTime(0)).compareTo(
-            a.createdAt ?? DateTime(0),
-          ),
-        );
-    }
-    return sorted;
   }
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {

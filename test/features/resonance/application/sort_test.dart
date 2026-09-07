@@ -33,7 +33,7 @@ void main() {
     expect(entries.map((e) => e.id), [1, 2]);
   });
 
-  test('collection sorting uses title or stable collection creation id', () {
+  test('collection sorting uses title or creation time', () {
     final collections = [
       AudioCollection(id: 2, title: 'Beta', createdAt: DateTime(2024, 1, 2)),
       AudioCollection(id: 1, title: 'alpha', createdAt: DateTime(2024, 1, 1)),
