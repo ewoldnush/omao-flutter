@@ -54,6 +54,44 @@ void main() {
       );
     });
   });
+
+  group('permission.repository.catalog-and-device-binding', () {
+    test('permission.catalog.maps-feature-access', () async {
+      final repository = PermissionRepositoryImpl(
+        _client(
+          RecordingHttpAdapter(
+            (_) => _jsonResponse({
+              'code': 200,
+              'data': [
+                {'code': 'story', 'isGranted': true},
+                {'code': 'export', 'isGranted': false},
+              ],
+            }),
+          ),
+        ),
+      );
+
+      final permissions = await repository.getPermissions();
+
+      expect(permissions, hasLength(2));
+      expect(await repository.checkPermission('story'), isTrue);
+      expect(await repository.checkPermission('export'), isFalse);
+      expect(await repository.checkPermission('missing'), isFalse);
+    });
+
+    test('permission.activation-and-bind-device.contract', () async {
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 0}));
+      final repository = PermissionRepositoryImpl(_client(adapter));
+
+      await repository.bindDevice('SN-9', omaoId: 'omao-1');
+
+      expect(adapter.requests.single.path, '/userDevices');
+      expect(adapter.requests.single.data, {
+        'deviceSn': 'SN-9',
+        'omaoId': 'omao-1',
+      });
+    });
+  });
 }
 
 ApiClient _client(RecordingHttpAdapter adapter) {
