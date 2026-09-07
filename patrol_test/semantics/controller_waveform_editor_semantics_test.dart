@@ -154,7 +154,12 @@ void main() {
         page: fixture.swing.page,
         index: 1,
       );
-      await _selectStrength($, SemanticsIds.controllerSwingStrength, index: 2);
+      await _selectStrength(
+        $,
+        SemanticsIds.controllerSwingStrength,
+        index: 2,
+        expectedValue: '中',
+      );
 
       await _scrollControllerToVibration($);
       await _selectControllerWaveform(
@@ -171,6 +176,7 @@ void main() {
         $,
         SemanticsIds.controllerVibrationStrength,
         index: 3,
+        expectedValue: '强',
       );
 
       await _changeCurrentChannelPresets(
@@ -381,6 +387,7 @@ Future<void> _changeCurrentChannelPresets(
 
   await $.tapById('controller.waveform.edit.save');
   await $.waitForSemanticsId(SemanticsIds.controllerConnectionStatus);
+  await $.tester.pump(const Duration(seconds: 2));
 }
 
 Future<void> _switchToCommonWaveformPage(
@@ -441,13 +448,20 @@ Future<void> _selectStrength(
   PatrolIntegrationTester $,
   String identifier, {
   required int index,
+  String? expectedValue,
 }) async {
   await $.waitForSemanticsId(identifier);
   final rect = $.tester.getRect($.semanticsId(identifier));
-  await $.tester.tapAt(
-    Offset(rect.left + rect.width * ((index + 0.5) / 4), rect.center.dy),
-  );
-  await $.tester.pump(const Duration(milliseconds: 200));
+  final dx = index == 3 ? rect.right - 4 : rect.left + rect.width * (index / 3);
+  await $.tester.tapAt(Offset(dx, rect.top + 20));
+  await $.tester.pump(const Duration(milliseconds: 300));
+  if (expectedValue != null) {
+    expect(
+      $.tester.getSemantics($.semanticsId(identifier)),
+      isSemantics(value: expectedValue),
+      reason: '$identifier 的强度应为 $expectedValue',
+    );
+  }
 }
 
 Future<void> _scrollControllerToVibration(PatrolIntegrationTester $) async {

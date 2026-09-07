@@ -388,13 +388,20 @@ Future<void> _selectStrength(
   PatrolIntegrationTester $,
   String identifier, {
   required int index,
+  String? expectedValue,
 }) async {
   await $.waitForSemanticsId(identifier);
   final rect = $.tester.getRect($.semanticsId(identifier));
-  await $.tester.tapAt(
-    Offset(rect.left + rect.width * ((index + 0.5) / 4), rect.center.dy),
-  );
-  await $.tester.pump(const Duration(milliseconds: 200));
+  final dx = index == 3 ? rect.right - 4 : rect.left + rect.width * (index / 3);
+  await $.tester.tapAt(Offset(dx, rect.top + 20));
+  await $.tester.pump(const Duration(milliseconds: 300));
+  if (expectedValue != null) {
+    expect(
+      $.tester.getSemantics($.semanticsId(identifier)),
+      isSemantics(value: expectedValue),
+      reason: '$identifier 的强度应为 $expectedValue',
+    );
+  }
 }
 
 Future<void> _scrollControllerToVibration(PatrolIntegrationTester $) {
