@@ -8,6 +8,7 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/controller_assets.dart';
+import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
 import 'package:omao_app/features/controller/presentation/widgets/edit_waveforms_preset_panel.dart';
@@ -33,7 +34,10 @@ void main() {
 
       await _scrollEditorCandidatesToEnd($);
       await $.tapById(SemanticsIds.controllerWaveformEditorPresetCreate);
-      final dialogNameInput = await _editableTextIn($, find.byType(NewWaveformDialog));
+      final dialogNameInput = await _editableTextIn(
+        $,
+        find.byType(NewWaveformDialog),
+      );
 
       // 名称为空时，即使触发确认也必须留在命名弹窗，不能进入编辑页。
       await $.tester.tap(
@@ -192,12 +196,157 @@ void main() {
     },
     skip: skipUnlessHome,
   );
+
+  patrolTest(
+    'controller.waveformeditor.editor.05: playing custom waveforms cannot be edited and new waveforms persist after canceling config',
+    ($) async {
+      final manager = _FakeConnectedBleManager();
+      final container = await PatrolAppLauncher.launchHome(
+        $,
+        activateTestUser: true,
+        overrides: [bleConnectionManagerProvider.overrideWithValue(manager)],
+      );
+      final fixture = await _seedPlayingCustomWaveforms(container);
+      await ControllerSeed.seedBinding(container);
+
+      await $.tapById(SemanticsIds.homeMenuController);
+      await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
+      await _selectControllerWaveform($, channel: 'swing', index: 1);
+      await _selectStrength($, SemanticsIds.controllerSwingStrength, index: 2);
+
+      await _scrollControllerToVibration($);
+      await _selectControllerWaveform($, channel: 'vibration', index: 1);
+      await _scrollControllerUntilVisible(
+        $,
+        SemanticsIds.controllerVibrationStrength,
+      );
+      await _selectStrength(
+        $,
+        SemanticsIds.controllerVibrationStrength,
+        index: 3,
+      );
+
+      await _scrollControllerUntilVisible(
+        $,
+        SemanticsIds.controllerSwingWaveformSettings,
+      );
+      await $.tapById(SemanticsIds.controllerSwingWaveformSettings);
+      await $.waitForSemanticsId('controller.waveform.channel.swing');
+
+      await _expectPlayingWaveformEditBlocked($, fixture.swingId);
+      await $.tapById('controller.waveform.channel.vibration');
+      await $.waitForSemanticsId('controller.waveform.channel.vibration');
+      await _expectPlayingWaveformEditBlocked($, fixture.vibrationId);
+
+      // 新建弹窗限制名称最多 10 个字符。
+      const createdName = 'Patrol长链波形';
+      await $.tapById('controller.waveform.channel.swing');
+      await $.waitForSemanticsId('controller.waveform.channel.swing');
+      await _scrollEditorCandidatesToEnd($);
+      await $.tapById(SemanticsIds.controllerWaveformEditorPresetCreate);
+      await _enterText(
+        $,
+        await _editableTextIn($, find.byType(NewWaveformDialog)),
+        createdName,
+      );
+      await $.tapById(SemanticsIds.controllerWaveformEditorNewConfirm);
+      await $.waitForSemanticsId(SemanticsIds.controllerWaveformEditorSave);
+      await _dragPointUp($);
+      await $.tapById(SemanticsIds.controllerWaveformEditorSave);
+      await _waitForWaveformByName($, container, createdName);
+      await _waitForConfigPage($);
+
+      await $.tapById('controller.waveform.edit.cancel');
+      await $.waitForSemanticsId(SemanticsIds.controllerConnectionStatus);
+      await _scrollControllerUntilVisible(
+        $,
+        SemanticsIds.controllerSwingWaveformSettings,
+      );
+      await $.tapById(SemanticsIds.controllerSwingWaveformSettings);
+      await $.waitForSemanticsId('controller.waveform.channel.swing');
+      await _scrollEditorCandidatesToEnd($);
+      expect(find.text(createdName), findsOneWidget);
+    },
+    skip: skipUnlessHome,
+  );
 }
 
-Future<Finder> _editableTextIn(
-  PatrolIntegrationTester $,
-  Finder scope,
+const _playingWaveformError = '当前波形正在播放，请先停止后再操作';
+
+class _PlayingCustomFixture {
+  const _PlayingCustomFixture({
+    required this.swingId,
+    required this.vibrationId,
+  });
+
+  final int swingId;
+  final int vibrationId;
+}
+
+Future<_PlayingCustomFixture> _seedPlayingCustomWaveforms(
+  ProviderContainer container,
 ) async {
+  final repository = container.read(controllerRepositoryProvider);
+  await repository.initializeOfficialCatalog();
+  final waveforms = await repository.getAllWaveforms();
+
+  Future<int> seedChannel(WaveformChannel channel) async {
+    final official = waveforms
+        .where(
+          (waveform) =>
+              waveform.channel == channel &&
+              waveform.effectiveKind == WaveformKind.official,
+        )
+        .take(2)
+        .toList(growable: false);
+    expect(official, hasLength(2));
+
+    final customId = await repository.saveWaveform(
+      Waveform(
+        id: 0,
+        name: 'Patrol播放中${channel == WaveformChannel.swing ? '摇摆' : '震动'}波形',
+        channel: channel,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: const [WaveformKeyframe(timeMs: 0, value: 60)],
+      ),
+    );
+    await repository.replaceFavoriteSlotsForChannel(channel, [
+      FavoriteSlot(
+        channel: channel,
+        page: 0,
+        index: 0,
+        waveformId: official[0].id,
+      ),
+      FavoriteSlot(channel: channel, page: 0, index: 1, waveformId: customId),
+      FavoriteSlot(
+        channel: channel,
+        page: 0,
+        index: 2,
+        waveformId: official[1].id,
+      ),
+    ]);
+    return customId;
+  }
+
+  final swingId = await seedChannel(WaveformChannel.swing);
+  final vibrationId = await seedChannel(WaveformChannel.vibration);
+  container.invalidate(waveformsProvider);
+  container.invalidate(favoriteSlotsProvider);
+  return _PlayingCustomFixture(swingId: swingId, vibrationId: vibrationId);
+}
+
+Future<void> _expectPlayingWaveformEditBlocked(
+  PatrolIntegrationTester $,
+  int waveformId,
+) async {
+  await _scrollEditorCandidatesToEnd($);
+  await $.tapById('controller.waveform.preset.edit.$waveformId');
+  await $.waitUntilVisible(find.text(_playingWaveformError));
+  await $.tester.pump(const Duration(seconds: 2));
+}
+
+Future<Finder> _editableTextIn(PatrolIntegrationTester $, Finder scope) async {
   final editableText = find.descendant(
     of: scope,
     matching: find.byType(EditableText),
@@ -222,6 +371,63 @@ Future<void> _dragPointUp(PatrolIntegrationTester $) async {
   await $.tester.drag(point, const Offset(0, -100));
   await $.tester.pump(const Duration(milliseconds: 200));
   expect($.tester.getSemantics(point).value, isNot('0'));
+}
+
+Future<void> _selectControllerWaveform(
+  PatrolIntegrationTester $, {
+  required String channel,
+  required int index,
+}) async {
+  final identifier = SemanticsIds.controllerWaveformItemFor(channel, 0, index);
+  await $.tapById(identifier);
+  await $.tester.pump(const Duration(milliseconds: 300));
+  $.expectSemanticsIdSelected(identifier, selected: true);
+}
+
+Future<void> _selectStrength(
+  PatrolIntegrationTester $,
+  String identifier, {
+  required int index,
+}) async {
+  await $.waitForSemanticsId(identifier);
+  final rect = $.tester.getRect($.semanticsId(identifier));
+  await $.tester.tapAt(
+    Offset(rect.left + rect.width * ((index + 0.5) / 4), rect.center.dy),
+  );
+  await $.tester.pump(const Duration(milliseconds: 200));
+}
+
+Future<void> _scrollControllerToVibration(PatrolIntegrationTester $) {
+  return _scrollControllerUntilVisible(
+    $,
+    SemanticsIds.controllerVibrationWaveformSettings,
+  );
+}
+
+Future<void> _scrollControllerUntilVisible(
+  PatrolIntegrationTester $,
+  String identifier,
+) async {
+  await $.waitForSemanticsId(SemanticsIds.controllerContentScroll);
+  final scrollable = find.descendant(
+    of: $.semanticsId(SemanticsIds.controllerContentScroll),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    ),
+  );
+  expect(scrollable, findsOneWidget);
+  final target = $.semanticsId(identifier);
+  if (target.evaluate().isNotEmpty) {
+    // 控制页的两个设置卡片都已构建；目标在树中但被裁剪时，直接按
+    // Flutter 的 Scrollable 链路对齐，比从当前偏移量按固定距离拖动稳定。
+    await $.tester.ensureVisible(target);
+    await $.tester.pump();
+    if (target.hitTestable().evaluate().isNotEmpty) {
+      return;
+    }
+  }
+  await $.scrollUntilSemanticsIdVisible(identifier, scrollable);
 }
 
 Future<ProviderContainer> _openWaveformConfig(PatrolIntegrationTester $) async {
@@ -249,7 +455,8 @@ Future<ProviderContainer> _openWaveformConfig(PatrolIntegrationTester $) async {
     matching: find.byWidgetPredicate((widget) {
       return widget is Image &&
           widget.image is AssetImage &&
-          (widget.image as AssetImage).assetName == ControllerAssets.cardSetting;
+          (widget.image as AssetImage).assetName ==
+              ControllerAssets.cardSetting;
     }),
   );
   expect(settingsIcon, findsOneWidget);
