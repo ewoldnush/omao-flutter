@@ -3,7 +3,7 @@ import 'package:flutter/semantics.dart';
 
 class TopBannerToast {
   static const Duration defaultDuration = Duration(milliseconds: 1600);
-  // 顶部横幅一次只保留一条，避免连续报错时重复叠加、频繁闪烁。
+  // 顶部横幅一次只保留一条；新消息会替换旧消息，避免重要提示被静默丢弃。
   static OverlayEntry? _activeEntry;
 
   static void show(
@@ -35,8 +35,14 @@ class TopBannerToast {
         _activeEntry = null;
       }
     }
-    if (_activeEntry != null) {
-      return;
+    final activeEntry = _activeEntry;
+    if (activeEntry != null) {
+      // 先清空全局引用，再移除旧 Entry。旧横幅的延迟退场回调会通过
+      // `_activeEntry == entry` 判断自然失效，不会误删接下来插入的新横幅。
+      _activeEntry = null;
+      if (activeEntry.mounted) {
+        activeEntry.remove();
+      }
     }
 
     late OverlayEntry entry;
@@ -60,7 +66,11 @@ class TopBannerToast {
     _activeEntry = entry;
     overlay.insert(entry);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      SemanticsService.announce(message, TextDirection.ltr);
+      SemanticsService.sendAnnouncement(
+        View.of(overlay.context),
+        message,
+        TextDirection.ltr,
+      );
     });
   }
 }
