@@ -69,6 +69,8 @@ class OmaoTabBar extends StatelessWidget {
                       return Stack(
                         children: [
                           // 选中胶囊改为独立滑块，切换时用位移动画保证过渡更顺。
+                          // AnimatedPositioned 必须是 Stack 的直接子节点，中间隔一层
+                          // ExcludeSemantics 会让 StackParentData 挂不上去。
                           AnimatedPositioned(
                             duration: const Duration(milliseconds: 280),
                             curve: Curves.easeOutCubic,
@@ -80,7 +82,9 @@ class OmaoTabBar extends StatelessWidget {
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   color: Colors.white.withValues(alpha: 0.96),
-                                  borderRadius: BorderRadius.circular(26 * scale),
+                                  borderRadius: BorderRadius.circular(
+                                    26 * scale,
+                                  ),
                                 ),
                               ),
                             ),

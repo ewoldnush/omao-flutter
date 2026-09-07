@@ -198,26 +198,29 @@ class _NameInputField extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: TextField(
-              controller: controller,
-              focusNode: focusNode,
-              maxLength: 10,
-              maxLengthEnforcement: MaxLengthEnforcement.enforced,
-              style: const TextStyle(
-                color: Color(0xFF2F2F33),
-                fontSize: 16,
-                fontWeight: FontWeight.w400,
-              ),
-              inputFormatters: [LengthLimitingTextInputFormatter(10)],
-              decoration: const InputDecoration(
-                hintText: '请输入名称',
-                hintStyle: TextStyle(
-                  color: Color(0xFF8D8D92),
+            child: Semantics(
+              identifier: 'controller.waveform.new.name',
+              child: TextField(
+                controller: controller,
+                focusNode: focusNode,
+                maxLength: 10,
+                maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                style: const TextStyle(
+                  color: Color(0xFF2F2F33),
                   fontSize: 16,
                   fontWeight: FontWeight.w400,
                 ),
-                border: InputBorder.none,
-                counterText: '',
+                inputFormatters: [LengthLimitingTextInputFormatter(10)],
+                decoration: const InputDecoration(
+                  hintText: '请输入名称',
+                  hintStyle: TextStyle(
+                    color: Color(0xFF8D8D92),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                  ),
+                  border: InputBorder.none,
+                  counterText: '',
+                ),
               ),
             ),
           ),

@@ -180,30 +180,39 @@ class _EditWaveformsMainScreenState
                                 color:
                                     controllerTokens
                                         .waveformEditPanelBackground,
-                                child: SingleChildScrollView(
-                                  physics: const BouncingScrollPhysics(),
-                                  child: EditWaveformsPresetPanel(
-                                    officialPresets: officialPresets,
-                                    customPresets: customPresets,
-                                    configuredWaveformIds:
-                                        configuredWaveformIds,
-                                    canAddToCurrentPage: _canAddToCurrentPage(
-                                      currentChannel,
+                                child: Semantics(
+                                  identifier:
+                                      'controller.waveform.editor.candidates.scroll',
+                                  container: true,
+                                  child: SingleChildScrollView(
+                                    physics: const BouncingScrollPhysics(),
+                                    child: EditWaveformsPresetPanel(
+                                      officialPresets: officialPresets,
+                                      customPresets: customPresets,
+                                      configuredWaveformIds:
+                                          configuredWaveformIds,
+                                      canAddToCurrentPage: _canAddToCurrentPage(
+                                        currentChannel,
+                                      ),
+                                      onOfficialPresetTap:
+                                          (waveform) =>
+                                              _addWaveformToCurrentPage(
+                                                channel: currentChannel,
+                                                waveform: waveform,
+                                              ),
+                                      onCustomPresetAddTap:
+                                          (waveform) =>
+                                              _addWaveformToCurrentPage(
+                                                channel: currentChannel,
+                                                waveform: waveform,
+                                              ),
+                                      onCustomPresetTap:
+                                          (waveform) =>
+                                              _openCustomWaveformEditor(
+                                                waveform,
+                                              ),
+                                      onCreateTap: _showNewWaveformDialog,
                                     ),
-                                    onOfficialPresetTap:
-                                        (waveform) => _addWaveformToCurrentPage(
-                                          channel: currentChannel,
-                                          waveform: waveform,
-                                        ),
-                                    onCustomPresetAddTap:
-                                        (waveform) => _addWaveformToCurrentPage(
-                                          channel: currentChannel,
-                                          waveform: waveform,
-                                        ),
-                                    onCustomPresetTap:
-                                        (waveform) =>
-                                            _openCustomWaveformEditor(waveform),
-                                    onCreateTap: _showNewWaveformDialog,
                                   ),
                                 ),
                               ),

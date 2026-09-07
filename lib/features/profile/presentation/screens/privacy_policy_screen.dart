@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -36,14 +36,18 @@ class PrivacyPolicyScreen extends ConsumerWidget {
             final content =
                 (remote?.isNotEmpty ?? false) ? remote! : fallback.trim();
 
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Text(
-                content,
-                style: const TextStyle(
-                  fontSize: 15,
-                  height: 1.8,
-                  color: AppColors.textPrimary,
+            return Semantics(
+              container: true,
+              identifier: 'profile.privacy-policy.scroll',
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  content,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    height: 1.8,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
               ),
             );

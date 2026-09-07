@@ -118,6 +118,7 @@ class NewCollectionTile extends StatelessWidget {
     this.label = '新建合集',
     this.labelStyle,
     this.onTap,
+    this.semanticsIdentifier = 'resonance.collection.create',
   });
 
   static const createTileColor = Color(0xFF8B8892);
@@ -126,12 +127,16 @@ class NewCollectionTile extends StatelessWidget {
   final TextStyle? labelStyle;
   final VoidCallback? onTap;
 
+  /// 合集选择器里也复用本部件，届时它与合集 Tab 的新建卡片会同时在树上，
+  /// 锚点必须能区分，否则 E2E 定位到两个同名节点。
+  final String semanticsIdentifier;
+
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
       label: label,
-      identifier: 'resonance.collection.create',
+      identifier: semanticsIdentifier,
       onTap: onTap,
       child: ExcludeSemantics(
         child: InkWell(

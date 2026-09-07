@@ -1,0 +1,235 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/app.dart';
+import 'package:omao_app/core/storage/app_storage.dart';
+import 'package:omao_app/core/storage/user_storage_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:patrol/patrol.dart';
+
+import 'patrol_extensions.dart';
+import 'semantics_ids.dart';
+
+/// Patrol 测试用 `--dart-define` 键名（与 `lib/core/router/app_router.dart` 一致，仅 debug 生效）。
+abstract final class PatrolDartDefines {
+  static const bypassAuthKey = 'OMAO_DEBUG_BYPASS_AUTH';
+  static const routeKey = 'OMAO_DEBUG_ROUTE';
+
+  /// 编译期注入：`patrol test --dart-define=OMAO_DEBUG_BYPASS_AUTH=true`
+  static const bypassAuthEnabled = bool.fromEnvironment(bypassAuthKey);
+
+  /// 编译期注入：`patrol test --dart-define=OMAO_DEBUG_ROUTE=home`
+  static const routeValue = String.fromEnvironment(routeKey);
+
+  /// 阶段二推荐：已登录 + 直进主页。
+  static const homeLoggedInCliArgs = <String>[
+    '--dart-define=$bypassAuthKey=true',
+    '--dart-define=$routeKey=home',
+  ];
+
+  static const loginCliArgs = <String>[
+    '--dart-define=$routeKey=login',
+  ];
+
+  /// 阶段四 L1：注册是唯一能走到「验证码 → 设置密码」的入口。
+  ///
+  /// `register` 不在路由器的枚举值里，但它接受任何以 `/` 开头的原始路径。
+  static const registerCliArgs = <String>[
+    '--dart-define=$routeKey=/register',
+  ];
+
+  static String get normalizedRoute => routeValue.trim().toLowerCase();
+
+  /// 当前构建是否以「已登录 + 主页」为入口。绝大多数阶段二用例依赖它。
+  static bool get launchesHome {
+    final route = normalizedRoute;
+    if (route == 'login') {
+      return false;
+    }
+    return route == 'home' ||
+        route == '/' ||
+        (route.isEmpty && bypassAuthEnabled);
+  }
+
+  /// 当前构建是否以登录页为入口。
+  static bool get launchesLogin => normalizedRoute == 'login';
+
+  /// 当前构建是否以注册页为入口。
+  static bool get launchesRegister =>
+      normalizedRoute == '/register' || normalizedRoute == 'register';
+}
+
+/// 真 App 启动与首屏等待封装。
+///
+/// instrumentation 执行的是 `test_bundle.dart` 的入口，而不是 App 的 `main()`，
+/// 因此用例必须先调用 [pumpOmaoApp] 把 [OmaoApp] 挂到测试宿主上，
+/// 再用 [waitForInitialScreen] 等首屏；否则语义树始终为空。
+abstract final class PatrolAppLauncher {
+  static Future<void> waitForHomeScreen(
+    PatrolIntegrationTester $, {
+    Duration timeout = const Duration(seconds: 45),
+  }) async {
+    await $.waitForSemanticsId(SemanticsIds.tabHome, timeout: timeout);
+  }
+
+  static Future<void> waitForLoginScreen(
+    PatrolIntegrationTester $, {
+    Duration timeout = const Duration(seconds: 45),
+  }) async {
+    await $.waitForSemanticsId(SemanticsIds.authLoginSendCode, timeout: timeout);
+  }
+
+  /// 按编译期 dart-define 等待首屏。
+  static Future<void> waitForInitialScreen(PatrolIntegrationTester $) async {
+    final route = PatrolDartDefines.routeValue.trim().toLowerCase();
+
+    if (route == 'login') {
+      await waitForLoginScreen($);
+      return;
+    }
+
+    if (PatrolDartDefines.bypassAuthEnabled &&
+        (route.isEmpty || route == 'home' || route == '/')) {
+      await waitForHomeScreen($);
+      return;
+    }
+
+    if (route == 'home' || route == '/') {
+      await waitForHomeScreen($);
+      return;
+    }
+
+    await _waitForHomeOrLogin($);
+  }
+
+  static Future<void> _waitForHomeOrLogin(PatrolIntegrationTester $) async {
+    final home = find.bySemanticsIdentifier(SemanticsIds.tabHome);
+    final login = find.bySemanticsIdentifier(SemanticsIds.authLoginSendCode);
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (DateTime.now().isBefore(deadline)) {
+      await $.tester.pump(const Duration(milliseconds: 200));
+      if (home.evaluate().isNotEmpty || login.evaluate().isNotEmpty) {
+        return;
+      }
+    }
+    throw TestFailure(
+      'Timed out waiting for ${SemanticsIds.tabHome} or '
+      '${SemanticsIds.authLoginSendCode}',
+    );
+  }
+
+  /// 启动 App 并停在主页，阶段二绝大多数用例的第一行。
+  ///
+  /// 需要构建时带 `OMAO_DEBUG_BYPASS_AUTH=true` + `OMAO_DEBUG_ROUTE=home`，
+  /// 用例应配合 `skip: !PatrolDartDefines.launchesHome` 声明依赖。
+  ///
+  /// 返回值是 App 实际使用的容器，用例可用它读写 provider（例如预置本地数据）。
+  static Future<ProviderContainer> launchHome(
+    PatrolIntegrationTester $, {
+    List<Override> overrides = const [],
+    bool activateTestUser = false,
+    bool suppressFirstRunDialogs = true,
+  }) async {
+    final container = await pumpOmaoApp(
+      $,
+      overrides: overrides,
+      activateTestUser: activateTestUser,
+      suppressFirstRunDialogs: suppressFirstRunDialogs,
+    );
+    await waitForHomeScreen($);
+    return container;
+  }
+
+  /// 启动 App 并停在登录页，需构建时带 `OMAO_DEBUG_ROUTE=login`。
+  static Future<ProviderContainer> launchLogin(
+    PatrolIntegrationTester $, {
+    List<Override> overrides = const [],
+  }) async {
+    final container = await pumpOmaoApp($, overrides: overrides);
+    await waitForLoginScreen($);
+    return container;
+  }
+
+  /// 启动 App 并停在注册页，需构建时带 `ROUTE=register`。
+  ///
+  /// 注册是唯一真正串起「验证码 → 设置密码」的链路：登录流在验证码页成功后
+  /// 直接 `goNamed(home)`，不会走到设置密码。
+  static Future<ProviderContainer> launchRegister(
+    PatrolIntegrationTester $, {
+    List<Override> overrides = const [],
+  }) async {
+    final container = await pumpOmaoApp($, overrides: overrides);
+    await $.waitForSemanticsId(SemanticsIds.authRegisterSendCode);
+    return container;
+  }
+
+  /// 在测试宿主内 pump 真 [OmaoApp]（非 instrumentation 默认启动链）。
+  ///
+  /// 用 [UncontrolledProviderScope] 而不是 [ProviderScope]，是为了把容器交给用例：
+  /// 预置本地数据、屏蔽后台同步都需要在 App 之外持有同一个容器。
+  static Future<ProviderContainer> pumpOmaoApp(
+    PatrolIntegrationTester $, {
+    List<Override> overrides = const [],
+    bool activateTestUser = false,
+    bool suppressFirstRunDialogs = true,
+  }) async {
+    WidgetsFlutterBinding.ensureInitialized();
+    await AppStorage.init();
+    if (suppressFirstRunDialogs) {
+      await _markFirstRunDialogsSeen();
+    }
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+    ]);
+
+    final container = ProviderContainer(overrides: overrides);
+    addTearDown(container.dispose);
+
+    if (activateTestUser) {
+      await _activateTestUser(container);
+    }
+
+    await $.pumpWidgetAndSettle(
+      UncontrolledProviderScope(
+        container: container,
+        child: const OmaoApp(),
+      ),
+    );
+
+    return container;
+  }
+
+  /// 让 `userStorageNotifierProvider` 落到 `AsyncData`。
+  ///
+  /// `OMAO_DEBUG_BYPASS_AUTH` 只关掉路由守卫，不写 token。而该 provider 的
+  /// `build()` 返回 `AsyncLoading`，只有从 TokenStorage 恢复到 userId 才会切到
+  /// `AsyncData`；全新安装没有 token，于是它永远 loading。
+  ///
+  /// 后果是所有按用户分目录的东西都不可用——`appDatabaseProvider` 与
+  /// `apiClientProvider` 都会在 `requireValue` 上抛 `Bad state`。provider 内部抛出
+  /// 时会被收敛成 `AsyncError`（首屏因此仍能渲染），但测试直接 `container.read`
+  /// 就会炸穿。
+  ///
+  /// [switchUser] 是纯本地操作（建目录 + 打开 Drift 库），不依赖网络与真实登录。
+  static Future<void> _activateTestUser(ProviderContainer container) async {
+    await container
+        .read(userStorageNotifierProvider.notifier)
+        .switchUser(testUserId);
+  }
+
+  /// 把「首次引导类」标记预置成已看过，让用例跑在老用户状态上。
+  ///
+  /// 开发机上 `flutter run` 的安装早就点过这些弹窗，标记留在 SharedPreferences 里，
+  /// 所以平时看不到；而完整跑一轮 Patrol 会先 `adb uninstall`，prefs 一并清空，
+  /// 每一轮对这些标记而言都是全新安装的第一次，弹窗必现。
+  ///
+  /// 弹窗本身行为正确，问题是它会盖住页面拦截后续点击。默认绕开，用例要验首次
+  /// 引导时传 `suppressFirstRunDialogs: false` 即可。
+  static Future<void> _markFirstRunDialogsSeen() async {
+    // 暗色模式切换后的「外观已变更」提示，见 profile_screen._toggleDarkMode。
+    await AppStorage.saveFirstDark(true);
+  }
+
+  /// 固定的测试用户目录名，保证多次运行落在同一个本地库上。
+  static const testUserId = 'patrol_test_user';
+}

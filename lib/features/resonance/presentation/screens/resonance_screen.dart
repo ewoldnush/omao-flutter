@@ -347,6 +347,8 @@ class ResonanceScreen extends ConsumerWidget {
                   if (showImport)
                     _CircleButton(
                       onTap: () => _onImportTap(context, ref),
+                      semanticLabel: '导入',
+                      semanticsIdentifier: 'resonance.import.entry',
                       child: AppIcons.icon(
                         AppIcons.importIcon,
                         size: 20,
@@ -365,8 +367,9 @@ class ResonanceScreen extends ConsumerWidget {
   }
 
   Widget _buildTabBar() {
-    return const Padding(
-      padding: EdgeInsets.only(left: 16, right: 8, top: 8),
+    // Semantics 不是 const 构造，整棵子树因此无法再保持 const。
+    return Padding(
+      padding: const EdgeInsets.only(left: 16, right: 8, top: 8),
       child: Row(
         children: [
           Expanded(
@@ -374,23 +377,41 @@ class ResonanceScreen extends ConsumerWidget {
               isScrollable: true,
               tabAlignment: TabAlignment.start,
               padding: EdgeInsets.zero,
-              labelPadding: EdgeInsets.symmetric(horizontal: 14),
+              labelPadding: const EdgeInsets.symmetric(horizontal: 14),
               // labelColor: Color(0xFF6A53A7),
-              labelColor: Color(0xFF8F76BF),
+              labelColor: const Color(0xFF8F76BF),
               unselectedLabelColor: Colors.white,
-              labelStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
-              unselectedLabelStyle: TextStyle(
+              labelStyle: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+              ),
+              unselectedLabelStyle: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w400,
               ),
-              indicatorColor: Color(0xFF6A53A7),
+              indicatorColor: const Color(0xFF6A53A7),
               indicatorSize: TabBarIndicatorSize.label,
               indicatorWeight: 2,
               dividerHeight: 0,
-              tabs: [Tab(text: '全部'), Tab(text: '合集')],
+              // 用 child 而非 text，只为挂 E2E 锚点；样式仍由 TabBar 的
+              // labelStyle 决定，渲染结果与 Tab(text:) 一致。
+              tabs: [
+                Tab(
+                  child: Semantics(
+                    identifier: 'resonance.tab.all',
+                    child: const Text('全部'),
+                  ),
+                ),
+                Tab(
+                  child: Semantics(
+                    identifier: 'resonance.tab.collection',
+                    child: const Text('合集'),
+                  ),
+                ),
+              ],
             ),
           ),
-          _SortButton(),
+          const _SortButton(),
         ],
       ),
     );
@@ -939,23 +960,39 @@ class _CollectionsTab extends ConsumerWidget {
 
 /// 30% white circle button matching Figma top bar style.
 class _CircleButton extends StatelessWidget {
-  const _CircleButton({required this.onTap, required this.child});
+  const _CircleButton({
+    required this.onTap,
+    required this.child,
+    this.semanticLabel,
+    this.semanticsIdentifier,
+  });
 
   final VoidCallback onTap;
   final Widget child;
+  final String? semanticLabel;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    return PressableScale(
+    // 内容是纯图标，没有文本可播报，不显式给 label 的话读屏只能念出一个空按钮。
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      identifier: semanticsIdentifier,
       onTap: onTap,
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.3),
-          shape: BoxShape.circle,
+      child: ExcludeSemantics(
+        child: PressableScale(
+          onTap: onTap,
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.3),
+              shape: BoxShape.circle,
+            ),
+            child: Center(child: child),
+          ),
         ),
-        child: Center(child: child),
       ),
     );
   }

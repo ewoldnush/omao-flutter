@@ -36,14 +36,18 @@ class UserAgreementScreen extends ConsumerWidget {
             final content =
                 (remote?.isNotEmpty ?? false) ? remote! : fallback.trim();
 
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Text(
-                content,
-                style: const TextStyle(
-                  fontSize: 15,
-                  height: 1.8,
-                  color: AppColors.textPrimary,
+            return Semantics(
+              container: true,
+              identifier: 'profile.user-agreement.scroll',
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  content,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    height: 1.8,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
               ),
             );

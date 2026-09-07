@@ -147,29 +147,39 @@ class _ControllerDeviceStatusCardState
                     ],
                   ),
                   const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        statusConfig.icon,
-                        const SizedBox(width: 6),
-                        Text(
-                          statusConfig.label,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w500,
-                          ),
+                  // container: 状态胶囊夹在设备名与电量之间，不自成节点就会被并进
+                  // 整张卡片，读屏与 E2E 都拿不到「当前连接状态」这一条独立信息。
+                  // label 与内部 Text 同值，ExcludeSemantics 只是避免重复播报。
+                  Semantics(
+                    container: true,
+                    label: statusConfig.label,
+                    identifier: 'controller.connection.status',
+                    child: ExcludeSemantics(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
                         ),
-                      ],
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.3),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            statusConfig.icon,
+                            const SizedBox(width: 6),
+                            Text(
+                              statusConfig.label,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ],

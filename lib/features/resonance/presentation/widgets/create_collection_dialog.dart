@@ -92,6 +92,7 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
                 Expanded(
                   child: OmaoDialogActionButton(
                     label: '取消',
+                    semanticsIdentifier: 'resonance.collection.name-cancel',
                     onTap: () => Navigator.of(context).pop(),
                   ),
                 ),
@@ -99,6 +100,7 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
                 Expanded(
                   child: OmaoDialogActionButton(
                     label: '确定',
+                    semanticsIdentifier: 'resonance.collection.name-confirm',
                     enabled: _canConfirm,
                     filled: true,
                     onTap:
@@ -137,29 +139,37 @@ class _CreateCollectionDialogState extends State<CreateCollectionDialog> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
-            child: TextField(
-              controller: _controller,
-              focusNode: _focusNode,
-              autofocus: true,
-              maxLines: 1,
-              cursorColor: AppColors.primary,
-              cursorHeight: 18,
-              style: inputTextStyle,
-              textAlignVertical: TextAlignVertical.center,
-              textInputAction: TextInputAction.done,
-              onSubmitted:
-                  (_) =>
-                      _canConfirm
-                          ? Navigator.of(context).pop(_controller.text.trim())
-                          : null,
-              decoration: InputDecoration(
-                hintText: widget.hintText,
-                hintStyle: inputTextStyle.copyWith(
-                  color: const Color(0xFF8D8D92),
+            // 输入框自身没有可播报的文本，不给 label 读屏只能念出一个空编辑框；
+            // 新建与重命名共用本对话框，label 取标题以区分当前语境。
+            child: Semantics(
+              textField: true,
+              label: widget.title,
+              identifier: 'resonance.collection.name-field',
+              excludeSemantics: true,
+              child: TextField(
+                controller: _controller,
+                focusNode: _focusNode,
+                autofocus: true,
+                maxLines: 1,
+                cursorColor: AppColors.primary,
+                cursorHeight: 18,
+                style: inputTextStyle,
+                textAlignVertical: TextAlignVertical.center,
+                textInputAction: TextInputAction.done,
+                onSubmitted:
+                    (_) =>
+                        _canConfirm
+                            ? Navigator.of(context).pop(_controller.text.trim())
+                            : null,
+                decoration: InputDecoration(
+                  hintText: widget.hintText,
+                  hintStyle: inputTextStyle.copyWith(
+                    color: const Color(0xFF8D8D92),
+                  ),
+                  border: InputBorder.none,
+                  isCollapsed: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
                 ),
-                border: InputBorder.none,
-                isCollapsed: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
               ),
             ),
           ),

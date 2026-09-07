@@ -67,94 +67,100 @@ class MessageDetailScreen extends ConsumerWidget {
                           ),
                         );
                       }
-                      return SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.88),
-                            ),
-                            gradient: LinearGradient(
-                              begin: Alignment.centerLeft,
-                              end: Alignment.centerRight,
-                              colors: [
-                                const Color(0xFFCDCDF0).withValues(alpha: 0.54),
-                                Colors.white.withValues(alpha: 0.90),
-                              ],
-                              stops: const [0.0, 1.0],
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    width: 6,
-                                    height: 20,
-                                    margin: const EdgeInsets.only(top: 1),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(5),
-                                      gradient: const LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          Color(0xFFEFECFD),
-                                          Color(0xFF543A99),
-                                        ],
-                                        stops: [0.64088, 0.89131],
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      message.title,
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        height: 20 / 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.black,
-                                      ),
-                                    ),
-                                  ),
+                      return Semantics(
+                        container: true,
+                        identifier: 'message.detail.scroll',
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.88),
+                              ),
+                              gradient: LinearGradient(
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                                colors: [
+                                  const Color(
+                                    0xFFCDCDF0,
+                                  ).withValues(alpha: 0.54),
+                                  Colors.white.withValues(alpha: 0.90),
                                 ],
+                                stops: const [0.0, 1.0],
                               ),
-                              const SizedBox(height: 12),
-                              Container(
-                                height: 1,
-                                color: const Color(0xFFD8D8DE),
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                message.body,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  height: 26 / 14,
-                                  fontWeight: FontWeight.w300,
-                                  color: Color(0xFF797979),
-                                  letterSpacing: -0.14,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      width: 6,
+                                      height: 20,
+                                      margin: const EdgeInsets.only(top: 1),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(5),
+                                        gradient: const LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            Color(0xFFEFECFD),
+                                            Color(0xFF543A99),
+                                          ],
+                                          stops: [0.64088, 0.89131],
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        message.title,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          height: 20 / 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.black,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                              const SizedBox(height: 16),
-                              Container(
-                                height: 1,
-                                color: const Color(0xFFD8D8DE),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                _formatDate(message.createdAt),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  height: 24 / 12,
-                                  color: Color(0xFF979797),
+                                const SizedBox(height: 12),
+                                Container(
+                                  height: 1,
+                                  color: const Color(0xFFD8D8DE),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(height: 16),
+                                Text(
+                                  message.body,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    height: 26 / 14,
+                                    fontWeight: FontWeight.w300,
+                                    color: Color(0xFF797979),
+                                    letterSpacing: -0.14,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                Container(
+                                  height: 1,
+                                  color: const Color(0xFFD8D8DE),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  _formatDate(message.createdAt),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    height: 24 / 12,
+                                    color: Color(0xFF979797),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       );

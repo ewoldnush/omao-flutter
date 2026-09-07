@@ -178,17 +178,36 @@ ImportState _importState({
 
 @riverpod
 class ImportProgressNotifier extends _$ImportProgressNotifier {
+  /// 最近一次取到的导入服务。
+  ///
+  /// 销毁阶段拿不到新的（见 [_cleanupImportTempArtifacts]），只能靠它兜底。
+  ImportService? _cachedImportService;
+
+  bool _disposed = false;
+
   @override
   ImportState build() {
     ref.onDispose(() {
+      // 先把状态抄下来：回调返回后 state 就不能再读了。
+      final preview = state.preview;
+      final coverStagingDir = state.coverStagingDir;
+      _disposed = true;
+
       unawaited(
         _cleanupImportTempArtifacts(
-          preview: state.preview,
-          coverStagingDir: state.coverStagingDir,
+          preview: preview,
+          coverStagingDir: coverStagingDir,
         ),
       );
     });
     return _importState(status: ImportStatus.idle);
+  }
+
+  /// 取导入服务并缓存实例。
+  Future<ImportService> _importService() async {
+    final service = await ref.read(importServiceProvider.future);
+    _cachedImportService = service;
+    return service;
   }
 
   Future<void> pickFilesForPreview() async {
@@ -196,7 +215,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     state = _importState(status: ImportStatus.picking);
 
     try {
-      final importSvc = await ref.read(importServiceProvider.future);
+      final importSvc = await _importService();
       await _cleanupPreview(previousPreview);
       final paths = await importSvc.pickFiles();
 
@@ -220,7 +239,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     );
 
     try {
-      final importSvc = await ref.read(importServiceProvider.future);
+      final importSvc = await _importService();
       await _cleanupPreview(previousPreview);
       final zipPath = await importSvc.pickZipFile();
 
@@ -308,7 +327,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     );
 
     try {
-      final importSvc = await ref.read(importServiceProvider.future);
+      final importSvc = await _importService();
       final repo = ref.read(resonanceRepositoryProvider);
       final existingTitles = await repo.getAllEntryTitles();
 
@@ -364,7 +383,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
       state = _importState(status: ImportStatus.done, result: outcome.result);
     } catch (e) {
-      final importSvc = await ref.read(importServiceProvider.future);
+      final importSvc = await _importService();
       await importSvc.cleanupImportArtifacts(preview: preview);
       state = state.copyWith(status: ImportStatus.error, error: '$e');
     }
@@ -435,7 +454,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
   Future<void> confirmCoverMatching() async {
     final draft = state.coverMatchDraft;
     if (draft.isNotEmpty) {
-      final importSvc = await ref.read(importServiceProvider.future);
+      final importSvc = await _importService();
       final repo = ref.read(resonanceRepositoryProvider);
 
       for (final image in state.coverImages) {
@@ -584,11 +603,18 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     String? extractedDir,
     String? coverStagingDir,
   }) async {
-    final importSvc = await ref.read(importServiceProvider.future);
+    // 销毁阶段容器已被标记为 disposed，再读 provider 或 state 都会抛
+    // 「already disposed」——那样清理会整个失败，临时产物反而留在磁盘上。
+    // 这时改用先前缓存的实例，只清调用方显式传进来的产物。
+    // 缓存为空说明这轮压根没导入过，也就没有产物要清。
+    final importSvc = _disposed ? _cachedImportService : await _importService();
+    if (importSvc == null) return;
+
     await importSvc.cleanupImportArtifacts(
       preview: preview,
       extractedDir: extractedDir,
-      coverStagingDir: coverStagingDir ?? state.coverStagingDir,
+      coverStagingDir:
+          coverStagingDir ?? (_disposed ? null : state.coverStagingDir),
     );
   }
 

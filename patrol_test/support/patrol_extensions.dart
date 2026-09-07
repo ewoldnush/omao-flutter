@@ -1,0 +1,190 @@
+import 'dart:ui' show CheckedState;
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:patrol/patrol.dart';
+
+/// Patrol 测试常用扩展：`bySemanticsIdentifier` 等待与点击。
+extension PatrolSemanticsExtensions on PatrolIntegrationTester {
+  Finder semanticsId(String identifier) =>
+      find.bySemanticsIdentifier(identifier);
+
+  /// 等待 [identifier] 出现在语义树中（默认 30s）。
+  Future<void> waitForSemanticsId(
+    String identifier, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    await waitUntilVisible(semanticsId(identifier), timeout: timeout);
+  }
+
+  /// 等待并点击 [identifier]。
+  Future<void> tapById(
+    String identifier, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    await tap(semanticsId(identifier), visibleTimeout: timeout);
+  }
+
+  /// 等待并长按 [identifier]。
+  ///
+  /// 音声列表的多选态只能靠长按进入，没有别的入口。
+  Future<void> longPressById(
+    String identifier, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    await longPress(semanticsId(identifier), visibleTimeout: timeout);
+  }
+
+  /// 断言 [identifier] 恰好出现一次。
+  void expectSemanticsIdVisible(String identifier) {
+    expect(semanticsId(identifier), findsOneWidget);
+  }
+
+  /// 断言 [identifier] 不存在。
+  void expectSemanticsIdAbsent(String identifier) {
+    expect(semanticsId(identifier), findsNothing);
+  }
+
+  /// 等待 [identifier] 从语义树中消失。
+  ///
+  /// 不用 `pumpAndSettle`：mini player 处于活跃态时会持续调度帧（进度更新），
+  /// 整棵树永远不会静止，`pumpAndSettle` 必然超时。这里只关心目标是否消失，
+  /// 逐帧轮询即可。
+  Future<void> waitUntilSemanticsIdAbsent(
+    String identifier, {
+    Duration timeout = const Duration(seconds: 10),
+    Duration interval = const Duration(milliseconds: 100),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      if (semanticsId(identifier).evaluate().isEmpty) {
+        return;
+      }
+      await tester.pump(interval);
+    }
+    throw TestFailure('$identifier 在 ${timeout.inSeconds}s 内没有消失');
+  }
+
+  /// 断言 [identifier] 的语义节点携带 `selected` 状态。
+  void expectSemanticsIdSelected(String identifier, {required bool selected}) {
+    expect(
+      tester.getSemantics(semanticsId(identifier)),
+      isSemantics(isSelected: selected),
+      reason: '$identifier 的 selected 应为 $selected',
+    );
+  }
+
+  /// 断言 [identifier] 的语义节点携带 `checked` 状态。
+  void expectSemanticsIdChecked(String identifier, {required bool checked}) {
+    expect(
+      tester.getSemantics(semanticsId(identifier)),
+      isSemantics(isChecked: checked),
+      reason: '$identifier 的 checked 应为 $checked',
+    );
+  }
+
+  /// 断言 [identifier] 的语义节点是否可用。
+  ///
+  /// 「控件在，但当前不可操作」这类状态只体现在 enabled 上，光断言存在测不出来。
+  void expectSemanticsIdEnabled(String identifier, {required bool enabled}) {
+    expect(
+      tester.getSemantics(semanticsId(identifier)),
+      isSemantics(hasEnabledState: true, isEnabled: enabled),
+      reason: '$identifier 的 enabled 应为 $enabled',
+    );
+  }
+
+  /// 收集当前树上所有以 [prefix] 开头的语义 id。
+  ///
+  /// 播放列表项的锚点后缀是运行时生成的 uid，测试写不死，只能按前缀统计条数。
+  List<String> semanticsIdsWithPrefix(String prefix) {
+    final finder = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          (widget.properties.identifier?.startsWith(prefix) ?? false),
+    );
+    return finder
+        .evaluate()
+        .map((element) => (element.widget as Semantics).properties.identifier!)
+        .toList();
+  }
+
+  /// 读取 [identifier] 的语义标签。
+  ///
+  /// 有些状态（如连接按钮的「连接 / 断开连接」）只反映在文案上，没有独立 flag。
+  String semanticsIdLabel(String identifier) {
+    return tester.getSemantics(semanticsId(identifier)).label;
+  }
+
+  /// 按屏幕纵坐标返回 [identifiers] 的实际渲染顺序。
+  ///
+  /// 排序类用例不能只断言「元素都在」，必须断言相对位置；直接比较 `dy` 比解析
+  /// 列表内部结构稳妥，也不依赖 ListView 的实现细节。
+  List<String> semanticsIdsInVisualOrder(List<String> identifiers) {
+    return [...identifiers]..sort((a, b) {
+      final ay = tester.getTopLeft(semanticsId(a)).dy;
+      final by = tester.getTopLeft(semanticsId(b)).dy;
+      return ay.compareTo(by);
+    });
+  }
+
+  /// 读取 [identifier] 当前的 `checked` 状态，用于翻转前后对比。
+  bool semanticsIdIsChecked(String identifier) {
+    final data =
+        tester.getSemantics(semanticsId(identifier)).getSemanticsData();
+    return data.flagsCollection.isChecked == CheckedState.isTrue;
+  }
+
+  /// 持续滚动直到语义目标可见，或滚动容器已经到达底部。
+  ///
+  /// 目标可能因为懒加载而暂时不在语义树中，所以不能使用要求目标初始存在的
+  /// `dragUntilVisible`；每一轮都重新读取 [maxScrollExtent]，避免依赖固定滑动次数。
+  Future<void> scrollUntilSemanticsIdVisible(
+    String identifier,
+    Finder scrollable, {
+    Offset delta = const Offset(0, -600),
+    int maxAttempts = 100,
+  }) async {
+    final target = semanticsId(identifier);
+    for (
+      var i = 0;
+      i < maxAttempts && target.hitTestable().evaluate().isEmpty;
+      i++
+    ) {
+      final state = tester.state<ScrollableState>(scrollable);
+      if (state.position.maxScrollExtent > 0 &&
+          state.position.pixels >= state.position.maxScrollExtent - 1) {
+        state.position.jumpTo(state.position.maxScrollExtent);
+        await tester.pump();
+        break;
+      }
+      await tester.drag(scrollable, delta);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await waitForSemanticsId(identifier);
+  }
+
+  /// 持续滚动到容器底部，滚动距离由实时 [maxScrollExtent] 决定。
+  Future<void> scrollToEnd(
+    Finder scrollable, {
+    Offset delta = const Offset(0, -700),
+    int maxAttempts = 100,
+  }) async {
+    for (var i = 0; i < maxAttempts; i++) {
+      final state = tester.state<ScrollableState>(scrollable);
+      if (state.position.pixels >= state.position.maxScrollExtent - 1) {
+        state.position.jumpTo(state.position.maxScrollExtent);
+        await tester.pump();
+        break;
+      }
+      await tester.drag(scrollable, delta);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final state = tester.state<ScrollableState>(scrollable);
+    if (state.position.pixels > state.position.maxScrollExtent) {
+      state.position.jumpTo(state.position.maxScrollExtent);
+      await tester.pump();
+    }
+    expect(state.position.pixels, closeTo(state.position.maxScrollExtent, 1));
+  }
+}

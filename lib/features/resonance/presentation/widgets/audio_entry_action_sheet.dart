@@ -96,6 +96,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.exportIcon,
               label: '导出',
+              semanticsIdentifier: 'resonance.audio.action.export',
               tokens: tokens,
               onTap: () {
                 final repo = ref.read(resonanceRepositoryProvider);
@@ -108,6 +109,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.importIcon,
               label: '导入字幕/封面/台本',
+              semanticsIdentifier: 'resonance.audio.action.import-resource',
               tokens: tokens,
               onTap: () {
                 Navigator.of(context).pop();
@@ -121,6 +123,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.rename,
               label: '重命名',
+              semanticsIdentifier: 'resonance.audio.action.rename',
               tokens: tokens,
               onTap: () {
                 final repo = ref.read(resonanceRepositoryProvider);
@@ -133,6 +136,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.box,
               label: '添加到合集',
+              semanticsIdentifier: 'resonance.audio.action.add-to-collection',
               tokens: tokens,
               onTap: () {
                 Navigator.of(context).pop();
@@ -142,6 +146,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
             _ActionItem(
               svgPath: AppIcons.add3,
               label: '添加到当前播放列表',
+              semanticsIdentifier: 'resonance.audio.action.add-to-playlist',
               tokens: tokens,
               onTap: () {
                 Navigator.of(context).pop();
@@ -152,6 +157,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
               _ActionItem(
                 svgPath: AppIcons.delete,
                 label: '删除音频',
+                semanticsIdentifier: 'resonance.audio.action.delete',
                 tokens: tokens,
                 onTap: () {
                   final repo = ref.read(resonanceRepositoryProvider);
@@ -172,6 +178,7 @@ class AudioEntryActionSheet extends ConsumerWidget {
               _ActionItem(
                 svgPath: AppIcons.delete,
                 label: '移除音频',
+                semanticsIdentifier: 'resonance.audio.action.remove-from-collection',
                 tokens: tokens,
                 onTap: () {
                   final repo = ref.read(resonanceRepositoryProvider);
@@ -544,18 +551,21 @@ class _ActionItem extends StatelessWidget {
     required this.label,
     required this.tokens,
     required this.onTap,
+    this.semanticsIdentifier,
   });
 
   final String? svgPath;
   final String label;
   final PlayerAppearanceTokens tokens;
   final VoidCallback onTap;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
       label: label,
+      identifier: semanticsIdentifier,
       child: ExcludeSemantics(
         child: ListTile(
           leading:
