@@ -1,0 +1,91 @@
+import 'dart:async';
+
+import '../logging/app_logger.dart';
+import 'session_lifecycle.dart';
+
+/// A service that owns user-scoped work needing explicit session cleanup.
+///
+/// Implementations must be idempotent. They should stop their producers and
+/// cancel subscriptions, but must not reactivate output during termination.
+abstract interface class SessionParticipant {
+  String get sessionParticipantName;
+
+  Future<void> terminateSession(SessionTermination termination);
+}
+
+typedef SessionParticipantErrorReporter =
+    void Function(
+      SessionParticipant participant,
+      Object error,
+      StackTrace stackTrace,
+    );
+
+/// Runs every session participant after the lifecycle has closed its gate.
+///
+/// Participants run in registration order. Failure in one participant is
+/// isolated so local cleanup still reaches every other participant and the
+/// lifecycle always completes as anonymous.
+class SessionShutdownCoordinator {
+  SessionShutdownCoordinator({
+    required SessionLifecycle lifecycle,
+    required List<SessionParticipant> participants,
+    SessionParticipantErrorReporter? onParticipantError,
+  }) : _lifecycle = lifecycle,
+       _participants = List<SessionParticipant>.unmodifiable(participants),
+       _onParticipantError = onParticipantError;
+
+  final SessionLifecycle _lifecycle;
+  final List<SessionParticipant> _participants;
+  final SessionParticipantErrorReporter? _onParticipantError;
+
+  SessionTermination? _runningTermination;
+
+  /// Terminates the active session and returns the shared operation future.
+  ///
+  /// [SessionLifecycle.beginTermination] closes the output gate before any
+  /// participant receives control. Concurrent callers receive the same future
+  /// and do not execute the participant list a second time.
+  Future<void> terminate(SessionTerminationReason reason) {
+    final termination = _lifecycle.beginTermination(reason);
+    if (!_lifecycle.isCurrentTermination(termination)) {
+      return termination.completion;
+    }
+    if (identical(_runningTermination, termination)) {
+      return termination.completion;
+    }
+
+    _runningTermination = termination;
+    unawaited(_runTermination(termination));
+    return termination.completion;
+  }
+
+  Future<void> _runTermination(SessionTermination termination) async {
+    try {
+      for (final participant in _participants) {
+        try {
+          await participant.terminateSession(termination);
+        } catch (error, stackTrace) {
+          _reportParticipantError(participant, error, stackTrace);
+        }
+      }
+    } finally {
+      _lifecycle.completeTermination(termination);
+      if (identical(_runningTermination, termination)) {
+        _runningTermination = null;
+      }
+    }
+  }
+
+  void _reportParticipantError(
+    SessionParticipant participant,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    AppLogger().error(
+      '[SessionShutdown] participant ${participant.sessionParticipantName} failed',
+      error: error,
+      stackTrace: stackTrace,
+    );
+    _onParticipantError?.call(participant, error, stackTrace);
+  }
+}

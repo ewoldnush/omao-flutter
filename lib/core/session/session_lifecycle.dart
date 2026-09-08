@@ -160,6 +160,14 @@ class SessionLifecycle {
     return operation;
   }
 
+  /// Whether [operation] is the termination currently owning this lifecycle.
+  ///
+  /// This lets the shutdown coordinator distinguish a newly created operation
+  /// from an already anonymous lifecycle without exposing mutable internals.
+  bool isCurrentTermination(SessionTermination operation) {
+    return identical(_inFlightTermination?.operation, operation);
+  }
+
   /// Marks [operation] complete and enters the anonymous state.
   ///
   /// A stale completion is ignored, preserving a newer lifecycle transition.
