@@ -5,6 +5,7 @@ import 'package:archive/archive_io.dart';
 import 'package:charset_converter/charset_converter.dart';
 import 'package:enough_convert/enough_convert.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
@@ -643,13 +644,12 @@ class ImportService {
             String path,
             int rulePriority,
             int extensionRank,
-            int originalIndex,
           })
         >[];
 
     for (var index = 0; index < candidates.length; index++) {
       final candidate = candidates[index];
-      final candidateBaseName = _baseName(candidate);
+      final candidateBaseName = _resourceBaseName(candidate);
       final rulePriority = _matchRulePriority(mediaBaseName, candidateBaseName);
       if (rulePriority == null) continue;
 
@@ -664,7 +664,6 @@ class ImportService {
         path: candidate,
         rulePriority: rulePriority,
         extensionRank: extensionRank == -1 ? 999 : extensionRank,
-        originalIndex: index,
       ));
     }
 
@@ -679,11 +678,21 @@ class ImportService {
       final byExtension = a.extensionRank.compareTo(b.extensionRank);
       if (byExtension != 0) return byExtension;
 
-      return a.originalIndex.compareTo(b.originalIndex);
+      final byFileName = p.basename(a.path).compareTo(p.basename(b.path));
+      if (byFileName != 0) return byFileName;
+
+      return a.path.compareTo(b.path);
     });
 
     return matches.first.path;
   }
+
+  @visibleForTesting
+  String? selectAutomaticResourceMatch({
+    required String mediaBaseName,
+    required List<String> candidates,
+    List<String>? extensionPriority,
+  }) => _takeBestMatch(mediaBaseName, candidates, extensionPriority);
 
   String _baseName(String path) {
     var name = p.basenameWithoutExtension(path);
@@ -698,6 +707,8 @@ class ImportService {
     }
     return name;
   }
+
+  String _resourceBaseName(String path) => p.basenameWithoutExtension(path);
 
   Future<String> _importMediaFile(String mediaPath, String rawTitle) async {
     final ext = p.extension(mediaPath).toLowerCase().replaceFirst('.', '');
@@ -1057,7 +1068,7 @@ class ImportService {
       if (item.isMedia || item.type == ImportPreviewItemType.unsupported) {
         return item;
       }
-      final itemBaseName = _baseName(item.path);
+      final itemBaseName = _resourceBaseName(item.path);
       int? bestPriority;
       int bestIndex = -1;
       for (var i = 0; i < mediaBaseNames.length; i++) {

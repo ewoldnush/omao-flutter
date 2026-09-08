@@ -29,7 +29,7 @@ void main() {
     if (await files.exists()) await files.delete(recursive: true);
   });
 
-  test('all-and-collection entries expose complete display metadata', () async {
+  test('resonance.collection.entry-displays-metadata', () async {
     final entryId = await repository.insertEntry(
       AudioEntry(
         id: 0,
@@ -62,7 +62,32 @@ void main() {
     expect(storedCollection.entryCount, 1);
   });
 
-  test('adding an entry to a collection is idempotent', () async {
+  test('resonance.collection.create-persists', () async {
+    final first = await _createCollection(repository, '第一合集');
+    final second = await _createCollection(repository, '第二合集');
+
+    expect((await repository.getCollection(first))!.title, '第一合集');
+    expect((await repository.getCollection(second))!.title, '第二合集');
+    expect((await repository.getAllCollections()).map((item) => item.id), [
+      first,
+      second,
+    ]);
+  });
+
+  test('resonance.collection.add-entry', () async {
+    final entryId = await _insertEntry(repository, '待添加条目');
+    final collectionId = await _createCollection(repository, '目标合集');
+
+    await repository.addEntryToCollection(entryId, collectionId);
+
+    expect(
+      (await repository.getEntriesForCollection(collectionId))
+          .map((entry) => entry.id),
+      [entryId],
+    );
+  });
+
+  test('resonance.collection.add-entry-idempotent', () async {
     final entryId = await _insertEntry(repository, '重复条目');
     final collectionId = await _createCollection(repository, '去重合集');
 
@@ -76,7 +101,7 @@ void main() {
   });
 
   test(
-    'collection picker state identifies collections already containing entries',
+    'resonance.collection.picker-membership-state',
     () async {
       final first = await _insertEntry(repository, '第一条目');
       final second = await _insertEntry(repository, '第二条目');
@@ -105,7 +130,7 @@ void main() {
   );
 
   test(
-    'batch add adds only missing entries and preserves existing membership',
+    'resonance.collection.batch-add-missing-only',
     () async {
       final first = await _insertEntry(repository, '批量一');
       final second = await _insertEntry(repository, '批量二');
@@ -128,7 +153,7 @@ void main() {
   );
 
   test(
-    'removing from one collection preserves entry and other collections',
+    'resonance.collection.remove-preserves-entry-data',
     () async {
       final entryId = await _insertEntry(repository, '保留条目');
       final first = await _createCollection(repository, '合集一');
@@ -147,7 +172,7 @@ void main() {
     },
   );
 
-  test('deleting a collection removes links but preserves entries', () async {
+  test('resonance.collection.delete-cleans-links', () async {
     final entryId = await _insertEntry(repository, '合集删除后仍存在');
     final collectionId = await _createCollection(repository, '待删除合集');
     await repository.addEntryToCollection(entryId, collectionId);
@@ -160,7 +185,7 @@ void main() {
   });
 
   test(
-    'complete deletion removes media, metadata, and all collection links',
+    'resonance.entry.delete-completely-cleans-media',
     () async {
       final audio = await _createFile(files, 'audio.mp3');
       final cover = await _createFile(files, 'cover.jpg');
@@ -208,7 +233,7 @@ void main() {
   );
 
   test(
-    'renaming an entry is reflected in all and every owning collection',
+    'resonance.entry.rename-propagates',
     () async {
       final entryId = await _insertEntry(repository, '旧名称');
       final first = await _createCollection(repository, '重命名合集一');

@@ -1,0 +1,156 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
+import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
+import 'package:omao_app/features/resonance/application/services/playlist_service.dart';
+import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
+import 'package:omao_app/features/resonance/presentation/screens/player_screen.dart';
+import 'package:omao_app/features/resonance/presentation/widgets/mini_player_bar.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('resonance.player.surface-sync.mini-to-full', (tester) async {
+    final harness = await _pumpPlayerSurfaces(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsLabel('暂停').first);
+    await tester.pump();
+
+    expect(
+      harness.container.read(playerStateNotifierProvider).isPlaying,
+      isFalse,
+    );
+    expect(find.bySemanticsLabel('播放').last, findsOneWidget);
+    expect(harness.audioPlayer.pauseCalls, 1);
+  });
+
+  testWidgets('resonance.player.surface-sync.full-to-mini', (tester) async {
+    final harness = await _pumpPlayerSurfaces(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await harness.container.read(playerStateNotifierProvider.notifier).pause();
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsLabel('播放').last);
+    await tester.pump();
+
+    expect(
+      harness.container.read(playerStateNotifierProvider).isPlaying,
+      isTrue,
+    );
+    expect(find.bySemanticsLabel('暂停').first, findsOneWidget);
+    expect(harness.audioPlayer.playCalls, 2);
+  });
+}
+
+Future<_PlayerSurfaceHarness> _pumpPlayerSurfaces(WidgetTester tester) async {
+  SharedPreferences.setMockInitialValues({});
+  final audioPlayer = _FakeAudioPlayerService();
+  final playlist = PlaylistService();
+  final container = ProviderContainer(
+    overrides: [
+      audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+      playlistServiceProvider.overrideWithValue(playlist),
+    ],
+  );
+
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [MiniPlayerBar(), Expanded(child: PlayerScreen())],
+          ),
+        ),
+      ),
+    ),
+  );
+  return _PlayerSurfaceHarness(container, audioPlayer);
+}
+
+class _PlayerSurfaceHarness {
+  _PlayerSurfaceHarness(this.container, this.audioPlayer);
+
+  final ProviderContainer container;
+  final _FakeAudioPlayerService audioPlayer;
+
+  Future<void> startPlaying() => container
+      .read(playerStateNotifierProvider.notifier)
+      .playAllEntry(
+        const AudioEntry(id: 1, title: '测试条目', filePath: 'test.mp3'),
+        context: const [AudioEntry(id: 1, title: '测试条目', filePath: 'test.mp3')],
+        playlistTitle: '全部音频',
+      );
+
+  Future<void> dispose() async {
+    container.dispose();
+    await audioPlayer.dispose();
+  }
+}
+
+class _FakeAudioPlayerService extends AudioPlayerService {
+  final _playingController = StreamController<bool>.broadcast();
+  int playCalls = 0;
+  int pauseCalls = 0;
+
+  @override
+  Stream<bool> get playingStream => _playingController.stream;
+
+  @override
+  Stream<Duration> get positionStream => const Stream.empty();
+
+  @override
+  Stream<Duration?> get durationStream => const Stream.empty();
+
+  @override
+  Stream<void> get completionStream => const Stream.empty();
+
+  @override
+  Stream<Object> get playbackErrorStream => const Stream.empty();
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<Duration?> setSource(
+    AudioEntry entry, {
+    bool skipValidation = false,
+  }) async => null;
+
+  @override
+  Future<void> play() async {
+    playCalls++;
+    _playingController.add(true);
+  }
+
+  @override
+  Future<void> pause() async {
+    pauseCalls++;
+    _playingController.add(false);
+  }
+
+  @override
+  Future<void> stop() async {
+    _playingController.add(false);
+  }
+
+  @override
+  Future<void> setSingleTrackLooping(bool enabled) async {}
+
+  @override
+  void setSkipHandlers({
+    void Function()? onSkipToNext,
+    void Function()? onSkipToPrevious,
+  }) {}
+
+  @override
+  Future<void> dispose() => _playingController.close();
+}

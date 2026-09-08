@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -128,26 +128,35 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   /// 从本地 SharedPreferences 读取上次保存的播放模式,
   /// 同步到 PlaylistService 与 AudioPlayer 的单曲循环 flag。
   Future<void> _restorePersistedRepeatMode() async {
-    final mode = await PlaySettingsStorage().getRepeatMode();
     final playlistSvc = ref.read(playlistServiceProvider);
-    if (playlistSvc.currentPlaylist.repeatMode == mode) return;
-    playlistSvc.setRepeatMode(mode);
-    await ref
-        .read(audioPlayerServiceProvider)
-        .setSingleTrackLooping(mode == RepeatMode.single);
+    // 恢复是异步的。保存启动时的模式，以免恢复完成前用户或业务代码
+    // 已选择了新的模式，却被过期的本地偏好覆盖。
+    final initialMode = playlistSvc.currentPlaylist.repeatMode;
+    final mode = await PlaySettingsStorage().getRepeatMode();
+    if (playlistSvc.currentPlaylist.repeatMode != initialMode) return;
+    await setRepeatMode(mode, persist: false);
   }
 
-  Future<void> playEntry(AudioEntry entry, {List<AudioEntry>? context}) async {
+  Future<void> playEntry(
+    AudioEntry entry, {
+    List<AudioEntry>? context,
+    List<AudioEntry>? allEntries,
+  }) async {
     if (context != null) {
       await playCollectionEntry(entry, context: context, playlistTitle: '合集播放');
       return;
     }
 
-    await playAllEntry(entry, playlistTitle: '全部音频');
+    await playAllEntry(
+      entry,
+      context: allEntries?.isNotEmpty == true ? allEntries! : [entry],
+      playlistTitle: '全部音频',
+    );
   }
 
   Future<void> playAllEntry(
     AudioEntry entry, {
+    required List<AudioEntry> context,
     required String playlistTitle,
   }) async {
     final audioPlayer = ref.read(audioPlayerServiceProvider);
@@ -158,7 +167,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     if (state.currentEntry?.id == entry.id) {
       // Still update the playlist so position/context is correct,
       // but don't reload the audio source.
-      playlistSvc.playEntryFromAll(entry);
+      playlistSvc.playEntryFromAll(entry, context);
       state = state.copyWith(playlistTitle: playlistTitle);
       await audioPlayer.setSingleTrackLooping(
         playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
@@ -171,7 +180,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     await audioPlayer.initialize();
 
-    playlistSvc.playEntryFromAll(entry);
+    playlistSvc.playEntryFromAll(entry, context);
 
     state = state.copyWith(playlistTitle: playlistTitle);
     await audioPlayer.setSingleTrackLooping(
@@ -249,13 +258,26 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     }
   }
 
+  /// 唯一的循环模式写入口：播放列表、底层播放器和持久化偏好必须同步。
+  Future<void> setRepeatMode(RepeatMode mode, {bool persist = true}) async {
+    final playlistSvc = ref.read(playlistServiceProvider);
+    if (playlistSvc.currentPlaylist.repeatMode != mode) {
+      playlistSvc.setRepeatMode(mode);
+    }
+    await ref
+        .read(audioPlayerServiceProvider)
+        .setSingleTrackLooping(mode == RepeatMode.single);
+    if (persist) {
+      await PlaySettingsStorage().setRepeatMode(mode);
+    }
+  }
+
   RepeatMode cycleRepeatMode() {
-    final mode = ref.read(playlistServiceProvider).cycleRepeatMode();
-    unawaited(
-      ref
-          .read(audioPlayerServiceProvider)
-          .setSingleTrackLooping(mode == RepeatMode.single),
-    );
+    const modes = RepeatMode.values;
+    final current =
+        ref.read(playlistServiceProvider).currentPlaylist.repeatMode;
+    final mode = modes[(modes.indexOf(current) + 1) % modes.length];
+    unawaited(setRepeatMode(mode));
     return mode;
   }
 
