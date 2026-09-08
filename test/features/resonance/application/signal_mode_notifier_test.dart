@@ -166,6 +166,80 @@ void main() {
   });
 
   test(
+    'signal.mode.bluetooth-stop.never-restores-preset-strength-automatically',
+    () async {
+      final mode = harness.mode;
+      expect(mode.setPresetSwingIntensity(66), isTrue);
+      expect(harness.player.isPlaying, isTrue);
+      await _flush();
+
+      harness.manager.emit(BleConnectionState.disconnected);
+      await _flush();
+
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.off,
+      );
+      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        0,
+      );
+      expect(harness.player.isPlaying, isFalse);
+
+      // Audio/player-state changes are automatic events; after Bluetooth has
+      // stopped, they must not recreate preset output or restore its strength.
+      harness.playerState.setPlaying(true);
+      await _flush();
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        0,
+      );
+      expect(harness.player.isPlaying, isFalse);
+      expect(harness.arbitrator.authorizedSource, isNull);
+    },
+  );
+
+  test(
+    'signal.mode.bluetooth-stop.never-restores-sync-strength-automatically',
+    () async {
+      final mode = harness.mode;
+      await mode.setMode(SignalMode.resonance);
+      expect(mode.setResonanceVibrationIntensity(66), isTrue);
+      harness.playerState.setPlaying(true);
+      await _flush();
+      final resumeCallsBeforeStop = harness.sync.resumeCalls;
+
+      harness.manager.emit(BleConnectionState.degraded);
+      await _flush();
+
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.off,
+      );
+      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(harness.container.read(resonanceIntensityNotifierProvider), (
+        swing: 0,
+        vibration: 0,
+      ));
+      expect(harness.sync.stopCalls, greaterThanOrEqualTo(1));
+
+      // A playback transition after Bluetooth stop is not a user action and
+      // must not resume synchronization or recreate its strength.
+      harness.playerState
+        ..setPlaying(false)
+        ..setPlaying(true);
+      await _flush();
+      expect(harness.sync.resumeCalls, resumeCallsBeforeStop);
+      expect(harness.container.read(resonanceIntensityNotifierProvider), (
+        swing: 0,
+        vibration: 0,
+      ));
+      expect(harness.arbitrator.authorizedSource, isNull);
+    },
+  );
+
+  test(
     'controller.waveform.selection-is-shared-between-controller-and-resonance',
     () {
       const swing = Waveform(
@@ -416,6 +490,8 @@ class _TestBleConnectionManager extends BleConnectionManager {
 
   @override
   Stream<BleConnectionState> get connectionStateStream => _states.stream;
+
+  void emit(BleConnectionState state) => _states.add(state);
 
   @override
   Future<bool> writePayload(
