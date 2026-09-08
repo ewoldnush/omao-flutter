@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
@@ -68,33 +69,13 @@ void main() {
   testWidgets('controller.resonance.preset-state.player-panel-to-controller', (
     tester,
   ) async {
-    final harness = _CrossSurfaceHarness();
+    final harness = _CrossSurfaceHarness(includeSecondaryFavorites: true);
     _registerHarnessTearDown(tester, harness);
     await _setSurfaceSize(tester);
 
     await harness.pumpPlayerPanel(tester);
     await _openDevicePanel(tester);
-    await harness.container
-        .read(signalModeNotifierProvider.notifier)
-        .setMode(SignalMode.preset);
-    await tester.pump();
-    final switchPreset = find.bySemanticsLabel('切换预设').first;
-    await tester.ensureVisible(switchPreset);
-    await tester.drag(
-      find.descendant(
-        of: find.byType(PlayerBottomDevicePanel),
-        matching: find.byType(SingleChildScrollView),
-      ),
-      const Offset(0, -220),
-    );
-    await tester.pump();
-    final switchTap = find.descendant(
-      of: switchPreset,
-      matching: find.byType(GestureDetector),
-    );
-    expect(switchTap, findsOneWidget);
-    tester.widget<GestureDetector>(switchTap).onTap!.call();
-    await tester.pumpAndSettle();
+    await _openPresetSelection(tester, harness);
 
     await tester.tap(find.text(harness.swingB.name).last);
     await tester.tap(find.text(harness.vibrationB.name).last);
@@ -119,10 +100,42 @@ void main() {
 
     expect(find.text(harness.swingB.name), findsOneWidget);
     expect(find.text(harness.vibrationB.name), findsOneWidget);
+    expect(
+      _isSelected(tester, find.bySemanticsLabel(harness.swingB.name)),
+      isTrue,
+    );
+    expect(
+      _isSelected(tester, find.bySemanticsLabel(harness.vibrationB.name)),
+      isTrue,
+    );
+    expect(harness.controllerState.selectedSwingWaveform, harness.swingB);
+    expect(
+      harness.controllerState.selectedVibrationWaveform,
+      harness.vibrationB,
+    );
+    expect(harness.controllerState.swingIntensity, 100);
+    expect(harness.controllerState.vibrationIntensity, 66);
     expect(harness.player.swingWaveform, harness.swingB);
     expect(harness.player.vibrationWaveform, harness.vibrationB);
     expect(harness.player.isPlaying, isTrue);
     await harness.stopOutput(tester);
+  });
+
+  testWidgets('controller.resonance.preset-candidates.matches-favorite-slots', (
+    tester,
+  ) async {
+    final harness = _CrossSurfaceHarness();
+    _registerHarnessTearDown(tester, harness);
+    await _setSurfaceSize(tester);
+
+    await harness.pumpPlayerPanel(tester);
+    await _openDevicePanel(tester);
+    await _openPresetSelection(tester, harness);
+
+    expect(find.text(harness.swingA.name), findsAtLeastNWidgets(1));
+    expect(find.text(harness.vibrationA.name), findsAtLeastNWidgets(1));
+    expect(find.text(harness.swingB.name), findsNothing);
+    expect(find.text(harness.vibrationB.name), findsNothing);
   });
 
   testWidgets('controller.resonance.preset-state.channels-remain-independent', (
@@ -225,6 +238,36 @@ Future<void> _openDevicePanel(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 300));
 }
 
+Future<void> _openPresetSelection(
+  WidgetTester tester,
+  _CrossSurfaceHarness harness,
+) async {
+  await harness.container
+      .read(signalModeNotifierProvider.notifier)
+      .setMode(SignalMode.preset);
+  await tester.pump();
+  final switchPreset = find.bySemanticsLabel('切换预设').first;
+  await tester.ensureVisible(switchPreset);
+  await tester.drag(
+    find.descendant(
+      of: find.byType(PlayerBottomDevicePanel),
+      matching: find.byType(SingleChildScrollView),
+    ),
+    const Offset(0, -220),
+  );
+  await tester.pump();
+  final switchTap = find.descendant(
+    of: switchPreset,
+    matching: find.byType(GestureDetector),
+  );
+  expect(switchTap, findsOneWidget);
+  tester.widget<GestureDetector>(switchTap).onTap!.call();
+  await tester.pumpAndSettle();
+}
+
+bool _isSelected(WidgetTester tester, Finder finder) =>
+    tester.getSemantics(finder).hasFlag(SemanticsFlag.isSelected);
+
 List<String?> _strengthLabels(WidgetTester tester) => [
   for (final slider in find.byType(ScalingSlider).evaluate())
     tester.getSemantics(find.byWidget(slider.widget)).value,
@@ -244,7 +287,7 @@ bool _isIdlePayload(String payload) =>
     payload.length >= 6 && payload.substring(0, 6) == '000000';
 
 class _CrossSurfaceHarness {
-  _CrossSurfaceHarness()
+  _CrossSurfaceHarness({this.includeSecondaryFavorites = false})
     : database = TestDatabase(),
       manager = _RecordingBleConnectionManager() {
     repository = ControllerRepositoryImpl(
@@ -278,6 +321,20 @@ class _CrossSurfaceHarness {
               index: 0,
               waveformId: vibrationA.id,
             ),
+            if (includeSecondaryFavorites)
+              FavoriteSlot(
+                channel: WaveformChannel.swing,
+                page: 0,
+                index: 1,
+                waveformId: swingB.id,
+              ),
+            if (includeSecondaryFavorites)
+              FavoriteSlot(
+                channel: WaveformChannel.vibration,
+                page: 0,
+                index: 1,
+                waveformId: vibrationB.id,
+              ),
           ],
         ),
         bleConnectionManagerProvider.overrideWithValue(manager),
@@ -301,6 +358,7 @@ class _CrossSurfaceHarness {
   }
 
   final TestDatabase database;
+  final bool includeSecondaryFavorites;
   final _RecordingBleConnectionManager manager;
   late final ControllerRepositoryImpl repository;
   late final BleSignalArbitrator arbitrator;

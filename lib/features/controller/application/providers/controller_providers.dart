@@ -142,6 +142,13 @@ WaveformPlayerService waveformPlayerService(Ref ref) {
 
 @riverpod
 class ControllerStateNotifier extends _$ControllerStateNotifier {
+  // A preset selected from the resonance surface is allowed to be outside the
+  // controller's favorite slots. Keep that explicit choice while it remains a
+  // valid waveform; a selection that used to be a favorite still falls back
+  // when its slot is removed.
+  bool _preserveExplicitNonFavoriteSwingSelection = false;
+  bool _preserveExplicitNonFavoriteVibrationSelection = false;
+
   @override
   ControllerUiState build() {
     ref.keepAlive();
@@ -180,12 +187,15 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     final nextSwingWaveform = _resolveCurrentOrDefaultWaveform(
       channel: WaveformChannel.swing,
       currentWaveform: state.selectedSwingWaveform,
+      preserveExplicitNonFavorite: _preserveExplicitNonFavoriteSwingSelection,
       slots: slots,
       waveforms: allWaveforms,
     );
     final nextVibrationWaveform = _resolveCurrentOrDefaultWaveform(
       channel: WaveformChannel.vibration,
       currentWaveform: state.selectedVibrationWaveform,
+      preserveExplicitNonFavorite:
+          _preserveExplicitNonFavoriteVibrationSelection,
       slots: slots,
       waveforms: allWaveforms,
     );
@@ -221,14 +231,16 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   Waveform? _resolveCurrentOrDefaultWaveform({
     required WaveformChannel channel,
     required Waveform? currentWaveform,
+    required bool preserveExplicitNonFavorite,
     required List<domain.FavoriteSlot> slots,
     required List<Waveform> waveforms,
   }) {
     if (currentWaveform != null) {
-      final stillExists = slots.any(
+      final isStillFavorite = slots.any(
         (slot) =>
             slot.channel == channel && slot.waveformId == currentWaveform.id,
       );
+      final hasFavoriteInChannel = slots.any((slot) => slot.channel == channel);
       final currentInChannel =
           waveforms
               .where(
@@ -238,7 +250,9 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
                     waveform.name.trim().isNotEmpty,
               )
               .firstOrNull;
-      if (stillExists && currentInChannel != null) {
+      if (currentInChannel != null &&
+          (isStillFavorite ||
+              (preserveExplicitNonFavorite && hasFavoriteInChannel))) {
         return currentInChannel;
       }
     }
@@ -292,6 +306,8 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       'ControllerStateNotifier: select swing waveform '
       'id=${waveform.id} name=${waveform.name}',
     );
+    _preserveExplicitNonFavoriteSwingSelection =
+        _isExplicitNonFavoriteSelection(waveform);
     state = state.copyWith(
       selectedSwingWaveform: waveform,
       lastSelectedPage: state.selectedPage,
@@ -304,11 +320,25 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       'ControllerStateNotifier: select vibration waveform '
       'id=${waveform.id} name=${waveform.name}',
     );
+    _preserveExplicitNonFavoriteVibrationSelection =
+        _isExplicitNonFavoriteSelection(waveform);
     state = state.copyWith(
       selectedVibrationWaveform: waveform,
       lastSelectedPage: state.selectedPage,
     );
     _updatePlayer();
+  }
+
+  bool _isExplicitNonFavoriteSelection(Waveform waveform) {
+    final slots = ref.read(favoriteSlotsProvider).valueOrNull;
+    if (slots == null) {
+      return false;
+    }
+    final channelSlots = slots.where(
+      (slot) => slot.channel == waveform.channel,
+    );
+    return channelSlots.isNotEmpty &&
+        !channelSlots.any((slot) => slot.waveformId == waveform.id);
   }
 
   void setSwingIntensity(int value) {
