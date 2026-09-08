@@ -19,9 +19,9 @@ import '../../application/providers/resonance_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
 import '../../application/services/import_service.dart';
 import '../../application/services/media_support.dart';
+import '../../application/services/resource_replacement_service.dart';
 import '../../application/services/subtitle_service.dart';
 import '../../domain/models/audio_entry.dart';
-import '../../domain/models/subtitle.dart';
 import '../../domain/repositories/resonance_repository.dart';
 import 'import_instruction_sheet.dart';
 
@@ -47,7 +47,7 @@ class SubtitleCoverImportSheet extends ConsumerStatefulWidget {
     );
     return showModalBottomSheet(
       context: context,
-      backgroundColor: tokens.sheetBackground,//当前弹框页面的背景
+      backgroundColor: tokens.sheetBackground, //当前弹框页面的背景
       builder:
           (_) => SubtitleCoverImportSheet(
             entry: entry,
@@ -91,53 +91,20 @@ class SubtitleCoverImportSheet extends ConsumerStatefulWidget {
       final destPath = await _copyFileToImportDir(importDir, pickedFile);
       final repo = ref.read(resonanceRepositoryProvider);
       final subtitleService = ref.read(subtitleServiceProvider);
-
-      // Validate
-      final content = await subtitleService.readTextFile(destPath);
-      if (content.trim().isEmpty) {
-        throw Exception('字幕文件为空');
-      }
-
-      // Delete existing subtitles
-      final existing = await repo.getSubtitlesForEntry(entryId);
-      for (final sub in existing) {
-        final f = File(sub.filePath);
-        if (await f.exists()) await f.delete();
-      }
-      await repo.deleteSubtitlesForEntry(entryId);
-
-      // Insert new subtitle
-      final subtitleExt =
-          p.extension(destPath).toLowerCase().replaceFirst('.', '');
-      final format =
-          SubtitleFormat.values.where((f) => f.name == subtitleExt).firstOrNull ??
-          SubtitleFormat.srt;
-      await repo.insertSubtitle(
-        SubtitleRef(
-          id: 0,
-          entryId: entryId,
-          language: 'default',
-          filePath: destPath,
-          format: format,
-        ),
-      );
+      await ResourceReplacementService(
+        repository: repo,
+        subtitleService: subtitleService,
+      ).replaceSubtitle(entryId: entryId, newPath: destPath);
 
       // Refresh subtitle in player
       ref.invalidate(currentSubtitleNotifierProvider);
 
       if (context.mounted) {
-        TopBannerToast.show(
-          context,
-          message: '字幕导入成功',
-          isError: false,
-        );
+        TopBannerToast.show(context, message: '字幕导入成功', isError: false);
       }
     } catch (e) {
       if (context.mounted) {
-        TopBannerToast.show(
-          context,
-          message: e.errorDisplayMessage,
-        );
+        TopBannerToast.show(context, message: e.errorDisplayMessage);
       }
     }
   }
@@ -227,8 +194,12 @@ class _SubtitleCoverImportSheetState
               ),
             ),
             const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 20, vertical: 0),
-                child: Divider(height: 1, thickness: 0.5, color: Color(0x44FFFFFF)),
+              padding: EdgeInsets.symmetric(horizontal: 20, vertical: 0),
+              child: Divider(
+                height: 1,
+                thickness: 0.5,
+                color: Color(0x44FFFFFF),
+              ),
             ),
             const SizedBox(height: 8),
             _ImportOption(
@@ -348,11 +319,17 @@ class _SubtitleCoverImportSheetState
 
       switch (type) {
         case _ManualImportType.subtitle:
-          await _replaceSubtitles(repo, destPath, subtitleService);
+          await ResourceReplacementService(
+            repository: repo,
+            subtitleService: subtitleService,
+          ).replaceSubtitle(entryId: entry.id, newPath: destPath);
           resourceRefreshTick.state++;
           break;
         case _ManualImportType.script:
-          await _replaceScript(repo, destPath);
+          await ResourceReplacementService(
+            repository: repo,
+            subtitleService: subtitleService,
+          ).replaceScript(entryId: entry.id, newPath: destPath);
           resourceRefreshTick.state++;
           break;
         case _ManualImportType.cover:
@@ -374,81 +351,6 @@ class _SubtitleCoverImportSheetState
         shouldResume: resumePlaybackAfterPicker,
       );
     }
-  }
-
-  Future<void> _replaceSubtitles(
-    ResonanceRepository repo,
-    String destPath,
-    SubtitleService subtitleService,
-  ) async {
-    await _validateSubtitleFile(destPath, subtitleService);
-
-    final existingSubs = await repo.getSubtitlesForEntry(entry.id);
-    for (final sub in existingSubs) {
-      await _deleteFileIfExists(sub.filePath);
-    }
-    await repo.deleteSubtitlesForEntry(entry.id);
-
-    final ext = p.extension(destPath).toLowerCase().replaceFirst('.', '');
-    final format =
-        SubtitleFormat.values.where((f) => f.name == ext).firstOrNull ??
-        SubtitleFormat.srt;
-
-    await repo.insertSubtitle(
-      SubtitleRef(
-        id: 0,
-        entryId: entry.id,
-        language: 'default',
-        filePath: destPath,
-        format: format,
-      ),
-    );
-  }
-
-  Future<void> _validateSubtitleFile(
-    String path,
-    SubtitleService subtitleService,
-  ) async {
-    final content = await subtitleService.readTextFile(path);
-    if (content.trim().isEmpty) {
-      throw Exception('字幕文件为空');
-    }
-
-    final ext = p.extension(path).toLowerCase().replaceFirst('.', '');
-    final format =
-        SubtitleFormat.values.where((f) => f.name == ext).firstOrNull;
-    if (format == null) {
-      throw Exception('不支持的字幕格式: .$ext');
-    }
-
-    try {
-      final parsed = subtitleService.parse(
-        SubtitleRef(
-          id: 0,
-          entryId: entry.id,
-          language: 'default',
-          filePath: path,
-          format: format,
-        ),
-        content,
-      );
-      if (parsed.cues.isEmpty) {
-        throw Exception('字幕内容为空或格式不受支持');
-      }
-    } on Exception {
-      rethrow;
-    } catch (_) {
-      throw Exception('字幕解析失败，请检查字幕格式或编码');
-    }
-  }
-
-  Future<void> _replaceScript(ResonanceRepository repo, String destPath) async {
-    final existingScriptPath = await repo.getScriptFilePathForEntry(entry.id);
-    if (existingScriptPath != null) {
-      await _deleteFileIfExists(existingScriptPath);
-    }
-    await repo.deleteScriptFilesForEntry(entry.id);
-    await repo.insertScriptFile(entry.id, destPath);
   }
 
   Future<void> _replaceCover(
@@ -601,7 +503,10 @@ class _ImportOption extends StatelessWidget {
               onTap: onTap,
               borderRadius: BorderRadius.circular(12),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
                 child: Row(
                   children: [
                     AppIcons.icon(
