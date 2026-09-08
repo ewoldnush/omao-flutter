@@ -644,7 +644,6 @@ class ImportService {
             String path,
             int rulePriority,
             int extensionRank,
-            int originalIndex,
           })
         >[];
 
@@ -665,7 +664,6 @@ class ImportService {
         path: candidate,
         rulePriority: rulePriority,
         extensionRank: extensionRank == -1 ? 999 : extensionRank,
-        originalIndex: index,
       ));
     }
 
@@ -680,7 +678,10 @@ class ImportService {
       final byExtension = a.extensionRank.compareTo(b.extensionRank);
       if (byExtension != 0) return byExtension;
 
-      return a.originalIndex.compareTo(b.originalIndex);
+      final byFileName = p.basename(a.path).compareTo(p.basename(b.path));
+      if (byFileName != 0) return byFileName;
+
+      return a.path.compareTo(b.path);
     });
 
     return matches.first.path;
