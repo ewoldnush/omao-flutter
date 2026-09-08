@@ -52,9 +52,19 @@ class CollectionActionSheet extends ConsumerWidget {
                   ),
                   title: const Text('重命名'),
                   onTap: () {
+                    // bottom sheet 关闭后本 ConsumerWidget 会立即 dispose；异步
+                    // 重命名完成时不能再使用它的 WidgetRef，提前保留容器即可。
+                    final container = ProviderScope.containerOf(
+                      context,
+                      listen: false,
+                    );
                     final service = ref.read(collectionServiceProvider);
                     Navigator.of(context).pop();
-                    _showRenameDialog(context, ref: ref, service: service);
+                    _showRenameDialog(
+                      context,
+                      container: container,
+                      service: service,
+                    );
                   },
                 ),
               ),
@@ -73,9 +83,19 @@ class CollectionActionSheet extends ConsumerWidget {
                   ),
                   title: const Text('删除合集'),
                   onTap: () {
+                    // 同重命名：确认弹窗结束时 action sheet 已释放，刷新 provider
+                    // 必须使用关闭前捕获的 ProviderContainer。
+                    final container = ProviderScope.containerOf(
+                      context,
+                      listen: false,
+                    );
                     final service = ref.read(collectionServiceProvider);
                     Navigator.of(context).pop();
-                    _showDeleteDialog(context, ref: ref, service: service);
+                    _showDeleteDialog(
+                      context,
+                      container: container,
+                      service: service,
+                    );
                   },
                 ),
               ),
@@ -120,7 +140,7 @@ class CollectionActionSheet extends ConsumerWidget {
 
   void _showRenameDialog(
     BuildContext context, {
-    required WidgetRef ref,
+    required ProviderContainer container,
     required CollectionService service,
   }) async {
     final newTitle = await CreateCollectionDialog.show(
@@ -138,12 +158,12 @@ class CollectionActionSheet extends ConsumerWidget {
       excludeTitle: collection.title,
     );
     await service.updateCollection(collection.copyWith(title: uniqueTitle));
-    ref.invalidate(collectionsProvider);
+    container.invalidate(collectionsProvider);
   }
 
   void _showDeleteDialog(
     BuildContext context, {
-    required WidgetRef ref,
+    required ProviderContainer container,
     required CollectionService service,
   }) async {
     final confirmed = await showOmaoConfirmDialog(
@@ -156,7 +176,7 @@ class CollectionActionSheet extends ConsumerWidget {
       return;
     }
     await service.deleteCollection(collection.id);
-    ref.invalidate(collectionsProvider);
+    container.invalidate(collectionsProvider);
   }
 
   Future<void> _pickCover({
