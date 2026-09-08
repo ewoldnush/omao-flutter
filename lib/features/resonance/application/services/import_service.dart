@@ -649,7 +649,7 @@ class ImportService {
 
     for (var index = 0; index < candidates.length; index++) {
       final candidate = candidates[index];
-      final candidateBaseName = _baseName(candidate);
+      final candidateBaseName = _resourceBaseName(candidate);
       final rulePriority = _matchRulePriority(mediaBaseName, candidateBaseName);
       if (rulePriority == null) continue;
 
@@ -707,6 +707,8 @@ class ImportService {
     }
     return name;
   }
+
+  String _resourceBaseName(String path) => p.basenameWithoutExtension(path);
 
   Future<String> _importMediaFile(String mediaPath, String rawTitle) async {
     final ext = p.extension(mediaPath).toLowerCase().replaceFirst('.', '');
@@ -1066,7 +1068,7 @@ class ImportService {
       if (item.isMedia || item.type == ImportPreviewItemType.unsupported) {
         return item;
       }
-      final itemBaseName = _baseName(item.path);
+      final itemBaseName = _resourceBaseName(item.path);
       int? bestPriority;
       int bestIndex = -1;
       for (var i = 0; i < mediaBaseNames.length; i++) {
