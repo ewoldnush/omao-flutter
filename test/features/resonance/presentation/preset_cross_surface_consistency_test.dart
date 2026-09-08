@@ -1,0 +1,466 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/platform/background_device_control_bridge.dart';
+import 'package:omao_app/core/theme/appearance/app_appearance_mode.dart';
+import 'package:omao_app/core/theme/appearance/appearance_tokens.dart';
+import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/providers/background_device_control_providers.dart';
+import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
+import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
+import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
+import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
+import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
+import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
+import 'package:omao_app/features/resonance/domain/models/player_state.dart';
+import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_device_panel.dart';
+import 'package:omao_app/shared/widgets/scaling_slider.dart';
+
+import '../../../support/test_database.dart';
+
+void main() {
+  setUp(() => TestWidgetsFlutterBinding.ensureInitialized());
+
+  testWidgets('controller.resonance.preset-state.controller-to-player-panel', (
+    tester,
+  ) async {
+    final harness = _CrossSurfaceHarness();
+    _registerHarnessTearDown(tester, harness);
+    await _setSurfaceSize(tester);
+
+    await harness.pumpController(tester);
+    await tester.pump();
+    _activatePreset(harness, swingIntensity: 66, vibrationIntensity: 33);
+    await tester.pump();
+
+    expect(find.text(harness.swingA.name), findsOneWidget);
+    expect(find.text(harness.vibrationA.name), findsOneWidget);
+    expect(harness.modeState, SignalMode.preset);
+    expect(harness.player.isPlaying, isTrue);
+
+    await harness.pumpPlayerPanel(tester);
+    await _openDevicePanel(tester);
+
+    expect(find.text(harness.swingA.name), findsOneWidget);
+    expect(find.text(harness.vibrationA.name), findsOneWidget);
+    expect(_strengthLabels(tester), ['中', '弱']);
+    expect(harness.modeState, SignalMode.preset);
+    expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+    expect(harness.player.isPlaying, isTrue);
+    expect(harness.controllerState.swingIntensity, 66);
+    expect(harness.controllerState.vibrationIntensity, 33);
+    await harness.stopOutput(tester);
+  });
+
+  testWidgets('controller.resonance.preset-state.player-panel-to-controller', (
+    tester,
+  ) async {
+    final harness = _CrossSurfaceHarness();
+    _registerHarnessTearDown(tester, harness);
+    await _setSurfaceSize(tester);
+
+    await harness.pumpPlayerPanel(tester);
+    await _openDevicePanel(tester);
+    await harness.container
+        .read(signalModeNotifierProvider.notifier)
+        .setMode(SignalMode.preset);
+    await tester.pump();
+    final switchPreset = find.bySemanticsLabel('切换预设').first;
+    await tester.ensureVisible(switchPreset);
+    await tester.drag(
+      find.descendant(
+        of: find.byType(PlayerBottomDevicePanel),
+        matching: find.byType(SingleChildScrollView),
+      ),
+      const Offset(0, -220),
+    );
+    await tester.pump();
+    final switchTap = find.descendant(
+      of: switchPreset,
+      matching: find.byType(GestureDetector),
+    );
+    expect(switchTap, findsOneWidget);
+    tester.widget<GestureDetector>(switchTap).onTap!.call();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(harness.swingB.name).last);
+    await tester.tap(find.text(harness.vibrationB.name).last);
+    await tester.tap(find.bySemanticsLabel('完成使用预设'));
+    await tester.pumpAndSettle();
+
+    await _setStrength(tester, sliderIndex: 0, valueIndex: 3);
+    await _setStrength(tester, sliderIndex: 1, valueIndex: 2);
+    await tester.pump();
+
+    expect(harness.controllerState.selectedSwingWaveform, harness.swingB);
+    expect(
+      harness.controllerState.selectedVibrationWaveform,
+      harness.vibrationB,
+    );
+    expect(harness.controllerState.swingIntensity, 100);
+    expect(harness.controllerState.vibrationIntensity, 66);
+    expect(harness.modeState, SignalMode.preset);
+
+    await harness.pumpController(tester);
+    await tester.pump();
+
+    expect(find.text(harness.swingB.name), findsOneWidget);
+    expect(find.text(harness.vibrationB.name), findsOneWidget);
+    expect(harness.player.swingWaveform, harness.swingB);
+    expect(harness.player.vibrationWaveform, harness.vibrationB);
+    expect(harness.player.isPlaying, isTrue);
+    await harness.stopOutput(tester);
+  });
+
+  testWidgets('controller.resonance.preset-state.channels-remain-independent', (
+    tester,
+  ) async {
+    final harness = _CrossSurfaceHarness();
+    _registerHarnessTearDown(tester, harness);
+    await _setSurfaceSize(tester);
+
+    await harness.pumpPlayerPanel(tester);
+    await _openDevicePanel(tester);
+    _activatePreset(harness, swingIntensity: 33, vibrationIntensity: 66);
+    await tester.pump();
+
+    await _setStrength(tester, sliderIndex: 0, valueIndex: 3);
+    await tester.pump();
+
+    expect(harness.controllerState.swingIntensity, 100);
+    expect(harness.controllerState.vibrationIntensity, 66);
+    expect(harness.controllerState.selectedSwingWaveform, harness.swingA);
+    expect(
+      harness.controllerState.selectedVibrationWaveform,
+      harness.vibrationA,
+    );
+    expect(harness.player.swingWaveform, harness.swingA);
+    expect(harness.player.vibrationWaveform, harness.vibrationA);
+
+    await harness.pumpController(tester);
+    await tester.pump();
+    expect(find.text(harness.swingA.name), findsOneWidget);
+    expect(find.text(harness.vibrationA.name), findsOneWidget);
+    await harness.stopOutput(tester);
+  });
+
+  testWidgets(
+    'controller.resonance.preset-state.cross-surface-observation-preserves-output',
+    (tester) async {
+      final harness = _CrossSurfaceHarness();
+      _registerHarnessTearDown(tester, harness);
+      await _setSurfaceSize(tester);
+
+      await harness.pumpController(tester);
+      await tester.pump();
+      _activatePreset(harness, swingIntensity: 66, vibrationIntensity: 33);
+      await tester.pump(const Duration(milliseconds: 220));
+      harness.manager.payloads.clear();
+
+      await harness.pumpPlayerPanel(tester);
+      await _openDevicePanel(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(harness.modeState, SignalMode.preset);
+      expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+      expect(harness.controllerState.selectedSwingWaveform, harness.swingA);
+      expect(
+        harness.controllerState.selectedVibrationWaveform,
+        harness.vibrationA,
+      );
+      expect(harness.controllerState.swingIntensity, 66);
+      expect(harness.controllerState.vibrationIntensity, 33);
+      expect(harness.player.isPlaying, isTrue);
+      expect(
+        harness.manager.payloads.where(_isIdlePayload),
+        isEmpty,
+        reason: '跨页面查看预设不应触发模式切换停止包',
+      );
+      await harness.stopOutput(tester);
+    },
+  );
+}
+
+Future<void> _setSurfaceSize(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(430, 1000));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+}
+
+void _registerHarnessTearDown(
+  WidgetTester tester,
+  _CrossSurfaceHarness harness,
+) {
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await harness.dispose();
+  });
+}
+
+void _activatePreset(
+  _CrossSurfaceHarness harness, {
+  required int swingIntensity,
+  required int vibrationIntensity,
+}) {
+  final mode = harness.container.read(signalModeNotifierProvider.notifier);
+  expect(mode.setPresetSwingIntensity(swingIntensity), isTrue);
+  expect(mode.setPresetVibrationIntensity(vibrationIntensity), isTrue);
+}
+
+Future<void> _openDevicePanel(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('展开设备控制'));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+List<String?> _strengthLabels(WidgetTester tester) => [
+  for (final slider in find.byType(ScalingSlider).evaluate())
+    tester.getSemantics(find.byWidget(slider.widget)).value,
+];
+
+Future<void> _setStrength(
+  WidgetTester tester, {
+  required int sliderIndex,
+  required int valueIndex,
+}) async {
+  final slider = find.byType(Slider).at(sliderIndex);
+  tester.widget<Slider>(slider).onChanged!.call(valueIndex.toDouble());
+  await tester.pump();
+}
+
+bool _isIdlePayload(String payload) =>
+    payload.length >= 6 && payload.substring(0, 6) == '000000';
+
+class _CrossSurfaceHarness {
+  _CrossSurfaceHarness()
+    : database = TestDatabase(),
+      manager = _RecordingBleConnectionManager() {
+    repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    player = WaveformPlayerService(arbitrator);
+    sync = _NoopSignalSyncService(arbitrator);
+    apiClient = _NoRemoteConfigApiClient();
+    container = ProviderContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        waveformsProvider.overrideWith(
+          (ref) async => [swingA, vibrationA, swingB, vibrationB],
+        ),
+        favoriteSlotsProvider.overrideWith(
+          (ref) async => [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: swingA.id,
+            ),
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 0,
+              index: 0,
+              waveformId: vibrationA.id,
+            ),
+          ],
+        ),
+        bleConnectionManagerProvider.overrideWithValue(manager),
+        backgroundDeviceControlBridgeProvider.overrideWithValue(
+          _NoopBackgroundDeviceControlBridge(),
+        ),
+        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+        waveformPlayerServiceProvider.overrideWithValue(player),
+        signalSyncServiceProvider.overrideWithValue(sync),
+        apiClientProvider.overrideWithValue(apiClient),
+        waveformUsageLogServiceProvider.overrideWithValue(
+          WaveformUsageLogService(
+            repository: repository,
+            apiClient: apiClient,
+            bleConnectionManager: manager,
+          ),
+        ),
+        playerStateNotifierProvider.overrideWith(_TestPlayerStateNotifier.new),
+      ],
+    );
+  }
+
+  final TestDatabase database;
+  final _RecordingBleConnectionManager manager;
+  late final ControllerRepositoryImpl repository;
+  late final BleSignalArbitrator arbitrator;
+  late final WaveformPlayerService player;
+  late final _NoopSignalSyncService sync;
+  late final _NoRemoteConfigApiClient apiClient;
+  late final ProviderContainer container;
+
+  final swingA = _waveform(
+    id: 1001,
+    name: '控制器摇摆预设',
+    channel: WaveformChannel.swing,
+  );
+  final vibrationA = _waveform(
+    id: 1002,
+    name: '控制器震动预设',
+    channel: WaveformChannel.vibration,
+  );
+  final swingB = _waveform(
+    id: 1003,
+    name: '共鸣摇摆预设',
+    channel: WaveformChannel.swing,
+  );
+  final vibrationB = _waveform(
+    id: 1004,
+    name: '共鸣震动预设',
+    channel: WaveformChannel.vibration,
+  );
+
+  SignalMode get modeState => container.read(signalModeNotifierProvider);
+
+  ControllerUiState get controllerState =>
+      container.read(controllerStateNotifierProvider);
+
+  Future<void> pumpController(WidgetTester tester) => tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: ControllerScreen()),
+    ),
+  );
+
+  Future<void> pumpPlayerPanel(WidgetTester tester) => tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: Scaffold(
+          body: PlayerBottomDevicePanel(
+            playerTokens: AppearanceTokenCatalog.player(
+              AppAppearanceMode.light,
+            ),
+            appearanceMode: AppAppearanceMode.light,
+            hasEntry: true,
+            isDeviceConnected: true,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Future<void> stopOutput(WidgetTester tester) async {
+    player.stop();
+    arbitrator.sender.stop();
+    await tester.pump();
+  }
+
+  Future<void> dispose() async {
+    player.stop();
+    arbitrator.sender.stop();
+    container.dispose();
+    player.dispose();
+    arbitrator.dispose();
+    manager.dispose();
+    await database.close();
+  }
+}
+
+Waveform _waveform({
+  required int id,
+  required String name,
+  required WaveformChannel channel,
+}) => Waveform(
+  id: id,
+  name: name,
+  channel: channel,
+  isBuiltIn: false,
+  durationMs: 1000,
+  keyframes: const [WaveformKeyframe(timeMs: 0, value: 50)],
+);
+
+class _NoopSignalSyncService extends SignalSyncService {
+  _NoopSignalSyncService(BleSignalArbitrator arbitrator)
+    : super(arbitrator: arbitrator, getPosition: () => Duration.zero);
+
+  @override
+  void stop() {}
+}
+
+class _TestPlayerStateNotifier extends PlayerStateNotifier {
+  @override
+  PlayerState build() => const PlayerState();
+}
+
+class _NoRemoteConfigApiClient extends ApiClient {
+  _NoRemoteConfigApiClient() : super(Dio());
+
+  @override
+  Future<Map<String, dynamic>> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+  }) async => const {};
+
+  @override
+  Future<Map<String, dynamic>> post(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) async => const {};
+}
+
+class _NoopBackgroundDeviceControlBridge extends BackgroundDeviceControlBridge {
+  @override
+  Stream<BackgroundControlNativeAction> get actionStream =>
+      const Stream.empty();
+
+  @override
+  Future<void> hideFloatingWindow() async {}
+
+  @override
+  void dispose() {}
+}
+
+class _RecordingBleConnectionManager extends BleConnectionManager {
+  final _states = StreamController<BleConnectionState>.broadcast();
+  final payloads = <String>[];
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  bool get hasActiveLink => true;
+
+  @override
+  Stream<BleConnectionState> get connectionStateStream => _states.stream;
+
+  @override
+  Future<bool> writePayload(
+    Uint8List payload, {
+    bool isSafetyStop = false,
+  }) async {
+    payloads.add(
+      payload
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())
+          .join(),
+    );
+    return true;
+  }
+
+  @override
+  void dispose() {
+    _states.close();
+  }
+}
