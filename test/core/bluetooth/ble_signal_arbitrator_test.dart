@@ -12,7 +12,7 @@ void main() {
   Logger.level = Level.off;
 
   group('core.bluetooth.arbitrator', () {
-    test('fallback-priority.rejects-lower-source-before-authorization', () {
+    test('unauthorized-source.cannot-start-output-before-authorization', () {
       final manager = _FakeBleConnectionManager();
       final sender = BleSignalSender(manager, BleDeviceProtocol());
       final arbitrator = BleSignalArbitrator(sender, manager);
@@ -24,25 +24,8 @@ void main() {
       arbitrator.submitSignal(
         const BleSignal(swing: 10, vibration: 0, source: SignalSource.preset),
       );
-      arbitrator.submitSignal(
-        const BleSignal(
-          swing: 20,
-          vibration: 0,
-          source: SignalSource.resonance,
-        ),
-      );
-      arbitrator.submitSignal(
-        const BleSignal(swing: 30, vibration: 0, source: SignalSource.preset),
-      );
-
-      expect(arbitrator.activeSource, SignalSource.resonance);
-      expect(sender.currentSignal?.swing, 20);
-
-      arbitrator.submitSignal(
-        const BleSignal(swing: 40, vibration: 0, source: SignalSource.story),
-      );
-      expect(arbitrator.activeSource, SignalSource.story);
-      expect(sender.currentSignal?.swing, 40);
+      expect(arbitrator.activeSource, isNull);
+      expect(sender.currentSignal, isNull);
     });
 
     test('authorized-source.rejects-unexpected-higher-source', () {
@@ -96,6 +79,7 @@ void main() {
         manager.dispose();
       });
 
+      arbitrator.authorizeSource(SignalSource.preset);
       arbitrator.submitSignal(
         const BleSignal(swing: 10, vibration: 20, source: SignalSource.preset),
       );

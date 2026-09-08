@@ -13,9 +13,9 @@ part 'ble_signal_arbitrator.g.dart';
 
 /// Serializes signal writes from preset, resonance, and story sources.
 ///
-/// Normal ownership is explicitly selected by the control coordinator. The
-/// enum order is retained only as a compatibility fallback before any owner
-/// has been selected, so it must not encode normal product behavior.
+/// Normal ownership is explicitly selected by the control coordinator. Before
+/// authorization is established, ordinary sources are rejected rather than
+/// guessing from enum order.
 class BleSignalArbitrator {
   static const _tag = 'BleSignalArbitrator';
 
@@ -26,7 +26,6 @@ class BleSignalArbitrator {
   SignalSource? _activeSource;
   SignalSource? _exclusiveSource;
   SignalSource? _authorizedSource;
-  var _hasExplicitSourceAuthorization = false;
 
   BleSignalArbitrator(this._sender, this._connectionManager) {
     _connectionSub = _connectionManager.connectionStateStream.listen((state) {
@@ -54,7 +53,7 @@ class BleSignalArbitrator {
   SignalSource? get exclusiveSource => _exclusiveSource;
 
   /// Source currently allowed by the control coordinator. `null` means no
-  /// normal source is allowed once explicit authorization has been set.
+  /// normal source is allowed.
   SignalSource? get authorizedSource => _authorizedSource;
 
   BleSignalSender get sender => _sender;
@@ -65,7 +64,6 @@ class BleSignalArbitrator {
   /// that was active before the hand-off is stopped instead of being allowed to
   /// win later by enum ordering.
   void authorizeSource(SignalSource? source) {
-    _hasExplicitSourceAuthorization = true;
     _authorizedSource = source;
     if (_exclusiveSource != null || _activeSource == source) return;
 
@@ -113,7 +111,6 @@ class BleSignalArbitrator {
   /// Story enters this state before Unity sends its first packet, so an old
   /// preset or resonance timer cannot resume output during that gap.
   void beginExclusiveControl(SignalSource source) {
-    _hasExplicitSourceAuthorization = true;
     _authorizedSource = source;
     _exclusiveSource = source;
     if (_activeSource != source) {
@@ -151,14 +148,9 @@ class BleSignalArbitrator {
     final exclusiveSource = _exclusiveSource;
     if (exclusiveSource != null) return source == exclusiveSource;
 
-    if (_hasExplicitSourceAuthorization) {
-      return source == _authorizedSource;
-    }
-
-    // Compatibility fallback for callers that have not been migrated to the
-    // coordinator yet. Product-mode transitions must never rely on this.
-    if (_activeSource == null) return true;
-    return source.index >= _activeSource!.index;
+    // Deny by default. A stale timer or an old caller must never take control
+    // before the coordinator explicitly authorizes its source.
+    return source == _authorizedSource;
   }
 
   void _onDisconnected() {

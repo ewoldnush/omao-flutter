@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
@@ -13,6 +14,7 @@ import 'package:omao_app/features/controller/application/providers/controller_pr
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
@@ -161,6 +163,147 @@ void main() {
     await _flush();
     expect(harness.sync.resumeCalls, 1);
     expect(harness.sync.pauseCalls, 1);
+  });
+
+  test(
+    'controller.waveform.selection-is-shared-between-controller-and-resonance',
+    () {
+      const swing = Waveform(
+        id: 801,
+        name: '共享摇摆',
+        channel: WaveformChannel.swing,
+        isBuiltIn: false,
+      );
+      const vibration = Waveform(
+        id: 802,
+        name: '共享震动',
+        channel: WaveformChannel.vibration,
+        isBuiltIn: false,
+      );
+      final controller = harness.container.read(
+        controllerStateNotifierProvider.notifier,
+      );
+
+      controller
+        ..selectSwingWaveform(swing)
+        ..selectVibrationWaveform(vibration);
+
+      // ControllerScreen and PlayerBottomDevicePanel both consume this one
+      // global state; reading it from either surface must yield the same pair.
+      final controllerSurface = harness.container.read(
+        controllerStateNotifierProvider,
+      );
+      final resonanceSurface = harness.container.read(
+        controllerStateNotifierProvider,
+      );
+      expect(controllerSurface.selectedSwingWaveform, swing);
+      expect(controllerSurface.selectedVibrationWaveform, vibration);
+      expect(resonanceSurface, same(controllerSurface));
+    },
+  );
+
+  test(
+    'controller.mode.resonance-leaves-controller-defaults-and-intensities-off',
+    () async {
+      final controller = harness.container.read(
+        controllerStateNotifierProvider.notifier,
+      );
+      const swing = Waveform(
+        id: 811,
+        name: '默认摇摆',
+        channel: WaveformChannel.swing,
+        isBuiltIn: false,
+      );
+      const vibration = Waveform(
+        id: 812,
+        name: '默认震动',
+        channel: WaveformChannel.vibration,
+        isBuiltIn: false,
+      );
+      controller
+        ..selectSwingWaveform(swing)
+        ..selectVibrationWaveform(vibration)
+        ..setSwingIntensity(66)
+        ..setVibrationIntensity(33);
+
+      await harness.mode.setMode(SignalMode.resonance);
+      final state = harness.container.read(controllerStateNotifierProvider);
+      expect(state.selectedSwingWaveform, swing);
+      expect(state.selectedVibrationWaveform, vibration);
+      expect(state.swingIntensity, 0);
+      expect(state.vibrationIntensity, 0);
+      expect(harness.player.isPlaying, isFalse);
+    },
+  );
+
+  test('controller.screen.strength-change-activates-preset-mode', () async {
+    final mode = harness.mode;
+    await mode.setMode(SignalMode.resonance);
+    mode.setResonanceSwingIntensity(66);
+
+    expect(mode.setPresetVibrationIntensity(33), isTrue);
+    expect(
+      harness.container.read(signalModeNotifierProvider),
+      SignalMode.preset,
+    );
+    expect(harness.container.read(resonanceIntensityNotifierProvider), (
+      swing: 0,
+      vibration: 0,
+    ));
+    expect(
+      harness.container
+          .read(controllerStateNotifierProvider)
+          .vibrationIntensity,
+      33,
+    );
+  });
+
+  test(
+    'resonance.player.preset-strength-change-activates-preset-mode',
+    () async {
+      final mode = harness.mode;
+      await mode.setMode(SignalMode.resonance);
+      mode.setResonanceVibrationIntensity(66);
+
+      // This is the same coordinator entry point used by the PlayerBottom panel
+      // after the user selects “使用预设”.
+      expect(mode.setPresetSwingIntensity(33), isTrue);
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.preset,
+      );
+      expect(harness.container.read(resonanceIntensityNotifierProvider), (
+        swing: 0,
+        vibration: 0,
+      ));
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        33,
+      );
+    },
+  );
+
+  testWidgets('signal.mode.background-keeps-active-output', (tester) async {
+    final mode = harness.mode;
+    expect(mode.setPresetSwingIntensity(66), isTrue);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+
+    // The Flutter surface may be paused, but no lifecycle callback is allowed
+    // to change the coordinator state or its authorized source.
+    expect(
+      harness.container.read(signalModeNotifierProvider),
+      SignalMode.preset,
+    );
+    expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+    expect(
+      harness.container.read(controllerStateNotifierProvider).swingIntensity,
+      66,
+    );
+
+    harness.player.stop();
+    harness.arbitrator.sender.stop();
   });
 }
 
