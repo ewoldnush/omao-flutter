@@ -5,8 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
@@ -48,12 +46,7 @@ class PlayerBottomDevicePanel extends ConsumerStatefulWidget {
   static double previewPanelHeight(double bottomInset) => 90 + bottomInset;
 
   static double expandedPanelHeight(BuildContext context, double bottomInset) =>
-      math
-              .min(
-                MediaQuery.sizeOf(context).height * 0.52,
-                445,
-              )
-              .toDouble() +
+      math.min(MediaQuery.sizeOf(context).height * 0.52, 445).toDouble() +
       bottomInset;
 
   @override
@@ -78,10 +71,12 @@ class _PlayerBottomDevicePanelState
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final collapsedHeight =
-        PlayerBottomDevicePanel.collapsedPanelHeight(bottomInset);
-    final previewHeight =
-        PlayerBottomDevicePanel.previewPanelHeight(bottomInset);
+    final collapsedHeight = PlayerBottomDevicePanel.collapsedPanelHeight(
+      bottomInset,
+    );
+    final previewHeight = PlayerBottomDevicePanel.previewPanelHeight(
+      bottomInset,
+    );
     final expandedHeight = PlayerBottomDevicePanel.expandedPanelHeight(
       context,
       bottomInset,
@@ -210,61 +205,66 @@ class _PlayerBottomDevicePanelState
                                 borderRadius: BorderRadius.circular(6),
                               ),
                             ),
-                        if (showExpanded)
-                          Padding(
-                            padding: EdgeInsets.only(top: metrics.headerTopGap),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '收起控制',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: metrics.headerTitleFontSize,
-                                      fontWeight: FontWeight.w500,
-                                      color: playerTokens.sheetPrimaryText,
+                            if (showExpanded)
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  top: metrics.headerTopGap,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '收起控制',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: metrics.headerTitleFontSize,
+                                          fontWeight: FontWeight.w500,
+                                          color: playerTokens.sheetPrimaryText,
+                                        ),
+                                      ),
                                     ),
-                                  ),
+                                    IconButton(
+                                      onPressed: _closeControlPanel,
+                                      iconSize: metrics.headerTrailingIconSize,
+                                      constraints: BoxConstraints(
+                                        minWidth: metrics.headerIconButtonSize,
+                                        minHeight: metrics.headerIconButtonSize,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(
+                                        Icons.expand_more_rounded,
+                                        color: Color(0xFF8A8A8A),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                IconButton(
-                                  onPressed: _closeControlPanel,
-                                  iconSize: metrics.headerTrailingIconSize,
-                                  constraints: BoxConstraints(
-                                    minWidth: metrics.headerIconButtonSize,
-                                    minHeight: metrics.headerIconButtonSize,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  icon: const Icon(
-                                    Icons.expand_more_rounded,
-                                    color: Color(0xFF8A8A8A),
-                                  ),
+                              )
+                            else
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: 12,
+                                  bottom: 12,
                                 ),
-                              ],
-                            ),
-                          )
-                        else
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12, bottom: 12),
-                            child: _buildDevicePanelButton(
-                              label: actionLabel,
-                              enabled: actionEnabled,
-                              metrics: metrics,
-                              onTap:
-                                  actionEnabled
-                                      ? () {
-                                        if (widget.isDeviceConnected) {
-                                          _openControlPanel();
-                                          return;
-                                        }
-                                        context.pushNamed(
-                                          RouteNames.controller,
-                                        );
-                                      }
-                                      : null,
-                            ),
-                          ),
-                      ],
+                                child: _buildDevicePanelButton(
+                                  label: actionLabel,
+                                  enabled: actionEnabled,
+                                  metrics: metrics,
+                                  onTap:
+                                      actionEnabled
+                                          ? () {
+                                            if (widget.isDeviceConnected) {
+                                              _openControlPanel();
+                                              return;
+                                            }
+                                            context.pushNamed(
+                                              RouteNames.controller,
+                                            );
+                                          }
+                                          : null,
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),
@@ -305,9 +305,7 @@ class _PlayerBottomDevicePanelState
         enabled ? const Color(0xFF6A53A7) : const Color(0xFF9E9E9E);
     final buttonShadow = [
       BoxShadow(
-        color: const Color(
-          0xFFB8AEDA,
-        ).withValues(alpha: enabled ? 0.18 : 0.05),
+        color: const Color(0xFFB8AEDA).withValues(alpha: enabled ? 0.18 : 0.05),
         blurRadius: 18,
         offset: const Offset(0, 10),
       ),
@@ -412,11 +410,46 @@ class _PlayerBottomDevicePanelState
   ) {
     final isResonanceMode = signalMode == SignalMode.resonance;
     final isPresetMode = signalMode == SignalMode.preset;
+    final isStoryControl = signalMode == SignalMode.story;
     final controllerState = ref.watch(controllerStateNotifierProvider);
     final resonanceIntensity = ref.watch(resonanceIntensityNotifierProvider);
     final swingName = controllerState.selectedSwingWaveform?.name ?? '预设名1';
     final vibrationName =
         controllerState.selectedVibrationWaveform?.name ?? '预设名1';
+
+    if (isStoryControl) {
+      return Semantics(
+        container: true,
+        liveRegion: true,
+        label: '剧情进行中，设备控制已锁定',
+        identifier: 'resonance.player.controls.story-locked',
+        child: ExcludeSemantics(
+          child: Container(
+            width: double.infinity,
+            padding: EdgeInsets.all(metrics.cardHorizontalPadding),
+            decoration: BoxDecoration(
+              color: playerTokens.devicePanelCardBackground,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.lock_outline, color: Color(0xFF8A8A8A)),
+                SizedBox(width: metrics.presetHeaderGap),
+                Expanded(
+                  child: Text(
+                    '剧情进行中，暂不可调整设备控制',
+                    style: TextStyle(
+                      fontSize: metrics.modeCardFontSize,
+                      color: const Color(0xFF8A8A8A),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return SingleChildScrollView(
       physics: const ClampingScrollPhysics(),
@@ -461,9 +494,10 @@ class _PlayerBottomDevicePanelState
                         ).toDouble(),
                     enabled: true,
                     onChanged: (value) {
+                      final intensity = _strengthValues[value.round()];
                       ref
-                          .read(resonanceIntensityNotifierProvider.notifier)
-                          .setSwingIntensity(_strengthValues[value.round()]);
+                          .read(signalModeNotifierProvider.notifier)
+                          .setResonanceSwingIntensity(intensity);
                     },
                   ),
                   SizedBox(height: metrics.sectionGap),
@@ -478,11 +512,10 @@ class _PlayerBottomDevicePanelState
                         ).toDouble(),
                     enabled: true,
                     onChanged: (value) {
+                      final intensity = _strengthValues[value.round()];
                       ref
-                          .read(resonanceIntensityNotifierProvider.notifier)
-                          .setVibrationIntensity(
-                            _strengthValues[value.round()],
-                          );
+                          .read(signalModeNotifierProvider.notifier)
+                          .setResonanceVibrationIntensity(intensity);
                     },
                   ),
                 ],
@@ -496,9 +529,6 @@ class _PlayerBottomDevicePanelState
                 await ref
                     .read(signalModeNotifierProvider.notifier)
                     .setMode(SignalMode.resonance);
-                ref
-                    .read(bleSignalArbitratorProvider)
-                    .releaseSource(SignalSource.preset);
               },
               playerTokens: playerTokens,
             ),
@@ -528,10 +558,10 @@ class _PlayerBottomDevicePanelState
                           controllerState.swingIntensity,
                         ).toDouble(),
                     onChanged: (value) {
+                      final intensity = _strengthValues[value.round()];
                       ref
-                          .read(controllerStateNotifierProvider.notifier)
-                          .setSwingIntensity(_strengthValues[value.round()]);
-                      _sendPresetSignal();
+                          .read(signalModeNotifierProvider.notifier)
+                          .setPresetSwingIntensity(intensity);
                     },
                     onSettingsTap: _showPresetSelection,
                   ),
@@ -547,12 +577,10 @@ class _PlayerBottomDevicePanelState
                           controllerState.vibrationIntensity,
                         ).toDouble(),
                     onChanged: (value) {
+                      final intensity = _strengthValues[value.round()];
                       ref
-                          .read(controllerStateNotifierProvider.notifier)
-                          .setVibrationIntensity(
-                            _strengthValues[value.round()],
-                          );
-                      _sendPresetSignal();
+                          .read(signalModeNotifierProvider.notifier)
+                          .setPresetVibrationIntensity(intensity);
                     },
                     onSettingsTap: _showPresetSelection,
                   ),
@@ -799,15 +827,6 @@ class _PlayerBottomDevicePanelState
   }
 
   void _openControlPanel() {
-    final signalMode = ref.read(signalModeNotifierProvider);
-    if (signalMode == SignalMode.off) {
-      final waveformPlayer = ref.read(waveformPlayerServiceProvider);
-      if (waveformPlayer.isPlaying) {
-        ref
-            .read(signalModeNotifierProvider.notifier)
-            .setMode(SignalMode.preset);
-      }
-    }
     _snapDevicePanel(
       _DevicePanelSnap.expanded,
       bottomInset: MediaQuery.paddingOf(context).bottom,
@@ -845,22 +864,14 @@ class _PlayerBottomDevicePanelState
     final target = switch (snap) {
       _DevicePanelSnap.collapsed =>
         PlayerBottomDevicePanel.collapsedPanelHeight(bottomInset),
-      _DevicePanelSnap.preview =>
-        PlayerBottomDevicePanel.previewPanelHeight(bottomInset),
+      _DevicePanelSnap.preview => PlayerBottomDevicePanel.previewPanelHeight(
+        bottomInset,
+      ),
       _DevicePanelSnap.expanded => PlayerBottomDevicePanel.expandedPanelHeight(
         context,
         bottomInset,
       ),
     };
-
-    if (snap == _DevicePanelSnap.expanded) {
-      final signalMode = ref.read(signalModeNotifierProvider);
-      if (signalMode == SignalMode.off) {
-        ref
-            .read(signalModeNotifierProvider.notifier)
-            .setMode(SignalMode.resonance);
-      }
-    }
 
     setState(() {
       _isDraggingDevicePanel = false;
@@ -898,8 +909,9 @@ class _PlayerBottomDevicePanelState
     DragEndDetails details, {
     required double bottomInset,
   }) {
-    final collapsedHeight =
-        PlayerBottomDevicePanel.collapsedPanelHeight(bottomInset);
+    final collapsedHeight = PlayerBottomDevicePanel.collapsedPanelHeight(
+      bottomInset,
+    );
     final previewHeight = PlayerBottomDevicePanel.previewPanelHeight(
       bottomInset,
     );
@@ -945,31 +957,6 @@ class _PlayerBottomDevicePanelState
               : best,
     );
     _snapDevicePanel(nearest.key, bottomInset: bottomInset);
-  }
-
-  void _sendPresetSignal() {
-    final mode = ref.read(signalModeNotifierProvider);
-    final arbitrator = ref.read(bleSignalArbitratorProvider);
-    if (mode != SignalMode.preset) {
-      arbitrator.releaseSource(SignalSource.preset);
-      return;
-    }
-
-    final state = ref.read(controllerStateNotifierProvider);
-    final swing = _strengthIndexFromValue(state.swingIntensity);
-    final vibration = _strengthIndexFromValue(state.vibrationIntensity);
-    if (swing <= 0 && vibration <= 0) {
-      arbitrator.releaseSource(SignalSource.preset);
-      return;
-    }
-
-    arbitrator.submitSignal(
-      BleSignal(
-        swing: swing,
-        vibration: vibration,
-        source: SignalSource.preset,
-      ),
-    );
   }
 
   Future<void> _syncPresetsFromRemote() async {
@@ -1018,7 +1005,6 @@ class _PlayerBottomDevicePanelState
     if (state.selectedSwingWaveform != null &&
         state.selectedVibrationWaveform != null) {
       ref.read(signalModeNotifierProvider.notifier).setMode(SignalMode.preset);
-      _sendPresetSignal();
     } else {
       _showPresetSelection();
     }
@@ -1117,7 +1103,6 @@ class _PlayerBottomDevicePanelState
                               ref
                                   .read(signalModeNotifierProvider.notifier)
                                   .setMode(SignalMode.preset);
-                              _sendPresetSignal();
                             },
                             child: const Text(
                               '完成',

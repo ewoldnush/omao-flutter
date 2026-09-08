@@ -31,68 +31,75 @@ class ContactScreen extends ConsumerWidget {
           ),
           leadingWidth: 56,
         ),
-        body: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          child: contactQrAsync.when(
-            data:
-                (info) => Column(
-                  children: [
-                    _QrCard(
-                      title: '小红书',
-                      semanticsIdentifier: 'profile.contact.rednote',
-                      imageSource: info.rednoteQr,
-                      fallbackAsset: _rednoteQrFallback,
-                      logTag: 'rednoteQR',
-                    ),
-                    const SizedBox(height: 24),
-                    _QrCard(
-                      title: '企业微信',
-                      semanticsIdentifier: 'profile.contact.wechat',
-                      imageSource: info.wxQr,
-                      fallbackAsset: _wxQrFallback,
-                      logTag: 'wxQR',
-                    ),
-                  ],
+        body: contactQrAsync.when(
+          data:
+              (info) => ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 24,
                 ),
-            loading:
-                () => const Column(
-                  children: [
-                    _QrCard(
-                      title: '小红书',
-                      semanticsIdentifier: 'profile.contact.rednote',
-                      fallbackAsset: _rednoteQrFallback,
-                      logTag: 'rednoteQR',
-                    ),
-                    SizedBox(height: 24),
-                    _QrCard(
-                      title: '企业微信',
-                      semanticsIdentifier: 'profile.contact.wechat',
-                      fallbackAsset: _wxQrFallback,
-                      logTag: 'wxQR',
-                    ),
-                  ],
-                ),
-            error:
-                (_, __) => const Column(
-                  children: [
-                    _QrCard(
-                      title: '小红书',
-                      semanticsIdentifier: 'profile.contact.rednote',
-                      fallbackAsset: _rednoteQrFallback,
-                      logTag: 'rednoteQR',
-                    ),
-                    SizedBox(height: 24),
-                    _QrCard(
-                      title: '企业微信',
-                      semanticsIdentifier: 'profile.contact.wechat',
-                      fallbackAsset: _wxQrFallback,
-                      logTag: 'wxQR',
-                    ),
-                  ],
-                ),
-          ),
+                children: [
+                  _QrCard(
+                    title: '小红书',
+                    semanticsIdentifier: 'profile.contact.rednote',
+                    imageSource: info.rednoteQr,
+                    fallbackAsset: _rednoteQrFallback,
+                    logTag: 'rednoteQR',
+                  ),
+                  const SizedBox(height: 24),
+                  _QrCard(
+                    title: '企业微信',
+                    semanticsIdentifier: 'profile.contact.wechat',
+                    imageSource: info.wxQr,
+                    fallbackAsset: _wxQrFallback,
+                    logTag: 'wxQR',
+                  ),
+                ],
+              ),
+          loading:
+              () => const _ContactList(
+                rednoteQrFallback: _rednoteQrFallback,
+                wxQrFallback: _wxQrFallback,
+              ),
+          error:
+              (_, __) => const _ContactList(
+                rednoteQrFallback: _rednoteQrFallback,
+                wxQrFallback: _wxQrFallback,
+              ),
         ),
       ),
+    );
+  }
+}
+
+class _ContactList extends StatelessWidget {
+  const _ContactList({
+    required this.rednoteQrFallback,
+    required this.wxQrFallback,
+  });
+
+  final String rednoteQrFallback;
+  final String wxQrFallback;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      children: [
+        _QrCard(
+          title: '小红书',
+          semanticsIdentifier: 'profile.contact.rednote',
+          fallbackAsset: rednoteQrFallback,
+          logTag: 'rednoteQR',
+        ),
+        const SizedBox(height: 24),
+        _QrCard(
+          title: '企业微信',
+          semanticsIdentifier: 'profile.contact.wechat',
+          fallbackAsset: wxQrFallback,
+          logTag: 'wxQR',
+        ),
+      ],
     );
   }
 }

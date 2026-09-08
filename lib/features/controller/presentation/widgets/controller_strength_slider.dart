@@ -12,6 +12,7 @@ class ControllerStrengthSlider extends StatefulWidget {
     this.enabled = true,
     this.onDisabledInteraction,
     this.semanticLabel = '强度',
+    this.semanticHint,
     this.semanticsIdentifier = 'controller.strength',
     super.key,
   });
@@ -22,6 +23,7 @@ class ControllerStrengthSlider extends StatefulWidget {
   final bool enabled;
   final VoidCallback? onDisabledInteraction;
   final String semanticLabel;
+  final String? semanticHint;
   final String? semanticsIdentifier;
 
   @override
@@ -55,6 +57,7 @@ class _ControllerStrengthSliderState extends State<ControllerStrengthSlider> {
     return Semantics(
       slider: true,
       label: widget.semanticLabel,
+      hint: widget.semanticHint,
       identifier: widget.semanticsIdentifier,
       enabled: widget.enabled,
       value: currentLabel,

@@ -8,6 +8,7 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
@@ -79,6 +80,7 @@ class _OutputHarness {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    arbitrator.authorizeSource(SignalSource.preset);
     player = WaveformPlayerService(arbitrator);
   }
 
@@ -97,6 +99,7 @@ class _OutputHarness {
 class _RecordingBleConnectionManager extends BleConnectionManager {
   _RecordingBleConnectionManager();
   final List<String> payloads = [];
+  var _discardInitialAuthorizationStop = true;
 
   @override
   bool get isConnected => true;
@@ -112,6 +115,10 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     Uint8List payload, {
     bool isSafetyStop = false,
   }) async {
+    if (_discardInitialAuthorizationStop) {
+      _discardInitialAuthorizationStop = false;
+      return true;
+    }
     payloads.add(
       payload
           .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())

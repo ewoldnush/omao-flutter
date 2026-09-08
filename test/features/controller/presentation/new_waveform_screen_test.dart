@@ -8,6 +8,7 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/theme/app_colors.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
@@ -128,9 +129,8 @@ void main() {
     await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
     await tester.pumpAndSettle();
 
-    final saved = (await repository.getWaveformsByChannel(
-      WaveformChannel.swing,
-    )).single;
+    final saved =
+        (await repository.getWaveformsByChannel(WaveformChannel.swing)).single;
     expect(saved.durationMs, 8000);
     expect(saved.keyframes, hasLength(8));
     expect(saved.keyframes.every((keyframe) => keyframe.timeMs < 8000), isTrue);
@@ -382,9 +382,8 @@ void main() {
     await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
     await tester.pumpAndSettle();
 
-    final saved = (await repository.getWaveformsByChannel(
-      WaveformChannel.swing,
-    )).single;
+    final saved =
+        (await repository.getWaveformsByChannel(WaveformChannel.swing)).single;
     expect(saved.durationMs, 32000);
     expect(saved.keyframes, hasLength(32));
     expect(
@@ -452,13 +451,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(await repository.getWaveformById(waveformId), isNull);
-    final keyframes = await (database.db.select(database.db.waveformKeyframes)
-          ..where((table) => table.waveformId.equals(waveformId)))
-        .get();
+    final keyframes =
+        await (database.db.select(database.db.waveformKeyframes)
+          ..where((table) => table.waveformId.equals(waveformId))).get();
     expect(keyframes, isEmpty);
     expect(
-      (await repository.getFavoriteSlotsByChannel(WaveformChannel.swing))
-          .where((slot) => slot.waveformId == waveformId),
+      (await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      )).where((slot) => slot.waveformId == waveformId),
       isEmpty,
     );
   });
@@ -630,6 +630,8 @@ void main() {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    manager.discardNextPayload = true;
+    arbitrator.authorizeSource(SignalSource.preset);
     final player = WaveformPlayerService(arbitrator);
     player.update(
       swingWaveform: saved,
@@ -729,9 +731,7 @@ String? _semanticsValue(WidgetTester tester, String label) =>
 
 Color? _iconColor(WidgetTester tester, Finder button, IconData icon) =>
     tester
-        .widget<Icon>(
-          find.descendant(of: button, matching: find.byIcon(icon)),
-        )
+        .widget<Icon>(find.descendant(of: button, matching: find.byIcon(icon)))
         .color;
 
 Color? _textColor(WidgetTester tester, String text) =>
@@ -739,6 +739,7 @@ Color? _textColor(WidgetTester tester, String text) =>
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   final List<String> payloads = [];
+  var discardNextPayload = false;
 
   @override
   bool get isConnected => true;
@@ -754,6 +755,10 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     Uint8List payload, {
     bool isSafetyStop = false,
   }) async {
+    if (discardNextPayload) {
+      discardNextPayload = false;
+      return true;
+    }
     payloads.add(
       payload
           .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())

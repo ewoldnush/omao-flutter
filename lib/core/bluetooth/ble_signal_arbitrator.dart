@@ -11,8 +11,11 @@ import 'models/ble_signal.dart';
 
 part 'ble_signal_arbitrator.g.dart';
 
-/// Arbitrates signal conflicts between preset, resonance, and story sources.
-/// Priority: story > resonance > preset
+/// Serializes signal writes from preset, resonance, and story sources.
+///
+/// Normal ownership is explicitly selected by the control coordinator. Before
+/// authorization is established, ordinary sources are rejected rather than
+/// guessing from enum order.
 class BleSignalArbitrator {
   static const _tag = 'BleSignalArbitrator';
 
@@ -21,6 +24,8 @@ class BleSignalArbitrator {
 
   StreamSubscription<BleConnectionState>? _connectionSub;
   SignalSource? _activeSource;
+  SignalSource? _exclusiveSource;
+  SignalSource? _authorizedSource;
 
   BleSignalArbitrator(this._sender, this._connectionManager) {
     _connectionSub = _connectionManager.connectionStateStream.listen((state) {
@@ -45,7 +50,28 @@ class BleSignalArbitrator {
 
   SignalSource? get activeSource => _activeSource;
 
+  SignalSource? get exclusiveSource => _exclusiveSource;
+
+  /// Source currently allowed by the control coordinator. `null` means no
+  /// normal source is allowed.
+  SignalSource? get authorizedSource => _authorizedSource;
+
   BleSignalSender get sender => _sender;
+
+  /// Selects the only non-exclusive source allowed to write BLE signals.
+  ///
+  /// This is the normal ownership path used by [SignalModeNotifier]. A source
+  /// that was active before the hand-off is stopped instead of being allowed to
+  /// win later by enum ordering.
+  void authorizeSource(SignalSource? source) {
+    _authorizedSource = source;
+    if (_exclusiveSource != null || _activeSource == source) return;
+
+    _activeSource = null;
+    _sender.updateSignal(
+      const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
+    );
+  }
 
   void submitSignal(BleSignal signal) {
     if (_shouldAccept(signal.source)) {
@@ -80,6 +106,27 @@ class BleSignalArbitrator {
     }
   }
 
+  /// Blocks every other producer until [endExclusiveControl] is called.
+  ///
+  /// Story enters this state before Unity sends its first packet, so an old
+  /// preset or resonance timer cannot resume output during that gap.
+  void beginExclusiveControl(SignalSource source) {
+    _authorizedSource = source;
+    _exclusiveSource = source;
+    if (_activeSource != source) {
+      _activeSource = null;
+      _sender.updateSignal(
+        const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
+      );
+    }
+  }
+
+  void endExclusiveControl(SignalSource source) {
+    if (_exclusiveSource != source) return;
+    _exclusiveSource = null;
+    releaseSource(source);
+  }
+
   /// Restarts the BLE sender after Unity show/hide cycles that call [stop].
   void prepareForStorySession() {
     if (!_connectionManager.isConnected) {
@@ -98,8 +145,12 @@ class BleSignalArbitrator {
   }
 
   bool _shouldAccept(SignalSource source) {
-    if (_activeSource == null) return true;
-    return source.index >= _activeSource!.index;
+    final exclusiveSource = _exclusiveSource;
+    if (exclusiveSource != null) return source == exclusiveSource;
+
+    // Deny by default. A stale timer or an old caller must never take control
+    // before the coordinator explicitly authorizes its source.
+    return source == _authorizedSource;
   }
 
   void _onDisconnected() {

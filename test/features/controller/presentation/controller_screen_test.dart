@@ -11,6 +11,7 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
@@ -23,6 +24,8 @@ import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/controller/presentation/widgets/controller_setting_card.dart';
+import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 
 import '../../../support/test_database.dart';
 
@@ -103,114 +106,196 @@ void main() {
     },
   );
 
-  testWidgets(
-    'controller.screen.settings-entry-opens-matching-channel',
-    (tester) async {
-      final database = TestDatabase();
-      final manager = _TestBleConnectionManager();
-      final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
-        database.db.userDao,
-      );
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
-        manager,
-      );
-      final player = WaveformPlayerService(arbitrator);
-      final apiClient = _NoRemoteConfigApiClient();
-      addTearDown(() async {
-        player.dispose();
-        arbitrator.dispose();
-        manager.dispose();
-        await database.close();
-      });
+  testWidgets('controller.screen.settings-entry-opens-matching-channel', (
+    tester,
+  ) async {
+    final database = TestDatabase();
+    final manager = _TestBleConnectionManager();
+    final repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    final arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    final player = WaveformPlayerService(arbitrator);
+    final apiClient = _NoRemoteConfigApiClient();
+    addTearDown(() async {
+      player.dispose();
+      arbitrator.dispose();
+      manager.dispose();
+      await database.close();
+    });
 
-      const swing = Waveform(
-        id: 301,
-        name: '摇摆入口波形',
+    const swing = Waveform(
+      id: 301,
+      name: '摇摆入口波形',
+      channel: WaveformChannel.swing,
+      isBuiltIn: false,
+    );
+    const vibration = Waveform(
+      id: 302,
+      name: '震动入口波形',
+      channel: WaveformChannel.vibration,
+      isBuiltIn: false,
+    );
+    const slots = [
+      FavoriteSlot(
         channel: WaveformChannel.swing,
-        isBuiltIn: false,
-      );
-      const vibration = Waveform(
-        id: 302,
-        name: '震动入口波形',
+        page: 0,
+        index: 0,
+        waveformId: 301,
+      ),
+      FavoriteSlot(
         channel: WaveformChannel.vibration,
-        isBuiltIn: false,
-      );
-      const slots = [
-        FavoriteSlot(
-          channel: WaveformChannel.swing,
-          page: 0,
-          index: 0,
-          waveformId: 301,
+        page: 0,
+        index: 0,
+        waveformId: 302,
+      ),
+    ];
+    final router = GoRouter(
+      initialLocation: '/controller',
+      routes: [
+        GoRoute(
+          path: '/controller',
+          builder: (_, _) => const ControllerScreen(),
         ),
-        FavoriteSlot(
-          channel: WaveformChannel.vibration,
-          page: 0,
-          index: 0,
-          waveformId: 302,
+        GoRoute(
+          path: '/edit-waveforms',
+          name: RouteNames.editWaveformsMain,
+          builder:
+              (_, state) => EditWaveformsMainScreen(
+                initialChannel: state.extra! as WaveformChannel,
+              ),
         ),
-      ];
-      final router = GoRouter(
-        initialLocation: '/controller',
-        routes: [
-          GoRoute(
-            path: '/controller',
-            builder: (_, _) => const ControllerScreen(),
-          ),
-          GoRoute(
-            path: '/edit-waveforms',
-            name: RouteNames.editWaveformsMain,
-            builder: (_, state) => EditWaveformsMainScreen(
-              initialChannel: state.extra! as WaveformChannel,
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => [swing, vibration]),
+          favoriteSlotsProvider.overrideWith((ref) async => slots),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          apiClientProvider.overrideWithValue(apiClient),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: apiClient,
+              bleConnectionManager: manager,
             ),
           ),
         ],
-      );
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            controllerRepositoryProvider.overrideWithValue(repository),
-            waveformsProvider.overrideWith((ref) async => [swing, vibration]),
-            favoriteSlotsProvider.overrideWith((ref) async => slots),
-            bleConnectionManagerProvider.overrideWithValue(manager),
-            apiClientProvider.overrideWithValue(apiClient),
-            waveformPlayerServiceProvider.overrideWithValue(player),
-            waveformUsageLogServiceProvider.overrideWithValue(
-              WaveformUsageLogService(
-                repository: repository,
-                apiClient: apiClient,
-                bleConnectionManager: manager,
-              ),
-            ),
-          ],
-          child: MaterialApp.router(routerConfig: router),
+    await tester.tap(_settingsButton(tester, '摇摆设置'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
+    expect(_isSelected(tester, 'controller.waveform.channel.swing'), isTrue);
+    expect(
+      _isSelected(tester, 'controller.waveform.channel.vibration'),
+      isFalse,
+    );
+
+    router.pop();
+    await tester.pumpAndSettle();
+    await tester.tap(_settingsButton(tester, '震动设置'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
+    expect(
+      _isSelected(tester, 'controller.waveform.channel.vibration'),
+      isTrue,
+    );
+    expect(_isSelected(tester, 'controller.waveform.channel.swing'), isFalse);
+  });
+
+  testWidgets('signal.mode.non-story-navigation-keeps-active-output', (
+    tester,
+  ) async {
+    final database = TestDatabase();
+    final manager = _TestBleConnectionManager();
+    final repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    final arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    final player = WaveformPlayerService(arbitrator);
+    final apiClient = _NoRemoteConfigApiClient();
+    final container = ProviderContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+        favoriteSlotsProvider.overrideWith(
+          (ref) async => const <FavoriteSlot>[],
         ),
-      );
-      await tester.pumpAndSettle();
+        bleConnectionManagerProvider.overrideWithValue(manager),
+        apiClientProvider.overrideWithValue(apiClient),
+        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+        waveformPlayerServiceProvider.overrideWithValue(player),
+        waveformUsageLogServiceProvider.overrideWithValue(
+          WaveformUsageLogService(
+            repository: repository,
+            apiClient: apiClient,
+            bleConnectionManager: manager,
+          ),
+        ),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      player.dispose();
+      arbitrator.dispose();
+      manager.dispose();
+      await database.close();
+    });
+    final router = GoRouter(
+      initialLocation: '/controller',
+      routes: [
+        GoRoute(
+          path: '/controller',
+          builder: (_, _) => const ControllerScreen(),
+        ),
+        GoRoute(
+          path: '/other',
+          builder: (_, _) => const Scaffold(body: Text('其他页面')),
+        ),
+      ],
+    );
 
-      await tester.tap(_settingsButton(tester, '摇摆设置'));
-      await tester.pumpAndSettle();
-      expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
-      expect(_isSelected(tester, 'controller.waveform.channel.swing'), isTrue);
-      expect(
-        _isSelected(tester, 'controller.waveform.channel.vibration'),
-        isFalse,
-      );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      router.pop();
-      await tester.pumpAndSettle();
-      await tester.tap(_settingsButton(tester, '震动设置'));
-      await tester.pumpAndSettle();
-      expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
-      expect(
-        _isSelected(tester, 'controller.waveform.channel.vibration'),
-        isTrue,
-      );
-      expect(_isSelected(tester, 'controller.waveform.channel.swing'), isFalse);
-    },
-  );
+    final mode = container.read(signalModeNotifierProvider.notifier);
+    expect(mode.setPresetSwingIntensity(66), isTrue);
+    expect(container.read(signalModeNotifierProvider), SignalMode.preset);
+
+    router.go('/other');
+    await tester.pumpAndSettle();
+
+    expect(find.text('其他页面'), findsOneWidget);
+    expect(container.read(signalModeNotifierProvider), SignalMode.preset);
+    expect(container.read(controllerStateNotifierProvider).swingIntensity, 66);
+    expect(arbitrator.authorizedSource, SignalSource.preset);
+
+    // Stop the periodic fixture before WidgetTester verifies pending timers.
+    player.stop();
+    arbitrator.sender.stop();
+    await tester.pump();
+  });
 }
 
 Finder _settingsButton(WidgetTester tester, String title) {
@@ -224,7 +309,8 @@ Finder _settingsButton(WidgetTester tester, String title) {
       (widget) =>
           widget is Image &&
           widget.image is AssetImage &&
-          (widget.image as AssetImage).assetName == ControllerAssets.cardSetting,
+          (widget.image as AssetImage).assetName ==
+              ControllerAssets.cardSetting,
     ),
   );
   return find.ancestor(of: icon, matching: find.byType(GestureDetector)).first;
