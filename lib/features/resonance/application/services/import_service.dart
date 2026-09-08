@@ -5,6 +5,7 @@ import 'package:archive/archive_io.dart';
 import 'package:charset_converter/charset_converter.dart';
 import 'package:enough_convert/enough_convert.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
@@ -684,6 +685,13 @@ class ImportService {
 
     return matches.first.path;
   }
+
+  @visibleForTesting
+  String? selectAutomaticResourceMatch({
+    required String mediaBaseName,
+    required List<String> candidates,
+    List<String>? extensionPriority,
+  }) => _takeBestMatch(mediaBaseName, candidates, extensionPriority);
 
   String _baseName(String path) {
     var name = p.basenameWithoutExtension(path);
