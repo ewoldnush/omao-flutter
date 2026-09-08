@@ -10,30 +10,29 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   for (final channel in _channels) {
-    testWidgets(
-      'controller.$channel.disconnected-cannot-change-strength',
-      (tester) async {
-        final changedValues = <int>[];
-        await _pumpCard(
-          tester,
-          title: channel == 'swing' ? '摇摆设置' : '震动设置',
-          isStrengthEnabled: false,
-          onStrengthChanged: changedValues.add,
-        );
+    testWidgets('controller.$channel.disconnected-cannot-change-strength', (
+      tester,
+    ) async {
+      final changedValues = <int>[];
+      await _pumpCard(
+        tester,
+        title: channel == 'swing' ? '摇摆设置' : '震动设置',
+        isStrengthEnabled: false,
+        onStrengthChanged: changedValues.add,
+      );
 
-        final slider = find.bySemanticsLabel(
-          channel == 'swing' ? '摇摆强度' : '震动强度',
-        );
-        expect(
-          tester.getSemantics(slider).hasFlag(SemanticsFlag.isEnabled),
-          isFalse,
-        );
+      final slider = find.bySemanticsLabel(
+        channel == 'swing' ? '摇摆强度' : '震动强度',
+      );
+      expect(
+        tester.getSemantics(slider).hasFlag(SemanticsFlag.isEnabled),
+        isFalse,
+      );
 
-        await tester.tap(slider);
-        await tester.pump();
-        expect(changedValues, isEmpty);
-      },
-    );
+      await tester.tap(slider);
+      await tester.pump();
+      expect(changedValues, isEmpty);
+    });
   }
 
   testWidgets('controller.waveform.empty-slot-cannot-select', (tester) async {
@@ -85,6 +84,22 @@ void main() {
     expect(changedValues, isEmpty);
   });
 
+  testWidgets('controller.waveform.story-lock-exposes-disabled-hint', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await _pumpCard(
+      tester,
+      isStrengthEnabled: false,
+      strengthSemanticHint: '剧情进行中，暂不可调整设备控制',
+    );
+
+    final slider = tester.getSemantics(find.bySemanticsLabel('摇摆强度'));
+    expect(slider.hasFlag(SemanticsFlag.isEnabled), isFalse);
+    expect(slider.hint, '剧情进行中，暂不可调整设备控制');
+    semantics.dispose();
+  });
+
   testWidgets('controller.waveform.selected-item-opens-its-page', (
     tester,
   ) async {
@@ -116,6 +131,7 @@ Future<void> _pumpCard(
   int selectedPageIndex = 0,
   int selectedItemIndex = 0,
   bool isStrengthEnabled = true,
+  String? strengthSemanticHint,
   ValueChanged<int>? onStrengthChanged,
   void Function(int pageIndex, int itemIndex)? onWaveformSelected,
 }) async {
@@ -132,8 +148,8 @@ Future<void> _pumpCard(
             selectedItemIndex: selectedItemIndex,
             strengthIndex: 0,
             isStrengthEnabled: isStrengthEnabled,
-            onWaveformSelected:
-                onWaveformSelected ?? (pageIndex, itemIndex) {},
+            strengthSemanticHint: strengthSemanticHint,
+            onWaveformSelected: onWaveformSelected ?? (pageIndex, itemIndex) {},
             onStrengthChanged: onStrengthChanged ?? (_) {},
             onSettingsTap: () {},
           ),

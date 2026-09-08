@@ -1,0 +1,287 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
+import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
+import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
+import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
+import 'package:omao_app/features/resonance/domain/models/player_state.dart';
+import 'package:riverpod/riverpod.dart';
+
+import '../../../support/test_database.dart';
+
+void main() {
+  late _SignalModeHarness harness;
+
+  setUp(() => harness = _SignalModeHarness());
+  tearDown(() => harness.dispose());
+
+  test(
+    'signal.mode.sync-to-preset.stops-sync-and-clears-sync-strength',
+    () async {
+      final mode = harness.mode;
+
+      await mode.setMode(SignalMode.resonance);
+      expect(mode.setResonanceSwingIntensity(66), isTrue);
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.resonance,
+      );
+      expect(harness.arbitrator.authorizedSource, SignalSource.resonance);
+      expect(harness.container.read(resonanceIntensityNotifierProvider), (
+        swing: 66,
+        vibration: 0,
+      ));
+
+      expect(mode.setPresetVibrationIntensity(33), isTrue);
+
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.preset,
+      );
+      expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+      expect(harness.container.read(resonanceIntensityNotifierProvider), (
+        swing: 0,
+        vibration: 0,
+      ));
+      expect(
+        harness.container
+            .read(controllerStateNotifierProvider)
+            .vibrationIntensity,
+        33,
+      );
+      expect(harness.player.isPlaying, isTrue);
+      expect(harness.sync.stopCalls, greaterThanOrEqualTo(1));
+    },
+  );
+
+  test(
+    'signal.mode.preset-to-sync.stops-preset-and-clears-preset-strength',
+    () {
+      final mode = harness.mode;
+      expect(mode.setPresetSwingIntensity(66), isTrue);
+      expect(harness.player.isPlaying, isTrue);
+
+      expect(mode.setResonanceVibrationIntensity(33), isTrue);
+
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.resonance,
+      );
+      expect(harness.arbitrator.authorizedSource, SignalSource.resonance);
+      final controller = harness.container.read(
+        controllerStateNotifierProvider,
+      );
+      expect(controller.swingIntensity, 0);
+      expect(controller.vibrationIntensity, 0);
+      expect(harness.player.isPlaying, isFalse);
+      expect(harness.container.read(resonanceIntensityNotifierProvider), (
+        swing: 0,
+        vibration: 33,
+      ));
+    },
+  );
+
+  test(
+    'signal.mode.story-exclusive.clears-output-and-blocks-user-input',
+    () async {
+      final mode = harness.mode;
+      mode.setPresetSwingIntensity(66);
+
+      await mode.enterStoryControl();
+
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.story,
+      );
+      expect(mode.requestedMode, SignalMode.preset);
+      expect(
+        harness.container.read(requestedSignalModeProvider),
+        SignalMode.preset,
+      );
+      expect(harness.arbitrator.exclusiveSource, SignalSource.story);
+      expect(harness.arbitrator.authorizedSource, SignalSource.story);
+      expect(harness.player.isPlaying, isFalse);
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        0,
+      );
+      expect(harness.container.read(resonanceIntensityNotifierProvider), (
+        swing: 0,
+        vibration: 0,
+      ));
+      expect(mode.setPresetSwingIntensity(33), isFalse);
+      expect(mode.setResonanceVibrationIntensity(33), isFalse);
+
+      mode.exitStoryControl();
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.preset,
+      );
+      expect(
+        harness.container.read(requestedSignalModeProvider),
+        SignalMode.preset,
+      );
+      expect(harness.arbitrator.exclusiveSource, isNull);
+      expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        0,
+      );
+    },
+  );
+
+  test('signal.mode.audio-playback-only-controls-sync-mode', () async {
+    final mode = harness.mode;
+    final playerState = harness.playerState;
+
+    await mode.setMode(SignalMode.resonance);
+    playerState.setPlaying(true);
+    await _flush();
+    playerState.setPlaying(false);
+    await _flush();
+    expect(harness.sync.resumeCalls, 1);
+    expect(harness.sync.pauseCalls, 1);
+
+    await mode.setMode(SignalMode.preset);
+    playerState.setPlaying(true);
+    await _flush();
+    playerState.setPlaying(false);
+    await _flush();
+    expect(harness.sync.resumeCalls, 1);
+    expect(harness.sync.pauseCalls, 1);
+  });
+}
+
+Future<void> _flush() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
+
+class _SignalModeHarness {
+  _SignalModeHarness()
+    : database = TestDatabase(),
+      manager = _TestBleConnectionManager() {
+    repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    player = WaveformPlayerService(arbitrator);
+    sync = _RecordingSignalSyncService(arbitrator);
+    container = ProviderContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        bleConnectionManagerProvider.overrideWithValue(manager),
+        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+        waveformPlayerServiceProvider.overrideWithValue(player),
+        waveformUsageLogServiceProvider.overrideWithValue(
+          WaveformUsageLogService(
+            repository: repository,
+            apiClient: ApiClient(Dio()),
+            bleConnectionManager: manager,
+          ),
+        ),
+        signalSyncServiceProvider.overrideWithValue(sync),
+        playerStateNotifierProvider.overrideWith(_TestPlayerStateNotifier.new),
+      ],
+    );
+    subscription = container.listen(signalModeNotifierProvider, (_, __) {});
+  }
+
+  final TestDatabase database;
+  final _TestBleConnectionManager manager;
+  late final ControllerRepositoryImpl repository;
+  late final BleSignalArbitrator arbitrator;
+  late final WaveformPlayerService player;
+  late final _RecordingSignalSyncService sync;
+  late final ProviderContainer container;
+  late final ProviderSubscription<SignalMode> subscription;
+
+  SignalModeNotifier get mode =>
+      container.read(signalModeNotifierProvider.notifier);
+
+  _TestPlayerStateNotifier get playerState =>
+      container.read(playerStateNotifierProvider.notifier)
+          as _TestPlayerStateNotifier;
+
+  Future<void> dispose() async {
+    subscription.close();
+    container.dispose();
+    player.dispose();
+    arbitrator.dispose();
+    manager.dispose();
+    await database.close();
+  }
+}
+
+class _RecordingSignalSyncService extends SignalSyncService {
+  _RecordingSignalSyncService(BleSignalArbitrator arbitrator)
+    : super(arbitrator: arbitrator, getPosition: () => Duration.zero);
+
+  int pauseCalls = 0;
+  int resumeCalls = 0;
+  int stopCalls = 0;
+
+  @override
+  void pause() {
+    pauseCalls++;
+  }
+
+  @override
+  void resume() {
+    resumeCalls++;
+  }
+
+  @override
+  void stop() {
+    stopCalls++;
+  }
+}
+
+class _TestPlayerStateNotifier extends PlayerStateNotifier {
+  @override
+  PlayerState build() => const PlayerState();
+
+  void setPlaying(bool value) {
+    state = state.copyWith(isPlaying: value);
+  }
+}
+
+class _TestBleConnectionManager extends BleConnectionManager {
+  final _states = StreamController<BleConnectionState>.broadcast();
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  bool get hasActiveLink => true;
+
+  @override
+  Stream<BleConnectionState> get connectionStateStream => _states.stream;
+
+  @override
+  Future<bool> writePayload(
+    Uint8List payload, {
+    bool isSafetyStop = false,
+  }) async => true;
+
+  @override
+  void dispose() {
+    _states.close();
+  }
+}

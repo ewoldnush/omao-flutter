@@ -28,6 +28,7 @@ class ControllerSettingCard extends ConsumerStatefulWidget {
     required this.onSettingsTap,
     this.isStrengthEnabled = true,
     this.onStrengthDisabledInteraction,
+    this.strengthSemanticHint,
     super.key,
   });
 
@@ -45,6 +46,7 @@ class ControllerSettingCard extends ConsumerStatefulWidget {
   final VoidCallback onSettingsTap;
   final bool isStrengthEnabled;
   final VoidCallback? onStrengthDisabledInteraction;
+  final String? strengthSemanticHint;
   final void Function(int pageIndex, int itemIndex) onWaveformSelected;
 
   @override
@@ -383,6 +385,7 @@ class _ControllerSettingCardState extends ConsumerState<ControllerSettingCard> {
               enabled: widget.isStrengthEnabled,
               onDisabledInteraction: widget.onStrengthDisabledInteraction,
               semanticLabel: _strengthSemanticLabel,
+              semanticHint: widget.strengthSemanticHint,
               semanticsIdentifier: _strengthSemanticsIdentifier,
             ),
           ],

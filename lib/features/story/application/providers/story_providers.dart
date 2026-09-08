@@ -4,7 +4,6 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/story_progress.dart';
 import '../../domain/models/story_checkpoint.dart';
@@ -16,6 +15,7 @@ import '../../../../core/platform/native_bridge.dart';
 import '../../../../core/platform/page_switcher.dart';
 import '../../../../core/platform/unity_bridge.dart';
 import '../../../resonance/application/providers/player_providers.dart';
+import '../../../resonance/application/providers/signal_providers.dart';
 import '../services/story_bridge_service.dart';
 
 part 'story_providers.g.dart';
@@ -160,7 +160,6 @@ StoryBridgeService storyBridgeService(Ref ref) {
         'ts=${DateTime.now().toIso8601String()}',
       );
       await pageSwitcher.showFlutter();
-      signalArbitrator.releaseSource(SignalSource.story);
       AppLogger().info(
         '[BT-Sync] showFlutter done visit=${service.unityVisitCount} '
         'flutterBluetoothEnabled=${service.bluetoothEnabled} '
@@ -176,6 +175,10 @@ StoryBridgeService storyBridgeService(Ref ref) {
       if (!playerState.isPlaying) return;
       await ref.read(playerStateNotifierProvider.notifier).pause();
     },
+    enterStoryControl:
+        () => ref.read(signalModeNotifierProvider.notifier).enterStoryControl(),
+    exitStoryControl:
+        () => ref.read(signalModeNotifierProvider.notifier).exitStoryControl(),
     invalidateStoryProgress:
         (characterId, storyId) => ref.invalidate(
           storyProgressProvider(characterId: characterId, storyId: storyId),
