@@ -16,6 +16,7 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../controller/application/providers/controller_providers.dart';
+import '../../../controller/domain/models/favorite_slot.dart';
 import '../../../controller/domain/models/waveform.dart';
 import '../../application/providers/signal_providers.dart';
 import '../../domain/models/player_state.dart';
@@ -1023,7 +1024,13 @@ class _PlayerBottomDevicePanelState
 
     void Function(void Function())? sheetSetState;
 
-    final sub = ref.listenManual(waveformsProvider, (_, __) {
+    final waveformSubscription = ref.listenManual(waveformsProvider, (_, __) {
+      sheetSetState?.call(() {});
+    });
+    final favoriteSlotsSubscription = ref.listenManual(favoriteSlotsProvider, (
+      _,
+      __,
+    ) {
       sheetSetState?.call(() {});
     });
     final playerTokens = AppearanceTokenCatalog.player(
@@ -1046,14 +1053,18 @@ class _PlayerBottomDevicePanelState
             sheetSetState = setSheetState;
 
             final allWaveforms = ref.read(waveformsProvider).valueOrNull ?? [];
-            final swingPresets =
-                allWaveforms
-                    .where((w) => w.channel == WaveformChannel.swing)
-                    .toList();
-            final vibrationPresets =
-                allWaveforms
-                    .where((w) => w.channel == WaveformChannel.vibration)
-                    .toList();
+            final favoriteSlots =
+                ref.read(favoriteSlotsProvider).valueOrNull ?? [];
+            final swingPresets = _favoriteWaveformsForChannel(
+              channel: WaveformChannel.swing,
+              slots: favoriteSlots,
+              waveforms: allWaveforms,
+            );
+            final vibrationPresets = _favoriteWaveformsForChannel(
+              channel: WaveformChannel.vibration,
+              slots: favoriteSlots,
+              waveforms: allWaveforms,
+            );
 
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
@@ -1179,8 +1190,31 @@ class _PlayerBottomDevicePanelState
       },
     ).whenComplete(() {
       sheetSetState = null;
-      sub.close();
+      waveformSubscription.close();
+      favoriteSlotsSubscription.close();
     });
+  }
+
+  List<Waveform> _favoriteWaveformsForChannel({
+    required WaveformChannel channel,
+    required List<FavoriteSlot> slots,
+    required List<Waveform> waveforms,
+  }) {
+    final waveformsById = {
+      for (final waveform in waveforms)
+        if (waveform.channel == channel && waveform.name.trim().isNotEmpty)
+          waveform.id: waveform,
+    };
+    final channelSlots =
+        slots.where((slot) => slot.channel == channel).toList()..sort((a, b) {
+          final pageOrder = a.page.compareTo(b.page);
+          return pageOrder != 0 ? pageOrder : a.index.compareTo(b.index);
+        });
+
+    return [
+      for (final slot in channelSlots)
+        if (waveformsById[slot.waveformId] case final waveform?) waveform,
+    ];
   }
 }
 

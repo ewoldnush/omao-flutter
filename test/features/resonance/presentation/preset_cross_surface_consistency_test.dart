@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' show Tristate;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
@@ -266,7 +266,7 @@ Future<void> _openPresetSelection(
 }
 
 bool _isSelected(WidgetTester tester, Finder finder) =>
-    tester.getSemantics(finder).hasFlag(SemanticsFlag.isSelected);
+    tester.getSemantics(finder).flagsCollection.isSelected == Tristate.isTrue;
 
 List<String?> _strengthLabels(WidgetTester tester) => [
   for (final slider in find.byType(ScalingSlider).evaluate())
