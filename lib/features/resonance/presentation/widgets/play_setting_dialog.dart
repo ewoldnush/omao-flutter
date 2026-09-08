@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/semantics.dart';
@@ -64,28 +64,14 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     unawaited(_bootstrap());
   }
 
-  /// 弹框打开后异步读取 prefs:
-  ///   1. 把缓存的播放模式同步到 playlist 服务(保证实际播放行为与持久化一致);
-  ///   2. 缓存的上次定时秒数用于头部"上次定时"文案。
+  /// 弹框打开后读取上次定时秒数；循环模式以统一播放器状态为准。
   Future<void> _bootstrap() async {
     final storage = ref.read(playSettingsStorageProvider);
-    final mode = await storage.getRepeatMode();
     final lastDuration = await storage.getLastSleepDurationSeconds();
     if (!mounted) return;
-
-    final currentPlaylistMode = ref
-        .read(playlistServiceProvider)
-        .currentPlaylist
-        .repeatMode;
-    if (currentPlaylistMode != mode) {
-      ref.read(playlistServiceProvider).setRepeatMode(mode);
-      // 单曲循环与底层 just_audio loop flag 联动
-      await ref
-          .read(audioPlayerServiceProvider)
-          .setSingleTrackLooping(mode == RepeatMode.single);
-    }
     setState(() {
-      _repeatMode = mode;
+      _repeatMode =
+          ref.read(playlistServiceProvider).currentPlaylist.repeatMode;
       _lastSleepSeconds = lastDuration;
       _bootstrapped = true;
     });
@@ -248,7 +234,10 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
                 height: 36,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: isSelected ? _purple : unselectedBackground,// 选中时背景色值不变，未选中时Colors.transparent透明色
+                  color:
+                      isSelected
+                          ? _purple
+                          : unselectedBackground, // 选中时背景色值不变，未选中时Colors.transparent透明色
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: isSelected ? _purple : _borderGrey,
@@ -305,17 +294,11 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     };
   }
 
-  /// 选中某播放模式:本地写 prefs + 同步到 playlist 服务 + toast 反馈。
+  /// 选中某播放模式：统一由 PlayerStateNotifier 写入运行时状态和偏好。
   Future<void> _selectRepeatMode(RepeatMode mode, String label) async {
     if (_repeatMode == mode) return;
     setState(() => _repeatMode = mode);
-    final storage = ref.read(playSettingsStorageProvider);
-    await storage.setRepeatMode(mode);
-    ref.read(playlistServiceProvider).setRepeatMode(mode);
-    // 与 just_audio loop 模式联动
-    await ref
-        .read(audioPlayerServiceProvider)
-        .setSingleTrackLooping(mode == RepeatMode.single);
+    await ref.read(playerStateNotifierProvider.notifier).setRepeatMode(mode);
     if (!mounted) return;
     // "随机播放" 文案本身已含"播放",避免出现"随机播放播放"
     final toastText = label.endsWith('播放') ? label : '$label播放';
@@ -334,8 +317,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     final activeDurationMinutes =
         isRunning ? (timer.durationSeconds / 60).round() : null;
     // 自定义判定:倒计时进行中、且时长不在 6 个 chip 之内
-    final isCustom =
-        isRunning && !_chipMinutes.contains(activeDurationMinutes);
+    final isCustom = isRunning && !_chipMinutes.contains(activeDurationMinutes);
 
     return Container(
       decoration: BoxDecoration(
@@ -388,10 +370,10 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
       leftContent = TextSpan(
         style: baseStyle,
         children: [
-          TextSpan(text: '选择时间  ',
-              style: TextStyle(
-                color: tokens.secondaryTextColor,
-              )),
+          TextSpan(
+            text: '选择时间  ',
+            style: TextStyle(color: tokens.secondaryTextColor),
+          ),
           TextSpan(
             text: '上次定时 ${_formatDuration(_lastSleepSeconds)}',
             style: TextStyle(
@@ -424,8 +406,11 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => _toggleSwitch(!timer.enabled),
-              child: Image.asset(// 定时开关
-                timer.enabled ? tokens.switchOpenAsset : tokens.switchCloseAsset,
+              child: Image.asset(
+                // 定时开关
+                timer.enabled
+                    ? tokens.switchOpenAsset
+                    : tokens.switchCloseAsset,
                 width: 42,
                 height: 26,
                 fit: BoxFit.contain,
@@ -486,7 +471,10 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
             height: 34,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: isSelected ? _purple : unselectedBackground,// 选中时背景色值不变，未选中时Colors.transparent透明色
+              color:
+                  isSelected
+                      ? _purple
+                      : unselectedBackground, // 选中时背景色值不变，未选中时Colors.transparent透明色
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
                 color: isSelected ? _purple : _borderGrey,
@@ -498,10 +486,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
-                color:
-                    isSelected
-                        ? Colors.white
-                        : tokens.sheetPrimaryText,
+                color: isSelected ? Colors.white : tokens.sheetPrimaryText,
               ),
             ),
           ),
@@ -519,9 +504,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     required int? customMinutes,
   }) {
     final label =
-        (isCustom && customMinutes != null)
-            ? '自定义 $customMinutes 分钟'
-            : '自定义';
+        (isCustom && customMinutes != null) ? '自定义 $customMinutes 分钟' : '自定义';
     return Semantics(
       button: true,
       selected: isCustom,
@@ -540,10 +523,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
-                color:
-                    isCustom
-                        ? _purple
-                        : tokens.secondaryTextColor,
+                color: isCustom ? _purple : tokens.secondaryTextColor,
               ),
             ),
           ),
