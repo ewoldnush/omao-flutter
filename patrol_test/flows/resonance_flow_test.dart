@@ -583,6 +583,32 @@ void main() {
       );
       var resonanceScreenOpen = false;
 
+      // 单曲循环 + 单项列表：移除后没有可切换项，必须完全停止。
+      final singleOnlyUid = (await _seedPlayablePlaylist(
+        $,
+        container,
+        count: 1,
+      )).single;
+      await _setRepeatModeForTest($, container, RepeatMode.single);
+      await _startPlaylistItem($, container, singleOnlyUid);
+      await $.tapById(SemanticsIds.homeMenuResonance);
+      resonanceScreenOpen = true;
+      await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
+      await $.tapById(SemanticsIds.resonancePlaylistRemoveFor(singleOnlyUid));
+      await _waitForPlayer(
+        $,
+        container,
+        isPlaying: false,
+        reason: '单曲循环且仅有当前曲目时，移除后应停止播放',
+      );
+      expect(
+        container.read(playlistServiceProvider).currentPlaylist.isEmpty,
+        isTrue,
+        reason: '移除唯一曲目后播放列表应为空',
+      );
+      await $.tester.tapAt(const Offset(10, 10));
+      await $.tester.pump(const Duration(milliseconds: 200));
+
       for (final mode in RepeatMode.values) {
         final uids = await _seedPlayablePlaylist($, container);
         final playlistService = container.read(playlistServiceProvider);
@@ -610,8 +636,9 @@ void main() {
           await _waitForPlayer(
             $,
             container,
+            entryUid: expectedNextUid,
             isPlaying: false,
-            reason: '单曲循环移除当前曲目后应停止播放',
+            reason: '单曲循环且列表有多首时，移除当前曲目后应切到下一首并暂停',
           );
         } else {
           await _waitForPlayer(
@@ -791,8 +818,9 @@ void main() {
 /// 建立真正可播放的三曲列表。WAV 由设备端测试进程生成，路径可被 just_audio 直接读取。
 Future<List<String>> _seedPlayablePlaylist(
   PatrolIntegrationTester $,
-  ProviderContainer container,
-) async {
+  ProviderContainer container, {
+  int count = 3,
+}) async {
   await container.read(playerStateNotifierProvider.notifier).clearPlaylist();
   final dir = await MediaFixtures.createDir();
   final importDirectory = container
@@ -800,7 +828,7 @@ Future<List<String>> _seedPlayablePlaylist(
       .getImportDirectory();
   await Directory(importDirectory).create(recursive: true);
   final paths = <String>[];
-  for (var i = 0; i < 3; i++) {
+  for (var i = 0; i < count; i++) {
     final name = 'resonance_play_${DateTime.now().microsecondsSinceEpoch}_$i';
     final temporaryPath = await MediaFixtures.writeWav(
       dir,
