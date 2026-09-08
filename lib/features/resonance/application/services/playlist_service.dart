@@ -18,53 +18,12 @@ class PlaylistService {
   Playlist get currentPlaylist => _playlist;
 
   /// Play an entry from the "all entries" context.
-  /// If list is empty, creates a new playlist with just this entry.
-  /// If entry already exists, moves it to current+1 and plays it.
-  /// Otherwise, inserts after current and plays.
-  void playEntryFromAll(AudioEntry entry) {
-    final items = List<PlaylistItem>.of(_playlist.items);
-    final existingIndex = items.indexWhere((item) => item.entry.id == entry.id);
-
-    if (_playlist.isEmpty) {
-      _playlist = Playlist(
-        items: [PlaylistItem(uid: _uuid.v4(), entry: entry)],
-        currentIndex: 0,
-        repeatMode: _playlist.repeatMode,
-      );
-    } else {
-      final currentItem = _playlist.currentItem;
-      final originalCurrentIndex = _clampInt(
-        _playlist.currentIndex,
-        0,
-        items.length - 1,
-      );
-      PlaylistItem target;
-      if (existingIndex >= 0) {
-        target = items.removeAt(existingIndex);
-      } else {
-        target = PlaylistItem(uid: _uuid.v4(), entry: entry);
-      }
-
-      int insertAt;
-      if (currentItem != null && currentItem.uid == target.uid) {
-        insertAt = _clampInt(originalCurrentIndex + 1, 0, items.length);
-      } else {
-        final anchorIndex =
-            currentItem == null
-                ? -1
-                : items.indexWhere((item) => item.uid == currentItem.uid);
-        insertAt = anchorIndex >= 0 ? anchorIndex + 1 : items.length;
-      }
-      insertAt = _clampInt(insertAt, 0, items.length);
-      items.insert(insertAt, target);
-
-      _playlist = _playlist.copyWith(
-        items: items,
-        currentIndex: _clampInt(insertAt, 0, items.length - 1),
-      );
-    }
-
-    _emit();
+  ///
+  /// A direct tap rebuilds the playlist from the current "all entries"
+  /// context, replacing any previous playback context. Adding an entry to the
+  /// current playlist is a separate action handled by [addEntry].
+  void playEntryFromAll(AudioEntry entry, List<AudioEntry> allEntries) {
+    playEntryFromCollection(entry, allEntries);
   }
 
   /// Play an entry from a collection context.
@@ -141,7 +100,7 @@ class PlaylistService {
     );
   }
 
-  /// Add an entry to the end of the playlist without changing playhead.
+  /// Add an entry immediately after the current item without changing playhead.
   /// If entry already exists, move it to current+1 without changing playhead.
   void addEntry(AudioEntry entry) {
     if (_playlist.isEmpty) {
@@ -302,7 +261,10 @@ class PlaylistService {
       if (index < newCurrentIndex) {
         newCurrentIndex--;
       } else if (index == newCurrentIndex) {
-        newCurrentIndex = _clampInt(newCurrentIndex, 0, newItems.length - 1);
+        newCurrentIndex =
+            index == _playlist.items.length - 1
+                ? 0
+                : _clampInt(newCurrentIndex, 0, newItems.length - 1);
       }
       _playlist = _playlist.copyWith(
         items: newItems,

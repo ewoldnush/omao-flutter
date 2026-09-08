@@ -545,6 +545,7 @@ class _AllEntriesTabState extends ConsumerState<_AllEntriesTab> {
                               context,
                               ref,
                               entry,
+                              contextEntries: filtered,
                               playlistTitle: '全部音频',
                             ),
                     onMoreTap:
@@ -839,12 +840,17 @@ Future<void> _playEntry(
   BuildContext context,
   WidgetRef ref,
   AudioEntry entry, {
+  required List<AudioEntry> contextEntries,
   required String playlistTitle,
 }) async {
   try {
     await ref
         .read(playerStateNotifierProvider.notifier)
-        .playAllEntry(entry, playlistTitle: playlistTitle);
+        .playAllEntry(
+          entry,
+          context: contextEntries,
+          playlistTitle: playlistTitle,
+        );
   } catch (error) {
     if (!context.mounted) return;
     OmaoToast.show(context, error.errorDisplayMessage, isSuccess: false);
