@@ -4,7 +4,7 @@ import 'package:omao_app/features/resonance/domain/models/audio_collection.dart'
 import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 
 void main() {
-  test('entry sorting changes order for every supported mode', () {
+  test('resonance.collection.sort-orders-entries', () {
     final entries = [
       AudioEntry(
         id: 1,
@@ -33,7 +33,7 @@ void main() {
     expect(entries.map((e) => e.id), [1, 2]);
   });
 
-  test('collection sorting uses title or creation time', () {
+  test('resonance.collection.sort-orders-collections', () {
     final collections = [
       AudioCollection(id: 2, title: 'Beta', createdAt: DateTime(2024, 1, 2)),
       AudioCollection(id: 1, title: 'alpha', createdAt: DateTime(2024, 1, 1)),
