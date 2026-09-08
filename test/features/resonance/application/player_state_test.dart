@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
+import 'package:omao_app/features/resonance/application/services/play_settings_storage.dart';
 import 'package:omao_app/features/resonance/application/services/playlist_service.dart';
 import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:omao_app/features/resonance/domain/models/playlist.dart';
@@ -12,33 +13,30 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test(
-    'resonance.playlist.add-preserves-playback-state',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final audioPlayer = _FakeAudioPlayerService();
-      final playlist = PlaylistService();
-      final container = ProviderContainer(
-        overrides: [
-          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
-          playlistServiceProvider.overrideWithValue(playlist),
-        ],
-      );
-      addTearDown(container.dispose);
+  test('resonance.playlist.add-preserves-playback-state', () async {
+    SharedPreferences.setMockInitialValues({});
+    final audioPlayer = _FakeAudioPlayerService();
+    final playlist = PlaylistService();
+    final container = ProviderContainer(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+        playlistServiceProvider.overrideWithValue(playlist),
+      ],
+    );
+    addTearDown(container.dispose);
 
-      final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = container.read(playerStateNotifierProvider.notifier);
 
-      audioPlayer.emitPlaying(true);
-      await Future<void>.delayed(Duration.zero);
-      notifier.addToCurrentPlaylist(_entry(1));
-      expect(container.read(playerStateNotifierProvider).isPlaying, isTrue);
+    audioPlayer.emitPlaying(true);
+    await Future<void>.delayed(Duration.zero);
+    notifier.addToCurrentPlaylist(_entry(1));
+    expect(container.read(playerStateNotifierProvider).isPlaying, isTrue);
 
-      audioPlayer.emitPlaying(false);
-      await Future<void>.delayed(Duration.zero);
-      notifier.addToCurrentPlaylist(_entry(2));
-      expect(container.read(playerStateNotifierProvider).isPlaying, isFalse);
-    },
-  );
+    audioPlayer.emitPlaying(false);
+    await Future<void>.delayed(Duration.zero);
+    notifier.addToCurrentPlaylist(_entry(2));
+    expect(container.read(playerStateNotifierProvider).isPlaying, isFalse);
+  });
 
   test('resonance.player.direct-tap-autoplays', () async {
     SharedPreferences.setMockInitialValues({});
@@ -101,37 +99,58 @@ void main() {
     expect(audioPlayer.pauseCalls, 1);
   });
 
-  test(
-    'resonance.player.next-previous-autoplay',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final audioPlayer = _FakeAudioPlayerService();
-      final playlist = PlaylistService();
-      final container = ProviderContainer(
-        overrides: [
-          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
-          playlistServiceProvider.overrideWithValue(playlist),
-        ],
-      );
-      addTearDown(container.dispose);
-      final notifier = container.read(playerStateNotifierProvider.notifier);
-      final first = _entry(1);
-      final second = _entry(2);
-      final third = _entry(3);
-      playlist.playEntryFromCollection(second, [first, second, third]);
-      audioPlayer.resetCalls();
+  test('resonance.playlist.repeat-mode-unified-writes', () async {
+    SharedPreferences.setMockInitialValues({});
+    final audioPlayer = _FakeAudioPlayerService();
+    final playlist = PlaylistService();
+    final container = ProviderContainer(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+        playlistServiceProvider.overrideWithValue(playlist),
+      ],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(playerStateNotifierProvider.notifier);
 
-      await notifier.next();
-      expect(playlist.currentPlaylist.currentItem!.entry, third);
-      expect(audioPlayer.loadedEntries, [third]);
-      expect(audioPlayer.playCalls, 1);
+    await notifier.setRepeatMode(RepeatMode.single);
+    expect(playlist.currentPlaylist.repeatMode, RepeatMode.single);
+    expect(audioPlayer.singleTrackLoopingValues.last, isTrue);
+    expect(await PlaySettingsStorage().getRepeatMode(), RepeatMode.single);
 
-      await notifier.previous();
-      expect(playlist.currentPlaylist.currentItem!.entry, second);
-      expect(audioPlayer.loadedEntries, [third, second]);
-      expect(audioPlayer.playCalls, 2);
-    },
-  );
+    await notifier.setRepeatMode(RepeatMode.sequential);
+    expect(playlist.currentPlaylist.repeatMode, RepeatMode.sequential);
+    expect(audioPlayer.singleTrackLoopingValues.last, isFalse);
+    expect(await PlaySettingsStorage().getRepeatMode(), RepeatMode.sequential);
+  });
+
+  test('resonance.player.next-previous-autoplay', () async {
+    SharedPreferences.setMockInitialValues({});
+    final audioPlayer = _FakeAudioPlayerService();
+    final playlist = PlaylistService();
+    final container = ProviderContainer(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+        playlistServiceProvider.overrideWithValue(playlist),
+      ],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final first = _entry(1);
+    final second = _entry(2);
+    final third = _entry(3);
+    playlist.playEntryFromCollection(second, [first, second, third]);
+    audioPlayer.resetCalls();
+
+    await notifier.next();
+    expect(playlist.currentPlaylist.currentItem!.entry, third);
+    expect(audioPlayer.loadedEntries, [third]);
+    expect(audioPlayer.playCalls, 1);
+
+    await notifier.previous();
+    expect(playlist.currentPlaylist.currentItem!.entry, second);
+    expect(audioPlayer.loadedEntries, [third, second]);
+    expect(audioPlayer.playCalls, 2);
+  });
 
   test('resonance.player.clear-stops-and-resets', () async {
     SharedPreferences.setMockInitialValues({});
@@ -186,42 +205,39 @@ void main() {
     expect(audioPlayer.playCalls, 0);
   });
 
-  test(
-    'resonance.playlist.remove-current-next-preserves-state',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final audioPlayer = _FakeAudioPlayerService();
-      final playlist = PlaylistService();
-      final container = ProviderContainer(
-        overrides: [
-          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
-          playlistServiceProvider.overrideWithValue(playlist),
-        ],
-      );
-      addTearDown(container.dispose);
-      final notifier = container.read(playerStateNotifierProvider.notifier);
-      final current = _entry(1);
-      final next = _entry(2);
-      final last = _entry(3);
-      playlist.playEntryFromCollection(current, [current, next, last]);
-      playlist.setRepeatMode(RepeatMode.listOne);
-      audioPlayer.emitPlaying(true);
-      await Future<void>.delayed(Duration.zero);
-      final currentUid = playlist.currentPlaylist.currentItem!.uid;
-      audioPlayer.resetCalls();
+  test('resonance.playlist.remove-current-next-preserves-state', () async {
+    SharedPreferences.setMockInitialValues({});
+    final audioPlayer = _FakeAudioPlayerService();
+    final playlist = PlaylistService();
+    final container = ProviderContainer(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+        playlistServiceProvider.overrideWithValue(playlist),
+      ],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final current = _entry(1);
+    final next = _entry(2);
+    final last = _entry(3);
+    playlist.playEntryFromCollection(current, [current, next, last]);
+    playlist.setRepeatMode(RepeatMode.listOne);
+    audioPlayer.emitPlaying(true);
+    await Future<void>.delayed(Duration.zero);
+    final currentUid = playlist.currentPlaylist.currentItem!.uid;
+    audioPlayer.resetCalls();
 
-      await notifier.removeFromPlaylist(currentUid);
+    await notifier.removeFromPlaylist(currentUid);
 
-      expect(playlist.currentPlaylist.items.map((item) => item.entry.id), [
-        next.id,
-        last.id,
-      ]);
-      expect(playlist.currentPlaylist.currentItem!.entry, next);
-      expect(playlist.currentPlaylist.repeatMode, RepeatMode.listOne);
-      expect(audioPlayer.loadedEntries, [next]);
-      expect(audioPlayer.playCalls, 1);
-    },
-  );
+    expect(playlist.currentPlaylist.items.map((item) => item.entry.id), [
+      next.id,
+      last.id,
+    ]);
+    expect(playlist.currentPlaylist.currentItem!.entry, next);
+    expect(playlist.currentPlaylist.repeatMode, RepeatMode.listOne);
+    expect(audioPlayer.loadedEntries, [next]);
+    expect(audioPlayer.playCalls, 1);
+  });
 
   test(
     'resonance.playlist.remove-current-tail-wraps-first-preserves-paused',
@@ -289,6 +305,7 @@ class _FakeAudioPlayerService extends AudioPlayerService {
   int playCalls = 0;
   int pauseCalls = 0;
   int stopCalls = 0;
+  final singleTrackLoopingValues = <bool>[];
 
   @override
   Stream<bool> get playingStream => _playingController.stream;
@@ -335,7 +352,9 @@ class _FakeAudioPlayerService extends AudioPlayerService {
   }
 
   @override
-  Future<void> setSingleTrackLooping(bool enabled) async {}
+  Future<void> setSingleTrackLooping(bool enabled) async {
+    singleTrackLoopingValues.add(enabled);
+  }
 
   @override
   void setSkipHandlers({

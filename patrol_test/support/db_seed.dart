@@ -165,10 +165,15 @@ abstract final class ResonanceSeed {
     ProviderContainer container, {
     required String title,
     List<int> entryIds = const [],
+    DateTime? createdAt,
   }) async {
     final dao = container.read(appDatabaseProvider).resonanceDao;
     final collectionId = await dao.insertCollection(
-      AudioCollectionsCompanion.insert(title: title),
+      AudioCollectionsCompanion.insert(
+        title: title,
+        createdAt:
+            createdAt == null ? const Value.absent() : Value(createdAt),
+      ),
     );
     if (entryIds.isNotEmpty) {
       await dao.addEntriesToCollection(entryIds, collectionId);

@@ -9,7 +9,6 @@ import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
-import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/collection_providers.dart';
 import '../../application/providers/player_providers.dart';
@@ -18,7 +17,7 @@ import '../../domain/models/audio_collection.dart';
 import '../../domain/models/audio_entry.dart';
 import '../widgets/audio_entry_action_sheet.dart';
 import '../widgets/audio_entry_tile.dart';
-import '../widgets/create_collection_dialog.dart';
+import '../widgets/collection_operations.dart';
 import '../widgets/mini_player_list_chrome.dart';
 import '../widgets/sort_bottom_sheet.dart';
 import 'playlist_screen.dart';
@@ -277,7 +276,7 @@ class CollectionDetailScreen extends ConsumerWidget {
                       iconSize: 20,
                       semanticLabel: '删除合集',
                       semanticsIdentifier: 'resonance.collection-detail.delete',
-                      onTap: () => _confirmDelete(context, ref),
+                      onTap: () => _confirmDelete(context, ref, collection),
                     ),
                     const SizedBox(width: 8),
                     _HeaderIconButton(
@@ -453,27 +452,18 @@ class CollectionDetailScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
-    final service = ref.read(collectionServiceProvider);
-    final confirmed = await showOmaoConfirmDialog(
+  Future<void> _confirmDelete(
+    BuildContext context,
+    WidgetRef ref,
+    AudioCollection collection,
+  ) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final deleted = await CollectionOperations.confirmAndDelete(
       context,
-      title: '删除合集',
-      message: '确定要删除该合集吗？音频文件不会被删除。',
-      confirmLabel: '删除',
+      container,
+      collection,
     );
-
-    if (confirmed == true && context.mounted) {
-      try {
-        await service.deleteCollection(collectionId);
-        ref.invalidate(collectionsProvider);
-      } catch (e) {
-        if (context.mounted) {
-          OmaoToast.show(context, '删除失败: $e', isSuccess: false);
-        }
-        return;
-      }
-      if (context.mounted) context.pop();
-    }
+    if (deleted && context.mounted) context.pop();
   }
 
   void _showRenameDialog(
@@ -481,23 +471,8 @@ class CollectionDetailScreen extends ConsumerWidget {
     WidgetRef ref,
     AudioCollection collection,
   ) async {
-    final newTitle = await CreateCollectionDialog.show(
-      context,
-      initialValue: collection.title,
-      title: '修改合集名称',
-      hintText: '请输入合集名称',
-    );
-    if (newTitle == null || newTitle.isEmpty || newTitle == collection.title) {
-      return;
-    }
-
-    final service = ref.read(collectionServiceProvider);
-    final uniqueTitle = await service.uniqueCollectionTitle(
-      newTitle,
-      excludeTitle: collection.title,
-    );
-    await service.updateCollection(collection.copyWith(title: uniqueTitle));
-    ref.invalidate(collectionsProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
+    await CollectionOperations.rename(context, container, collection);
   }
 
   void _navigateToAddAudio(BuildContext context) {

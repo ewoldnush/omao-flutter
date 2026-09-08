@@ -318,10 +318,23 @@ void main() {
         activateTestUser: true,
       );
       await ResonanceSeed.clear(container);
+      final base = DateTime(2026, 1, 1);
       final ids = [
-        await ResonanceSeed.addCollection(container, title: 'Charlie 合集'),
-        await ResonanceSeed.addCollection(container, title: 'Alpha 合集'),
-        await ResonanceSeed.addCollection(container, title: 'Bravo 合集'),
+        await ResonanceSeed.addCollection(
+          container,
+          title: 'Charlie 合集',
+          createdAt: base,
+        ),
+        await ResonanceSeed.addCollection(
+          container,
+          title: 'Alpha 合集',
+          createdAt: base.add(const Duration(minutes: 1)),
+        ),
+        await ResonanceSeed.addCollection(
+          container,
+          title: 'Bravo 合集',
+          createdAt: base.add(const Duration(minutes: 2)),
+        ),
       ];
       final charlie = SemanticsIds.resonanceCollectionItemFor(ids[0]);
       final alpha = SemanticsIds.resonanceCollectionItemFor(ids[1]);
