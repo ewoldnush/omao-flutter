@@ -19,6 +19,8 @@ import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/providers/controller_ui_providers.dart'
     show DeviceConnectionStatus;
+import '../../../resonance/application/providers/signal_providers.dart';
+import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
 import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
@@ -277,6 +279,10 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     ControllerUiState uiState,
     bool isConnected,
   ) {
+    final isStoryControl =
+        ref.watch(signalModeNotifierProvider) == SignalMode.story;
+    final strengthEnabled = isConnected && !isStoryControl;
+    final strengthDisabledHint = isStoryControl ? '剧情进行中，暂不可调整设备控制' : '请先连接设备';
     final swingPages = _buildWaveformPages(
       WaveformChannel.swing,
       slots,
@@ -339,12 +345,15 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                               waveforms: waveforms,
                             ),
                         onStrengthChanged:
-                            (index) => ref
-                                .read(controllerStateNotifierProvider.notifier)
-                                .setSwingIntensity(_strengthValues[index]),
-                        isStrengthEnabled: isConnected,
+                            (index) => _setPresetSwingIntensity(
+                              _strengthValues[index],
+                            ),
+                        isStrengthEnabled: strengthEnabled,
                         onStrengthDisabledInteraction:
-                            _showConnectRequiredToast,
+                            isStoryControl
+                                ? _showStoryControlLockedToast
+                                : _showConnectRequiredToast,
+                        strengthSemanticHint: strengthDisabledHint,
                         onSettingsTap: () {
                           context.pushNamed(
                             RouteNames.editWaveformsMain,
@@ -374,12 +383,15 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                               waveforms: waveforms,
                             ),
                         onStrengthChanged:
-                            (index) => ref
-                                .read(controllerStateNotifierProvider.notifier)
-                                .setVibrationIntensity(_strengthValues[index]),
-                        isStrengthEnabled: isConnected,
+                            (index) => _setPresetVibrationIntensity(
+                              _strengthValues[index],
+                            ),
+                        isStrengthEnabled: strengthEnabled,
                         onStrengthDisabledInteraction:
-                            _showConnectRequiredToast,
+                            isStoryControl
+                                ? _showStoryControlLockedToast
+                                : _showConnectRequiredToast,
+                        strengthSemanticHint: strengthDisabledHint,
                         onSettingsTap: () {
                           context.pushNamed(
                             RouteNames.editWaveformsMain,
@@ -558,6 +570,33 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
         _isConnectRequiredToastVisible = false;
       },
     );
+  }
+
+  void _showStoryControlLockedToast() {
+    if (!mounted || _isConnectRequiredToastVisible) {
+      return;
+    }
+    _isConnectRequiredToastVisible = true;
+    TopBannerToast.show(context, message: '剧情进行中，暂不可调整设备控制');
+    _connectRequiredToastTimer?.cancel();
+    _connectRequiredToastTimer = Timer(
+      TopBannerToast.defaultDuration + _topBannerExitAnimationDuration,
+      () {
+        _isConnectRequiredToastVisible = false;
+      },
+    );
+  }
+
+  void _setPresetSwingIntensity(int intensity) {
+    ref
+        .read(signalModeNotifierProvider.notifier)
+        .setPresetSwingIntensity(intensity);
+  }
+
+  void _setPresetVibrationIntensity(int intensity) {
+    ref
+        .read(signalModeNotifierProvider.notifier)
+        .setPresetVibrationIntensity(intensity);
   }
 
   Future<void> _showDeviceSheet() async {

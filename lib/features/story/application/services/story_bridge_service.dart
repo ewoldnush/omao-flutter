@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
@@ -20,6 +20,8 @@ class StoryBridgeService {
     required StoryRepository storyRepository,
     required BleSignalArbitrator signalArbitrator,
     Future<void> Function()? pauseResonancePlayback,
+    Future<void> Function()? enterStoryControl,
+    void Function()? exitStoryControl,
     required void Function(String characterId, String storyId)
     invalidateStoryProgress,
     required void Function(String storyId) invalidateStoryCheckpoints,
@@ -31,6 +33,8 @@ class StoryBridgeService {
        _storyRepository = storyRepository,
        _signalArbitrator = signalArbitrator,
        _pauseResonancePlayback = pauseResonancePlayback,
+       _enterStoryControl = enterStoryControl,
+       _exitStoryControl = exitStoryControl,
        _invalidateStoryProgress = invalidateStoryProgress,
        _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
        _onAfterUnityShown = onAfterUnityShown {
@@ -53,6 +57,8 @@ class StoryBridgeService {
   final StoryRepository _storyRepository;
   final BleSignalArbitrator _signalArbitrator;
   final Future<void> Function()? _pauseResonancePlayback;
+  final Future<void> Function()? _enterStoryControl;
+  final void Function()? _exitStoryControl;
   final void Function(String characterId, String storyId)
   _invalidateStoryProgress;
   final void Function(String storyId) _invalidateStoryCheckpoints;
@@ -124,6 +130,7 @@ class StoryBridgeService {
 
     // No active session — the user picks a story from Unity's menu.
     _activeSession = null;
+    await _enterStoryControl?.call();
 
     try {
       await _showUnity();
@@ -133,6 +140,7 @@ class StoryBridgeService {
         error: error,
         stackTrace: stackTrace,
       );
+      _exitStoryControl?.call();
       throw StateError('打开 Unity 视图失败：$error');
     }
   }
@@ -173,6 +181,7 @@ class StoryBridgeService {
       storyId: storyId,
       unityStoryId: unityStoryId,
     );
+    await _enterStoryControl?.call();
 
     try {
       await _showUnity();
@@ -183,6 +192,7 @@ class StoryBridgeService {
         stackTrace: stackTrace,
       );
       _activeSession = null;
+      _exitStoryControl?.call();
       throw StateError('打开 Unity 视图失败：$error');
     }
 
@@ -213,7 +223,6 @@ class StoryBridgeService {
       );
     }
 
-    _signalArbitrator.releaseSource(SignalSource.story);
     _lastAnimationState = null;
     _bluetoothEnabled = true;
     AppLogger().info(
@@ -221,6 +230,7 @@ class StoryBridgeService {
       'visit=$_unityVisitCount ts=${DateTime.now().toIso8601String()}',
     );
     await _showFlutter();
+    _exitStoryControl?.call();
   }
 
   Future<void> skipToCheckpoint(String checkpointId) {
@@ -405,8 +415,7 @@ class StoryBridgeService {
     String? characterId,
     required List<StoryCheckpoint> checkpoints,
   }) async {
-    final effectiveUnityStoryId =
-        unityStoryId ?? _activeSession?.unityStoryId;
+    final effectiveUnityStoryId = unityStoryId ?? _activeSession?.unityStoryId;
     final effectiveCharacterId =
         characterId ?? _activeSession?.characterId ?? '';
     final completedSections =
@@ -426,8 +435,7 @@ class StoryBridgeService {
     final payload = {
       'storyId': storyId,
       'storyCode': storyId,
-      if (effectiveUnityStoryId != null)
-        'unityStoryId': effectiveUnityStoryId,
+      if (effectiveUnityStoryId != null) 'unityStoryId': effectiveUnityStoryId,
       'completedSections': completedSections,
       'checkpoints': unityCheckpoints,
     };
@@ -546,10 +554,10 @@ class StoryBridgeService {
           await publishMenuUserProgressToUnity();
           break;
         case UnityToFlutterMessages.requestUserProgress:
-          final storyCode = _readString(
-            message.data,
-            const ['storyCode', 'storyId'],
-          );
+          final storyCode = _readString(message.data, const [
+            'storyCode',
+            'storyId',
+          ]);
           await publishMenuUserProgressToUnity(storyId: storyCode);
           break;
         case UnityToFlutterMessages.bluetoothSignalEnded:
@@ -651,7 +659,9 @@ class StoryBridgeService {
       AppLogger().warning(
         '[Story] sync bluetooth UI after storyEntered failed: $error',
       );
-      AppLogger().debug('[Story] storyEntered bluetooth stackTrace: $stackTrace');
+      AppLogger().debug(
+        '[Story] storyEntered bluetooth stackTrace: $stackTrace',
+      );
     }
   }
 
@@ -891,9 +901,10 @@ class StoryBridgeService {
       rawStoryId: currentStoryId,
       unityStoryId: unityId,
     );
-    final idx = currentEntry != null
-        ? entries.indexWhere((e) => e.storyId == currentEntry.storyId)
-        : -1;
+    final idx =
+        currentEntry != null
+            ? entries.indexWhere((e) => e.storyId == currentEntry.storyId)
+            : -1;
     if (idx < 0 || idx >= entries.length - 1) {
       AppLogger().warning(
         '[Story] requestNextStory: no next story '
@@ -992,7 +1003,9 @@ class StoryBridgeService {
     if (entry != null) return entry.storyId;
     // If session already has a resolved storyId and raw matches Unity int, use session
     final session = _activeSession;
-    if (raw != null && session?.storyId != null && session?.unityStoryId != null) {
+    if (raw != null &&
+        session?.storyId != null &&
+        session?.unityStoryId != null) {
       if (raw == session!.unityStoryId.toString()) return session.storyId;
     }
     return raw;

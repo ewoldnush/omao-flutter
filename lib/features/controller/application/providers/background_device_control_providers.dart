@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/background_device_control_bridge.dart';
+import '../../../resonance/application/providers/signal_providers.dart';
 import '../../domain/models/background_control_strength.dart';
 import 'controller_connection_flow.dart';
 import 'controller_providers.dart';
@@ -217,11 +218,11 @@ class BackgroundDeviceControlNotifier
         if (channel == null || intensity == null) {
           return;
         }
-        final notifier = ref.read(controllerStateNotifierProvider.notifier);
+        final signalMode = ref.read(signalModeNotifierProvider.notifier);
         if (channel == 'swing') {
-          notifier.setSwingIntensity(intensity);
+          signalMode.setPresetSwingIntensity(intensity);
         } else if (channel == 'vibration') {
-          notifier.setVibrationIntensity(intensity);
+          signalMode.setPresetVibrationIntensity(intensity);
         }
     }
   }
