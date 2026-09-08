@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
@@ -191,9 +191,7 @@ class ImportService {
     String? extractedDir,
     String? coverStagingDir,
   }) async {
-    await deleteDirectoryIfExists(
-      extractedDir ?? preview?.extractedDir,
-    );
+    await deleteDirectoryIfExists(extractedDir ?? preview?.extractedDir);
 
     final archivePath = preview?.archivePath;
     if (preview?.sourceType == ImportSourceType.zip &&
@@ -401,200 +399,204 @@ class ImportService {
       final succeeded = <ImportedItem>[];
       final failed = <ImportFailure>[];
 
-    // Categorize all files
-    final mediaFiles = <String>[];
-    final subtitleFiles = <String>[];
-    final coverFiles = <String>[];
-    final scriptFiles = <String>[];
-    final signalFiles = <String>[];
+      // Categorize all files
+      final mediaFiles = <String>[];
+      final subtitleFiles = <String>[];
+      final coverFiles = <String>[];
+      final scriptFiles = <String>[];
+      final signalFiles = <String>[];
 
-    for (final filePath in paths) {
-      final ext = p.extension(filePath).toLowerCase().replaceFirst('.', '');
-      if (ResonanceMediaSupport.audioExtensions.contains(ext) ||
-          ResonanceMediaSupport.videoExtensions.contains(ext)) {
-        mediaFiles.add(filePath);
-      } else if (_subtitleExtensions.contains(ext)) {
-        subtitleFiles.add(filePath);
-      } else if (_coverExtensions.contains(ext)) {
-        coverFiles.add(filePath);
-      } else if (_scriptExtensions.contains(ext)) {
-        scriptFiles.add(filePath);
-      } else if (_signalExtensions.contains(ext)) {
-        signalFiles.add(filePath);
+      for (final filePath in paths) {
+        final ext = p.extension(filePath).toLowerCase().replaceFirst('.', '');
+        if (ResonanceMediaSupport.audioExtensions.contains(ext) ||
+            ResonanceMediaSupport.videoExtensions.contains(ext)) {
+          mediaFiles.add(filePath);
+        } else if (_subtitleExtensions.contains(ext)) {
+          subtitleFiles.add(filePath);
+        } else if (_coverExtensions.contains(ext)) {
+          coverFiles.add(filePath);
+        } else if (_scriptExtensions.contains(ext)) {
+          scriptFiles.add(filePath);
+        } else if (_signalExtensions.contains(ext)) {
+          signalFiles.add(filePath);
+        }
       }
-    }
 
-    // Track used titles for deduplication
-    final usedTitles = <String>{...?existingTitles};
+      // Track used titles for deduplication
+      final usedTitles = <String>{...?existingTitles};
 
-    final remainingSubtitles = List<String>.of(subtitleFiles);
-    final remainingCovers = List<String>.of(coverFiles);
-    final remainingScripts = List<String>.of(scriptFiles);
-    final remainingSignals = List<String>.of(signalFiles);
+      final remainingSubtitles = List<String>.of(subtitleFiles);
+      final remainingCovers = List<String>.of(coverFiles);
+      final remainingScripts = List<String>.of(scriptFiles);
+      final remainingSignals = List<String>.of(signalFiles);
 
-    AppLogger().debug(
-      'Import: ${mediaFiles.length} media, '
-      '${subtitleFiles.length} subtitles, '
-      '${coverFiles.length} covers',
-    );
-    for (final s in subtitleFiles) {
       AppLogger().debug(
-        '  subtitle: ${p.basename(s)} baseName=${_baseName(s)}',
+        'Import: ${mediaFiles.length} media, '
+        '${subtitleFiles.length} subtitles, '
+        '${coverFiles.length} covers',
       );
-    }
-
-    for (var i = 0; i < mediaFiles.length; i++) {
-      final mediaPath = mediaFiles[i];
-      onProgress?.call(i + 1, mediaFiles.length);
-
-      try {
-        final rawTitle = _baseName(mediaPath);
-        AppLogger().debug('  media[$i]: baseName=$rawTitle');
-        final title = _deduplicateTitle(rawTitle, usedTitles);
-        usedTitles.add(title);
-
-        final destPath = await _importMediaFile(mediaPath, rawTitle);
-        const mediaType = 'audio';
-
-        final matchedSubtitle = _takeBestMatch(
-          rawTitle,
-          remainingSubtitles,
-          _subtitlePriority,
-        );
+      for (final s in subtitleFiles) {
         AppLogger().debug(
-          '  match result: subtitle=${matchedSubtitle != null ? p.basename(matchedSubtitle) : "NONE"}'
-          ' (remaining=${remainingSubtitles.length})',
-        );
-        final matchedCover = _takeBestMatch(
-          rawTitle,
-          remainingCovers,
-          _coverPriority,
-        );
-        final matchedScript = _takeBestMatch(
-          rawTitle,
-          remainingScripts,
-          _scriptPriority,
-        );
-        final matchedSignal = _takeBestMatch(rawTitle, remainingSignals, null);
-
-        String? subtitleDest;
-        String? coverDest;
-        String? scriptDest;
-        String? signalDest;
-
-        if (matchedSubtitle != null) {
-          subtitleDest = await _copyToImportDir(matchedSubtitle);
-        }
-        if (matchedCover != null) {
-          coverDest = await _copyToImportDir(matchedCover);
-        } else {
-          coverDest = await _extractEmbeddedCoverIfAvailable(
-            audioPath: destPath,
-            rawTitle: rawTitle,
-          );
-        }
-        if (matchedScript != null) {
-          scriptDest = await _copyToImportDir(matchedScript);
-        }
-        if (matchedSignal != null) {
-          signalDest = await _copyToImportDir(matchedSignal);
-        }
-
-        // Try to read audio duration
-        String? artist;
-        String? album;
-        int durationMs = 0;
-        try {
-          final player = AudioPlayer();
-          try {
-            final duration = await player.setFilePath(destPath);
-            durationMs = duration?.inMilliseconds ?? 0;
-          } finally {
-            await player.dispose();
-          }
-        } catch (error) {
-          throw Exception(_normalizeMediaProbeError(error, destPath));
-        }
-
-        final embeddedMetadata = await _extractEmbeddedMetadataIfAvailable(
-          audioPath: destPath,
-        );
-        artist = embeddedMetadata?.artist;
-        album = embeddedMetadata?.album;
-
-        if (subtitleDest == null) {
-          final embeddedLyrics = await _extractEmbeddedLyricsIfAvailable(
-            audioPath: destPath,
-          );
-          if (embeddedLyrics?.timedLyrics != null) {
-            subtitleDest = await _writeGeneratedTextResource(
-              rawTitle: rawTitle,
-              suffix: '_embedded_lyrics',
-              extension: '.lrc',
-              content: embeddedLyrics!.timedLyrics!,
-            );
-          } else if (scriptDest == null &&
-              embeddedLyrics?.plainLyrics != null) {
-            scriptDest = await _writeGeneratedTextResource(
-              rawTitle: rawTitle,
-              suffix: '_embedded_lyrics',
-              extension: '.txt',
-              content: embeddedLyrics!.plainLyrics!,
-            );
-          }
-        }
-
-        // LRC metadata tags are a fallback only. We don't override the
-        // preserved filename-based title, and we only fill missing artist data.
-        if (artist == null && matchedSubtitle != null) {
-          try {
-            final subExt = p.extension(matchedSubtitle).toLowerCase();
-            if (subExt == '.lrc') {
-              final lrcContent =
-                  await File(subtitleDest ?? matchedSubtitle).readAsString();
-              final arMatch = RegExp(r'\[ar:(.+?)\]').firstMatch(lrcContent);
-              if (arMatch != null) {
-                artist = arMatch.group(1)?.trim();
-              }
-            }
-          } catch (_) {}
-        }
-
-        succeeded.add(
-          ImportedItem(
-            title: title,
-            filePath: destPath,
-            coverPath: coverDest,
-            subtitlePath: subtitleDest,
-            scriptPath: scriptDest,
-            signalPath: signalDest,
-            artist: artist,
-            album: album,
-            durationMs: durationMs,
-            mediaType: mediaType,
-          ),
-        );
-      } catch (e) {
-        failed.add(
-          ImportFailure(
-            fileName: p.basename(mediaPath),
-            reason: _normalizeError(e),
-          ),
+          '  subtitle: ${p.basename(s)} baseName=${_baseName(s)}',
         );
       }
-    }
 
-    AppLogger().info(
-      'Import complete: ${succeeded.length} succeeded, ${failed.length} failed',
-    );
+      for (var i = 0; i < mediaFiles.length; i++) {
+        final mediaPath = mediaFiles[i];
+        onProgress?.call(i + 1, mediaFiles.length);
 
-    // ZIP：扫描解压目录内全部封面图；文件导入：取本次选中路径中的封面图。
-    final coverMatchImagePaths =
-        preview.sourceType == ImportSourceType.zip
-            ? (tempDir != null
-                ? await listImageFilesInDirectory(tempDir)
-                : const <String>[])
-            : _collectCoverImagePaths(paths);
+        try {
+          final rawTitle = _baseName(mediaPath);
+          AppLogger().debug('  media[$i]: baseName=$rawTitle');
+          final title = _deduplicateTitle(rawTitle, usedTitles);
+          usedTitles.add(title);
+
+          final destPath = await _importMediaFile(mediaPath, rawTitle);
+          const mediaType = 'audio';
+
+          final matchedSubtitle = _takeBestMatch(
+            rawTitle,
+            remainingSubtitles,
+            _subtitlePriority,
+          );
+          AppLogger().debug(
+            '  match result: subtitle=${matchedSubtitle != null ? p.basename(matchedSubtitle) : "NONE"}'
+            ' (remaining=${remainingSubtitles.length})',
+          );
+          final matchedCover = _takeBestMatch(
+            rawTitle,
+            remainingCovers,
+            _coverPriority,
+          );
+          final matchedScript = _takeBestMatch(
+            rawTitle,
+            remainingScripts,
+            _scriptPriority,
+          );
+          final matchedSignal = _takeBestMatch(
+            rawTitle,
+            remainingSignals,
+            null,
+          );
+
+          String? subtitleDest;
+          String? coverDest;
+          String? scriptDest;
+          String? signalDest;
+
+          if (matchedSubtitle != null) {
+            subtitleDest = await _copyToImportDir(matchedSubtitle);
+          }
+          if (matchedCover != null) {
+            coverDest = await _copyToImportDir(matchedCover);
+          } else {
+            coverDest = await _extractEmbeddedCoverIfAvailable(
+              audioPath: destPath,
+              rawTitle: rawTitle,
+            );
+          }
+          if (matchedScript != null) {
+            scriptDest = await _copyToImportDir(matchedScript);
+          }
+          if (matchedSignal != null) {
+            signalDest = await _copyToImportDir(matchedSignal);
+          }
+
+          // Try to read audio duration
+          String? artist;
+          String? album;
+          int durationMs = 0;
+          try {
+            final player = AudioPlayer();
+            try {
+              final duration = await player.setFilePath(destPath);
+              durationMs = duration?.inMilliseconds ?? 0;
+            } finally {
+              await player.dispose();
+            }
+          } catch (error) {
+            throw Exception(_normalizeMediaProbeError(error, destPath));
+          }
+
+          final embeddedMetadata = await _extractEmbeddedMetadataIfAvailable(
+            audioPath: destPath,
+          );
+          artist = embeddedMetadata?.artist;
+          album = embeddedMetadata?.album;
+
+          if (subtitleDest == null) {
+            final embeddedLyrics = await _extractEmbeddedLyricsIfAvailable(
+              audioPath: destPath,
+            );
+            if (embeddedLyrics?.timedLyrics != null) {
+              subtitleDest = await _writeGeneratedTextResource(
+                rawTitle: rawTitle,
+                suffix: '_embedded_lyrics',
+                extension: '.lrc',
+                content: embeddedLyrics!.timedLyrics!,
+              );
+            } else if (scriptDest == null &&
+                embeddedLyrics?.plainLyrics != null) {
+              scriptDest = await _writeGeneratedTextResource(
+                rawTitle: rawTitle,
+                suffix: '_embedded_lyrics',
+                extension: '.txt',
+                content: embeddedLyrics!.plainLyrics!,
+              );
+            }
+          }
+
+          // LRC metadata tags are a fallback only. We don't override the
+          // preserved filename-based title, and we only fill missing artist data.
+          if (artist == null && matchedSubtitle != null) {
+            try {
+              final subExt = p.extension(matchedSubtitle).toLowerCase();
+              if (subExt == '.lrc') {
+                final lrcContent =
+                    await File(subtitleDest ?? matchedSubtitle).readAsString();
+                final arMatch = RegExp(r'\[ar:(.+?)\]').firstMatch(lrcContent);
+                if (arMatch != null) {
+                  artist = arMatch.group(1)?.trim();
+                }
+              }
+            } catch (_) {}
+          }
+
+          succeeded.add(
+            ImportedItem(
+              title: title,
+              filePath: destPath,
+              coverPath: coverDest,
+              subtitlePath: subtitleDest,
+              scriptPath: scriptDest,
+              signalPath: signalDest,
+              artist: artist,
+              album: album,
+              durationMs: durationMs,
+              mediaType: mediaType,
+            ),
+          );
+        } catch (e) {
+          failed.add(
+            ImportFailure(
+              fileName: p.basename(mediaPath),
+              reason: _normalizeError(e),
+            ),
+          );
+        }
+      }
+
+      AppLogger().info(
+        'Import complete: ${succeeded.length} succeeded, ${failed.length} failed',
+      );
+
+      // ZIP：扫描解压目录内全部封面图；文件导入：取本次选中路径中的封面图。
+      final coverMatchImagePaths =
+          preview.sourceType == ImportSourceType.zip
+              ? (tempDir != null
+                  ? await listImageFilesInDirectory(tempDir)
+                  : const <String>[])
+              : _collectCoverImagePaths(paths);
 
       return ImportExecutionOutcome(
         result: ImportResult(succeeded: succeeded, failed: failed),
@@ -608,12 +610,12 @@ class ImportService {
   }
 
   List<String> _collectCoverImagePaths(List<String> paths) {
-    final images =
-        paths.where((filePath) {
-          final ext =
-              p.extension(filePath).toLowerCase().replaceFirst('.', '');
+    final images = paths
+        .where((filePath) {
+          final ext = p.extension(filePath).toLowerCase().replaceFirst('.', '');
           return _coverExtensions.contains(ext);
-        }).toList(growable: false);
+        })
+        .toList(growable: false);
     images.sort((a, b) => p.basename(a).compareTo(p.basename(b)));
     return images;
   }

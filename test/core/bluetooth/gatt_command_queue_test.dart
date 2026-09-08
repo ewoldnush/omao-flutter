@@ -88,4 +88,73 @@ void main() {
       expect(await stop, isTrue);
     },
   );
+
+  test('cancels pending commands without interrupting the active command',
+      () async {
+    final queue = GattCommandQueue();
+    final activeGate = Completer<void>();
+    var activeCompleted = false;
+    final order = <String>[];
+
+    final active = queue.run<void>(
+      type: 'discover',
+      action: () async {
+        order.add('active:start');
+        await activeGate.future;
+        activeCompleted = true;
+        order.add('active:end');
+      },
+    );
+    final pendingNormal = queue.run<void>(
+      type: 'write',
+      action: () async => order.add('normal'),
+    );
+    final pendingSafety = queue.run<void>(
+      type: 'stop',
+      priority: GattCommandPriority.safety,
+      action: () async => order.add('safety'),
+    );
+    final normalCancelled = expectLater(
+      pendingNormal,
+      throwsA(isA<GattCommandCancelled>()),
+    );
+    final safetyCancelled = expectLater(
+      pendingSafety,
+      throwsA(isA<GattCommandCancelled>()),
+    );
+
+    await Future<void>.delayed(Duration.zero);
+    queue.cancelPending();
+    expect(activeCompleted, isFalse);
+
+    activeGate.complete();
+    await active;
+    await Future.wait([normalCancelled, safetyCancelled]);
+
+    await queue.run<void>(
+      type: 'next',
+      action: () async => order.add('next'),
+    );
+    expect(order, ['active:start', 'active:end', 'next']);
+  });
+
+  test('a failed command does not block the next queued command', () async {
+    final queue = GattCommandQueue();
+    final order = <String>[];
+    final failed = queue.run<void>(
+      type: 'read',
+      action: () async {
+        order.add('failed');
+        throw StateError('simulated GATT failure');
+      },
+    );
+    final next = queue.run<void>(
+      type: 'write',
+      action: () async => order.add('next'),
+    );
+
+    await expectLater(failed, throwsA(isA<StateError>()));
+    await next;
+    expect(order, ['failed', 'next']);
+  });
 }

@@ -3,20 +3,26 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
+import 'package:omao_app/features/controller/controller_assets.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
+import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
+import 'package:omao_app/features/controller/presentation/widgets/controller_setting_card.dart';
 
 import '../../../support/test_database.dart';
 
@@ -96,6 +102,141 @@ void main() {
       expect(find.text(vibration.name), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'controller.screen.settings-entry-opens-matching-channel',
+    (tester) async {
+      final database = TestDatabase();
+      final manager = _TestBleConnectionManager();
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final arbitrator = BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      );
+      final player = WaveformPlayerService(arbitrator);
+      final apiClient = _NoRemoteConfigApiClient();
+      addTearDown(() async {
+        player.dispose();
+        arbitrator.dispose();
+        manager.dispose();
+        await database.close();
+      });
+
+      const swing = Waveform(
+        id: 301,
+        name: '摇摆入口波形',
+        channel: WaveformChannel.swing,
+        isBuiltIn: false,
+      );
+      const vibration = Waveform(
+        id: 302,
+        name: '震动入口波形',
+        channel: WaveformChannel.vibration,
+        isBuiltIn: false,
+      );
+      const slots = [
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: 301,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 0,
+          index: 0,
+          waveformId: 302,
+        ),
+      ];
+      final router = GoRouter(
+        initialLocation: '/controller',
+        routes: [
+          GoRoute(
+            path: '/controller',
+            builder: (_, _) => const ControllerScreen(),
+          ),
+          GoRoute(
+            path: '/edit-waveforms',
+            name: RouteNames.editWaveformsMain,
+            builder: (_, state) => EditWaveformsMainScreen(
+              initialChannel: state.extra! as WaveformChannel,
+            ),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerRepositoryProvider.overrideWithValue(repository),
+            waveformsProvider.overrideWith((ref) async => [swing, vibration]),
+            favoriteSlotsProvider.overrideWith((ref) async => slots),
+            bleConnectionManagerProvider.overrideWithValue(manager),
+            apiClientProvider.overrideWithValue(apiClient),
+            waveformPlayerServiceProvider.overrideWithValue(player),
+            waveformUsageLogServiceProvider.overrideWithValue(
+              WaveformUsageLogService(
+                repository: repository,
+                apiClient: apiClient,
+                bleConnectionManager: manager,
+              ),
+            ),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(_settingsButton(tester, '摇摆设置'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
+      expect(_isSelected(tester, 'controller.waveform.channel.swing'), isTrue);
+      expect(
+        _isSelected(tester, 'controller.waveform.channel.vibration'),
+        isFalse,
+      );
+
+      router.pop();
+      await tester.pumpAndSettle();
+      await tester.tap(_settingsButton(tester, '震动设置'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
+      expect(
+        _isSelected(tester, 'controller.waveform.channel.vibration'),
+        isTrue,
+      );
+      expect(_isSelected(tester, 'controller.waveform.channel.swing'), isFalse);
+    },
+  );
+}
+
+Finder _settingsButton(WidgetTester tester, String title) {
+  final card = find.byWidgetPredicate(
+    (widget) => widget is ControllerSettingCard && widget.title == title,
+  );
+  expect(card, findsOneWidget);
+  final icon = find.descendant(
+    of: card,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Image &&
+          widget.image is AssetImage &&
+          (widget.image as AssetImage).assetName == ControllerAssets.cardSetting,
+    ),
+  );
+  return find.ancestor(of: icon, matching: find.byType(GestureDetector)).first;
+}
+
+bool _isSelected(WidgetTester tester, String identifier) {
+  final finder = find.byWidgetPredicate(
+    (widget) =>
+        widget is Semantics && widget.properties.identifier == identifier,
+  );
+  expect(finder, findsOneWidget);
+  return tester.getSemantics(finder).hasFlag(SemanticsFlag.isSelected);
 }
 
 class _NoRemoteConfigApiClient extends ApiClient {
