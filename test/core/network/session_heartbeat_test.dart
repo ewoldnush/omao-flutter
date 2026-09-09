@@ -42,6 +42,30 @@ void main() {
 
       expect(container.read(authNotifierProvider).valueOrNull, _user);
     });
+
+    test(
+      'lifecycle-termination.cancels-timer-before-auth-state-changes',
+      () async {
+        final apiClient = _RecordingApiClient();
+        final container = _container(apiClient);
+        addTearDown(container.dispose);
+        _startHeartbeat(container);
+        final auth =
+            container.read(authNotifierProvider.notifier) as _TestAuthNotifier;
+
+        auth.setUser(_user);
+        await _waitFor(() => apiClient.callCount >= 1);
+        container
+            .read(sessionLifecycleProvider)
+            .beginTermination(SessionTerminationReason.userLogout);
+        final callCountAtTermination = apiClient.callCount;
+
+        await Future<void>.delayed(const Duration(milliseconds: 35));
+
+        expect(container.read(authNotifierProvider).valueOrNull, _user);
+        expect(apiClient.callCount, callCountAtTermination);
+      },
+    );
   });
 }
 

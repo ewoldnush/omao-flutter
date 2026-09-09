@@ -21,6 +21,7 @@ final sessionHeartbeatIntervalProvider = Provider<Duration>(
 @Riverpod(keepAlive: true)
 class SessionHeartbeat extends _$SessionHeartbeat {
   Timer? _timer;
+  StreamSubscription<SessionSnapshot>? _lifecycleSubscription;
 
   @override
   void build() {
@@ -36,9 +37,20 @@ class SessionHeartbeat extends _$SessionHeartbeat {
       _timer = Timer.periodic(interval, (_) => _check());
     }
 
+    _lifecycleSubscription ??= lifecycle.changes.listen((snapshot) {
+      if (!snapshot.isActive) {
+        // SessionLifecycle is a mutable provider value, so ref.watch alone
+        // does not rebuild this notifier when termination starts.
+        _timer?.cancel();
+        _timer = null;
+      }
+    });
+
     ref.onDispose(() {
       _timer?.cancel();
       _timer = null;
+      _lifecycleSubscription?.cancel();
+      _lifecycleSubscription = null;
     });
   }
 

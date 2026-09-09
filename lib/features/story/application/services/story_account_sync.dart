@@ -19,6 +19,7 @@ part 'story_account_sync.g.dart';
 @Riverpod(keepAlive: true)
 class StoryAccountSync extends _$StoryAccountSync {
   String? _lastSyncedUserId;
+  StreamSubscription<SessionSnapshot>? _lifecycleSubscription;
 
   @override
   void build() {
@@ -27,6 +28,18 @@ class StoryAccountSync extends _$StoryAccountSync {
     final userId = user?.id.trim();
     final userStorageState = ref.watch(userStorageNotifierProvider);
     final lifecycle = ref.watch(sessionLifecycleProvider);
+
+    _lifecycleSubscription ??= lifecycle.changes.listen((snapshot) {
+      if (!snapshot.isActive) {
+        // In-flight repository I/O cannot be forcibly cancelled, but any
+        // continuation is invalidated immediately when termination begins.
+        _lastSyncedUserId = null;
+      }
+    });
+    ref.onDispose(() {
+      _lifecycleSubscription?.cancel();
+      _lifecycleSubscription = null;
+    });
 
     if (userId == null ||
         userId.isEmpty ||
@@ -51,6 +64,9 @@ class StoryAccountSync extends _$StoryAccountSync {
           AppLogger().warning('[StoryAccountSync] flush failed: $error');
           AppLogger().debug('[StoryAccountSync] flush stackTrace: $stackTrace');
         }
+        // A failed flush may complete after logout. Do not begin the pull
+        // phase for the old account merely because the error was isolated.
+        if (!_isCurrentSession(userId, sessionGeneration)) return;
         try {
           await repository.pullAllStoryProgressFromServer();
           if (!_isCurrentSession(userId, sessionGeneration)) return;
