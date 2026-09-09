@@ -21,6 +21,19 @@ void main() {
     expect(written, isFalse);
   });
 
+  test('signals cannot reconnect without user connection intent', () async {
+    final device = _readyDevice(_FakeBlePlatformCharacteristic());
+    final manager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(device),
+    );
+    addTearDown(manager.dispose);
+
+    expect(await manager.ensureReadyForSignals(), isFalse);
+    expect(manager.hasConnectionIntent, isFalse);
+    expect(manager.connectionState, BleConnectionState.disconnected);
+    expect(device.connectCalls, 0);
+  });
+
   test('connection, scan and write preserve platform options', () async {
     final characteristic = _FakeBlePlatformCharacteristic(
       properties: const BlePlatformCharacteristicProperties(

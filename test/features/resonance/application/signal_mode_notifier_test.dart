@@ -165,6 +165,28 @@ void main() {
     expect(harness.sync.pauseCalls, 1);
   });
 
+  test('signal.mode.automatic-playback-events-keep-strengths-off', () async {
+    // Playing state is changed by the audio engine, not by a device-control
+    // gesture. Starting or pausing audio from the initial off state must never
+    // implicitly enable either Bluetooth control mode.
+    harness.playerState
+      ..setPlaying(true)
+      ..setPlaying(false)
+      ..setPlaying(true);
+    await _flush();
+
+    expect(harness.container.read(signalModeNotifierProvider), SignalMode.off);
+    final controller = harness.container.read(controllerStateNotifierProvider);
+    expect(controller.swingIntensity, 0);
+    expect(controller.vibrationIntensity, 0);
+    expect(harness.container.read(resonanceIntensityNotifierProvider), (
+      swing: 0,
+      vibration: 0,
+    ));
+    expect(harness.player.isPlaying, isFalse);
+    expect(harness.sync.resumeCalls, 0);
+  });
+
   test(
     'signal.mode.bluetooth-stop.never-restores-preset-strength-automatically',
     () async {

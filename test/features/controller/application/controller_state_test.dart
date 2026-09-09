@@ -91,6 +91,35 @@ void main() {
     expect(harness.player.vibrationWaveform, isNull);
   });
 
+  test('controller.connection.initial-ready-keeps-output-off', () async {
+    await harness.dispose();
+    harness = _ControllerHarness(
+      waveforms: const [_swingWaveform, _waveform],
+      favoriteSlots: const [
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: 6,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 0,
+          index: 0,
+          waveformId: 7,
+        ),
+      ],
+    );
+    await _waitForProviderUpdates();
+
+    final state = harness.container.read(controllerStateNotifierProvider);
+    expect(state.selectedSwingWaveform, _swingWaveform);
+    expect(state.selectedVibrationWaveform, _waveform);
+    expect(state.swingIntensity, 0);
+    expect(state.vibrationIntensity, 0);
+    expect(harness.player.isPlaying, isFalse);
+  });
+
   test(
     'controller.favorite-slot.defaults-select-one-waveform-per-channel',
     () async {
@@ -484,6 +513,9 @@ class _TestBleConnectionManager extends BleConnectionManager {
 
   @override
   bool get hasActiveLink => true;
+
+  @override
+  BleConnectionState get connectionState => BleConnectionState.ready;
 
   @override
   Stream<BleConnectionState> get connectionStateStream => _states.stream;
