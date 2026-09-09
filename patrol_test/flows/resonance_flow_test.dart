@@ -583,10 +583,6 @@ void main() {
     skip: skipUnlessHome,
   );
 
-  /// 移除正在播放的列表项：单曲循环应停止，其余模式应续播列表中的下一项。
-  ///
-  /// 这里刻意走播放列表面板的移除按钮，而不是直接调 notifier；后者虽能覆盖
-  /// 业务分支，却测不到 UI 是否把当前项 uid 正确传进 `removeFromPlaylist`。
   patrolTest(
     'resonance.play.09: removing the playing item follows each repeat mode',
     ($) async {
@@ -594,25 +590,29 @@ void main() {
         $,
         activateTestUser: true,
       );
-      var resonanceScreenOpen = false;
 
-      // 单曲循环 + 单项列表：移除后没有可切换项，必须完全停止。
-      final singleOnlyUid = (await _seedPlayablePlaylist(
-        $,
-        container,
-        count: 1,
-      )).single;
+      // 先构造「单曲循环 + 列表只剩当前曲目」：需要先从两首中正常加载目标
+      // 曲，再通过播放列表 UI 移除另一首，不能把未 setSource 的单项预置直接
+      // 当作正在播放。
+      final soleCaseUids = await _seedPlayablePlaylist($, container, count: 2);
+      final solePlayingUid = soleCaseUids.first;
+      final soleOtherUid = soleCaseUids.last;
       await _setRepeatModeForTest($, container, RepeatMode.single);
-      await _startPlaylistItem($, container, singleOnlyUid);
+      await _startPlaylistItem($, container, solePlayingUid);
+
       await $.tapById(SemanticsIds.homeMenuResonance);
-      resonanceScreenOpen = true;
+      await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerPlaylist);
       await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
-      await $.tapById(SemanticsIds.resonancePlaylistRemoveFor(singleOnlyUid));
+      await $.tapById(SemanticsIds.resonancePlaylistRemoveFor(soleOtherUid));
+      await $.waitUntilSemanticsIdAbsent(
+        SemanticsIds.resonancePlaylistItemFor(soleOtherUid),
+      );
+      await $.tapById(SemanticsIds.resonancePlaylistRemoveFor(solePlayingUid));
       await _waitForPlayer(
         $,
         container,
         isPlaying: false,
-        reason: '单曲循环且仅有当前曲目时，移除后应停止播放',
+        reason: '单曲循环且列表仅有当前曲目时，移除后应停止播放',
       );
       expect(
         container.read(playlistServiceProvider).currentPlaylist.isEmpty,
@@ -622,20 +622,23 @@ void main() {
       await $.tester.tapAt(const Offset(10, 10));
       await $.tester.pump(const Duration(milliseconds: 200));
 
-      for (final mode in RepeatMode.values) {
-        final uids = await _seedPlayablePlaylist($, container);
-        final playlistService = container.read(playlistServiceProvider);
+      // 四种模式在「播放中」移除当前曲目后都应切到下一首并续播。
+      const modes = [
+        RepeatMode.listOne,
+        RepeatMode.sequential,
+        RepeatMode.shuffle,
+        RepeatMode.single,
+      ];
+      for (final mode in modes) {
+        await _seedPlayablePlaylist($, container);
+        final playlist =
+            container.read(playlistServiceProvider).currentPlaylist;
+        final playingUid = playlist.currentItem!.uid;
+        final expectedNextUid = playlist.items[playlist.currentIndex + 1].uid;
         await _setRepeatModeForTest($, container, mode);
-
-        final before = playlistService.currentPlaylist;
-        final playingUid = before.currentItem!.uid;
-        final expectedNextUid = before.items[before.currentIndex + 1].uid;
         await _startPlaylistItem($, container, playingUid);
 
-        if (!resonanceScreenOpen) {
-          await $.tapById(SemanticsIds.homeMenuResonance);
-          resonanceScreenOpen = true;
-        }
+        await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerPlaylist);
         await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
         await $.waitForSemanticsId(
           SemanticsIds.resonancePlaylistRemoveFor(playingUid),
@@ -645,37 +648,55 @@ void main() {
           SemanticsIds.resonancePlaylistItemFor(playingUid),
         );
 
-        if (mode == RepeatMode.single) {
-          await _waitForPlayer(
-            $,
-            container,
-            entryUid: expectedNextUid,
-            isPlaying: false,
-            reason: '单曲循环且列表有多首时，移除当前曲目后应切到下一首并暂停',
-          );
-        } else {
-          await _waitForPlayer(
-            $,
-            container,
-            entryUid: expectedNextUid,
-            isPlaying: true,
-            reason: '$mode 移除当前曲目后应续播下一首',
-          );
-        }
+        await _waitForPlayer(
+          $,
+          container,
+          entryUid: expectedNextUid,
+          isPlaying: true,
+          reason: '$mode 播放中移除当前曲目后应切到下一首并继续播放',
+        );
 
-        // 播放列表是 Material bottom sheet，不存在 Cupertino 页面返回按钮；点击
-        // 遮罩关闭它，防止上轮遮挡下一轮的共振入口。
         await $.tester.tapAt(const Offset(10, 10));
         await $.tester.pump(const Duration(milliseconds: 200));
-        expect(uids, hasLength(3));
       }
+
+      // 单曲循环在暂停状态删除当前曲目：仍切到下一首，但必须保持暂停。
+      await _seedPlayablePlaylist($, container);
+      final pausedPlaylist =
+          container.read(playlistServiceProvider).currentPlaylist;
+      final pausedUid = pausedPlaylist.currentItem!.uid;
+      final pausedExpectedNextUid =
+          pausedPlaylist.items[pausedPlaylist.currentIndex + 1].uid;
+      await _setRepeatModeForTest($, container, RepeatMode.single);
+      await _startPlaylistItem($, container, pausedUid);
+      await container.read(playerStateNotifierProvider.notifier).pause();
+      await _waitForPlayer(
+        $,
+        container,
+        entryUid: pausedUid,
+        isPlaying: false,
+        reason: '测试前置：单曲循环目标曲目应已暂停',
+      );
+
+      await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
+      await $.tapById(SemanticsIds.resonancePlaylistRemoveFor(pausedUid));
+      await $.waitUntilSemanticsIdAbsent(
+        SemanticsIds.resonancePlaylistItemFor(pausedUid),
+      );
+      await _waitForPlayer(
+        $,
+        container,
+        entryUid: pausedExpectedNextUid,
+        isPlaying: false,
+        reason: '单曲循环暂停时移除当前曲目后应切到下一首但保持暂停',
+      );
     },
     skip: skipUnlessHome,
   );
 
-  /// 非末项点击「下一首」：单曲循环保持本曲，其余三种模式切到列表后项。
+  /// 非末项点击「下一首」：四种模式均切到列表后项；单曲循环仅影响曲终行为。
   patrolTest(
-    'resonance.play.10: next keeps single repeat and advances other modes before the last item',
+    'resonance.play.10: next advances every mode before the last item',
     ($) async {
       final container = await PatrolAppLauncher.launchHome(
         $,
@@ -690,10 +711,7 @@ void main() {
 
         final before = playlistService.currentPlaylist;
         final currentUid = before.currentItem!.uid;
-        final expectedUid =
-            mode == RepeatMode.single
-                ? currentUid
-                : before.items[before.currentIndex + 1].uid;
+        final expectedUid = before.items[before.currentIndex + 1].uid;
         await _startPlaylistItem($, container, currentUid);
 
         if (!playerScreenOpen) {
@@ -715,7 +733,7 @@ void main() {
     skip: skipUnlessHome,
   );
 
-  /// 末项点击「下一首」的边界规则：列表一次停止、列表循环回首、随机重建列表。
+  /// 末项点击「下一首」的边界规则：列表一次停止，其余模式回首；随机重建列表。
   patrolTest(
     'resonance.play.11: next at the last item respects stop loop and shuffle boundaries',
     ($) async {
@@ -742,20 +760,41 @@ void main() {
 
         switch (mode) {
           case RepeatMode.single:
+            final firstUid = playlistService.currentPlaylist.items.first.uid;
             await _waitForPlayer(
               $,
               container,
-              entryUid: lastUid,
+              entryUid: firstUid,
               isPlaying: true,
-              reason: '单曲循环在末项点击下一首应保持本曲播放',
+              reason: '单曲循环在末项点击下一首应回到第一首播放',
             );
           case RepeatMode.listOne:
+            final firstUid = playlistService.currentPlaylist.items.first.uid;
+            await _waitForPlayer(
+              $,
+              container,
+              entryUid: firstUid,
+              isPlaying: true,
+              reason: '列表一次播放时在末项点击下一首应回到第一首并续播',
+            );
+
+            // 手动切歌不应把暂停状态变成播放：重新切到末项后暂停，再点下一首。
+            await _startPlaylistItem($, container, lastUid);
+            await container.read(playerStateNotifierProvider.notifier).pause();
             await _waitForPlayer(
               $,
               container,
               entryUid: lastUid,
               isPlaying: false,
-              reason: '列表一次在末项点击下一首应停止播放',
+              reason: '列表一次暂停状态下的末项应已暂停',
+            );
+            await $.tapById(SemanticsIds.resonancePlayerNext);
+            await _waitForPlayer(
+              $,
+              container,
+              entryUid: firstUid,
+              isPlaying: false,
+              reason: '列表一次暂停时在末项点击下一首应回到第一首但保持暂停',
             );
           case RepeatMode.sequential:
             final firstUid = playlistService.currentPlaylist.items.first.uid;
@@ -846,8 +885,9 @@ Future<List<String>> _seedPlayablePlaylist(
     final temporaryPath = await MediaFixtures.writeWav(
       dir,
       name: name,
-      // 一条用例会切多次歌，时长不能短到在断言前自然播完。
-      duration: const Duration(seconds: 20),
+      // 首次进入完整播放器的 UI 导航在低性能真机上可能超过 20 秒；素材必须
+      // 足够长，避免测试点击「下一首」前就先收到曲终自动推进。
+      duration: const Duration(minutes: 2),
     );
     // MediaPathResolver 会把用户根目录外的路径降级为 basename，再从 imports
     // 目录解析；因此不能直接把系统临时目录的 fixture 写进 DB，必须先复制到
@@ -856,7 +896,11 @@ Future<List<String>> _seedPlayablePlaylist(
     await File(temporaryPath).copy(stored.path);
     paths.add(stored.path);
   }
-  final uids = await PlaylistSeed.seed(container, filePaths: paths);
+  final uids = await PlaylistSeed.seed(
+    container,
+    count: count,
+    filePaths: paths,
+  );
   await $.tester.pump(const Duration(milliseconds: 200));
   return uids;
 }
@@ -869,7 +913,18 @@ Future<void> _startPlaylistItem(
 ) async {
   // 正常用户先从音声列表起播，playAllEntry 已完成 initialize；本用例直接预置
   // 纯内存播放列表，需补上同一前置，否则 setSource 会访问未初始化的 audioHandler。
-  await container.read(audioPlayerServiceProvider).initialize();
+  await container
+      .read(audioPlayerServiceProvider)
+      .initialize()
+      .timeout(
+        const Duration(seconds: 20),
+        onTimeout:
+            () =>
+                throw TestFailure(
+                  '测试前置：AudioPlayerService.initialize() 超过 20 秒未完成；'
+                  '此时尚未执行主页“共鸣”入口点击',
+                ),
+      );
   final playlistService = container.read(playlistServiceProvider);
   final items = playlistService.currentPlaylist.items;
   final targetIndex = items.indexWhere((item) => item.uid == uid);
@@ -883,7 +938,16 @@ Future<void> _startPlaylistItem(
   }
   await container
       .read(playerStateNotifierProvider.notifier)
-      .playPlaylistItem(uid);
+      .playPlaylistItem(uid)
+      .timeout(
+        const Duration(seconds: 20),
+        onTimeout:
+            () =>
+                throw TestFailure(
+                  '测试前置：playPlaylistItem() 超过 20 秒未完成；'
+                  '此时尚未执行主页“共鸣”入口点击',
+                ),
+      );
   await _waitForPlayer(
     $,
     container,
@@ -931,7 +995,12 @@ Future<void> _waitForPlayer(
 
   final playlist = container.read(playlistServiceProvider).currentPlaylist;
   final player = container.read(playerStateNotifierProvider);
+  final advanceTrace = container
+      .read(playerStateNotifierProvider.notifier)
+      .playbackAdvanceTrace
+      .join('\n');
   throw TestFailure(
-    '$reason（实际 uid=${playlist.currentItem?.uid}，isPlaying=${player.isPlaying}）',
+    '$reason（实际 uid=${playlist.currentItem?.uid}，isPlaying=${player.isPlaying}）'
+    '\n播放推进轨迹：\n${advanceTrace.isEmpty ? '（无记录）' : advanceTrace}',
   );
 }
