@@ -8,6 +8,7 @@ import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../domain/models/device_binding.dart' as domain;
@@ -34,6 +35,7 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
     repository: ref.watch(controllerRepositoryProvider),
     apiClient: ref.watch(apiClientProvider),
     bleConnectionManager: ref.watch(bleConnectionManagerProvider),
+    sessionLifecycle: ref.watch(sessionLifecycleProvider),
   );
 });
 

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/session/session_shutdown_coordinator.dart';
 import '../services/play_settings_storage.dart';
 import 'player_providers.dart';
 
@@ -104,5 +106,34 @@ class SleepTimerNotifier extends _$SleepTimerNotifier {
     _ticker?.cancel();
     _ticker = null;
     state = SleepTimerState.idle;
+  }
+}
+
+/// Stops runtime playback resources for a terminating account session.
+final audioSessionParticipantProvider = Provider<SessionParticipant>((ref) {
+  return _AudioSessionParticipant(
+    stopSleepTimer: ref.read(sleepTimerNotifierProvider.notifier).stop,
+    stopPlayback:
+        ref.read(playerStateNotifierProvider.notifier).terminateSessionPlayback,
+  );
+});
+
+class _AudioSessionParticipant implements SessionParticipant {
+  _AudioSessionParticipant({
+    required void Function() stopSleepTimer,
+    required Future<void> Function() stopPlayback,
+  }) : _stopSleepTimer = stopSleepTimer,
+       _stopPlayback = stopPlayback;
+
+  final void Function() _stopSleepTimer;
+  final Future<void> Function() _stopPlayback;
+
+  @override
+  String get sessionParticipantName => 'audio';
+
+  @override
+  Future<void> terminateSession(SessionTermination termination) async {
+    _stopSleepTimer();
+    await _stopPlayback();
   }
 }

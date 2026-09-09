@@ -631,6 +631,8 @@ void main() {
       manager,
     );
     manager.discardNextPayload = true;
+    // This fixture represents an authenticated user controlling a waveform.
+    arbitrator.activateSessionOutput();
     arbitrator.authorizeSource(SignalSource.preset);
     final player = WaveformPlayerService(arbitrator);
     player.update(

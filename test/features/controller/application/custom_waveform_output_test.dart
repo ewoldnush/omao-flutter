@@ -80,6 +80,7 @@ class _OutputHarness {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    arbitrator.activateSessionOutput();
     arbitrator.authorizeSource(SignalSource.preset);
     player = WaveformPlayerService(arbitrator);
   }

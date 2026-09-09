@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../features/auth/application/providers/auth_providers.dart';
 import '../logging/app_logger.dart';
+import '../session/session_lifecycle.dart';
 import 'api_client.dart';
 import 'api_endpoints.dart';
 
@@ -24,7 +25,8 @@ class SessionHeartbeat extends _$SessionHeartbeat {
   @override
   void build() {
     final authState = ref.watch(authNotifierProvider);
-    final isLoggedIn = authState.valueOrNull != null;
+    final lifecycle = ref.watch(sessionLifecycleProvider);
+    final isLoggedIn = authState.valueOrNull != null && lifecycle.isActive;
     final interval = ref.watch(sessionHeartbeatIntervalProvider);
 
     _timer?.cancel();
@@ -41,6 +43,9 @@ class SessionHeartbeat extends _$SessionHeartbeat {
   }
 
   Future<void> _check() async {
+    final lifecycle = ref.read(sessionLifecycleProvider);
+    final generation = lifecycle.generation;
+    if (!lifecycle.isActiveGeneration(generation)) return;
     try {
       await ref.read(apiClientProvider).get(ApiEndpoints.getCurrentUserInfo);
     } catch (e) {

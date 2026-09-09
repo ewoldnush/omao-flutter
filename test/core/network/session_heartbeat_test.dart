@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/session_heartbeat.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:riverpod/riverpod.dart';
@@ -57,6 +58,7 @@ ProviderContainer _container(_RecordingApiClient apiClient) {
 }
 
 void _startHeartbeat(ProviderContainer container) {
+  container.read(sessionLifecycleProvider).beginSession(_user.id);
   container.listen<void>(sessionHeartbeatProvider, (_, __) {});
 }
 

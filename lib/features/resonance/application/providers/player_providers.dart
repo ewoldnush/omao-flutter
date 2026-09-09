@@ -41,6 +41,7 @@ Stream<Playlist> playlistState(Ref ref) {
 class PlayerStateNotifier extends _$PlayerStateNotifier {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   bool _suppressAutoAdvanceOnNextCompletion = false;
+  bool _sessionPlaybackEnabled = false;
 
   /// 串行化 setSource/play，避免快速切歌或后台 auto-next 与旧 play() 重叠。
   int _loadGeneration = 0;
@@ -51,6 +52,26 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       unawaited(sub.cancel());
     }
     _subscriptions.clear();
+  }
+
+  bool get isSessionPlaybackEnabled => _sessionPlaybackEnabled;
+
+  /// Clears all in-memory playback state for a terminating account session.
+  Future<void> terminateSessionPlayback() async {
+    _sessionPlaybackEnabled = false;
+    _loadGeneration++;
+    _suppressAutoAdvanceOnNextCompletion = true;
+    ref.read(playlistServiceProvider).clear();
+    await ref.read(audioPlayerServiceProvider).terminateSessionPlayback();
+    state = const PlayerState();
+  }
+
+  /// Enables playback commands for a newly initialized account. It never
+  /// restores an old playlist, source or playback position.
+  void activateSessionPlayback() {
+    _sessionPlaybackEnabled = true;
+    state = const PlayerState();
+    ref.read(audioPlayerServiceProvider).activateSessionPlayback();
   }
 
   @override
@@ -71,18 +92,21 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     _subscriptions.add(
       audioPlayer.playingStream.listen((playing) {
+        if (!_sessionPlaybackEnabled) return;
         state = state.copyWith(isPlaying: playing);
       }),
     );
 
     _subscriptions.add(
       audioPlayer.positionStream.listen((position) {
+        if (!_sessionPlaybackEnabled) return;
         state = state.copyWith(position: position);
       }),
     );
 
     _subscriptions.add(
       audioPlayer.durationStream.listen((duration) {
+        if (!_sessionPlaybackEnabled) return;
         if (duration != null) {
           state = state.copyWith(duration: duration);
         }
@@ -91,6 +115,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     _subscriptions.add(
       playlistSvc.playlistStream.listen((playlist) {
+        if (!_sessionPlaybackEnabled) return;
         unawaited(
           audioPlayer.setSingleTrackLooping(
             playlist.repeatMode == RepeatMode.single,
@@ -103,12 +128,14 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     _subscriptions.add(
       audioPlayer.completionStream.listen((_) {
+        if (!_sessionPlaybackEnabled) return;
         unawaited(_onTrackComplete());
       }),
     );
 
     _subscriptions.add(
       audioPlayer.playbackErrorStream.listen((error) {
+        if (!_sessionPlaybackEnabled) return;
         _suppressAutoAdvanceOnNextCompletion = true;
         unawaited(_handlePlaybackError(error));
       }),
@@ -138,6 +165,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> playEntry(AudioEntry entry, {List<AudioEntry>? context}) async {
+    if (!_sessionPlaybackEnabled) return;
     if (context != null) {
       await playCollectionEntry(entry, context: context, playlistTitle: '合集播放');
       return;
@@ -150,6 +178,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     AudioEntry entry, {
     required String playlistTitle,
   }) async {
+    if (!_sessionPlaybackEnabled) return;
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     final playlistSvc = ref.read(playlistServiceProvider);
 
@@ -186,6 +215,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     required List<AudioEntry> context,
     required String playlistTitle,
   }) async {
+    if (!_sessionPlaybackEnabled) return;
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     final playlistSvc = ref.read(playlistServiceProvider);
 
@@ -213,6 +243,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> play() async {
+    if (!_sessionPlaybackEnabled) return;
     await ref.read(audioPlayerServiceProvider).play();
   }
 
@@ -221,10 +252,12 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> seekTo(Duration position) async {
+    if (!_sessionPlaybackEnabled) return;
     await ref.read(audioPlayerServiceProvider).seekTo(position);
   }
 
   Future<void> next({bool fromAutoAdvance = false}) async {
+    if (!_sessionPlaybackEnabled) return;
     final playlistSvc = ref.read(playlistServiceProvider);
     if (playlistSvc.next()) {
       final entry = playlistSvc.currentPlaylist.currentItem?.entry;
@@ -239,6 +272,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> previous() async {
+    if (!_sessionPlaybackEnabled) return;
     final playlistSvc = ref.read(playlistServiceProvider);
 
     if (playlistSvc.previous()) {
@@ -264,6 +298,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> playPlaylistItem(String uid) async {
+    if (!_sessionPlaybackEnabled) return;
     final playlistSvc = ref.read(playlistServiceProvider);
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     final currentUid = playlistSvc.currentPlaylist.currentItem?.uid;
@@ -392,6 +427,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> _onTrackComplete() async {
+    if (!_sessionPlaybackEnabled) return;
     if (_suppressAutoAdvanceOnNextCompletion) {
       _suppressAutoAdvanceOnNextCompletion = false;
       return;
@@ -443,18 +479,18 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
         } catch (_) {
           // 前一次 load 失败不阻断后续切歌。
         }
-        if (generation != _loadGeneration) return;
+        if (!_sessionPlaybackEnabled || generation != _loadGeneration) return;
 
         _suppressAutoAdvanceOnNextCompletion = false;
         final audioPlayer = ref.read(audioPlayerServiceProvider);
         await audioPlayer.setSource(entry, skipValidation: skipValidation);
-        if (generation != _loadGeneration) return;
+        if (!_sessionPlaybackEnabled || generation != _loadGeneration) return;
 
         await audioPlayer.setSingleTrackLooping(
           ref.read(playlistServiceProvider).currentPlaylist.repeatMode ==
               RepeatMode.single,
         );
-        if (generation != _loadGeneration) return;
+        if (!_sessionPlaybackEnabled || generation != _loadGeneration) return;
 
         if (autoplay) {
           // just_audio 的 play() 会等到曲终/pause/stop 才返回。

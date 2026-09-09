@@ -20,6 +20,9 @@ class BleSignalSender {
   bool _stopAfterCurrentSend = false;
   bool _hasLoggedDisconnectedSkip = false;
   bool _sendInFlight = false;
+  // SessionLifecycle starts anonymous, so normal user output must start
+  // closed and be explicitly enabled only after authentication completes.
+  bool _sessionOutputEnabled = false;
 
   static const sendInterval = Duration(milliseconds: 200);
 
@@ -31,7 +34,16 @@ class BleSignalSender {
 
   BleSignal? get currentSignal => _currentSignal;
 
+  /// Whether normal user-scoped signal output may be produced.
+  bool get isSessionOutputEnabled => _sessionOutputEnabled;
+
+  /// Reopens normal signal output for a newly initialized account session.
+  void activateSessionOutput() {
+    _sessionOutputEnabled = true;
+  }
+
   void start() {
+    if (!_sessionOutputEnabled) return;
     if (_timer != null) return;
     _timer = Timer.periodic(sendInterval, (_) => _sendSignal());
     AppLogger().debug('$_tag: started');
@@ -47,6 +59,13 @@ class BleSignalSender {
   }
 
   void updateSignal(BleSignal signal) {
+    if (!_sessionOutputEnabled) {
+      AppLogger().info(
+        '$_tag: rejected signal after session output was terminated '
+        'source=${signal.source.name}',
+      );
+      return;
+    }
     _currentSignal = signal;
     _stopAfterCurrentSend = _isIdleSignal(signal);
     _hasLoggedDisconnectedSkip = false;
@@ -62,7 +81,9 @@ class BleSignalSender {
   }
 
   Future<void> _sendSignal() async {
-    if (_currentSignal == null || _sendInFlight) return;
+    if (!_sessionOutputEnabled || _currentSignal == null || _sendInFlight) {
+      return;
+    }
 
     final signal = _currentSignal!;
     final isIdle = _isIdleSignal(signal);
@@ -114,6 +135,37 @@ class BleSignalSender {
       }
     } finally {
       _sendInFlight = false;
+    }
+  }
+
+  /// Stops normal output permanently for the current account session and sends
+  /// one best-effort zero-strength safety packet before the link is closed.
+  ///
+  /// This bypasses the normal output gate intentionally: zero output is the
+  /// only packet permitted after session termination begins.
+  Future<bool> terminateSessionOutput() async {
+    _sessionOutputEnabled = false;
+    _timer?.cancel();
+    _timer = null;
+    _currentSignal = null;
+    _lastPayload = null;
+    _stopAfterCurrentSend = false;
+    _hasLoggedDisconnectedSkip = false;
+
+    if (!_connectionManager.hasActiveLink) return false;
+
+    const safetySignal = BleSignal(
+      swing: 0,
+      vibration: 0,
+      source: SignalSource.preset,
+    );
+    try {
+      return await _connectionManager.writePayload(
+        _protocol.encodeSignal(safetySignal),
+        isSafetyStop: true,
+      );
+    } on GattCommandCancelled {
+      return false;
     }
   }
 

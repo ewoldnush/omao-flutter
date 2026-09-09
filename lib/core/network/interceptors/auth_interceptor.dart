@@ -3,20 +3,38 @@ import 'package:dio/dio.dart';
 import '../../storage/token_storage.dart';
 
 class AuthInterceptor extends Interceptor {
+  static const _sessionGenerationKey = 'authSessionGeneration';
+
   final TokenStorage _tokenStorage;
-  final void Function()? onForceLogout;
+  final int? Function()? currentSessionGeneration;
+  final void Function(int sessionGeneration)? onForceLogout;
 
-  /// Whether a force-logout has already been triggered this session,
-  /// to avoid firing multiple times from concurrent requests.
-  bool _logoutTriggered = false;
+  /// Generation already handled by a 401/1020 response. This must not be a
+  /// permanent boolean: a newly logged-in account is a different session.
+  int? _logoutTriggeredGeneration;
 
-  AuthInterceptor(this._tokenStorage, {this.onForceLogout});
+  AuthInterceptor(
+    this._tokenStorage, {
+    this.currentSessionGeneration,
+    this.onForceLogout,
+  });
+
+  /// Clears the per-session 401 de-duplication marker after a new login.
+  void beginSession(int generation) {
+    if (_logoutTriggeredGeneration != generation) {
+      _logoutTriggeredGeneration = null;
+    }
+  }
 
   @override
   void onRequest(
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
+    final sessionGeneration = currentSessionGeneration?.call();
+    if (sessionGeneration != null) {
+      options.extra[_sessionGenerationKey] = sessionGeneration;
+    }
     final token = await _tokenStorage.getToken();
     if (token != null) {
       options.headers['satoken'] = token;
@@ -38,7 +56,7 @@ class AuthInterceptor extends Interceptor {
     if (data is Map<String, dynamic>) {
       final code = data['code'];
       if (code == 401 || code == 1020) {
-        _triggerForceLogout();
+        _triggerForceLogout(response.requestOptions);
       }
     }
     handler.next(response);
@@ -48,8 +66,7 @@ class AuthInterceptor extends Interceptor {
   void onError(DioException err, ErrorInterceptorHandler handler) {
     if (err.response?.statusCode == 401 &&
         !_isAuthRelatedRequest(err.requestOptions)) {
-      _tokenStorage.clearToken();
-      _triggerForceLogout();
+      _triggerForceLogout(err.requestOptions);
     }
     handler.next(err);
   }
@@ -69,10 +86,18 @@ class AuthInterceptor extends Interceptor {
     return true;
   }
 
-  void _triggerForceLogout() {
-    if (_logoutTriggered) return;
-    _logoutTriggered = true;
-    _tokenStorage.clearToken();
-    onForceLogout?.call();
+  void _triggerForceLogout(RequestOptions requestOptions) {
+    final requestGeneration = requestOptions.extra[_sessionGenerationKey];
+    if (requestGeneration is! int ||
+        currentSessionGeneration?.call() != requestGeneration) {
+      return;
+    }
+    if (_logoutTriggeredGeneration == requestGeneration) return;
+
+    _logoutTriggeredGeneration = requestGeneration;
+    // Credential cleanup is owned by AuthNotifier's serialized session-exit
+    // sequence. Clearing it here asynchronously could erase a token saved by
+    // a new login while the old 401 is still being handled.
+    onForceLogout?.call(requestGeneration);
   }
 }

@@ -6,6 +6,7 @@ import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
+import '../../../../core/session/session_lifecycle.dart';
 import '../../domain/models/usage_log.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
@@ -15,9 +16,11 @@ class WaveformUsageLogService {
     required ControllerRepository repository,
     required ApiClient apiClient,
     required BleConnectionManager bleConnectionManager,
+    SessionLifecycle? sessionLifecycle,
   }) : _repository = repository,
        _apiClient = apiClient,
-       _bleConnectionManager = bleConnectionManager;
+       _bleConnectionManager = bleConnectionManager,
+       _sessionLifecycle = sessionLifecycle;
 
   static final DateFormat _timestampFormatter = DateFormat(
     'yyyy-MM-dd HH:mm:ss',
@@ -26,6 +29,7 @@ class WaveformUsageLogService {
   final ControllerRepository _repository;
   final ApiClient _apiClient;
   final BleConnectionManager _bleConnectionManager;
+  final SessionLifecycle? _sessionLifecycle;
 
   Future<void> _operationChain = Future<void>.value();
   _UsageLogTracker? _swingTracker;
@@ -37,25 +41,41 @@ class WaveformUsageLogService {
     required Waveform? vibrationWaveform,
     required int vibrationIntensity,
   }) {
+    if (!_isSessionActive) return Future<void>.value();
+    final sessionGeneration = _sessionLifecycle?.generation;
     return _enqueue(() async {
+      if (!_isCurrentSession(sessionGeneration)) return;
       final now = DateTime.now();
       await _syncChannel(
         signalMode: 'swing',
         waveform: swingWaveform,
         intensity: swingIntensity,
         now: now,
+        sessionGeneration: sessionGeneration,
       );
+      if (!_isCurrentSession(sessionGeneration)) return;
       await _syncChannel(
         signalMode: 'vibration',
         waveform: vibrationWaveform,
         intensity: vibrationIntensity,
         now: now,
+        sessionGeneration: sessionGeneration,
       );
     });
   }
 
   Future<void> flushPendingLogs() {
-    return _enqueue(_flushPendingLogsInternal);
+    if (!_isSessionActive) return Future<void>.value();
+    final sessionGeneration = _sessionLifecycle?.generation;
+    return _enqueue(() => _flushPendingLogsInternal(sessionGeneration));
+  }
+
+  bool get _isSessionActive => _sessionLifecycle?.isActive ?? true;
+
+  bool _isCurrentSession(int? generation) {
+    final lifecycle = _sessionLifecycle;
+    return lifecycle == null ||
+        (generation != null && lifecycle.isActiveGeneration(generation));
   }
 
   Future<void> _syncChannel({
@@ -63,6 +83,7 @@ class WaveformUsageLogService {
     required Waveform? waveform,
     required int intensity,
     required DateTime now,
+    required int? sessionGeneration,
   }) async {
     final tracker = _trackerFor(signalMode);
     final snapshot = _buildSnapshot(
@@ -72,7 +93,12 @@ class WaveformUsageLogService {
     );
 
     if (tracker != null && (snapshot == null || !tracker.matches(snapshot))) {
-      await _finalizeTracker(tracker, endedAt: now);
+      await _finalizeTracker(
+        tracker,
+        endedAt: now,
+        sessionGeneration: sessionGeneration,
+      );
+      if (!_isCurrentSession(sessionGeneration)) return;
       _setTracker(signalMode, null);
     }
 
@@ -92,6 +118,7 @@ class WaveformUsageLogService {
   Future<void> _finalizeTracker(
     _UsageLogTracker tracker, {
     required DateTime endedAt,
+    required int? sessionGeneration,
   }) async {
     final durationMs = endedAt.difference(tracker.startedAt).inMilliseconds;
     if (durationMs <= 0) {
@@ -99,6 +126,7 @@ class WaveformUsageLogService {
     }
 
     final deviceContext = await _resolveDeviceContext();
+    if (!_isCurrentSession(sessionGeneration)) return;
     final log = UsageLog(
       id: 0,
       startTime: tracker.startedAt,
@@ -110,18 +138,21 @@ class WaveformUsageLogService {
       deviceSerial: deviceContext.deviceSerial,
     );
 
-    await _uploadOrStore(log);
+    await _uploadOrStore(log, sessionGeneration);
   }
 
-  Future<void> _uploadOrStore(UsageLog log) async {
+  Future<void> _uploadOrStore(UsageLog log, int? sessionGeneration) async {
+    if (!_isCurrentSession(sessionGeneration)) return;
     try {
       await _uploadSingle(log);
+      if (!_isCurrentSession(sessionGeneration)) return;
       AppLogger().debug(
         'WaveformUsageLogService: uploaded ${log.signalMode} '
         'waveform=${log.waveformId} gear=${log.intensityLevel} '
         'durationMs=${log.durationMs}',
       );
     } catch (error, stackTrace) {
+      if (!_isCurrentSession(sessionGeneration)) return;
       AppLogger().warning(
         'WaveformUsageLogService: upload failed, saving locally',
       );
@@ -142,8 +173,10 @@ class WaveformUsageLogService {
     _ensureSuccess(response, fallbackMessage: '上传波形日志失败');
   }
 
-  Future<void> _flushPendingLogsInternal() async {
+  Future<void> _flushPendingLogsInternal(int? sessionGeneration) async {
+    if (!_isCurrentSession(sessionGeneration)) return;
     final logs = await _repository.getUnsynced();
+    if (!_isCurrentSession(sessionGeneration)) return;
     if (logs.isEmpty) {
       return;
     }
@@ -153,6 +186,8 @@ class WaveformUsageLogService {
       data: {'logs': logs.map(_buildPayload).toList()},
     );
     _ensureSuccess(response, fallbackMessage: '批量上传波形日志失败');
+
+    if (!_isCurrentSession(sessionGeneration)) return;
 
     final ids = logs.map((log) => log.id).whereType<int>().toList();
     await _repository.deleteUsageLogs(ids);

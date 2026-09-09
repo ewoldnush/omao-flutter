@@ -49,11 +49,42 @@ SignalSyncService signalSyncService(Ref ref) {
 @Riverpod(keepAlive: true)
 class SignalModeNotifier extends _$SignalModeNotifier {
   SignalMode _requestedMode = SignalMode.off;
+  // User-scoped output is closed until AuthNotifier activates a new session.
+  bool _sessionOutputEnabled = false;
 
   /// The mode last chosen by the user. During a story, [state] becomes
   /// [SignalMode.story] while this value preserves the mode whose controls the
   /// user should return to once the exclusive story session ends.
   SignalMode get requestedMode => _requestedMode;
+
+  bool get isSessionOutputEnabled => _sessionOutputEnabled;
+
+  /// Clears every Flutter-side BLE producer for a terminating account session.
+  /// The lower BLE participant closes the sender/arbitrator gate afterwards.
+  Future<void> terminateSessionOutput() async {
+    _sessionOutputEnabled = false;
+    _requestedMode = SignalMode.off;
+    ref.read(signalSyncServiceProvider).stop();
+    ref.read(waveformPlayerServiceProvider).stop();
+    ref.read(resonanceIntensityNotifierProvider.notifier).resetIntensities();
+    ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
+    state = SignalMode.off;
+    ref
+        .read(playerStateNotifierProvider.notifier)
+        .setSignalMode(SignalMode.off);
+  }
+
+  /// Prepares Flutter-side BLE controls for a freshly initialized account.
+  /// No previous intensity or mode is resumed automatically.
+  void activateSessionOutput() {
+    _sessionOutputEnabled = true;
+    _requestedMode = SignalMode.off;
+    state = SignalMode.off;
+    ref.read(bleSignalArbitratorProvider).activateSessionOutput();
+    ref
+        .read(playerStateNotifierProvider.notifier)
+        .setSignalMode(SignalMode.off);
+  }
 
   @override
   SignalMode build() {
@@ -88,6 +119,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   }
 
   Future<void> setMode(SignalMode mode) async {
+    if (!_sessionOutputEnabled) return;
     if (mode == SignalMode.story) {
       throw ArgumentError.value(
         mode,
@@ -143,14 +175,14 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// The synchronous part of [setMode] stops resonance before the preset timer
   /// can emit its first packet.
   bool activatePresetForUserInput() {
-    if (state == SignalMode.story) return false;
+    if (!_sessionOutputEnabled || state == SignalMode.story) return false;
     unawaited(setMode(SignalMode.preset));
     return true;
   }
 
   /// Called by the synchronous-resonance controls before a strength changes.
   bool activateResonanceForUserInput() {
-    if (state == SignalMode.story) return false;
+    if (!_sessionOutputEnabled || state == SignalMode.story) return false;
     if (state == SignalMode.resonance) {
       final playerState = ref.read(playerStateNotifierProvider);
       final syncService = ref.read(signalSyncServiceProvider);
@@ -165,7 +197,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
 
   /// The only production entry point for changing a preset strength.
   bool setPresetSwingIntensity(int value) {
-    if (state == SignalMode.story) return false;
+    if (!_sessionOutputEnabled || state == SignalMode.story) return false;
     if (value > 0 && !activatePresetForUserInput()) return false;
     ref.read(controllerStateNotifierProvider.notifier).setSwingIntensity(value);
     return true;
@@ -173,7 +205,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
 
   /// The only production entry point for changing a preset strength.
   bool setPresetVibrationIntensity(int value) {
-    if (state == SignalMode.story) return false;
+    if (!_sessionOutputEnabled || state == SignalMode.story) return false;
     if (value > 0 && !activatePresetForUserInput()) return false;
     ref
         .read(controllerStateNotifierProvider.notifier)
@@ -184,7 +216,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// The only production entry point for changing a synchronous-resonance
   /// strength.
   bool setResonanceSwingIntensity(int value) {
-    if (state == SignalMode.story) return false;
+    if (!_sessionOutputEnabled || state == SignalMode.story) return false;
     if (value > 0 && !activateResonanceForUserInput()) return false;
     ref
         .read(resonanceIntensityNotifierProvider.notifier)
@@ -195,7 +227,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// The only production entry point for changing a synchronous-resonance
   /// strength.
   bool setResonanceVibrationIntensity(int value) {
-    if (state == SignalMode.story) return false;
+    if (!_sessionOutputEnabled || state == SignalMode.story) return false;
     if (value > 0 && !activateResonanceForUserInput()) return false;
     ref
         .read(resonanceIntensityNotifierProvider.notifier)
@@ -206,7 +238,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// Story is an explicit exclusive hand-off, not a numerical priority win
   /// after Unity happens to send its first signal.
   Future<void> enterStoryControl() async {
-    if (state == SignalMode.story) return;
+    if (!_sessionOutputEnabled || state == SignalMode.story) return;
 
     final syncService = ref.read(signalSyncServiceProvider);
     final waveformPlayer = ref.read(waveformPlayerServiceProvider);
@@ -285,6 +317,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       final content = await File(signalPath).readAsString();
       final data = json.decode(content) as Map<String, dynamic>;
       final timeline = SignalTimeline.fromJson(data);
+      if (!_sessionOutputEnabled || state != SignalMode.resonance) return;
       syncService.start(timeline);
     } catch (_) {
       // Signal file not available or invalid
@@ -292,14 +325,16 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   }
 
   void _onEntryChanged(PlayerState playerState) {
-    if (state == SignalMode.resonance && playerState.currentEntry != null) {
+    if (_sessionOutputEnabled &&
+        state == SignalMode.resonance &&
+        playerState.currentEntry != null) {
       _startSync(playerState.currentEntry!.id);
     }
   }
 
   void _onPlayingChanged(PlayerState playerState) {
     final syncService = ref.read(signalSyncServiceProvider);
-    if (state != SignalMode.resonance) return;
+    if (!_sessionOutputEnabled || state != SignalMode.resonance) return;
 
     if (playerState.isPlaying) {
       syncService.resume();

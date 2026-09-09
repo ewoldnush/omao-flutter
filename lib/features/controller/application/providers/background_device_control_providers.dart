@@ -4,8 +4,12 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/bluetooth/ble_session_participant.dart';
+import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/background_device_control_bridge.dart';
+import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/session/session_shutdown_coordinator.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../../domain/models/background_control_strength.dart';
 import 'controller_connection_flow.dart';
@@ -44,6 +48,69 @@ final backgroundDeviceControlProvider = NotifierProvider<
   BackgroundDeviceControlUiState
 >(BackgroundDeviceControlNotifier.new);
 
+/// Stops every Flutter BLE producer before the core BLE participant sends its
+/// safety packet and closes the physical connection.
+final bleOutputSessionParticipantProvider = Provider<SessionParticipant>((ref) {
+  return BleOutputSessionParticipant(
+    stopSignalModes:
+        ref.read(signalModeNotifierProvider.notifier).terminateSessionOutput,
+    stopBackgroundControl:
+        ref
+            .read(backgroundDeviceControlProvider.notifier)
+            .terminateSessionControl,
+    stopCoreBle:
+        BleSessionParticipant(
+          signalArbitrator: ref.read(bleSignalArbitratorProvider),
+          connectionManager: ref.read(bleConnectionManagerProvider),
+        ).terminateSession,
+  );
+});
+
+/// Ensures Flutter-side cleanup failures cannot prevent the physical BLE
+/// safety stop. Each step is isolated because stopping device output has a
+/// higher priority than successfully hiding UI or clearing in-memory state.
+class BleOutputSessionParticipant implements SessionParticipant {
+  BleOutputSessionParticipant({
+    required Future<void> Function() stopSignalModes,
+    required Future<void> Function() stopBackgroundControl,
+    required Future<void> Function(SessionTermination termination) stopCoreBle,
+    void Function(String step, Object error, StackTrace stackTrace)?
+    onStepError,
+  }) : _stopSignalModes = stopSignalModes,
+       _stopBackgroundControl = stopBackgroundControl,
+       _stopCoreBle = stopCoreBle,
+       _onStepError = onStepError;
+
+  final Future<void> Function() _stopSignalModes;
+  final Future<void> Function() _stopBackgroundControl;
+  final Future<void> Function(SessionTermination termination) _stopCoreBle;
+  final void Function(String step, Object error, StackTrace stackTrace)?
+  _onStepError;
+
+  @override
+  String get sessionParticipantName => 'ble-output';
+
+  @override
+  Future<void> terminateSession(SessionTermination termination) async {
+    await _runStep('stopSignalModes', _stopSignalModes);
+    await _runStep('stopBackgroundControl', _stopBackgroundControl);
+    await _runStep('stopCoreBle', () => _stopCoreBle(termination));
+  }
+
+  Future<void> _runStep(String step, Future<void> Function() operation) async {
+    try {
+      await operation();
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        '[SessionShutdown] BLE output step $step failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _onStepError?.call(step, error, stackTrace);
+    }
+  }
+}
+
 class BackgroundDeviceControlNotifier
     extends Notifier<BackgroundDeviceControlUiState> {
   static const _tag = 'BackgroundDeviceControlNotifier';
@@ -53,6 +120,7 @@ class BackgroundDeviceControlNotifier
   late final BackgroundDeviceControlBridge _bridge;
   DateTime? _selfBackgroundedAt;
   bool _isActivating = false;
+  bool _sessionControlEnabled = false;
 
   @override
   BackgroundDeviceControlUiState build() {
@@ -89,6 +157,7 @@ class BackgroundDeviceControlNotifier
   }
 
   Future<bool> tryEnableSwitch() async {
+    if (!_sessionControlEnabled) return false;
     final connectionFlow = ref.read(controllerConnectionFlowProvider);
     if (!connectionFlow.isConnected) {
       return false;
@@ -110,6 +179,7 @@ class BackgroundDeviceControlNotifier
   }
 
   Future<void> onOverlayPermissionGranted() async {
+    if (!_sessionControlEnabled) return;
     if (!state.awaitingOverlayGrant || state.isSwitchOn) {
       return;
     }
@@ -118,6 +188,7 @@ class BackgroundDeviceControlNotifier
 
   /// 从系统设置返回后重试检测悬浮窗权限（部分机型 Settings 更新有延迟）。
   Future<bool> retryActivateAfterOverlayGrant() async {
+    if (!_sessionControlEnabled) return false;
     if (!state.awaitingOverlayGrant || state.isSwitchOn) {
       return false;
     }
@@ -143,6 +214,7 @@ class BackgroundDeviceControlNotifier
   }
 
   void markAwaitingOverlayGrant() {
+    if (!_sessionControlEnabled) return;
     state = state.copyWith(awaitingOverlayGrant: true);
   }
 
@@ -173,6 +245,7 @@ class BackgroundDeviceControlNotifier
   }
 
   Future<void> _activate() async {
+    if (!_sessionControlEnabled) return;
     _isActivating = true;
     _selfBackgroundedAt = DateTime.now();
     try {
@@ -207,6 +280,7 @@ class BackgroundDeviceControlNotifier
   }
 
   Future<void> _onNativeAction(BackgroundControlNativeAction action) async {
+    if (!_sessionControlEnabled) return;
     switch (action.type) {
       case BackgroundControlActionType.overlayPermissionGranted:
         await onOverlayPermissionGranted();
@@ -225,6 +299,21 @@ class BackgroundDeviceControlNotifier
           signalMode.setPresetVibrationIntensity(intensity);
         }
     }
+  }
+
+  /// Hides the overlay and rejects delayed native callbacks from the old
+  /// account session. A new session must explicitly reactivate this control.
+  Future<void> terminateSessionControl() async {
+    _sessionControlEnabled = false;
+    _isActivating = false;
+    _selfBackgroundedAt = null;
+    state = const BackgroundDeviceControlUiState();
+    await ref.read(backgroundDeviceControlBridgeProvider).hideFloatingWindow();
+  }
+
+  void activateSessionControl() {
+    _sessionControlEnabled = true;
+    state = const BackgroundDeviceControlUiState();
   }
 
   void _disposeSubscriptions() {
