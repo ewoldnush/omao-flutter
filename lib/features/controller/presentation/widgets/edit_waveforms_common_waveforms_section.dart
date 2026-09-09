@@ -196,6 +196,8 @@ class _WaveformPill extends StatelessWidget {
     final isEmpty = waveform.name.trim().isEmpty;
 
     return Semantics(
+      container: true,
+      explicitChildNodes: true,
       label: isEmpty ? '空波形位' : '常用波形${waveform.name}',
       selected: !isEmpty,
       identifier: semanticsIdentifier,
@@ -237,9 +239,11 @@ class _WaveformPill extends StatelessWidget {
               right: -12,
               top: -14,
               child: Semantics(
+                container: true,
                 button: true,
                 label: '移除波形${waveform.name}',
                 identifier: 'controller.waveform.common.remove.${waveform.id}',
+                enabled: onRemoveTap != null,
                 onTap: onRemoveTap,
                 child: ExcludeSemantics(
                   child: GestureDetector(

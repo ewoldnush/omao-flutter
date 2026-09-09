@@ -457,9 +457,10 @@ class CollectionDetailScreen extends ConsumerWidget {
     WidgetRef ref,
     AudioCollection collection,
   ) async {
+    final container = ProviderScope.containerOf(context, listen: false);
     final deleted = await CollectionOperations.confirmAndDelete(
       context,
-      ref,
+      container,
       collection,
     );
     if (deleted && context.mounted) context.pop();
@@ -470,7 +471,8 @@ class CollectionDetailScreen extends ConsumerWidget {
     WidgetRef ref,
     AudioCollection collection,
   ) async {
-    await CollectionOperations.rename(context, ref, collection);
+    final container = ProviderScope.containerOf(context, listen: false);
+    await CollectionOperations.rename(context, container, collection);
   }
 
   void _navigateToAddAudio(BuildContext context) {

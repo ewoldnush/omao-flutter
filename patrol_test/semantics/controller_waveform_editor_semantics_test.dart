@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
+import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:patrol/patrol.dart';
 
@@ -127,6 +130,378 @@ void main() {
     },
     skip: skipUnlessHome,
   );
+
+  patrolTest(
+    'controller.waveformeditor.basic.05: playing waveforms stay selected after common presets are changed',
+    ($) async {
+      final manager = _FakeConnectedBleManager();
+      final container = await PatrolAppLauncher.launchHome(
+        $,
+        activateTestUser: true,
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          apiClientProvider.overrideWithValue(_successfulApiClient()),
+        ],
+      );
+      final fixture = await _seedLongChainFixture(container);
+      await ControllerSeed.seedBinding(container);
+
+      await $.tapById(SemanticsIds.homeMenuController);
+      await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
+      await _selectControllerWaveform(
+        $,
+        channel: 'swing',
+        page: fixture.swing.page,
+        index: 1,
+      );
+      await _selectStrength(
+        $,
+        SemanticsIds.controllerSwingStrength,
+        index: 2,
+        expectedValue: '中',
+      );
+
+      await _scrollControllerToVibration($);
+      await _selectControllerWaveform(
+        $,
+        channel: 'vibration',
+        page: fixture.vibration.page,
+        index: 1,
+      );
+      await _scrollControllerUntilVisible(
+        $,
+        SemanticsIds.controllerVibrationStrength,
+      );
+      await _selectStrength(
+        $,
+        SemanticsIds.controllerVibrationStrength,
+        index: 3,
+        expectedValue: '强',
+      );
+
+      await _changeCurrentChannelPresets(
+        $,
+        settingsIdentifier: SemanticsIds.controllerSwingWaveformSettings,
+        channelIdentifier: 'controller.waveform.channel.swing',
+        fixture: fixture.swing,
+      );
+
+      await _scrollControllerToVibration($);
+      await _changeCurrentChannelPresets(
+        $,
+        settingsIdentifier: SemanticsIds.controllerVibrationWaveformSettings,
+        channelIdentifier: 'controller.waveform.channel.vibration',
+        fixture: fixture.vibration,
+      );
+
+      await _scrollControllerUntilVisible(
+        $,
+        SemanticsIds.controllerWaveformItemFor(
+          'swing',
+          fixture.swing.page,
+          0,
+        ),
+      );
+      _expectControllerWaveform(
+        $,
+        channel: 'swing',
+        page: fixture.swing.page,
+        expectedName: fixture.swing.playingName,
+      );
+
+      await _scrollControllerToVibration($);
+      await _scrollControllerUntilVisible(
+        $,
+        SemanticsIds.controllerWaveformItemFor(
+          'vibration',
+          fixture.vibration.page,
+          0,
+        ),
+      );
+      _expectControllerWaveform(
+        $,
+        channel: 'vibration',
+        page: fixture.vibration.page,
+        expectedName: fixture.vibration.playingName,
+      );
+    },
+    skip: skipUnlessHome,
+  );
+}
+
+const _playingWaveformError = '当前波形正在播放，请先停止后再操作';
+
+class _ChannelFixture {
+  const _ChannelFixture({
+    required this.playingId,
+    required this.playingName,
+    required this.previousId,
+    required this.addedId,
+    required this.page,
+  });
+
+  final int playingId;
+  final String playingName;
+  final int previousId;
+  final int addedId;
+  final int page;
+}
+
+class _LongChainFixture {
+  const _LongChainFixture({required this.swing, required this.vibration});
+
+  final _ChannelFixture swing;
+  final _ChannelFixture vibration;
+}
+
+Future<_LongChainFixture> _seedLongChainFixture(
+  ProviderContainer container,
+) async {
+  final repository = container.read(controllerRepositoryProvider);
+  await repository.initializeOfficialCatalog();
+  final waveforms = await repository.getAllWaveforms();
+
+  Future<_ChannelFixture> seedChannel(
+    WaveformChannel channel, {
+    required int page,
+  }) async {
+    final configuredCount = (page + 1) * 4;
+    final official = waveforms
+        .where(
+          (waveform) =>
+              waveform.channel == channel &&
+              waveform.effectiveKind == WaveformKind.official,
+        )
+        .take(configuredCount)
+        .toList(growable: false);
+    expect(official, hasLength(configuredCount));
+
+    final addedId = await repository.saveWaveform(
+      Waveform(
+        id: 0,
+        name: 'Patrol新增${channel == WaveformChannel.swing ? '摇摆' : '震动'}波形',
+        channel: channel,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: const [WaveformKeyframe(timeMs: 0, value: 50)],
+      ),
+    );
+    await repository.replaceFavoriteSlotsForChannel(channel, [
+      for (var slot = 0; slot < configuredCount; slot++)
+        FavoriteSlot(
+          channel: channel,
+          page: slot ~/ 4,
+          index: slot % 4,
+          waveformId: official[slot].id,
+        ),
+    ]);
+    final playingOffset = page * 4 + 1;
+    return _ChannelFixture(
+      playingId: official[playingOffset].id,
+      playingName: official[playingOffset].name,
+      previousId: official[page * 4].id,
+      addedId: addedId,
+      page: page,
+    );
+  }
+
+  final swing = await seedChannel(WaveformChannel.swing, page: 1);
+  final vibration = await seedChannel(WaveformChannel.vibration, page: 2);
+  container.invalidate(waveformsProvider);
+  container.invalidate(favoriteSlotsProvider);
+  return _LongChainFixture(swing: swing, vibration: vibration);
+}
+
+ApiClient _successfulApiClient() {
+  final dio =
+      Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              // 控制页进入时会 GET 拉取远端配置。空的 code=0 响应会被同步层
+              // 视为合法空配置，覆盖本用例预置的本地槽位；让它走真实的
+              // 失败回退分支即可保留本地数据。保存配置的 POST 则正常返回成功。
+              if (options.method == 'GET') {
+                handler.reject(
+                  DioException(
+                    requestOptions: options,
+                    type: DioExceptionType.connectionError,
+                  ),
+                );
+                return;
+              }
+              handler.resolve(
+                Response<Map<String, dynamic>>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: const {'code': 0},
+                ),
+              );
+            },
+          ),
+        );
+  return ApiClient(dio);
+}
+
+Future<void> _changeCurrentChannelPresets(
+  PatrolIntegrationTester $, {
+  required String settingsIdentifier,
+  required String channelIdentifier,
+  required _ChannelFixture fixture,
+}) async {
+  await _scrollControllerUntilVisible($, settingsIdentifier);
+  await $.tapById(settingsIdentifier);
+  await $.waitForSemanticsId(channelIdentifier);
+  await _switchToCommonWaveformPage($, fixture.page);
+  $.expectSemanticsIdSelected(
+    SemanticsIds.controllerWaveformCommonPageFor(fixture.page),
+    selected: true,
+  );
+  await $.waitForSemanticsId(
+    'controller.waveform.common.remove.${fixture.playingId}',
+  );
+
+  await $.tapById('controller.waveform.common.remove.${fixture.playingId}');
+  await $.waitUntilVisible(find.text(_playingWaveformError));
+  await $.tester.pump(const Duration(seconds: 2));
+
+  await $.tapById('controller.waveform.common.remove.${fixture.previousId}');
+  await $.waitForSemanticsId(
+    SemanticsIds.controllerWaveformCommonItemFor(fixture.page, 0),
+  );
+  expect(
+    $.semanticsIdLabel(
+      SemanticsIds.controllerWaveformCommonItemFor(fixture.page, 0),
+    ),
+    '常用波形${fixture.playingName}',
+  );
+
+  await _scrollEditorCandidatesUntil(
+    $,
+    'controller.waveform.preset.add.${fixture.addedId}',
+  );
+  await $.tapById('controller.waveform.preset.add.${fixture.addedId}');
+  await $.waitForSemanticsId(
+    SemanticsIds.controllerWaveformCommonItemFor(fixture.page, 3),
+  );
+
+  await $.tapById('controller.waveform.edit.save');
+  await $.waitForSemanticsId(SemanticsIds.controllerConnectionStatus);
+  await $.tester.pump(const Duration(seconds: 2));
+}
+
+Future<void> _switchToCommonWaveformPage(
+  PatrolIntegrationTester $,
+  int targetPage,
+) async {
+  if (targetPage == 0) return;
+  final pageIndicator =
+      SemanticsIds.controllerWaveformCommonPageFor(targetPage);
+  await $.tapById(pageIndicator);
+  await $.tester.pump(const Duration(milliseconds: 300));
+  await $.waitForSemanticsId(
+    SemanticsIds.controllerWaveformCommonItemFor(targetPage, 1),
+  );
+}
+
+Future<void> _scrollEditorCandidatesUntil(
+  PatrolIntegrationTester $,
+  String identifier,
+) async {
+  await $.waitForSemanticsId(
+    SemanticsIds.controllerWaveformEditorCandidatesScroll,
+  );
+  final scrollable = find.descendant(
+    of: $.semanticsId(SemanticsIds.controllerWaveformEditorCandidatesScroll),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    ),
+  );
+  expect(scrollable, findsOneWidget);
+  await $.scrollUntilSemanticsIdVisible(identifier, scrollable);
+}
+
+Future<void> _selectControllerWaveform(
+  PatrolIntegrationTester $, {
+  required String channel,
+  required int page,
+  required int index,
+}) async {
+  final pageIdentifier = SemanticsIds.controllerWaveformPageFor(channel, page);
+  // “设置”按钮在卡片顶端；页码圆点在卡片底部。先把圆点滚入视口，
+  // 再点击，避免在长页面中命中已构建但被裁剪的语义节点。
+  await _scrollControllerUntilVisible($, pageIdentifier);
+  await $.tapById(pageIdentifier);
+  $.expectSemanticsIdSelected(pageIdentifier, selected: true);
+  final identifier = SemanticsIds.controllerWaveformItemFor(
+    channel,
+    page,
+    index,
+  );
+  await $.tapById(identifier);
+  await $.tester.pump(const Duration(milliseconds: 300));
+  $.expectSemanticsIdSelected(identifier, selected: true);
+}
+
+Future<void> _selectStrength(
+  PatrolIntegrationTester $,
+  String identifier, {
+  required int index,
+  String? expectedValue,
+}) async {
+  await $.waitForSemanticsId(identifier);
+  final rect = $.tester.getRect($.semanticsId(identifier));
+  final dx = index == 3 ? rect.right - 4 : rect.left + rect.width * (index / 3);
+  await $.tester.tapAt(Offset(dx, rect.top + 20));
+  await $.tester.pump(const Duration(milliseconds: 300));
+  if (expectedValue != null) {
+    expect(
+      $.tester.getSemantics($.semanticsId(identifier)),
+      isSemantics(value: expectedValue),
+      reason: '$identifier 的强度应为 $expectedValue',
+    );
+  }
+}
+
+Future<void> _scrollControllerToVibration(PatrolIntegrationTester $) async {
+  await _scrollControllerUntilVisible(
+    $,
+    SemanticsIds.controllerVibrationWaveformSettings,
+  );
+}
+
+Future<void> _scrollControllerUntilVisible(
+  PatrolIntegrationTester $,
+  String identifier,
+) async {
+  await $.waitForSemanticsId(SemanticsIds.controllerContentScroll);
+  final scrollable = find.descendant(
+    of: $.semanticsId(SemanticsIds.controllerContentScroll),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    ),
+  );
+  expect(scrollable, findsOneWidget);
+  final target = $.semanticsId(identifier);
+  if (target.evaluate().isNotEmpty && $.tester.getTopLeft(target).dy < 0) {
+    final state = $.tester.state<ScrollableState>(scrollable);
+    state.position.jumpTo(0);
+    await $.tester.pump();
+  }
+  await $.scrollUntilSemanticsIdVisible(identifier, scrollable);
+}
+
+void _expectControllerWaveform(
+  PatrolIntegrationTester $, {
+  required String channel,
+  required int page,
+  required String expectedName,
+}) {
+  final selected = SemanticsIds.controllerWaveformItemFor(channel, page, 0);
+  $.expectSemanticsIdSelected(selected, selected: true);
+  expect($.semanticsIdLabel(selected), expectedName);
 }
 
 Future<ProviderContainer> _openWaveformEditor(

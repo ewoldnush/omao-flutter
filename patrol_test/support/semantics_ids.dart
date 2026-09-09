@@ -124,6 +124,7 @@ abstract final class SemanticsIds {
   static const resonanceMiniPlayerOpen = 'resonance.mini-player.open';
   static const resonancePlayerPlayPause = 'resonance.player.play-pause';
   static const resonancePlayerSeek = 'resonance.player.seek';
+  static const resonancePlayerNext = 'resonance.player.next';
 
   /// 多选态的「取消选择」，同时也是「当前处于多选态」的判据。
   static const resonanceSelectionClear = 'resonance.selection.clear';
