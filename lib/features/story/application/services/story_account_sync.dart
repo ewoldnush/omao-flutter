@@ -30,13 +30,11 @@ class StoryAccountSync extends _$StoryAccountSync {
     final lifecycle = ref.watch(sessionLifecycleProvider);
 
     _lifecycleSubscription ??= lifecycle.changes.listen((snapshot) {
-      if (!snapshot.isActive) {
+      if (snapshot.status == SessionStatus.terminating) {
         // In-flight repository I/O cannot be forcibly cancelled, but any
         // continuation is invalidated immediately when termination begins.
         _lastSyncedUserId = null;
-        unawaited(
-          ref.read(storyRepositoryProvider).cancelPendingCheckpointUploads(),
-        );
+        unawaited(_cancelPendingCheckpointUploads());
       }
     });
     ref.onDispose(() {
@@ -89,5 +87,18 @@ class StoryAccountSync extends _$StoryAccountSync {
     final lifecycle = ref.read(sessionLifecycleProvider);
     return lifecycle.isActiveGeneration(generation) &&
         lifecycle.snapshot.userId == userId;
+  }
+
+  Future<void> _cancelPendingCheckpointUploads() async {
+    try {
+      await ref.read(storyRepositoryProvider).cancelPendingCheckpointUploads();
+    } catch (error, stackTrace) {
+      // Cancellation is best effort. The session generation gate still blocks
+      // any continuation even when a platform/network cancellation fails.
+      AppLogger().warning('[StoryAccountSync] flush cancel failed: $error');
+      AppLogger().debug(
+        '[StoryAccountSync] flush cancel stackTrace: $stackTrace',
+      );
+    }
   }
 }

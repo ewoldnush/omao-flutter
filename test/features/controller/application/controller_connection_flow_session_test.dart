@@ -55,11 +55,53 @@ void main() {
       expect(container.read(controllerConnectionFlowProvider).devices, isEmpty);
     },
   );
+
+  test(
+    'controller-connection.stale-connect-failure-does-not-update-ui',
+    () async {
+      final database = TestDatabase();
+      final manager = _RecordingBleConnectionManager()..blockConnect();
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        manager.dispose();
+        await database.close();
+      });
+
+      final lifecycle = container.read(sessionLifecycleProvider);
+      lifecycle.beginSession('controller-user');
+      const device = BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40);
+      final connect = container
+          .read(controllerConnectionFlowProvider.notifier)
+          .connectDevice(device);
+      await manager.connectStarted.future;
+
+      lifecycle.beginTermination(SessionTerminationReason.userLogout);
+      manager.failConnect(StateError('link closed'));
+      await connect;
+
+      expect(
+        container.read(controllerConnectionFlowProvider).errorMessage,
+        isNull,
+      );
+    },
+  );
 }
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   final _scanResults = StreamController<List<BleDevice>>.broadcast();
   final _connectionStates = StreamController<BleConnectionState>.broadcast();
+  Completer<void>? _connectBlocker;
+  final connectStarted = Completer<void>();
   var requestConnectCalls = 0;
 
   @override
@@ -74,10 +116,20 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   @override
   Future<void> requestConnect(BleDevice device) async {
     requestConnectCalls += 1;
+    connectStarted.complete();
+    await _connectBlocker?.future;
   }
 
   void emitScanResult(List<BleDevice> devices) {
     _scanResults.add(devices);
+  }
+
+  void blockConnect() {
+    _connectBlocker = Completer<void>();
+  }
+
+  void failConnect(Object error) {
+    _connectBlocker?.completeError(error);
   }
 
   @override

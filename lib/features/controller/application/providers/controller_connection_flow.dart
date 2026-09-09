@@ -300,7 +300,9 @@ class ControllerConnectionFlowController
     try {
       await manager.requestConnect(device);
       if (!_isActiveSessionGeneration(sessionGeneration)) {
-        await manager.requestDisconnect();
+        // Session shutdown already owns invalidating the old connection intent
+        // and disconnecting BLE. Do not issue a second, unscoped disconnect
+        // here: this delayed callback may run after a new account reconnects.
         return;
       }
 
@@ -335,6 +337,10 @@ class ControllerConnectionFlowController
         isAwaitingDeviceSelection: false,
       );
     } catch (_) {
+      // A disconnect caused by logout can make the old connect future fail
+      // after the session is already gone. Never surface that stale failure
+      // in the anonymous or next-account UI.
+      if (!_isActiveSessionGeneration(sessionGeneration)) return;
       state = state.copyWith(
         isSearching: false,
         connectionStatus: DeviceConnectionStatus.disconnected,

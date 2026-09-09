@@ -33,6 +33,7 @@ void main() {
         ),
       );
       final repository = _BlockingStoryRepository();
+      repository.cancelError = StateError('cancel unavailable');
       final container = ProviderContainer(
         overrides: [
           authNotifierProvider.overrideWith(_TestAuthNotifier.new),
@@ -55,7 +56,10 @@ void main() {
       container.listen<void>(storyAccountSyncProvider, (_, __) {});
       await repository.flushStarted.future;
 
-      lifecycle.beginTermination(SessionTerminationReason.userLogout);
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.userLogout,
+      );
+      lifecycle.completeTermination(termination);
       repository.failFlush(StateError('outbox unavailable'));
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
@@ -93,6 +97,7 @@ class _BlockingStoryRepository implements StoryRepository {
   var pullCalls = 0;
   var syncCalls = 0;
   var cancelCalls = 0;
+  Object? cancelError;
 
   void failFlush(Object error) {
     _flushCompletion.completeError(error);
@@ -107,6 +112,7 @@ class _BlockingStoryRepository implements StoryRepository {
   @override
   Future<void> cancelPendingCheckpointUploads() async {
     cancelCalls += 1;
+    if (cancelError != null) throw cancelError!;
   }
 
   @override
