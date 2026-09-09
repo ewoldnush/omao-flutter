@@ -280,6 +280,9 @@ void main() {
     await tester.pumpAndSettle();
 
     final mode = container.read(signalModeNotifierProvider.notifier);
+    // This navigation test models an already authenticated user. The session
+    // gate is deliberately closed by default in anonymous test containers.
+    mode.activateSessionOutput();
     expect(mode.setPresetSwingIntensity(66), isTrue);
     expect(container.read(signalModeNotifierProvider), SignalMode.preset);
 

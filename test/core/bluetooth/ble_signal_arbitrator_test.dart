@@ -16,6 +16,7 @@ void main() {
       final manager = _FakeBleConnectionManager();
       final sender = BleSignalSender(manager, BleDeviceProtocol());
       final arbitrator = BleSignalArbitrator(sender, manager);
+      arbitrator.activateSessionOutput();
       addTearDown(() {
         arbitrator.dispose();
         manager.dispose();
@@ -32,6 +33,7 @@ void main() {
       final manager = _FakeBleConnectionManager();
       final sender = BleSignalSender(manager, BleDeviceProtocol());
       final arbitrator = BleSignalArbitrator(sender, manager);
+      arbitrator.activateSessionOutput();
       addTearDown(() {
         arbitrator.dispose();
         manager.dispose();
@@ -74,6 +76,7 @@ void main() {
       final manager = _FakeBleConnectionManager();
       final sender = BleSignalSender(manager, BleDeviceProtocol());
       final arbitrator = BleSignalArbitrator(sender, manager);
+      arbitrator.activateSessionOutput();
       addTearDown(() {
         arbitrator.dispose();
         manager.dispose();
@@ -99,6 +102,7 @@ void main() {
         final manager = _FakeBleConnectionManager();
         final sender = BleSignalSender(manager, BleDeviceProtocol());
         final arbitrator = BleSignalArbitrator(sender, manager);
+        arbitrator.activateSessionOutput();
         addTearDown(() {
           arbitrator.dispose();
           manager.dispose();
@@ -121,6 +125,61 @@ void main() {
         arbitrator.endExclusiveControl(SignalSource.story);
         expect(arbitrator.exclusiveSource, isNull);
         expect(arbitrator.activeSource, isNull);
+      },
+    );
+
+    test('anonymous-session-rejects-all-producers', () {
+      final manager = _FakeBleConnectionManager();
+      final sender = BleSignalSender(manager, BleDeviceProtocol());
+      final arbitrator = BleSignalArbitrator(sender, manager);
+      addTearDown(() {
+        arbitrator.dispose();
+        manager.dispose();
+      });
+
+      arbitrator.authorizeSource(SignalSource.preset);
+      arbitrator.submitSignal(
+        const BleSignal(swing: 60, vibration: 0, source: SignalSource.preset),
+      );
+      arbitrator.beginExclusiveControl(SignalSource.story);
+
+      expect(arbitrator.isSessionOutputEnabled, isFalse);
+      expect(arbitrator.authorizedSource, isNull);
+      expect(sender.currentSignal, isNull);
+    });
+
+    test(
+      'terminated-session-rejects-stale-producers-until-reactivated',
+      () async {
+        final manager = _FakeBleConnectionManager();
+        final sender = BleSignalSender(manager, BleDeviceProtocol());
+        final arbitrator = BleSignalArbitrator(sender, manager);
+        addTearDown(() {
+          arbitrator.dispose();
+          manager.dispose();
+        });
+
+        await arbitrator.terminateSessionOutput();
+        arbitrator.authorizeSource(SignalSource.preset);
+        arbitrator.submitSignal(
+          const BleSignal(swing: 70, vibration: 0, source: SignalSource.preset),
+        );
+        arbitrator.beginExclusiveControl(SignalSource.story);
+        arbitrator.prepareForStorySession();
+
+        expect(arbitrator.isSessionOutputEnabled, isFalse);
+        expect(arbitrator.authorizedSource, isNull);
+        expect(arbitrator.exclusiveSource, isNull);
+        expect(sender.currentSignal, isNull);
+
+        arbitrator.activateSessionOutput();
+        arbitrator.authorizeSource(SignalSource.preset);
+        arbitrator.submitSignal(
+          const BleSignal(swing: 70, vibration: 0, source: SignalSource.preset),
+        );
+
+        expect(arbitrator.activeSource, SignalSource.preset);
+        expect(sender.currentSignal?.swing, 70);
       },
     );
   });

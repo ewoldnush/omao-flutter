@@ -26,6 +26,7 @@ void main() {
     addTearDown(container.dispose);
 
     final notifier = container.read(playerStateNotifierProvider.notifier);
+    notifier.activateSessionPlayback();
 
     audioPlayer.emitPlaying(true);
     await Future<void>.delayed(Duration.zero);
@@ -50,6 +51,7 @@ void main() {
     );
     addTearDown(container.dispose);
     final notifier = container.read(playerStateNotifierProvider.notifier);
+    notifier.activateSessionPlayback();
     final allEntry = _entry(1);
     final collectionFirst = _entry(2);
     final collectionSelected = _entry(3);
@@ -90,6 +92,7 @@ void main() {
     );
     addTearDown(container.dispose);
     final notifier = container.read(playerStateNotifierProvider.notifier);
+    notifier.activateSessionPlayback();
     audioPlayer.resetCalls();
 
     await notifier.play();
@@ -135,6 +138,7 @@ void main() {
     );
     addTearDown(container.dispose);
     final notifier = container.read(playerStateNotifierProvider.notifier);
+    notifier.activateSessionPlayback();
     final first = _entry(1);
     final second = _entry(2);
     final third = _entry(3);
@@ -144,12 +148,12 @@ void main() {
     await notifier.next();
     expect(playlist.currentPlaylist.currentItem!.entry, third);
     expect(audioPlayer.loadedEntries, [third]);
-    expect(audioPlayer.playCalls, 1);
+    expect(audioPlayer.playCalls, 0);
 
     await notifier.previous();
     expect(playlist.currentPlaylist.currentItem!.entry, second);
     expect(audioPlayer.loadedEntries, [third, second]);
-    expect(audioPlayer.playCalls, 2);
+    expect(audioPlayer.playCalls, 1);
   });
 
   test('resonance.player.clear-stops-and-resets', () async {
@@ -217,6 +221,7 @@ void main() {
     );
     addTearDown(container.dispose);
     final notifier = container.read(playerStateNotifierProvider.notifier);
+    notifier.activateSessionPlayback();
     final current = _entry(1);
     final next = _entry(2);
     final last = _entry(3);
@@ -253,6 +258,7 @@ void main() {
       );
       addTearDown(container.dispose);
       final notifier = container.read(playerStateNotifierProvider.notifier);
+      notifier.activateSessionPlayback();
       final first = _entry(1);
       final current = _entry(2);
       playlist.playEntryFromCollection(current, [first, current]);
@@ -284,6 +290,7 @@ void main() {
     );
     addTearDown(container.dispose);
     final notifier = container.read(playerStateNotifierProvider.notifier);
+    notifier.activateSessionPlayback();
     final entry = _entry(1);
     playlist.addEntry(entry);
     final currentUid = playlist.currentPlaylist.currentItem!.uid;

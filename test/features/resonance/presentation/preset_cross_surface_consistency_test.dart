@@ -355,6 +355,8 @@ class _CrossSurfaceHarness {
         playerStateNotifierProvider.overrideWith(_TestPlayerStateNotifier.new),
       ],
     );
+    // 模拟认证完成后的用户会话；预设输出默认在匿名状态下关闭。
+    container.read(signalModeNotifierProvider.notifier).activateSessionOutput();
   }
 
   final TestDatabase database;

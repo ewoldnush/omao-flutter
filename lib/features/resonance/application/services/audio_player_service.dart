@@ -32,6 +32,7 @@ class AudioPlayerService {
 
   /// 自动切歌间隙：对外仍报 loading+playing，降低 iOS 撤掉 Now Playing / 挂起 Dart 的概率。
   bool _transitionKeepAlive = false;
+  bool _sessionPlaybackEnabled = false;
 
   AudioPlayer get player => _player;
 
@@ -41,6 +42,19 @@ class AudioPlayerService {
   Stream<ProcessingState> get processingStateStream =>
       _player.processingStateStream;
   Stream<Object> get playbackErrorStream => _playbackErrorController.stream;
+
+  bool get isSessionPlaybackEnabled => _sessionPlaybackEnabled;
+
+  /// Reopens playback only for a newly initialized account session.
+  void activateSessionPlayback() {
+    _sessionPlaybackEnabled = true;
+    if (_initialized) {
+      _audioHandler.onSkipToNext = _onSkipToNext;
+      _audioHandler.onSkipToPrevious = _onSkipToPrevious;
+      _audioHandler.onPlayRequested = play;
+      _audioHandler.onPauseRequested = pause;
+    }
+  }
 
   /// Stream that emits when a track completes naturally.
   Stream<void> get completionStream => _player.processingStateStream.where(
@@ -74,6 +88,7 @@ class AudioPlayerService {
             () => OmaoAudioHandler(
               _player,
               keepAlive: () => _transitionKeepAlive,
+              canPlay: () => _sessionPlaybackEnabled,
             ),
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.omao.audio',
@@ -119,6 +134,7 @@ class AudioPlayerService {
 
   /// 曲终自动切歌前调用：先同步保活，再激活 session。
   Future<void> beginTransitionKeepAlive() async {
+    if (!_sessionPlaybackEnabled) return;
     _transitionKeepAlive = true;
     if (_initialized) {
       _audioHandler.rebroadcast();
@@ -138,10 +154,11 @@ class AudioPlayerService {
   void endTransitionKeepAlive() {
     if (!_transitionKeepAlive) return;
     _transitionKeepAlive = false;
-    _audioHandler.rebroadcast();
+    if (_initialized) _audioHandler.rebroadcast();
   }
 
   Future<void> _handleInterruption(AudioInterruptionEvent event) async {
+    if (!_sessionPlaybackEnabled) return;
     if (event.begin) {
       if (_player.playing || _transitionKeepAlive) {
         _playInterrupted = true;
@@ -181,6 +198,9 @@ class AudioPlayerService {
     AudioEntry entry, {
     bool skipValidation = false,
   }) async {
+    if (!_sessionPlaybackEnabled) {
+      throw StateError('Playback is unavailable outside an active session');
+    }
     String path = '';
     try {
       path = entry.filePath.trim();
@@ -195,7 +215,15 @@ class AudioPlayerService {
         );
       }
 
+      if (!_sessionPlaybackEnabled) {
+        throw StateError('Playback session ended while loading media');
+      }
+
       final duration = await _player.setFilePath(path);
+      if (!_sessionPlaybackEnabled) {
+        await _player.stop();
+        throw StateError('Playback session ended while loading media');
+      }
       _audioHandler.mediaItem.add(
         MediaItem(
           id: entry.id.toString(),
@@ -245,6 +273,7 @@ class AudioPlayerService {
   }
 
   Future<void> play() async {
+    if (!_sessionPlaybackEnabled) return;
     if (_player.processingState == ProcessingState.completed) {
       await _player.seek(Duration.zero);
     }
@@ -259,6 +288,7 @@ class AudioPlayerService {
   }
 
   Future<void> seekTo(Duration position) async {
+    if (!_sessionPlaybackEnabled) return;
     await _player.seek(position);
   }
 
@@ -269,11 +299,12 @@ class AudioPlayerService {
   }
 
   Future<void> setSingleTrackLooping(bool enabled) async {
+    if (!_sessionPlaybackEnabled) return;
     await _player.setLoopMode(enabled ? LoopMode.one : LoopMode.off);
   }
 
   void updateMediaItem(AudioEntry entry) {
-    if (!_initialized) return;
+    if (!_initialized || !_sessionPlaybackEnabled) return;
 
     _audioHandler.mediaItem.add(
       MediaItem(
@@ -294,14 +325,45 @@ class AudioPlayerService {
     await _playbackErrorController.close();
     await _player.dispose();
   }
+
+  /// Stops playback, revokes media-control callbacks and releases the active
+  /// audio session. Late system callbacks cannot restart playback afterwards.
+  Future<void> terminateSessionPlayback() async {
+    _sessionPlaybackEnabled = false;
+    _playInterrupted = false;
+    _transitionKeepAlive = false;
+    _onSkipToNext = null;
+    _onSkipToPrevious = null;
+    if (_initialized) {
+      _audioHandler.onSkipToNext = null;
+      _audioHandler.onSkipToPrevious = null;
+      _audioHandler.onPlayRequested = null;
+      _audioHandler.onPauseRequested = null;
+    }
+    await stop();
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(false);
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        'terminateSessionPlayback setActive(false) failed: $error',
+      );
+      AppLogger().debug('terminateSessionPlayback stackTrace: $stackTrace');
+    }
+  }
 }
 
 /// Bridges system media controls (lock screen, notification) to the app.
 class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer _player;
   final bool Function() keepAlive;
+  final bool Function() canPlay;
 
-  OmaoAudioHandler(this._player, {required this.keepAlive}) {
+  OmaoAudioHandler(
+    this._player, {
+    required this.keepAlive,
+    required this.canPlay,
+  }) {
     _player.playbackEventStream.listen(_broadcastState);
   }
 
@@ -369,7 +431,7 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
       await requested();
       return;
     }
-    await _player.play();
+    if (canPlay()) await _player.play();
   }
 
   @override

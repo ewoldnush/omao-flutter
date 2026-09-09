@@ -1,0 +1,118 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_session_participant.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
+
+void main() {
+  test('BLE-participant-closes-output-before-disconnecting', () async {
+    final manager = _RecordingBleConnectionManager();
+    final arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    addTearDown(() {
+      arbitrator.dispose();
+      manager.dispose();
+    });
+    final participant = BleSessionParticipant(
+      signalArbitrator: arbitrator,
+      connectionManager: manager,
+    );
+    final lifecycle = SessionLifecycle();
+    addTearDown(lifecycle.dispose);
+    lifecycle.beginSession('user-1');
+    final termination = lifecycle.beginTermination(
+      SessionTerminationReason.userLogout,
+    );
+
+    await participant.terminateSession(termination);
+
+    expect(arbitrator.isSessionOutputEnabled, isFalse);
+    expect(manager.events, ['scanStopped', 'disconnected']);
+    expect(manager.disconnectReasons, [BleDisconnectReason.userDisconnect]);
+  });
+
+  test('BLE-participant-disconnects-when-safety-stop-throws', () async {
+    final manager = _RecordingBleConnectionManager();
+    final arbitrator = _ThrowingBleSignalArbitrator(manager);
+    addTearDown(() {
+      arbitrator.dispose();
+      manager.dispose();
+    });
+    final participant = BleSessionParticipant(
+      signalArbitrator: arbitrator,
+      connectionManager: manager,
+    );
+    final lifecycle = SessionLifecycle();
+    addTearDown(lifecycle.dispose);
+    lifecycle.beginSession('user-1');
+    final termination = lifecycle.beginTermination(
+      SessionTerminationReason.userLogout,
+    );
+
+    await participant.terminateSession(termination);
+
+    expect(manager.events, ['scanStopped', 'disconnected']);
+    expect(manager.disconnectReasons, [BleDisconnectReason.userDisconnect]);
+  });
+
+  test('BLE-participant-disconnects-when-stop-scan-throws', () async {
+    final manager = _RecordingBleConnectionManager()..stopScanError = true;
+    final arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    addTearDown(() {
+      arbitrator.dispose();
+      manager.dispose();
+    });
+    final participant = BleSessionParticipant(
+      signalArbitrator: arbitrator,
+      connectionManager: manager,
+    );
+    final lifecycle = SessionLifecycle();
+    addTearDown(lifecycle.dispose);
+    lifecycle.beginSession('user-1');
+    final termination = lifecycle.beginTermination(
+      SessionTerminationReason.userLogout,
+    );
+
+    await participant.terminateSession(termination);
+
+    expect(manager.events, ['scanStopped', 'disconnected']);
+    expect(manager.disconnectReasons, [BleDisconnectReason.userDisconnect]);
+  });
+}
+
+class _ThrowingBleSignalArbitrator extends BleSignalArbitrator {
+  _ThrowingBleSignalArbitrator(BleConnectionManager manager)
+    : super(BleSignalSender(manager, BleDeviceProtocol()), manager);
+
+  @override
+  Future<bool> terminateSessionOutput() async {
+    throw StateError('safety stop failed');
+  }
+}
+
+class _RecordingBleConnectionManager extends BleConnectionManager {
+  final List<BleDisconnectReason> disconnectReasons = [];
+  final List<String> events = [];
+  bool stopScanError = false;
+
+  @override
+  Future<void> stopScan() async {
+    events.add('scanStopped');
+    if (stopScanError) throw StateError('scan stop failed');
+  }
+
+  @override
+  Future<void> requestDisconnect({
+    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+  }) async {
+    events.add('disconnected');
+    disconnectReasons.add(reason);
+  }
+}

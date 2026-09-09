@@ -26,6 +26,7 @@ class BleSignalArbitrator {
   SignalSource? _activeSource;
   SignalSource? _exclusiveSource;
   SignalSource? _authorizedSource;
+  bool _sessionOutputEnabled = false;
 
   BleSignalArbitrator(this._sender, this._connectionManager) {
     _connectionSub = _connectionManager.connectionStateStream.listen((state) {
@@ -58,12 +59,37 @@ class BleSignalArbitrator {
 
   BleSignalSender get sender => _sender;
 
+  bool get isSessionOutputEnabled => _sessionOutputEnabled;
+
+  /// Reopens BLE output only after a new account session is initialized.
+  void activateSessionOutput() {
+    _sessionOutputEnabled = true;
+    _sender.activateSessionOutput();
+  }
+
+  /// Revokes all producers and sends a best-effort zero-strength packet.
+  ///
+  /// Once called, stale timers, reconnect callbacks and Unity messages are
+  /// rejected at the arbitrator and sender boundaries until explicitly
+  /// activated for a new session.
+  Future<bool> terminateSessionOutput() async {
+    _sessionOutputEnabled = false;
+    _authorizedSource = null;
+    _exclusiveSource = null;
+    _activeSource = null;
+    return _sender.terminateSessionOutput();
+  }
+
   /// Selects the only non-exclusive source allowed to write BLE signals.
   ///
   /// This is the normal ownership path used by [SignalModeNotifier]. A source
   /// that was active before the hand-off is stopped instead of being allowed to
   /// win later by enum ordering.
   void authorizeSource(SignalSource? source) {
+    if (!_sessionOutputEnabled) {
+      _authorizedSource = null;
+      return;
+    }
     _authorizedSource = source;
     if (_exclusiveSource != null || _activeSource == source) return;
 
@@ -74,6 +100,12 @@ class BleSignalArbitrator {
   }
 
   void submitSignal(BleSignal signal) {
+    if (!_sessionOutputEnabled) {
+      AppLogger().info(
+        '$_tag: rejected ${signal.source.name}; session output is inactive',
+      );
+      return;
+    }
     if (_shouldAccept(signal.source)) {
       _activeSource = signal.source;
       _sender.updateSignal(signal);
@@ -111,6 +143,7 @@ class BleSignalArbitrator {
   /// Story enters this state before Unity sends its first packet, so an old
   /// preset or resonance timer cannot resume output during that gap.
   void beginExclusiveControl(SignalSource source) {
+    if (!_sessionOutputEnabled) return;
     _authorizedSource = source;
     _exclusiveSource = source;
     if (_activeSource != source) {
@@ -129,6 +162,12 @@ class BleSignalArbitrator {
 
   /// Restarts the BLE sender after Unity show/hide cycles that call [stop].
   void prepareForStorySession() {
+    if (!_sessionOutputEnabled) {
+      AppLogger().info(
+        '$_tag: story prepare rejected; session output inactive',
+      );
+      return;
+    }
     if (!_connectionManager.isConnected) {
       AppLogger().info(
         '$_tag: [BT-Sync] prepareForStorySession skipped, not connected '
