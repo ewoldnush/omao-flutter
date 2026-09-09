@@ -34,6 +34,9 @@ class StoryAccountSync extends _$StoryAccountSync {
         // In-flight repository I/O cannot be forcibly cancelled, but any
         // continuation is invalidated immediately when termination begins.
         _lastSyncedUserId = null;
+        unawaited(
+          ref.read(storyRepositoryProvider).cancelPendingCheckpointUploads(),
+        );
       }
     });
     ref.onDispose(() {

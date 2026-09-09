@@ -62,6 +62,7 @@ void main() {
 
       expect(repository.pullCalls, 0);
       expect(repository.syncCalls, 0);
+      expect(repository.cancelCalls, 1);
     },
   );
 }
@@ -91,6 +92,7 @@ class _BlockingStoryRepository implements StoryRepository {
   final _flushCompletion = Completer<void>();
   var pullCalls = 0;
   var syncCalls = 0;
+  var cancelCalls = 0;
 
   void failFlush(Object error) {
     _flushCompletion.completeError(error);
@@ -100,6 +102,11 @@ class _BlockingStoryRepository implements StoryRepository {
   Future<void> flushPendingCheckpointUploads() {
     flushStarted.complete();
     return _flushCompletion.future;
+  }
+
+  @override
+  Future<void> cancelPendingCheckpointUploads() async {
+    cancelCalls += 1;
   }
 
   @override

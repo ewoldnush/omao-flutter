@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/session/session_lifecycle.dart';
 import '../../../device/application/providers/device_history_providers.dart';
 import '../../domain/models/device_binding.dart';
 import 'controller_providers.dart';
@@ -120,6 +121,7 @@ class ControllerConnectionFlowController
   StreamSubscription<List<BleDevice>>? _scanSub;
   StreamSubscription<BleConnectionState>? _connectionSub;
   StreamSubscription<Map<String, dynamic>>? _deviceInfoSub;
+  StreamSubscription<SessionSnapshot>? _sessionSub;
   Timer? _firstDeviceWindowTimer;
   Timer? _timeoutTimer;
 
@@ -137,11 +139,19 @@ class ControllerConnectionFlowController
       _handleConnectionState,
     );
     _deviceInfoSub = manager.deviceInfoStream.listen(_handleDeviceInfo);
+    _sessionSub ??= ref.read(sessionLifecycleProvider).changes.listen((
+      snapshot,
+    ) {
+      if (!snapshot.isActive) {
+        unawaited(_stopForSessionTermination());
+      }
+    });
 
     ref.onDispose(() {
       _scanSub?.cancel();
       _connectionSub?.cancel();
       _deviceInfoSub?.cancel();
+      _sessionSub?.cancel();
       _firstDeviceWindowTimer?.cancel();
       _timeoutTimer?.cancel();
     });
@@ -165,6 +175,8 @@ class ControllerConnectionFlowController
   Future<void> startScan({
     Duration timeout = const Duration(seconds: 30),
   }) async {
+    final sessionGeneration = _activeSessionGeneration;
+    if (sessionGeneration == null) return;
     final manager = ref.read(bleConnectionManagerProvider);
 
     await _stopScanInternal(
@@ -173,6 +185,9 @@ class ControllerConnectionFlowController
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
+    // stopScan may await platform work. Do not revive scanning if the account
+    // session ended while that old scan was being torn down.
+    if (!_isActiveSessionGeneration(sessionGeneration)) return;
 
     state = state.copyWith(
       isSearching: true,
@@ -187,6 +202,7 @@ class ControllerConnectionFlowController
     );
 
     _timeoutTimer = Timer(timeout, () {
+      if (!_isActiveSessionGeneration(sessionGeneration)) return;
       if (!state.isSearching ||
           state.hasDevices ||
           state.isConnecting == false) {
@@ -203,8 +219,13 @@ class ControllerConnectionFlowController
     _scanSub = manager
         .scanDevices(timeout: timeout)
         .listen(
-          _handleDiscoveredDevices,
+          (devices) {
+            if (_isActiveSessionGeneration(sessionGeneration)) {
+              _handleDiscoveredDevices(devices, sessionGeneration);
+            }
+          },
           onError: (Object error, StackTrace stackTrace) {
+            if (!_isActiveSessionGeneration(sessionGeneration)) return;
             final errorMessage =
                 error is BleScanException ? error.message : '扫描失败，请重试';
             state = state.copyWith(
@@ -251,6 +272,8 @@ class ControllerConnectionFlowController
   }
 
   Future<void> connectDevice(BleDevice device) async {
+    final sessionGeneration = _activeSessionGeneration;
+    if (sessionGeneration == null) return;
     if (state.isConnecting && state.connectingDeviceId == device.id) {
       return;
     }
@@ -262,6 +285,7 @@ class ControllerConnectionFlowController
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
+    if (!_isActiveSessionGeneration(sessionGeneration)) return;
 
     state = state.copyWith(
       connectionStatus: DeviceConnectionStatus.connecting,
@@ -275,18 +299,29 @@ class ControllerConnectionFlowController
 
     try {
       await manager.requestConnect(device);
+      if (!_isActiveSessionGeneration(sessionGeneration)) {
+        await manager.requestDisconnect();
+        return;
+      }
 
-      await ref
-          .read(controllerRepositoryProvider)
-          .saveDeviceBinding(
-            DeviceBinding(
-              deviceId: device.id,
-              deviceName: device.name,
-              boundAt: DateTime.now(),
-            ),
-          );
+      final repository = ref.read(controllerRepositoryProvider);
+      await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: device.id,
+          deviceName: device.name,
+          boundAt: DateTime.now(),
+        ),
+      );
+      if (!_isActiveSessionGeneration(sessionGeneration)) {
+        // The write may have completed while logout was clearing this user's
+        // storage. Compensate on the repository instance captured for the old
+        // session; never leave an active binding behind for that session.
+        await repository.deactivateAllBindings();
+        return;
+      }
       ref.invalidate(activeDeviceBindingProvider);
       await _recordDeviceConnectionToBackend(ref, manager, device);
+      if (!_isActiveSessionGeneration(sessionGeneration)) return;
       ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
 
       state = state.copyWith(
@@ -340,7 +375,10 @@ class ControllerConnectionFlowController
     state = state.copyWith(infoMessage: null);
   }
 
-  void _handleDiscoveredDevices(List<BleDevice> devices) {
+  void _handleDiscoveredDevices(
+    List<BleDevice> devices,
+    int sessionGeneration,
+  ) {
     final sortedDevices = [...devices]
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
     state = state.copyWith(devices: sortedDevices, isSearching: true);
@@ -352,7 +390,7 @@ class ControllerConnectionFlowController
     if (_firstDeviceWindowTimer == null) {
       _firstDeviceWindowTimer = Timer(
         const Duration(seconds: 2),
-        _handleSingleDeviceWindowElapsed,
+        () => _handleSingleDeviceWindowElapsed(sessionGeneration),
       );
       return;
     }
@@ -362,17 +400,36 @@ class ControllerConnectionFlowController
     }
   }
 
-  void _handleSingleDeviceWindowElapsed() {
+  void _handleSingleDeviceWindowElapsed(int sessionGeneration) {
     _firstDeviceWindowTimer?.cancel();
     _firstDeviceWindowTimer = null;
 
-    if (!state.isSearching ||
+    if (!_isActiveSessionGeneration(sessionGeneration) ||
+        !state.isSearching ||
         state.devices.isEmpty ||
         state.hasMultipleDevices) {
       return;
     }
 
     unawaited(connectDevice(state.devices.first));
+  }
+
+  int? get _activeSessionGeneration {
+    final lifecycle = ref.read(sessionLifecycleProvider);
+    return lifecycle.isActive ? lifecycle.generation : null;
+  }
+
+  bool _isActiveSessionGeneration(int generation) {
+    return ref.read(sessionLifecycleProvider).isActiveGeneration(generation);
+  }
+
+  Future<void> _stopForSessionTermination() {
+    return _stopScanInternal(
+      clearDevices: true,
+      stopManagerScan: true,
+      clearPendingSingleDevice: true,
+      nextStatus: DeviceConnectionStatus.disconnected,
+    );
   }
 
   void _presentMultipleDeviceSelection(List<BleDevice> devices) {

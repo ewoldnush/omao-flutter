@@ -15,5 +15,6 @@ abstract class StoryRepository {
     String? roleCode,
   });
   Future<void> flushPendingCheckpointUploads();
+  Future<void> cancelPendingCheckpointUploads();
   Future<void> pullAllStoryProgressFromServer();
 }

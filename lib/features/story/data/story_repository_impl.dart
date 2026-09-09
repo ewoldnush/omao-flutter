@@ -177,6 +177,9 @@ class StoryRepositoryImpl implements StoryRepository {
   Future<void> flushPendingCheckpointUploads() async {}
 
   @override
+  Future<void> cancelPendingCheckpointUploads() async {}
+
+  @override
   Future<void> pullAllStoryProgressFromServer() async {
     // 当前后端只提供按 storyCode 拉取带用户完成状态的接口。
     // 全量同步由 story_catalog 驱动，进入具体剧情前也会再拉一次当前 story。
