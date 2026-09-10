@@ -45,6 +45,7 @@ Stream<Playlist> playlistState(Ref ref) {
 @Riverpod(keepAlive: true)
 class PlayerStateNotifier extends _$PlayerStateNotifier {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
+  final List<String> _playbackAdvanceTrace = [];
   bool _suppressAutoAdvanceOnNextCompletion = false;
   bool _sessionPlaybackEnabled = false;
   SessionLease? _sessionLease;
@@ -163,6 +164,10 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     _subscriptions.add(
       audioPlayer.completionStream.listen((_) {
         if (!_hasActiveSessionLease) return;
+        _recordPlaybackAdvance(
+          '[PlaybackAdvance] completion received '
+          '${_playlistCursor(playlistSvc.currentPlaylist)}',
+        );
         unawaited(_onTrackComplete());
       }),
     );
@@ -308,16 +313,37 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     await ref.read(audioPlayerServiceProvider).seekTo(position);
   }
 
-  Future<void> next({bool fromAutoAdvance = false}) async {
+  /// [source] 用于区分用户/系统触发的切歌与曲终自动推进，便于排查
+  /// 两个触发源在短时间内竞争时的实际推进路径。
+  Future<void> next({
+    bool fromAutoAdvance = false,
+    String source = 'manual',
+  }) async {
     final lease = _activeSessionLease;
     if (lease == null) return;
     final playlistSvc = ref.read(playlistServiceProvider);
-    if (playlistSvc.next()) {
+    final before = playlistSvc.currentPlaylist;
+    // 用户主动切歌应保留当前播放/暂停状态；只有曲终自动推进才强制续播。
+    final shouldAutoplay = fromAutoAdvance || state.isPlaying;
+    _recordPlaybackAdvance(
+      '[PlaybackAdvance] next requested source=$source '
+      '${_playlistCursor(before)}',
+    );
+
+    final advanced = playlistSvc.next();
+    final after = playlistSvc.currentPlaylist;
+    _recordPlaybackAdvance(
+      '[PlaybackAdvance] next ${advanced ? 'advanced' : 'ignored'} '
+      'source=$source before={${_playlistCursor(before)}} '
+      'after={${_playlistCursor(after)}}',
+    );
+
+    if (advanced) {
       final entry = playlistSvc.currentPlaylist.currentItem?.entry;
       if (entry != null) {
         await _loadEntry(
           entry,
-          autoplay: true,
+          autoplay: shouldAutoplay,
           skipValidation: fromAutoAdvance,
           lease: lease,
         );
@@ -504,12 +530,17 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
   Future<void> _onTrackComplete() async {
     if (_activeSessionLease == null) return;
+    final playlistSvc = ref.read(playlistServiceProvider);
+    _recordPlaybackAdvance(
+      '[PlaybackAdvance] completion handling '
+      'suppressed=$_suppressAutoAdvanceOnNextCompletion '
+      '${_playlistCursor(playlistSvc.currentPlaylist)}',
+    );
     if (_suppressAutoAdvanceOnNextCompletion) {
       _suppressAutoAdvanceOnNextCompletion = false;
       return;
     }
 
-    final playlistSvc = ref.read(playlistServiceProvider);
     final playlist = playlistSvc.currentPlaylist;
     final audioPlayer = ref.read(audioPlayerServiceProvider);
 
@@ -519,19 +550,27 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       // 列表一次：按顺序播完当前列表；最后一首自然结束才暂停，不循环回第一首。
       final isLastTrack = playlist.currentIndex >= playlist.length - 1;
       if (isLastTrack || playlist.length <= 1) {
+        _recordPlaybackAdvance(
+          '[PlaybackAdvance] completion pauses at list-once boundary '
+          '${_playlistCursor(playlist)}',
+        );
         await audioPlayer.pause();
         state = state.copyWith(isPlaying: false, position: Duration.zero);
       } else {
-        await next();
+        await next(source: 'completion-list-once');
       }
     } else if (playlist.length <= 1) {
+      _recordPlaybackAdvance(
+        '[PlaybackAdvance] completion pauses at single-item boundary '
+        '${_playlistCursor(playlist)}',
+      );
       await audioPlayer.pause();
       state = state.copyWith(isPlaying: false, position: Duration.zero);
     } else {
       // 先保活 Now Playing / session，再切歌，缩短 iOS 后台静默窗口副作用。
       await audioPlayer.beginTransitionKeepAlive();
       try {
-        await next(fromAutoAdvance: true);
+        await next(fromAutoAdvance: true, source: 'completion');
       } finally {
         audioPlayer.endTransitionKeepAlive();
       }
@@ -596,5 +635,26 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     await audioPlayer.stop();
     state = state.copyWith(isPlaying: false, position: Duration.zero);
+  }
+
+  String _playlistCursor(Playlist playlist) {
+    final item = playlist.currentItem;
+    return 'mode=${playlist.repeatMode.name} index=${playlist.currentIndex} '
+        'length=${playlist.length} uid=${item?.uid} entryId=${item?.entry.id}';
+  }
+
+  /// 最近的播放推进轨迹。用于诊断手动切歌与曲终回调的竞争；保留上限避免
+  /// 长时间播放时无界增长。
+  List<String> get playbackAdvanceTrace =>
+      List.unmodifiable(_playbackAdvanceTrace);
+
+  void _recordPlaybackAdvance(String message) {
+    const maxTraceEntries = 40;
+    if (_playbackAdvanceTrace.length == maxTraceEntries) {
+      _playbackAdvanceTrace.removeAt(0);
+    }
+    final line = '${DateTime.now().toIso8601String()} $message';
+    _playbackAdvanceTrace.add(line);
+    AppLogger().info(line);
   }
 }

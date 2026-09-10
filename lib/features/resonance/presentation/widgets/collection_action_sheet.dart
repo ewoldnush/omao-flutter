@@ -48,8 +48,18 @@ class CollectionActionSheet extends ConsumerWidget {
                   ),
                   title: const Text('重命名'),
                   onTap: () async {
+                    // bottom sheet 关闭后本 ConsumerWidget 会立即 dispose；异步
+                    // 操作完成时使用关闭前捕获的容器刷新 provider。
+                    final container = ProviderScope.containerOf(
+                      context,
+                      listen: false,
+                    );
                     Navigator.of(context).pop();
-                    await CollectionOperations.rename(context, ref, collection);
+                    await CollectionOperations.rename(
+                      context,
+                      container,
+                      collection,
+                    );
                   },
                 ),
               ),
@@ -68,10 +78,14 @@ class CollectionActionSheet extends ConsumerWidget {
                   ),
                   title: const Text('删除合集'),
                   onTap: () async {
+                    final container = ProviderScope.containerOf(
+                      context,
+                      listen: false,
+                    );
                     Navigator.of(context).pop();
                     await CollectionOperations.confirmAndDelete(
                       context,
-                      ref,
+                      container,
                       collection,
                     );
                   },

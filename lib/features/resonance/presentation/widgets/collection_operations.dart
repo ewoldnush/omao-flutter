@@ -14,7 +14,7 @@ class CollectionOperations {
 
   static Future<bool> rename(
     BuildContext context,
-    WidgetRef ref,
+    ProviderContainer container,
     AudioCollection collection,
   ) async {
     final newTitle = await CreateCollectionDialog.show(
@@ -28,10 +28,10 @@ class CollectionOperations {
     }
 
     try {
-      await ref
+      await container
           .read(collectionServiceProvider)
           .renameCollection(collection, newTitle);
-      ref.invalidate(collectionsProvider);
+      container.invalidate(collectionsProvider);
       return true;
     } catch (error) {
       if (context.mounted) {
@@ -43,7 +43,7 @@ class CollectionOperations {
 
   static Future<bool> confirmAndDelete(
     BuildContext context,
-    WidgetRef ref,
+    ProviderContainer container,
     AudioCollection collection,
   ) async {
     final confirmed = await showOmaoConfirmDialog(
@@ -55,8 +55,10 @@ class CollectionOperations {
     if (confirmed != true) return false;
 
     try {
-      await ref.read(collectionServiceProvider).deleteCollection(collection.id);
-      ref.invalidate(collectionsProvider);
+      await container
+          .read(collectionServiceProvider)
+          .deleteCollection(collection.id);
+      container.invalidate(collectionsProvider);
       return true;
     } catch (error) {
       if (context.mounted) {

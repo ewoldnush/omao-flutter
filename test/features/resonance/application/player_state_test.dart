@@ -145,12 +145,12 @@ void main() {
     await notifier.next();
     expect(playlist.currentPlaylist.currentItem!.entry, third);
     expect(audioPlayer.loadedEntries, [third]);
-    expect(audioPlayer.playCalls, 1);
+    expect(audioPlayer.playCalls, 0);
 
     await notifier.previous();
     expect(playlist.currentPlaylist.currentItem!.entry, second);
     expect(audioPlayer.loadedEntries, [third, second]);
-    expect(audioPlayer.playCalls, 2);
+    expect(audioPlayer.playCalls, 1);
   });
 
   test('resonance.player.clear-stops-and-resets', () async {

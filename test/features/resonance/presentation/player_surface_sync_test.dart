@@ -61,6 +61,10 @@ Future<_PlayerSurfaceHarness> _pumpPlayerSurfaces(WidgetTester tester) async {
       playlistServiceProvider.overrideWithValue(playlist),
     ],
   );
+  // 模拟认证完成后的用户会话；播放器默认在匿名状态下关闭。
+  container
+      .read(playerStateNotifierProvider.notifier)
+      .activateSessionPlayback();
 
   await tester.pumpWidget(
     UncontrolledProviderScope(

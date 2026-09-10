@@ -107,9 +107,10 @@ abstract final class ResonanceSeed {
     ProviderContainer container, {
     int count = 3,
     List<String>? titles,
+    List<String>? filePaths,
   }) async {
     await clear(container);
-    return _insertEntries(container, count, titles);
+    return _insertEntries(container, count, titles, filePaths);
   }
 
   /// 插入一个合集及其 [entryCount] 条音声，返回 (合集 id, 音声 id 列表)。
@@ -124,7 +125,7 @@ abstract final class ResonanceSeed {
     await clear(container);
 
     final db = container.read(appDatabaseProvider);
-    final entryIds = await _insertEntries(container, entryCount, titles);
+    final entryIds = await _insertEntries(container, entryCount, titles, null);
 
     final collectionId = await db.resonanceDao.insertCollection(
       AudioCollectionsCompanion.insert(title: title),
@@ -164,10 +165,15 @@ abstract final class ResonanceSeed {
     ProviderContainer container, {
     required String title,
     List<int> entryIds = const [],
+    DateTime? createdAt,
   }) async {
     final dao = container.read(appDatabaseProvider).resonanceDao;
     final collectionId = await dao.insertCollection(
-      AudioCollectionsCompanion.insert(title: title),
+      AudioCollectionsCompanion.insert(
+        title: title,
+        createdAt:
+            createdAt == null ? const Value.absent() : Value(createdAt),
+      ),
     );
     if (entryIds.isNotEmpty) {
       await dao.addEntriesToCollection(entryIds, collectionId);
@@ -194,10 +200,15 @@ abstract final class ResonanceSeed {
     ProviderContainer container,
     int count,
     List<String>? titles,
+    List<String>? filePaths,
   ) async {
     final db = container.read(appDatabaseProvider);
     final ids = <int>[];
     final total = titles?.length ?? count;
+    assert(
+      filePaths == null || filePaths.length == total,
+      'filePaths 的数量必须与预置音声数量一致',
+    );
 
     // createdAt 的默认值 currentDateAndTime 在 SQLite 里是**秒级**时间戳，
     // 同一秒内插入的几条完全相同，按时间排序就退化成未定义顺序。
@@ -209,8 +220,9 @@ abstract final class ResonanceSeed {
         AudioEntriesCompanion.insert(
           createdAt: Value(base.add(Duration(minutes: i))),
           title: titles?[i] ?? '测试音声 ${i + 1}',
-          // 不存在的路径：列表只读元数据，不触碰文件系统。
-          filePath: '/patrol/test/audio_${i + 1}.mp3',
+          // 列表类用例不触碰文件系统，默认用不存在的路径即可；播放用例传入
+          // MediaFixtures 生成的真实 WAV 路径，才会实际交给 just_audio 解码。
+          filePath: filePaths?[i] ?? '/patrol/test/audio_${i + 1}.mp3',
           durationMs: const Value(60000),
         ),
       );
@@ -314,8 +326,13 @@ abstract final class PlaylistSeed {
   static Future<List<String>> seed(
     ProviderContainer container, {
     int count = 3,
+    List<String>? filePaths,
   }) async {
-    final entryIds = await ResonanceSeed.seedEntries(container, count: count);
+    final entryIds = await ResonanceSeed.seedEntries(
+      container,
+      count: count,
+      filePaths: filePaths,
+    );
 
     // 走仓库而不是直接读 DAO：DAO 返回的是 Drift 行类型，与播放列表要的领域模型
     // 同名但不同类；仓库还会顺带解析文件路径，与 UI 拿到的对象保持一致。
