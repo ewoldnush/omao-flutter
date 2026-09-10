@@ -115,6 +115,7 @@ class _RecordingApiClient extends ApiClient {
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Options? options,
   }) async {
     callCount++;
     if (shouldThrow) throw StateError('network unavailable');

@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/network/interceptors/auth_interceptor.dart';
 import '../../../core/storage/token_storage.dart';
 import '../domain/models/auth_exception.dart';
 import '../domain/models/user.dart';
@@ -96,9 +97,7 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<void> setupPassword({required String password}) async {
-    await _postWithBody(ApiEndpoints.setupPassword, {
-      'password': password,
-    });
+    await _postWithBody(ApiEndpoints.setupPassword, {'password': password});
   }
 
   @override
@@ -164,9 +163,10 @@ class AuthRepositoryImpl implements AuthRepository {
       if (data is Map<String, dynamic>) {
         final isAdult = data['isAdult'] as bool? ?? true;
         return VerificationResult(
-          status: isAdult
-              ? VerificationStatus.verified
-              : VerificationStatus.underage,
+          status:
+              isAdult
+                  ? VerificationStatus.verified
+                  : VerificationStatus.underage,
           message: data['message'] as String? ?? message,
         );
       }
@@ -216,19 +216,29 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<void> logout() async {
+  Future<void> logout({TokenClearTarget? credentials}) async {
     try {
-      final userId = await _tokenStorage.getCurrentUserId();
       await _apiClient.get(
         ApiEndpoints.logout,
         queryParameters:
-            userId != null ? {'userId': userId} : null,
+            credentials != null ? {'userId': credentials.userId} : null,
+        options:
+            credentials == null
+                ? null
+                : Options(
+                  headers: {
+                    'satoken': credentials.token,
+                    'Cookie': 'satoken=${credentials.token}',
+                  },
+                  extra: {
+                    AuthInterceptor.capturedCredentialsExtraKey: credentials,
+                  },
+                ),
       );
     } catch (_) {
-      // Logout locally even if server call fails
+      // Server logout is best effort. Local cleanup is handled by AuthNotifier
+      // with compare-and-clear, so this delayed request cannot clear new creds.
     }
-    await _tokenStorage.clearToken();
-    await _tokenStorage.clearCurrentUserId();
   }
 
   @override
@@ -262,10 +272,10 @@ class AuthRepositoryImpl implements AuthRepository {
       }
     } catch (e) {
       AppLogger().warning('getCurrentUser failed: $e');
-      // Token might be expired
+      // Credential cleanup belongs to AuthNotifier's scoped termination path.
+      // This repository call may be the delayed result of an old session and
+      // must never delete whichever token happens to be current now.
       if (e is DioException && e.response?.statusCode == 401) {
-        await _tokenStorage.clearToken();
-        await _tokenStorage.clearCurrentUserId();
         return null;
       }
     }

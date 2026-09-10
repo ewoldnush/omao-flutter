@@ -50,6 +50,12 @@ class AuthNotifier extends _$AuthNotifier {
   /// credentials for the new one.
   Future<void> _transitionTail = Future<void>.value();
 
+  // Account deactivation closes the lifecycle before the confirmation flow
+  // invokes logout. Keep the already-captured cleanup targets so logout does
+  // not attempt to reconstruct them from an anonymous/current session.
+  UserStorageClearTarget? _preparedStorageTarget;
+  Future<TokenClearTarget?>? _preparedTokenTarget;
+
   @override
   AsyncValue<User?> build() {
     _init();
@@ -83,13 +89,17 @@ class AuthNotifier extends _$AuthNotifier {
       } else if (ref.read(sessionLifecycleProvider).isActive) {
         // A refresh that no longer has a user is an auth exit, not merely a
         // UI-state update. Close outputs before clearing local account data.
-        final storageTarget =
-            ref.read(userStorageNotifierProvider.notifier).captureClearTarget();
+        final storageTarget = _captureCurrentStorageTarget();
+        final tokenTarget = TokenStorage().captureClearTarget();
         final termination = ref
             .read(sessionShutdownCoordinatorProvider)
             .terminate(SessionTerminationReason.forceLogout);
         state = const AsyncData(null);
-        await _completeForceLogout(termination, storageTarget: storageTarget);
+        await _completeForceLogout(
+          termination,
+          storageTarget: storageTarget,
+          tokenTarget: tokenTarget,
+        );
         return null;
       }
 
@@ -211,7 +221,10 @@ class AuthNotifier extends _$AuthNotifier {
     final lifecycle = ref.read(sessionLifecycleProvider);
     final wasActive = lifecycle.isActive;
     if (!wasActive) {
-      lifecycle.beginSession(userId);
+      lifecycle.beginSession(
+        userId,
+        storageEpoch: ref.read(userStorageEpochProvider),
+      );
     }
     ref.read(authInterceptorProvider).beginSession(lifecycle.generation);
     // Gates start closed in the anonymous state. Every successful login,
@@ -239,7 +252,9 @@ class AuthNotifier extends _$AuthNotifier {
     // Begin termination before waiting for any prior auth operation so the
     // output gate closes immediately when the user taps logout.
     final storageTarget =
-        ref.read(userStorageNotifierProvider.notifier).captureClearTarget();
+        _captureCurrentStorageTarget() ?? _takePreparedStorageTarget();
+    final tokenTarget =
+        _takePreparedTokenTarget() ?? TokenStorage().captureClearTarget();
     final termination = ref
         .read(sessionShutdownCoordinatorProvider)
         .terminate(SessionTerminationReason.userLogout);
@@ -257,13 +272,11 @@ class AuthNotifier extends _$AuthNotifier {
       }
 
       try {
-        // 清理用户存储；账号注销场景需要连同本地用户目录一起清除。
-        await ref
-            .read(userStorageNotifierProvider.notifier)
-            .clear(
-              deleteCurrentUserData: purgeLocalData,
-              target: storageTarget,
-            );
+        // 认证退出只能清理已捕获的 scope；缺失或失效时拒绝而非清理当前账号。
+        await _clearCapturedStorage(
+          storageTarget,
+          deleteCurrentUserData: purgeLocalData,
+        );
       } catch (error, stackTrace) {
         AppLogger().error(
           '[Auth] user storage clear failed during logout',
@@ -274,7 +287,9 @@ class AuthNotifier extends _$AuthNotifier {
 
       try {
         // 本地已无输出且账号数据已清理；后端登出失败也不应阻断匿名态。
-        await ref.read(authRepositoryProvider).logout();
+        await ref
+            .read(authRepositoryProvider)
+            .logout(credentials: await tokenTarget);
       } catch (error, stackTrace) {
         AppLogger().error(
           '[Auth] repository logout failed',
@@ -283,6 +298,8 @@ class AuthNotifier extends _$AuthNotifier {
         );
       }
 
+      await _clearCapturedToken(await tokenTarget);
+
       state = const AsyncData(null);
     });
   }
@@ -290,6 +307,8 @@ class AuthNotifier extends _$AuthNotifier {
   /// Stops all account-scoped output before sending the account cancellation
   /// request. The caller must always follow with [logout], even on failure.
   Future<void> beginAccountDeactivation() {
+    _preparedStorageTarget = _captureCurrentStorageTarget();
+    _preparedTokenTarget = TokenStorage().captureClearTarget();
     return ref
         .read(sessionShutdownCoordinatorProvider)
         .terminate(SessionTerminationReason.accountDeactivation);
@@ -312,8 +331,8 @@ class AuthNotifier extends _$AuthNotifier {
       navigator.popUntil((route) => route.isFirst);
     }
 
-    final storageTarget =
-        ref.read(userStorageNotifierProvider.notifier).captureClearTarget();
+    final storageTarget = _captureCurrentStorageTarget();
+    final tokenTarget = TokenStorage().captureClearTarget();
     final termination = ref
         .read(sessionShutdownCoordinatorProvider)
         .terminate(SessionTerminationReason.forceLogout);
@@ -322,7 +341,11 @@ class AuthNotifier extends _$AuthNotifier {
     state = const AsyncData(null);
     unawaited(
       _runSerializedTransition(
-        () => _completeForceLogout(termination, storageTarget: storageTarget),
+        () => _completeForceLogout(
+          termination,
+          storageTarget: storageTarget,
+          tokenTarget: tokenTarget,
+        ),
       ),
     );
   }
@@ -330,6 +353,7 @@ class AuthNotifier extends _$AuthNotifier {
   Future<void> _completeForceLogout(
     Future<void> termination, {
     required UserStorageClearTarget? storageTarget,
+    required Future<TokenClearTarget?> tokenTarget,
   }) async {
     await termination;
     try {
@@ -342,9 +366,7 @@ class AuthNotifier extends _$AuthNotifier {
       );
     }
     try {
-      await ref
-          .read(userStorageNotifierProvider.notifier)
-          .clear(deleteCurrentUserData: false, target: storageTarget);
+      await _clearCapturedStorage(storageTarget);
     } catch (error, stackTrace) {
       AppLogger().error(
         '[Auth] user storage clear failed during force logout',
@@ -353,14 +375,63 @@ class AuthNotifier extends _$AuthNotifier {
       );
     }
     try {
-      await TokenStorage().clearToken();
-      await TokenStorage().clearCurrentUserId();
+      await _clearCapturedToken(await tokenTarget);
     } catch (error, stackTrace) {
       AppLogger().error(
         '[Auth] token clear failed during force logout',
         error: error,
         stackTrace: stackTrace,
       );
+    }
+  }
+
+  UserStorageClearTarget? _captureCurrentStorageTarget() {
+    final context = ref.read(sessionLifecycleProvider).activeResourceContext;
+    if (context == null) return null;
+    return ref
+        .read(userStorageNotifierProvider.notifier)
+        .captureClearTarget(context);
+  }
+
+  UserStorageClearTarget? _takePreparedStorageTarget() {
+    final target = _preparedStorageTarget;
+    _preparedStorageTarget = null;
+    return target;
+  }
+
+  Future<TokenClearTarget?>? _takePreparedTokenTarget() {
+    final target = _preparedTokenTarget;
+    _preparedTokenTarget = null;
+    return target;
+  }
+
+  Future<void> _clearCapturedStorage(
+    UserStorageClearTarget? target, {
+    bool deleteCurrentUserData = false,
+  }) async {
+    if (target == null) {
+      AppLogger().warning('[Auth] session storage scope unavailable; skipped');
+      return;
+    }
+    final result = await ref
+        .read(userStorageNotifierProvider.notifier)
+        .clearSessionScope(
+          target,
+          deleteCurrentUserData: deleteCurrentUserData,
+        );
+    if (result == UserStorageClearResult.scopeMismatch) {
+      AppLogger().warning('[Auth] stale session storage scope; skipped');
+    }
+  }
+
+  Future<void> _clearCapturedToken(TokenClearTarget? target) async {
+    if (target == null) {
+      AppLogger().warning('[Auth] token cleanup target unavailable; skipped');
+      return;
+    }
+    final cleared = await TokenStorage().clearIfMatches(target);
+    if (!cleared) {
+      AppLogger().warning('[Auth] token cleanup target no longer matches');
     }
   }
 

@@ -8,6 +8,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../database/app_database.dart';
 import '../logging/app_logger.dart';
+import '../session/session_lifecycle.dart';
 import 'media_path_migration.dart';
 import 'media_path_resolver.dart';
 import 'token_storage.dart';
@@ -24,11 +25,20 @@ typedef UserStorageFactory = Future<UserStorageService> Function(String userId);
 /// Cleanup code must use this instead of resolving the current account after
 /// an await, otherwise A's delayed logout could delete B's user directory.
 class UserStorageClearTarget {
-  const UserStorageClearTarget({required this.userId, required this.userRoot});
+  const UserStorageClearTarget({
+    required this.resourceContext,
+    required this.userRoot,
+  });
 
-  final String userId;
+  final SessionResourceContext resourceContext;
   final String userRoot;
+
+  String get userId => resourceContext.userId;
+  int get storageEpoch => resourceContext.storageEpoch;
 }
+
+/// Result of a strictly scoped session-storage cleanup.
+enum UserStorageClearResult { cleared, scopeMismatch }
 
 /// 用户存储所需的环境能力。
 ///
@@ -224,7 +234,8 @@ class UserStorageNotifier extends _$UserStorageNotifier {
     await _enqueueOperation(() async {
       if (target != null &&
           (_current?.userId != target.userId ||
-              _current?._userRoot != target.userRoot)) {
+              _current?._userRoot != target.userRoot ||
+              ref.read(userStorageEpochProvider) != target.storageEpoch)) {
         AppLogger().warning('[UserStorage] ignored stale clear target');
         return;
       }
@@ -256,12 +267,60 @@ class UserStorageNotifier extends _$UserStorageNotifier {
     });
   }
 
+  /// Clears the captured session storage and never falls back to `_current`.
+  ///
+  /// This is the only cleanup API permitted for authentication termination.
+  /// It is intentionally separate from [clear], whose target-less behavior is
+  /// retained for non-session maintenance callers.
+  Future<UserStorageClearResult> clearSessionScope(
+    UserStorageClearTarget target, {
+    bool deleteCurrentUserData = false,
+  }) async {
+    var result = UserStorageClearResult.scopeMismatch;
+    await _enqueueOperation(() async {
+      if (_current?.userId != target.userId ||
+          _current?._userRoot != target.userRoot ||
+          ref.read(userStorageEpochProvider) != target.storageEpoch) {
+        AppLogger().warning('[UserStorage] rejected stale session scope');
+        return;
+      }
+
+      await _current?.dispose();
+      _current = null;
+      state = const AsyncLoading();
+      _bumpEpoch(deleteCurrentUserData ? 'purge' : 'clear');
+      result = UserStorageClearResult.cleared;
+
+      if (!deleteCurrentUserData) return;
+      final userRootDir = Directory(target.userRoot);
+      try {
+        if (await userRootDir.exists()) {
+          await userRootDir.delete(recursive: true);
+          AppLogger().info('[UserStorage] deleted captured user root');
+        }
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '[UserStorage] failed to delete captured user root',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+    });
+    return result;
+  }
+
   /// Captures the currently mounted user storage for a later termination.
-  UserStorageClearTarget? captureClearTarget() {
+  UserStorageClearTarget? captureClearTarget(
+    SessionResourceContext resourceContext,
+  ) {
     final current = _current;
-    if (current == null) return null;
+    if (current == null ||
+        current.userId != resourceContext.userId ||
+        ref.read(userStorageEpochProvider) != resourceContext.storageEpoch) {
+      return null;
+    }
     return UserStorageClearTarget(
-      userId: current.userId,
+      resourceContext: resourceContext,
       userRoot: current._userRoot,
     );
   }

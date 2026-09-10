@@ -34,13 +34,14 @@ class BackgroundDeviceControlBridge {
     await _channel.invokeMethod<void>('openOverlayPermissionSettings');
   }
 
-  Future<void> showFloatingWindow({required int sessionGeneration}) async {
+  Future<bool> showFloatingWindow({required int sessionGeneration}) async {
     if (defaultTargetPlatform != TargetPlatform.android) {
-      return;
+      return false;
     }
-    await _channel.invokeMethod<void>('showFloatingWindow', {
+    final shown = await _channel.invokeMethod<bool>('showFloatingWindow', {
       'sessionGeneration': sessionGeneration,
     });
+    return shown ?? false;
   }
 
   Future<void> hideFloatingWindow() async {

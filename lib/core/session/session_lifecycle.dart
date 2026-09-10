@@ -69,7 +69,7 @@ class SessionTermination {
     required this.reason,
     required this.generation,
     required this.invalidatedGeneration,
-    required this.userId,
+    required this.resourceContext,
     required this.completion,
   });
 
@@ -82,10 +82,28 @@ class SessionTermination {
   /// advances the lifecycle generation before cleanup begins.
   final int? invalidatedGeneration;
 
-  /// The account that owned the revoked generation. This is captured before
-  /// entering terminating state and must never be re-read from current auth.
-  final String? userId;
+  /// Immutable identity and storage scope of the revoked session.
+  final SessionResourceContext? resourceContext;
+
+  /// Backwards-compatible access to the revoked account identity.
+  String? get userId => resourceContext?.userId;
   final Future<void> completion;
+}
+
+/// Immutable resource scope captured at session activation.
+///
+/// Termination code must use this object rather than re-reading current auth
+/// or user storage after an asynchronous boundary.
+class SessionResourceContext {
+  const SessionResourceContext({
+    required this.userId,
+    required this.generation,
+    required this.storageEpoch,
+  });
+
+  final String userId;
+  final int generation;
+  final int storageEpoch;
 }
 
 /// Immutable capability captured by account-scoped asynchronous work.
@@ -125,6 +143,7 @@ class SessionLifecycle {
       StreamController<SessionSnapshot>.broadcast(sync: true);
 
   SessionSnapshot _snapshot = const SessionSnapshot.anonymous();
+  SessionResourceContext? _activeResourceContext;
   _InFlightTermination? _inFlightTermination;
   var _isDisposed = false;
 
@@ -135,6 +154,9 @@ class SessionLifecycle {
   int get generation => _snapshot.generation;
 
   bool get isActive => _snapshot.isActive;
+
+  SessionResourceContext? get activeResourceContext =>
+      _snapshot.isActive ? _activeResourceContext : null;
 
   /// Returns a capability for the current account session, or null while the
   /// app is anonymous/terminating. Callers should capture this once per
@@ -161,7 +183,7 @@ class SessionLifecycle {
   /// Activates a freshly initialized user session.
   ///
   /// Callers must finish switching user-scoped storage before this method.
-  void beginSession(String userId) {
+  void beginSession(String userId, {int storageEpoch = 0}) {
     _ensureNotDisposed();
     final normalizedUserId = userId.trim();
     if (normalizedUserId.isEmpty) {
@@ -173,10 +195,16 @@ class SessionLifecycle {
       );
     }
 
+    final generation = _snapshot.generation + 1;
+    _activeResourceContext = SessionResourceContext(
+      userId: normalizedUserId,
+      generation: generation,
+      storageEpoch: storageEpoch,
+    );
     _setSnapshot(
       SessionSnapshot(
         status: SessionStatus.active,
-        generation: _snapshot.generation + 1,
+        generation: generation,
         userId: normalizedUserId,
       ),
     );
@@ -196,7 +224,7 @@ class SessionLifecycle {
         reason: reason,
         generation: _snapshot.generation,
         invalidatedGeneration: null,
-        userId: null,
+        resourceContext: null,
         completion: Future<void>.value(),
       );
     }
@@ -206,7 +234,7 @@ class SessionLifecycle {
       reason: reason,
       generation: _snapshot.generation + 1,
       invalidatedGeneration: _snapshot.generation,
-      userId: _snapshot.userId,
+      resourceContext: _activeResourceContext,
       completion: completer.future,
     );
     _inFlightTermination = _InFlightTermination(operation, completer);
@@ -236,6 +264,7 @@ class SessionLifecycle {
     if (inFlight == null || !identical(inFlight.operation, operation)) return;
 
     _inFlightTermination = null;
+    _activeResourceContext = null;
     _setSnapshot(
       SessionSnapshot(
         status: SessionStatus.anonymous,

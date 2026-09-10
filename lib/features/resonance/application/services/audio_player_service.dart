@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
@@ -254,11 +254,7 @@ class AudioPlayerService {
       );
       return duration;
     } catch (e, st) {
-      AppLogger().error(
-        'Failed to set source, path=$path',
-        error: e,
-        stackTrace: st,
-      );
+      AppLogger().error('Failed to set audio source', error: e, stackTrace: st);
       throw Exception(_normalizePlaybackError(e, path));
     }
   }

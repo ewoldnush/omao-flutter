@@ -64,14 +64,28 @@ object BackgroundControlHost : MethodChannel.MethodCallHandler {
                 result.success(null)
             }
             "showFloatingWindow" -> {
-                FloatingControlManager.showFloatingWindow()
-                result.success(null)
+                val shown = FloatingControlManager.showFloatingWindow(
+                    call.argument<Int>("sessionGeneration"),
+                )
+                result.success(shown)
             }
             "hideFloatingWindow" -> {
                 FloatingControlManager.hideFloatingWindow()
                 result.success(null)
             }
+            "invalidateSession" -> {
+                call.argument<Int>("sessionGeneration")?.let {
+                    FloatingControlManager.invalidateSession(it)
+                }
+                result.success(null)
+            }
             "moveAppToBackground" -> {
+                if (!FloatingControlManager.canMoveAppToBackground(
+                        call.argument<Int>("sessionGeneration"),
+                    )) {
+                    result.success(null)
+                    return
+                }
                 val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                     addCategory(Intent.CATEGORY_HOME)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -80,15 +94,17 @@ object BackgroundControlHost : MethodChannel.MethodCallHandler {
                 result.success(null)
             }
             "syncFloatingUi" -> {
+                val sessionGeneration = call.argument<Int>("sessionGeneration")
                 val swingStatus = call.argument<String>("swingStatus") ?: "摇摆 关"
                 val vibrationStatus = call.argument<String>("vibrationStatus") ?: "震动 关"
                 val isConnected = call.argument<Boolean>("isConnected") ?: false
-                FloatingControlManager.syncFloatingUi(
+                val synced = FloatingControlManager.syncFloatingUi(
+                    sessionGeneration,
                     swingStatus,
                     vibrationStatus,
                     isConnected,
                 )
-                result.success(null)
+                result.success(synced)
             }
             else -> result.notImplemented()
         }
@@ -100,11 +116,15 @@ object BackgroundControlHost : MethodChannel.MethodCallHandler {
             mapOf(
                 "channel" to channel,
                 "intensity" to intensity,
+                "sessionGeneration" to FloatingControlManager.currentSessionGeneration(),
             ),
         )
     }
 
     fun notifyOpenAppFromFloating() {
+        if (!FloatingControlManager.canOpenAppFromFloating()) {
+            return
+        }
         val activity = activityRef?.get()
         activity?.let {
             val intent = Intent(it, MainActivity::class.java).apply {
@@ -113,7 +133,10 @@ object BackgroundControlHost : MethodChannel.MethodCallHandler {
             }
             it.startActivity(intent)
         }
-        ensureChannel()?.invokeMethod("onOpenAppFromFloating", null)
+        ensureChannel()?.invokeMethod(
+            "onOpenAppFromFloating",
+            mapOf("sessionGeneration" to FloatingControlManager.currentSessionGeneration()),
+        )
     }
 
     private fun ensureChannel(): MethodChannel? {

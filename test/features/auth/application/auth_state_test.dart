@@ -449,14 +449,25 @@ class _TrackingUserStorageNotifier extends UserStorageNotifier {
   }
 
   @override
-  Future<void> clear({
+  UserStorageClearTarget? captureClearTarget(
+    SessionResourceContext resourceContext,
+  ) {
+    return UserStorageClearTarget(
+      resourceContext: resourceContext,
+      userRoot: 'test-user-root',
+    );
+  }
+
+  @override
+  Future<UserStorageClearResult> clearSessionScope(
+    UserStorageClearTarget target, {
     bool deleteCurrentUserData = false,
-    UserStorageClearTarget? target,
   }) async {
     tracking.clearCalls += 1;
     tracking.storageClearStarted.complete();
     final blocker = tracking._storageClearBlocker;
     if (blocker != null) await blocker.future;
+    return UserStorageClearResult.cleared;
   }
 }
 
@@ -528,7 +539,7 @@ class _FakeAuthRepository implements AuthRepository {
   }) async => loginUser ?? (throw StateError('missing login user'));
 
   @override
-  Future<void> logout() async {
+  Future<void> logout({TokenClearTarget? credentials}) async {
     logoutCalls += 1;
     if (logoutError != null) throw logoutError!;
   }

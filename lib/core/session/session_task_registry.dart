@@ -38,7 +38,7 @@ class SessionTaskRegistry {
   }) : _onCancelError = onCancelError;
 
   final Map<int, _RegisteredTask> _tasks = {};
-  final Set<int> _invalidatedGenerations = <int>{};
+  int _invalidatedThroughGeneration = -1;
   final void Function(String label, Object error, StackTrace stackTrace)?
   _onCancelError;
   var _nextId = 0;
@@ -54,8 +54,7 @@ class SessionTaskRegistry {
   }) {
     final id = _nextId++;
     final registration = SessionTaskRegistration._(this, id);
-    if (!lease.isCurrent ||
-        _invalidatedGenerations.contains(lease.generation)) {
+    if (!lease.isCurrent || lease.generation <= _invalidatedThroughGeneration) {
       registration._isCompleted = true;
       if (onCancel != null) {
         unawaited(_cancel(label, onCancel));
@@ -96,7 +95,8 @@ class SessionTaskRegistry {
   /// idempotent and removes tasks before awaiting cancellation, so a repeated
   /// logout cannot cancel the same task twice.
   Future<void> invalidateGeneration(int generation) async {
-    if (!_invalidatedGenerations.add(generation)) return;
+    if (generation <= _invalidatedThroughGeneration) return;
+    _invalidatedThroughGeneration = generation;
 
     final tasks = <_RegisteredTask>[];
     final ids = _tasks.entries
@@ -124,7 +124,7 @@ class SessionTaskRegistry {
       await cancel();
     } catch (error, stackTrace) {
       AppLogger().error(
-        '[SessionTaskRegistry] cancellation failed: $label',
+        '[SessionTaskRegistry] task cancellation failed',
         error: error,
         stackTrace: stackTrace,
       );

@@ -5,6 +5,12 @@ import '../../storage/token_storage.dart';
 class AuthInterceptor extends Interceptor {
   static const _sessionGenerationKey = 'authSessionGeneration';
 
+  /// A request-scoped credential frozen by the session exit path.
+  ///
+  /// This must take precedence over storage: a delayed logout for A must not
+  /// be silently rewritten with B's token after B logs in.
+  static const capturedCredentialsExtraKey = 'capturedAuthCredentials';
+
   final TokenStorage _tokenStorage;
   final int? Function()? currentSessionGeneration;
   final void Function(int sessionGeneration)? onForceLogout;
@@ -34,6 +40,13 @@ class AuthInterceptor extends Interceptor {
     final sessionGeneration = currentSessionGeneration?.call();
     if (sessionGeneration != null) {
       options.extra[_sessionGenerationKey] = sessionGeneration;
+    }
+    final capturedCredentials = options.extra[capturedCredentialsExtraKey];
+    if (capturedCredentials is TokenClearTarget) {
+      options.headers['satoken'] = capturedCredentials.token;
+      options.headers['Cookie'] = 'satoken=${capturedCredentials.token}';
+      handler.next(options);
+      return;
     }
     final token = await _tokenStorage.getToken();
     if (token != null) {

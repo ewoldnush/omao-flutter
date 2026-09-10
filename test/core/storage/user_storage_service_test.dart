@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:riverpod/riverpod.dart';
@@ -133,16 +134,56 @@ void main() {
       final notifier = container.read(userStorageNotifierProvider.notifier);
 
       await notifier.switchUser('first');
-      final staleTarget = notifier.captureClearTarget();
+      final staleTarget = notifier.captureClearTarget(
+        SessionResourceContext(
+          userId: 'first',
+          generation: 1,
+          storageEpoch: container.read(userStorageEpochProvider),
+        ),
+      );
       await notifier.switchUser('second');
       final secondRoot = p.join(root.path, 'users', 'second');
 
-      await notifier.clear(deleteCurrentUserData: true, target: staleTarget);
+      final result = await notifier.clearSessionScope(
+        staleTarget!,
+        deleteCurrentUserData: true,
+      );
 
+      expect(result, UserStorageClearResult.scopeMismatch);
       expect(await Directory(secondRoot).exists(), isTrue);
       expect(
         container.read(userStorageNotifierProvider).requireValue.userId,
         'second',
+      );
+    });
+
+    test('strict-scope-clear-refuses-an-absent-or-stale-target', () async {
+      final dependencies = _memoryDependencies(root);
+      Future<UserStorageService> factory(String userId) {
+        return UserStorageService.create(userId, dependencies: dependencies);
+      }
+
+      final container = ProviderContainer(
+        overrides: [userStorageFactoryProvider.overrideWith((ref) => factory)],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(userStorageNotifierProvider.notifier);
+      await notifier.switchUser('first');
+      final target = notifier.captureClearTarget(
+        SessionResourceContext(
+          userId: 'first',
+          generation: 1,
+          storageEpoch: container.read(userStorageEpochProvider),
+        ),
+      );
+
+      container.read(userStorageEpochProvider.notifier).state += 1;
+      final result = await notifier.clearSessionScope(target!);
+
+      expect(result, UserStorageClearResult.scopeMismatch);
+      expect(
+        container.read(userStorageNotifierProvider).requireValue.userId,
+        'first',
       );
     });
   });

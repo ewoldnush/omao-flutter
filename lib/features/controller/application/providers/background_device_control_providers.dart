@@ -271,7 +271,13 @@ class BackgroundDeviceControlNotifier
     try {
       state = state.copyWith(isSwitchOn: true, awaitingOverlayGrant: false);
       final bridge = ref.read(backgroundDeviceControlBridgeProvider);
-      await bridge.showFloatingWindow(sessionGeneration: lease.generation);
+      final shown = await bridge.showFloatingWindow(
+        sessionGeneration: lease.generation,
+      );
+      if (!shown) {
+        state = state.copyWith(isSwitchOn: false, awaitingOverlayGrant: false);
+        return false;
+      }
       if (!_isCurrentLease(lease)) {
         await bridge.hideFloatingWindow();
         return false;

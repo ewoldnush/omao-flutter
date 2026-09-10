@@ -337,6 +337,7 @@ class _NoRemoteConfigApiClient extends ApiClient {
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Options? options,
   }) async => const {};
 }
 

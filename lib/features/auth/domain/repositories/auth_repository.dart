@@ -1,5 +1,6 @@
 import '../models/user.dart';
 import '../models/verification_result.dart';
+import '../../../../core/storage/token_storage.dart';
 
 abstract class AuthRepository {
   /// 验证码登录
@@ -12,7 +13,11 @@ abstract class AuthRepository {
   });
 
   /// 注册（手机号+验证码+密码）
-  Future<User> register({required String phone, required String code, String? password});
+  Future<User> register({
+    required String phone,
+    required String code,
+    String? password,
+  });
 
   /// 首次设置密码（验证码登录后）
   Future<void> setupPassword({required String password});
@@ -27,7 +32,9 @@ abstract class AuthRepository {
   });
 
   /// 登出
-  Future<void> logout();
+  /// Requests server logout for credentials captured by the terminating session.
+  /// Local credential cleanup is owned by AuthNotifier's compare-and-clear path.
+  Future<void> logout({TokenClearTarget? credentials});
 
   /// 获取当前用户（从本地 token 恢复）
   Future<User?> getCurrentUser();
