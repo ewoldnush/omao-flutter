@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
 import 'package:omao_app/features/resonance/application/services/play_settings_storage.dart';
@@ -25,7 +26,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
 
     audioPlayer.emitPlaying(true);
     await Future<void>.delayed(Duration.zero);
@@ -49,7 +50,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
     final allEntry = _entry(1);
     final collectionFirst = _entry(2);
     final collectionSelected = _entry(3);
@@ -89,7 +90,7 @@ void main() {
       overrides: [audioPlayerServiceProvider.overrideWithValue(audioPlayer)],
     );
     addTearDown(container.dispose);
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
     audioPlayer.resetCalls();
 
     await notifier.play();
@@ -110,7 +111,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
 
     await notifier.setRepeatMode(RepeatMode.single);
     expect(playlist.currentPlaylist.repeatMode, RepeatMode.single);
@@ -134,7 +135,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
     final first = _entry(1);
     final second = _entry(2);
     final third = _entry(3);
@@ -163,7 +164,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
     playlist.addEntry(_entry(1));
     audioPlayer.resetCalls();
 
@@ -186,7 +187,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
     final first = _entry(1);
     final current = _entry(2);
     final removed = _entry(3);
@@ -216,7 +217,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
     final current = _entry(1);
     final next = _entry(2);
     final last = _entry(3);
@@ -252,7 +253,7 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      final notifier = container.read(playerStateNotifierProvider.notifier);
+      final notifier = _activatePlayerSession(container);
       final first = _entry(1);
       final current = _entry(2);
       playlist.playEntryFromCollection(current, [first, current]);
@@ -283,7 +284,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    final notifier = container.read(playerStateNotifierProvider.notifier);
+    final notifier = _activatePlayerSession(container);
     final entry = _entry(1);
     playlist.addEntry(entry);
     final currentUid = playlist.currentPlaylist.currentItem!.uid;
@@ -297,6 +298,13 @@ void main() {
     expect(audioPlayer.stopCalls, 1);
     expect(container.read(playerStateNotifierProvider).isPlaying, isFalse);
   });
+}
+
+PlayerStateNotifier _activatePlayerSession(ProviderContainer container) {
+  container.read(sessionLifecycleProvider).beginSession('test-user');
+  final player = container.read(playerStateNotifierProvider.notifier);
+  player.activateSessionPlayback();
+  return player;
 }
 
 class _FakeAudioPlayerService extends AudioPlayerService {

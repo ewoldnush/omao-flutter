@@ -21,6 +21,7 @@ void main() {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    arbitrator.activateSessionOutput();
     final calls = <String>[];
     final service = StoryBridgeService(
       unityMessages: messages.stream,
@@ -54,6 +55,7 @@ void main() {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    arbitrator.activateSessionOutput();
     final calls = <String>[];
     final sentMessages = <UnityMessage>[];
     final service = StoryBridgeService(
@@ -108,6 +110,7 @@ void main() {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    arbitrator.activateSessionOutput();
     final calls = <String>[];
     final sentMessages = <UnityMessage>[];
     final service = StoryBridgeService(
@@ -566,6 +569,7 @@ class _StoryHarness {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    arbitrator.activateSessionOutput();
     service = StoryBridgeService(
       unityMessages: messages.stream,
       sendToUnity: (message) async => sentMessages.add(message),

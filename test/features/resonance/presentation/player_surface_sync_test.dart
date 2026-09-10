@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
 import 'package:omao_app/features/resonance/application/services/playlist_service.dart';
@@ -73,6 +74,10 @@ Future<_PlayerSurfaceHarness> _pumpPlayerSurfaces(WidgetTester tester) async {
       ),
     ),
   );
+  container.read(sessionLifecycleProvider).beginSession('test-user');
+  container
+      .read(playerStateNotifierProvider.notifier)
+      .activateSessionPlayback();
   return _PlayerSurfaceHarness(container, audioPlayer);
 }
 

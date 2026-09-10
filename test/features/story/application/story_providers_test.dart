@@ -140,6 +140,9 @@ class _CountingBleConnectionManager extends BleConnectionManager {
 
 class _FakeStoryRepository implements StoryRepository {
   @override
+  Future<void> cancelPendingCheckpointUploads() async {}
+
+  @override
   Future<void> flushPendingCheckpointUploads() async {}
 
   @override

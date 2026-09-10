@@ -13,6 +13,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/platform/background_device_control_bridge.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/theme/appearance/app_appearance_mode.dart';
 import 'package:omao_app/core/theme/appearance/appearance_tokens.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
@@ -136,6 +137,7 @@ void main() {
     expect(find.text(harness.vibrationA.name), findsAtLeastNWidgets(1));
     expect(find.text(harness.swingB.name), findsNothing);
     expect(find.text(harness.vibrationB.name), findsNothing);
+    await harness.stopOutput(tester);
   });
 
   testWidgets('controller.resonance.preset-state.channels-remain-independent', (
@@ -298,6 +300,7 @@ class _CrossSurfaceHarness {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    arbitrator.activateSessionOutput();
     player = WaveformPlayerService(arbitrator);
     sync = _NoopSignalSyncService(arbitrator);
     apiClient = _NoRemoteConfigApiClient();
@@ -355,6 +358,10 @@ class _CrossSurfaceHarness {
         playerStateNotifierProvider.overrideWith(_TestPlayerStateNotifier.new),
       ],
     );
+    container.read(sessionLifecycleProvider).beginSession('test-user');
+    container
+        .read(signalModeNotifierProvider.notifier)
+        .activateSessionOutput();
   }
 
   final TestDatabase database;
@@ -468,6 +475,7 @@ class _NoRemoteConfigApiClient extends ApiClient {
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Options? options,
   }) async => const {};
 
   @override
