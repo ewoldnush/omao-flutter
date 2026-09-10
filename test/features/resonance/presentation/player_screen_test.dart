@@ -126,6 +126,20 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('resonance.subtitle-script.import-entry.more-menu', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsLabel('字幕选项'));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('导入字幕/台本'), findsOneWidget);
+  });
+
   testWidgets('resonance.player.fullscreen.playback-animation-sync', (
     tester,
   ) async {

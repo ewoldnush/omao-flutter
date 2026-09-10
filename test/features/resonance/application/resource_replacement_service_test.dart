@@ -16,6 +16,7 @@ void main() {
   late ResonanceRepositoryImpl repository;
   late ResourceReplacementService service;
   late int entryId;
+  late int otherEntryId;
 
   setUp(() async {
     database = TestDatabase();
@@ -33,6 +34,9 @@ void main() {
     );
     entryId = await repository.insertEntry(
       AudioEntry(id: 0, title: '资源替换测试', filePath: '${files.path}/audio.wav'),
+    );
+    otherEntryId = await repository.insertEntry(
+      AudioEntry(id: 0, title: '另一首音频', filePath: '${files.path}/other.wav'),
     );
   });
 
@@ -99,6 +103,56 @@ void main() {
     expect(await repository.getScriptFilePathForEntry(entryId), newFile.path);
     expect(await oldFile.exists(), isFalse);
     expect(await newFile.exists(), isTrue);
+  });
+
+  test('resonance.subtitle-import.replaces-active-entry', () async {
+    final activeFile = await _write(files, 'active.lrc', '[00:01.00]当前音频');
+    final otherFile = await _write(files, 'other.srt', _srt('其他音频'));
+    await repository.insertSubtitle(
+      SubtitleRef(
+        id: 0,
+        entryId: otherEntryId,
+        language: 'default',
+        filePath: otherFile.path,
+      ),
+    );
+
+    await service.replaceSubtitle(entryId: entryId, newPath: activeFile.path);
+
+    final activeSubtitles = await repository.getSubtitlesForEntry(entryId);
+    final otherSubtitles = await repository.getSubtitlesForEntry(otherEntryId);
+    expect(activeSubtitles.single.filePath, activeFile.path);
+    expect(activeSubtitles.single.format, SubtitleFormat.lrc);
+    expect(otherSubtitles.single.filePath, otherFile.path);
+  });
+
+  test('resonance.subtitle-import.invalid-format', () async {
+    final invalidFile = await _write(files, 'not-subtitle.txt', 'plain text');
+
+    await expectLater(
+      service.replaceSubtitle(entryId: entryId, newPath: invalidFile.path),
+      throwsException,
+    );
+
+    expect(await repository.getSubtitlesForEntry(entryId), isEmpty);
+    expect(await invalidFile.exists(), isFalse);
+  });
+
+  test('resonance.script-import.replaces-active-entry', () async {
+    final activeFile = await _write(files, 'active.md', '# 当前音频台本');
+    final otherFile = await _write(files, 'other.md', '# 其他音频台本');
+    await repository.insertScriptFile(otherEntryId, otherFile.path);
+
+    await service.replaceScript(entryId: entryId, newPath: activeFile.path);
+
+    expect(
+      await repository.getScriptFilePathForEntry(entryId),
+      activeFile.path,
+    );
+    expect(
+      await repository.getScriptFilePathForEntry(otherEntryId),
+      otherFile.path,
+    );
   });
 }
 
