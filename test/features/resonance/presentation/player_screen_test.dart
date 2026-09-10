@@ -1,0 +1,341 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
+import 'package:omao_app/features/resonance/application/providers/subtitle_providers.dart';
+import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
+import 'package:omao_app/features/resonance/application/services/playlist_service.dart';
+import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
+import 'package:omao_app/features/resonance/domain/models/playlist.dart';
+import 'package:omao_app/features/resonance/presentation/screens/player_screen.dart';
+import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_device_panel.dart';
+import 'package:omao_app/shared/widgets/marquee_text.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('resonance.player.fullscreen.empty-state', (tester) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+
+    expect(find.text('无播放'), findsOneWidget);
+    for (final label in ['播放', '上一首', '下一首', '播放列表']) {
+      expect(
+        tester
+            .getSemantics(find.bySemanticsLabel(label))
+            .hasFlag(SemanticsFlag.isEnabled),
+        isFalse,
+        reason: '$label should be disabled without a current entry',
+      );
+    }
+  });
+
+  testWidgets('resonance.player.fullscreen.metadata', (tester) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    expect(find.text('测试条目'), findsOneWidget);
+    expect(find.text('测试歌手'), findsOneWidget);
+    expect(find.text('测试播放列表'), findsOneWidget);
+    expect(find.byType(RotationTransition), findsWidgets);
+  });
+
+  testWidgets('resonance.player.fullscreen.repeat-settings', (tester) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsLabel('播放设置'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.bySemanticsLabel('单曲循环'), findsOneWidget);
+    await harness.container
+        .read(playerStateNotifierProvider.notifier)
+        .setRepeatMode(RepeatMode.single);
+
+    expect(
+      harness.container
+          .read(playlistServiceProvider)
+          .currentPlaylist
+          .repeatMode,
+      RepeatMode.single,
+    );
+    expect(harness.audio.singleTrackLoopingValues, contains(true));
+  });
+
+  testWidgets('resonance.player.fullscreen.playlist-entry', (tester) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying(withTwoEntries: true);
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsLabel('播放列表'));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('当前播放 (2)'), findsOneWidget);
+    expect(find.text('测试条目'), findsWidgets);
+    expect(
+      harness.container.read(playerStateNotifierProvider).currentEntry?.id,
+      1,
+    );
+  });
+
+  testWidgets('resonance.player.fullscreen.display-mode-cycle', (tester) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsLabel('切换到字幕'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('切换到剧本'), findsOneWidget);
+    expect(find.text('测试条目'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('切换到剧本'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('切换到封面'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('切换到封面'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('切换到字幕'), findsOneWidget);
+  });
+
+  testWidgets('resonance.player.fullscreen.subtitle-options', (tester) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsLabel('开启字幕翻译'));
+    await tester.pump();
+    expect(harness.container.read(subtitleTranslationEnabledProvider), isTrue);
+
+    await tester.tap(find.bySemanticsLabel('字幕选项'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('字幕跟随'), findsOneWidget);
+    harness.container.read(subtitleFollowEnabledProvider.notifier).state =
+        false;
+    await tester.pump();
+    expect(harness.container.read(subtitleFollowEnabledProvider), isFalse);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('resonance.player.fullscreen.playback-animation-sync', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying(withTwoEntries: true);
+    await tester.pump();
+    final disc = tester.widget<RotationTransition>(
+      find.byType(RotationTransition).first,
+    );
+    final playingValue = disc.turns.value;
+    await tester.pump(const Duration(seconds: 1));
+    expect(disc.turns.value, isNot(playingValue));
+
+    await harness.container.read(playerStateNotifierProvider.notifier).pause();
+    await tester.pump();
+    final pausedValue = disc.turns.value;
+    await tester.pump(const Duration(seconds: 1));
+    expect(disc.turns.value, pausedValue);
+
+    await harness.container.read(playerStateNotifierProvider.notifier).next();
+    await tester.pump();
+    expect(
+      harness.container.read(playerStateNotifierProvider).currentEntry?.id,
+      2,
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(disc.turns.value, isNot(pausedValue));
+  });
+
+  testWidgets('resonance.player.fullscreen.short-title-static', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SizedBox(
+          width: 240,
+          child: MarqueeText(text: '短歌名', style: TextStyle(fontSize: 20)),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(Transform), findsNothing);
+    expect(find.text('短歌名'), findsOneWidget);
+  });
+
+  testWidgets('resonance.player.fullscreen.long-title-marquee-loops', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SizedBox(
+          width: 120,
+          child: MarqueeText(
+            text: '这是一段足够长的歌名用于验证滚动显示',
+            style: TextStyle(fontSize: 20),
+            startPause: Duration.zero,
+            endPause: Duration.zero,
+            velocity: 1000,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('这是一段足够长的歌名用于验证滚动显示'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(MarqueeText), findsOneWidget);
+  });
+
+  testWidgets('resonance.player.fullscreen.bottom-control-panel', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+    expect(find.byType(PlayerBottomDevicePanel), findsOneWidget);
+  });
+
+  testWidgets('resonance.player.fullscreen.cover-subtitle-horizontal-swipe', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+    await tester.fling(
+      find.byKey(const ValueKey('player-main-stage')),
+      const Offset(-400, 0),
+      1000,
+    );
+    await tester.pump();
+    expect(find.bySemanticsLabel('切换到剧本'), findsOneWidget);
+    await tester.fling(
+      find.byKey(const ValueKey('player-main-stage')),
+      const Offset(400, 0),
+      1000,
+    );
+    await tester.pump();
+    expect(find.bySemanticsLabel('切换到字幕'), findsOneWidget);
+  });
+
+  testWidgets('resonance.player.fullscreen.script-horizontal-swipe-disabled', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('切换到字幕'));
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('切换到剧本'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('切换到封面'), findsOneWidget);
+    await tester.fling(
+      find.byKey(const ValueKey('player-main-stage')),
+      const Offset(-400, 0),
+      1000,
+    );
+    await tester.pump();
+    expect(find.bySemanticsLabel('切换到封面'), findsOneWidget);
+  });
+}
+
+Future<_Harness> _pumpPlayer(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(800, 1000));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  SharedPreferences.setMockInitialValues({});
+  final audio = _FakeAudioPlayerService();
+  final container = ProviderContainer(
+    overrides: [
+      audioPlayerServiceProvider.overrideWithValue(audio),
+      playlistServiceProvider.overrideWithValue(PlaylistService()),
+    ],
+  );
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: PlayerScreen()),
+    ),
+  );
+  return _Harness(container, audio);
+}
+
+class _Harness {
+  _Harness(this.container, this.audio);
+  final ProviderContainer container;
+  final _FakeAudioPlayerService audio;
+  Future<void> startPlaying({bool withTwoEntries = false}) => container
+      .read(playerStateNotifierProvider.notifier)
+      .playAllEntry(
+        const AudioEntry(
+          id: 1,
+          title: '测试条目',
+          artist: '测试歌手',
+          filePath: 'test.mp3',
+        ),
+        context: [
+          const AudioEntry(
+            id: 1,
+            title: '测试条目',
+            artist: '测试歌手',
+            filePath: 'test.mp3',
+          ),
+          if (withTwoEntries)
+            const AudioEntry(id: 2, title: '下一首', filePath: 'next.mp3'),
+        ],
+        playlistTitle: '测试播放列表',
+      );
+  Future<void> dispose() async {
+    container.dispose();
+    await audio.dispose();
+  }
+}
+
+class _FakeAudioPlayerService extends AudioPlayerService {
+  final _playingController = StreamController<bool>.broadcast();
+  final List<bool> singleTrackLoopingValues = [];
+  @override
+  Stream<bool> get playingStream => _playingController.stream;
+  @override
+  Stream<Duration> get positionStream => const Stream.empty();
+  @override
+  Stream<Duration?> get durationStream => const Stream.empty();
+  @override
+  Stream<void> get completionStream => const Stream.empty();
+  @override
+  Stream<Object> get playbackErrorStream => const Stream.empty();
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<Duration?> setSource(
+    AudioEntry entry, {
+    bool skipValidation = false,
+  }) async => null;
+  @override
+  Future<void> play() async => _playingController.add(true);
+  @override
+  Future<void> pause() async => _playingController.add(false);
+  @override
+  Future<void> stop() async => _playingController.add(false);
+  @override
+  Future<void> setSingleTrackLooping(bool enabled) async {
+    singleTrackLoopingValues.add(enabled);
+  }
+
+  @override
+  void setSkipHandlers({
+    void Function()? onSkipToNext,
+    void Function()? onSkipToPrevious,
+  }) {}
+  @override
+  Future<void> dispose() => _playingController.close();
+}
