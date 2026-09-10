@@ -14,6 +14,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/router/route_names.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
@@ -280,6 +281,10 @@ void main() {
     await tester.pumpAndSettle();
 
     final mode = container.read(signalModeNotifierProvider.notifier);
+    // This navigation test models an already authenticated user. The session
+    // gate is deliberately closed by default in anonymous test containers.
+    container.read(sessionLifecycleProvider).beginSession('controller-user');
+    mode.activateSessionOutput();
     expect(mode.setPresetSwingIntensity(66), isTrue);
     expect(container.read(signalModeNotifierProvider), SignalMode.preset);
 
@@ -332,6 +337,7 @@ class _NoRemoteConfigApiClient extends ApiClient {
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Options? options,
   }) async => const {};
 }
 

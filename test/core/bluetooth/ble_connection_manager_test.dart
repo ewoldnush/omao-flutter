@@ -10,6 +10,24 @@ import 'package:omao_app/core/bluetooth/ble_platform_adapter.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 
 void main() {
+  test(
+    'rejects-a-normal-write-for-an-invalidated-session-generation',
+    () async {
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(_FakeBlePlatformDevice()),
+        isSessionGenerationActive: (_) => false,
+      );
+      addTearDown(manager.dispose);
+
+      final written = await manager.writePayloadForSession(
+        Uint8List.fromList([1, 2, 3]),
+        sessionGeneration: 7,
+      );
+
+      expect(written, isFalse);
+    },
+  );
+
   test('writePayload returns false without a ready signal path', () async {
     final manager = BleConnectionManager(
       platform: _FakeBlePlatformAdapter(_FakeBlePlatformDevice()),

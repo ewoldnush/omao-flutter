@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
@@ -32,6 +32,13 @@ class AudioPlayerService {
 
   /// 自动切歌间隙：对外仍报 loading+playing，降低 iOS 撤掉 Now Playing / 挂起 Dart 的概率。
   bool _transitionKeepAlive = false;
+  bool _sessionPlaybackEnabled = false;
+  final bool Function(int sessionGeneration)? _isSessionGenerationActive;
+  int? _sessionGeneration;
+
+  AudioPlayerService({
+    bool Function(int sessionGeneration)? isSessionGenerationActive,
+  }) : _isSessionGenerationActive = isSessionGenerationActive;
 
   AudioPlayer get player => _player;
 
@@ -41,6 +48,27 @@ class AudioPlayerService {
   Stream<ProcessingState> get processingStateStream =>
       _player.processingStateStream;
   Stream<Object> get playbackErrorStream => _playbackErrorController.stream;
+
+  bool get isSessionPlaybackEnabled => _canUseSessionPlayback;
+
+  bool get _canUseSessionPlayback {
+    final generation = _sessionGeneration;
+    final checker = _isSessionGenerationActive;
+    return _sessionPlaybackEnabled &&
+        (generation == null || checker == null || checker(generation));
+  }
+
+  /// Reopens playback only for a newly initialized account session.
+  void activateSessionPlayback({int? sessionGeneration}) {
+    _sessionPlaybackEnabled = true;
+    _sessionGeneration = sessionGeneration;
+    if (_initialized) {
+      _audioHandler.onSkipToNext = _onSkipToNext;
+      _audioHandler.onSkipToPrevious = _onSkipToPrevious;
+      _audioHandler.onPlayRequested = play;
+      _audioHandler.onPauseRequested = pause;
+    }
+  }
 
   /// Stream that emits when a track completes naturally.
   Stream<void> get completionStream => _player.processingStateStream.where(
@@ -74,6 +102,7 @@ class AudioPlayerService {
             () => OmaoAudioHandler(
               _player,
               keepAlive: () => _transitionKeepAlive,
+              canPlay: () => _canUseSessionPlayback,
             ),
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.omao.audio',
@@ -119,6 +148,7 @@ class AudioPlayerService {
 
   /// 曲终自动切歌前调用：先同步保活，再激活 session。
   Future<void> beginTransitionKeepAlive() async {
+    if (!_canUseSessionPlayback) return;
     _transitionKeepAlive = true;
     if (_initialized) {
       _audioHandler.rebroadcast();
@@ -138,10 +168,11 @@ class AudioPlayerService {
   void endTransitionKeepAlive() {
     if (!_transitionKeepAlive) return;
     _transitionKeepAlive = false;
-    _audioHandler.rebroadcast();
+    if (_initialized) _audioHandler.rebroadcast();
   }
 
   Future<void> _handleInterruption(AudioInterruptionEvent event) async {
+    if (!_canUseSessionPlayback) return;
     if (event.begin) {
       if (_player.playing || _transitionKeepAlive) {
         _playInterrupted = true;
@@ -181,6 +212,9 @@ class AudioPlayerService {
     AudioEntry entry, {
     bool skipValidation = false,
   }) async {
+    if (!_canUseSessionPlayback) {
+      throw StateError('Playback is unavailable outside an active session');
+    }
     String path = '';
     try {
       path = entry.filePath.trim();
@@ -195,7 +229,15 @@ class AudioPlayerService {
         );
       }
 
+      if (!_canUseSessionPlayback) {
+        throw StateError('Playback session ended while loading media');
+      }
+
       final duration = await _player.setFilePath(path);
+      if (!_canUseSessionPlayback) {
+        await _player.stop();
+        throw StateError('Playback session ended while loading media');
+      }
       _audioHandler.mediaItem.add(
         MediaItem(
           id: entry.id.toString(),
@@ -212,11 +254,7 @@ class AudioPlayerService {
       );
       return duration;
     } catch (e, st) {
-      AppLogger().error(
-        'Failed to set source, path=$path',
-        error: e,
-        stackTrace: st,
-      );
+      AppLogger().error('Failed to set audio source', error: e, stackTrace: st);
       throw Exception(_normalizePlaybackError(e, path));
     }
   }
@@ -245,6 +283,7 @@ class AudioPlayerService {
   }
 
   Future<void> play() async {
+    if (!_canUseSessionPlayback) return;
     if (_player.processingState == ProcessingState.completed) {
       await _player.seek(Duration.zero);
     }
@@ -259,6 +298,7 @@ class AudioPlayerService {
   }
 
   Future<void> seekTo(Duration position) async {
+    if (!_canUseSessionPlayback) return;
     await _player.seek(position);
   }
 
@@ -269,11 +309,12 @@ class AudioPlayerService {
   }
 
   Future<void> setSingleTrackLooping(bool enabled) async {
+    if (!_canUseSessionPlayback) return;
     await _player.setLoopMode(enabled ? LoopMode.one : LoopMode.off);
   }
 
   void updateMediaItem(AudioEntry entry) {
-    if (!_initialized) return;
+    if (!_initialized || !_canUseSessionPlayback) return;
 
     _audioHandler.mediaItem.add(
       MediaItem(
@@ -294,14 +335,46 @@ class AudioPlayerService {
     await _playbackErrorController.close();
     await _player.dispose();
   }
+
+  /// Stops playback, revokes media-control callbacks and releases the active
+  /// audio session. Late system callbacks cannot restart playback afterwards.
+  Future<void> terminateSessionPlayback() async {
+    _sessionPlaybackEnabled = false;
+    _sessionGeneration = null;
+    _playInterrupted = false;
+    _transitionKeepAlive = false;
+    _onSkipToNext = null;
+    _onSkipToPrevious = null;
+    if (_initialized) {
+      _audioHandler.onSkipToNext = null;
+      _audioHandler.onSkipToPrevious = null;
+      _audioHandler.onPlayRequested = null;
+      _audioHandler.onPauseRequested = null;
+    }
+    await stop();
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(false);
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        'terminateSessionPlayback setActive(false) failed: $error',
+      );
+      AppLogger().debug('terminateSessionPlayback stackTrace: $stackTrace');
+    }
+  }
 }
 
 /// Bridges system media controls (lock screen, notification) to the app.
 class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer _player;
   final bool Function() keepAlive;
+  final bool Function() canPlay;
 
-  OmaoAudioHandler(this._player, {required this.keepAlive}) {
+  OmaoAudioHandler(
+    this._player, {
+    required this.keepAlive,
+    required this.canPlay,
+  }) {
     _player.playbackEventStream.listen(_broadcastState);
   }
 
@@ -369,7 +442,7 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
       await requested();
       return;
     }
-    await _player.play();
+    if (canPlay()) await _player.play();
   }
 
   @override

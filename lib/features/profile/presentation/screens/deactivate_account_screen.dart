@@ -436,13 +436,17 @@ class _DeactivateAccountScreenState
         }
       }
 
-      await ref
-          .read(profileRepositoryProvider)
-          .deactivateAccount(session: session, code: _codeController.text);
-      if (!mounted) return;
-      await ref
-          .read(authNotifierProvider.notifier)
-          .logout(purgeLocalData: true);
+      final auth = ref.read(authNotifierProvider.notifier);
+      await auth.beginAccountDeactivation();
+      try {
+        await ref
+            .read(profileRepositoryProvider)
+            .deactivateAccount(session: session, code: _codeController.text);
+      } finally {
+        // A failed cancellation request must not reactivate local output or
+        // retain this account's session data.
+        await auth.logout(purgeLocalData: true);
+      }
     } catch (e) {
       if (!mounted) return;
       _showMessage(e.errorDisplayMessage);

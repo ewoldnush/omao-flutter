@@ -653,6 +653,9 @@ class _FakeStoryRepository implements StoryRepository {
   Future<void> flushPendingCheckpointUploads() async {}
 
   @override
+  Future<void> cancelPendingCheckpointUploads() async {}
+
+  @override
   Future<void> pullAllStoryProgressFromServer() async {}
 
   @override

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/network/interceptors/auth_interceptor.dart';
 import 'package:omao_app/core/storage/token_storage.dart';
 import 'package:omao_app/features/auth/data/auth_repository_impl.dart';
 import 'package:omao_app/features/auth/domain/models/auth_exception.dart';
@@ -114,7 +115,7 @@ void main() {
       );
     });
 
-    test('auth.current-user.401-clears-session', () async {
+    test('auth.current-user.401-does-not-clear-global-credentials', () async {
       SharedPreferences.setMockInitialValues({
         'auth_token': 'token-1',
         'current_user_id': 'user-1',
@@ -126,8 +127,8 @@ void main() {
       );
 
       expect(await repository.getCurrentUser(), isNull);
-      expect(await TokenStorage().getToken(), isNull);
-      expect(await TokenStorage().getCurrentUserId(), isNull);
+      expect(await TokenStorage().getToken(), 'token-1');
+      expect(await TokenStorage().getCurrentUserId(), 'user-1');
     });
 
     test('auth.current-user.falls-back-to-minimal-local-user', () async {
@@ -170,28 +171,77 @@ void main() {
       expect(failed.message, '身份不一致');
     });
 
-    test('auth.logout.repository.failure-clears-token', () async {
-      SharedPreferences.setMockInitialValues({
-        'auth_token': 'token-1',
-        'current_user_id': 'user-1',
-      });
-      final repository = _repository(
-        RecordingHttpAdapter(
-          (_) => _jsonResponse({'code': 500}, statusCode: 500),
-        ),
+    test(
+      'auth.logout.repository.failure-does-not-mutate-local-token',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'auth_token': 'token-1',
+          'current_user_id': 'user-1',
+        });
+        final repository = _repository(
+          RecordingHttpAdapter(
+            (_) => _jsonResponse({'code': 500}, statusCode: 500),
+          ),
+        );
+
+        await repository.logout();
+
+        expect(await TokenStorage().getToken(), 'token-1');
+        expect(await TokenStorage().getCurrentUserId(), 'user-1');
+      },
+    );
+
+    test('auth.logout.repository-uses-captured-credentials', () async {
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 200}));
+      final repository = _repository(adapter);
+
+      await repository.logout(
+        credentials: const TokenClearTarget(userId: 'user-a', token: 'token-a'),
       );
 
-      await repository.logout();
-
-      expect(await TokenStorage().getToken(), isNull);
-      expect(await TokenStorage().getCurrentUserId(), isNull);
+      final request = adapter.requests.single;
+      expect(request.queryParameters, {'userId': 'user-a'});
+      expect(request.headers['satoken'], 'token-a');
+      expect(request.headers['Cookie'], 'satoken=token-a');
     });
+
+    test(
+      'auth.logout.interceptor-does-not-overwrite-captured-credentials',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'auth_token': 'token-b',
+          'current_user_id': 'user-b',
+        });
+        final adapter = RecordingHttpAdapter(
+          (_) => _jsonResponse({'code': 200}),
+        );
+        final repository = _repository(adapter, withAuthInterceptor: true);
+
+        await repository.logout(
+          credentials: const TokenClearTarget(
+            userId: 'user-a',
+            token: 'token-a',
+          ),
+        );
+
+        final request = adapter.requests.single;
+        expect(request.queryParameters, {'userId': 'user-a'});
+        expect(request.headers['satoken'], 'token-a');
+        expect(request.headers['Cookie'], 'satoken=token-a');
+      },
+    );
   });
 }
 
-AuthRepositoryImpl _repository(RecordingHttpAdapter adapter) {
+AuthRepositoryImpl _repository(
+  RecordingHttpAdapter adapter, {
+  bool withAuthInterceptor = false,
+}) {
   final dio = Dio(BaseOptions(responseType: ResponseType.json))
     ..httpClientAdapter = adapter;
+  if (withAuthInterceptor) {
+    dio.interceptors.add(AuthInterceptor(TokenStorage()));
+  }
   return AuthRepositoryImpl(ApiClient(dio), TokenStorage());
 }
 

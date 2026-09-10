@@ -10,6 +10,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
@@ -261,6 +262,24 @@ void main() {
     },
   );
 
+  test('signal.mode.anonymous-session-rejects-user-output', () async {
+    final anonymousHarness = _SignalModeHarness(activateSessionOutput: false);
+    addTearDown(anonymousHarness.dispose);
+    final mode = anonymousHarness.mode;
+
+    expect(mode.isSessionOutputEnabled, isFalse);
+    expect(mode.setPresetSwingIntensity(66), isFalse);
+    expect(mode.setResonanceVibrationIntensity(66), isFalse);
+    await mode.setMode(SignalMode.resonance);
+
+    expect(
+      anonymousHarness.container.read(signalModeNotifierProvider),
+      SignalMode.off,
+    );
+    expect(anonymousHarness.arbitrator.isSessionOutputEnabled, isFalse);
+    expect(anonymousHarness.playerState.isSessionPlaybackEnabled, isFalse);
+  });
+
   test(
     'controller.waveform.selection-is-shared-between-controller-and-resonance',
     () {
@@ -409,7 +428,7 @@ Future<void> _flush() async {
 }
 
 class _SignalModeHarness {
-  _SignalModeHarness()
+  _SignalModeHarness({this.activateSessionOutput = true})
     : database = TestDatabase(),
       manager = _TestBleConnectionManager() {
     repository = ControllerRepositoryImpl(
@@ -440,8 +459,17 @@ class _SignalModeHarness {
       ],
     );
     subscription = container.listen(signalModeNotifierProvider, (_, __) {});
+    if (activateSessionOutput) {
+      // Application tests exercise an authenticated session explicitly; normal
+      // output is closed by default in production until AuthNotifier activates it.
+      container.read(sessionLifecycleProvider).beginSession('test-user');
+      container
+          .read(signalModeNotifierProvider.notifier)
+          .activateSessionOutput();
+    }
   }
 
+  final bool activateSessionOutput;
   final TestDatabase database;
   final _TestBleConnectionManager manager;
   late final ControllerRepositoryImpl repository;

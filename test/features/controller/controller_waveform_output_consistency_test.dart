@@ -244,6 +244,8 @@ class _OutputHarness {
       protocol = BleDeviceProtocol() {
     sender = BleSignalSender(manager, protocol);
     arbitrator = BleSignalArbitrator(sender, manager);
+    // Payload baselines describe normal output from an authenticated session.
+    arbitrator.activateSessionOutput();
     arbitrator.authorizeSource(SignalSource.preset);
     player = WaveformPlayerService(arbitrator);
   }

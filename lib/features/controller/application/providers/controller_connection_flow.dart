@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/session/session_task_registry.dart';
 import '../../../device/application/providers/device_history_providers.dart';
 import '../../domain/models/device_binding.dart';
 import 'controller_providers.dart';
@@ -120,15 +122,26 @@ class ControllerConnectionFlowController
   StreamSubscription<List<BleDevice>>? _scanSub;
   StreamSubscription<BleConnectionState>? _connectionSub;
   StreamSubscription<Map<String, dynamic>>? _deviceInfoSub;
+  StreamSubscription<SessionSnapshot>? _sessionSub;
+  SessionLease? _connectionSessionLease;
   Timer? _firstDeviceWindowTimer;
   Timer? _timeoutTimer;
 
   @override
   ControllerConnectionFlowState build() {
     final manager = ref.read(bleConnectionManagerProvider);
-    final cachedInfo = manager.lastDeviceInfo;
+    final activeLease = _activeSessionLease;
+    final cachedInfo =
+        activeLease != null
+            ? manager.lastDeviceInfo
+            : const <String, dynamic>{};
     final initialConnectedDevice =
-        manager.isConnected ? manager.connectedDevice : null;
+        activeLease != null && manager.isConnected
+            ? manager.connectedDevice
+            : null;
+    if (initialConnectedDevice != null) {
+      _connectionSessionLease ??= activeLease;
+    }
 
     _connectionSub?.cancel();
     _deviceInfoSub?.cancel();
@@ -137,11 +150,19 @@ class ControllerConnectionFlowController
       _handleConnectionState,
     );
     _deviceInfoSub = manager.deviceInfoStream.listen(_handleDeviceInfo);
+    _sessionSub ??= ref.read(sessionLifecycleProvider).changes.listen((
+      snapshot,
+    ) {
+      if (!snapshot.isActive) {
+        unawaited(_stopForSessionTermination());
+      }
+    });
 
     ref.onDispose(() {
       _scanSub?.cancel();
       _connectionSub?.cancel();
       _deviceInfoSub?.cancel();
+      _sessionSub?.cancel();
       _firstDeviceWindowTimer?.cancel();
       _timeoutTimer?.cancel();
     });
@@ -155,7 +176,7 @@ class ControllerConnectionFlowController
           'OMAO',
       batteryLevel: (cachedInfo['batteryLevel'] as int?) ?? 0,
       connectionStatus:
-          manager.isConnected
+          initialConnectedDevice != null
               ? DeviceConnectionStatus.connected
               : DeviceConnectionStatus.disconnected,
       connectedDevice: initialConnectedDevice,
@@ -165,6 +186,8 @@ class ControllerConnectionFlowController
   Future<void> startScan({
     Duration timeout = const Duration(seconds: 30),
   }) async {
+    final lease = _activeSessionLease;
+    if (lease == null) return;
     final manager = ref.read(bleConnectionManagerProvider);
 
     await _stopScanInternal(
@@ -173,6 +196,9 @@ class ControllerConnectionFlowController
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
+    // stopScan may await platform work. Do not revive scanning if the account
+    // session ended while that old scan was being torn down.
+    if (!lease.isCurrent) return;
 
     state = state.copyWith(
       isSearching: true,
@@ -187,6 +213,7 @@ class ControllerConnectionFlowController
     );
 
     _timeoutTimer = Timer(timeout, () {
+      if (!lease.isCurrent) return;
       if (!state.isSearching ||
           state.hasDevices ||
           state.isConnecting == false) {
@@ -203,8 +230,13 @@ class ControllerConnectionFlowController
     _scanSub = manager
         .scanDevices(timeout: timeout)
         .listen(
-          _handleDiscoveredDevices,
+          (devices) {
+            if (lease.isCurrent) {
+              _handleDiscoveredDevices(devices, lease);
+            }
+          },
           onError: (Object error, StackTrace stackTrace) {
+            if (!lease.isCurrent) return;
             final errorMessage =
                 error is BleScanException ? error.message : '扫描失败，请重试';
             state = state.copyWith(
@@ -251,6 +283,8 @@ class ControllerConnectionFlowController
   }
 
   Future<void> connectDevice(BleDevice device) async {
+    final lease = _activeSessionLease;
+    if (lease == null) return;
     if (state.isConnecting && state.connectingDeviceId == device.id) {
       return;
     }
@@ -262,6 +296,7 @@ class ControllerConnectionFlowController
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
+    if (!lease.isCurrent) return;
 
     state = state.copyWith(
       connectionStatus: DeviceConnectionStatus.connecting,
@@ -272,21 +307,38 @@ class ControllerConnectionFlowController
       connectingDeviceId: device.id,
       isAwaitingDeviceSelection: false,
     );
+    _connectionSessionLease = lease;
+    final registration = ref
+        .read(sessionTaskRegistryProvider)
+        .register(lease, label: 'ble-connect');
 
     try {
       await manager.requestConnect(device);
+      if (!lease.isCurrent) {
+        // Session shutdown already owns invalidating the old connection intent
+        // and disconnecting BLE. Do not issue a second, unscoped disconnect
+        // here: this delayed callback may run after a new account reconnects.
+        return;
+      }
 
-      await ref
-          .read(controllerRepositoryProvider)
-          .saveDeviceBinding(
-            DeviceBinding(
-              deviceId: device.id,
-              deviceName: device.name,
-              boundAt: DateTime.now(),
-            ),
-          );
+      final repository = ref.read(controllerRepositoryProvider);
+      await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: device.id,
+          deviceName: device.name,
+          boundAt: DateTime.now(),
+        ),
+      );
+      if (!lease.isCurrent) {
+        // The write may have completed while logout was clearing this user's
+        // storage. Compensate on the repository instance captured for the old
+        // session; never leave an active binding behind for that session.
+        await repository.deactivateAllBindings();
+        return;
+      }
       ref.invalidate(activeDeviceBindingProvider);
       await _recordDeviceConnectionToBackend(ref, manager, device);
+      if (!lease.isCurrent) return;
       ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
 
       state = state.copyWith(
@@ -300,12 +352,18 @@ class ControllerConnectionFlowController
         isAwaitingDeviceSelection: false,
       );
     } catch (_) {
+      // A disconnect caused by logout can make the old connect future fail
+      // after the session is already gone. Never surface that stale failure
+      // in the anonymous or next-account UI.
+      if (!lease.isCurrent) return;
       state = state.copyWith(
         isSearching: false,
         connectionStatus: DeviceConnectionStatus.disconnected,
         connectingDeviceId: null,
         errorMessage: '连接失败，请重试',
       );
+    } finally {
+      registration.complete();
     }
   }
 
@@ -340,7 +398,7 @@ class ControllerConnectionFlowController
     state = state.copyWith(infoMessage: null);
   }
 
-  void _handleDiscoveredDevices(List<BleDevice> devices) {
+  void _handleDiscoveredDevices(List<BleDevice> devices, SessionLease lease) {
     final sortedDevices = [...devices]
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
     state = state.copyWith(devices: sortedDevices, isSearching: true);
@@ -352,7 +410,7 @@ class ControllerConnectionFlowController
     if (_firstDeviceWindowTimer == null) {
       _firstDeviceWindowTimer = Timer(
         const Duration(seconds: 2),
-        _handleSingleDeviceWindowElapsed,
+        () => _handleSingleDeviceWindowElapsed(lease),
       );
       return;
     }
@@ -362,17 +420,47 @@ class ControllerConnectionFlowController
     }
   }
 
-  void _handleSingleDeviceWindowElapsed() {
+  void _handleSingleDeviceWindowElapsed(SessionLease lease) {
     _firstDeviceWindowTimer?.cancel();
     _firstDeviceWindowTimer = null;
 
-    if (!state.isSearching ||
+    if (!lease.isCurrent ||
+        !state.isSearching ||
         state.devices.isEmpty ||
         state.hasMultipleDevices) {
       return;
     }
 
     unawaited(connectDevice(state.devices.first));
+  }
+
+  SessionLease? get _activeSessionLease =>
+      ref.read(sessionLifecycleProvider).activeLease;
+
+  Future<void> _stopForSessionTermination() {
+    _connectionSessionLease = null;
+    // Do not leave a connected/searching UI visible while the platform scan
+    // call is still awaiting. The lifecycle gate is already closed here.
+    state = state.copyWith(
+      isSearching: false,
+      devices: const [],
+      connectionStatus: DeviceConnectionStatus.disconnected,
+      connectedDevice: null,
+      deviceName: 'OMAO',
+      batteryLevel: 0,
+      pendingSingleDevice: null,
+      connectingDeviceId: null,
+      isAwaitingDeviceSelection: false,
+      errorMessage: null,
+      infoMessage: null,
+      didTimeout: false,
+    );
+    return _stopScanInternal(
+      clearDevices: true,
+      stopManagerScan: true,
+      clearPendingSingleDevice: true,
+      nextStatus: DeviceConnectionStatus.disconnected,
+    );
   }
 
   void _presentMultipleDeviceSelection(List<BleDevice> devices) {
@@ -395,8 +483,11 @@ class ControllerConnectionFlowController
   }
 
   Future<void> _loadActiveBinding() async {
+    final lease = _activeSessionLease;
+    if (lease == null) return;
     final binding =
         await ref.read(controllerRepositoryProvider).getActiveDeviceBinding();
+    if (!lease.isCurrent) return;
     if (binding == null || state.isConnected) {
       return;
     }
@@ -405,6 +496,10 @@ class ControllerConnectionFlowController
   }
 
   void _handleConnectionState(BleConnectionState connectionState) {
+    final lease = _connectionSessionLease;
+    if (lease == null || !lease.isCurrent) {
+      return;
+    }
     AppLogger().info(
       '[BT-Sync] ControllerConnectionFlow state=$connectionState '
       'managerConnected=${ref.read(bleConnectionManagerProvider).isConnected} '
@@ -452,6 +547,8 @@ class ControllerConnectionFlowController
   }
 
   void _handleDeviceInfo(Map<String, dynamic> info) {
+    final lease = _connectionSessionLease;
+    if (lease == null || !lease.isCurrent) return;
     state = state.copyWith(
       deviceName: (info['deviceName'] as String?) ?? state.deviceName,
       batteryLevel: (info['batteryLevel'] as int?) ?? state.batteryLevel,

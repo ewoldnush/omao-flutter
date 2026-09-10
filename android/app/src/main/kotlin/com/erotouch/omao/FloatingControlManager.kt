@@ -24,31 +24,64 @@ object FloatingControlManager {
     private var lastSwingStatus = "摇摆 关"
     private var lastVibrationStatus = "震动 关"
     private var lastIsConnected = false
+    private var sessionGeneration: Int? = null
+    private var invalidatedGeneration = -1
 
     fun init(context: Context) {
         appContext = context.applicationContext
     }
 
-    fun showFloatingWindow() {
-        val context = appContext ?: return
+    fun showFloatingWindow(sessionGeneration: Int?): Boolean {
+        if (!isGenerationAllowed(sessionGeneration)) return false
+        val context = appContext ?: return false
+        this.sessionGeneration = sessionGeneration
         if (floatingWindow == null) {
             floatingWindow = FloatingWindow(context)
         }
         floatingWindow?.show()
         floatingWindow?.updateUi(lastSwingStatus, lastVibrationStatus, lastIsConnected)
+        return true
     }
 
     fun hideFloatingWindow() {
         floatingWindow?.destroy()
         floatingWindow = null
+        sessionGeneration = null
     }
 
-    fun syncFloatingUi(swingStatus: String, vibrationStatus: String, isConnected: Boolean) {
+    fun currentSessionGeneration(): Int? = sessionGeneration
+
+    fun invalidateSession(sessionGeneration: Int) {
+        invalidatedGeneration = maxOf(invalidatedGeneration, sessionGeneration)
+        if (this.sessionGeneration != null && this.sessionGeneration!! <= invalidatedGeneration) {
+            hideFloatingWindow()
+        }
+    }
+
+    fun canMoveAppToBackground(sessionGeneration: Int?): Boolean =
+        isGenerationAllowed(sessionGeneration) && this.sessionGeneration == sessionGeneration
+
+    fun canOpenAppFromFloating(): Boolean =
+        sessionGeneration != null && isGenerationAllowed(sessionGeneration)
+
+    fun syncFloatingUi(
+        sessionGeneration: Int?,
+        swingStatus: String,
+        vibrationStatus: String,
+        isConnected: Boolean,
+    ): Boolean {
+        if (!isGenerationAllowed(sessionGeneration) || this.sessionGeneration != sessionGeneration) {
+            return false
+        }
         lastSwingStatus = swingStatus
         lastVibrationStatus = vibrationStatus
         lastIsConnected = isConnected
         floatingWindow?.updateUi(swingStatus, vibrationStatus, isConnected)
+        return true
     }
+
+    private fun isGenerationAllowed(sessionGeneration: Int?): Boolean =
+        sessionGeneration != null && sessionGeneration > invalidatedGeneration
 }
 
 class FloatingWindow(private val context: Context) {

@@ -4,11 +4,27 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../features/auth/application/providers/auth_providers.dart';
+import '../session/session_lifecycle.dart';
 import '../storage/token_storage.dart';
 import 'api_endpoints.dart';
 import 'interceptors/auth_interceptor.dart';
 
 part 'api_client.g.dart';
+
+final authInterceptorProvider = Provider<AuthInterceptor>((ref) {
+  return AuthInterceptor(
+    TokenStorage(),
+    currentSessionGeneration: () {
+      final lifecycle = ref.read(sessionLifecycleProvider);
+      return lifecycle.isActive ? lifecycle.generation : null;
+    },
+    onForceLogout: (sessionGeneration) {
+      ref
+          .read(authNotifierProvider.notifier)
+          .forceLogout(expectedSessionGeneration: sessionGeneration);
+    },
+  );
+});
 
 class ApiClient {
   final Dio _dio;
@@ -18,10 +34,12 @@ class ApiClient {
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Options? options,
   }) async {
     final response = await _dio.get<Map<String, dynamic>>(
       path,
       queryParameters: queryParameters,
+      options: options,
     );
     return _ensureData(response, path);
   }
@@ -95,15 +113,7 @@ Dio dio(Ref ref) {
       headers: {'Content-Type': 'application/json'},
     ),
   );
-  dio.interceptors.add(
-    AuthInterceptor(
-      TokenStorage(),
-      onForceLogout: () {
-        // Invalidate auth state → router redirects to login
-        ref.read(authNotifierProvider.notifier).forceLogout();
-      },
-    ),
-  );
+  dio.interceptors.add(ref.watch(authInterceptorProvider));
   dio.interceptors.add(LoggingInterceptor());
   return dio;
 }

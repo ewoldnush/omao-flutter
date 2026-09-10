@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/session_heartbeat.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:riverpod/riverpod.dart';
@@ -41,6 +42,30 @@ void main() {
 
       expect(container.read(authNotifierProvider).valueOrNull, _user);
     });
+
+    test(
+      'lifecycle-termination.cancels-timer-before-auth-state-changes',
+      () async {
+        final apiClient = _RecordingApiClient();
+        final container = _container(apiClient);
+        addTearDown(container.dispose);
+        _startHeartbeat(container);
+        final auth =
+            container.read(authNotifierProvider.notifier) as _TestAuthNotifier;
+
+        auth.setUser(_user);
+        await _waitFor(() => apiClient.callCount >= 1);
+        container
+            .read(sessionLifecycleProvider)
+            .beginTermination(SessionTerminationReason.userLogout);
+        final callCountAtTermination = apiClient.callCount;
+
+        await Future<void>.delayed(const Duration(milliseconds: 35));
+
+        expect(container.read(authNotifierProvider).valueOrNull, _user);
+        expect(apiClient.callCount, callCountAtTermination);
+      },
+    );
   });
 }
 
@@ -57,6 +82,7 @@ ProviderContainer _container(_RecordingApiClient apiClient) {
 }
 
 void _startHeartbeat(ProviderContainer container) {
+  container.read(sessionLifecycleProvider).beginSession(_user.id);
   container.listen<void>(sessionHeartbeatProvider, (_, __) {});
 }
 
@@ -89,6 +115,7 @@ class _RecordingApiClient extends ApiClient {
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Options? options,
   }) async {
     callCount++;
     if (shouldThrow) throw StateError('network unavailable');

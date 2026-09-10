@@ -120,4 +120,7 @@ class _LogoutTrackingNotifier extends AuthNotifier {
 
   @override
   Future<void> logout({bool purgeLocalData = false}) async => onLogout?.call();
+
+  @override
+  Future<void> beginAccountDeactivation() async {}
 }
