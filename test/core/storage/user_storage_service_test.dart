@@ -119,6 +119,32 @@ void main() {
         isTrue,
       );
     });
+
+    test('stale-clear-target-cannot-clear-a-new-users-storage', () async {
+      final dependencies = _memoryDependencies(root);
+      Future<UserStorageService> factory(String userId) {
+        return UserStorageService.create(userId, dependencies: dependencies);
+      }
+
+      final container = ProviderContainer(
+        overrides: [userStorageFactoryProvider.overrideWith((ref) => factory)],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(userStorageNotifierProvider.notifier);
+
+      await notifier.switchUser('first');
+      final staleTarget = notifier.captureClearTarget();
+      await notifier.switchUser('second');
+      final secondRoot = p.join(root.path, 'users', 'second');
+
+      await notifier.clear(deleteCurrentUserData: true, target: staleTarget);
+
+      expect(await Directory(secondRoot).exists(), isTrue);
+      expect(
+        container.read(userStorageNotifierProvider).requireValue.userId,
+        'second',
+      );
+    });
   });
 }
 

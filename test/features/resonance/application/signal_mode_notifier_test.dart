@@ -10,6 +10,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
@@ -439,6 +440,7 @@ class _SignalModeHarness {
     if (activateSessionOutput) {
       // Application tests exercise an authenticated session explicitly; normal
       // output is closed by default in production until AuthNotifier activates it.
+      container.read(sessionLifecycleProvider).beginSession('test-user');
       container
           .read(signalModeNotifierProvider.notifier)
           .activateSessionOutput();

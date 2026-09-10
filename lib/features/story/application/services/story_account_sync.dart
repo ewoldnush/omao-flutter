@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../auth/application/providers/auth_providers.dart';
 import '../../domain/models/story_catalog.dart';
@@ -53,41 +54,48 @@ class StoryAccountSync extends _$StoryAccountSync {
 
     if (_lastSyncedUserId == userId) return;
     _lastSyncedUserId = userId;
-    final sessionGeneration = lifecycle.generation;
+    final lease = lifecycle.requireActiveLease();
 
     final repository = ref.read(storyRepositoryProvider);
     unawaited(
       Future<void>(() async {
+        final registration = ref
+            .read(sessionTaskRegistryProvider)
+            .register(lease, label: 'story-account-sync');
         try {
-          await repository.flushPendingCheckpointUploads();
-          if (!_isCurrentSession(userId, sessionGeneration)) return;
-        } catch (error, stackTrace) {
-          AppLogger().warning('[StoryAccountSync] flush failed: $error');
-          AppLogger().debug('[StoryAccountSync] flush stackTrace: $stackTrace');
-        }
-        // A failed flush may complete after logout. Do not begin the pull
-        // phase for the old account merely because the error was isolated.
-        if (!_isCurrentSession(userId, sessionGeneration)) return;
-        try {
-          await repository.pullAllStoryProgressFromServer();
-          if (!_isCurrentSession(userId, sessionGeneration)) return;
-          for (final entry in StoryCatalog.entries) {
-            await repository.syncStoryProgressFromServer(entry.storyId);
-            if (!_isCurrentSession(userId, sessionGeneration)) return;
+          try {
+            await repository.flushPendingCheckpointUploads();
+            if (!_isCurrentSession(lease)) return;
+          } catch (error, stackTrace) {
+            AppLogger().warning('[StoryAccountSync] flush failed: $error');
+            AppLogger().debug(
+              '[StoryAccountSync] flush stackTrace: $stackTrace',
+            );
           }
-        } catch (error, stackTrace) {
-          AppLogger().warning('[StoryAccountSync] pull failed: $error');
-          AppLogger().debug('[StoryAccountSync] pull stackTrace: $stackTrace');
+          // A failed flush may complete after logout. Do not begin the pull
+          // phase for the old account merely because the error was isolated.
+          if (!_isCurrentSession(lease)) return;
+          try {
+            await repository.pullAllStoryProgressFromServer();
+            if (!_isCurrentSession(lease)) return;
+            for (final entry in StoryCatalog.entries) {
+              await repository.syncStoryProgressFromServer(entry.storyId);
+              if (!_isCurrentSession(lease)) return;
+            }
+          } catch (error, stackTrace) {
+            AppLogger().warning('[StoryAccountSync] pull failed: $error');
+            AppLogger().debug(
+              '[StoryAccountSync] pull stackTrace: $stackTrace',
+            );
+          }
+        } finally {
+          registration.complete();
         }
       }),
     );
   }
 
-  bool _isCurrentSession(String userId, int generation) {
-    final lifecycle = ref.read(sessionLifecycleProvider);
-    return lifecycle.isActiveGeneration(generation) &&
-        lifecycle.snapshot.userId == userId;
-  }
+  bool _isCurrentSession(SessionLease lease) => lease.isCurrent;
 
   Future<void> _cancelPendingCheckpointUploads() async {
     try {

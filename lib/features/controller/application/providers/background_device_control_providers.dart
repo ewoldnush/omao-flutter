@@ -9,6 +9,7 @@ import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/background_device_control_bridge.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/session/session_shutdown_coordinator.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../../domain/models/background_control_strength.dart';
@@ -121,6 +122,18 @@ class BackgroundDeviceControlNotifier
   DateTime? _selfBackgroundedAt;
   bool _isActivating = false;
   bool _sessionControlEnabled = false;
+  SessionLease? _sessionLease;
+
+  bool get _hasActiveSessionLease {
+    final lease = _sessionLease;
+    return _sessionControlEnabled && lease != null && lease.isCurrent;
+  }
+
+  bool _isCurrentLease(SessionLease lease) {
+    return _sessionControlEnabled &&
+        identical(_sessionLease, lease) &&
+        lease.isCurrent;
+  }
 
   @override
   BackgroundDeviceControlUiState build() {
@@ -157,7 +170,8 @@ class BackgroundDeviceControlNotifier
   }
 
   Future<bool> tryEnableSwitch() async {
-    if (!_sessionControlEnabled) return false;
+    final lease = _sessionLease;
+    if (lease == null || !_isCurrentLease(lease)) return false;
     final connectionFlow = ref.read(controllerConnectionFlowProvider);
     if (!connectionFlow.isConnected) {
       return false;
@@ -169,26 +183,28 @@ class BackgroundDeviceControlNotifier
 
     final bridge = ref.read(backgroundDeviceControlBridgeProvider);
     final granted = await bridge.isOverlayPermissionGranted();
+    if (!_isCurrentLease(lease)) return false;
     if (!granted) {
       state = state.copyWith(awaitingOverlayGrant: true);
       return false;
     }
 
-    await _activate();
-    return true;
+    return _activate(lease);
   }
 
   Future<void> onOverlayPermissionGranted() async {
-    if (!_sessionControlEnabled) return;
+    final lease = _sessionLease;
+    if (lease == null || !_isCurrentLease(lease)) return;
     if (!state.awaitingOverlayGrant || state.isSwitchOn) {
       return;
     }
-    await _activate();
+    await _activate(lease);
   }
 
   /// 从系统设置返回后重试检测悬浮窗权限（部分机型 Settings 更新有延迟）。
   Future<bool> retryActivateAfterOverlayGrant() async {
-    if (!_sessionControlEnabled) return false;
+    final lease = _sessionLease;
+    if (lease == null || !_isCurrentLease(lease)) return false;
     if (!state.awaitingOverlayGrant || state.isSwitchOn) {
       return false;
     }
@@ -204,17 +220,18 @@ class BackgroundDeviceControlNotifier
       if (delay > Duration.zero) {
         await Future<void>.delayed(delay);
       }
+      if (!_isCurrentLease(lease)) return false;
       final granted = await bridge.isOverlayPermissionGranted();
+      if (!_isCurrentLease(lease)) return false;
       if (granted) {
-        await onOverlayPermissionGranted();
-        return true;
+        return _activate(lease);
       }
     }
     return false;
   }
 
   void markAwaitingOverlayGrant() {
-    if (!_sessionControlEnabled) return;
+    if (!_hasActiveSessionLease) return;
     state = state.copyWith(awaitingOverlayGrant: true);
   }
 
@@ -244,24 +261,43 @@ class BackgroundDeviceControlNotifier
     AppLogger().info('$_tag: switch disabled, device intensity kept');
   }
 
-  Future<void> _activate() async {
-    if (!_sessionControlEnabled) return;
+  Future<bool> _activate(SessionLease lease) async {
+    if (!_isCurrentLease(lease)) return false;
+    final registration = ref
+        .read(sessionTaskRegistryProvider)
+        .register(lease, label: 'background-overlay-activation');
     _isActivating = true;
     _selfBackgroundedAt = DateTime.now();
     try {
       state = state.copyWith(isSwitchOn: true, awaitingOverlayGrant: false);
       final bridge = ref.read(backgroundDeviceControlBridgeProvider);
-      await bridge.showFloatingWindow();
-      await _syncFloatingUi();
-      await bridge.moveAppToBackground();
+      await bridge.showFloatingWindow(sessionGeneration: lease.generation);
+      if (!_isCurrentLease(lease)) {
+        await bridge.hideFloatingWindow();
+        return false;
+      }
+      await _syncFloatingUi(lease: lease);
+      if (!_isCurrentLease(lease)) {
+        await bridge.hideFloatingWindow();
+        return false;
+      }
+      await bridge.moveAppToBackground(sessionGeneration: lease.generation);
+      if (!_isCurrentLease(lease)) {
+        await bridge.hideFloatingWindow();
+        return false;
+      }
       _selfBackgroundedAt = DateTime.now();
     } finally {
       _isActivating = false;
+      registration.complete();
     }
     AppLogger().info('$_tag: switch enabled, floating window shown');
+    return true;
   }
 
-  Future<void> _syncFloatingUi() async {
+  Future<void> _syncFloatingUi({SessionLease? lease}) async {
+    final activeLease = lease ?? _sessionLease;
+    if (activeLease == null || !_isCurrentLease(activeLease)) return;
     final controller = ref.read(controllerStateNotifierProvider);
     final connected = ref.read(controllerConnectionFlowProvider).isConnected;
     final swing = BackgroundStrengthLevelX.fromIntensity(
@@ -273,14 +309,26 @@ class BackgroundDeviceControlNotifier
     await ref
         .read(backgroundDeviceControlBridgeProvider)
         .syncFloatingUi(
+          sessionGeneration: activeLease.generation,
           swingStatus: swing.swingStatusLabel,
           vibrationStatus: vibration.vibrationStatusLabel,
           isConnected: connected,
         );
+    if (!_isCurrentLease(activeLease)) {
+      await ref
+          .read(backgroundDeviceControlBridgeProvider)
+          .hideFloatingWindow();
+    }
   }
 
   Future<void> _onNativeAction(BackgroundControlNativeAction action) async {
-    if (!_sessionControlEnabled) return;
+    if (!_hasActiveSessionLease) return;
+    final lease = _sessionLease;
+    if (lease == null) return;
+    if (action.type != BackgroundControlActionType.overlayPermissionGranted &&
+        action.sessionGeneration != lease.generation) {
+      return;
+    }
     switch (action.type) {
       case BackgroundControlActionType.overlayPermissionGranted:
         await onOverlayPermissionGranted();
@@ -304,14 +352,27 @@ class BackgroundDeviceControlNotifier
   /// Hides the overlay and rejects delayed native callbacks from the old
   /// account session. A new session must explicitly reactivate this control.
   Future<void> terminateSessionControl() async {
+    final invalidatedGeneration = _sessionLease?.generation;
     _sessionControlEnabled = false;
+    _sessionLease = null;
     _isActivating = false;
     _selfBackgroundedAt = null;
     state = const BackgroundDeviceControlUiState();
-    await ref.read(backgroundDeviceControlBridgeProvider).hideFloatingWindow();
+    final bridge = ref.read(backgroundDeviceControlBridgeProvider);
+    if (invalidatedGeneration != null) {
+      await bridge.invalidateSession(invalidatedGeneration);
+    }
+    await bridge.hideFloatingWindow();
   }
 
   void activateSessionControl() {
+    final lease = ref.read(sessionLifecycleProvider).activeLease;
+    if (lease == null) {
+      _sessionControlEnabled = false;
+      _sessionLease = null;
+      return;
+    }
+    _sessionLease = lease;
     _sessionControlEnabled = true;
     state = const BackgroundDeviceControlUiState();
   }

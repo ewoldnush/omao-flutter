@@ -5,6 +5,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../features/auth/application/providers/auth_providers.dart';
 import '../logging/app_logger.dart';
 import '../session/session_lifecycle.dart';
+import '../session/session_task_registry.dart';
 import 'api_client.dart';
 import 'api_endpoints.dart';
 
@@ -56,14 +57,20 @@ class SessionHeartbeat extends _$SessionHeartbeat {
 
   Future<void> _check() async {
     final lifecycle = ref.read(sessionLifecycleProvider);
-    final generation = lifecycle.generation;
-    if (!lifecycle.isActiveGeneration(generation)) return;
+    final lease = lifecycle.activeLease;
+    if (lease == null) return;
+    final registration = ref
+        .read(sessionTaskRegistryProvider)
+        .register(lease, label: 'session-heartbeat');
     try {
       await ref.read(apiClientProvider).get(ApiEndpoints.getCurrentUserInfo);
+      if (!lease.isCurrent) return;
     } catch (e) {
       // 401 is handled by AuthInterceptor → forceLogout.
       // Other errors (network, timeout) are harmless — just skip.
       AppLogger().debug('[Heartbeat] session check failed: $e');
+    } finally {
+      registration.complete();
     }
   }
 }

@@ -62,9 +62,9 @@ class BleSignalArbitrator {
   bool get isSessionOutputEnabled => _sessionOutputEnabled;
 
   /// Reopens BLE output only after a new account session is initialized.
-  void activateSessionOutput() {
+  void activateSessionOutput({int? sessionGeneration}) {
     _sessionOutputEnabled = true;
-    _sender.activateSessionOutput();
+    _sender.activateSessionOutput(sessionGeneration: sessionGeneration);
   }
 
   /// Revokes all producers and sends a best-effort zero-strength packet.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/session/session_shutdown_coordinator.dart';
+import 'package:omao_app/core/session/session_task_registry.dart';
 
 void main() {
   group('core.session.session-shutdown-coordinator', () {
@@ -91,6 +92,40 @@ void main() {
       },
     );
 
+    test(
+      'times-out-a-stalled-participant-and-completes-anonymization',
+      () async {
+        final lifecycle = SessionLifecycle();
+        addTearDown(lifecycle.dispose);
+        lifecycle.beginSession('user-1');
+        final calls = <String>[];
+        final errors = <String>[];
+        final coordinator = SessionShutdownCoordinator(
+          lifecycle: lifecycle,
+          participantTimeout: const Duration(milliseconds: 10),
+          participants: [
+            _RecordingParticipant(
+              'stalled-plugin',
+              onTerminate: (_) => Completer<void>().future,
+            ),
+            _RecordingParticipant(
+              'storage',
+              onTerminate: (_) => calls.add('storage'),
+            ),
+          ],
+          onParticipantError: (participant, _, __) {
+            errors.add(participant.sessionParticipantName);
+          },
+        );
+
+        await coordinator.terminate(SessionTerminationReason.userLogout);
+
+        expect(errors, ['stalled-plugin']);
+        expect(calls, ['storage']);
+        expect(lifecycle.snapshot.status, SessionStatus.anonymous);
+      },
+    );
+
     test('concurrent-callers-share-one-cleanup-operation', () async {
       final lifecycle = SessionLifecycle();
       addTearDown(lifecycle.dispose);
@@ -136,6 +171,34 @@ void main() {
 
       expect(calls, 0);
       expect(lifecycle.snapshot.status, SessionStatus.anonymous);
+    });
+
+    test('invalidates-registered-tasks-before-participant-cleanup', () async {
+      final lifecycle = SessionLifecycle();
+      addTearDown(lifecycle.dispose);
+      lifecycle.beginSession('user-1');
+      final lease = lifecycle.requireActiveLease();
+      final calls = <String>[];
+      final registry = SessionTaskRegistry();
+      registry.register(
+        lease,
+        label: 'pending-analysis',
+        onCancel: () => calls.add('cancel-task'),
+      );
+      final coordinator = SessionShutdownCoordinator(
+        lifecycle: lifecycle,
+        taskRegistry: registry,
+        participants: [
+          _RecordingParticipant(
+            'ble',
+            onTerminate: (_) => calls.add('stop-ble'),
+          ),
+        ],
+      );
+
+      await coordinator.terminate(SessionTerminationReason.userLogout);
+
+      expect(calls, ['cancel-task', 'stop-ble']);
     });
   });
 }

@@ -7,6 +7,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../logging/app_logger.dart';
+import '../session/session_lifecycle.dart';
 import 'ble_device_protocol.dart';
 import 'ble_platform_adapter.dart';
 import 'ble_signal_transport.dart';
@@ -37,7 +38,7 @@ class BleScanException implements Exception {
 }
 
 /// Manages BLE scanning, connection, and disconnection.
-class BleConnectionManager implements BleSignalTransport {
+class BleConnectionManager implements SessionAwareBleSignalTransport {
   static const _tag = 'BleConnectionManager';
 
   /// 连续写失败达到该次数才考虑降级，单次失败视为瞬时抖动。
@@ -62,19 +63,22 @@ class BleConnectionManager implements BleSignalTransport {
     Future<void> Function(int attempt)? recoveryDelay,
     Duration? gattOperationTimeout,
     Duration? serviceDiscoveryTimeout,
+    bool Function(int sessionGeneration)? isSessionGenerationActive,
   }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
        _signalPathRecoveryDelays =
            signalPathRecoveryDelays ?? _defaultSignalPathRecoveryDelays,
        _recoveryJitter = recoveryJitter ?? Random(),
        _recoveryDelayOverride = recoveryDelay,
        _gattOperationTimeoutOverride = gattOperationTimeout,
-       _serviceDiscoveryTimeoutOverride = serviceDiscoveryTimeout;
+       _serviceDiscoveryTimeoutOverride = serviceDiscoveryTimeout,
+       _isSessionGenerationActive = isSessionGenerationActive;
 
   final BlePlatformAdapter _platform;
   final List<Duration> _signalPathRecoveryDelays;
   final Future<void> Function(int attempt)? _recoveryDelayOverride;
   final Duration? _gattOperationTimeoutOverride;
   final Duration? _serviceDiscoveryTimeoutOverride;
+  final bool Function(int sessionGeneration)? _isSessionGenerationActive;
 
   Duration get _effectiveGattOperationTimeout =>
       _gattOperationTimeoutOverride ?? _gattOperationTimeout;
@@ -513,6 +517,31 @@ class BleConnectionManager implements BleSignalTransport {
     Uint8List payload, {
     bool isSafetyStop = false,
   }) async {
+    return _writePayload(payload, isSafetyStop: isSafetyStop);
+  }
+
+  @override
+  Future<bool> writePayloadForSession(
+    Uint8List payload, {
+    required int sessionGeneration,
+    bool isSafetyStop = false,
+  }) async {
+    return _writePayload(
+      payload,
+      isSafetyStop: isSafetyStop,
+      sessionGeneration: sessionGeneration,
+    );
+  }
+
+  Future<bool> _writePayload(
+    Uint8List payload, {
+    required bool isSafetyStop,
+    int? sessionGeneration,
+  }) async {
+    if (!isSafetyStop && !_isCurrentSessionGeneration(sessionGeneration)) {
+      AppLogger().info('$_tag: rejected stale session BLE write');
+      return false;
+    }
     if (_connectedDevice == null ||
         (!isSafetyStop && _writeCharacteristic == null)) {
       AppLogger().info(
@@ -526,6 +555,9 @@ class BleConnectionManager implements BleSignalTransport {
 
     final generation = _connectionGeneration;
     Future<bool> performWrite() async {
+      if (!isSafetyStop && !_isCurrentSessionGeneration(sessionGeneration)) {
+        return false;
+      }
       if (generation != _connectionGeneration) return false;
       final writeCharacteristic = _writeCharacteristic;
       if (writeCharacteristic == null) return false;
@@ -579,6 +611,13 @@ class BleConnectionManager implements BleSignalTransport {
       AppLogger().info('$_tag: write cancelled while disconnecting');
       return false;
     }
+  }
+
+  bool _isCurrentSessionGeneration(int? sessionGeneration) {
+    final checker = _isSessionGenerationActive;
+    return sessionGeneration == null ||
+        checker == null ||
+        checker(sessionGeneration);
   }
 
   /// 写失败不再等同于断连：先容忍瞬时抖动，达到阈值后以平台连接状态为准，
@@ -1120,7 +1159,10 @@ class _ConnectionIntent {
 
 @Riverpod(keepAlive: true)
 BleConnectionManager bleConnectionManager(Ref ref) {
-  final manager = BleConnectionManager();
+  final lifecycle = ref.watch(sessionLifecycleProvider);
+  final manager = BleConnectionManager(
+    isSessionGenerationActive: lifecycle.isActiveGeneration,
+  );
   ref.onDispose(manager.dispose);
   return manager;
 }

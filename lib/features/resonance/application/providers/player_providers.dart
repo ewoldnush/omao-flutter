@@ -1,9 +1,11 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../domain/models/audio_entry.dart';
 import '../../domain/models/player_state.dart';
@@ -18,7 +20,10 @@ part 'player_providers.g.dart';
 @Riverpod(keepAlive: true)
 AudioPlayerService audioPlayerService(Ref ref) {
   // 不随 userStorageEpoch 重建：AudioService.init 全进程只能调用一次。
-  final service = AudioPlayerService();
+  final lifecycle = ref.watch(sessionLifecycleProvider);
+  final service = AudioPlayerService(
+    isSessionGenerationActive: lifecycle.isActiveGeneration,
+  );
   ref.onDispose(() => service.dispose());
   return service;
 }
@@ -42,6 +47,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   bool _suppressAutoAdvanceOnNextCompletion = false;
   bool _sessionPlaybackEnabled = false;
+  SessionLease? _sessionLease;
 
   /// 串行化 setSource/play，避免快速切歌或后台 auto-next 与旧 play() 重叠。
   int _loadGeneration = 0;
@@ -54,11 +60,30 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     _subscriptions.clear();
   }
 
-  bool get isSessionPlaybackEnabled => _sessionPlaybackEnabled;
+  bool get isSessionPlaybackEnabled => _hasActiveSessionLease;
+
+  bool get _hasActiveSessionLease {
+    final lease = _sessionLease;
+    return _sessionPlaybackEnabled && lease != null && lease.isCurrent;
+  }
+
+  SessionLease? get _activeSessionLease {
+    final lease = _sessionLease;
+    return _sessionPlaybackEnabled && lease != null && lease.isCurrent
+        ? lease
+        : null;
+  }
+
+  bool _isCurrentLease(SessionLease lease) {
+    return _sessionPlaybackEnabled &&
+        identical(_sessionLease, lease) &&
+        lease.isCurrent;
+  }
 
   /// Clears all in-memory playback state for a terminating account session.
   Future<void> terminateSessionPlayback() async {
     _sessionPlaybackEnabled = false;
+    _sessionLease = null;
     _loadGeneration++;
     _suppressAutoAdvanceOnNextCompletion = true;
     ref.read(playlistServiceProvider).clear();
@@ -69,9 +94,18 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   /// Enables playback commands for a newly initialized account. It never
   /// restores an old playlist, source or playback position.
   void activateSessionPlayback() {
+    final lease = ref.read(sessionLifecycleProvider).activeLease;
+    if (lease == null) {
+      _sessionPlaybackEnabled = false;
+      _sessionLease = null;
+      return;
+    }
+    _sessionLease = lease;
     _sessionPlaybackEnabled = true;
     state = const PlayerState();
-    ref.read(audioPlayerServiceProvider).activateSessionPlayback();
+    ref
+        .read(audioPlayerServiceProvider)
+        .activateSessionPlayback(sessionGeneration: lease.generation);
   }
 
   @override
@@ -92,21 +126,21 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     _subscriptions.add(
       audioPlayer.playingStream.listen((playing) {
-        if (!_sessionPlaybackEnabled) return;
+        if (!_hasActiveSessionLease) return;
         state = state.copyWith(isPlaying: playing);
       }),
     );
 
     _subscriptions.add(
       audioPlayer.positionStream.listen((position) {
-        if (!_sessionPlaybackEnabled) return;
+        if (!_hasActiveSessionLease) return;
         state = state.copyWith(position: position);
       }),
     );
 
     _subscriptions.add(
       audioPlayer.durationStream.listen((duration) {
-        if (!_sessionPlaybackEnabled) return;
+        if (!_hasActiveSessionLease) return;
         if (duration != null) {
           state = state.copyWith(duration: duration);
         }
@@ -115,7 +149,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     _subscriptions.add(
       playlistSvc.playlistStream.listen((playlist) {
-        if (!_sessionPlaybackEnabled) return;
+        if (!_hasActiveSessionLease) return;
         unawaited(
           audioPlayer.setSingleTrackLooping(
             playlist.repeatMode == RepeatMode.single,
@@ -128,14 +162,14 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     _subscriptions.add(
       audioPlayer.completionStream.listen((_) {
-        if (!_sessionPlaybackEnabled) return;
+        if (!_hasActiveSessionLease) return;
         unawaited(_onTrackComplete());
       }),
     );
 
     _subscriptions.add(
       audioPlayer.playbackErrorStream.listen((error) {
-        if (!_sessionPlaybackEnabled) return;
+        if (!_hasActiveSessionLease) return;
         _suppressAutoAdvanceOnNextCompletion = true;
         unawaited(_handlePlaybackError(error));
       }),
@@ -165,7 +199,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> playEntry(AudioEntry entry, {List<AudioEntry>? context}) async {
-    if (!_sessionPlaybackEnabled) return;
+    if (_activeSessionLease == null) return;
     if (context != null) {
       await playCollectionEntry(entry, context: context, playlistTitle: '合集播放');
       return;
@@ -178,7 +212,8 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     AudioEntry entry, {
     required String playlistTitle,
   }) async {
-    if (!_sessionPlaybackEnabled) return;
+    final lease = _activeSessionLease;
+    if (lease == null) return;
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     final playlistSvc = ref.read(playlistServiceProvider);
 
@@ -192,6 +227,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       await audioPlayer.setSingleTrackLooping(
         playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
       );
+      if (!_isCurrentLease(lease)) return;
       if (!state.isPlaying) {
         await audioPlayer.play();
       }
@@ -199,6 +235,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     }
 
     await audioPlayer.initialize();
+    if (!_isCurrentLease(lease)) return;
 
     playlistSvc.playEntryFromAll(entry);
 
@@ -206,8 +243,9 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     await audioPlayer.setSingleTrackLooping(
       playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
     );
+    if (!_isCurrentLease(lease)) return;
 
-    await _loadEntry(entry, autoplay: true);
+    await _loadEntry(entry, autoplay: true, lease: lease);
   }
 
   Future<void> playCollectionEntry(
@@ -215,7 +253,8 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     required List<AudioEntry> context,
     required String playlistTitle,
   }) async {
-    if (!_sessionPlaybackEnabled) return;
+    final lease = _activeSessionLease;
+    if (lease == null) return;
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     final playlistSvc = ref.read(playlistServiceProvider);
 
@@ -225,6 +264,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       await audioPlayer.setSingleTrackLooping(
         playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
       );
+      if (!_isCurrentLease(lease)) return;
       if (!state.isPlaying) {
         await audioPlayer.play();
       }
@@ -232,18 +272,20 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     }
 
     await audioPlayer.initialize();
+    if (!_isCurrentLease(lease)) return;
     playlistSvc.playEntryFromCollection(entry, context);
 
     state = state.copyWith(playlistTitle: playlistTitle);
     await audioPlayer.setSingleTrackLooping(
       playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
     );
+    if (!_isCurrentLease(lease)) return;
 
-    await _loadEntry(entry, autoplay: true);
+    await _loadEntry(entry, autoplay: true, lease: lease);
   }
 
   Future<void> play() async {
-    if (!_sessionPlaybackEnabled) return;
+    if (_activeSessionLease == null) return;
     await ref.read(audioPlayerServiceProvider).play();
   }
 
@@ -252,12 +294,13 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> seekTo(Duration position) async {
-    if (!_sessionPlaybackEnabled) return;
+    if (_activeSessionLease == null) return;
     await ref.read(audioPlayerServiceProvider).seekTo(position);
   }
 
   Future<void> next({bool fromAutoAdvance = false}) async {
-    if (!_sessionPlaybackEnabled) return;
+    final lease = _activeSessionLease;
+    if (lease == null) return;
     final playlistSvc = ref.read(playlistServiceProvider);
     if (playlistSvc.next()) {
       final entry = playlistSvc.currentPlaylist.currentItem?.entry;
@@ -266,19 +309,21 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
           entry,
           autoplay: true,
           skipValidation: fromAutoAdvance,
+          lease: lease,
         );
       }
     }
   }
 
   Future<void> previous() async {
-    if (!_sessionPlaybackEnabled) return;
+    final lease = _activeSessionLease;
+    if (lease == null) return;
     final playlistSvc = ref.read(playlistServiceProvider);
 
     if (playlistSvc.previous()) {
       final entry = playlistSvc.currentPlaylist.currentItem?.entry;
       if (entry != null) {
-        await _loadEntry(entry, autoplay: true);
+        await _loadEntry(entry, autoplay: true, lease: lease);
       }
     }
   }
@@ -298,7 +343,8 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> playPlaylistItem(String uid) async {
-    if (!_sessionPlaybackEnabled) return;
+    final lease = _activeSessionLease;
+    if (lease == null) return;
     final playlistSvc = ref.read(playlistServiceProvider);
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     final currentUid = playlistSvc.currentPlaylist.currentItem?.uid;
@@ -317,7 +363,8 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     final entry = playlistSvc.currentPlaylist.currentItem?.entry;
     if (entry == null) return;
 
-    await _loadEntry(entry, autoplay: true);
+    if (!_isCurrentLease(lease)) return;
+    await _loadEntry(entry, autoplay: true, lease: lease);
   }
 
   Future<void> removeFromPlaylist(String uid) async {
@@ -348,7 +395,10 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     if (wasCurrent) {
       final nextEntry = nextPlaylist.currentItem?.entry;
       if (nextEntry != null) {
-        await _loadEntry(nextEntry, autoplay: wasPlaying);
+        final lease = _activeSessionLease;
+        if (lease != null) {
+          await _loadEntry(nextEntry, autoplay: wasPlaying, lease: lease);
+        }
       }
     }
   }
@@ -396,7 +446,10 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     if (wasCurrentRemoved) {
       final nextEntry = nextPlaylist.currentItem?.entry;
       if (nextEntry != null) {
-        await _loadEntry(nextEntry, autoplay: wasPlaying);
+        final lease = _activeSessionLease;
+        if (lease != null) {
+          await _loadEntry(nextEntry, autoplay: wasPlaying, lease: lease);
+        }
       }
     }
   }
@@ -427,7 +480,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> _onTrackComplete() async {
-    if (!_sessionPlaybackEnabled) return;
+    if (_activeSessionLease == null) return;
     if (_suppressAutoAdvanceOnNextCompletion) {
       _suppressAutoAdvanceOnNextCompletion = false;
       return;
@@ -465,9 +518,14 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   Future<void> _loadEntry(
     AudioEntry entry, {
     required bool autoplay,
+    required SessionLease lease,
     bool skipValidation = false,
   }) {
+    if (!_isCurrentLease(lease)) return Future<void>.value();
     final generation = ++_loadGeneration;
+    final registration = ref
+        .read(sessionTaskRegistryProvider)
+        .register(lease, label: 'audio-load');
     final previous = _loadChain;
     final gate = Completer<void>();
     _loadChain = gate.future;
@@ -479,18 +537,18 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
         } catch (_) {
           // 前一次 load 失败不阻断后续切歌。
         }
-        if (!_sessionPlaybackEnabled || generation != _loadGeneration) return;
+        if (!_isCurrentLease(lease) || generation != _loadGeneration) return;
 
         _suppressAutoAdvanceOnNextCompletion = false;
         final audioPlayer = ref.read(audioPlayerServiceProvider);
         await audioPlayer.setSource(entry, skipValidation: skipValidation);
-        if (!_sessionPlaybackEnabled || generation != _loadGeneration) return;
+        if (!_isCurrentLease(lease) || generation != _loadGeneration) return;
 
         await audioPlayer.setSingleTrackLooping(
           ref.read(playlistServiceProvider).currentPlaylist.repeatMode ==
               RepeatMode.single,
         );
-        if (!_sessionPlaybackEnabled || generation != _loadGeneration) return;
+        if (!_isCurrentLease(lease) || generation != _loadGeneration) return;
 
         if (autoplay) {
           // just_audio 的 play() 会等到曲终/pause/stop 才返回。
@@ -503,6 +561,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
         if (!gate.isCompleted) {
           gate.complete();
         }
+        registration.complete();
       }
     }();
   }

@@ -21,7 +21,9 @@ class BackgroundDeviceControlBridge {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return false;
     }
-    final result = await _channel.invokeMethod<bool>('isOverlayPermissionGranted');
+    final result = await _channel.invokeMethod<bool>(
+      'isOverlayPermissionGranted',
+    );
     return result ?? false;
   }
 
@@ -32,11 +34,13 @@ class BackgroundDeviceControlBridge {
     await _channel.invokeMethod<void>('openOverlayPermissionSettings');
   }
 
-  Future<void> showFloatingWindow() async {
+  Future<void> showFloatingWindow({required int sessionGeneration}) async {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    await _channel.invokeMethod<void>('showFloatingWindow');
+    await _channel.invokeMethod<void>('showFloatingWindow', {
+      'sessionGeneration': sessionGeneration,
+    });
   }
 
   Future<void> hideFloatingWindow() async {
@@ -46,15 +50,30 @@ class BackgroundDeviceControlBridge {
     await _channel.invokeMethod<void>('hideFloatingWindow');
   }
 
-  /// 模拟 Home 键，将 App 退到后台。
-  Future<void> moveAppToBackground() async {
+  /// Revokes [sessionGeneration] in the native host before local cleanup.
+  /// Delayed commands from this or any earlier generation are then rejected
+  /// even if Flutter later activates a newer account session.
+  Future<void> invalidateSession(int sessionGeneration) async {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    await _channel.invokeMethod<void>('moveAppToBackground');
+    await _channel.invokeMethod<void>('invalidateSession', {
+      'sessionGeneration': sessionGeneration,
+    });
+  }
+
+  /// 模拟 Home 键，将 App 退到后台。
+  Future<void> moveAppToBackground({required int sessionGeneration}) async {
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    await _channel.invokeMethod<void>('moveAppToBackground', {
+      'sessionGeneration': sessionGeneration,
+    });
   }
 
   Future<void> syncFloatingUi({
+    required int sessionGeneration,
     required String swingStatus,
     required String vibrationStatus,
     required bool isConnected,
@@ -63,6 +82,7 @@ class BackgroundDeviceControlBridge {
       return;
     }
     await _channel.invokeMethod<void>('syncFloatingUi', {
+      'sessionGeneration': sessionGeneration,
       'swingStatus': swingStatus,
       'vibrationStatus': vibrationStatus,
       'isConnected': isConnected,
@@ -79,6 +99,7 @@ class BackgroundDeviceControlBridge {
         final map = Map<String, dynamic>.from(args);
         final channel = map['channel'] as String?;
         final intensity = map['intensity'];
+        final sessionGeneration = map['sessionGeneration'];
         if (channel == null || intensity is! int) {
           return;
         }
@@ -86,10 +107,21 @@ class BackgroundDeviceControlBridge {
           BackgroundControlNativeAction.channelLevel(
             channel: channel,
             intensity: intensity,
+            sessionGeneration:
+                sessionGeneration is int ? sessionGeneration : null,
           ),
         );
       case 'onOpenAppFromFloating':
-        _actionController.add(const BackgroundControlNativeAction.openApp());
+        final args = call.arguments;
+        final generation =
+            args is Map
+                ? Map<String, dynamic>.from(args)['sessionGeneration']
+                : null;
+        _actionController.add(
+          BackgroundControlNativeAction.openApp(
+            sessionGeneration: generation is int ? generation : null,
+          ),
+        );
       case 'onOverlayPermissionGranted':
         _actionController.add(
           const BackgroundControlNativeAction.overlayPermissionGranted(),
@@ -113,9 +145,10 @@ class BackgroundControlNativeAction {
   const BackgroundControlNativeAction.channelLevel({
     required this.channel,
     required this.intensity,
+    required this.sessionGeneration,
   }) : type = BackgroundControlActionType.channelLevel;
 
-  const BackgroundControlNativeAction.openApp()
+  const BackgroundControlNativeAction.openApp({this.sessionGeneration})
     : type = BackgroundControlActionType.openApp,
       channel = null,
       intensity = null;
@@ -123,9 +156,11 @@ class BackgroundControlNativeAction {
   const BackgroundControlNativeAction.overlayPermissionGranted()
     : type = BackgroundControlActionType.overlayPermissionGranted,
       channel = null,
-      intensity = null;
+      intensity = null,
+      sessionGeneration = null;
 
   final BackgroundControlActionType type;
   final String? channel;
   final int? intensity;
+  final int? sessionGeneration;
 }

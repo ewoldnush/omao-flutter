@@ -100,5 +100,33 @@ void main() {
 
       expect(() => lifecycle.beginSession('user-2'), throwsStateError);
     });
+
+    test('session-lease-never-revalidates-after-same-user-relogin', () {
+      final lifecycle = SessionLifecycle();
+      addTearDown(lifecycle.dispose);
+      lifecycle.beginSession('user-1');
+      final oldLease = lifecycle.requireActiveLease();
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.userLogout,
+      );
+      expect(oldLease.isCurrent, isFalse);
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-1');
+      final newLease = lifecycle.requireActiveLease();
+
+      expect(oldLease.isCurrent, isFalse);
+      expect(newLease.isCurrent, isTrue);
+      expect(oldLease.userId, newLease.userId);
+      expect(oldLease.generation, isNot(newLease.generation));
+    });
+
+    test('anonymous-session-cannot-create-a-lease', () {
+      final lifecycle = SessionLifecycle();
+      addTearDown(lifecycle.dispose);
+
+      expect(lifecycle.activeLease, isNull);
+      expect(lifecycle.requireActiveLease, throwsStateError);
+    });
   });
 }

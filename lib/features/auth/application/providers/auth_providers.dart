@@ -8,6 +8,7 @@ import '../../../../core/router/app_router.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_shutdown_coordinator.dart';
+import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/storage/token_storage.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../data/auth_repository_impl.dart';
@@ -33,6 +34,7 @@ final sessionShutdownCoordinatorProvider = Provider<SessionShutdownCoordinator>(
   (ref) {
     return SessionShutdownCoordinator(
       lifecycle: ref.watch(sessionLifecycleProvider),
+      taskRegistry: ref.watch(sessionTaskRegistryProvider),
       participants: [
         ref.watch(bleOutputSessionParticipantProvider),
         ref.watch(audioSessionParticipantProvider),
@@ -81,11 +83,13 @@ class AuthNotifier extends _$AuthNotifier {
       } else if (ref.read(sessionLifecycleProvider).isActive) {
         // A refresh that no longer has a user is an auth exit, not merely a
         // UI-state update. Close outputs before clearing local account data.
+        final storageTarget =
+            ref.read(userStorageNotifierProvider.notifier).captureClearTarget();
         final termination = ref
             .read(sessionShutdownCoordinatorProvider)
             .terminate(SessionTerminationReason.forceLogout);
         state = const AsyncData(null);
-        await _completeForceLogout(termination);
+        await _completeForceLogout(termination, storageTarget: storageTarget);
         return null;
       }
 
@@ -234,6 +238,8 @@ class AuthNotifier extends _$AuthNotifier {
   Future<void> logout({bool purgeLocalData = false}) async {
     // Begin termination before waiting for any prior auth operation so the
     // output gate closes immediately when the user taps logout.
+    final storageTarget =
+        ref.read(userStorageNotifierProvider.notifier).captureClearTarget();
     final termination = ref
         .read(sessionShutdownCoordinatorProvider)
         .terminate(SessionTerminationReason.userLogout);
@@ -254,7 +260,10 @@ class AuthNotifier extends _$AuthNotifier {
         // 清理用户存储；账号注销场景需要连同本地用户目录一起清除。
         await ref
             .read(userStorageNotifierProvider.notifier)
-            .clear(deleteCurrentUserData: purgeLocalData);
+            .clear(
+              deleteCurrentUserData: purgeLocalData,
+              target: storageTarget,
+            );
       } catch (error, stackTrace) {
         AppLogger().error(
           '[Auth] user storage clear failed during logout',
@@ -303,6 +312,8 @@ class AuthNotifier extends _$AuthNotifier {
       navigator.popUntil((route) => route.isFirst);
     }
 
+    final storageTarget =
+        ref.read(userStorageNotifierProvider.notifier).captureClearTarget();
     final termination = ref
         .read(sessionShutdownCoordinatorProvider)
         .terminate(SessionTerminationReason.forceLogout);
@@ -310,11 +321,16 @@ class AuthNotifier extends _$AuthNotifier {
     // anonymous branch immediately; storage cleanup may await platform I/O.
     state = const AsyncData(null);
     unawaited(
-      _runSerializedTransition(() => _completeForceLogout(termination)),
+      _runSerializedTransition(
+        () => _completeForceLogout(termination, storageTarget: storageTarget),
+      ),
     );
   }
 
-  Future<void> _completeForceLogout(Future<void> termination) async {
+  Future<void> _completeForceLogout(
+    Future<void> termination, {
+    required UserStorageClearTarget? storageTarget,
+  }) async {
     await termination;
     try {
       await ref.read(playerStateNotifierProvider.notifier).clearPlaylist();
@@ -328,7 +344,7 @@ class AuthNotifier extends _$AuthNotifier {
     try {
       await ref
           .read(userStorageNotifierProvider.notifier)
-          .clear(deleteCurrentUserData: false);
+          .clear(deleteCurrentUserData: false, target: storageTarget);
     } catch (error, stackTrace) {
       AppLogger().error(
         '[Auth] user storage clear failed during force logout',

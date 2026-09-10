@@ -68,12 +68,50 @@ class SessionTermination {
   const SessionTermination._({
     required this.reason,
     required this.generation,
+    required this.invalidatedGeneration,
+    required this.userId,
     required this.completion,
   });
 
   final SessionTerminationReason reason;
   final int generation;
+
+  /// The active generation revoked by this termination, if there was one.
+  ///
+  /// This is intentionally distinct from [generation]: termination itself
+  /// advances the lifecycle generation before cleanup begins.
+  final int? invalidatedGeneration;
+
+  /// The account that owned the revoked generation. This is captured before
+  /// entering terminating state and must never be re-read from current auth.
+  final String? userId;
   final Future<void> completion;
+}
+
+/// Immutable capability captured by account-scoped asynchronous work.
+///
+/// A lease never becomes valid again. In particular, logging in again with
+/// the same user id creates a new generation and leaves any previous lease
+/// invalid. Consumers must check [isCurrent] after asynchronous boundaries
+/// before producing user-visible output or mutating shared user state.
+class SessionLease {
+  const SessionLease._(this._lifecycle, this.generation, this.userId);
+
+  final SessionLifecycle _lifecycle;
+  final int generation;
+  final String userId;
+
+  bool get isCurrent {
+    final snapshot = _lifecycle.snapshot;
+    return _lifecycle.isActiveGeneration(generation) &&
+        snapshot.userId == userId;
+  }
+
+  void throwIfInvalid() {
+    if (!isCurrent) {
+      throw StateError('The account session lease is no longer active');
+    }
+  }
 }
 
 /// App-wide account-session gate.
@@ -97,6 +135,23 @@ class SessionLifecycle {
   int get generation => _snapshot.generation;
 
   bool get isActive => _snapshot.isActive;
+
+  /// Returns a capability for the current account session, or null while the
+  /// app is anonymous/terminating. Callers should capture this once per
+  /// async operation rather than re-reading login state after an await.
+  SessionLease? get activeLease {
+    final userId = _snapshot.userId;
+    if (!_snapshot.isActive || userId == null) return null;
+    return SessionLease._(this, _snapshot.generation, userId);
+  }
+
+  /// Returns the active account capability or throws outside an active
+  /// session. This is appropriate for operations that must never start
+  /// anonymously.
+  SessionLease requireActiveLease() {
+    return activeLease ??
+        (throw StateError('No active account session is available'));
+  }
 
   /// True only for work created during the currently active session.
   bool isActiveGeneration(int generation) {
@@ -140,6 +195,8 @@ class SessionLifecycle {
       return SessionTermination._(
         reason: reason,
         generation: _snapshot.generation,
+        invalidatedGeneration: null,
+        userId: null,
         completion: Future<void>.value(),
       );
     }
@@ -148,6 +205,8 @@ class SessionLifecycle {
     final operation = SessionTermination._(
       reason: reason,
       generation: _snapshot.generation + 1,
+      invalidatedGeneration: _snapshot.generation,
+      userId: _snapshot.userId,
       completion: completer.future,
     );
     _inFlightTermination = _InFlightTermination(operation, completer);

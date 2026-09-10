@@ -196,6 +196,23 @@ void main() {
       expect(sender.isRunning, isTrue);
     },
   );
+
+  test(
+    'forwards-the-captured-session-generation-to-the-final-transport',
+    () async {
+      final transport = _SessionAwareFakeTransport();
+      final sender = BleSignalSender(transport, BleDeviceProtocol());
+      sender.activateSessionOutput(sessionGeneration: 42);
+      addTearDown(sender.stop);
+
+      sender.updateSignal(
+        const BleSignal(swing: 60, vibration: 40, source: SignalSource.preset),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(transport.sessionGenerations, [42]);
+    },
+  );
 }
 
 class _FakeTransport implements BleSignalTransport {
@@ -225,5 +242,20 @@ class _FakeTransport implements BleSignalTransport {
       return handler(payload, isSafetyStop: isSafetyStop);
     }
     return results.isEmpty ? true : results.removeAt(0);
+  }
+}
+
+class _SessionAwareFakeTransport extends _FakeTransport
+    implements SessionAwareBleSignalTransport {
+  final List<int> sessionGenerations = <int>[];
+
+  @override
+  Future<bool> writePayloadForSession(
+    Uint8List payload, {
+    required int sessionGeneration,
+    bool isSafetyStop = false,
+  }) async {
+    sessionGenerations.add(sessionGeneration);
+    return writePayload(payload, isSafetyStop: isSafetyStop);
   }
 }

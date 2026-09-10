@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../logging/app_logger.dart';
 import 'session_lifecycle.dart';
+import 'session_task_registry.dart';
 
 /// A service that owns user-scoped work needing explicit session cleanup.
 ///
@@ -29,14 +30,30 @@ class SessionShutdownCoordinator {
   SessionShutdownCoordinator({
     required SessionLifecycle lifecycle,
     required List<SessionParticipant> participants,
+    SessionTaskRegistry? taskRegistry,
     SessionParticipantErrorReporter? onParticipantError,
+    this.participantTimeout = const Duration(seconds: 5),
   }) : _lifecycle = lifecycle,
        _participants = List<SessionParticipant>.unmodifiable(participants),
-       _onParticipantError = onParticipantError;
+       _taskRegistry = taskRegistry,
+       _onParticipantError = onParticipantError {
+    if (participantTimeout <= Duration.zero) {
+      throw ArgumentError.value(
+        participantTimeout,
+        'participantTimeout',
+        'must be greater than zero',
+      );
+    }
+  }
 
   final SessionLifecycle _lifecycle;
   final List<SessionParticipant> _participants;
+  final SessionTaskRegistry? _taskRegistry;
   final SessionParticipantErrorReporter? _onParticipantError;
+
+  /// Bounds each cleanup step so a stalled plugin cannot trap the lifecycle
+  /// in terminating state or prevent later safety cleanup from running.
+  final Duration participantTimeout;
 
   SessionTermination? _runningTermination;
 
@@ -55,6 +72,13 @@ class SessionShutdownCoordinator {
     }
 
     _runningTermination = termination;
+    final invalidatedGeneration = termination.invalidatedGeneration;
+    if (invalidatedGeneration != null) {
+      // Never wait for a plugin/network cancellation before stopping physical
+      // output. The registry removes tasks synchronously, and any async
+      // cancellation failure is isolated within the registry.
+      unawaited(_taskRegistry?.invalidateGeneration(invalidatedGeneration));
+    }
     unawaited(_runTermination(termination));
     return termination.completion;
   }
@@ -63,7 +87,9 @@ class SessionShutdownCoordinator {
     try {
       for (final participant in _participants) {
         try {
-          await participant.terminateSession(termination);
+          await participant
+              .terminateSession(termination)
+              .timeout(participantTimeout);
         } catch (error, stackTrace) {
           _reportParticipantError(participant, error, stackTrace);
         }

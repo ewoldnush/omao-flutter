@@ -23,6 +23,7 @@ class BleSignalSender {
   // SessionLifecycle starts anonymous, so normal user output must start
   // closed and be explicitly enabled only after authentication completes.
   bool _sessionOutputEnabled = false;
+  int? _sessionGeneration;
 
   static const sendInterval = Duration(milliseconds: 200);
 
@@ -38,8 +39,9 @@ class BleSignalSender {
   bool get isSessionOutputEnabled => _sessionOutputEnabled;
 
   /// Reopens normal signal output for a newly initialized account session.
-  void activateSessionOutput() {
+  void activateSessionOutput({int? sessionGeneration}) {
     _sessionOutputEnabled = true;
+    _sessionGeneration = sessionGeneration;
   }
 
   void start() {
@@ -119,10 +121,19 @@ class BleSignalSender {
       );
       final bool written;
       try {
-        written = await _connectionManager.writePayload(
-          payload,
-          isSafetyStop: isIdle,
-        );
+        final sessionGeneration = _sessionGeneration;
+        written =
+            sessionGeneration != null &&
+                    _connectionManager is SessionAwareBleSignalTransport
+                ? await _connectionManager.writePayloadForSession(
+                  payload,
+                  sessionGeneration: sessionGeneration,
+                  isSafetyStop: isIdle,
+                )
+                : await _connectionManager.writePayload(
+                  payload,
+                  isSafetyStop: isIdle,
+                );
       } on GattCommandCancelled {
         // Disconnect can cancel a queued safety write. Treat it as an unsent
         // packet; the disconnected state will stop this sender shortly.
@@ -145,6 +156,7 @@ class BleSignalSender {
   /// only packet permitted after session termination begins.
   Future<bool> terminateSessionOutput() async {
     _sessionOutputEnabled = false;
+    _sessionGeneration = null;
     _timer?.cancel();
     _timer = null;
     _currentSignal = null;

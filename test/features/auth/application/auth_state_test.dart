@@ -449,7 +449,10 @@ class _TrackingUserStorageNotifier extends UserStorageNotifier {
   }
 
   @override
-  Future<void> clear({bool deleteCurrentUserData = false}) async {
+  Future<void> clear({
+    bool deleteCurrentUserData = false,
+    UserStorageClearTarget? target,
+  }) async {
     tracking.clearCalls += 1;
     tracking.storageClearStarted.complete();
     final blocker = tracking._storageClearBlocker;

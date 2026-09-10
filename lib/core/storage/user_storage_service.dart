@@ -19,6 +19,17 @@ final userStorageEpochProvider = StateProvider<int>((ref) => 0);
 typedef UserStorageDatabaseFactory = AppDatabase Function(File databaseFile);
 typedef UserStorageFactory = Future<UserStorageService> Function(String userId);
 
+/// Immutable local-storage target captured before session termination.
+///
+/// Cleanup code must use this instead of resolving the current account after
+/// an await, otherwise A's delayed logout could delete B's user directory.
+class UserStorageClearTarget {
+  const UserStorageClearTarget({required this.userId, required this.userRoot});
+
+  final String userId;
+  final String userRoot;
+}
+
 /// 用户存储所需的环境能力。
 ///
 /// 生产环境使用 [production]；测试可替换目录和数据库创建方式，而不改变
@@ -85,10 +96,7 @@ class UserStorageService {
     final environment = dependencies ?? UserStorageDependencies.production;
     final appDir = await environment.getDocumentsDirectory();
     final userRoot = p.join(appDir.path, 'users', userId);
-    AppLogger().info(
-      '[UserStorage] create: userId=$userId, '
-      'appDir=${appDir.path}, userRoot=$userRoot',
-    );
+    AppLogger().info('[UserStorage] create');
     final service = UserStorageService._(
       userId,
       userRoot,
@@ -110,9 +118,7 @@ class UserStorageService {
     // 打开用户专属数据库
     final dbFile = File(databasePath);
     AppLogger().info(
-      '[UserStorage] _initialize: dbPath=$databasePath, '
-      'dbExists=${await dbFile.exists()}, '
-      'importsDir=$importDirectory',
+      '[UserStorage] initialized: dbExists=${await dbFile.exists()}',
     );
     _db = _openDatabase(dbFile);
 
@@ -170,9 +176,7 @@ class UserStorageNotifier extends _$UserStorageNotifier {
   /// 尝试从 TokenStorage 恢复上次登录的用户。
   Future<void> _tryRestoreFromCache() async {
     final userId = await TokenStorage().getCurrentUserId();
-    AppLogger().info(
-      '[UserStorage] _tryRestoreFromCache: cachedUserId=$userId',
-    );
+    AppLogger().info('[UserStorage] restore from cached account');
     if (userId != null && userId.trim().isNotEmpty) {
       await switchUser(userId.trim());
     } else {
@@ -194,16 +198,11 @@ class UserStorageNotifier extends _$UserStorageNotifier {
     await _enqueueOperation(() async {
       // 相同用户则跳过，避免重复 dispose/create
       if (!force && _current != null && _current!.userId == normalizedUserId) {
-        AppLogger().info(
-          '[UserStorage] switchUser: same userId=$normalizedUserId, skipping',
-        );
+        AppLogger().info('[UserStorage] switchUser: current account unchanged');
         return;
       }
 
-      AppLogger().info(
-        '[UserStorage] switchUser: userId=$normalizedUserId, '
-        'force=$force (prev=${_current?.userId})',
-      );
+      AppLogger().info('[UserStorage] switchUser: force=$force');
 
       // 关闭旧数据库
       await _current?.dispose();
@@ -218,16 +217,22 @@ class UserStorageNotifier extends _$UserStorageNotifier {
   }
 
   /// 登出时清理。账号注销场景可额外删除当前用户的本地目录。
-  Future<void> clear({bool deleteCurrentUserData = false}) async {
+  Future<void> clear({
+    bool deleteCurrentUserData = false,
+    UserStorageClearTarget? target,
+  }) async {
     await _enqueueOperation(() async {
-      final previousUserId = _current?.userId;
-      final previousUserRoot = _current?._userRoot;
+      if (target != null &&
+          (_current?.userId != target.userId ||
+              _current?._userRoot != target.userRoot)) {
+        AppLogger().warning('[UserStorage] ignored stale clear target');
+        return;
+      }
+      final previousUserRoot = target?.userRoot ?? _current?._userRoot;
       await _current?.dispose();
       _current = null;
       state = const AsyncLoading();
-      _bumpEpoch(
-        '${deleteCurrentUserData ? 'purge' : 'clear'}:${previousUserId ?? 'none'}',
-      );
+      _bumpEpoch(deleteCurrentUserData ? 'purge' : 'clear');
 
       if (!deleteCurrentUserData ||
           previousUserRoot == null ||
@@ -239,18 +244,25 @@ class UserStorageNotifier extends _$UserStorageNotifier {
       try {
         if (await userRootDir.exists()) {
           await userRootDir.delete(recursive: true);
-          AppLogger().info(
-            '[UserStorage] deleted user root: userId=${previousUserId ?? ''}, '
-            'path=$previousUserRoot',
-          );
+          AppLogger().info('[UserStorage] deleted captured user root');
         }
       } catch (error, stackTrace) {
         AppLogger().error(
-          '[UserStorage] failed to delete user root: path=$previousUserRoot',
+          '[UserStorage] failed to delete captured user root',
           error: error,
           stackTrace: stackTrace,
         );
       }
     });
+  }
+
+  /// Captures the currently mounted user storage for a later termination.
+  UserStorageClearTarget? captureClearTarget() {
+    final current = _current;
+    if (current == null) return null;
+    return UserStorageClearTarget(
+      userId: current.userId,
+      userRoot: current._userRoot,
+    );
   }
 }
