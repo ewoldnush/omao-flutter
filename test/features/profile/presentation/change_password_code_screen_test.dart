@@ -15,6 +15,7 @@ void main() {
   testWidgets('account.password.code.screen-sends-and-submits', (tester) async {
     (String, String, String)? submitted;
     String? sentPhone;
+    final authNotifier = _SecurityOperationAuthNotifier();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -26,7 +27,7 @@ void main() {
               onSendPasswordResetCode: (phone) async => sentPhone = phone,
             ),
           ),
-          authNotifierProvider.overrideWith(_SecurityOperationAuthNotifier.new),
+          authNotifierProvider.overrideWith(() => authNotifier),
         ],
         child: const MaterialApp(home: ChangePasswordCodeScreen()),
       ),
@@ -46,6 +47,7 @@ void main() {
     await tester.pump();
 
     expect(submitted, ('13812345678', '123456', 'password-1'));
+    expect(authNotifier.forceLogoutGenerations, [1]);
   });
 
   testWidgets('account.password.code.validation-rejects-mismatch', (
@@ -79,6 +81,8 @@ void main() {
 }
 
 class _SecurityOperationAuthNotifier extends AuthNotifier {
+  final forceLogoutGenerations = <int?>[];
+
   @override
   AsyncValue<User?> build() =>
       const AsyncData(User(id: 'test-user', phone: '13812345678'));
@@ -100,5 +104,10 @@ class _SecurityOperationAuthNotifier extends AuthNotifier {
         ),
       ),
     );
+  }
+
+  @override
+  void forceLogout({int? expectedSessionGeneration}) {
+    forceLogoutGenerations.add(expectedSessionGeneration);
   }
 }

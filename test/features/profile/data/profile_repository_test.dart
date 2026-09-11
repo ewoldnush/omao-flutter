@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/session/account_security_operation_scope.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/token_storage.dart';
 import 'package:omao_app/features/profile/data/profile_repository_impl.dart';
 import 'package:omao_app/features/profile/domain/models/profile_exception.dart';
 import 'package:omao_app/features/profile/domain/models/update_check_failure.dart';
@@ -193,6 +196,7 @@ void main() {
         await _repository(adapter).changePassword(
           oldPassword: ' old-password ',
           newPassword: ' new-password ',
+          request: _capturedRequest(),
         );
 
         final request = adapter.requests.single;
@@ -212,6 +216,7 @@ void main() {
         phone: ' 13812345678 ',
         code: ' 123456 ',
         newPassword: ' new-password ',
+        request: _capturedRequest(),
       );
 
       expect(adapter.requests.single.path, '/auth/v2/forgotPwd');
@@ -227,7 +232,11 @@ void main() {
       final repository = _repository(adapter);
 
       final session = await repository.sendDeactivateCode(' 13812345678 ');
-      await repository.deactivateAccount(session: session, code: ' 654321 ');
+      await repository.deactivateAccount(
+        session: session,
+        code: ' 654321 ',
+        request: _capturedRequest(),
+      );
 
       expect(adapter.requests[0].path, '/auth/sendCancelCode');
       expect(adapter.requests[1].path, '/auth/cancel');
@@ -316,6 +325,18 @@ ApiClient _client(RecordingHttpAdapter adapter) {
   final dio = Dio(BaseOptions(responseType: ResponseType.json))
     ..httpClientAdapter = adapter;
   return ApiClient(dio);
+}
+
+CapturedAuthRequest _capturedRequest() {
+  final lifecycle = SessionLifecycle()..beginSession('test-user');
+  return AccountSecurityOperationScope(
+    type: AccountSecurityOperationType.passwordChange,
+    lease: lifecycle.requireActiveLease(),
+    credentials: const TokenClearTarget(
+      userId: 'test-user',
+      token: 'token-test',
+    ),
+  ).capturedRequest();
 }
 
 ResponseBody _jsonResponse(Map<String, dynamic> body, {int statusCode = 200}) {

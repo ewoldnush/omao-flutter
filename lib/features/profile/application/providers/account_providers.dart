@@ -16,23 +16,26 @@ class ChangePasswordNotifier extends _$ChangePasswordNotifier {
     required String oldPassword,
     required String newPassword,
   }) async {
+    final auth = ref.read(authNotifierProvider.notifier);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
-      await ref
-          .read(authNotifierProvider.notifier)
-          .runAccountSecurityOperation(
-            type: AccountSecurityOperationType.passwordChange,
-            operation: (scope) async {
-              await ref
-                  .read(profileRepositoryProvider)
-                  .changePassword(
-                    oldPassword: oldPassword,
-                    newPassword: newPassword,
-                    options: scope.requestOptions(),
-                  );
-              scope.throwIfInvalid();
-            },
-          );
+      await auth.runAccountSecurityOperation(
+        type: AccountSecurityOperationType.passwordChange,
+        operation: (scope) async {
+          await ref
+              .read(profileRepositoryProvider)
+              .changePassword(
+                oldPassword: oldPassword,
+                newPassword: newPassword,
+                request: scope.capturedRequest(),
+              );
+          scope.throwIfInvalid();
+          // Password changes invalidate the current session by policy.
+          // This starts the synchronous output gate before this operation
+          // releases the auth queue; cleanup runs immediately afterwards.
+          auth.forceLogout(expectedSessionGeneration: scope.lease.generation);
+        },
+      );
     });
     return !state.hasError;
   }
@@ -42,24 +45,24 @@ class ChangePasswordNotifier extends _$ChangePasswordNotifier {
     required String code,
     required String newPassword,
   }) async {
+    final auth = ref.read(authNotifierProvider.notifier);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
-      await ref
-          .read(authNotifierProvider.notifier)
-          .runAccountSecurityOperation(
-            type: AccountSecurityOperationType.passwordChange,
-            operation: (scope) async {
-              await ref
-                  .read(profileRepositoryProvider)
-                  .changePasswordByCode(
-                    phone: phone,
-                    code: code,
-                    newPassword: newPassword,
-                    options: scope.requestOptions(),
-                  );
-              scope.throwIfInvalid();
-            },
-          );
+      await auth.runAccountSecurityOperation(
+        type: AccountSecurityOperationType.passwordChange,
+        operation: (scope) async {
+          await ref
+              .read(profileRepositoryProvider)
+              .changePasswordByCode(
+                phone: phone,
+                code: code,
+                newPassword: newPassword,
+                request: scope.capturedRequest(),
+              );
+          scope.throwIfInvalid();
+          auth.forceLogout(expectedSessionGeneration: scope.lease.generation);
+        },
+      );
     });
     return !state.hasError;
   }
@@ -85,7 +88,7 @@ class DeactivateAccountNotifier extends _$DeactivateAccountNotifier {
                     .deactivateAccount(
                       session: session,
                       code: code,
-                      options: scope.requestOptions(),
+                      request: scope.capturedRequest(),
                     ),
           );
     });

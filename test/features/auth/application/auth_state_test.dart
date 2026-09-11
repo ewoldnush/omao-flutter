@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/session/account_security_operation_scope.dart';
@@ -99,7 +98,7 @@ void main() {
             operation: (scope) async {
               expect(scope.credentials.userId, 'user-1');
               expect(scope.credentials.token, 'token-user-1');
-              final options = scope.requestOptions();
+              final options = scope.capturedRequest().options;
               expect(options.headers?['satoken'], 'token-user-1');
               operationStarted.complete();
               await finishOperation.future;
@@ -145,7 +144,7 @@ void main() {
           operation: (scope) async {
             operationStarted.complete();
             await continueOperation.future;
-            scope.requestOptions();
+            scope.capturedRequest();
           },
         );
     await operationStarted.future;
@@ -364,7 +363,10 @@ void main() {
         .read(authNotifierProvider.notifier)
         .deactivateAccount(
           submitDeactivation: (scope) async {
-            expect(scope.requestOptions().headers?['satoken'], 'token-user-1');
+            expect(
+              scope.capturedRequest().options.headers?['satoken'],
+              'token-user-1',
+            );
             await TokenStorage().saveToken('token-user-2');
             await TokenStorage().saveCurrentUserId('user-2');
             submitted = true;
@@ -387,6 +389,60 @@ void main() {
     expect(repository.logoutCalls, 1);
     expect(await TokenStorage().getToken(), 'token-user-2');
   });
+
+  test(
+    'auth.account-deactivation.failure-keeps-login-queued-and-preserves-relogin-token',
+    () async {
+      await TokenStorage().saveToken('token-user-1');
+      await TokenStorage().saveCurrentUserId('user-1');
+      final tracking = _Tracking()..blockStorageClear();
+      final requestStarted = Completer<void>();
+      final requestFailure = Completer<void>();
+      final repository = _FakeAuthRepository(
+        currentUsers: [signedInUser],
+        loginUser: switchedUser,
+        loginToken: 'token-user-2',
+      );
+      final container = _container(repository, tracking);
+      addTearDown(container.dispose);
+      await _waitForInitialAuth(container);
+
+      final deactivation = container
+          .read(authNotifierProvider.notifier)
+          .deactivateAccount(
+            submitDeactivation: (scope) async {
+              expect(
+                scope.capturedRequest().options.headers?['satoken'],
+                'token-user-1',
+              );
+              requestStarted.complete();
+              await requestFailure.future;
+            },
+          );
+      await requestStarted.future;
+
+      final login = container
+          .read(authNotifierProvider.notifier)
+          .loginWithCode(phone: '13912345678', code: '123456');
+      await Future<void>.delayed(Duration.zero);
+      expect(repository.loginCalls, 0);
+
+      // Same-account re-login is also a new credential generation. The old
+      // deactivation cleanup must not remove this replacement token.
+      await TokenStorage().saveToken('token-user-1-new');
+      requestFailure.completeError(StateError('deactivate timeout'));
+      await tracking.storageClearStarted.future;
+      expect(await TokenStorage().getToken(), 'token-user-1-new');
+      expect(repository.loginCalls, 0);
+
+      tracking.finishStorageClear();
+      await expectLater(deactivation, throwsA(isA<StateError>()));
+      await login;
+
+      expect(repository.loginCalls, 1);
+      expect(await TokenStorage().getToken(), 'token-user-2');
+    },
+  );
 
   test(
     'auth.account-switch.terminates-old-session-before-activating-new-one',
@@ -658,13 +714,13 @@ class _FakeAuthRepository implements AuthRepository {
   @override
   Future<void> setupPassword({
     required String password,
-    Options? options,
+    required CapturedAuthRequest request,
   }) async {}
 
   @override
   Future<VerificationResult> verifyIdentity({
     required String name,
     required String idNumber,
-    Options? options,
+    required CapturedAuthRequest request,
   }) async => verificationResult;
 }

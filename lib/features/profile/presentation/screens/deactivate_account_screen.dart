@@ -444,7 +444,7 @@ class _DeactivateAccountScreenState
                 .deactivateAccount(
                   session: session,
                   code: _codeController.text,
-                  options: scope.requestOptions(),
+                  request: scope.capturedRequest(),
                 ),
       );
     } catch (e) {

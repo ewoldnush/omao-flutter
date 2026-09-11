@@ -16,10 +16,21 @@ enum AccountSecurityOperationType {
   identityUpdate,
 }
 
+/// An opaque request capability produced only by an
+/// [AccountSecurityOperationScope].
+///
+/// Security repositories accept this type rather than a nullable generic
+/// [Options], so callers cannot accidentally fall back to ambient credentials.
+class CapturedAuthRequest {
+  const CapturedAuthRequest._(this.options);
+
+  final Options options;
+}
+
 /// Immutable capability for a sensitive account operation.
 ///
 /// The scope is captured before the operation crosses an asynchronous
-/// boundary. Requests must be built with [requestOptions], and callers must
+/// boundary. Requests must be built with [capturedRequest], and callers must
 /// call [throwIfInvalid] after every await before changing local/UI state.
 /// A scope never becomes valid again: a re-login of the same user has a new
 /// [SessionLease] generation.
@@ -48,14 +59,17 @@ class AccountSecurityOperationScope {
 
   void throwIfInvalid() => lease.throwIfInvalid();
 
-  /// Builds options that force this request to use the frozen credentials.
+  /// Builds a request capability that forces this request to use frozen
+  /// credentials.
   ///
   /// This validates the lease immediately before dispatch, so a request is
   /// not sent once the originating session has already been terminated.
-  Options requestOptions({Options? base}) {
+  CapturedAuthRequest capturedRequest({Options? base}) {
     if (!allowsTerminatedRequestDispatch) {
       throwIfInvalid();
     }
-    return AuthInterceptor.withCapturedCredentials(credentials, base: base);
+    return CapturedAuthRequest._(
+      AuthInterceptor.withCapturedCredentials(credentials, base: base),
+    );
   }
 }

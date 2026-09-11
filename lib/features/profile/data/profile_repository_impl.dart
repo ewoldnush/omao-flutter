@@ -9,6 +9,7 @@ import '../../../core/error/omao_exception.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/session/account_security_operation_scope.dart';
 import '../../../core/storage/token_storage.dart';
 import '../domain/models/profile_exception.dart';
 import '../domain/models/app_version.dart';
@@ -144,7 +145,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
   Future<void> changePassword({
     required String oldPassword,
     required String newPassword,
-    Options? options,
+    required CapturedAuthRequest request,
   }) async {
     final previousValue = oldPassword.trim();
     final nextValue = newPassword.trim();
@@ -169,7 +170,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'newPwd': nextValue,
           'confirmPassword': nextValue,
         },
-        options: options,
+        options: request.options,
       );
       _ensurePasswordChangeSuccess(json);
     } on DioException catch (e) {
@@ -196,7 +197,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
     required String phone,
     required String code,
     required String newPassword,
-    Options? options,
+    required CapturedAuthRequest request,
   }) async {
     final phoneValue = phone.trim();
     final codeValue = code.trim();
@@ -228,7 +229,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'code': codeValue,
           'newPwd': passwordValue,
         },
-        options: options,
+        options: request.options,
       );
       _ensurePasswordChangeSuccess(json);
     } on DioException catch (e) {
@@ -447,7 +448,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
   Future<void> deactivateAccount({
     required CancellationSession session,
     required String code,
-    Options? options,
+    required CapturedAuthRequest request,
   }) async {
     final codeValue = code.trim();
     if (codeValue.isEmpty) {
@@ -470,7 +471,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
       final json = await _apiClient.post(
         ApiEndpoints.deactivateAccount,
         data: payload,
-        options: options,
+        options: request.options,
       );
       ensureApiSuccess(json, fallbackMessage: '注销失败，请重试');
     } on DioException catch (error) {

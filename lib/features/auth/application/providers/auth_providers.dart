@@ -235,7 +235,10 @@ class AuthNotifier extends _$AuthNotifier {
       operation: (scope) async {
         await ref
             .read(authRepositoryProvider)
-            .setupPassword(password: password, options: scope.requestOptions());
+            .setupPassword(
+              password: password,
+              request: scope.capturedRequest(),
+            );
         scope.throwIfInvalid();
       },
     );
@@ -542,7 +545,7 @@ class AuthNotifier extends _$AuthNotifier {
             .verifyIdentity(
               name: name,
               idNumber: idNumber,
-              options: scope.requestOptions(),
+              request: scope.capturedRequest(),
             );
         scope.throwIfInvalid();
         return result;

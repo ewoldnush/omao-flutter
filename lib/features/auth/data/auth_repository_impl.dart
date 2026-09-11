@@ -4,6 +4,7 @@ import '../../../core/logging/app_logger.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/network/interceptors/auth_interceptor.dart';
+import '../../../core/session/account_security_operation_scope.dart';
 import '../../../core/storage/token_storage.dart';
 import '../domain/models/auth_exception.dart';
 import '../domain/models/user.dart';
@@ -98,11 +99,11 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<void> setupPassword({
     required String password,
-    Options? options,
+    required CapturedAuthRequest request,
   }) async {
     await _postWithBody(ApiEndpoints.setupPassword, {
       'password': password,
-    }, options: options);
+    }, options: request.options);
   }
 
   @override
@@ -119,7 +120,7 @@ class AuthRepositoryImpl implements AuthRepository {
   Future<VerificationResult> verifyIdentity({
     required String name,
     required String idNumber,
-    Options? options,
+    required CapturedAuthRequest request,
   }) async {
     // 服务端 @RequestBody —— 必须走 JSON body，不能用 queryParameters。
     // 另外：服务端所有非 200 结果都是 Result.error(code, ...)，
@@ -134,7 +135,7 @@ class AuthRepositoryImpl implements AuthRepository {
           'residentIdCardName': name,
           // auditCheck/modify 服务端用于区分补充认证场景，默认不传即可
         },
-        options: options,
+        options: request.options,
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.connectionTimeout ||
