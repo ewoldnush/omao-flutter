@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:omao_app/features/profile/domain/models/app_version.dart';
 import 'package:omao_app/features/profile/domain/models/cancellation_session.dart';
 import 'package:omao_app/features/profile/domain/models/profile.dart';
@@ -35,6 +36,7 @@ class FakeProfileRepository implements ProfileRepository {
   Future<void> changePassword({
     required String oldPassword,
     required String newPassword,
+    Options? options,
   }) async => onChangePassword?.call(oldPassword, newPassword);
 
   @override
@@ -42,6 +44,7 @@ class FakeProfileRepository implements ProfileRepository {
     required String phone,
     required String code,
     required String newPassword,
+    Options? options,
   }) async => onChangePasswordByCode?.call(phone, code, newPassword);
 
   @override
@@ -53,6 +56,7 @@ class FakeProfileRepository implements ProfileRepository {
   Future<void> deactivateAccount({
     required CancellationSession session,
     required String code,
+    Options? options,
   }) async => onDeactivateAccount?.call(session, code);
 
   @override

@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/router/app_router.dart';
 import '../../../../core/network/api_client.dart';
+import '../../../../core/session/account_security_operation_scope.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_shutdown_coordinator.dart';
 import '../../../../core/session/session_task_registry.dart';
@@ -49,12 +50,6 @@ class AuthNotifier extends _$AuthNotifier {
   /// clearing the old account before a subsequent login is allowed to save
   /// credentials for the new one.
   Future<void> _transitionTail = Future<void>.value();
-
-  // Account deactivation closes the lifecycle before the confirmation flow
-  // invokes logout. Keep the already-captured cleanup targets so logout does
-  // not attempt to reconstruct them from an anonymous/current session.
-  UserStorageClearTarget? _preparedStorageTarget;
-  Future<TokenClearTarget?>? _preparedTokenTarget;
 
   @override
   AsyncValue<User?> build() {
@@ -235,7 +230,15 @@ class AuthNotifier extends _$AuthNotifier {
   }
 
   Future<void> setupPassword(String password) async {
-    await ref.read(authRepositoryProvider).setupPassword(password: password);
+    await runAccountSecurityOperation<void>(
+      type: AccountSecurityOperationType.passwordChange,
+      operation: (scope) async {
+        await ref
+            .read(authRepositoryProvider)
+            .setupPassword(password: password, options: scope.requestOptions());
+        scope.throwIfInvalid();
+      },
+    );
     final current = state.valueOrNull;
     if (current != null) {
       state = AsyncData(current.copyWith(needsPasswordSetup: false));
@@ -251,10 +254,8 @@ class AuthNotifier extends _$AuthNotifier {
   Future<void> logout({bool purgeLocalData = false}) async {
     // Begin termination before waiting for any prior auth operation so the
     // output gate closes immediately when the user taps logout.
-    final storageTarget =
-        _captureCurrentStorageTarget() ?? _takePreparedStorageTarget();
-    final tokenTarget =
-        _takePreparedTokenTarget() ?? TokenStorage().captureClearTarget();
+    final storageTarget = _captureCurrentStorageTarget();
+    final tokenTarget = TokenStorage().captureClearTarget();
     final termination = ref
         .read(sessionShutdownCoordinatorProvider)
         .terminate(SessionTerminationReason.userLogout);
@@ -304,14 +305,110 @@ class AuthNotifier extends _$AuthNotifier {
     });
   }
 
-  /// Stops all account-scoped output before sending the account cancellation
-  /// request. The caller must always follow with [logout], even on failure.
-  Future<void> beginAccountDeactivation() {
-    _preparedStorageTarget = _captureCurrentStorageTarget();
-    _preparedTokenTarget = TokenStorage().captureClearTarget();
-    return ref
+  /// Owns the full account-deactivation transaction.
+  ///
+  /// Local output is closed synchronously, while the auth transition remains
+  /// locked until the cancellation request, server logout and scoped cleanup
+  /// have all finished. The request gets frozen credentials for the revoked
+  /// session; it never reads the token of a subsequently logged-in account.
+  Future<void> deactivateAccount({
+    required Future<void> Function(AccountSecurityOperationScope scope)
+    submitDeactivation,
+  }) {
+    final lifecycle = ref.read(sessionLifecycleProvider);
+    final lease = lifecycle.requireActiveLease();
+    final storageTarget = _captureCurrentStorageTarget();
+    final credentialsFuture = TokenStorage().captureClearTarget();
+    final termination = ref
         .read(sessionShutdownCoordinatorProvider)
         .terminate(SessionTerminationReason.accountDeactivation);
+
+    return _runSerializedTransition(() async {
+      final credentials = await credentialsFuture;
+      if (credentials == null || credentials.userId != lease.userId) {
+        throw StateError(
+          'The account deactivation credentials are no longer available',
+        );
+      }
+      if (storageTarget == null) {
+        throw StateError(
+          'The account deactivation storage scope is unavailable',
+        );
+      }
+
+      final scope = AccountSecurityOperationScope(
+        type: AccountSecurityOperationType.accountDeactivation,
+        lease: lease,
+        credentials: credentials,
+        storageTarget: storageTarget,
+        allowsTerminatedRequestDispatch: true,
+      );
+      try {
+        await submitDeactivation(scope);
+      } finally {
+        await termination;
+        await _clearCapturedStorage(storageTarget, deleteCurrentUserData: true);
+        try {
+          await ref
+              .read(authRepositoryProvider)
+              .logout(credentials: credentials);
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '[Auth] repository logout failed after account deactivation',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+        await _clearCapturedToken(credentials);
+        state = const AsyncData(null);
+      }
+    });
+  }
+
+  /// Runs a sensitive account operation with credentials bound to the active
+  /// session that initiated it.
+  ///
+  /// This reserves the authentication transition queue before awaiting token
+  /// storage. A queued login/logout therefore cannot replace credentials while
+  /// the operation is being prepared or submitted. If the active session
+  /// changes before dispatch, the operation fails closed and sends no request.
+  /// Callers must use [AccountSecurityOperationScope.requestOptions] for every
+  /// protected request and re-check the scope after their own async work.
+  Future<T> runAccountSecurityOperation<T>({
+    required AccountSecurityOperationType type,
+    bool captureStorageTarget = false,
+    required Future<T> Function(AccountSecurityOperationScope scope) operation,
+  }) {
+    final lifecycle = ref.read(sessionLifecycleProvider);
+    final lease = lifecycle.requireActiveLease();
+    final storageTarget =
+        captureStorageTarget ? _captureCurrentStorageTarget() : null;
+    final credentialsFuture = TokenStorage().captureClearTarget();
+
+    return _runSerializedTransition(() async {
+      final credentials = await credentialsFuture;
+      if (credentials == null ||
+          credentials.userId != lease.userId ||
+          !lease.isCurrent) {
+        throw StateError(
+          'The account security operation scope is no longer available',
+        );
+      }
+      if (captureStorageTarget && storageTarget == null) {
+        throw StateError(
+          'The account security storage scope is no longer available',
+        );
+      }
+
+      return operation(
+        AccountSecurityOperationScope(
+          type: type,
+          lease: lease,
+          credentials: credentials,
+          storageTarget: storageTarget,
+        ),
+      );
+    });
   }
 
   /// Called by the network interceptor when the server returns 401 or
@@ -393,18 +490,6 @@ class AuthNotifier extends _$AuthNotifier {
         .captureClearTarget(context);
   }
 
-  UserStorageClearTarget? _takePreparedStorageTarget() {
-    final target = _preparedStorageTarget;
-    _preparedStorageTarget = null;
-    return target;
-  }
-
-  Future<TokenClearTarget?>? _takePreparedTokenTarget() {
-    final target = _preparedTokenTarget;
-    _preparedTokenTarget = null;
-    return target;
-  }
-
   Future<void> _clearCapturedStorage(
     UserStorageClearTarget? target, {
     bool deleteCurrentUserData = false,
@@ -449,9 +534,20 @@ class AuthNotifier extends _$AuthNotifier {
     required String name,
     required String idNumber,
   }) async {
-    final result = await ref
-        .read(authRepositoryProvider)
-        .verifyIdentity(name: name, idNumber: idNumber);
+    final result = await runAccountSecurityOperation<VerificationResult>(
+      type: AccountSecurityOperationType.identityUpdate,
+      operation: (scope) async {
+        final result = await ref
+            .read(authRepositoryProvider)
+            .verifyIdentity(
+              name: name,
+              idNumber: idNumber,
+              options: scope.requestOptions(),
+            );
+        scope.throwIfInvalid();
+        return result;
+      },
+    );
 
     if (result.status == VerificationStatus.verified) {
       // 先本地标记已认证，下游立即生效

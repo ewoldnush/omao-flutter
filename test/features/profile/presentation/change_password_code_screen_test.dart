@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/session/account_security_operation_scope.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/token_storage.dart';
+import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
+import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:omao_app/features/profile/application/providers/profile_providers.dart';
 import 'package:omao_app/features/profile/presentation/screens/change_password_code_screen.dart';
 
@@ -21,6 +26,7 @@ void main() {
               onSendPasswordResetCode: (phone) async => sentPhone = phone,
             ),
           ),
+          authNotifierProvider.overrideWith(_SecurityOperationAuthNotifier.new),
         ],
         child: const MaterialApp(home: ChangePasswordCodeScreen()),
       ),
@@ -70,4 +76,29 @@ void main() {
     expect(find.text('两次输入的密码不一致'), findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
   });
+}
+
+class _SecurityOperationAuthNotifier extends AuthNotifier {
+  @override
+  AsyncValue<User?> build() =>
+      const AsyncData(User(id: 'test-user', phone: '13812345678'));
+
+  @override
+  Future<T> runAccountSecurityOperation<T>({
+    required AccountSecurityOperationType type,
+    bool captureStorageTarget = false,
+    required Future<T> Function(AccountSecurityOperationScope scope) operation,
+  }) {
+    final lifecycle = SessionLifecycle()..beginSession('test-user');
+    return operation(
+      AccountSecurityOperationScope(
+        type: type,
+        lease: lifecycle.requireActiveLease(),
+        credentials: const TokenClearTarget(
+          userId: 'test-user',
+          token: 'token-test',
+        ),
+      ),
+    );
+  }
 }

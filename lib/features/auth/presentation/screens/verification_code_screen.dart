@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
+import '../../../../core/network/interceptors/auth_interceptor.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/pin_code_input.dart';
@@ -103,6 +104,7 @@ class _VerificationCodeScreenState
               .post(
                 ApiEndpoints.forgotPwdSendCode,
                 data: {'mobile': widget.phone},
+                options: AuthInterceptor.withoutCredentials(),
               );
           if (!isApiSuccess(json)) {
             final msg = '${json['message'] ?? ''}'.trim();
@@ -181,13 +183,12 @@ class _VerificationCodeScreenState
     }
 
     try {
-      final json = await ref.read(apiClientProvider).post(
+      final json = await ref
+          .read(apiClientProvider)
+          .post(
             ApiEndpoints.forgotPwd,
-            data: {
-              'mobile': widget.phone,
-              'code': code,
-              'newPwd': newPassword,
-            },
+            data: {'mobile': widget.phone, 'code': code, 'newPwd': newPassword},
+            options: AuthInterceptor.withoutCredentials(),
           );
       if (!isApiSuccess(json)) {
         final msg = '${json['message'] ?? json['msg'] ?? ''}'.trim();
@@ -365,8 +366,7 @@ class _VerificationCodeScreenState
                                     onTap: _remaining > 0 ? null : _resend,
                                     child: ExcludeSemantics(
                                       child: GestureDetector(
-                                        onTap:
-                                            _remaining > 0 ? null : _resend,
+                                        onTap: _remaining > 0 ? null : _resend,
                                         child: Text(
                                           _remaining > 0
                                               ? '$_remaining 秒后再次发送'
@@ -374,8 +374,7 @@ class _VerificationCodeScreenState
                                           maxLines: 1,
                                           overflow: TextOverflow.visible,
                                           style: TextStyle(
-                                            fontSize:
-                                                _isRegisterFlow ? 12 : 13,
+                                            fontSize: _isRegisterFlow ? 12 : 13,
                                             fontWeight: FontWeight.w600,
                                             color:
                                                 _remaining > 0

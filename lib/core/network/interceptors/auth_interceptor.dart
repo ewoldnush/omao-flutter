@@ -11,6 +11,16 @@ class AuthInterceptor extends Interceptor {
   /// be silently rewritten with B's token after B logs in.
   static const capturedCredentialsExtraKey = 'capturedAuthCredentials';
 
+  /// Marks a public credential-recovery request that must never inherit an
+  /// already logged-in account's token.
+  static const unauthenticatedRequestExtraKey = 'unauthenticatedRequest';
+
+  static Options withoutCredentials({Options? base}) {
+    return (base ?? Options()).copyWith(
+      extra: {...?base?.extra, unauthenticatedRequestExtraKey: true},
+    );
+  }
+
   final TokenStorage _tokenStorage;
   final int? Function()? currentSessionGeneration;
   final void Function(int sessionGeneration)? onForceLogout;
@@ -24,6 +34,26 @@ class AuthInterceptor extends Interceptor {
     this.currentSessionGeneration,
     this.onForceLogout,
   });
+
+  /// Attaches credentials captured from a specific account session.
+  ///
+  /// Security-sensitive requests must use this instead of depending on the
+  /// interceptor's later read of the ambient token.  The extra marker also
+  /// ensures [onRequest] cannot replace these headers after another account
+  /// logs in.
+  static Options withCapturedCredentials(
+    TokenClearTarget credentials, {
+    Options? base,
+  }) {
+    return (base ?? Options()).copyWith(
+      headers: {
+        ...?base?.headers,
+        'satoken': credentials.token,
+        'Cookie': 'satoken=${credentials.token}',
+      },
+      extra: {...?base?.extra, capturedCredentialsExtraKey: credentials},
+    );
+  }
 
   /// Clears the per-session 401 de-duplication marker after a new login.
   void beginSession(int generation) {
@@ -40,6 +70,10 @@ class AuthInterceptor extends Interceptor {
     final sessionGeneration = currentSessionGeneration?.call();
     if (sessionGeneration != null) {
       options.extra[_sessionGenerationKey] = sessionGeneration;
+    }
+    if (options.extra[unauthenticatedRequestExtraKey] == true) {
+      handler.next(options);
+      return;
     }
     final capturedCredentials = options.extra[capturedCredentialsExtraKey];
     if (capturedCredentials is TokenClearTarget) {

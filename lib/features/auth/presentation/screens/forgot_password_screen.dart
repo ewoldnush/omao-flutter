@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
+import '../../../../core/network/interceptors/auth_interceptor.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../domain/models/auth_exception.dart';
@@ -58,14 +59,13 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
           .post(
             ApiEndpoints.forgotPwdSendCode,
             data: {'mobile': _phoneDigits},
+            options: AuthInterceptor.withoutCredentials(),
           );
       if (!isApiSuccess(json)) {
         final respCode = json['code'] as int?;
         final msg = json['message'] as String? ?? '';
         // 未注册手机号或系统异常，统一提示手机号错误
-        if (msg.contains('系统异常') ||
-            msg.contains('未注册') ||
-            respCode == 500) {
+        if (msg.contains('系统异常') || msg.contains('未注册') || respCode == 500) {
           throw const AuthException(
             code: AuthErrorCode.invalidPhone,
             message: '手机号码错误，请重新输入',

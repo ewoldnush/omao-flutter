@@ -9,7 +9,7 @@ import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
-import '../../application/providers/profile_providers.dart';
+import '../../application/providers/account_providers.dart';
 
 class ChangePasswordScreen extends ConsumerWidget {
   const ChangePasswordScreen({super.key});
@@ -269,12 +269,13 @@ class _OriginalPasswordScreenState
       return;
     }
     try {
-      await ref
-          .read(profileRepositoryProvider)
+      final succeeded = await ref
+          .read(changePasswordNotifierProvider.notifier)
           .changePassword(
             oldPassword: _oldPasswordController.text,
             newPassword: _newPasswordController.text,
           );
+      if (!succeeded) return;
       if (!mounted) return;
       await showOmaoSuccessDialog(
         context,

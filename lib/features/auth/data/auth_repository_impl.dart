@@ -96,8 +96,13 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<void> setupPassword({required String password}) async {
-    await _postWithBody(ApiEndpoints.setupPassword, {'password': password});
+  Future<void> setupPassword({
+    required String password,
+    Options? options,
+  }) async {
+    await _postWithBody(ApiEndpoints.setupPassword, {
+      'password': password,
+    }, options: options);
   }
 
   @override
@@ -114,6 +119,7 @@ class AuthRepositoryImpl implements AuthRepository {
   Future<VerificationResult> verifyIdentity({
     required String name,
     required String idNumber,
+    Options? options,
   }) async {
     // 服务端 @RequestBody —— 必须走 JSON body，不能用 queryParameters。
     // 另外：服务端所有非 200 结果都是 Result.error(code, ...)，
@@ -128,6 +134,7 @@ class AuthRepositoryImpl implements AuthRepository {
           'residentIdCardName': name,
           // auditCheck/modify 服务端用于区分补充认证场景，默认不传即可
         },
+        options: options,
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.connectionTimeout ||
@@ -225,15 +232,7 @@ class AuthRepositoryImpl implements AuthRepository {
         options:
             credentials == null
                 ? null
-                : Options(
-                  headers: {
-                    'satoken': credentials.token,
-                    'Cookie': 'satoken=${credentials.token}',
-                  },
-                  extra: {
-                    AuthInterceptor.capturedCredentialsExtraKey: credentials,
-                  },
-                ),
+                : AuthInterceptor.withCapturedCredentials(credentials),
       );
     } catch (_) {
       // Server logout is best effort. Local cleanup is handled by AuthNotifier
@@ -301,10 +300,11 @@ class AuthRepositoryImpl implements AuthRepository {
 
   Future<Map<String, dynamic>> _postWithBody(
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    Options? options,
+  }) async {
     try {
-      final json = await _apiClient.post(path, data: body);
+      final json = await _apiClient.post(path, data: body, options: options);
       final code = json['code'] as int?;
 
       if (code == 200 || code == 0) return json;
