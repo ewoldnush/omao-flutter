@@ -55,6 +55,7 @@ void main() {
         '断开连接',
       );
       await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
+      await $.waitForSemanticsIdEnabled(SemanticsIds.controllerSwingStrength);
       $.expectSemanticsIdEnabled(
         SemanticsIds.controllerSwingStrength,
         enabled: true,
@@ -162,15 +163,12 @@ void main() {
       );
       await $.waitForSemanticsId(swingPageOne);
 
-      final pageViews = find.byType(PageView);
-      await $.tester.drag(pageViews.at(0), const Offset(-280, 0));
-      await $.tester.pump(const Duration(milliseconds: 300));
+      await _swipePageView($, pageViewIndex: 0);
       $.expectSemanticsIdSelected(swingPageOne, selected: true);
 
       await _ensureControllerTargetVisible($, vibrationPageOne);
       await $.waitForSemanticsId(vibrationPageOne);
-      await $.tester.drag(pageViews.at(1), const Offset(-280, 0));
-      await $.tester.pump(const Duration(milliseconds: 300));
+      await _swipePageView($, pageViewIndex: 1);
       $.expectSemanticsIdSelected(vibrationPageOne, selected: true);
     },
     skip: skipUnlessHome,
@@ -204,85 +202,26 @@ void main() {
   );
 
   patrolTest(
-    'controller.basic.08: selected waveform pages and items persist after returning',
-    ($) async {
-      const selectedPage = 1;
-      const selectedItem = 1;
-      await _launchConnectedController($);
-
-      await _switchToWaveformPage($, pageViewIndex: 0, page: selectedPage);
-      await _selectWaveform($, 'swing', selectedPage, selectedItem);
-      $.expectSemanticsIdSelected(
-        SemanticsIds.controllerWaveformItemFor(
-          'swing',
-          selectedPage,
-          selectedItem,
-        ),
-        selected: true,
-      );
-
-      await _scrollControllerToEnd($);
-      await _switchToWaveformPage($, pageViewIndex: 1, page: selectedPage);
-      await _selectWaveform($, 'vibration', selectedPage, selectedItem);
-      $.expectSemanticsIdSelected(
-        SemanticsIds.controllerWaveformItemFor(
-          'vibration',
-          selectedPage,
-          selectedItem,
-        ),
-        selected: true,
-      );
-
-      await $.tapById(SemanticsIds.controllerScreenBack);
-      await $.waitForSemanticsId(SemanticsIds.homeMenuController);
-      await $.tapById(SemanticsIds.homeMenuController);
-
-      final swingPage = SemanticsIds.controllerWaveformPageFor(
-        'swing',
-        selectedPage,
-      );
-      await $.waitForSemanticsId(swingPage);
-      $.expectSemanticsIdSelected(swingPage, selected: true);
-      $.expectSemanticsIdSelected(
-        SemanticsIds.controllerWaveformItemFor(
-          'swing',
-          selectedPage,
-          selectedItem,
-        ),
-        selected: true,
-      );
-
-      await _scrollControllerToEnd($);
-      final vibrationPage = SemanticsIds.controllerWaveformPageFor(
-        'vibration',
-        selectedPage,
-      );
-      await $.waitForSemanticsId(vibrationPage);
-      $.expectSemanticsIdSelected(vibrationPage, selected: true);
-      $.expectSemanticsIdSelected(
-        SemanticsIds.controllerWaveformItemFor(
-          'vibration',
-          selectedPage,
-          selectedItem,
-        ),
-        selected: true,
-      );
-    },
-    skip: skipUnlessHome,
-  );
-
-  patrolTest(
-    'controller.basic.09: selected strengths persist after configuration and returning',
+    'controller.basic.08: selected waveform pages, items and strengths persist after re-entering controller',
     ($) async {
       await _launchConnectedController($);
+
+      await _selectSecondPageWaveform(
+        $,
+        channel: 'swing',
+        itemIndex: 1,
+      );
       await _selectStrength(
         $,
         SemanticsIds.controllerSwingStrength,
         index: 2,
         expectedValue: '中',
       );
-
-      await _scrollControllerToEnd($);
+      await _selectSecondPageWaveform(
+        $,
+        channel: 'vibration',
+        itemIndex: 1,
+      );
       await _selectStrength(
         $,
         SemanticsIds.controllerVibrationStrength,
@@ -290,22 +229,50 @@ void main() {
         expectedValue: '强',
       );
 
-      await $.tapById(SemanticsIds.controllerVibrationWaveformSettings);
+      await _leaveAndReenterController($);
+      _expectPersistedControllerSelection($);
+    },
+    skip: skipUnlessHome,
+  );
+
+  patrolTest(
+    'controller.basic.09: strengths persist after canceling common waveform configuration and re-entering controller',
+    ($) async {
+      await _launchConnectedController($);
+
+      await _selectSecondPageWaveform(
+        $,
+        channel: 'swing',
+        itemIndex: 1,
+      );
+      await _selectStrength(
+        $,
+        SemanticsIds.controllerSwingStrength,
+        index: 2,
+        expectedValue: '中',
+      );
+      await _selectSecondPageWaveform(
+        $,
+        channel: 'vibration',
+        itemIndex: 1,
+      );
+      await _selectStrength(
+        $,
+        SemanticsIds.controllerVibrationStrength,
+        index: 3,
+        expectedValue: '强',
+      );
+
+      // 上一步选择震动强度会停在第二张卡片；摇摆的配置入口位于页面顶部。
+      // 通用的 scrollUntil 辅助只向下滚动，因此这里明确回到顶部。
+      await _scrollControllerToStart($);
+      await $.waitForSemanticsId(SemanticsIds.controllerSwingWaveformSettings);
+      await $.tapById(SemanticsIds.controllerSwingWaveformSettings);
       await $.waitForSemanticsId('controller.waveform.edit.cancel');
       await $.tapById('controller.waveform.edit.cancel');
-      await $.waitForSemanticsId(SemanticsIds.controllerVibrationStrength);
 
-      await $.tester.ensureVisible(
-        $.semanticsId(SemanticsIds.controllerScreenBack),
-      );
-      await $.tapById(SemanticsIds.controllerScreenBack);
-      await $.waitForSemanticsId(SemanticsIds.homeMenuController);
-      await $.tapById(SemanticsIds.homeMenuController);
-
-      await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
-      _expectStrengthValue($, SemanticsIds.controllerSwingStrength, '中');
-      await _scrollControllerToEnd($);
-      _expectStrengthValue($, SemanticsIds.controllerVibrationStrength, '强');
+      await _leaveAndReenterController($);
+      _expectPersistedControllerSelection($);
     },
     skip: skipUnlessHome,
   );
@@ -321,7 +288,20 @@ Future<void> _launchConnectedController(PatrolIntegrationTester $) async {
   await ControllerSeed.seedBinding(container);
   await $.tapById(SemanticsIds.homeMenuController);
   await $.waitForSemanticsId(SemanticsIds.controllerConnectionStatus);
+  final deadline = DateTime.now().add(const Duration(seconds: 10));
+  while (DateTime.now().isBefore(deadline)) {
+    if ($.semanticsIdLabel(SemanticsIds.controllerConnectionStatus) ==
+        '设备已连接') {
+      break;
+    }
+    await $.tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(
+    $.semanticsIdLabel(SemanticsIds.controllerConnectionStatus),
+    '设备已连接',
+  );
   await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
+  await $.waitForSemanticsIdEnabled(SemanticsIds.controllerSwingStrength);
 }
 
 Future<void> _selectWaveform(
@@ -330,26 +310,75 @@ Future<void> _selectWaveform(
   int page,
   int index,
 ) async {
-  await $.tapById(SemanticsIds.controllerWaveformItemFor(channel, page, index));
+  final identifier = SemanticsIds.controllerWaveformItemFor(
+    channel,
+    page,
+    index,
+  );
+  // PageView 会保留相邻页的语义节点，因此「finder 找到」不表示该项已经
+  // 位于当前命中区域。先让外层纵向滚动容器把目标露出，再交给 Patrol 点击。
+  await $.scrollUntilSemanticsIdVisible(identifier, _controllerScrollable($));
+  await $.tapById(identifier);
   await $.tester.pump(const Duration(milliseconds: 300));
 }
 
-Future<void> _switchToWaveformPage(
+Future<void> _selectSecondPageWaveform(
+  PatrolIntegrationTester $, {
+  required String channel,
+  required int itemIndex,
+}) async {
+  final pageIdentifier = SemanticsIds.controllerWaveformPageFor(channel, 1);
+  await $.scrollUntilSemanticsIdVisible(
+    pageIdentifier,
+    _controllerScrollable($),
+  );
+  await $.tapById(pageIdentifier);
+  // 生产组件使用 200ms 的 PageController 动画；动画完成后再寻找第二页内容。
+  await $.tester.pump(const Duration(milliseconds: 300));
+  $.expectSemanticsIdSelected(pageIdentifier, selected: true);
+
+  await _selectWaveform($, channel, 1, itemIndex);
+  $.expectSemanticsIdSelected(
+    SemanticsIds.controllerWaveformItemFor(channel, 1, itemIndex),
+    selected: true,
+  );
+}
+
+Future<void> _leaveAndReenterController(PatrolIntegrationTester $) async {
+  await $.scrollUntilSemanticsIdVisible(
+    SemanticsIds.controllerScreenBack,
+    _controllerScrollable($),
+  );
+  await $.tapById(SemanticsIds.controllerScreenBack);
+  await $.waitForSemanticsId(SemanticsIds.homeMenuController);
+  await $.tapById(SemanticsIds.homeMenuController);
+  await $.waitForSemanticsId(SemanticsIds.controllerConnectionStatus);
+  await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
+}
+
+void _expectPersistedControllerSelection(PatrolIntegrationTester $) {
+  for (final channel in ['swing', 'vibration']) {
+    $.expectSemanticsIdSelected(
+      SemanticsIds.controllerWaveformPageFor(channel, 1),
+      selected: true,
+    );
+    $.expectSemanticsIdSelected(
+      SemanticsIds.controllerWaveformItemFor(channel, 1, 1),
+      selected: true,
+    );
+  }
+  _expectStrengthValue($, SemanticsIds.controllerSwingStrength, '中');
+  _expectStrengthValue($, SemanticsIds.controllerVibrationStrength, '强');
+}
+
+Future<void> _swipePageView(
   PatrolIntegrationTester $, {
   required int pageViewIndex,
-  required int page,
 }) async {
   final pageView = find.byType(PageView).at(pageViewIndex);
   await $.tester.ensureVisible(pageView);
-  await $.tester.pump();
   await $.tester.drag(pageView, const Offset(-280, 0));
   await $.tester.pump(const Duration(milliseconds: 300));
-  await $.waitForSemanticsId(
-    SemanticsIds.controllerWaveformPageFor(
-      pageViewIndex == 0 ? 'swing' : 'vibration',
-      page,
-    ),
-  );
 }
 
 Future<void> _ensureControllerTargetVisible(
@@ -369,7 +398,8 @@ Future<void> _selectStrength(
   required int index,
   required String expectedValue,
 }) async {
-  await $.waitForSemanticsId(identifier);
+  await $.scrollUntilSemanticsIdVisible(identifier, _controllerScrollable($));
+  await $.waitForSemanticsIdEnabled(identifier);
   final rect = $.tester.getRect($.semanticsId(identifier));
   final dx = index == 3 ? rect.right - 4 : rect.left + rect.width * (index / 3);
   await $.tester.tapAt(Offset(dx, rect.top + 20));
@@ -390,16 +420,25 @@ void _expectStrengthValue(
 }
 
 Future<void> _scrollControllerToEnd(PatrolIntegrationTester $) async {
-  await $.waitForSemanticsId(SemanticsIds.controllerContentScroll);
-  final scrollable = find.descendant(
+  await $.scrollToEnd(_controllerScrollable($));
+}
+
+Future<void> _scrollControllerToStart(PatrolIntegrationTester $) async {
+  final scrollable = _controllerScrollable($);
+  expect(scrollable, findsOneWidget);
+  final state = $.tester.state<ScrollableState>(scrollable);
+  state.position.jumpTo(state.position.minScrollExtent);
+  await $.tester.pump();
+}
+
+Finder _controllerScrollable(PatrolIntegrationTester $) {
+  return find.descendant(
     of: $.semanticsId(SemanticsIds.controllerContentScroll),
     matching: find.byWidgetPredicate(
       (widget) =>
           widget is Scrollable && widget.axisDirection == AxisDirection.down,
     ),
   );
-  expect(scrollable, findsOneWidget);
-  await $.scrollToEnd(scrollable);
 }
 
 class _FakeConnectedBleManager extends BleConnectionManager {
@@ -418,6 +457,9 @@ class _FakeConnectedBleManager extends BleConnectionManager {
   @override
   Stream<BleConnectionState> get connectionStateStream =>
       _connectionStates.stream;
+
+  @override
+  BleConnectionState get connectionState => BleConnectionState.ready;
 
   @override
   Stream<Map<String, dynamic>> get deviceInfoStream => _deviceInfos.stream;

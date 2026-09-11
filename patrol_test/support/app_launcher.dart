@@ -4,11 +4,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/app.dart';
 import 'package:omao_app/core/storage/app_storage.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
 import 'patrol_extensions.dart';
 import 'semantics_ids.dart';
+import 'fake_auth.dart';
+import 'fake_api_client.dart';
 
 /// Patrol 测试用 `--dart-define` 键名（与 `lib/core/router/app_router.dart` 一致，仅 debug 生效）。
 abstract final class PatrolDartDefines {
@@ -182,11 +187,19 @@ abstract final class PatrolAppLauncher {
       DeviceOrientation.portraitUp,
     ]);
 
-    final container = ProviderContainer(overrides: overrides);
+    // 主页 bypass 不会写入 token。显式替换认证仓库，避免测试设备残留的
+    // 凭据在 OmaoApp 挂载后触发真实认证恢复，并终止刚预置的 Patrol 会话。
+    final effectiveOverrides = <Override>[
+      if (activateTestUser) fakeAuthOverride().override,
+      if (activateTestUser)
+        apiClientProvider.overrideWithValue(PatrolOfflineApiClient()),
+      ...overrides,
+    ];
+    final container = ProviderContainer(overrides: effectiveOverrides);
     addTearDown(container.dispose);
 
     if (activateTestUser) {
-      await _activateTestUser(container);
+      await _prepareTestUserStorage(container);
     }
 
     await $.pumpWidgetAndSettle(
@@ -195,6 +208,13 @@ abstract final class PatrolAppLauncher {
         child: const OmaoApp(),
       ),
     );
+
+    if (activateTestUser) {
+      // 认证初始化已经在真 App 的挂载阶段完成；现在再打开会话门控，避免
+      // 初始化异步任务覆盖测试的已连接 BLE 状态。
+      _activateTestSession(container);
+      await $.tester.pump();
+    }
 
     return container;
   }
@@ -211,10 +231,22 @@ abstract final class PatrolAppLauncher {
   /// 就会炸穿。
   ///
   /// [switchUser] 是纯本地操作（建目录 + 打开 Drift 库），不依赖网络与真实登录。
-  static Future<void> _activateTestUser(ProviderContainer container) async {
+  static Future<void> _prepareTestUserStorage(
+    ProviderContainer container,
+  ) async {
     await container
         .read(userStorageNotifierProvider.notifier)
         .switchUser(testUserId);
+  }
+
+  static void _activateTestSession(ProviderContainer container) {
+    // 正常登录会在用户目录切换完成后打开会话门控（见 AuthNotifier）。
+    // Patrol 的 bypass 登录不经过该路径；不补上它，依赖会话租约的控制器连接
+    // 流会刻意把即使已连接的测试 BLE 管理器也当作未连接。
+    container.read(sessionLifecycleProvider).beginSession(testUserId);
+    // 同样打开登录后才启用的信号输出门控，使强度和正在播放的波形断言
+    // 使用与真实认证完成相同的状态。
+    container.read(signalModeNotifierProvider.notifier).activateSessionOutput();
   }
 
   /// 把「首次引导类」标记预置成已看过，让用例跑在老用户状态上。

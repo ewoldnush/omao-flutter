@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/storage/token_storage.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:omao_app/features/auth/domain/models/verification_result.dart';
@@ -78,7 +79,7 @@ class FakeAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> logout() async {}
+  Future<void> logout({TokenClearTarget? credentials}) async {}
 
   /// 返回 null 至关重要：`AuthNotifier._init()` 启动时会调它，
   /// 一旦返回非空用户，路由守卫会立刻把测试从注册页重定向到首页。

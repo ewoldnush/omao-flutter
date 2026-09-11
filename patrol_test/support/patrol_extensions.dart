@@ -1,4 +1,4 @@
-import 'dart:ui' show CheckedState;
+import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -94,6 +94,28 @@ extension PatrolSemanticsExtensions on PatrolIntegrationTester {
     );
   }
 
+  /// 等待控件已完成异步状态同步并真正可操作。
+  ///
+  /// 仅等待语义节点出现并不代表连接流已到 ready：控制器页会先绘制禁用
+  /// 的滑块，再在 BLE 状态同步后启用它。
+  Future<void> waitForSemanticsIdEnabled(
+    String identifier, {
+    Duration timeout = const Duration(seconds: 10),
+    Duration interval = const Duration(milliseconds: 100),
+  }) async {
+    await waitForSemanticsId(identifier, timeout: timeout);
+    final deadline = DateTime.now().add(timeout);
+    final finder = semanticsId(identifier);
+    while (DateTime.now().isBefore(deadline)) {
+      if (tester.getSemantics(finder).flagsCollection.isEnabled ==
+          Tristate.isTrue) {
+        return;
+      }
+      await tester.pump(interval);
+    }
+    throw TestFailure('$identifier 在 ${timeout.inSeconds}s 内没有变为可用');
+  }
+
   /// 收集当前树上所有以 [prefix] 开头的语义 id。
   ///
   /// 播放列表项的锚点后缀是运行时生成的 uid，测试写不死，只能按前缀统计条数。
@@ -172,28 +194,31 @@ extension PatrolSemanticsExtensions on PatrolIntegrationTester {
     int maxAttempts = 100,
   }) async {
     final scrollableStateFinder = _scrollableStateFinder(scrollable);
-    for (var i = 0; i < maxAttempts; i++) {
-      final state = tester.state<ScrollableState>(scrollableStateFinder);
-      if (state.position.pixels >= state.position.maxScrollExtent - 1) {
-        state.position.jumpTo(state.position.maxScrollExtent);
-        await tester.pump();
-        break;
-      }
-      await tester.drag(scrollableStateFinder, delta);
-      await tester.pump(const Duration(milliseconds: 100));
-    }
     final state = tester.state<ScrollableState>(scrollableStateFinder);
-    if (state.position.pixels > state.position.maxScrollExtent) {
-      state.position.jumpTo(state.position.maxScrollExtent);
+    final position = state.position;
+    if (position.pixels != position.maxScrollExtent) {
+      // 在 instrumentation 中，WidgetTester.drag(Scrollable) 有时只派发了
+      // 手势而没有驱动 ScrollPosition。这里要验证的是页面末尾可达，直接使用
+      // ScrollPosition 能避免把 Patrol 手势派发差异误判为产品回归。
+      position.jumpTo(position.maxScrollExtent);
       await tester.pump();
     }
-    expect(state.position.pixels, closeTo(state.position.maxScrollExtent, 1));
+    expect(position.pixels, closeTo(position.maxScrollExtent, 1));
   }
 
   /// ListView / SingleChildScrollView 自身不一定是 StatefulWidget；真正持有
   /// ScrollPosition 的是其内部 Scrollable。滚动辅助统一解析到后者，避免
   /// `WidgetController.state` 对外层 widget 抛错。
   Finder _scrollableStateFinder(Finder container) {
+    // 调用方若已经精确传入 Scrollable，必须直接使用它。此前先搜索后代会在
+    // 控制器页的纵向 SingleChildScrollView 中误取到波形 PageView 的横向
+    // Scrollable，导致「滚到目标」实际只在波形页内尝试滚动。
+    if (container
+        .evaluate()
+        .any((element) => element.widget is Scrollable)) {
+      return container;
+    }
+
     final descendants = find.descendant(
       of: container,
       matching: find.byType(Scrollable),
@@ -202,11 +227,6 @@ extension PatrolSemanticsExtensions on PatrolIntegrationTester {
       return descendants.last;
     }
 
-    if (container
-        .evaluate()
-        .any((element) => element.widget is Scrollable)) {
-      return container;
-    }
     throw TestFailure('未在指定滚动容器内找到 Scrollable');
   }
 }

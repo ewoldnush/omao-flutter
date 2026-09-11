@@ -451,6 +451,7 @@ Future<void> _selectStrength(
   String? expectedValue,
 }) async {
   await $.waitForSemanticsId(identifier);
+  await $.waitForSemanticsIdEnabled(identifier);
   final rect = $.tester.getRect($.semanticsId(identifier));
   final dx = index == 3 ? rect.right - 4 : rect.left + rect.width * (index / 3);
   await $.tester.tapAt(Offset(dx, rect.top + 20));
@@ -562,6 +563,9 @@ class _FakeConnectedBleManager extends BleConnectionManager {
   @override
   Stream<BleConnectionState> get connectionStateStream =>
       _connectionStates.stream;
+
+  @override
+  BleConnectionState get connectionState => BleConnectionState.ready;
 
   @override
   Stream<Map<String, dynamic>> get deviceInfoStream => _deviceInfos.stream;
