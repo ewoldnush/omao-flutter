@@ -208,6 +208,7 @@ void main() {
       await $.tapById(SemanticsIds.homeMenuResonance);
 
       // 播放列表里有内容后 mini player 才从 idle 变为可交互
+      await _waitForMiniPlayerReady($);
       await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
 
       await $.waitForSemanticsId(SemanticsIds.resonancePlaylistRepeatMode);
@@ -255,6 +256,7 @@ void main() {
       await $.tapById(SemanticsIds.homeMenuResonance);
 
       // 只要播放列表有当前项，封面就可点；不需要真的在播放。
+      await _waitForMiniPlayerReady($);
       await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
 
       await $.waitForSemanticsId(SemanticsIds.resonancePlayerPlayPause);
@@ -277,6 +279,7 @@ void main() {
       await PlaylistSeed.seed(container, count: 3);
 
       await $.tapById(SemanticsIds.homeMenuResonance);
+      await _waitForMiniPlayerReady($);
       await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
       await $.waitForSemanticsId(SemanticsIds.resonancePlaylistRepeatMode);
 
@@ -631,11 +634,13 @@ void main() {
       ];
       for (final mode in modes) {
         await _seedPlayablePlaylist($, container);
+        await _setRepeatModeForTest($, container, mode);
+        // 切换到 shuffle 会保留当前曲目、但重排其余曲目；必须在模式生效后
+        // 再读取「下一首」，不能沿用切换前的顺序。
         final playlist =
             container.read(playlistServiceProvider).currentPlaylist;
         final playingUid = playlist.currentItem!.uid;
         final expectedNextUid = playlist.items[playlist.currentIndex + 1].uid;
-        await _setRepeatModeForTest($, container, mode);
         await _startPlaylistItem($, container, playingUid);
 
         await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerPlaylist);
@@ -911,6 +916,12 @@ Future<void> _startPlaylistItem(
   ProviderContainer container,
   String uid,
 ) async {
+  final notifier = container.read(playerStateNotifierProvider.notifier);
+  expect(
+    notifier.isSessionPlaybackEnabled,
+    isTrue,
+    reason: '测试前置：Patrol 测试用户必须完成播放器会话初始化',
+  );
   // 正常用户先从音声列表起播，playAllEntry 已完成 initialize；本用例直接预置
   // 纯内存播放列表，需补上同一前置，否则 setSource 会访问未初始化的 audioHandler。
   await container
@@ -936,8 +947,7 @@ Future<void> _startPlaylistItem(
     playlistService.playItem(pivot);
     await $.tester.pump(const Duration(milliseconds: 100));
   }
-  await container
-      .read(playerStateNotifierProvider.notifier)
+  await notifier
       .playPlaylistItem(uid)
       .timeout(
         const Duration(seconds: 20),
@@ -955,6 +965,14 @@ Future<void> _startPlaylistItem(
     isPlaying: true,
     reason: '测试前置：目标曲目未能开始播放',
   );
+}
+
+/// PlaylistService 的广播流会异步驱动 PlayerStateNotifier；只有该状态写入后
+/// mini player 才会从 idle 变成可点击。不能在刚 seed 完就直接 tap，否则 Patrol
+/// 会点击一个存在但 disabled 的语义节点，点击自然不会打开任何页面。
+Future<void> _waitForMiniPlayerReady(PatrolIntegrationTester $) async {
+  await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerPlaylist);
+  await $.waitForSemanticsIdEnabled(SemanticsIds.resonanceMiniPlayerPlaylist);
 }
 
 /// [PlayerStateNotifier] 启动时会异步恢复持久化播放模式。若直接设内存状态，

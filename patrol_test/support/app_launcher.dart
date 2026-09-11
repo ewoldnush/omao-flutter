@@ -7,6 +7,7 @@ import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
@@ -247,6 +248,12 @@ abstract final class PatrolAppLauncher {
     // 同样打开登录后才启用的信号输出门控，使强度和正在播放的波形断言
     // 使用与真实认证完成相同的状态。
     container.read(signalModeNotifierProvider.notifier).activateSessionOutput();
+    // 与 AuthNotifier 的真实登录完成路径保持一致。否则 PlaylistService 虽能
+    // 收到「加入当前播放列表」，PlayerStateNotifier 会因没有有效会话租约而忽略
+    // 该流，mini player 仍显示「无播放」，播放列表入口也不会打开。
+    container
+        .read(playerStateNotifierProvider.notifier)
+        .activateSessionPlayback();
   }
 
   /// 把「首次引导类」标记预置成已看过，让用例跑在老用户状态上。
