@@ -16,7 +16,13 @@ class AuthInterceptor extends Interceptor {
   static const unauthenticatedRequestExtraKey = 'unauthenticatedRequest';
 
   static Options withoutCredentials({Options? base}) {
+    final headers = Map<String, dynamic>.from(base?.headers ?? const {});
+    headers.removeWhere((name, _) {
+      final normalizedName = name.toLowerCase();
+      return normalizedName == 'satoken' || normalizedName == 'cookie';
+    });
     return (base ?? Options()).copyWith(
+      headers: headers,
       extra: {...?base?.extra, unauthenticatedRequestExtraKey: true},
     );
   }

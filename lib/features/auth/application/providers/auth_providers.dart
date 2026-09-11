@@ -375,7 +375,7 @@ class AuthNotifier extends _$AuthNotifier {
   /// storage. A queued login/logout therefore cannot replace credentials while
   /// the operation is being prepared or submitted. If the active session
   /// changes before dispatch, the operation fails closed and sends no request.
-  /// Callers must use [AccountSecurityOperationScope.requestOptions] for every
+  /// Callers must use [AccountSecurityOperationScope.capturedRequest] for every
   /// protected request and re-check the scope after their own async work.
   Future<T> runAccountSecurityOperation<T>({
     required AccountSecurityOperationType type,
