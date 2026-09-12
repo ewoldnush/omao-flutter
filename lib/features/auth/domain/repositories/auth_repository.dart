@@ -1,3 +1,4 @@
+import '../../../../core/session/account_security_operation_scope.dart';
 import '../models/user.dart';
 import '../models/verification_result.dart';
 import '../../../../core/storage/token_storage.dart';
@@ -20,7 +21,10 @@ abstract class AuthRepository {
   });
 
   /// 首次设置密码（验证码登录后）
-  Future<void> setupPassword({required String password});
+  Future<void> setupPassword({
+    required String password,
+    required CapturedAuthRequest request,
+  });
 
   /// 发送验证码
   Future<void> sendVerificationCode(String phone, {bool isRegister = false});
@@ -29,6 +33,7 @@ abstract class AuthRepository {
   Future<VerificationResult> verifyIdentity({
     required String name,
     required String idNumber,
+    required CapturedAuthRequest request,
   });
 
   /// 登出

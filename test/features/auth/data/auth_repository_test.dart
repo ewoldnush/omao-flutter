@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/interceptors/auth_interceptor.dart';
+import 'package:omao_app/core/session/account_security_operation_scope.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/token_storage.dart';
 import 'package:omao_app/features/auth/data/auth_repository_impl.dart';
 import 'package:omao_app/features/auth/domain/models/auth_exception.dart';
@@ -155,15 +157,27 @@ void main() {
             'data': {'isAdult': false},
           }),
         ),
-      ).verifyIdentity(name: '小猫', idNumber: '123456789012345678');
+      ).verifyIdentity(
+        name: '小猫',
+        idNumber: '123456789012345678',
+        request: _capturedRequest(),
+      );
       final verified = await _repository(
         RecordingHttpAdapter((_) => _jsonResponse({'code': 1008})),
-      ).verifyIdentity(name: '小猫', idNumber: '123456789012345678');
+      ).verifyIdentity(
+        name: '小猫',
+        idNumber: '123456789012345678',
+        request: _capturedRequest(),
+      );
       final failed = await _repository(
         RecordingHttpAdapter(
           (_) => _jsonResponse({'code': 1004, 'message': '身份不一致'}),
         ),
-      ).verifyIdentity(name: '小猫', idNumber: '123456789012345678');
+      ).verifyIdentity(
+        name: '小猫',
+        idNumber: '123456789012345678',
+        request: _capturedRequest(),
+      );
 
       expect(underage.status, VerificationStatus.underage);
       expect(verified.status, VerificationStatus.verified);
@@ -243,6 +257,18 @@ AuthRepositoryImpl _repository(
     dio.interceptors.add(AuthInterceptor(TokenStorage()));
   }
   return AuthRepositoryImpl(ApiClient(dio), TokenStorage());
+}
+
+CapturedAuthRequest _capturedRequest() {
+  final lifecycle = SessionLifecycle()..beginSession('test-user');
+  return AccountSecurityOperationScope(
+    type: AccountSecurityOperationType.identityUpdate,
+    lease: lifecycle.requireActiveLease(),
+    credentials: const TokenClearTarget(
+      userId: 'test-user',
+      token: 'token-test',
+    ),
+  ).capturedRequest();
 }
 
 ResponseBody _jsonResponse(Map<String, dynamic> body, {int statusCode = 200}) {

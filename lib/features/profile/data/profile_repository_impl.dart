@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -9,6 +9,7 @@ import '../../../core/error/omao_exception.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/session/account_security_operation_scope.dart';
 import '../../../core/storage/token_storage.dart';
 import '../domain/models/profile_exception.dart';
 import '../domain/models/app_version.dart';
@@ -144,6 +145,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
   Future<void> changePassword({
     required String oldPassword,
     required String newPassword,
+    required CapturedAuthRequest request,
   }) async {
     final previousValue = oldPassword.trim();
     final nextValue = newPassword.trim();
@@ -168,6 +170,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'newPwd': nextValue,
           'confirmPassword': nextValue,
         },
+        options: request.takeOptions(),
       );
       _ensurePasswordChangeSuccess(json);
     } on DioException catch (e) {
@@ -194,6 +197,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
     required String phone,
     required String code,
     required String newPassword,
+    required CapturedAuthRequest request,
   }) async {
     final phoneValue = phone.trim();
     final codeValue = code.trim();
@@ -225,6 +229,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'code': codeValue,
           'newPwd': passwordValue,
         },
+        options: request.takeOptions(),
       );
       _ensurePasswordChangeSuccess(json);
     } on DioException catch (e) {
@@ -373,11 +378,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           ]),
         );
         final appStoreUrl = _normalizeOptionalString(
-          _readField(data, const [
-            'appStoreUrl',
-            'iosUrl',
-            'storeUrl',
-          ]),
+          _readField(data, const ['appStoreUrl', 'iosUrl', 'storeUrl']),
         );
         final changelog = _normalizeOptionalString(
           _readField(data, const ['changelog']),
@@ -447,6 +448,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
   Future<void> deactivateAccount({
     required CancellationSession session,
     required String code,
+    required CapturedAuthRequest request,
   }) async {
     final codeValue = code.trim();
     if (codeValue.isEmpty) {
@@ -469,6 +471,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
       final json = await _apiClient.post(
         ApiEndpoints.deactivateAccount,
         data: payload,
+        options: request.takeOptions(),
       );
       ensureApiSuccess(json, fallbackMessage: '注销失败，请重试');
     } on DioException catch (error) {
@@ -688,9 +691,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
     List<String> resourceKeys,
   ) async {
     final result = <String, String?>{for (final key in resourceKeys) key: null};
-    AppLogger().info(
-      '[ResourceInfo] request keys=${resourceKeys.join(', ')}',
-    );
+    AppLogger().info('[ResourceInfo] request keys=${resourceKeys.join(', ')}');
     try {
       final json = await _apiClient.post(
         ApiEndpoints.resourceInfosByKeys,
@@ -787,8 +788,10 @@ class ProfileRepositoryImpl implements ProfileRepository {
     if (trimmed.startsWith('data:image')) {
       return 'base64-data-uri';
     }
-    if (RegExp(r'\.(png|jpe?g|gif|webp|bmp)$', caseSensitive: false)
-        .hasMatch(trimmed)) {
+    if (RegExp(
+      r'\.(png|jpe?g|gif|webp|bmp)$',
+      caseSensitive: false,
+    ).hasMatch(trimmed)) {
       return 'uploaded-file-name';
     }
     return 'text';

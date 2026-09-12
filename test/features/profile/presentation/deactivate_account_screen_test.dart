@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/session/account_security_operation_scope.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/token_storage.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:omao_app/features/profile/application/providers/profile_providers.dart';
@@ -119,8 +122,20 @@ class _LogoutTrackingNotifier extends AuthNotifier {
       const AsyncData(User(id: 'user-1', phone: '13812345678'));
 
   @override
-  Future<void> logout({bool purgeLocalData = false}) async => onLogout?.call();
-
   @override
-  Future<void> beginAccountDeactivation() async {}
+  Future<void> deactivateAccount({
+    required Future<void> Function(AccountSecurityOperationScope scope)
+    submitDeactivation,
+  }) async {
+    final lifecycle = SessionLifecycle()..beginSession('user-1');
+    await submitDeactivation(
+      AccountSecurityOperationScope(
+        type: AccountSecurityOperationType.accountDeactivation,
+        lease: lifecycle.requireActiveLease(),
+        credentials: const TokenClearTarget(userId: 'user-1', token: 'token-1'),
+        allowsTerminatedRequestDispatch: true,
+      ),
+    );
+    onLogout?.call();
+  }
 }

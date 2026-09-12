@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -437,16 +437,16 @@ class _DeactivateAccountScreenState
       }
 
       final auth = ref.read(authNotifierProvider.notifier);
-      await auth.beginAccountDeactivation();
-      try {
-        await ref
-            .read(profileRepositoryProvider)
-            .deactivateAccount(session: session, code: _codeController.text);
-      } finally {
-        // A failed cancellation request must not reactivate local output or
-        // retain this account's session data.
-        await auth.logout(purgeLocalData: true);
-      }
+      await auth.deactivateAccount(
+        submitDeactivation:
+            (scope) => ref
+                .read(profileRepositoryProvider)
+                .deactivateAccount(
+                  session: session,
+                  code: _codeController.text,
+                  request: scope.capturedRequest(),
+                ),
+      );
     } catch (e) {
       if (!mounted) return;
       _showMessage(e.errorDisplayMessage);

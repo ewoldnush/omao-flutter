@@ -9,6 +9,7 @@ import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../shared/widgets/purple_gradient_button.dart';
 import '../../../../shared/widgets/verification_code_input.dart';
+import '../../application/providers/account_providers.dart';
 import '../../application/providers/profile_providers.dart';
 
 class ChangePasswordCodeScreen extends ConsumerStatefulWidget {
@@ -194,13 +195,14 @@ class _ChangePasswordCodeScreenState
       return;
     }
     try {
-      await ref
-          .read(profileRepositoryProvider)
+      final succeeded = await ref
+          .read(changePasswordNotifierProvider.notifier)
           .changePasswordByCode(
             phone: _phoneController.text,
             code: _codeController.text,
             newPassword: _newPasswordController.text,
           );
+      if (!succeeded) return;
       if (!mounted) return;
       await showOmaoSuccessDialog(
         context,

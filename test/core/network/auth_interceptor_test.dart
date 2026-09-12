@@ -27,6 +27,62 @@ void main() {
       expect(headers['Cookie'], 'satoken=token-123');
     });
 
+    test('preserves-captured-credentials-over-current-storage', () async {
+      SharedPreferences.setMockInitialValues({'auth_token': 'token-b'});
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 200}));
+      final dio = _dio(adapter);
+
+      await dio.post(
+        '/account/security-operation',
+        options: AuthInterceptor.withCapturedCredentials(
+          const TokenClearTarget(userId: 'user-a', token: 'token-a'),
+        ),
+      );
+
+      final headers = adapter.requests.single.headers;
+      expect(headers['satoken'], 'token-a');
+      expect(headers['Cookie'], 'satoken=token-a');
+    });
+
+    test('public-recovery-request-does-not-inherit-current-token', () async {
+      SharedPreferences.setMockInitialValues({'auth_token': 'token-b'});
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 200}));
+      final dio = _dio(adapter);
+
+      await dio.post(
+        '/auth/resetPassword',
+        options: AuthInterceptor.withoutCredentials(),
+      );
+
+      final headers = adapter.requests.single.headers;
+      expect(headers.containsKey('satoken'), isFalse);
+      expect(headers.containsKey('Cookie'), isFalse);
+    });
+
+    test('public-recovery-request-removes-explicit-auth-headers', () async {
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 200}));
+      final dio = _dio(adapter);
+
+      await dio.post(
+        '/auth/resetPassword',
+        options: AuthInterceptor.withoutCredentials(
+          base: Options(
+            headers: {
+              'SATOKEN': 'token-a',
+              'cookie': 'satoken=token-a',
+              'X-Request-Id': 'request-1',
+            },
+          ),
+        ),
+      );
+
+      final headers = adapter.requests.single.headers;
+      final headerNames = headers.keys.map((name) => name.toLowerCase());
+      expect(headerNames, isNot(contains('satoken')));
+      expect(headerNames, isNot(contains('cookie')));
+      expect(headers['X-Request-Id'], 'request-1');
+    });
+
     test(
       'force-logout-on-401.triggers-once-and-defers-token-cleanup',
       () async {

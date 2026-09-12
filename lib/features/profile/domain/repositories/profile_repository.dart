@@ -1,4 +1,6 @@
-﻿import '../models/app_version.dart';
+﻿import '../../../../core/session/account_security_operation_scope.dart';
+
+import '../models/app_version.dart';
 import '../models/cancellation_session.dart';
 import '../models/profile.dart';
 import '../models/update_check_result.dart';
@@ -11,11 +13,13 @@ abstract class ProfileRepository {
   Future<void> changePassword({
     required String oldPassword,
     required String newPassword,
+    required CapturedAuthRequest request,
   });
   Future<void> changePasswordByCode({
     required String phone,
     required String code,
     required String newPassword,
+    required CapturedAuthRequest request,
   });
   Future<void> sendPasswordResetCode(String phone);
   Future<CancellationSession> sendDeactivateCode(String phone);
@@ -25,6 +29,7 @@ abstract class ProfileRepository {
   Future<void> deactivateAccount({
     required CancellationSession session,
     required String code,
+    required CapturedAuthRequest request,
   });
 
   /// 获取资源配置项，返回 resourceValue。
