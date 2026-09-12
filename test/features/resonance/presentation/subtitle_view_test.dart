@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/subtitle_providers.dart';
 import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
@@ -164,6 +165,10 @@ Future<_Harness> _pumpSubtitleView(
       }),
     ],
   );
+  container.read(sessionLifecycleProvider).beginSession('test-user');
+  container
+      .read(playerStateNotifierProvider.notifier)
+      .activateSessionPlayback();
   await container
       .read(playerStateNotifierProvider.notifier)
       .playAllEntry(
