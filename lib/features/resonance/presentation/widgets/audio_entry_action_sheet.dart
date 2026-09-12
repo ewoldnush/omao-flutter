@@ -182,8 +182,12 @@ class AudioEntryActionSheet extends ConsumerWidget {
                 tokens: tokens,
                 onTap: () {
                   final repo = ref.read(resonanceRepositoryProvider);
-                  Navigator.of(context).pop();
-                  _showRemoveFromCollectionDialog(context, repo: repo);
+                  // 当前 context 属于底部操作面板；pop 后它会卸载。和导出、
+                  // 重命名入口一致，先保存父 Navigator 的 context，再显示确认框。
+                  final navigator = Navigator.of(context);
+                  final parentContext = navigator.context;
+                  navigator.pop();
+                  _showRemoveFromCollectionDialog(parentContext, repo: repo);
                 },
               ),
           ],
