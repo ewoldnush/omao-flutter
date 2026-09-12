@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/resonance/application/models/import_preview.dart';
 import 'package:omao_app/features/resonance/application/services/import_service.dart';
@@ -52,6 +53,38 @@ void main() {
       service.prepareFilesPreview([first, second]),
       throwsA(isA<Exception>()),
     );
+  });
+
+  test('resonance.import.manual-cover.files-enters-matching-phase', () async {
+    final media = await _file(files, '文件.mp3');
+    final cover = await _file(files, '文件.jpg');
+
+    final preview = await service.prepareFilesPreview([media, cover]);
+    final coverItem = preview.items.firstWhere(
+      (item) => item.type == ImportPreviewItemType.cover,
+    );
+
+    expect(preview.sourceType, ImportSourceType.files);
+    expect(coverItem.matchedTo, '文件.mp3');
+    expect(coverItem.selectable, isTrue);
+  });
+
+  test('resonance.import.manual-cover.zip-enters-matching-phase', () async {
+    final archive =
+        Archive()
+          ..addFile(ArchiveFile('文件.mp3', 1, [0]))
+          ..addFile(ArchiveFile('文件.jpg', 1, [1]));
+    final zipPath = '${files.path}/resources.zip';
+    await File(zipPath).writeAsBytes(ZipEncoder().encode(archive)!);
+
+    final preview = await service.prepareZipPreview(zipPath);
+    final coverItem = preview.items.firstWhere(
+      (item) => item.type == ImportPreviewItemType.cover,
+    );
+
+    expect(preview.sourceType, ImportSourceType.zip);
+    expect(coverItem.matchedTo, '文件.mp3');
+    expect(coverItem.selectable, isTrue);
   });
 }
 

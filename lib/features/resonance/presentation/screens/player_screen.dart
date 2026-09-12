@@ -148,13 +148,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final connectedDevice =
         ref.watch(bleConnectionManagerProvider).connectedDevice;
     final isDeviceConnected =
-        connectionState == BleConnectionState.ready &&
-        connectedDevice != null;
+        connectionState == BleConnectionState.ready && connectedDevice != null;
     final showSubtitleStage = hasEntry && _displayMode == 1;
     final showScriptStage = hasEntry && _displayMode == 2;
     final bottomInset = MediaQuery.of(context).padding.bottom;
-    final contentBottomPadding =
-        PlayerBottomDevicePanel.contentBottomPadding(bottomInset);
+    final contentBottomPadding = PlayerBottomDevicePanel.contentBottomPadding(
+      bottomInset,
+    );
     final appearanceMode = ref.watch(appAppearanceProvider);
     final playerTokens = AppearanceTokenCatalog.player(appearanceMode);
 
@@ -162,115 +162,35 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       mode: appearanceMode,
       tokens: playerTokens,
       child: Scaffold(
-      backgroundColor: playerTokens.scaffoldBackground,
-      body: Stack(
-        children: [
-          _buildBackground(playerTokens),
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: EdgeInsets.only(bottom: contentBottomPadding),
-              child: Column(
-                children: [
-                  // Top bar — back button + title（与共鸣页顶栏间距一致）
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                    child: SizedBox(
-                      height: 40,
-                      child: Stack(
-                        children: [
-                          const Align(
-                            alignment: Alignment.centerLeft,
-                            child: OmaoBackButton(),
-                          ),
-                          if (_displayMode != 0)
-                            // 左右各留 48（40 返回键 + 8 间距），标题区屏幕居中且不压住返回键
-                            Positioned.fill(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 48,
-                                ),
-                                child: _buildStageTopMeta(
-                                  title: currentEntry?.title ?? '无播放',
-                                  artist:
-                                      (currentEntry?.artist
-                                                  ?.trim()
-                                                  .isNotEmpty ??
-                                              false)
-                                          ? currentEntry!.artist!
-                                          : 'Unknown Artist',
-                                ),
-                              ),
-                            )
-                          else
-                            // Cover mode: collection name
-                            Center(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 48,
-                                ),
-                                child: Text(
-                                  playlistTitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w400,
-                                    fontFamily: _collapsedTitleFontFamily,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
+        backgroundColor: playerTokens.scaffoldBackground,
+        body: Stack(
+          children: [
+            _buildBackground(playerTokens),
+            SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: contentBottomPadding),
+                child: Column(
+                  children: [
+                    // Top bar — back button + title（与共鸣页顶栏间距一致）
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                      child: SizedBox(
+                        height: 40,
+                        child: Stack(
+                          children: [
+                            const Align(
+                              alignment: Alignment.centerLeft,
+                              child: OmaoBackButton(),
                             ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  // Main content area — swipe left/right to switch modes
-                  // Disable horizontal swipe in script mode (displayMode==2)
-                  // to avoid conflicting with PDF scroll.
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onHorizontalDragEnd:
-                          hasEntry && _displayMode != 2
-                              ? (details) {
-                                final velocity = details.primaryVelocity ?? 0;
-                                if (velocity < -300) {
-                                  // Swipe left → next mode
-                                  setState(
-                                    () => _displayMode = (_displayMode + 1) % 3,
-                                  );
-                                } else if (velocity > 300) {
-                                  // Swipe right → previous mode
-                                  setState(
-                                    () => _displayMode = (_displayMode + 2) % 3,
-                                  );
-                                }
-                              }
-                              : null,
-                      child:
-                          showSubtitleStage
-                              ? _buildSubtitleStage()
-                              : showScriptStage
-                              ? const ScriptView()
-                              : Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 20,
-                                      ),
-                                      child: _buildDiscStage(
-                                        playerTokens: playerTokens,
-                                        coverPath: currentEntry?.coverPath,
-                                        onTap: null,
-                                      ),
-                                    ),
+                            if (_displayMode != 0)
+                              // 左右各留 48（40 返回键 + 8 间距），标题区屏幕居中且不压住返回键
+                              Positioned.fill(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 48,
                                   ),
-                                  // Song name + artist below cover
-                                  _buildSongMeta(
+                                  child: _buildStageTopMeta(
                                     title: currentEntry?.title ?? '无播放',
                                     artist:
                                         (currentEntry?.artist
@@ -280,135 +200,218 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                             ? currentEntry!.artist!
                                             : 'Unknown Artist',
                                   ),
-                                  const SizedBox(height: 4),
-                                ],
+                                ),
+                              )
+                            else
+                              // Cover mode: collection name
+                              Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 48,
+                                  ),
+                                  child: Text(
+                                    playlistTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w400,
+                                      fontFamily: _collapsedTitleFontFamily,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
                               ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                  // More + Translate buttons (below lyrics)
-                  if (hasEntry)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(35, 4, 35, 8),
-                      child: Consumer(
-                        builder: (context, cRef, _) {
-                          final translationEnabled = cRef.watch(
-                            subtitleTranslationEnabledProvider,
-                          );
-                          return Row(
-                            children: [
-                              _SmallIconButton(
-                                icon: Icons.more_horiz,
-                                semanticLabel: '字幕选项',
-                                semanticsIdentifier:
-                                    'resonance.player.subtitle-options',
-                                onTap: _showSubtitleOptions,
-                              ),
-                              const SizedBox(width: 12),
-                              Semantics(
-                                button: true,
-                                label:
-                                    translationEnabled
-                                        ? '关闭字幕翻译'
-                                        : '开启字幕翻译',
-                                selected: translationEnabled,
-                                identifier:
-                                    'resonance.player.subtitle-translate',
-                                child: ExcludeSemantics(
-                                  child: GestureDetector(
-                                    onTap:
-                                        () => _setSubtitleTranslationEnabled(
-                                          cRef,
-                                          !translationEnabled,
+                    // Main content area — swipe left/right to switch modes
+                    // Disable horizontal swipe in script mode (displayMode==2)
+                    // to avoid conflicting with PDF scroll.
+                    Expanded(
+                      child: GestureDetector(
+                        key: const ValueKey('player-main-stage'),
+                        behavior: HitTestBehavior.translucent,
+                        onHorizontalDragEnd:
+                            hasEntry && _displayMode != 2
+                                ? (details) {
+                                  final velocity = details.primaryVelocity ?? 0;
+                                  if (velocity < -300) {
+                                    // Swipe left → next mode
+                                    setState(
+                                      () =>
+                                          _displayMode = (_displayMode + 1) % 3,
+                                    );
+                                  } else if (velocity > 300) {
+                                    // Swipe right → previous mode
+                                    setState(
+                                      () =>
+                                          _displayMode = (_displayMode + 2) % 3,
+                                    );
+                                  }
+                                }
+                                : null,
+                        child:
+                            showSubtitleStage
+                                ? _buildSubtitleStage()
+                                : showScriptStage
+                                ? const ScriptView()
+                                : Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 20,
                                         ),
-                                    child: Container(
-                                      width: 24,
-                                      height: 24,
-                                      decoration: BoxDecoration(
-                                        border: Border.all(
-                                          color:
-                                              translationEnabled
-                                                  ? const Color(0xFF6A53A7)
-                                                  : const Color(
-                                                    0xFF797979,
-                                                  ).withValues(alpha: 0.7),
-                                          width: 1.5,
+                                        child: _buildDiscStage(
+                                          playerTokens: playerTokens,
+                                          coverPath: currentEntry?.coverPath,
+                                          onTap: null,
                                         ),
-                                        borderRadius: BorderRadius.circular(6),
-                                        color:
-                                            translationEnabled
-                                                ? const Color(
-                                                  0xFF6A53A7,
-                                                ).withValues(alpha: 0.1)
-                                                : null,
                                       ),
-                                      child: Center(
-                                        child: Text(
-                                          '译',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
+                                    ),
+                                    // Song name + artist below cover
+                                    _buildSongMeta(
+                                      title: currentEntry?.title ?? '无播放',
+                                      artist:
+                                          (currentEntry?.artist
+                                                      ?.trim()
+                                                      .isNotEmpty ??
+                                                  false)
+                                              ? currentEntry!.artist!
+                                              : 'Unknown Artist',
+                                    ),
+                                    const SizedBox(height: 4),
+                                  ],
+                                ),
+                      ),
+                    ),
+                    // More + Translate buttons (below lyrics)
+                    if (hasEntry)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(35, 4, 35, 8),
+                        child: Consumer(
+                          builder: (context, cRef, _) {
+                            final translationEnabled = cRef.watch(
+                              subtitleTranslationEnabledProvider,
+                            );
+                            return Row(
+                              children: [
+                                _SmallIconButton(
+                                  icon: Icons.more_horiz,
+                                  semanticLabel: '字幕选项',
+                                  semanticsIdentifier:
+                                      'resonance.player.subtitle-options',
+                                  onTap: _showSubtitleOptions,
+                                ),
+                                const SizedBox(width: 12),
+                                Semantics(
+                                  button: true,
+                                  label:
+                                      translationEnabled ? '关闭字幕翻译' : '开启字幕翻译',
+                                  selected: translationEnabled,
+                                  identifier:
+                                      'resonance.player.subtitle-translate',
+                                  child: ExcludeSemantics(
+                                    child: GestureDetector(
+                                      onTap:
+                                          () => _setSubtitleTranslationEnabled(
+                                            cRef,
+                                            !translationEnabled,
+                                          ),
+                                      child: Container(
+                                        width: 24,
+                                        height: 24,
+                                        decoration: BoxDecoration(
+                                          border: Border.all(
                                             color:
                                                 translationEnabled
                                                     ? const Color(0xFF6A53A7)
                                                     : const Color(
                                                       0xFF797979,
                                                     ).withValues(alpha: 0.7),
+                                            width: 1.5,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          color:
+                                              translationEnabled
+                                                  ? const Color(
+                                                    0xFF6A53A7,
+                                                  ).withValues(alpha: 0.1)
+                                                  : null,
+                                        ),
+                                        child: Center(
+                                          child: Text(
+                                            '译',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color:
+                                                  translationEnabled
+                                                      ? const Color(0xFF6A53A7)
+                                                      : const Color(
+                                                        0xFF797979,
+                                                      ).withValues(alpha: 0.7),
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              const Spacer(),
-                              // Display mode toggle
-                              _SmallIconButton(
-                                icon:
-                                    _displayMode == 0
-                                        ? Icons.lyrics_outlined
-                                        : _displayMode == 1
-                                        ? Icons.description_outlined
-                                        : Icons.album_outlined,
-                                semanticLabel: switch (_displayMode) {
-                                  0 => '切换到字幕',
-                                  1 => '切换到剧本',
-                                  _ => '切换到封面',
-                                },
-                                semanticsIdentifier:
-                                    'resonance.player.display-mode',
-                                onTap: _cycleDisplayMode,
-                              ),
-                            ],
-                          );
-                        },
+                                const Spacer(),
+                                // Display mode toggle
+                                _SmallIconButton(
+                                  icon:
+                                      _displayMode == 0
+                                          ? Icons.lyrics_outlined
+                                          : _displayMode == 1
+                                          ? Icons.description_outlined
+                                          : Icons.album_outlined,
+                                  semanticLabel: switch (_displayMode) {
+                                    0 => '切换到字幕',
+                                    1 => '切换到剧本',
+                                    _ => '切换到封面',
+                                  },
+                                  semanticsIdentifier:
+                                      'resonance.player.display-mode',
+                                  onTap: _cycleDisplayMode,
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
+                    // Seek bar
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 37),
+                      child: SeekBar(),
                     ),
-                  // Seek bar
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 37),
-                    child: SeekBar(),
-                  ),
-                  const SizedBox(height: 8),
-                  // Player controls
-                  PlayerControls(
-                    onPlaylistTap: _showPlaylist,
-                    onRepeatModeTap: _showPlaySettingDialog,
-                  ),
-                  const SizedBox(height: 4),
-                ],
+                    const SizedBox(height: 8),
+                    // Player controls
+                    PlayerControls(
+                      onPlaylistTap: _showPlaylist,
+                      onRepeatModeTap: _showPlaySettingDialog,
+                    ),
+                    const SizedBox(height: 4),
+                  ],
+                ),
               ),
             ),
-          ),
-          PlayerBottomDevicePanel(
-            playerTokens: playerTokens,
-            appearanceMode: appearanceMode,
-            hasEntry: hasEntry,
-            isDeviceConnected: isDeviceConnected,
-            deviceName: connectedDevice?.name,
-          ),
-        ],
+            PlayerBottomDevicePanel(
+              playerTokens: playerTokens,
+              appearanceMode: appearanceMode,
+              hasEntry: hasEntry,
+              isDeviceConnected: isDeviceConnected,
+              deviceName: connectedDevice?.name,
+            ),
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -512,8 +515,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   File(coverPath),
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
-                  errorBuilder: (_, __, ___) =>
-                      _buildVinylFallbackArtwork(playerTokens: playerTokens),
+                  errorBuilder:
+                      (_, __, ___) => _buildVinylFallbackArtwork(
+                        playerTokens: playerTokens,
+                      ),
                 ),
               ],
             ),
@@ -543,7 +548,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 left: 15,
                 child: RotationTransition(
                   turns: _discRotationController,
-                  child: Image.asset(// 暗色模式为disc_dark.png
+                  child: Image.asset(
+                    // 暗色模式为disc_dark.png
                     playerTokens.discAsset,
                     width: 250,
                     height: 250,
@@ -573,7 +579,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         child: RotationTransition(
           turns: _discRotationController,
           child: Image(
-            image: AssetImage(playerTokens.discAsset),// 暗色模式为disc_dark.png
+            image: AssetImage(playerTokens.discAsset), // 暗色模式为disc_dark.png
             width: 220,
             height: 220,
             fit: BoxFit.cover,
@@ -605,7 +611,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         );
       },
       child: Image.asset(
-        playerTokens.tonearmAsset,// 暗色模式为tonearm_dark.png
+        playerTokens.tonearmAsset, // 暗色模式为tonearm_dark.png
         width: 74,
         height: 184,
       ),
@@ -726,18 +732,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return null;
   }
 
-  Widget _buildStageTopMeta({
-    required String title,
-    required String artist,
-  }) {
+  Widget _buildStageTopMeta({required String title, required String artist}) {
     var titleStyle = TextStyle(
       fontSize: 16,
       fontWeight: FontWeight.w500,
       height: 1.0,
       // color: Colors.black,
-      color: AppStorage.isDarkOpen
-          ? Colors.white.withValues(alpha: 0.85)
-          : Colors.black,
+      color:
+          AppStorage.isDarkOpen
+              ? Colors.white.withValues(alpha: 0.85)
+              : Colors.black,
     );
     final artistStyle = TextStyle(
       fontSize: 11,
@@ -801,14 +805,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     var titleStyle = TextStyle(
       fontSize: 24,
       fontWeight: FontWeight.w500,
-      color: AppStorage.isDarkOpen
-          ? Colors.white.withValues(alpha: 0.65)
-          : Colors.black,
+      color:
+          AppStorage.isDarkOpen
+              ? Colors.white.withValues(alpha: 0.65)
+              : Colors.black,
     );
-    const artistStyle = TextStyle(
-      fontSize: 14,
-      color: Color(0xFF787878),
-    );
+    const artistStyle = TextStyle(fontSize: 14, color: Color(0xFF787878));
     // 用含 CJK 字符的样本预测槽高，确保滚/不滚时布局高度一致。
     final titleSlotHeight = MarqueeText.lineHeightFor(context, titleStyle);
     final artistSlotHeight = MarqueeText.lineHeightFor(context, artistStyle);
@@ -860,7 +862,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       ),
     );
   }
-
 
   Future<void> _showSubtitleOptions() async {
     if (!mounted) return;
