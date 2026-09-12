@@ -32,8 +32,35 @@ void main() {
       if (await root.exists()) await root.delete(recursive: true);
     });
 
-    test('switches-and-isolates-records', () async {
-      final dependencies = _memoryDependencies(root);
+    test('user-root.switches', () async {
+      final dependencies = _backgroundFileDependencies(root);
+      Future<UserStorageService> factory(String userId) {
+        return UserStorageService.create(userId, dependencies: dependencies);
+      }
+      final container = ProviderContainer(
+        overrides: [userStorageFactoryProvider.overrideWith((ref) => factory)],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(userStorageNotifierProvider.notifier);
+
+      await notifier.switchUser('first');
+      final first = container.read(userStorageNotifierProvider).requireValue;
+      await notifier.switchUser('second');
+      final second = container.read(userStorageNotifierProvider).requireValue;
+
+      expect(first.userRoot, p.join(root.path, 'users', 'first'));
+      expect(second.userRoot, p.join(root.path, 'users', 'second'));
+      expect(first.databasePath, isNot(second.databasePath));
+      expect(await File(first.databasePath).exists(), isTrue);
+      expect(await File(second.databasePath).exists(), isTrue);
+      expect(await Directory(first.importDirectory).exists(), isTrue);
+      expect(await Directory(second.importDirectory).exists(), isTrue);
+
+      await notifier.clear();
+    });
+
+    test('user.isolates-records', () async {
+      final dependencies = _backgroundFileDependencies(root);
       final first = await UserStorageService.create(
         'first',
         dependencies: dependencies,
@@ -42,23 +69,41 @@ void main() {
         'second',
         dependencies: dependencies,
       );
-      addTearDown(first.dispose);
-      addTearDown(second.dispose);
 
-      await first.db
-          .into(first.db.userPreferences)
-          .insert(UserPreferencesCompanion.insert(key: 'theme', value: 'dark'));
-
-      expect(first.userRoot, p.join(root.path, 'users', 'first'));
-      expect(second.userRoot, p.join(root.path, 'users', 'second'));
-      expect(first.databasePath, isNot(second.databasePath));
-      expect(await Directory(first.importDirectory).exists(), isTrue);
-      expect(await Directory(second.importDirectory).exists(), isTrue);
-      expect(
-        await first.db.select(first.db.userPreferences).get(),
-        hasLength(1),
+      await first.db.into(first.db.userPreferences).insert(
+        UserPreferencesCompanion.insert(key: 'theme', value: 'dark'),
       );
-      expect(await second.db.select(second.db.userPreferences).get(), isEmpty);
+      await second.db.into(second.db.userPreferences).insert(
+        UserPreferencesCompanion.insert(key: 'theme', value: 'light'),
+      );
+      await first.dispose();
+      await second.dispose();
+
+      final reopenedFirst = await UserStorageService.create(
+        'first',
+        dependencies: dependencies,
+      );
+      final reopenedSecond = await UserStorageService.create(
+        'second',
+        dependencies: dependencies,
+      );
+      addTearDown(reopenedFirst.dispose);
+      addTearDown(reopenedSecond.dispose);
+
+      expect(
+        await reopenedFirst.db.select(reopenedFirst.db.userPreferences).get(),
+        [isA<UserPreference>().having((entry) => entry.value, 'value', 'dark')],
+      );
+      expect(
+        await reopenedSecond.db.select(reopenedSecond.db.userPreferences).get(),
+        [
+          isA<UserPreference>().having(
+            (entry) => entry.value,
+            'value',
+            'light',
+          ),
+        ],
+      );
     });
 
     test('reopens-persisted-file-database', () async {
@@ -87,8 +132,8 @@ void main() {
       expect(await File(reopened.databasePath).exists(), isTrue);
     });
 
-    test('notifier.switches-user-and-purge-deletes-current-root', () async {
-      final dependencies = _memoryDependencies(root);
+    test('user-purge.deletes-root', () async {
+      final dependencies = _backgroundFileDependencies(root);
       Future<UserStorageService> factory(String userId) {
         return UserStorageService.create(userId, dependencies: dependencies);
       }
@@ -103,10 +148,21 @@ void main() {
       final firstRoot = p.join(root.path, 'users', 'first');
       await File(
         p.join(firstRoot, 'imports', 'kept.mp3'),
-      ).create(recursive: true);
+      ).writeAsBytes([1, 2, 3], flush: true);
+      final first = container.read(userStorageNotifierProvider).requireValue;
+      await first.db.into(first.db.userPreferences).insert(
+        UserPreferencesCompanion.insert(key: 'theme', value: 'dark'),
+      );
 
       await notifier.switchUser('second');
       final secondRoot = p.join(root.path, 'users', 'second');
+      final second = container.read(userStorageNotifierProvider).requireValue;
+      await second.db.into(second.db.userPreferences).insert(
+        UserPreferencesCompanion.insert(key: 'theme', value: 'light'),
+      );
+      await File(
+        p.join(secondRoot, 'imports', 'removed.mp3'),
+      ).writeAsBytes([4, 5, 6], flush: true);
       expect(
         container.read(userStorageNotifierProvider).requireValue.userId,
         'second',
@@ -118,6 +174,16 @@ void main() {
       expect(
         await File(p.join(firstRoot, 'imports', 'kept.mp3')).exists(),
         isTrue,
+      );
+
+      final reopenedFirst = await UserStorageService.create(
+        'first',
+        dependencies: dependencies,
+      );
+      addTearDown(reopenedFirst.dispose);
+      expect(
+        await reopenedFirst.db.select(reopenedFirst.db.userPreferences).get(),
+        [isA<UserPreference>().having((entry) => entry.value, 'value', 'dark')],
       );
     });
 
@@ -193,5 +259,23 @@ UserStorageDependencies _memoryDependencies(Directory root) {
   return UserStorageDependencies(
     getDocumentsDirectory: () async => root,
     openDatabase: (_) => AppDatabase(NativeDatabase.memory()),
+  );
+}
+
+UserStorageDependencies _backgroundFileDependencies(Directory root) {
+  return UserStorageDependencies(
+    getDocumentsDirectory: () async => root,
+    openDatabase: (file) => AppDatabase(
+      NativeDatabase.createInBackground(
+        file,
+        // Drift starts a separate isolate, which does not inherit the test
+        // process's sqlite loader override.
+        isolateSetup: configureSqliteForTests,
+        setup: (db) {
+          db.execute('PRAGMA journal_mode=WAL');
+          db.execute('PRAGMA busy_timeout=5000');
+        },
+      ),
+    ),
   );
 }
