@@ -103,7 +103,7 @@ class AuthRepositoryImpl implements AuthRepository {
   }) async {
     await _postWithBody(ApiEndpoints.setupPassword, {
       'password': password,
-    }, options: request.options);
+    }, options: request.takeOptions());
   }
 
   @override
@@ -135,7 +135,7 @@ class AuthRepositoryImpl implements AuthRepository {
           'residentIdCardName': name,
           // auditCheck/modify 服务端用于区分补充认证场景，默认不传即可
         },
-        options: request.options,
+        options: request.takeOptions(),
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.connectionTimeout ||

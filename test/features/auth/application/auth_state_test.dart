@@ -98,7 +98,7 @@ void main() {
             operation: (scope) async {
               expect(scope.credentials.userId, 'user-1');
               expect(scope.credentials.token, 'token-user-1');
-              final options = scope.capturedRequest().options;
+              final options = scope.capturedRequest().takeOptions();
               expect(options.headers?['satoken'], 'token-user-1');
               operationStarted.complete();
               await finishOperation.future;
@@ -144,7 +144,8 @@ void main() {
           operation: (scope) async {
             operationStarted.complete();
             await continueOperation.future;
-            scope.capturedRequest();
+            final request = scope.capturedRequest();
+            request.takeOptions();
           },
         );
     await operationStarted.future;
@@ -248,6 +249,21 @@ void main() {
     expect(tracking.clearCalls, 1);
     expect(container.read(authNotifierProvider).valueOrNull, isNull);
     expect(tracking.terminationReasons, [SessionTerminationReason.userLogout]);
+  });
+
+  test('auth.logout.storage-cleanup-failure-still-clears-ui-state', () async {
+    final tracking = _Tracking()..storageClearError = StateError('disk error');
+    final container = _container(
+      _FakeAuthRepository(currentUsers: [signedInUser]),
+      tracking,
+    );
+    addTearDown(container.dispose);
+    await _waitForInitialAuth(container);
+
+    await container.read(authNotifierProvider.notifier).logout();
+
+    expect(container.read(authNotifierProvider).valueOrNull, isNull);
+    expect(container.read(sessionLifecycleProvider).isActive, isFalse);
   });
 
   test('auth.force-logout.clears-state-and-user-data', () async {
@@ -364,7 +380,7 @@ void main() {
         .deactivateAccount(
           submitDeactivation: (scope) async {
             expect(
-              scope.capturedRequest().options.headers?['satoken'],
+              scope.capturedRequest().takeOptions().headers?['satoken'],
               'token-user-1',
             );
             await TokenStorage().saveToken('token-user-2');
@@ -412,7 +428,7 @@ void main() {
           .deactivateAccount(
             submitDeactivation: (scope) async {
               expect(
-                scope.capturedRequest().options.headers?['satoken'],
+                scope.capturedRequest().takeOptions().headers?['satoken'],
                 'token-user-1',
               );
               requestStarted.complete();
@@ -441,6 +457,108 @@ void main() {
 
       expect(repository.loginCalls, 1);
       expect(await TokenStorage().getToken(), 'token-user-2');
+    },
+  );
+
+  test(
+    'auth.account-deactivation.missing-credentials-still-clears-ui-state',
+    () async {
+      final tracking = _Tracking();
+      final repository = _FakeAuthRepository(currentUsers: [signedInUser]);
+      final container = _container(repository, tracking);
+      addTearDown(container.dispose);
+      await _waitForInitialAuth(container);
+
+      await expectLater(
+        container
+            .read(authNotifierProvider.notifier)
+            .deactivateAccount(
+              submitDeactivation: (_) async => fail('must not submit'),
+            ),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(container.read(authNotifierProvider).valueOrNull, isNull);
+      expect(
+        container.read(sessionLifecycleProvider).snapshot.status,
+        SessionStatus.anonymous,
+      );
+      expect(tracking.clearCalls, 1);
+      expect(repository.logoutCalls, 0);
+    },
+  );
+
+  test(
+    'auth.account-deactivation.mismatched-credentials-preserve-other-token',
+    () async {
+      await TokenStorage().saveToken('token-user-2');
+      await TokenStorage().saveCurrentUserId('user-2');
+      final tracking = _Tracking();
+      final repository = _FakeAuthRepository(currentUsers: [signedInUser]);
+      final container = _container(repository, tracking);
+      addTearDown(container.dispose);
+      await _waitForInitialAuth(container);
+
+      await expectLater(
+        container
+            .read(authNotifierProvider.notifier)
+            .deactivateAccount(
+              submitDeactivation: (_) async => fail('must not submit'),
+            ),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(container.read(authNotifierProvider).valueOrNull, isNull);
+      expect(await TokenStorage().getToken(), 'token-user-2');
+      expect(repository.logoutCalls, 0);
+    },
+  );
+
+  test(
+    'auth.account-deactivation.missing-storage-scope-revokes-captured-token',
+    () async {
+      await TokenStorage().saveToken('token-user-1');
+      await TokenStorage().saveCurrentUserId('user-1');
+      final tracking = _Tracking()..storageScopeUnavailable = true;
+      final repository = _FakeAuthRepository(currentUsers: [signedInUser]);
+      final container = _container(repository, tracking);
+      addTearDown(container.dispose);
+      await _waitForInitialAuth(container);
+
+      await expectLater(
+        container
+            .read(authNotifierProvider.notifier)
+            .deactivateAccount(
+              submitDeactivation: (_) async => fail('must not submit'),
+            ),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(container.read(authNotifierProvider).valueOrNull, isNull);
+      expect(await TokenStorage().getToken(), isNull);
+      expect(repository.logoutCalls, 1);
+    },
+  );
+
+  test(
+    'auth.account-deactivation.storage-cleanup-failure-still-clears-ui-state',
+    () async {
+      await TokenStorage().saveToken('token-user-1');
+      await TokenStorage().saveCurrentUserId('user-1');
+      final tracking =
+          _Tracking()..storageClearError = StateError('disk error');
+      final repository = _FakeAuthRepository(currentUsers: [signedInUser]);
+      final container = _container(repository, tracking);
+      addTearDown(container.dispose);
+      await _waitForInitialAuth(container);
+
+      await container
+          .read(authNotifierProvider.notifier)
+          .deactivateAccount(submitDeactivation: (_) async {});
+
+      expect(container.read(authNotifierProvider).valueOrNull, isNull);
+      expect(repository.logoutCalls, 1);
+      expect(await TokenStorage().getToken(), isNull);
     },
   );
 
@@ -527,6 +645,8 @@ class _Tracking {
   final terminationReasons = <SessionTerminationReason>[];
   final terminationStatuses = <SessionStatus>[];
   Completer<void>? _storageClearBlocker;
+  Object? storageClearError;
+  bool storageScopeUnavailable = false;
   final storageClearStarted = Completer<void>();
 
   void blockStorageClear() {
@@ -603,6 +723,7 @@ class _TrackingUserStorageNotifier extends UserStorageNotifier {
   UserStorageClearTarget? captureClearTarget(
     SessionResourceContext resourceContext,
   ) {
+    if (tracking.storageScopeUnavailable) return null;
     return UserStorageClearTarget(
       resourceContext: resourceContext,
       userRoot: 'test-user-root',
@@ -618,6 +739,7 @@ class _TrackingUserStorageNotifier extends UserStorageNotifier {
     tracking.storageClearStarted.complete();
     final blocker = tracking._storageClearBlocker;
     if (blocker != null) await blocker.future;
+    if (tracking.storageClearError != null) throw tracking.storageClearError!;
     return UserStorageClearResult.cleared;
   }
 }

@@ -263,48 +263,60 @@ class AuthNotifier extends _$AuthNotifier {
         .read(sessionShutdownCoordinatorProvider)
         .terminate(SessionTerminationReason.userLogout);
     await _runSerializedTransition(() async {
-      await termination;
       try {
-        // 保留显式队列清理，确保即使 participant 后续变更也不保留播放项。
-        await ref.read(playerStateNotifierProvider.notifier).clearPlaylist();
-      } catch (error, stackTrace) {
-        AppLogger().error(
-          '[Auth] clearPlaylist failed during logout',
-          error: error,
-          stackTrace: stackTrace,
-        );
+        await termination;
+        try {
+          // 保留显式队列清理，确保即使 participant 后续变更也不保留播放项。
+          await ref.read(playerStateNotifierProvider.notifier).clearPlaylist();
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '[Auth] clearPlaylist failed during logout',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+
+        try {
+          // 认证退出只能清理已捕获的 scope；缺失或失效时拒绝而非清理当前账号。
+          await _clearCapturedStorage(
+            storageTarget,
+            deleteCurrentUserData: purgeLocalData,
+          );
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '[Auth] user storage clear failed during logout',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+
+        try {
+          // 本地已无输出且账号数据已清理；后端登出失败也不应阻断匿名态。
+          await ref
+              .read(authRepositoryProvider)
+              .logout(credentials: await tokenTarget);
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '[Auth] repository logout failed',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+
+        try {
+          await _clearCapturedToken(await tokenTarget);
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '[Auth] token clear failed during logout',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+      } finally {
+        // Once termination began, UI authentication state must converge even
+        // when local cleanup or the backend logout cannot be completed.
+        state = const AsyncData(null);
       }
-
-      try {
-        // 认证退出只能清理已捕获的 scope；缺失或失效时拒绝而非清理当前账号。
-        await _clearCapturedStorage(
-          storageTarget,
-          deleteCurrentUserData: purgeLocalData,
-        );
-      } catch (error, stackTrace) {
-        AppLogger().error(
-          '[Auth] user storage clear failed during logout',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
-
-      try {
-        // 本地已无输出且账号数据已清理；后端登出失败也不应阻断匿名态。
-        await ref
-            .read(authRepositoryProvider)
-            .logout(credentials: await tokenTarget);
-      } catch (error, stackTrace) {
-        AppLogger().error(
-          '[Auth] repository logout failed',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
-
-      await _clearCapturedToken(await tokenTarget);
-
-      state = const AsyncData(null);
     });
   }
 
@@ -327,43 +339,76 @@ class AuthNotifier extends _$AuthNotifier {
         .terminate(SessionTerminationReason.accountDeactivation);
 
     return _runSerializedTransition(() async {
-      final credentials = await credentialsFuture;
-      if (credentials == null || credentials.userId != lease.userId) {
-        throw StateError(
-          'The account deactivation credentials are no longer available',
-        );
-      }
-      if (storageTarget == null) {
-        throw StateError(
-          'The account deactivation storage scope is unavailable',
-        );
-      }
-
-      final scope = AccountSecurityOperationScope(
-        type: AccountSecurityOperationType.accountDeactivation,
-        lease: lease,
-        credentials: credentials,
-        storageTarget: storageTarget,
-        allowsTerminatedRequestDispatch: true,
-      );
+      TokenClearTarget? verifiedCredentials;
       try {
-        await submitDeactivation(scope);
-      } finally {
-        await termination;
-        await _clearCapturedStorage(storageTarget, deleteCurrentUserData: true);
-        try {
-          await ref
-              .read(authRepositoryProvider)
-              .logout(credentials: credentials);
-        } catch (error, stackTrace) {
-          AppLogger().error(
-            '[Auth] repository logout failed after account deactivation',
-            error: error,
-            stackTrace: stackTrace,
+        final credentials = await credentialsFuture;
+        if (credentials == null || credentials.userId != lease.userId) {
+          throw StateError(
+            'The account deactivation credentials are no longer available',
           );
         }
-        await _clearCapturedToken(credentials);
-        state = const AsyncData(null);
+        // This target is confirmed to belong to A and remains safe to revoke
+        // even if the separate user-storage scope is unavailable.
+        verifiedCredentials = credentials;
+        if (storageTarget == null) {
+          throw StateError(
+            'The account deactivation storage scope is unavailable',
+          );
+        }
+        final scope = AccountSecurityOperationScope(
+          type: AccountSecurityOperationType.accountDeactivation,
+          lease: lease,
+          credentials: credentials,
+          storageTarget: storageTarget,
+          allowsTerminatedRequestDispatch: true,
+        );
+        await submitDeactivation(scope);
+      } finally {
+        try {
+          await termination;
+          try {
+            await _clearCapturedStorage(
+              storageTarget,
+              deleteCurrentUserData: true,
+            );
+          } catch (error, stackTrace) {
+            AppLogger().error(
+              '[Auth] user storage clear failed after account deactivation',
+              error: error,
+              stackTrace: stackTrace,
+            );
+          }
+
+          // A missing or mismatched target might belong to another account.
+          // Do not send it to the server or remove it from storage.
+          final credentials = verifiedCredentials;
+          if (credentials != null) {
+            try {
+              await ref
+                  .read(authRepositoryProvider)
+                  .logout(credentials: credentials);
+            } catch (error, stackTrace) {
+              AppLogger().error(
+                '[Auth] repository logout failed after account deactivation',
+                error: error,
+                stackTrace: stackTrace,
+              );
+            }
+            try {
+              await _clearCapturedToken(credentials);
+            } catch (error, stackTrace) {
+              AppLogger().error(
+                '[Auth] token clear failed after account deactivation',
+                error: error,
+                stackTrace: stackTrace,
+              );
+            }
+          }
+        } finally {
+          // The session gate has been closed above. Never leave the router in
+          // the authenticated branch because an exit precondition failed.
+          state = const AsyncData(null);
+        }
       }
     });
   }

@@ -22,9 +22,29 @@ enum AccountSecurityOperationType {
 /// Security repositories accept this type rather than a nullable generic
 /// [Options], so callers cannot accidentally fall back to ambient credentials.
 class CapturedAuthRequest {
-  const CapturedAuthRequest._(this.options);
+  CapturedAuthRequest._(this._scope, this._options);
 
-  final Options options;
+  final AccountSecurityOperationScope _scope;
+  final Options _options;
+  var _wasTaken = false;
+
+  /// Returns frozen request options exactly once, immediately before network
+  /// dispatch.
+  ///
+  /// A normal security operation must still belong to its originating active
+  /// session at this point. Account deactivation is the sole exception: its
+  /// transaction deliberately closes local output first while retaining its
+  /// frozen credentials under the auth-transition lock.
+  Options takeOptions() {
+    if (_wasTaken) {
+      throw StateError('Captured auth request options have already been used');
+    }
+    _wasTaken = true;
+    if (!_scope.allowsTerminatedRequestDispatch) {
+      _scope.throwIfInvalid();
+    }
+    return _options;
+  }
 }
 
 /// Immutable capability for a sensitive account operation.
@@ -62,13 +82,12 @@ class AccountSecurityOperationScope {
   /// Builds a request capability that forces this request to use frozen
   /// credentials.
   ///
-  /// This validates the lease immediately before dispatch, so a request is
-  /// not sent once the originating session has already been terminated.
+  /// The returned capability validates the lease when the repository takes
+  /// its options immediately before dispatch, so it cannot be cached across
+  /// an async boundary and later reused.
   CapturedAuthRequest capturedRequest({Options? base}) {
-    if (!allowsTerminatedRequestDispatch) {
-      throwIfInvalid();
-    }
     return CapturedAuthRequest._(
+      this,
       AuthInterceptor.withCapturedCredentials(credentials, base: base),
     );
   }

@@ -170,7 +170,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'newPwd': nextValue,
           'confirmPassword': nextValue,
         },
-        options: request.options,
+        options: request.takeOptions(),
       );
       _ensurePasswordChangeSuccess(json);
     } on DioException catch (e) {
@@ -229,7 +229,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'code': codeValue,
           'newPwd': passwordValue,
         },
-        options: request.options,
+        options: request.takeOptions(),
       );
       _ensurePasswordChangeSuccess(json);
     } on DioException catch (e) {
@@ -471,7 +471,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
       final json = await _apiClient.post(
         ApiEndpoints.deactivateAccount,
         data: payload,
-        options: request.options,
+        options: request.takeOptions(),
       );
       ensureApiSuccess(json, fallbackMessage: '注销失败，请重试');
     } on DioException catch (error) {
