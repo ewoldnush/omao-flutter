@@ -8,15 +8,21 @@ import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:omao_app/features/resonance/domain/models/subtitle.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   late TestDatabase database;
   late Directory files;
   late ResonanceRepositoryImpl repository;
+  late TestResources resources;
 
   setUp(() async {
-    database = TestDatabase();
-    files = await Directory.current.createTemp('.resonance_repository_test_');
+    resources = TestResources();
+    database = resources.own(TestDatabase(), (database) => database.close());
+    files = await resources.temporaryDirectory(
+      '.resonance_repository_test_',
+      parent: Directory.current,
+    );
     final imports = Directory('${files.path}/imports')..createSync();
     repository = ResonanceRepositoryImpl(
       database.db.resonanceDao,
@@ -24,10 +30,7 @@ void main() {
     );
   });
 
-  tearDown(() async {
-    await database.close();
-    if (await files.exists()) await files.delete(recursive: true);
-  });
+  tearDown(() => resources.dispose());
 
   test('resonance.collection.entry-displays-metadata', () async {
     final entryId = await repository.insertEntry(

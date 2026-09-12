@@ -8,11 +8,16 @@ import 'package:omao_app/features/controller/data/controller_repository_impl.dar
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   test('controller.config.remote-failure-falls-back-to-local-config', () async {
-    final database = TestDatabase();
-    addTearDown(database.close);
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
@@ -22,14 +27,12 @@ void main() {
       await repository.replaceFavoriteSlotsForChannel(channel, const []);
     }
 
-    final container = ProviderContainer(
+    final container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
         apiClientProvider.overrideWithValue(_FailingConfigApiClient()),
       ],
     );
-    addTearDown(container.dispose);
-
     final synced = await container.read(_syncWaveformsProvider);
 
     expect(synced, isFalse);
@@ -45,8 +48,12 @@ void main() {
   test(
     'controller.config.remote-partial-failure-falls-back-per-channel',
     () async {
-      final database = TestDatabase();
-      addTearDown(database.close);
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
         database.db.controllerDao,
         database.db.userDao,
@@ -56,14 +63,12 @@ void main() {
         await repository.replaceFavoriteSlotsForChannel(channel, const []);
       }
 
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
           apiClientProvider.overrideWithValue(_PartialFailureConfigApiClient()),
         ],
       );
-      addTearDown(container.dispose);
-
       final synced = await container.read(_syncWaveformsProvider);
 
       expect(synced, isTrue);

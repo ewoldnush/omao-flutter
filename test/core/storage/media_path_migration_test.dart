@@ -8,16 +8,19 @@ import 'package:omao_app/core/storage/media_path_resolver.dart';
 import 'package:path/path.dart' as p;
 
 import '../../support/test_database.dart';
+import '../../support/test_resources.dart';
 
 void main() {
   group('core.storage.media-path.migration', () {
     late TestDatabase database;
     late Directory root;
     late MediaPathResolver resolver;
+    late TestResources resources;
 
     setUp(() async {
-      database = TestDatabase();
-      root = await Directory.systemTemp.createTemp('omao_path_migration_');
+      resources = TestResources();
+      database = resources.own(TestDatabase(), (database) => database.close());
+      root = await resources.temporaryDirectory('omao_path_migration_');
       final imports = p.join(root.path, 'imports');
       await Directory(imports).create(recursive: true);
       resolver = MediaPathResolver(
@@ -26,10 +29,7 @@ void main() {
       );
     });
 
-    tearDown(() async {
-      await database.close();
-      if (await root.exists()) await root.delete(recursive: true);
-    });
+    tearDown(() => resources.dispose());
 
     test('repairs-stored-and-is-idempotent', () async {
       final paths = <String, String>{

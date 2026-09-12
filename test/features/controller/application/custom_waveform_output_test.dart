@@ -14,6 +14,7 @@ import 'package:omao_app/features/controller/data/controller_repository_impl.dar
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 const _fixturePath =
     'test/features/controller/fixtures/custom_waveform_output_baseline.json';
@@ -22,8 +23,12 @@ void main() {
   testWidgets('controller.waveform.custom.output-matches-baseline', (
     tester,
   ) async {
-    final database = TestDatabase();
-    addTearDown(database.close);
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,

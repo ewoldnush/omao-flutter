@@ -7,15 +7,21 @@ import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart'
 import 'package:omao_app/features/resonance/domain/models/audio_collection.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   late TestDatabase database;
   late Directory files;
   late CollectionService service;
+  late TestResources resources;
 
   setUp(() async {
-    database = TestDatabase();
-    files = await Directory.current.createTemp('.collection_service_test_');
+    resources = TestResources();
+    database = resources.own(TestDatabase(), (database) => database.close());
+    files = await resources.temporaryDirectory(
+      '.collection_service_test_',
+      parent: Directory.current,
+    );
     final importDirectory = Directory('${files.path}/imports');
     final repository = ResonanceRepositoryImpl(
       database.db.resonanceDao,
@@ -27,10 +33,7 @@ void main() {
     service = CollectionService(repository);
   });
 
-  tearDown(() async {
-    await database.close();
-    if (await files.exists()) await files.delete(recursive: true);
-  });
+  tearDown(() => resources.dispose());
 
   test('resonance.collection.rename-from-list', () async {
     final collection = await _create(service, '列表中的合集');

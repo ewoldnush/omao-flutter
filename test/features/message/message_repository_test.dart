@@ -6,20 +6,23 @@ import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/features/message/data/message_repository_impl.dart';
 
 import '../../support/test_database.dart';
+import '../../support/test_resources.dart';
 
 void main() {
   late TestDatabase database;
   late MessageRepositoryImpl repository;
+  late TestResources resources;
 
   setUp(() {
-    database = TestDatabase();
+    resources = TestResources();
+    database = resources.own(TestDatabase(), (database) => database.close());
     repository = MessageRepositoryImpl(
       database.db.messageDao,
       ApiClient(Dio()),
     );
   });
 
-  tearDown(() => database.close());
+  tearDown(() => resources.dispose());
 
   test('message.mark-read.persists', () async {
     final unreadId = await _insertMessage(database, title: '未读消息');

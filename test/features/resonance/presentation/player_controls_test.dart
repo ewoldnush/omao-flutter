@@ -10,6 +10,8 @@ import 'package:omao_app/features/resonance/application/services/playlist_servic
 import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/player_controls.dart';
 
+import '../../../support/test_app_harness.dart';
+
 void main() {
   testWidgets('resonance.player.fullscreen.play-pause', (tester) async {
     final harness = await _pumpControls(tester);
@@ -46,38 +48,35 @@ void main() {
 
 Future<_Harness> _pumpControls(WidgetTester tester) async {
   final audio = _FakeAudio();
-  final container = ProviderContainer(
-    overrides: [
-      audioPlayerServiceProvider.overrideWithValue(audio),
-      playlistServiceProvider.overrideWithValue(PlaylistService()),
-    ],
-  );
+  final app = TestAppHarness(overrides: [
+    audioPlayerServiceProvider.overrideWithValue(audio),
+    playlistServiceProvider.overrideWithValue(PlaylistService()),
+  ]);
+  final container = app.container;
   await tester.pumpWidget(
-    UncontrolledProviderScope(
-      container: container,
-      child: const MaterialApp(
-        home: Scaffold(body: Center(child: PlayerControls())),
-      ),
+    app.material(
+      home: const Scaffold(body: Center(child: PlayerControls())),
     ),
   );
   container.read(sessionLifecycleProvider).beginSession('test-user');
   container
       .read(playerStateNotifierProvider.notifier)
       .activateSessionPlayback();
-  return _Harness(container, audio);
+  return _Harness(app, audio);
 }
 
 class _Harness {
-  _Harness(this.container, this.audio);
-  final ProviderContainer container;
+  _Harness(this.app, this.audio);
+  final TestAppHarness app;
   final _FakeAudio audio;
+  ProviderContainer get container => app.container;
   int? get currentId =>
       container.read(playerStateNotifierProvider).currentEntry?.id;
   Future<void> start(int index) => container
       .read(playerStateNotifierProvider.notifier)
       .playAllEntry(entries[index], context: entries, playlistTitle: '测试列表');
   Future<void> dispose() async {
-    container.dispose();
+    await app.dispose();
     await audio.dispose();
   }
 }

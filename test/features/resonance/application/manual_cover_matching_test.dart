@@ -11,13 +11,15 @@ import 'package:omao_app/features/resonance/application/providers/resonance_prov
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   test(
     'resonance.import.manual-cover-selection-tracks-and-prevents-duplicates',
     () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
+      final resources = TestResources();
+      final container = resources.providerContainer();
+      addTearDown(resources.dispose);
       final notifier = container.read(importProgressNotifierProvider.notifier);
       notifier.state = ImportState(
         status: ImportStatus.coverMatching,
@@ -47,12 +49,16 @@ void main() {
   test(
     'resonance.import.manual-cover-confirm-persists-cover-and-cleans-old',
     () async {
-      final database = TestDatabase();
-      final root = await Directory.current.createTemp('.manual_cover_test_');
-      addTearDown(() async {
-        await database.close();
-        if (await root.exists()) await root.delete(recursive: true);
-      });
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final root = await resources.temporaryDirectory(
+        '.manual_cover_test_',
+        parent: Directory.current,
+      );
+      addTearDown(resources.dispose);
 
       final importDir = Directory('${root.path}/imports');
       await importDir.create(recursive: true);
@@ -73,14 +79,12 @@ void main() {
         ),
       );
       final importService = ImportService(importDirectory: importDir.path);
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [
           resonanceRepositoryProvider.overrideWithValue(repository),
           importServiceProvider.overrideWith((ref) async => importService),
         ],
       );
-      addTearDown(container.dispose);
-
       final notifier = container.read(importProgressNotifierProvider.notifier);
       notifier.state = ImportState(
         status: ImportStatus.coverMatching,

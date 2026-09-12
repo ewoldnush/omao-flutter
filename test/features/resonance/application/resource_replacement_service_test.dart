@@ -9,6 +9,7 @@ import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:omao_app/features/resonance/domain/models/subtitle.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   late TestDatabase database;
@@ -17,10 +18,15 @@ void main() {
   late ResourceReplacementService service;
   late int entryId;
   late int otherEntryId;
+  late TestResources resources;
 
   setUp(() async {
-    database = TestDatabase();
-    files = await Directory.current.createTemp('.resource_replacement_test_');
+    resources = TestResources();
+    database = resources.own(TestDatabase(), (database) => database.close());
+    files = await resources.temporaryDirectory(
+      '.resource_replacement_test_',
+      parent: Directory.current,
+    );
     repository = ResonanceRepositoryImpl(
       database.db.resonanceDao,
       MediaPathResolver(
@@ -40,10 +46,7 @@ void main() {
     );
   });
 
-  tearDown(() async {
-    await database.close();
-    if (await files.exists()) await files.delete(recursive: true);
-  });
+  tearDown(() => resources.dispose());
 
   test('resonance.resource-replacement.subtitle-cleans-old-file', () async {
     final oldFile = await _write(files, 'old.srt', _srt('旧字幕'));

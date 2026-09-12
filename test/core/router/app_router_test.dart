@@ -6,6 +6,8 @@ import 'package:omao_app/core/router/app_router.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 
+import '../../support/test_app_harness.dart';
+
 void main() {
   testWidgets('core.router.unauthenticated.redirects-to-login', (tester) async {
     final harness = _RouterHarness(user: null);
@@ -18,7 +20,7 @@ void main() {
       harness.router.routerDelegate.currentConfiguration.uri.path,
       '/login',
     );
-    await _disposeHarness(tester, harness);
+    await harness.dispose(tester);
   });
 
   testWidgets('core.router.authenticated.leaves-auth-flow-for-home', (
@@ -33,7 +35,7 @@ void main() {
     await tester.pump();
 
     expect(harness.router.routerDelegate.currentConfiguration.uri.path, '/');
-    await _disposeHarness(tester, harness);
+    await harness.dispose(tester);
   });
 
   testWidgets('core.router.auth-exception.allows-register-and-legal-pages', (
@@ -57,7 +59,7 @@ void main() {
       harness.router.routerDelegate.currentConfiguration.uri.path,
       '/profile/privacy-policy',
     );
-    await _disposeHarness(tester, harness);
+    await harness.dispose(tester);
   });
 
   testWidgets('core.router.unknown-in-app.retains-current-route', (
@@ -76,42 +78,27 @@ void main() {
     await tester.pump();
 
     expect(harness.router.routerDelegate.currentConfiguration.uri.path, '/');
-    await _disposeHarness(tester, harness);
+    await harness.dispose(tester);
   });
 }
 
 class _RouterHarness {
   _RouterHarness({required User? user}) {
-    container = ProviderContainer(
-      overrides: [
-        authNotifierProvider.overrideWith(() => _FixedAuthNotifier(user)),
-      ],
-    );
+    app = TestAppHarness(overrides: [
+      authNotifierProvider.overrideWith(() => _FixedAuthNotifier(user)),
+    ]);
+    container = app.container;
     container.listen<GoRouter>(appRouterProvider, (_, __) {});
     router = container.read(appRouterProvider);
   }
 
+  late final TestAppHarness app;
   late final ProviderContainer container;
   late final GoRouter router;
 
-  Widget get widget => UncontrolledProviderScope(
-    container: container,
-    child: MaterialApp.router(routerConfig: router),
-  );
+  Widget get widget => app.router(router);
 
-  void dispose() {
-    router.dispose();
-    container.dispose();
-  }
-}
-
-Future<void> _disposeHarness(
-  WidgetTester tester,
-  _RouterHarness harness,
-) async {
-  await tester.pumpWidget(const SizedBox());
-  harness.dispose();
-  await tester.pump();
+  Future<void> dispose(WidgetTester tester) => app.dispose(tester);
 }
 
 class _FixedAuthNotifier extends AuthNotifier {

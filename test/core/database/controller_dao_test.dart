@@ -3,15 +3,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart';
 
 import '../../support/test_database.dart';
+import '../../support/test_resources.dart';
 
 void main() {
   late TestDatabase database;
+  late TestResources resources;
 
   setUp(() {
-    database = TestDatabase();
+    resources = TestResources();
+    database = resources.own(TestDatabase(), (database) => database.close());
   });
 
-  tearDown(() => database.close());
+  tearDown(() => resources.dispose());
 
   group('core.database.waveform', () {
     test('save.persists-keyframes', () async {

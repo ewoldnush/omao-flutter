@@ -6,20 +6,23 @@ import 'package:omao_app/features/controller/domain/models/official_waveform_cha
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   late TestDatabase database;
   late ControllerRepositoryImpl repository;
+  late TestResources resources;
 
   setUp(() {
-    database = TestDatabase();
+    resources = TestResources();
+    database = resources.own(TestDatabase(), (database) => database.close());
     repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
     );
   });
 
-  tearDown(() => database.close());
+  tearDown(() => resources.dispose());
 
   test('controller.waveform.catalog.type-round-trips', () async {
     await repository.applyOfficialCatalogChanges([

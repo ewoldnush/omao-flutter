@@ -11,28 +11,32 @@ import 'package:omao_app/features/controller/data/controller_repository_impl.dar
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   test(
     'controller-connection.termination-rejects-late-scan-and-connect',
     () async {
-      final database = TestDatabase();
-      final manager = _RecordingBleConnectionManager();
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
       final repository = ControllerRepositoryImpl(
         database.db.controllerDao,
         database.db.userDao,
       );
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
           controllerRepositoryProvider.overrideWithValue(repository),
         ],
       );
-      addTearDown(() async {
-        container.dispose();
-        manager.dispose();
-        await database.close();
-      });
+      addTearDown(resources.dispose);
 
       final lifecycle = container.read(sessionLifecycleProvider);
       lifecycle.beginSession('controller-user');
@@ -60,23 +64,26 @@ void main() {
   test(
     'controller-connection.stale-connect-failure-does-not-update-ui',
     () async {
-      final database = TestDatabase();
-      final manager = _RecordingBleConnectionManager()..blockConnect();
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager()..blockConnect(),
+        (manager) => manager.dispose(),
+      );
       final repository = ControllerRepositoryImpl(
         database.db.controllerDao,
         database.db.userDao,
       );
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
           controllerRepositoryProvider.overrideWithValue(repository),
         ],
       );
-      addTearDown(() async {
-        container.dispose();
-        manager.dispose();
-        await database.close();
-      });
+      addTearDown(resources.dispose);
 
       final lifecycle = container.read(sessionLifecycleProvider);
       lifecycle.beginSession('controller-user');
