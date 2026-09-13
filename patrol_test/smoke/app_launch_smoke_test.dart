@@ -7,7 +7,7 @@ import '../support/semantics_ids.dart';
 
 /// 真 App 首屏冒烟：dart-define 决定入口，不匹配的用例会被跳过。
 ///
-/// 入口常量在 `scripts/patrol_smoke.sh` 的 `DART_DEFINES` 数组里配置。
+/// 入口常量在 `scripts/patrol_test.sh` 的 `DART_DEFINES` 数组里配置。
 void main() {
   patrolTest(
     'smoke.app.01: home route launches and exposes home tab',

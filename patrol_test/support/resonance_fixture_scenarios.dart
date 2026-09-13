@@ -17,12 +17,8 @@ abstract final class ResonanceFixtureScenarios {
     FixtureScenario scenario,
   ) async {
     final fixtures = await FixtureStore.requireScenario(scenario);
-    final audioSlot = switch (scenario) {
-      FixtureScenario.resonancePlay02 => FixtureSlot.resonancePlay02Audio,
-      FixtureScenario.resonancePlay04 => FixtureSlot.resonancePlay04Audio,
-      FixtureScenario.resonancePlay07 => FixtureSlot.resonancePlay07Audio,
-    };
-    final audio = fixtures[audioSlot];
+    final plan = ResonanceFixturePlan.forScenario(scenario);
+    final audio = fixtures[plan.audioSlot];
     final audioPath = await FixtureImports.copyIntoCurrentUserImports(
       container,
       audio,
@@ -39,8 +35,8 @@ abstract final class ResonanceFixtureScenarios {
     String? subtitlePath;
     List<String> subtitleLines = const [];
     List<SubtitleCueExpectation> subtitleCues = const [];
-    if (scenario == FixtureScenario.resonancePlay07) {
-      final subtitle = fixtures[FixtureSlot.resonancePlay07Subtitle];
+    if (plan.subtitleSlot case final subtitleSlot?) {
+      final subtitle = fixtures[subtitleSlot];
       subtitlePath = await FixtureImports.copyIntoCurrentUserImports(
         container,
         subtitle,
@@ -56,7 +52,7 @@ abstract final class ResonanceFixtureScenarios {
               entryId: entryId,
               language: 'default',
               filePath: subtitlePath,
-              format: SubtitleFormat.lrc,
+              format: SubtitleFormat.values.byName(plan.subtitleFormat!),
             ),
           );
     }
@@ -107,6 +103,58 @@ abstract final class ResonanceFixtureScenarios {
           return SubtitleCueExpectation(atMs: item['atMs'] as int, text: text);
         })
         .toList(growable: false);
+  }
+}
+
+/// fixture 进入产品的边界。
+///
+/// 现有真实媒体场景的准备边界。
+///
+/// 当前注册的三个场景均验证导入后的播放器/字幕状态，因而使用 `directDb`。
+/// 新增 `throughImportUi` 场景时必须同时提供真实 picker/UI 执行器；不预留一个
+/// 会在运行时失败的枚举值。
+enum FixturePreparationMode { directDb }
+
+/// 共振领域对共享 fixture 场景的准备计划。
+///
+/// 新增音频、视频或封面场景时只登记计划并组合已有准备步骤，不在准备器里扩张
+/// `switch`。媒体复制由 [FixtureImports] 负责，数据关联由本类负责。
+class ResonanceFixturePlan {
+  const ResonanceFixturePlan({
+    required this.mode,
+    required this.audioSlot,
+    this.subtitleSlot,
+    this.subtitleFormat,
+  });
+
+  final FixturePreparationMode mode;
+  final FixtureSlot audioSlot;
+  final FixtureSlot? subtitleSlot;
+  final String? subtitleFormat;
+
+  static const _plans = <FixtureScenario, ResonanceFixturePlan>{
+    FixtureScenario.resonancePlay02: ResonanceFixturePlan(
+      mode: FixturePreparationMode.directDb,
+      audioSlot: FixtureSlot.resonancePlay02Audio,
+    ),
+    FixtureScenario.resonancePlay04: ResonanceFixturePlan(
+      mode: FixturePreparationMode.directDb,
+      audioSlot: FixtureSlot.resonancePlay04Audio,
+    ),
+    FixtureScenario.resonancePlay07: ResonanceFixturePlan(
+      mode: FixturePreparationMode.directDb,
+      audioSlot: FixtureSlot.resonancePlay07Audio,
+      subtitleSlot: FixtureSlot.resonancePlay07Subtitle,
+      subtitleFormat: 'lrc',
+    ),
+  };
+
+  static ResonanceFixturePlan forScenario(FixtureScenario scenario) {
+    final plan = _plans[scenario];
+    if (plan == null) {
+      throw StateError('共振领域尚未登记 fixture 场景 "${scenario.name}" 的准备计划。');
+    }
+    return plan;
   }
 }
 

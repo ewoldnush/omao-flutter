@@ -9,7 +9,7 @@ import '../support/semantics_ids.dart';
 
 /// 阶段四 L1：注册 → 验证码 → 设置密码 → 首页。
 ///
-/// 用 `ROUTE=register bash scripts/patrol_smoke.sh` 跑（与 home / login 组互斥，
+/// 配置环境变量ROUTE=register `bash scripts/patrol_test.sh` 跑（与 home / login 组互斥，
 /// 一次构建只有一套 dart-define）。
 ///
 /// 网络层由 [FakeAuthRepository] 顶替，因为真实验证码走短信通道、内容在用例里

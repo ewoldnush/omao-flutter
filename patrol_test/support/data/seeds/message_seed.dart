@@ -27,9 +27,13 @@ abstract final class MessageSeed {
       final id = await db.messageDao.insertMessage(
         MessagesCompanion.insert(
           title: '测试消息 ${i + 1}',
-          body: longBody
-              ? List.filled(80, '这是第 ${i + 1} 条用于 Patrol 回归测试的本地消息。').join('\n')
-              : '这是第 ${i + 1} 条用于 Patrol 回归测试的本地消息。',
+          body:
+              longBody
+                  ? List.filled(
+                    80,
+                    '这是第 ${i + 1} 条用于 Patrol 回归测试的本地消息。',
+                  ).join('\n')
+                  : '这是第 ${i + 1} 条用于 Patrol 回归测试的本地消息。',
           createdAt: Value(base.subtract(Duration(minutes: i))),
           isRead: Value(i >= unread),
         ),
@@ -42,8 +46,13 @@ abstract final class MessageSeed {
   static Future<int> unreadCount(ProviderContainer container) =>
       container.read(messageRepositoryProvider).watchUnreadCount().first;
 
+  /// 读回当前消息列表，供预置后的业务断言复用。
+  static Future<List<domain.Message>> readback(ProviderContainer container) =>
+      container.read(messageRepositoryProvider).getMessages();
+
   static Override get localOnly => messageRepositoryProvider.overrideWith(
-    (ref) => _LocalOnlyMessageRepository(ref.watch(appDatabaseProvider).messageDao),
+    (ref) =>
+        _LocalOnlyMessageRepository(ref.watch(appDatabaseProvider).messageDao),
   );
 }
 

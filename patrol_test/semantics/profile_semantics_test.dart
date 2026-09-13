@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/features/permission/application/providers/permission_providers.dart';
 import 'package:omao_app/features/permission/domain/models/permission_code.dart';
 import 'package:omao_app/features/permission/domain/repositories/permission_repository.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
 import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
@@ -15,7 +15,7 @@ void main() {
   final skipUnlessHome = !PatrolDartDefines.launchesHome;
 
   Future<void> openProfile(PatrolIntegrationTester $) async {
-    await PatrolAppLauncher.launchHome($, activateTestUser: true);
+    await PatrolTestContext.startHome($, caseId: 'profile.semantics.basic');
     await $.tapById(SemanticsIds.tabProfile);
     await $.waitForSemanticsId(SemanticsIds.profileAccountSecurity);
   }
@@ -65,12 +65,11 @@ void main() {
     'mine.basic.04: device activation accepts input and confirm or cancel',
     ($) async {
       final activation = _FakePermissionRepository();
-      await PatrolAppLauncher.pumpOmaoApp(
+      await PatrolTestContext.startHome(
         $,
-        activateTestUser: true,
-        overrides: [permissionRepositoryProvider.overrideWithValue(activation)],
+        caseId: 'profile.semantics.device-activation',
+        overrides: PatrolOverrides.deviceActivation(activation),
       );
-      await PatrolAppLauncher.waitForHomeScreen($);
       await $.tapById(SemanticsIds.tabProfile);
       await scrollProfileTo($, SemanticsIds.profileDeviceActivation);
 
@@ -138,9 +137,9 @@ void main() {
 
   patrolTest('mine.basic.08: checking for updates is usable', ($) async {
     final profile = PatrolOverrides.profile();
-    await PatrolAppLauncher.launchHome(
+    await PatrolTestContext.startHome(
       $,
-      activateTestUser: true,
+      caseId: 'profile.semantics.check-update',
       overrides: [profile.override],
     );
     await $.tapById(SemanticsIds.tabProfile);

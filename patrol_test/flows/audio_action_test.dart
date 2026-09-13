@@ -8,6 +8,7 @@ import 'package:patrol/patrol.dart';
 import '../support/app_launcher.dart';
 import '../support/data/seeds/resonance_seed.dart';
 import '../support/patrol_extensions.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
 
 /// 音声条目「更多」面板里的各项操作。
@@ -33,10 +34,12 @@ void main() {
     List<String>? titles,
     bool waitForLastEntry = false,
   }) async {
-    final container = await PatrolAppLauncher.launchHome(
+    final context = await PatrolTestContext.startHome(
       $,
-      activateTestUser: true,
+      caseId: 'resonance.audio.all',
     );
+    final container = context.container;
+    context.addCleanup(() => ResonanceSeed.clear(container));
     final ids = await ResonanceSeed.seedEntries(
       container,
       count: count,
@@ -64,10 +67,12 @@ void main() {
     List<String> extraCollections = const [],
     bool waitForLastEntry = false,
   }) async {
-    final container = await PatrolAppLauncher.launchHome(
+    final context = await PatrolTestContext.startHome(
       $,
-      activateTestUser: true,
+      caseId: 'resonance.audio.collection',
     );
+    final container = context.container;
+    context.addCleanup(() => ResonanceSeed.clear(container));
     final ids = await ResonanceSeed.seedEntries(
       container,
       count: count,

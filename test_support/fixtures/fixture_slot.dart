@@ -11,27 +11,76 @@ enum FixtureSlot {
 
 /// 一个数据槽不能被 profile 放松的固定要求。
 class FixtureContract {
-  const FixtureContract({required this.extensions, required this.description});
+  const FixtureContract({
+    required this.extensions,
+    required this.description,
+    required this.expectedFields,
+    this.fileCount = 1,
+  });
 
+  final int fileCount;
   final Set<String> extensions;
   final String description;
+  final List<FixtureExpectedField> expectedFields;
+}
+
+/// profile `expected` 中某个字段的公开合同。
+class FixtureExpectedField {
+  const FixtureExpectedField({
+    required this.name,
+    required this.description,
+    this.required = false,
+  });
+
+  final String name;
+  final String description;
+  final bool required;
 }
 
 const fixtureContracts = <FixtureSlot, FixtureContract>{
   FixtureSlot.resonancePlay02Audio: FixtureContract(
     extensions: {'mp3', 'm4a', 'wav'},
     description: 'resonance.play.02 的可播放音频，时长不少于 30 秒',
+    expectedFields: [
+      FixtureExpectedField(
+        name: 'minimumDurationSeconds',
+        description: '音频时长下限（秒）',
+      ),
+    ],
   ),
   FixtureSlot.resonancePlay04Audio: FixtureContract(
     extensions: {'mp3', 'm4a', 'wav'},
     description: 'resonance.play.04 的可播放音频，时长不少于 30 秒',
+    expectedFields: [
+      FixtureExpectedField(
+        name: 'minimumDurationSeconds',
+        description: '音频时长下限（秒）',
+      ),
+    ],
   ),
   FixtureSlot.resonancePlay07Audio: FixtureContract(
     extensions: {'mp3', 'm4a', 'wav'},
     description: 'resonance.play.07 的可播放音频，须与其字幕槽对应',
+    expectedFields: [
+      FixtureExpectedField(
+        name: 'minimumDurationSeconds',
+        description: '音频时长下限（秒）',
+      ),
+    ],
   ),
   FixtureSlot.resonancePlay07Subtitle: FixtureContract(
     extensions: {'lrc'},
     description: 'resonance.play.07 的 UTF-8 LRC 字幕，须与音频槽对应',
+    expectedFields: [
+      FixtureExpectedField(
+        name: 'lines',
+        description: '预期展示的字幕文本数组',
+        required: true,
+      ),
+      FixtureExpectedField(
+        name: 'cues',
+        description: '按时间点断言的 [{atMs, text}] 数组',
+      ),
+    ],
   ),
 };

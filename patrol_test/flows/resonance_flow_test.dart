@@ -29,9 +29,9 @@ void main() {
   patrolTest(
     'resonance.list.01: seeded audio entries render on the all tab',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.list.01',
       );
       final entryIds = await ResonanceSeed.seedEntries(container, count: 3);
 
@@ -48,9 +48,9 @@ void main() {
   patrolTest(
     'resonance.list.collection.01: seeded audio entries render in collection detail',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.list.collection.01',
       );
       final seeded = await ResonanceSeed.seedCollection(
         container,
@@ -76,9 +76,9 @@ void main() {
   patrolTest(
     'resonance.collection.01: collection opens its detail screen',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.collection.01',
       );
       final seeded = await ResonanceSeed.seedCollection(
         container,
@@ -106,9 +106,9 @@ void main() {
   patrolTest(
     'resonance.collection.02: creating a collection persists it',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.collection.02',
       );
       // 不预置任何合集：这条要断言的是「从无到有」，留着旧数据反而看不出是新建的。
       await ResonanceSeed.clear(container);
@@ -139,9 +139,9 @@ void main() {
   patrolTest(
     'resonance.collection.03: renaming and deleting a collection',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.collection.03',
       );
       final seeded = await ResonanceSeed.seedCollection(
         container,
@@ -202,9 +202,9 @@ void main() {
     // 描述保持单条字面量：构建期的用例发现按字面量取名，拼接写法有风险。
     'resonance.play.01: playlist panel supports removal and clear',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.play.01',
       );
       final uids = await PlaylistSeed.seed(container, count: 3);
       expect(uids, hasLength(3));
@@ -212,7 +212,7 @@ void main() {
       await $.tapById(SemanticsIds.homeMenuResonance);
 
       // 播放列表里有内容后 mini player 才从 idle 变为可交互
-      await _waitForMiniPlayerReady($);
+      await ResonanceActions.waitForMiniPlayerReady($, container);
       await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
 
       await $.waitForSemanticsId(SemanticsIds.resonancePlaylistRepeatMode);
@@ -251,16 +251,16 @@ void main() {
   patrolTest(
     'resonance.play.03: mini player opens the full player screen',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.play.03',
       );
       await PlaylistSeed.seed(container, count: 3);
 
       await $.tapById(SemanticsIds.homeMenuResonance);
 
       // 只要播放列表有当前项，封面就可点；不需要真的在播放。
-      await _waitForMiniPlayerReady($);
+      await ResonanceActions.waitForMiniPlayerReady($, container);
       await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
 
       await $.waitForSemanticsId(SemanticsIds.resonancePlayerPlayPause);
@@ -276,14 +276,14 @@ void main() {
   patrolTest(
     'resonance.play.05: repeat mode cycles through every mode',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.play.05',
       );
       await PlaylistSeed.seed(container, count: 3);
 
       await $.tapById(SemanticsIds.homeMenuResonance);
-      await _waitForMiniPlayerReady($);
+      await ResonanceActions.waitForMiniPlayerReady($, container);
       await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
       await $.waitForSemanticsId(SemanticsIds.resonancePlaylistRepeatMode);
 
@@ -320,9 +320,9 @@ void main() {
   patrolTest(
     'resonance.rank.collections.01: collection list sorts by name and time',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.rank.collections.01',
       );
       await ResonanceSeed.clear(container);
       final base = DateTime(2026, 1, 1);
@@ -374,9 +374,9 @@ void main() {
   patrolTest(
     'resonance.rank.01: choosing a sort option reorders the audio list',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.rank.01',
       );
 
       // 标题顺序与插入顺序刻意错开：插入序（= 时间序）是 C/A/B，字母序是 A/B/C。
@@ -423,9 +423,9 @@ void main() {
   patrolTest(
     'resonance.rank.collection.01: choosing a sort option reorders audio in collection detail',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.rank.collection.01',
       );
       final seeded = await ResonanceSeed.seedCollection(
         container,
@@ -457,9 +457,9 @@ void main() {
   patrolTest('resonance.rank.02: sort options are mutually exclusive', (
     $,
   ) async {
-    final container = await PatrolAppLauncher.launchHome(
+    final container = await PatrolTestContext.startHomeContainer(
       $,
-      activateTestUser: true,
+      caseId: 'resonance.rank.02',
     );
 
     final ids = await ResonanceSeed.seedEntries(
@@ -515,9 +515,9 @@ void main() {
   patrolTest(
     'resonance.rank.collection.02: reverse and time sort audio in collection detail',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.rank.collection.02',
       );
       final seeded = await ResonanceSeed.seedCollection(
         container,
@@ -564,9 +564,9 @@ void main() {
   patrolTest(
     'resonance.rank.collection.03: collection detail sort sheet closes on background tap',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.rank.collection.03',
       );
       final seeded = await ResonanceSeed.seedCollection(
         container,
@@ -592,9 +592,9 @@ void main() {
   patrolTest(
     'resonance.play.09: removing the playing item follows each repeat mode',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.play.09',
       );
 
       // 先构造「单曲循环 + 列表只剩当前曲目」：需要先从两首中正常加载目标
@@ -614,7 +614,7 @@ void main() {
         SemanticsIds.resonancePlaylistItemFor(soleOtherUid),
       );
       await $.tapById(SemanticsIds.resonancePlaylistRemoveFor(solePlayingUid));
-      await _waitForPlayer(
+      await ResonanceActions.waitForPlayer(
         $,
         container,
         isPlaying: false,
@@ -656,7 +656,7 @@ void main() {
           SemanticsIds.resonancePlaylistItemFor(playingUid),
         );
 
-        await _waitForPlayer(
+        await ResonanceActions.waitForPlayer(
           $,
           container,
           entryUid: expectedNextUid,
@@ -678,7 +678,7 @@ void main() {
       await _setRepeatModeForTest($, container, RepeatMode.single);
       await _startPlaylistItem($, container, pausedUid);
       await container.read(playerStateNotifierProvider.notifier).pause();
-      await _waitForPlayer(
+      await ResonanceActions.waitForPlayer(
         $,
         container,
         entryUid: pausedUid,
@@ -691,7 +691,7 @@ void main() {
       await $.waitUntilSemanticsIdAbsent(
         SemanticsIds.resonancePlaylistItemFor(pausedUid),
       );
-      await _waitForPlayer(
+      await ResonanceActions.waitForPlayer(
         $,
         container,
         entryUid: pausedExpectedNextUid,
@@ -706,9 +706,9 @@ void main() {
   patrolTest(
     'resonance.play.10: next advances every mode before the last item',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.play.10',
       );
       var playerScreenOpen = false;
 
@@ -729,7 +729,7 @@ void main() {
           playerScreenOpen = true;
         }
         await $.tapById(SemanticsIds.resonancePlayerNext);
-        await _waitForPlayer(
+        await ResonanceActions.waitForPlayer(
           $,
           container,
           entryUid: expectedUid,
@@ -745,9 +745,9 @@ void main() {
   patrolTest(
     'resonance.play.11: next at the last item respects stop loop and shuffle boundaries',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.play.11',
       );
       var playerScreenOpen = false;
 
@@ -769,7 +769,7 @@ void main() {
         switch (mode) {
           case RepeatMode.single:
             final firstUid = playlistService.currentPlaylist.items.first.uid;
-            await _waitForPlayer(
+            await ResonanceActions.waitForPlayer(
               $,
               container,
               entryUid: firstUid,
@@ -778,7 +778,7 @@ void main() {
             );
           case RepeatMode.listOne:
             final firstUid = playlistService.currentPlaylist.items.first.uid;
-            await _waitForPlayer(
+            await ResonanceActions.waitForPlayer(
               $,
               container,
               entryUid: firstUid,
@@ -789,7 +789,7 @@ void main() {
             // 手动切歌不应把暂停状态变成播放：重新切到末项后暂停，再点下一首。
             await _startPlaylistItem($, container, lastUid);
             await container.read(playerStateNotifierProvider.notifier).pause();
-            await _waitForPlayer(
+            await ResonanceActions.waitForPlayer(
               $,
               container,
               entryUid: lastUid,
@@ -797,7 +797,7 @@ void main() {
               reason: '列表一次暂停状态下的末项应已暂停',
             );
             await $.tapById(SemanticsIds.resonancePlayerNext);
-            await _waitForPlayer(
+            await ResonanceActions.waitForPlayer(
               $,
               container,
               entryUid: firstUid,
@@ -806,7 +806,7 @@ void main() {
             );
           case RepeatMode.sequential:
             final firstUid = playlistService.currentPlaylist.items.first.uid;
-            await _waitForPlayer(
+            await ResonanceActions.waitForPlayer(
               $,
               container,
               entryUid: firstUid,
@@ -814,7 +814,7 @@ void main() {
               reason: '列表循环在末项点击下一首应回到第一首',
             );
           case RepeatMode.shuffle:
-            await _waitForPlayer(
+            await ResonanceActions.waitForPlayer(
               $,
               container,
               isPlaying: true,
@@ -840,9 +840,9 @@ void main() {
   patrolTest(
     'resonance.rank.03: long press enters selection mode and clear exits',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
+        caseId: 'resonance.rank.03',
       );
       final ids = await ResonanceSeed.seedEntries(container, count: 3);
       final first = SemanticsIds.resonanceAudioItemFor(ids[0]);
@@ -994,20 +994,21 @@ void main() {
       await $.waitForSemanticsId(SemanticsIds.resonancePlayerDisplayMode);
       await $.tapById(SemanticsIds.resonancePlayerDisplayMode);
 
-      final cue = prepared.subtitleCues.first;
-      if (cue.atMs > 0) {
-        await container
-            .read(playerStateNotifierProvider.notifier)
-            .seekTo(Duration(milliseconds: cue.atMs));
-      }
-
-      await ResonanceActions.waitForText(
-        $,
-        context,
-        cue.text,
-        reason: '播放器字幕页应在 profile 声明的时间点渲染对应字幕',
-        fixtures: prepared.fixtures,
+      final cues = prepared.subtitleCues.take(2).toList(growable: false);
+      expect(
+        cues,
+        hasLength(2),
+        reason: '字幕 fixture 至少应声明两个 expected.cues 验证点',
       );
+      for (final cue in cues) {
+        await ResonanceActions.seekAndAssertSubtitleCue(
+          $,
+          context,
+          target: Duration(milliseconds: cue.atMs),
+          text: cue.text,
+          fixtures: prepared.fixtures,
+        );
+      }
     },
     skip: skipFixtureTests,
   );
@@ -1098,21 +1099,13 @@ Future<void> _startPlaylistItem(
                   '此时尚未执行主页“共鸣”入口点击',
                 ),
       );
-  await _waitForPlayer(
+  await ResonanceActions.waitForPlayer(
     $,
     container,
     entryUid: uid,
     isPlaying: true,
     reason: '测试前置：目标曲目未能开始播放',
   );
-}
-
-/// PlaylistService 的广播流会异步驱动 PlayerStateNotifier；只有该状态写入后
-/// mini player 才会从 idle 变成可点击。不能在刚 seed 完就直接 tap，否则 Patrol
-/// 会点击一个存在但 disabled 的语义节点，点击自然不会打开任何页面。
-Future<void> _waitForMiniPlayerReady(PatrolIntegrationTester $) async {
-  await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerPlaylist);
-  await $.waitForSemanticsIdEnabled(SemanticsIds.resonanceMiniPlayerPlaylist);
 }
 
 /// [PlayerStateNotifier] 启动时会异步恢复持久化播放模式。若直接设内存状态，
@@ -1129,36 +1122,4 @@ Future<void> _setRepeatModeForTest(
   playlistService.setRepeatMode(mode);
   await $.tester.pump(const Duration(milliseconds: 100));
   expect(playlistService.currentPlaylist.repeatMode, mode);
-}
-
-/// 等待播放器状态与播放列表当前 uid 收敛；不能用 pumpAndSettle，播放中的进度流会持续出帧。
-Future<void> _waitForPlayer(
-  PatrolIntegrationTester $,
-  ProviderContainer container, {
-  String? entryUid,
-  bool? isPlaying,
-  required String reason,
-  Duration timeout = const Duration(seconds: 10),
-}) async {
-  final deadline = DateTime.now().add(timeout);
-  while (DateTime.now().isBefore(deadline)) {
-    final playlist = container.read(playlistServiceProvider).currentPlaylist;
-    final player = container.read(playerStateNotifierProvider);
-    final currentUid = playlist.currentItem?.uid;
-    final entryMatches = entryUid == null || currentUid == entryUid;
-    final playingMatches = isPlaying == null || player.isPlaying == isPlaying;
-    if (entryMatches && playingMatches) return;
-    await $.tester.pump(const Duration(milliseconds: 100));
-  }
-
-  final playlist = container.read(playlistServiceProvider).currentPlaylist;
-  final player = container.read(playerStateNotifierProvider);
-  final advanceTrace = container
-      .read(playerStateNotifierProvider.notifier)
-      .playbackAdvanceTrace
-      .join('\n');
-  throw TestFailure(
-    '$reason（实际 uid=${playlist.currentItem?.uid}，isPlaying=${player.isPlaying}）'
-    '\n播放推进轨迹：\n${advanceTrace.isEmpty ? '（无记录）' : advanceTrace}',
-  );
 }

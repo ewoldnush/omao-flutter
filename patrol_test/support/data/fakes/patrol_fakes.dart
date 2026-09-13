@@ -2,3 +2,4 @@
 export '../../fake_api_client.dart';
 export '../../fake_auth.dart';
 export '../../fake_profile.dart';
+export 'patrol_ble_connection_manager.dart';

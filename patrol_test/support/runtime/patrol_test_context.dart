@@ -14,6 +14,9 @@ import '../app_launcher.dart';
 class PatrolTestContext {
   PatrolTestContext._({required this.caseId, required this.container});
 
+  static final Expando<PatrolTestContext> _byContainer =
+      Expando<PatrolTestContext>('PatrolTestContext');
+
   /// 用例清单中的稳定 case ID；用于后续失败快照与运行元数据归档。
   final String caseId;
 
@@ -31,6 +34,7 @@ class PatrolTestContext {
     PatrolIntegrationTester $, {
     required String caseId,
     List<Override> overrides = const [],
+    @Deprecated('PatrolTestContext 始终建立测试用户会话') bool activateTestUser = true,
     bool suppressFirstRunDialogs = true,
   }) async {
     final container = await PatrolAppLauncher.launchHome(
@@ -41,8 +45,27 @@ class PatrolTestContext {
       registerTeardown: false,
     );
     final context = PatrolTestContext._(caseId: caseId, container: container);
+    _byContainer[container] = context;
     addTearDown(context.dispose);
     return context;
+  }
+
+  /// 供仍以 [ProviderContainer] 作为场景数据句柄的存量 flow 过渡使用。
+  ///
+  /// 资源所有权仍属于 [PatrolTestContext]：它会激活测试用户会话并注册统一
+  /// teardown。新场景若还需要注册文件等额外清理动作，应直接使用 [startHome]。
+  static Future<ProviderContainer> startHomeContainer(
+    PatrolIntegrationTester $, {
+    required String caseId,
+    List<Override> overrides = const [],
+    bool suppressFirstRunDialogs = true,
+  }) async {
+    return (await startHome(
+      $,
+      caseId: caseId,
+      overrides: overrides,
+      suppressFirstRunDialogs: suppressFirstRunDialogs,
+    )).container;
   }
 
   /// 启动登录页。
@@ -88,7 +111,20 @@ class PatrolTestContext {
     required ProviderContainer container,
   }) {
     final context = PatrolTestContext._(caseId: caseId, container: container);
+    _byContainer[container] = context;
     addTearDown(context.dispose);
+    return context;
+  }
+
+  /// 从存量 flow 持有的容器取回它所属的 context。
+  ///
+  /// 这让逐步迁移中的 page action 也能使用稳定 caseId 与公共失败快照；未由
+  /// context 创建的容器不能用于会话保护的 Patrol action。
+  static PatrolTestContext requireFor(ProviderContainer container) {
+    final context = _byContainer[container];
+    if (context == null) {
+      throw StateError('ProviderContainer 未关联 PatrolTestContext。');
+    }
     return context;
   }
 

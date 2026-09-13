@@ -61,5 +61,23 @@ void main() {
       FixtureSlot.resonancePlay07Audio,
       FixtureSlot.resonancePlay07Subtitle,
     ]);
+    expect(
+      FixtureScenario.values.every((scenario) => scenario.purpose.isNotEmpty),
+      isTrue,
+    );
+    expect(FixtureScenario.resonancePlay07.dataShape, '多文件');
+    expect(
+      fixtureContracts[FixtureSlot.resonancePlay07Subtitle]!.expectedFields.map(
+        (field) => field.name,
+      ),
+      ['lines', 'cues'],
+    );
+    expect(
+      fixtureContracts[FixtureSlot.resonancePlay07Subtitle]!
+          .expectedFields
+          .first
+          .required,
+      isTrue,
+    );
   });
 }
