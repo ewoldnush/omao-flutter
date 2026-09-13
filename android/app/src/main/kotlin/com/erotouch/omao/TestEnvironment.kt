@@ -5,26 +5,35 @@ import android.util.Log
 /**
  * 识别当前进程是否由 Android instrumentation 启动。
  *
- * Patrol 运行时，测试 APK 的 runner 会与被测应用加载在同一进程中；普通应用
- * 启动时则不存在这些类。主工程据此跳过预热 FlutterEngine，确保 Patrol 能执行
- * `test_bundle.dart` 的入口。
+ * Patrol 运行时，AndroidX 会注册当前的 Instrumentation。不能只检查 runner
+ * 类是否可加载：Patrol 依赖被打包进普通应用后，该检查也会错误命中，导致正式
+ * 运行时走测试引擎生命周期。
  */
 object TestEnvironment {
     private const val tag = "TestEnvironment"
 
-    private val instrumentationRunnerClasses = listOf(
-        "pl.leancode.patrol.PatrolJUnitRunner",
-        "androidx.test.runner.AndroidJUnitRunner",
+    private val instrumentationRegistryClasses = listOf(
+        "androidx.test.platform.app.InstrumentationRegistry",
+        "androidx.test.InstrumentationRegistry",
     )
 
     val isInstrumentedTest: Boolean by lazy {
-        val runner = instrumentationRunnerClasses.firstOrNull { className ->
+        val registry = instrumentationRegistryClasses.firstOrNull { className ->
             runCatching {
-                Class.forName(className, false, TestEnvironment::class.java.classLoader)
-            }.isSuccess
+                val registryClass = Class.forName(
+                    className,
+                    false,
+                    TestEnvironment::class.java.classLoader,
+                )
+                registryClass.getMethod("getInstrumentation").invoke(null)
+            }.getOrNull() != null
         }
-        val instrumented = runner != null
-        Log.i(tag, "isInstrumentedTest=$instrumented${runner?.let { ", runner=$it" } ?: ""}")
+        val instrumented = registry != null
+        Log.i(
+            tag,
+            "isInstrumentedTest=$instrumented" +
+                (registry?.let { ", registry=$it" } ?: ""),
+        )
         instrumented
     }
 }
