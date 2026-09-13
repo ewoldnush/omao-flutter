@@ -2,7 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/fake_auth.dart';
+import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
@@ -24,8 +25,12 @@ void main() {
   patrolTest(
     'L1: register through verification and password setup lands on home',
     ($) async {
-      final auth = fakeAuthOverride();
-      await PatrolAppLauncher.launchRegister($, overrides: [auth.override]);
+      final auth = PatrolOverrides.registration();
+      await PatrolTestContext.startRegister(
+        $,
+        caseId: 'auth.register.l1',
+        overrides: [auth.override],
+      );
 
       // --- 第一步：注册页填手机号并请求验证码 ---
       await $.enterText(

@@ -3,7 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/message_seed.dart';
+import '../support/runtime/patrol_overrides.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
@@ -16,7 +17,7 @@ void main() {
   patrolTest('messages.01: mark-all-read is present and tappable', ($) async {
     final container = await PatrolAppLauncher.launchHome(
       $,
-      overrides: [MessageSeed.localOnly],
+      overrides: PatrolOverrides.localMessages(),
       activateTestUser: true,
     );
     await MessageSeed.clear(container);
@@ -32,7 +33,7 @@ void main() {
   patrolTest('messages.02: seeded messages render as list items', ($) async {
     final container = await PatrolAppLauncher.launchHome(
       $,
-      overrides: [MessageSeed.localOnly],
+      overrides: PatrolOverrides.localMessages(),
       activateTestUser: true,
     );
     final ids = await MessageSeed.seed(container, unread: 2, read: 1);
@@ -47,7 +48,7 @@ void main() {
   patrolTest('messages.03: mark-all-read clears the unread count', ($) async {
     final container = await PatrolAppLauncher.launchHome(
       $,
-      overrides: [MessageSeed.localOnly],
+      overrides: PatrolOverrides.localMessages(),
       activateTestUser: true,
     );
     final ids = await MessageSeed.seed(container, unread: 2, read: 1);
@@ -70,7 +71,7 @@ void main() {
   ) async {
     final container = await PatrolAppLauncher.launchHome(
       $,
-      overrides: [MessageSeed.localOnly],
+      overrides: PatrolOverrides.localMessages(),
       activateTestUser: true,
     );
     final ids = await MessageSeed.seed(

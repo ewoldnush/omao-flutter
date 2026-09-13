@@ -8,17 +8,23 @@ import 'package:omao_app/features/resonance/application/services/play_settings_s
 import 'package:omao_app/features/resonance/domain/models/playlist.dart';
 import 'package:patrol/patrol.dart';
 
+import '../../test_support/fixtures/fixture_protocol.dart';
+import '../support/fixture_store.dart';
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/resonance_seed.dart';
 import '../support/media_fixtures.dart';
 import '../support/patrol_extensions.dart';
+import '../support/resonance_fixture_scenarios.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
+import '../support/ui/resonance_actions.dart';
 
 /// 共振页的音声列表、合集、排序与播放列表。
 ///
 /// 数据由 [ResonanceSeed] 写入本地库，不依赖导入流程与真实音频文件。
 void main() {
   final skipUnlessHome = !PatrolDartDefines.launchesHome;
+  final skipFixtureTests = skipUnlessHome || FixtureStore.shouldSkip;
 
   patrolTest(
     'resonance.list.01: seeded audio entries render on the all tab',
@@ -86,9 +92,7 @@ void main() {
         SemanticsIds.resonanceCollectionItemFor('${seeded.collectionId}'),
       );
 
-      await $.waitForSemanticsId(
-        SemanticsIds.resonanceCollectionDetailPlayAll,
-      );
+      await $.waitForSemanticsId(SemanticsIds.resonanceCollectionDetailPlayAll);
       $.expectSemanticsIdVisible(SemanticsIds.resonanceCollectionDetailSort);
 
       // 合集内的音声应与预置一致
@@ -392,11 +396,11 @@ void main() {
 
       // 默认 SortMode.timeDesc（provider 不持久化，每次启动都是它），
       // 即最后插入的排最前。
-      expect(
-        $.semanticsIdsInVisualOrder(all),
-        [bravo, alpha, charlie],
-        reason: '进入时应是时间倒序',
-      );
+      expect($.semanticsIdsInVisualOrder(all), [
+        bravo,
+        alpha,
+        charlie,
+      ], reason: '进入时应是时间倒序');
 
       await $.tapById(SemanticsIds.resonanceSort);
       await $.tapById(SemanticsIds.resonanceSortAlphabeticalAsc);
@@ -407,11 +411,11 @@ void main() {
       await $.tapById(SemanticsIds.resonanceSortDone);
 
       await $.pumpAndSettle();
-      expect(
-        $.semanticsIdsInVisualOrder(all),
-        [alpha, bravo, charlie],
-        reason: '选了 A-Z 后应变成字母正序',
-      );
+      expect($.semanticsIdsInVisualOrder(all), [
+        alpha,
+        bravo,
+        charlie,
+      ], reason: '选了 A-Z 后应变成字母正序');
     },
     skip: skipUnlessHome,
   );
@@ -450,65 +454,63 @@ void main() {
     skip: skipUnlessHome,
   );
 
-  patrolTest(
-    'resonance.rank.02: sort options are mutually exclusive',
-    ($) async {
-      final container = await PatrolAppLauncher.launchHome(
-        $,
-        activateTestUser: true,
-      );
+  patrolTest('resonance.rank.02: sort options are mutually exclusive', (
+    $,
+  ) async {
+    final container = await PatrolAppLauncher.launchHome(
+      $,
+      activateTestUser: true,
+    );
 
-      final ids = await ResonanceSeed.seedEntries(
-        container,
-        titles: ['Charlie', 'Alpha', 'Bravo'],
-      );
-      final charlie = SemanticsIds.resonanceAudioItemFor(ids[0]);
-      final alpha = SemanticsIds.resonanceAudioItemFor(ids[1]);
-      final bravo = SemanticsIds.resonanceAudioItemFor(ids[2]);
-      final all = [charlie, alpha, bravo];
+    final ids = await ResonanceSeed.seedEntries(
+      container,
+      titles: ['Charlie', 'Alpha', 'Bravo'],
+    );
+    final charlie = SemanticsIds.resonanceAudioItemFor(ids[0]);
+    final alpha = SemanticsIds.resonanceAudioItemFor(ids[1]);
+    final bravo = SemanticsIds.resonanceAudioItemFor(ids[2]);
+    final all = [charlie, alpha, bravo];
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
-      await $.tapById(SemanticsIds.resonanceTabAll);
-      await $.waitForSemanticsId(charlie);
+    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.tapById(SemanticsIds.resonanceTabAll);
+    await $.waitForSemanticsId(charlie);
 
-      // 字母倒序
-      await $.tapById(SemanticsIds.resonanceSort);
-      await $.tapById(SemanticsIds.resonanceSortAlphabeticalDesc);
-      // 互斥：选中一个，其余三个都必须回到未选中，否则面板会出现两个高亮项。
-      $.expectSemanticsIdSelected(
-        SemanticsIds.resonanceSortAlphabeticalDesc,
-        selected: true,
-      );
-      for (final other in [
-        SemanticsIds.resonanceSortAlphabeticalAsc,
-        SemanticsIds.resonanceSortTimeAsc,
-        SemanticsIds.resonanceSortTimeDesc,
-      ]) {
-        $.expectSemanticsIdSelected(other, selected: false);
-      }
-      await $.tapById(SemanticsIds.resonanceSortDone);
+    // 字母倒序
+    await $.tapById(SemanticsIds.resonanceSort);
+    await $.tapById(SemanticsIds.resonanceSortAlphabeticalDesc);
+    // 互斥：选中一个，其余三个都必须回到未选中，否则面板会出现两个高亮项。
+    $.expectSemanticsIdSelected(
+      SemanticsIds.resonanceSortAlphabeticalDesc,
+      selected: true,
+    );
+    for (final other in [
+      SemanticsIds.resonanceSortAlphabeticalAsc,
+      SemanticsIds.resonanceSortTimeAsc,
+      SemanticsIds.resonanceSortTimeDesc,
+    ]) {
+      $.expectSemanticsIdSelected(other, selected: false);
+    }
+    await $.tapById(SemanticsIds.resonanceSortDone);
 
-      await $.pumpAndSettle();
-      expect(
-        $.semanticsIdsInVisualOrder(all),
-        [charlie, bravo, alpha],
-        reason: '选了 Z-A 后应变成字母倒序',
-      );
+    await $.pumpAndSettle();
+    expect($.semanticsIdsInVisualOrder(all), [
+      charlie,
+      bravo,
+      alpha,
+    ], reason: '选了 Z-A 后应变成字母倒序');
 
-      // 时间正序 = 插入顺序，正好与字母序完全错开，能区分两种排序。
-      await $.tapById(SemanticsIds.resonanceSort);
-      await $.tapById(SemanticsIds.resonanceSortTimeAsc);
-      await $.tapById(SemanticsIds.resonanceSortDone);
+    // 时间正序 = 插入顺序，正好与字母序完全错开，能区分两种排序。
+    await $.tapById(SemanticsIds.resonanceSort);
+    await $.tapById(SemanticsIds.resonanceSortTimeAsc);
+    await $.tapById(SemanticsIds.resonanceSortDone);
 
-      await $.pumpAndSettle();
-      expect(
-        $.semanticsIdsInVisualOrder(all),
-        [charlie, alpha, bravo],
-        reason: '时间正序应回到插入顺序',
-      );
-    },
-    skip: skipUnlessHome,
-  );
+    await $.pumpAndSettle();
+    expect($.semanticsIdsInVisualOrder(all), [
+      charlie,
+      alpha,
+      bravo,
+    ], reason: '时间正序应回到插入顺序');
+  }, skip: skipUnlessHome);
 
   patrolTest(
     'resonance.rank.collection.02: reverse and time sort audio in collection detail',
@@ -566,16 +568,17 @@ void main() {
         $,
         activateTestUser: true,
       );
-      final seeded = await ResonanceSeed.seedCollection(container, entryCount: 1);
+      final seeded = await ResonanceSeed.seedCollection(
+        container,
+        entryCount: 1,
+      );
 
       await $.tapById(SemanticsIds.homeMenuResonance);
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.tapById(
         SemanticsIds.resonanceCollectionItemFor('${seeded.collectionId}'),
       );
-      await $.waitForSemanticsId(
-        SemanticsIds.resonanceCollectionDetailSort,
-      );
+      await $.waitForSemanticsId(SemanticsIds.resonanceCollectionDetailSort);
 
       await $.tapById(SemanticsIds.resonanceCollectionDetailSort);
       await $.waitForSemanticsId(SemanticsIds.resonanceSortDone);
@@ -870,6 +873,144 @@ void main() {
     },
     skip: skipUnlessHome,
   );
+
+  patrolTest(
+    'resonance.play.02: real fixture audio starts and mini player toggles pause',
+    ($) async {
+      final context = await PatrolTestContext.startHome(
+        $,
+        caseId: 'resonance.play.02',
+      );
+      final container = context.container;
+      final prepared = await ResonanceFixtureScenarios.preparePlayback(
+        container,
+        FixtureScenario.resonancePlay02,
+      );
+
+      await ResonanceActions.openEntryAndWaitPlaying(
+        $,
+        context,
+        entryId: prepared.entryId,
+        fixtures: prepared.fixtures,
+      );
+      final initialPosition =
+          container.read(playerStateNotifierProvider).position;
+      await ResonanceActions.waitForPositionAtLeast(
+        $,
+        context,
+        initialPosition + const Duration(milliseconds: 300),
+        reason: '真实音频播放后位置应持续推进',
+        fixtures: prepared.fixtures,
+      );
+
+      await $.tapById(SemanticsIds.resonanceMiniPlayerPlayPause);
+      await ResonanceActions.waitForEntryPlayback(
+        $,
+        context,
+        entryId: prepared.entryId,
+        isPlaying: false,
+        reason: '点击 mini player 暂停后应停止播放',
+        fixtures: prepared.fixtures,
+      );
+      await $.tapById(SemanticsIds.resonanceMiniPlayerPlayPause);
+      await ResonanceActions.waitForEntryPlayback(
+        $,
+        context,
+        entryId: prepared.entryId,
+        isPlaying: true,
+        reason: '再次点击 mini player 后应恢复播放',
+        fixtures: prepared.fixtures,
+      );
+    },
+    skip: skipFixtureTests,
+  );
+
+  patrolTest(
+    'resonance.play.04: real fixture audio seeks from the full player',
+    ($) async {
+      final context = await PatrolTestContext.startHome(
+        $,
+        caseId: 'resonance.play.04',
+      );
+      final container = context.container;
+      final prepared = await ResonanceFixtureScenarios.preparePlayback(
+        container,
+        FixtureScenario.resonancePlay04,
+      );
+
+      await ResonanceActions.openEntryAndWaitPlaying(
+        $,
+        context,
+        entryId: prepared.entryId,
+        fixtures: prepared.fixtures,
+      );
+      await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
+      await ResonanceActions.waitForSeekEnabled(
+        $,
+        context,
+        fixtures: prepared.fixtures,
+      );
+
+      final before = container.read(playerStateNotifierProvider).position;
+      final seek = $.semanticsId(SemanticsIds.resonancePlayerSeek);
+      final bounds = $.tester.getRect(seek);
+      await $.tester.tapAt(
+        Offset(bounds.left + bounds.width * 0.65, bounds.center.dy),
+      );
+      await ResonanceActions.waitForPositionAtLeast(
+        $,
+        context,
+        const Duration(seconds: 10),
+        reason: '点击进度条中段后播放位置应跳至中段，而非停留在起点',
+        fixtures: prepared.fixtures,
+      );
+      final after = container.read(playerStateNotifierProvider).position;
+      expect(after, greaterThan(before), reason: '拖动进度条后位置应向前推进');
+    },
+    skip: skipFixtureTests,
+  );
+
+  patrolTest(
+    'resonance.play.07: real fixture subtitle renders for its audio entry',
+    ($) async {
+      final context = await PatrolTestContext.startHome(
+        $,
+        caseId: 'resonance.play.07',
+      );
+      final container = context.container;
+      final prepared = await ResonanceFixtureScenarios.preparePlayback(
+        container,
+        FixtureScenario.resonancePlay07,
+      );
+      expect(prepared.subtitlePath, isNotNull, reason: '字幕场景必须准备 LRC 文件');
+
+      await ResonanceActions.openEntryAndWaitPlaying(
+        $,
+        context,
+        entryId: prepared.entryId,
+        fixtures: prepared.fixtures,
+      );
+      await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
+      await $.waitForSemanticsId(SemanticsIds.resonancePlayerDisplayMode);
+      await $.tapById(SemanticsIds.resonancePlayerDisplayMode);
+
+      final cue = prepared.subtitleCues.first;
+      if (cue.atMs > 0) {
+        await container
+            .read(playerStateNotifierProvider.notifier)
+            .seekTo(Duration(milliseconds: cue.atMs));
+      }
+
+      await ResonanceActions.waitForText(
+        $,
+        context,
+        cue.text,
+        reason: '播放器字幕页应在 profile 声明的时间点渲染对应字幕',
+        fixtures: prepared.fixtures,
+      );
+    },
+    skip: skipFixtureTests,
+  );
 }
 
 /// 建立真正可播放的三曲列表。WAV 由设备端测试进程生成，路径可被 just_audio 直接读取。
@@ -880,9 +1021,8 @@ Future<List<String>> _seedPlayablePlaylist(
 }) async {
   await container.read(playerStateNotifierProvider.notifier).clearPlaylist();
   final dir = await MediaFixtures.createDir();
-  final importDirectory = container
-      .read(fileManagerProvider)
-      .getImportDirectory();
+  final importDirectory =
+      container.read(fileManagerProvider).getImportDirectory();
   await Directory(importDirectory).create(recursive: true);
   final paths = <String>[];
   for (var i = 0; i < count; i++) {

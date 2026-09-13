@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/fake_profile.dart';
+import '../support/runtime/patrol_overrides.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
@@ -36,7 +36,7 @@ void main() {
     ($) async {
       const content = 'Patrol 回归测试提交的反馈';
 
-      final profile = fakeProfileOverride();
+      final profile = PatrolOverrides.profile();
       await PatrolAppLauncher.launchHome(
         $,
         overrides: [profile.override],

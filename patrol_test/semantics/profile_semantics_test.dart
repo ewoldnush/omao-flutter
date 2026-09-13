@@ -6,7 +6,7 @@ import 'package:omao_app/features/permission/domain/repositories/permission_repo
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/fake_profile.dart';
+import '../support/runtime/patrol_overrides.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
@@ -137,7 +137,7 @@ void main() {
   }, skip: skipUnlessHome);
 
   patrolTest('mine.basic.08: checking for updates is usable', ($) async {
-    final profile = fakeProfileOverride();
+    final profile = PatrolOverrides.profile();
     await PatrolAppLauncher.launchHome(
       $,
       activateTestUser: true,

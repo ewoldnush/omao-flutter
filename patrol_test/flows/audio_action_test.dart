@@ -6,7 +6,7 @@ import 'package:omao_app/features/resonance/application/providers/player_provide
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/resonance_seed.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 

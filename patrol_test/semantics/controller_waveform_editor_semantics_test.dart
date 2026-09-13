@@ -14,7 +14,7 @@ import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/controller_seed.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 

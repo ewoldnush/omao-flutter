@@ -1,25 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// 外部测试素材的取回与校验。
+import '../../test_support/fixtures/fixture_protocol.dart';
+
+/// profile 驱动的外部测试素材下载器。
 ///
-/// 用于**生成不出来**的素材：带 ID3 标签的音频（要覆盖内嵌封面/元数据/歌词的
-/// 原生抽取）、视频（音轨提取要真的走 MediaCodec）。能现场拼出来的静音 WAV
-/// 与最小 PNG 仍走 [MediaFixtures]，不必经过这里。
-///
-/// **素材不进仓库**，仓库里只有下面这张「文件名 → sha256」的清单。
-/// 具体从哪儿取由 `--dart-define=OMAO_TEST_FIXTURE_BASE_URL` 决定，
-/// 于是本地 HTTP 服务、公网对象存储、内网端点之间切换只改一个参数，清单不动。
-///
-/// **由设备自己拉取而不是宿主机推送**：`adb push` 只有 Android 有，iOS 上没有
-/// 像样的对应物；这里是纯 Dart，两个平台同一份代码。应用已全局允许明文
-/// （见 `network_security_config.xml`），所以走 HTTP 无需任何额外配置。
-///
-/// 取回后按 sha256 校验并缓存在应用沙盒里，**第二次跑就不再联网**——这既是
-/// 提速，也是避免把网络抖动误报成回归。
+/// 测试用例以 [FixtureSlot] 声明数据需求；profile 决定本次运行的实际文件、
+/// SHA-256 与数据期望。本地 HTTP 与自动化远程服务共用该协议。
 abstract final class FixtureStore {
   /// 素材基地址，末尾有无斜杠都行。为空表示未配置。
   ///
@@ -27,6 +18,16 @@ abstract final class FixtureStore {
   /// Android 真机再加一句 `adb reverse tcp:8000 tcp:8000`，
   /// 然后传 `FIXTURE_BASE_URL=http://127.0.0.1:8000`（脚本会转成 dart-define）。
   static const baseUrl = String.fromEnvironment('OMAO_TEST_FIXTURE_BASE_URL');
+
+  /// 当前运行选择的 profile 名称，对应 `profiles/<name>.json`。
+  static const profileName = String.fromEnvironment(
+    'OMAO_TEST_FIXTURE_PROFILE',
+  );
+
+  /// 可选的 profile 内容 SHA-256。CI 应设置它，防止同名 profile 被静默改写。
+  static const profileSha256 = String.fromEnvironment(
+    'OMAO_TEST_FIXTURE_PROFILE_SHA256',
+  );
 
   /// 未配置基地址时是否跳过相关用例。
   ///
@@ -36,44 +37,9 @@ abstract final class FixtureStore {
     'OMAO_TEST_ALLOW_MISSING_FIXTURES',
   );
 
-  /// 带 ID3 标签的音频。用于导入时的元数据与内嵌封面抽取。
-  ///
-  /// 规格：MP3，≥30 秒，**必须**写有 TIT2(标题)、TPE1(艺术家) 与 APIC(内嵌封面)。
-  /// 标题要与文件名不同，否则断言「读到的是标签而非文件名」就失去意义。
-  static const taggedAudio = 'patrol_tagged.mp3';
+  static Future<FixtureProfile>? _profile;
 
-  /// 带音轨的短视频。用于视频导入时的音频提取（走原生 MediaCodec）。
-  ///
-  /// 规格：MP4(H.264 + AAC)，≤10 秒，**必须**有音轨——没音轨提取会走失败分支，
-  /// 测不到正常路径。控制在 10 秒内是因为转码在真机上是同步等待。
-  static const sampleVideo = 'patrol_sample.mp4';
-
-  /// 素材名 → 该放一份什么样的文件。
-  ///
-  /// 与 [manifest] 分开：这张表在**素材还不存在时**就要能读——它回答的是
-  /// 「我该准备什么」，而 sha256 得等文件到手才算得出来。
-  /// `scripts/fixture_server.sh` 会拿它列出目录里还缺哪些素材。
-  static const specs = <String, String>{
-    taggedAudio: 'MP3，≥30s，带 TIT2/TPE1/APIC 标签，标题与文件名不同',
-    sampleVideo: 'MP4(H.264+AAC)，≤10s，必须有音轨',
-  };
-
-  /// 文件名 → sha256（小写十六进制）。
-  ///
-  /// 只登记标识与校验和，**不含 URL**：预签名地址会过期、内网端点换环境就变，
-  /// 写进来就没法「只改一个参数」了。下载地址由基地址拼出来：
-  /// `$OMAO_TEST_FIXTURE_BASE_URL/<文件名>`，所以素材服务只要按原名平铺即可。
-  /// sha256 是唯一的事实来源——不管文件从本地目录、公网还是内网来，
-  /// 校验通过就说明是同一份，测试结果才可比。
-  ///
-  /// 新增素材：文件放进素材目录，跑 `bash scripts/fixture_server.sh manifest`
-  /// 把它打印的字面量整段粘过来，不用手敲 sha256。
-  static const manifest = <String, String>{
-    // taggedAudio: '<sha256>',
-    // sampleVideo: '<sha256>',
-  };
-
-  static bool get isConfigured => baseUrl.isNotEmpty;
+  static bool get isConfigured => baseUrl.isNotEmpty && profileName.isNotEmpty;
 
   /// 用例声明处的 skip 条件。
   ///
@@ -81,66 +47,115 @@ abstract final class FixtureStore {
   /// 因此「未配置」能跳过，而「配置了但拉取失败」只能当场失败——后者是真问题。
   static bool get shouldSkip => !isConfigured && allowMissing;
 
-  /// 取回 [name] 并返回其本地绝对路径。
-  ///
-  /// 命中缓存直接返回；否则下载、校验 sha256、落盘。
-  /// 任何一步出问题都抛出**说明白原因**的异常，避免伪装成断言失败。
-  static Future<String> require(String name) async {
-    final expected = manifest[name];
-    if (expected == null) {
-      throw StateError(
-        '素材 "$name" 不在 FixtureStore.manifest 里。'
-        '把文件放进素材目录后跑 `bash scripts/fixture_server.sh manifest`，'
-        '将它打印的清单粘进 manifest 再引用。'
-        '${specs[name] == null ? '' : '该素材的规格：${specs[name]}'}',
-      );
-    }
-
+  /// 取回 [slot] 对应的真实文件与 profile 声明的数据期望。
+  static Future<ResolvedFixture> require(FixtureSlot slot) async {
     if (!isConfigured) {
       throw StateError(
-        '需要素材 "$name"，但没有配置 OMAO_TEST_FIXTURE_BASE_URL。\n'
-        '给脚本传 FIXTURE_BASE_URL=<地址> 指向素材服务；'
+        '需要 fixture 槽 "${slot.name}"，但没有同时配置 '
+        'OMAO_TEST_FIXTURE_BASE_URL 与 OMAO_TEST_FIXTURE_PROFILE。\n'
+        '给脚本传 FIXTURE_BASE_URL=<地址>、FIXTURE_PROFILE=<名称>；'
         '或传 ALLOW_MISSING_FIXTURES=1 显式跳过依赖素材的用例。',
       );
     }
+    final profile = await (_profile ??= _loadProfile());
+    final entry = profile.slots[slot];
+    if (entry == null) {
+      throw StateError(
+        'fixture profile "${profile.id}" 未提供槽 "${slot.name}"。'
+        '该槽要求：${fixtureContracts[slot]!.description}',
+      );
+    }
+    _validateExtension(slot, entry.path);
 
-    // 以 sha256 为主的内容寻址：素材内容变了校验和就变，自然落到新文件上，
-    // 不会读到上一版的陈旧缓存。
     final cacheDir = Directory(
-      p.join((await getApplicationSupportDirectory()).path, 'patrol_fixtures'),
+      p.join(
+        (await getApplicationSupportDirectory()).path,
+        'patrol_fixtures',
+        'blobs',
+      ),
     );
     await cacheDir.create(recursive: true);
-    final cached = File(p.join(cacheDir.path, '${expected}_$name'));
+    final cached = File(p.join(cacheDir.path, entry.sha256));
 
-    if (await cached.exists() && await _sha256Of(cached) == expected) {
-      return cached.path;
-    }
-
-    final bytes = await _download(name);
-    final actual = sha256.convert(bytes).toString();
-    if (actual != expected) {
-      throw StateError(
-        '素材 "$name" 校验失败：期望 $expected，实际 $actual。'
-        '要么服务上的文件不是登记的那一份，要么 manifest 该更新了。',
+    if (await cached.exists() && await _sha256Of(cached) == entry.sha256) {
+      return ResolvedFixture(
+        path: cached.path,
+        sourcePath: entry.path,
+        sha256: entry.sha256,
+        slot: slot,
+        profileId: profile.id,
+        expected: entry.expected,
       );
     }
 
-    // 先写临时文件再改名：下载中途失败不会在缓存里留下半个文件，
-    // 而半个文件恰好能通过「存在」检查、却过不了校验，徒增困惑。
+    final bytes = await _download(entry.path, label: '槽 "${slot.name}" 的文件');
+    final actual = sha256.convert(bytes).toString();
+    if (actual != entry.sha256) {
+      throw StateError(
+        'fixture 槽 "${slot.name}" 校验失败：期望 ${entry.sha256}，实际 $actual。'
+        'profile="${profile.id}"，文件="${entry.path}"。',
+      );
+    }
+
     final staging = File('${cached.path}.part');
     await staging.writeAsBytes(bytes, flush: true);
     await staging.rename(cached.path);
-
-    return cached.path;
+    return ResolvedFixture(
+      path: cached.path,
+      sourcePath: entry.path,
+      sha256: entry.sha256,
+      slot: slot,
+      profileId: profile.id,
+      expected: entry.expected,
+    );
   }
 
-  static Future<List<int>> _download(String name) async {
-    final uri = Uri.parse('${baseUrl.replaceAll(RegExp(r'/+$'), '')}/$name');
+  /// 一次准备某测试场景需要的全部数据槽。
+  ///
+  /// 用例应优先调用本方法，以避免将“测试用例 -> 数据槽”的协议散落在测试代码中。
+  static Future<ResolvedFixtureScenario> requireScenario(
+    FixtureScenario scenario,
+  ) async {
+    final fixtures = await Future.wait(scenario.requiredSlots.map(require));
+    return ResolvedFixtureScenario(scenario: scenario, fixtures: fixtures);
+  }
+
+  static Future<FixtureProfile> _loadProfile() async {
+    final bytes = await _download(
+      'profiles/${Uri.encodeComponent(profileName)}.json',
+      label: 'fixture profile "$profileName"',
+    );
+    final actual = sha256.convert(bytes).toString();
+    if (profileSha256.isNotEmpty && actual != profileSha256) {
+      throw StateError(
+        'fixture profile "$profileName" 校验失败：期望 $profileSha256，实际 $actual。',
+      );
+    }
+    final profile = FixtureProfile.parse(utf8.decode(bytes));
+    if (profile.id != profileName) {
+      throw StateError(
+        'fixture profile URL 请求 "$profileName"，但内容 id 为 "${profile.id}"。',
+      );
+    }
+    return profile;
+  }
+
+  static Future<List<int>> _download(
+    String relativePath, {
+    required String label,
+  }) async {
+    final encodedPath = relativePath
+        .split('/')
+        .map(Uri.encodeComponent)
+        .join('/');
+    final uri = Uri.parse(
+      '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/$encodedPath',
+    );
     final client = HttpClient();
     try {
       final response = await client.getUrl(uri).then((req) => req.close());
       if (response.statusCode != HttpStatus.ok) {
-        throw StateError('拉取素材 "$name" 失败：HTTP ${response.statusCode}（$uri）');
+        throw StateError('拉取$label失败：HTTP ${response.statusCode}（$uri）');
       }
 
       final bytes = <int>[];
@@ -150,7 +165,7 @@ abstract final class FixtureStore {
       return bytes;
     } on SocketException catch (error) {
       throw StateError(
-        '连不上素材服务（$uri）：$error\n'
+        '连不上素材服务以拉取$label（$uri）：$error\n'
         'Android 真机指向本机时，别忘了 adb reverse tcp:<端口> tcp:<端口>。',
       );
     } finally {
@@ -161,4 +176,63 @@ abstract final class FixtureStore {
   static Future<String> _sha256Of(File file) async {
     return sha256.convert(await file.readAsBytes()).toString();
   }
+
+  static void _validateExtension(FixtureSlot slot, String filePath) {
+    final extension = p.extension(filePath).replaceFirst('.', '').toLowerCase();
+    final contract = fixtureContracts[slot]!;
+    if (!contract.extensions.contains(extension)) {
+      throw StateError(
+        'fixture 槽 "${slot.name}" 不接受 .$extension 文件；'
+        '允许：${contract.extensions.join(', ')}。',
+      );
+    }
+  }
+}
+
+/// 已解析、已校验并可由测试交给正式导入链路的 fixture。
+class ResolvedFixture {
+  const ResolvedFixture({
+    required this.path,
+    required this.sourcePath,
+    required this.sha256,
+    required this.slot,
+    required this.profileId,
+    required this.expected,
+  });
+
+  final String path;
+
+  /// profile 中的原始相对路径。缓存按 SHA 命名没有扩展名；把文件交给
+  /// 产品侧播放器前必须从这里恢复扩展名，供媒体格式校验与平台解码器识别。
+  final String sourcePath;
+
+  /// profile 声明并已校验的内容 SHA-256，用于运行诊断与归档。
+  final String sha256;
+  final FixtureSlot slot;
+  final String profileId;
+  final Map<String, Object?> expected;
+}
+
+/// 一个场景所需的、已全部校验完成的 fixture 集合。
+class ResolvedFixtureScenario {
+  ResolvedFixtureScenario({
+    required this.scenario,
+    required List<ResolvedFixture> fixtures,
+  }) : _fixtures = Map.unmodifiable({
+         for (final fixture in fixtures) fixture.slot: fixture,
+       });
+
+  final FixtureScenario scenario;
+  final Map<FixtureSlot, ResolvedFixture> _fixtures;
+
+  ResolvedFixture operator [](FixtureSlot slot) {
+    final fixture = _fixtures[slot];
+    if (fixture == null) {
+      throw StateError('场景 "${scenario.name}" 未声明槽 "${slot.name}"。');
+    }
+    return fixture;
+  }
+
+  List<ResolvedFixture> get fixtures =>
+      _fixtures.values.toList(growable: false);
 }
