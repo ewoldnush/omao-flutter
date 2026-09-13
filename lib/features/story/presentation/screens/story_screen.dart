@@ -39,6 +39,7 @@ class StoryScreen extends ConsumerStatefulWidget {
 }
 
 class _StoryScreenState extends ConsumerState<StoryScreen> {
+  late final StoryBridgeService _bridge;
   StreamSubscription<UnityMessage>? _unityMessageSubscription;
   bool _launching = true;
   bool _checkingGate = true;
@@ -50,6 +51,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
   void initState() {
     super.initState();
 
+    _bridge = ref.read(storyBridgeServiceProvider);
     final unityBridge = ref.read(unityBridgeProvider);
     _unityMessageSubscription = unityBridge.messages.listen(
       _handleUnityMessage,
@@ -64,14 +66,10 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
   void dispose() {
     _unityMessageSubscription?.cancel();
     if (_unityVisible) {
-      unawaited(
-        ref.read(storyBridgeServiceProvider).exitScene(notifyUnity: true),
-      );
+      unawaited(_bridge.exitScene(notifyUnity: true));
     }
     super.dispose();
   }
-
-  StoryBridgeService get _bridge => ref.read(storyBridgeServiceProvider);
 
   StoryCatalogEntry? _resolveEntry() {
     // 若上层传了 storyId，查找对应条目；否则返回 null（走主页菜单）

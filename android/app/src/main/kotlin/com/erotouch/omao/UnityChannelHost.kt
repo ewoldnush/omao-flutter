@@ -38,8 +38,17 @@ object UnityChannelHost {
     private var unityInitialized = false
     private var unityVisible = false
     private var lastFlutterMessageJson: String? = null
+    private var nextUnityVisit = 0L
+    private var activeUnityVisit: Long? = null
+    private var readyUnityVisit: Long? = null
+    private var readyUnityActivityRef: WeakReference<UnityPlayerHostActivity>? = null
 
-    private val pendingFlutterMessages = ArrayDeque<String>()
+    private data class PendingFlutterMessage(
+        val visit: Long,
+        val json: String,
+    )
+
+    private val pendingFlutterMessages = ArrayDeque<PendingFlutterMessage>()
     private var flutterToUnityRelay: ((String) -> Unit)? = null
 
     fun attach(messenger: BinaryMessenger, activity: Activity) {
@@ -102,8 +111,14 @@ object UnityChannelHost {
         activity: UnityPlayerHostActivity,
         relay: (String) -> Unit,
     ) {
-        Log.d(tag, "bindUnityActivity activity=${activity.hashCode()}")
+        Log.d(
+            tag,
+            "bindUnityActivity activity=${activity.hashCode()} activeVisit=$activeUnityVisit",
+        )
         unityActivityRef = WeakReference(activity)
+        // A new Activity owns a new Unity runtime. Do not treat a ready signal
+        // from a prior host as permission to send into this one.
+        readyUnityActivityRef = null
         unityInitialized = true
         unityVisible = true
         flutterToUnityRelay = relay
@@ -111,16 +126,29 @@ object UnityChannelHost {
     }
 
     fun onUnityActivityResumed(activity: UnityPlayerHostActivity) {
-        Log.d(tag, "onUnityActivityResumed activity=${activity.hashCode()}")
+        val activeVisit = activeUnityVisit
+        val runtimeWasReady = readyUnityActivityRef?.get() === activity
+        Log.d(
+            tag,
+            "onUnityActivityResumed activity=${activity.hashCode()} " +
+                "activeVisit=$activeVisit runtimeWasReady=$runtimeWasReady",
+        )
         unityActivityRef = WeakReference(activity)
         unityInitialized = true
         unityVisible = true
         ensureFlutterChannelAttached()
-        flushPendingFlutterMessages()
+        if (activeVisit != null && runtimeWasReady) {
+            readyUnityVisit = activeVisit
+            flushPendingFlutterMessages()
+        }
     }
 
     fun onUnityActivityPaused(activity: UnityPlayerHostActivity) {
-        Log.d(tag, "onUnityActivityPaused activity=${activity.hashCode()}")
+        Log.d(
+            tag,
+            "onUnityActivityPaused activity=${activity.hashCode()} " +
+                "activeVisit=$activeUnityVisit readyVisit=$readyUnityVisit",
+        )
         val currentActivity = unityActivityRef?.get()
         if (currentActivity === activity) {
             unityVisible = false
@@ -128,12 +156,18 @@ object UnityChannelHost {
     }
 
     fun onUnityActivityDestroyed(activity: UnityPlayerHostActivity) {
-        Log.d(tag, "onUnityActivityDestroyed activity=${activity.hashCode()}")
+        Log.d(
+            tag,
+            "onUnityActivityDestroyed activity=${activity.hashCode()} " +
+                "activeVisit=$activeUnityVisit",
+        )
         val currentActivity = unityActivityRef?.get()
         if (currentActivity === activity) {
             unityActivityRef = null
+            readyUnityActivityRef = null
             flutterToUnityRelay = null
             unityVisible = false
+            invalidateUnityVisit(reason = "activity-destroyed")
         }
     }
 
@@ -197,8 +231,25 @@ object UnityChannelHost {
                     return
                 }
 
+                val visit = activeUnityVisit
+                if (visit == null) {
+                    Log.w(
+                        tag,
+                        "dropFlutterMessage type=${messageType(json)} reason=no-active-visit",
+                    )
+                    result.success(null)
+                    return
+                }
+
                 lastFlutterMessageJson = json
-                pendingFlutterMessages.addLast(json)
+                pendingFlutterMessages.addLast(
+                    PendingFlutterMessage(visit = visit, json = json),
+                )
+                Log.d(
+                    tag,
+                    "queueFlutterMessage type=${messageType(json)} visit=$visit " +
+                        "readyVisit=$readyUnityVisit pending=${pendingFlutterMessages.size}",
+                )
                 flushPendingFlutterMessages()
                 result.success(null)
             }
@@ -220,7 +271,11 @@ object UnityChannelHost {
         mainHandler.post {
             try {
                 ensureFlutterChannelAttached()
-                Log.d(tag, "launchUnity")
+                val visit = ++nextUnityVisit
+                activeUnityVisit = visit
+                readyUnityVisit = null
+                pendingFlutterMessages.clear()
+                Log.d(tag, "launchUnity visit=$visit")
                 val intent = Intent(hostActivity, UnityPlayerHostActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -260,6 +315,9 @@ object UnityChannelHost {
             flutterToUnityRelay = null
             unityActivityRef?.get()?.destroyUnityAndFinish()
             unityActivityRef = null
+            readyUnityActivityRef = null
+            activeUnityVisit = null
+            readyUnityVisit = null
             pendingFlutterMessages.clear()
             result.success(null)
         }
@@ -271,6 +329,15 @@ object UnityChannelHost {
     }
 
     private fun flushPendingFlutterMessages() {
+        val visit = activeUnityVisit
+        if (visit == null || readyUnityVisit != visit) {
+            Log.d(
+                tag,
+                "flushPendingFlutterMessages deferred activeVisit=$visit " +
+                    "readyVisit=$readyUnityVisit pending=${pendingFlutterMessages.size}",
+            )
+            return
+        }
         if (!unityVisible) {
             Log.d(
                 tag,
@@ -281,8 +348,21 @@ object UnityChannelHost {
         val relay = flutterToUnityRelay ?: return
         while (pendingFlutterMessages.isNotEmpty()) {
             val nextMessage = pendingFlutterMessages.first()
+            if (nextMessage.visit != visit) {
+                Log.d(
+                    tag,
+                    "dropFlutterMessage type=${messageType(nextMessage.json)} " +
+                        "messageVisit=${nextMessage.visit} activeVisit=$visit",
+                )
+                pendingFlutterMessages.removeFirst()
+                continue
+            }
             try {
-                relay(nextMessage)
+                Log.d(
+                    tag,
+                    "relayFlutterMessage type=${messageType(nextMessage.json)} visit=$visit",
+                )
+                relay(nextMessage.json)
                 pendingFlutterMessages.removeFirst()
             } catch (error: Throwable) {
                 Log.e(tag, "Failed to relay Flutter message into Unity", error)
@@ -292,6 +372,7 @@ object UnityChannelHost {
     }
 
     private fun requestReturnToFlutter() {
+        invalidateUnityVisit(reason = "return-to-flutter")
         mainHandler.post {
             val activity = unityActivityRef?.get()
             Log.d(
@@ -310,9 +391,43 @@ object UnityChannelHost {
                 return@post
             }
             val channel = unityChannel ?: return@post
-            Log.d(tag, "forwardUnityMessage type=${messageType(json)}")
+            val type = messageType(json)
+            if (type == "unityReady") {
+                val activity = unityActivityRef?.get()
+                if (activity != null && activeUnityVisit != null) {
+                    readyUnityActivityRef = WeakReference(activity)
+                    readyUnityVisit = activeUnityVisit
+                    Log.d(
+                        tag,
+                        "unityReady activity=${activity.hashCode()} visit=$activeUnityVisit " +
+                            "pending=${pendingFlutterMessages.size}",
+                    )
+                    flushPendingFlutterMessages()
+                } else {
+                    Log.w(
+                        tag,
+                        "ignoreUnityReady activity=$activity activeVisit=$activeUnityVisit",
+                    )
+                }
+            }
+            Log.d(
+                tag,
+                "forwardUnityMessage type=$type visit=$activeUnityVisit readyVisit=$readyUnityVisit",
+            )
             channel.invokeMethod("onUnityMessage", json)
         }
+    }
+
+    private fun invalidateUnityVisit(reason: String) {
+        val visit = activeUnityVisit
+        Log.d(
+            tag,
+            "invalidateUnityVisit reason=$reason visit=$visit " +
+                "readyVisit=$readyUnityVisit pending=${pendingFlutterMessages.size}",
+        )
+        activeUnityVisit = null
+        readyUnityVisit = null
+        pendingFlutterMessages.clear()
     }
 
     private fun isRequestExitMessage(json: String): Boolean {

@@ -3,11 +3,14 @@ package com.erotouch.omao
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Window
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.unity3d.player.IUnityPlayerLifecycleEvents
 import com.unity3d.player.UnityPlayer
 
@@ -16,11 +19,13 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
     private var returningToFlutter = false
     private var destroyingUnity = false
     private var unityPlayerDestroyed = false
+    private var predictiveBackCallback: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
         Log.d(tag, "onCreate activity=${hashCode()}")
+        registerPredictiveBackCallback()
 
         unityPlayer = UnityPlayer(this, this)
         setContentView(unityPlayer)
@@ -60,6 +65,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
     }
 
     override fun onDestroy() {
+        unregisterPredictiveBackCallback()
         Log.d(
             tag,
             "onDestroy activity=${hashCode()} destroyingUnity=$destroyingUnity",
@@ -83,6 +89,29 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
     override fun onBackPressed() {
         Log.d(tag, "onBackPressed")
         UnityChannelHost.notifyUnityExitRequested()
+    }
+
+    private fun registerPredictiveBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val callback = OnBackInvokedCallback {
+            // Android 13+ can otherwise bypass onBackPressed and invoke the
+            // default Activity finish path, destroying the retained Unity host.
+            Log.d(tag, "onBackInvoked return to Flutter")
+            UnityChannelHost.notifyUnityExitRequested()
+        }
+        predictiveBackCallback = callback
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            callback,
+        )
+    }
+
+    private fun unregisterPredictiveBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        predictiveBackCallback?.let { callback ->
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
+        }
+        predictiveBackCallback = null
     }
 
     override fun onUnityPlayerUnloaded() {

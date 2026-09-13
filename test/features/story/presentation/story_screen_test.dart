@@ -112,6 +112,24 @@ void main() {
     // been released; the disposed screen must not pop or send another exit.
     expect(exitCalls, 1);
     expect(sentMessages, isEmpty);
+
+    await tester.tap(find.text('open-story'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(StoryScreen), findsOneWidget);
+
+    router.pop();
+    await tester.pump();
+    await tester.pump();
+
+    // Android may dispose the Flutter route while Unity is still visible.
+    // The cached bridge must release the story session without reading ref
+    // after ConsumerState disposal.
+    expect(tester.takeException(), isNull);
+    expect(exitCalls, 2);
+    expect(sentMessages, [
+      const UnityMessage(type: FlutterToUnityMessages.exitScene),
+    ]);
   });
 }
 

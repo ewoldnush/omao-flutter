@@ -581,6 +581,11 @@ class StoryBridgeService {
           await _handleBluetoothToggle(message.data);
           break;
         case UnityToFlutterMessages.unityReady:
+          AppLogger().info(
+            '[Story] Unity ready visit=$_unityVisitCount '
+            'bluetoothEnabled=$_bluetoothEnabled '
+            'hasActiveSession=${_activeSession != null}',
+          );
           await _onAfterUnityShown?.call();
           break;
         case UnityToFlutterMessages.configReady:
