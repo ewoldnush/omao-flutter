@@ -14,13 +14,17 @@ import 'package:omao_app/features/resonance/presentation/screens/collection_deta
 import 'package:omao_app/features/resonance/presentation/screens/resonance_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   testWidgets('resonance.import.entry-only-in-all', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
     final collection = const AudioCollection(id: 1, title: '测试合集');
-    final container = ProviderContainer(
+    final resources = TestResources();
+    resources.own(audioPlayer, (audioPlayer) => audioPlayer.dispose());
+    final container = resources.providerContainer(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
@@ -29,10 +33,7 @@ void main() {
         collectionEntriesProvider(1).overrideWith((ref) => Stream.value([])),
       ],
     );
-    addTearDown(() async {
-      container.dispose();
-      await audioPlayer.dispose();
-    });
+    addTearDown(resources.dispose);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(

@@ -4,17 +4,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/startup/startup_artifact_cleanup.dart';
 import 'package:path/path.dart' as p;
 
+import '../../support/test_resources.dart';
+
 void main() {
   group('core.startup.cleanup', () {
     late Directory root;
+    late TestResources resources;
 
     setUp(() async {
-      root = await Directory.systemTemp.createTemp('omao_cleanup_test_');
+      resources = TestResources();
+      root = await resources.temporaryDirectory('omao_cleanup_test_');
     });
 
-    tearDown(() async {
-      if (await root.exists()) await root.delete(recursive: true);
-    });
+    tearDown(() => resources.dispose());
 
     test('removes-temp-only', () async {
       final zipTemp =

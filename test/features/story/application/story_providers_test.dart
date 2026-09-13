@@ -15,6 +15,8 @@ import 'package:omao_app/features/story/domain/models/story_checkpoint.dart';
 import 'package:omao_app/features/story/domain/models/story_progress.dart';
 import 'package:omao_app/features/story/domain/repositories/story_repository.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const unityChannel = MethodChannel('com.omao/unity');
@@ -34,20 +36,11 @@ void main() {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
-    final container = ProviderContainer(
-      overrides: [
-        unityBridgeProvider.overrideWithValue(bridge),
-        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-        bleConnectionManagerProvider.overrideWithValue(manager),
-        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
-      ],
+    final container = _container(
+      bridge: bridge,
+      manager: manager,
+      arbitrator: arbitrator,
     );
-    addTearDown(() async {
-      container.dispose();
-      bridge.dispose();
-      arbitrator.dispose();
-      manager.dispose();
-    });
 
     final service = container.read(storyBridgeServiceProvider);
     service.onUnitySurfaceShown();
@@ -73,20 +66,11 @@ void main() {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
-    final container = ProviderContainer(
-      overrides: [
-        unityBridgeProvider.overrideWithValue(bridge),
-        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-        bleConnectionManagerProvider.overrideWithValue(manager),
-        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
-      ],
+    final container = _container(
+      bridge: bridge,
+      manager: manager,
+      arbitrator: arbitrator,
     );
-    addTearDown(() async {
-      container.dispose();
-      bridge.dispose();
-      arbitrator.dispose();
-      manager.dispose();
-    });
 
     final service = container.read(storyBridgeServiceProvider);
     service.onUnitySurfaceShown();
@@ -101,6 +85,28 @@ void main() {
 
     expect(manager.ensureReadyCalls, 2);
   });
+}
+
+ProviderContainer _container({
+  required UnityBridge bridge,
+  required _CountingBleConnectionManager manager,
+  required BleSignalArbitrator arbitrator,
+}) {
+  final resources = TestResources();
+  // Preserve the previous disposal order: container → bridge → arbitrator →
+  // connection manager.
+  resources.own(manager, (manager) => manager.dispose());
+  resources.own(arbitrator, (arbitrator) => arbitrator.dispose());
+  resources.own(bridge, (bridge) => bridge.dispose());
+  addTearDown(resources.dispose);
+  return resources.providerContainer(
+    overrides: [
+      unityBridgeProvider.overrideWithValue(bridge),
+      storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
+      bleConnectionManagerProvider.overrideWithValue(manager),
+      bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+    ],
+  );
 }
 
 Future<void> _emitUnityMessage(

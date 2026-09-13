@@ -12,13 +12,50 @@ class PermissionRepositoryImpl implements PermissionRepository {
 
   @override
   Future<List<PermissionCode>> getPermissions() async {
-    final json = await _apiClient.get(ApiEndpoints.permissions);
-    final code = json['code'] as int?;
-    final data = json['data'] as List<dynamic>?;
-    if (code != 200 || data == null) return [];
-    return data
-        .map((e) => PermissionCode.fromJson(e as Map<String, dynamic>))
-        .toList();
+    try {
+      final json = await _apiClient.get(ApiEndpoints.permissions);
+      final data = json['data'];
+      if (json['code'] != 200 || data is! List) return const [];
+
+      final byCode = <String, PermissionCode>{};
+      for (final item in data) {
+        final permission = _parsePermission(item);
+        if (permission == null) continue;
+
+        final existing = byCode[permission.code];
+        // A conflicting duplicate must not accidentally grant access. Keep the
+        // first metadata value and let a denied copy win deterministically.
+        byCode[permission.code] =
+            existing == null
+                ? permission
+                : existing.copyWith(
+                  isGranted: existing.isGranted && permission.isGranted,
+                );
+      }
+      return byCode.values.toList(growable: false);
+    } catch (error) {
+      // Permission discovery is a safe-deny boundary: callers receive an
+      // empty catalog and therefore cannot enable a protected feature.
+      debugPrint('[Permission] getPermissions failed: $error');
+      return const [];
+    }
+  }
+
+  PermissionCode? _parsePermission(Object? item) {
+    if (item is! Map) return null;
+    try {
+      final json = Map<String, dynamic>.from(item);
+      final code = json['code'];
+      if (code is! String ||
+          code.trim().isEmpty ||
+          json['isGranted'] is! bool) {
+        return null;
+      }
+      json['code'] = code.trim();
+      return PermissionCode.fromJson(json);
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
@@ -37,10 +74,7 @@ class PermissionRepositoryImpl implements PermissionRepository {
       data['deviceSerialNumber'] = deviceSerialNumber;
     }
 
-    final json = await _apiClient.post(
-      ApiEndpoints.redeemCode,
-      data: data,
-    );
+    final json = await _apiClient.post(ApiEndpoints.redeemCode, data: data);
     final respCode = json['code'] as int?;
     if (respCode != 200) {
       final message = json['message'] as String? ?? '激活失败';
@@ -50,8 +84,10 @@ class PermissionRepositoryImpl implements PermissionRepository {
 
   @override
   Future<void> bindDevice(String deviceSn, {required String omaoId}) async {
-    debugPrint('[BindDevice] POST ${ApiEndpoints.userDevices} '
-        'body: {deviceSn: $deviceSn, omaoId: $omaoId}');
+    debugPrint(
+      '[BindDevice] POST ${ApiEndpoints.userDevices} '
+      'body: {deviceSn: $deviceSn, omaoId: $omaoId}',
+    );
     try {
       final json = await _apiClient.post(
         ApiEndpoints.userDevices,

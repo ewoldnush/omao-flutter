@@ -13,6 +13,8 @@ import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:omao_app/features/resonance/domain/models/subtitle.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/subtitle_view.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   testWidgets('resonance.subtitle.import-entry.empty-state', (tester) async {
     var importCalls = 0;
@@ -152,7 +154,9 @@ Future<_Harness> _pumpSubtitleView(
   Object? translationError,
 }) async {
   final audio = _FakeAudio();
-  final container = ProviderContainer(
+  final resources = TestResources();
+  resources.own(audio, (audio) => audio.dispose());
+  final container = resources.providerContainer(
     overrides: [
       audioPlayerServiceProvider.overrideWithValue(audio),
       playlistServiceProvider.overrideWithValue(PlaylistService()),
@@ -176,7 +180,7 @@ Future<_Harness> _pumpSubtitleView(
         context: const [AudioEntry(id: 1, title: '测试', filePath: 'test.mp3')],
         playlistTitle: '测试',
       );
-  return _Harness(container, audio);
+  return _Harness(resources, container, audio);
 }
 
 class _FakeCurrentSubtitle extends CurrentSubtitleNotifier {
@@ -188,13 +192,11 @@ class _FakeCurrentSubtitle extends CurrentSubtitleNotifier {
 }
 
 class _Harness {
-  _Harness(this.container, this.audio);
+  _Harness(this.resources, this.container, this.audio);
+  final TestResources resources;
   final ProviderContainer container;
   final _FakeAudio audio;
-  Future<void> dispose() async {
-    container.dispose();
-    await audio.dispose();
-  }
+  Future<void> dispose() => resources.dispose();
 }
 
 class _FakeAudio extends AudioPlayerService {

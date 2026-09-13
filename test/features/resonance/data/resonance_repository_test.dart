@@ -65,6 +65,34 @@ void main() {
     expect(storedCollection.entryCount, 1);
   });
 
+  test('resonance.audio.create-persists', () async {
+    final createdAt = DateTime(2026, 9, 13, 11, 15);
+    final entryId = await repository.insertEntry(
+      AudioEntry(
+        id: 0,
+        title: '持久化音声',
+        filePath: _path(files, 'imports/persisted.mp3'),
+        durationMs: 65432,
+        artist: '测试艺人',
+        album: '测试专辑',
+        createdAt: createdAt,
+      ),
+    );
+
+    expect(
+      await repository.getEntry(entryId),
+      AudioEntry(
+        id: entryId,
+        title: '持久化音声',
+        filePath: _path(files, 'imports/persisted.mp3'),
+        durationMs: 65432,
+        artist: '测试艺人',
+        album: '测试专辑',
+        createdAt: createdAt,
+      ),
+    );
+  });
+
   test('resonance.collection.create-persists', () async {
     final first = await _createCollection(repository, '第一合集');
     final second = await _createCollection(repository, '第二合集');
@@ -84,8 +112,9 @@ void main() {
     await repository.addEntryToCollection(entryId, collectionId);
 
     expect(
-      (await repository.getEntriesForCollection(collectionId))
-          .map((entry) => entry.id),
+      (await repository.getEntriesForCollection(
+        collectionId,
+      )).map((entry) => entry.id),
       [entryId],
     );
   });
@@ -103,77 +132,66 @@ void main() {
     expect(collection.entryCount, 1);
   });
 
-  test(
-    'resonance.collection.picker-membership-state',
-    () async {
-      final first = await _insertEntry(repository, '第一条目');
-      final second = await _insertEntry(repository, '第二条目');
-      final both = await _createCollection(repository, '都已添加');
-      final onlyFirst = await _createCollection(repository, '仅第一条目');
-      final empty = await _createCollection(repository, '未添加');
-      await repository.addEntriesToCollection([first, second], both);
-      await repository.addEntryToCollection(first, onlyFirst);
+  test('resonance.collection.picker-membership-state', () async {
+    final first = await _insertEntry(repository, '第一条目');
+    final second = await _insertEntry(repository, '第二条目');
+    final both = await _createCollection(repository, '都已添加');
+    final onlyFirst = await _createCollection(repository, '仅第一条目');
+    final empty = await _createCollection(repository, '未添加');
+    await repository.addEntriesToCollection([first, second], both);
+    await repository.addEntryToCollection(first, onlyFirst);
 
-      expect(await repository.getCollectionIdsContainingAllEntries([first]), {
-        both,
-        onlyFirst,
-      });
-      expect(
-        await repository.getCollectionIdsContainingAllEntries([first, second]),
-        {both},
-      );
-      expect(await repository.getCollectionIdsContainingAllEntries([second]), {
-        both,
-      });
-      expect(
-        await repository.getCollectionIdsContainingAllEntries([first, second]),
-        isNot(contains(empty)),
-      );
-    },
-  );
+    expect(await repository.getCollectionIdsContainingAllEntries([first]), {
+      both,
+      onlyFirst,
+    });
+    expect(
+      await repository.getCollectionIdsContainingAllEntries([first, second]),
+      {both},
+    );
+    expect(await repository.getCollectionIdsContainingAllEntries([second]), {
+      both,
+    });
+    expect(
+      await repository.getCollectionIdsContainingAllEntries([first, second]),
+      isNot(contains(empty)),
+    );
+  });
 
-  test(
-    'resonance.collection.batch-add-missing-only',
-    () async {
-      final first = await _insertEntry(repository, '批量一');
-      final second = await _insertEntry(repository, '批量二');
-      final third = await _insertEntry(repository, '批量三');
-      final collectionId = await _createCollection(repository, '批量合集');
-      await repository.addEntryToCollection(first, collectionId);
+  test('resonance.collection.batch-add-missing-only', () async {
+    final first = await _insertEntry(repository, '批量一');
+    final second = await _insertEntry(repository, '批量二');
+    final third = await _insertEntry(repository, '批量三');
+    final collectionId = await _createCollection(repository, '批量合集');
+    await repository.addEntryToCollection(first, collectionId);
 
-      await repository.addEntriesToCollection([
-        first,
-        second,
-        third,
-      ], collectionId);
-      expect(
-        (await repository.getEntriesForCollection(
-          collectionId,
-        )).map((e) => e.id),
-        [first, second, third],
-      );
-    },
-  );
+    await repository.addEntriesToCollection([
+      first,
+      second,
+      third,
+    ], collectionId);
+    expect(
+      (await repository.getEntriesForCollection(collectionId)).map((e) => e.id),
+      [first, second, third],
+    );
+  });
 
-  test(
-    'resonance.collection.remove-preserves-entry-data',
-    () async {
-      final entryId = await _insertEntry(repository, '保留条目');
-      final first = await _createCollection(repository, '合集一');
-      final second = await _createCollection(repository, '合集二');
-      await repository.addEntryToCollection(entryId, first);
-      await repository.addEntryToCollection(entryId, second);
+  test('resonance.collection.remove-preserves-entry-data', () async {
+    final entryId = await _insertEntry(repository, '保留条目');
+    final first = await _createCollection(repository, '合集一');
+    final second = await _createCollection(repository, '合集二');
+    await repository.addEntryToCollection(entryId, first);
+    await repository.addEntryToCollection(entryId, second);
 
-      await repository.removeEntryFromCollection(entryId, first);
-      expect(await repository.getEntry(entryId), isNotNull);
-      expect((await repository.getEntriesForCollection(first)), isEmpty);
-      expect(
-        (await repository.getEntriesForCollection(second)).single.id,
-        entryId,
-      );
-      expect((await repository.getAllEntries()).single.id, entryId);
-    },
-  );
+    await repository.removeEntryFromCollection(entryId, first);
+    expect(await repository.getEntry(entryId), isNotNull);
+    expect((await repository.getEntriesForCollection(first)), isEmpty);
+    expect(
+      (await repository.getEntriesForCollection(second)).single.id,
+      entryId,
+    );
+    expect((await repository.getAllEntries()).single.id, entryId);
+  });
 
   test('resonance.collection.delete-cleans-links', () async {
     final entryId = await _insertEntry(repository, '合集删除后仍存在');
@@ -187,77 +205,71 @@ void main() {
     expect(await repository.getAllEntries(), hasLength(1));
   });
 
-  test(
-    'resonance.entry.delete-completely-cleans-media',
-    () async {
-      final audio = await _createFile(files, 'audio.mp3');
-      final cover = await _createFile(files, 'cover.jpg');
-      final subtitle = await _createFile(files, 'subtitle.srt');
-      final signal = await _createFile(files, 'signal.json');
-      final script = await _createFile(files, 'script.txt');
-      final entryId = await repository.insertEntry(
-        AudioEntry(
-          id: 0,
-          title: '待删除',
-          filePath: audio.path,
-          coverPath: cover.path,
-          signalFilePath: signal.path,
-        ),
-      );
-      await repository.insertSubtitle(
-        SubtitleRef(
-          id: 0,
-          entryId: entryId,
-          language: 'zh',
-          filePath: subtitle.path,
-        ),
-      );
-      await repository.insertSignalFile(entryId, signal.path);
-      await repository.insertScriptFile(entryId, script.path);
-      final first = await _createCollection(repository, '删除关联一');
-      final second = await _createCollection(repository, '删除关联二');
-      await repository.addEntryToCollection(entryId, first);
-      await repository.addEntryToCollection(entryId, second);
+  test('resonance.entry.delete-completely-cleans-media', () async {
+    final audio = await _createFile(files, 'audio.mp3');
+    final cover = await _createFile(files, 'cover.jpg');
+    final subtitle = await _createFile(files, 'subtitle.srt');
+    final signal = await _createFile(files, 'signal.json');
+    final script = await _createFile(files, 'script.txt');
+    final entryId = await repository.insertEntry(
+      AudioEntry(
+        id: 0,
+        title: '待删除',
+        filePath: audio.path,
+        coverPath: cover.path,
+        signalFilePath: signal.path,
+      ),
+    );
+    await repository.insertSubtitle(
+      SubtitleRef(
+        id: 0,
+        entryId: entryId,
+        language: 'zh',
+        filePath: subtitle.path,
+      ),
+    );
+    await repository.insertSignalFile(entryId, signal.path);
+    await repository.insertScriptFile(entryId, script.path);
+    final first = await _createCollection(repository, '删除关联一');
+    final second = await _createCollection(repository, '删除关联二');
+    await repository.addEntryToCollection(entryId, first);
+    await repository.addEntryToCollection(entryId, second);
 
-      await repository.deleteEntryCompletely(entryId);
+    await repository.deleteEntryCompletely(entryId);
 
-      expect(await repository.getEntry(entryId), isNull);
-      expect(await repository.getSubtitlesForEntry(entryId), isEmpty);
-      expect(await repository.getSignalFilePathForEntry(entryId), isNull);
-      expect(await repository.getScriptFilePathForEntry(entryId), isNull);
-      expect(await repository.getEntriesForCollection(first), isEmpty);
-      expect(await repository.getEntriesForCollection(second), isEmpty);
-      expect(await audio.exists(), isFalse);
-      expect(await cover.exists(), isFalse);
-      expect(await subtitle.exists(), isFalse);
-      expect(await signal.exists(), isFalse);
-      expect(await script.exists(), isFalse);
-    },
-  );
+    expect(await repository.getEntry(entryId), isNull);
+    expect(await repository.getSubtitlesForEntry(entryId), isEmpty);
+    expect(await repository.getSignalFilePathForEntry(entryId), isNull);
+    expect(await repository.getScriptFilePathForEntry(entryId), isNull);
+    expect(await repository.getEntriesForCollection(first), isEmpty);
+    expect(await repository.getEntriesForCollection(second), isEmpty);
+    expect(await audio.exists(), isFalse);
+    expect(await cover.exists(), isFalse);
+    expect(await subtitle.exists(), isFalse);
+    expect(await signal.exists(), isFalse);
+    expect(await script.exists(), isFalse);
+  });
 
-  test(
-    'resonance.entry.rename-propagates',
-    () async {
-      final entryId = await _insertEntry(repository, '旧名称');
-      final first = await _createCollection(repository, '重命名合集一');
-      final second = await _createCollection(repository, '重命名合集二');
-      await repository.addEntryToCollection(entryId, first);
-      await repository.addEntryToCollection(entryId, second);
+  test('resonance.entry.rename-propagates', () async {
+    final entryId = await _insertEntry(repository, '旧名称');
+    final first = await _createCollection(repository, '重命名合集一');
+    final second = await _createCollection(repository, '重命名合集二');
+    await repository.addEntryToCollection(entryId, first);
+    await repository.addEntryToCollection(entryId, second);
 
-      final entry = (await repository.getEntry(entryId))!;
-      await repository.updateEntry(entry.copyWith(title: '新名称'));
+    final entry = (await repository.getEntry(entryId))!;
+    await repository.updateEntry(entry.copyWith(title: '新名称'));
 
-      expect((await repository.getAllEntries()).single.title, '新名称');
-      expect(
-        (await repository.getEntriesForCollection(first)).single.title,
-        '新名称',
-      );
-      expect(
-        (await repository.getEntriesForCollection(second)).single.title,
-        '新名称',
-      );
-    },
-  );
+    expect((await repository.getAllEntries()).single.title, '新名称');
+    expect(
+      (await repository.getEntriesForCollection(first)).single.title,
+      '新名称',
+    );
+    expect(
+      (await repository.getEntriesForCollection(second)).single.title,
+      '新名称',
+    );
+  });
 }
 
 Future<int> _insertEntry(ResonanceRepositoryImpl repository, String title) =>

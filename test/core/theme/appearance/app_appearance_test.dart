@@ -5,6 +5,8 @@ import 'package:omao_app/core/theme/appearance/app_appearance_storage.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   group('core.theme.app-appearance-storage', () {
     setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -30,12 +32,13 @@ void main() {
   group('core.theme.app-appearance-provider', () {
     test('hydrates-the-stored-mode-after-first-frame', () async {
       final storage = _MemoryAppearanceStorage(AppAppearanceMode.dark);
-      final container = ProviderContainer(
+      final resources = TestResources();
+      final container = resources.providerContainer(
         overrides: [
           appAppearanceStorageProvider.overrideWith((ref) => storage),
         ],
       );
-      addTearDown(container.dispose);
+      addTearDown(resources.dispose);
 
       expect(container.read(appAppearanceProvider), AppAppearanceMode.light);
       await Future<void>.delayed(Duration.zero);
@@ -45,12 +48,13 @@ void main() {
 
     test('sets-and-persists-a-new-mode-only-on-change', () async {
       final storage = _MemoryAppearanceStorage(AppAppearanceMode.light);
-      final container = ProviderContainer(
+      final resources = TestResources();
+      final container = resources.providerContainer(
         overrides: [
           appAppearanceStorageProvider.overrideWith((ref) => storage),
         ],
       );
-      addTearDown(container.dispose);
+      addTearDown(resources.dispose);
 
       final notifier = container.read(appAppearanceProvider.notifier);
       await notifier.setMode(AppAppearanceMode.dark);

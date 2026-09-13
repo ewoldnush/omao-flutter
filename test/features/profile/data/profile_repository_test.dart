@@ -15,6 +15,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/recording_http_adapter.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -99,8 +100,9 @@ void main() {
 
   group('account.profile-and-password', () {
     test('maps-profile-fields-and-masks-phone', () async {
-      final directory = await Directory.systemTemp.createTemp('omao-profile-');
-      addTearDown(() => directory.delete(recursive: true));
+      final resources = TestResources();
+      final directory = await resources.temporaryDirectory('omao-profile-');
+      addTearDown(resources.dispose);
       final repository = _repository(
         RecordingHttpAdapter(
           (_) => _jsonResponse({
@@ -132,10 +134,9 @@ void main() {
         SharedPreferences.setMockInitialValues({
           'current_user_id': 'cached-user',
         });
-        final directory = await Directory.systemTemp.createTemp(
-          'omao-profile-',
-        );
-        addTearDown(() => directory.delete(recursive: true));
+        final resources = TestResources();
+        final directory = await resources.temporaryDirectory('omao-profile-');
+        addTearDown(resources.dispose);
         final avatar = File('${directory.path}/avatar_cached.png');
         await avatar.writeAsBytes([1]);
 
@@ -162,8 +163,9 @@ void main() {
     });
 
     test('copies-avatar-and-removes-previous-local-avatar', () async {
-      final root = await Directory.systemTemp.createTemp('omao-avatar-');
-      addTearDown(() => root.delete(recursive: true));
+      final resources = TestResources();
+      final root = await resources.temporaryDirectory('omao-avatar-');
+      addTearDown(resources.dispose);
       final source = File('${root.path}/source.png');
       final avatars = Directory('${root.path}/avatars');
       await source.writeAsBytes([1, 2, 3]);

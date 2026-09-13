@@ -11,25 +11,28 @@ import 'package:riverpod/riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/test_database.dart';
+import '../../support/test_resources.dart';
 
 void main() {
   group('core.storage.user-root', () {
+    late TestResources resources;
     late Directory root;
     late bool previousMultipleDatabaseWarningSetting;
 
     setUp(() async {
+      resources = TestResources();
       configureSqliteForTests();
       previousMultipleDatabaseWarningSetting =
           driftRuntimeOptions.dontWarnAboutMultipleDatabases;
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
       SharedPreferences.setMockInitialValues({});
-      root = await Directory.systemTemp.createTemp('omao_user_storage_');
+      root = await resources.temporaryDirectory('omao_user_storage_');
     });
 
     tearDown(() async {
       driftRuntimeOptions.dontWarnAboutMultipleDatabases =
           previousMultipleDatabaseWarningSetting;
-      if (await root.exists()) await root.delete(recursive: true);
+      await resources.dispose();
     });
 
     test('user-root.switches', () async {
@@ -37,7 +40,7 @@ void main() {
       Future<UserStorageService> factory(String userId) {
         return UserStorageService.create(userId, dependencies: dependencies);
       }
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [userStorageFactoryProvider.overrideWith((ref) => factory)],
       );
       addTearDown(container.dispose);
@@ -138,7 +141,7 @@ void main() {
         return UserStorageService.create(userId, dependencies: dependencies);
       }
 
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [userStorageFactoryProvider.overrideWith((ref) => factory)],
       );
       addTearDown(container.dispose);
@@ -193,7 +196,7 @@ void main() {
         return UserStorageService.create(userId, dependencies: dependencies);
       }
 
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [userStorageFactoryProvider.overrideWith((ref) => factory)],
       );
       addTearDown(container.dispose);
@@ -229,7 +232,7 @@ void main() {
         return UserStorageService.create(userId, dependencies: dependencies);
       }
 
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [userStorageFactoryProvider.overrideWith((ref) => factory)],
       );
       addTearDown(container.dispose);

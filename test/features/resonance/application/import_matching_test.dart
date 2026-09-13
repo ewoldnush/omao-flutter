@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:archive/archive.dart';
 import 'package:omao_app/features/resonance/application/services/import_service.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   final service = ImportService(importDirectory: '/tmp/import-matching-test');
   String? pick(String media, List<String> candidates, List<String>? formats) =>
@@ -54,8 +56,9 @@ void main() {
     expect(pick('文件1', ['/x/文件.txt'], _scripts), isNull);
   });
   test('resonance.import.match.zip-and-files-consistent', () async {
-    final files = await Directory.systemTemp.createTemp('import_match_zip_');
-    addTearDown(() => files.delete(recursive: true));
+    final resources = TestResources();
+    final files = await resources.temporaryDirectory('import_match_zip_');
+    addTearDown(resources.dispose);
     final names = ['文件.wav', '文件.vtt', '文件.png', '文件.txt'];
     final paths = <String>[];
     for (final name in names) {

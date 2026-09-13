@@ -11,6 +11,8 @@ import 'package:omao_app/features/resonance/domain/models/playlist.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -18,13 +20,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
       ],
     );
-    addTearDown(container.dispose);
 
     final notifier = _activatePlayerSession(container);
 
@@ -43,13 +44,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
       ],
     );
-    addTearDown(container.dispose);
     final notifier = _activatePlayerSession(container);
     final allEntry = _entry(1);
     final collectionFirst = _entry(2);
@@ -86,10 +86,9 @@ void main() {
   test('resonance.player.play-pause-delegates', () async {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [audioPlayerServiceProvider.overrideWithValue(audioPlayer)],
     );
-    addTearDown(container.dispose);
     final notifier = _activatePlayerSession(container);
     audioPlayer.resetCalls();
 
@@ -104,13 +103,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
       ],
     );
-    addTearDown(container.dispose);
     final notifier = _activatePlayerSession(container);
 
     await notifier.setRepeatMode(RepeatMode.single);
@@ -128,13 +126,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
       ],
     );
-    addTearDown(container.dispose);
     final notifier = _activatePlayerSession(container);
     final first = _entry(1);
     final second = _entry(2);
@@ -157,13 +154,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
       ],
     );
-    addTearDown(container.dispose);
     final notifier = _activatePlayerSession(container);
     playlist.addEntry(_entry(1));
     audioPlayer.resetCalls();
@@ -180,13 +176,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
       ],
     );
-    addTearDown(container.dispose);
     final notifier = _activatePlayerSession(container);
     final first = _entry(1);
     final current = _entry(2);
@@ -210,13 +205,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
       ],
     );
-    addTearDown(container.dispose);
     final notifier = _activatePlayerSession(container);
     final current = _entry(1);
     final next = _entry(2);
@@ -246,13 +240,12 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final audioPlayer = _FakeAudioPlayerService();
       final playlist = PlaylistService();
-      final container = ProviderContainer(
+      final container = _container(
         overrides: [
           audioPlayerServiceProvider.overrideWithValue(audioPlayer),
           playlistServiceProvider.overrideWithValue(playlist),
         ],
       );
-      addTearDown(container.dispose);
       final notifier = _activatePlayerSession(container);
       final first = _entry(1);
       final current = _entry(2);
@@ -277,13 +270,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
-    final container = ProviderContainer(
+    final container = _container(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audioPlayer),
         playlistServiceProvider.overrideWithValue(playlist),
       ],
     );
-    addTearDown(container.dispose);
     final notifier = _activatePlayerSession(container);
     final entry = _entry(1);
     playlist.addEntry(entry);
@@ -305,6 +297,12 @@ PlayerStateNotifier _activatePlayerSession(ProviderContainer container) {
   final player = container.read(playerStateNotifierProvider.notifier);
   player.activateSessionPlayback();
   return player;
+}
+
+ProviderContainer _container({List<Override> overrides = const []}) {
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  return resources.providerContainer(overrides: overrides);
 }
 
 class _FakeAudioPlayerService extends AudioPlayerService {

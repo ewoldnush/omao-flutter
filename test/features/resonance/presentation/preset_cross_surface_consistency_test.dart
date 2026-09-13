@@ -32,6 +32,7 @@ import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_d
 import 'package:omao_app/shared/widgets/scaling_slider.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   setUp(() => TestWidgetsFlutterBinding.ensureInitialized());
@@ -290,8 +291,9 @@ bool _isIdlePayload(String payload) =>
 
 class _CrossSurfaceHarness {
   _CrossSurfaceHarness({this.includeSecondaryFavorites = false})
-    : database = TestDatabase(),
-      manager = _RecordingBleConnectionManager() {
+    : manager = _RecordingBleConnectionManager() {
+    database = resources.own(TestDatabase(), (database) => database.close());
+    resources.own(manager, (manager) => manager.dispose());
     repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
@@ -300,11 +302,13 @@ class _CrossSurfaceHarness {
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
     );
+    resources.own(arbitrator, (arbitrator) => arbitrator.dispose());
     arbitrator.activateSessionOutput();
     player = WaveformPlayerService(arbitrator);
+    resources.own(player, (player) => player.dispose());
     sync = _NoopSignalSyncService(arbitrator);
     apiClient = _NoRemoteConfigApiClient();
-    container = ProviderContainer(
+    container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
         waveformsProvider.overrideWith(
@@ -365,7 +369,8 @@ class _CrossSurfaceHarness {
         .activateSessionOutput();
   }
 
-  final TestDatabase database;
+  final TestResources resources = TestResources();
+  late final TestDatabase database;
   final bool includeSecondaryFavorites;
   final _RecordingBleConnectionManager manager;
   late final ControllerRepositoryImpl repository;
@@ -435,11 +440,7 @@ class _CrossSurfaceHarness {
   Future<void> dispose() async {
     player.stop();
     arbitrator.sender.stop();
-    container.dispose();
-    player.dispose();
-    arbitrator.dispose();
-    manager.dispose();
-    await database.close();
+    await resources.dispose();
   }
 }
 

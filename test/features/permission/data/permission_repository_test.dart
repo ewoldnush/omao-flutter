@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/features/permission/data/permission_repository_impl.dart';
+import 'package:omao_app/features/permission/domain/models/permission_code.dart';
 
 import '../../../support/recording_http_adapter.dart';
 
@@ -77,6 +78,50 @@ void main() {
       expect(await repository.checkPermission('story'), isTrue);
       expect(await repository.checkPermission('export'), isFalse);
       expect(await repository.checkPermission('missing'), isFalse);
+    });
+
+    test('permission.repository.error-and-malformed-data', () async {
+      final networkFailure = PermissionRepositoryImpl(
+        _client(
+          RecordingHttpAdapter(
+            (_) =>
+                throw DioException(
+                  requestOptions: RequestOptions(path: '/permissions'),
+                  type: DioExceptionType.connectionError,
+                ),
+          ),
+        ),
+      );
+      expect(await networkFailure.getPermissions(), isEmpty);
+
+      final nonSuccess = PermissionRepositoryImpl(
+        _client(RecordingHttpAdapter((_) => _jsonResponse({'code': 500}))),
+      );
+      expect(await nonSuccess.getPermissions(), isEmpty);
+
+      final malformed = PermissionRepositoryImpl(
+        _client(
+          RecordingHttpAdapter(
+            (_) => _jsonResponse({
+              'code': 200,
+              'data': [
+                null,
+                {'code': '', 'isGranted': true},
+                {'code': 'story', 'isGranted': true},
+                {'code': 'story', 'isGranted': false},
+                {'code': 'export', 'isGranted': false},
+                {'code': 'missing-grant'},
+              ],
+            }),
+          ),
+        ),
+      );
+
+      expect(await malformed.getPermissions(), [
+        const PermissionCode(code: 'story', isGranted: false),
+        const PermissionCode(code: 'export', isGranted: false),
+      ]);
+      expect(await malformed.checkPermission('story'), isFalse);
     });
 
     test('permission.activation-and-bind-device.contract', () async {

@@ -108,7 +108,7 @@ class _StartupScreenState extends ConsumerState<StartupScreen>
 
   Future<void> _prepareUnity() async {
     try {
-      await _nativeBridge.initUnityEngine();
+      await _nativeBridge.tryInitUnityEngine();
     } catch (error, stackTrace) {
       AppLogger().warning('Unity init failed during app startup.');
       AppLogger().error(

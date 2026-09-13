@@ -5,18 +5,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/resonance/application/models/import_preview.dart';
 import 'package:omao_app/features/resonance/application/services/import_service.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   late Directory files;
   late ImportService service;
+  late TestResources resources;
 
   setUp(() async {
-    files = await Directory.systemTemp.createTemp('.import_service_test_');
+    resources = TestResources();
+    files = await resources.temporaryDirectory('.import_service_test_');
     service = ImportService(importDirectory: '${files.path}/imports');
   });
 
-  tearDown(() async {
-    if (await files.exists()) await files.delete(recursive: true);
-  });
+  tearDown(() => resources.dispose());
 
   test('resonance.import.preview-classifies-files', () async {
     final paths = [

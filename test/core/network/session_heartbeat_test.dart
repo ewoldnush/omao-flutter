@@ -7,12 +7,15 @@ import 'package:omao_app/features/auth/application/providers/auth_providers.dart
 import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:riverpod/riverpod.dart';
 
+import '../../support/test_resources.dart';
+
 void main() {
   group('core.network.session-heartbeat', () {
     test('login.starts-and-logout-cancels-timer', () async {
       final apiClient = _RecordingApiClient();
-      final container = _container(apiClient);
-      addTearDown(container.dispose);
+      final resources = TestResources();
+      final container = _container(resources, apiClient);
+      addTearDown(resources.dispose);
       _startHeartbeat(container);
       final auth =
           container.read(authNotifierProvider.notifier) as _TestAuthNotifier;
@@ -31,8 +34,9 @@ void main() {
 
     test('network-failure.keeps-authenticated-state', () async {
       final apiClient = _RecordingApiClient(shouldThrow: true);
-      final container = _container(apiClient);
-      addTearDown(container.dispose);
+      final resources = TestResources();
+      final container = _container(resources, apiClient);
+      addTearDown(resources.dispose);
       _startHeartbeat(container);
       final auth =
           container.read(authNotifierProvider.notifier) as _TestAuthNotifier;
@@ -47,8 +51,9 @@ void main() {
       'lifecycle-termination.cancels-timer-before-auth-state-changes',
       () async {
         final apiClient = _RecordingApiClient();
-        final container = _container(apiClient);
-        addTearDown(container.dispose);
+        final resources = TestResources();
+        final container = _container(resources, apiClient);
+        addTearDown(resources.dispose);
         _startHeartbeat(container);
         final auth =
             container.read(authNotifierProvider.notifier) as _TestAuthNotifier;
@@ -69,8 +74,11 @@ void main() {
   });
 }
 
-ProviderContainer _container(_RecordingApiClient apiClient) {
-  return ProviderContainer(
+ProviderContainer _container(
+  TestResources resources,
+  _RecordingApiClient apiClient,
+) {
+  return resources.providerContainer(
     overrides: [
       apiClientProvider.overrideWithValue(apiClient),
       authNotifierProvider.overrideWith(_TestAuthNotifier.new),

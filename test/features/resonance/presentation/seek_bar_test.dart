@@ -10,10 +10,14 @@ import 'package:omao_app/features/resonance/application/services/playlist_servic
 import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/seek_bar.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   testWidgets('resonance.player.fullscreen.seek', (tester) async {
     final audio = _SeekAudio();
-    final container = ProviderContainer(
+    final resources = TestResources();
+    resources.own(audio, (audio) => audio.dispose());
+    final container = resources.providerContainer(
       overrides: [
         audioPlayerServiceProvider.overrideWithValue(audio),
         playlistServiceProvider.overrideWithValue(PlaylistService()),
@@ -23,10 +27,7 @@ void main() {
     container
         .read(playerStateNotifierProvider.notifier)
         .activateSessionPlayback();
-    addTearDown(() async {
-      container.dispose();
-      await audio.dispose();
-    });
+    addTearDown(resources.dispose);
     await container
         .read(playerStateNotifierProvider.notifier)
         .playAllEntry(

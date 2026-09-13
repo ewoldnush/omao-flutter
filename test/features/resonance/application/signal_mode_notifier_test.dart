@@ -23,6 +23,7 @@ import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   late _SignalModeHarness harness;
@@ -429,19 +430,31 @@ Future<void> _flush() async {
 
 class _SignalModeHarness {
   _SignalModeHarness({this.activateSessionOutput = true})
-    : database = TestDatabase(),
-      manager = _TestBleConnectionManager() {
+    : resources = TestResources() {
+    database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    manager = resources.own(_TestBleConnectionManager(), (manager) {
+      manager.dispose();
+    });
     repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
     );
-    arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
-      manager,
+    arbitrator = resources.own(
+      BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      ),
+      (arbitrator) => arbitrator.dispose(),
     );
-    player = WaveformPlayerService(arbitrator);
+    player = resources.own(
+      WaveformPlayerService(arbitrator),
+      (player) => player.dispose(),
+    );
     sync = _RecordingSignalSyncService(arbitrator);
-    container = ProviderContainer(
+    container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
         bleConnectionManagerProvider.overrideWithValue(manager),
@@ -458,7 +471,10 @@ class _SignalModeHarness {
         playerStateNotifierProvider.overrideWith(_TestPlayerStateNotifier.new),
       ],
     );
-    subscription = container.listen(signalModeNotifierProvider, (_, __) {});
+    subscription = resources.own(
+      container.listen(signalModeNotifierProvider, (_, __) {}),
+      (subscription) => subscription.close(),
+    );
     if (activateSessionOutput) {
       // Application tests exercise an authenticated session explicitly; normal
       // output is closed by default in production until AuthNotifier activates it.
@@ -470,8 +486,9 @@ class _SignalModeHarness {
   }
 
   final bool activateSessionOutput;
-  final TestDatabase database;
-  final _TestBleConnectionManager manager;
+  final TestResources resources;
+  late final TestDatabase database;
+  late final _TestBleConnectionManager manager;
   late final ControllerRepositoryImpl repository;
   late final BleSignalArbitrator arbitrator;
   late final WaveformPlayerService player;
@@ -487,12 +504,7 @@ class _SignalModeHarness {
           as _TestPlayerStateNotifier;
 
   Future<void> dispose() async {
-    subscription.close();
-    container.dispose();
-    player.dispose();
-    arbitrator.dispose();
-    manager.dispose();
-    await database.close();
+    await resources.dispose();
   }
 }
 

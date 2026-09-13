@@ -16,6 +16,7 @@ import 'package:omao_app/features/story/domain/repositories/story_repository.dar
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,7 +25,8 @@ void main() {
     'story-sync.flush-failure-after-termination-does-not-start-pull',
     () async {
       configureSqliteForTests();
-      final root = await Directory.systemTemp.createTemp('omao_story_sync_');
+      final resources = TestResources();
+      final root = await resources.temporaryDirectory('omao_story_sync_');
       final storage = await UserStorageService.create(
         _user.id,
         dependencies: UserStorageDependencies(
@@ -32,9 +34,10 @@ void main() {
           openDatabase: (_) => AppDatabase(NativeDatabase.memory()),
         ),
       );
+      resources.own(storage, (storage) => storage.dispose());
       final repository = _BlockingStoryRepository();
       repository.cancelError = StateError('cancel unavailable');
-      final container = ProviderContainer(
+      final container = resources.providerContainer(
         overrides: [
           authNotifierProvider.overrideWith(_TestAuthNotifier.new),
           userStorageNotifierProvider.overrideWith(
@@ -43,11 +46,7 @@ void main() {
           storyRepositoryProvider.overrideWith((ref) => repository),
         ],
       );
-      addTearDown(() async {
-        container.dispose();
-        await storage.dispose();
-        if (await root.exists()) await root.delete(recursive: true);
-      });
+      addTearDown(resources.dispose);
 
       final lifecycle = container.read(sessionLifecycleProvider);
       lifecycle.beginSession(_user.id);

@@ -18,6 +18,8 @@ import 'package:omao_app/features/resonance/application/providers/signal_provide
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -597,7 +599,9 @@ ProviderContainer _container(
   _FakeAuthRepository repository,
   _Tracking tracking,
 ) {
-  return ProviderContainer(
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  return resources.providerContainer(
     overrides: [
       authRepositoryProvider.overrideWith((ref) => repository),
       userStorageNotifierProvider.overrideWith(

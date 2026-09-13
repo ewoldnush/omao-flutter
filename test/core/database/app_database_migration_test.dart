@@ -8,13 +8,15 @@ import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../support/test_database.dart';
+import '../../support/test_resources.dart';
 
 void main() {
   test('core.database.migration.v10-removes-known-invalid-waveforms', () async {
     configureSqliteForTests();
-    final directory = await Directory.systemTemp.createTemp('omao-v9-');
+    final resources = TestResources();
+    final directory = await resources.temporaryDirectory('omao-v9-');
     final databaseFile = File('${directory.path}/app.db');
-    addTearDown(() => directory.delete(recursive: true));
+    addTearDown(resources.dispose);
 
     final initialDatabase = AppDatabase(NativeDatabase(databaseFile));
     await initialDatabase.customSelect('SELECT 1').get();
@@ -61,8 +63,10 @@ void main() {
     );
     legacy.dispose();
 
-    final upgraded = AppDatabase(NativeDatabase(databaseFile));
-    addTearDown(upgraded.close);
+    final upgraded = resources.own(
+      AppDatabase(NativeDatabase(databaseFile)),
+      (database) => database.close(),
+    );
     final repository = ControllerRepositoryImpl(
       upgraded.controllerDao,
       upgraded.userDao,

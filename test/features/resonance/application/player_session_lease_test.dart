@@ -8,6 +8,8 @@ import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -16,12 +18,11 @@ void main() {
     () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final audioPlayer = _DeferredAudioPlayerService();
-      final container = ProviderContainer(
+      final resources = TestResources();
+      final container = resources.providerContainer(
         overrides: [audioPlayerServiceProvider.overrideWithValue(audioPlayer)],
       );
-      addTearDown(() {
-        container.dispose();
-      });
+      addTearDown(resources.dispose);
 
       final lifecycle = container.read(sessionLifecycleProvider);
       lifecycle.beginSession('user-a');

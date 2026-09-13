@@ -6,6 +6,7 @@ import 'package:omao_app/features/profile/application/providers/profile_provider
 import 'package:omao_app/features/profile/domain/models/profile.dart';
 
 import '../../../support/fake_profile_repository.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   const initialProfile = Profile(userId: 'user-1', nickname: '旧昵称');
@@ -14,7 +15,8 @@ void main() {
     'account.profile.notifier.nickname-updates-profile-and-auth-state',
     () async {
       String? submittedNickname;
-      final container = ProviderContainer(
+      final resources = TestResources();
+      final container = resources.providerContainer(
         overrides: [
           authNotifierProvider.overrideWith(_SignedInAuthNotifier.new),
           profileRepositoryProvider.overrideWith(
@@ -26,7 +28,7 @@ void main() {
           ),
         ],
       );
-      addTearDown(container.dispose);
+      addTearDown(resources.dispose);
 
       await container.read(profileNotifierProvider.future);
       await container
@@ -42,7 +44,8 @@ void main() {
   test(
     'account.profile.notifier.nickname-restores-previous-value-on-failure',
     () async {
-      final container = ProviderContainer(
+      final resources = TestResources();
+      final container = resources.providerContainer(
         overrides: [
           authNotifierProvider.overrideWith(_SignedInAuthNotifier.new),
           profileRepositoryProvider.overrideWith(
@@ -53,7 +56,7 @@ void main() {
           ),
         ],
       );
-      addTearDown(container.dispose);
+      addTearDown(resources.dispose);
 
       await container.read(profileNotifierProvider.future);
       await expectLater(

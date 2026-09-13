@@ -4,12 +4,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/storage/media_path_resolver.dart';
 import 'package:path/path.dart' as p;
 
+import '../../support/test_resources.dart';
+
 void main() {
   late Directory tempRoot;
   late MediaPathResolver resolver;
+  late TestResources resources;
 
   setUp(() async {
-    tempRoot = await Directory.systemTemp.createTemp('omao_path_resolver_');
+    resources = TestResources();
+    tempRoot = await resources.temporaryDirectory('omao_path_resolver_');
     final userRoot = p.join(tempRoot.path, 'users', '8');
     final importDirectory = p.join(userRoot, 'imports');
     await Directory(importDirectory).create(recursive: true);
@@ -23,11 +27,7 @@ void main() {
     );
   });
 
-  tearDown(() async {
-    if (await tempRoot.exists()) {
-      await tempRoot.delete(recursive: true);
-    }
-  });
+  tearDown(() => resources.dispose());
 
   test('core.storage.media-path.relative.preserves', () {
     final absolute = p.join(

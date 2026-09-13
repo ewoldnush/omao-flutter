@@ -16,6 +16,8 @@ import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_d
 import 'package:omao_app/shared/widgets/marquee_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -293,7 +295,9 @@ Future<_Harness> _pumpPlayer(WidgetTester tester) async {
   addTearDown(() => tester.binding.setSurfaceSize(null));
   SharedPreferences.setMockInitialValues({});
   final audio = _FakeAudioPlayerService();
-  final container = ProviderContainer(
+  final resources = TestResources();
+  resources.own(audio, (audio) => audio.dispose());
+  final container = resources.providerContainer(
     overrides: [
       audioPlayerServiceProvider.overrideWithValue(audio),
       playlistServiceProvider.overrideWithValue(PlaylistService()),
@@ -309,11 +313,12 @@ Future<_Harness> _pumpPlayer(WidgetTester tester) async {
   container
       .read(playerStateNotifierProvider.notifier)
       .activateSessionPlayback();
-  return _Harness(container, audio);
+  return _Harness(resources, container, audio);
 }
 
 class _Harness {
-  _Harness(this.container, this.audio);
+  _Harness(this.resources, this.container, this.audio);
+  final TestResources resources;
   final ProviderContainer container;
   final _FakeAudioPlayerService audio;
   Future<void> startPlaying({bool withTwoEntries = false}) => container
@@ -337,10 +342,7 @@ class _Harness {
         ],
         playlistTitle: '测试播放列表',
       );
-  Future<void> dispose() async {
-    container.dispose();
-    await audio.dispose();
-  }
+  Future<void> dispose() => resources.dispose();
 }
 
 class _FakeAudioPlayerService extends AudioPlayerService {

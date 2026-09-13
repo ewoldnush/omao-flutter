@@ -19,6 +19,7 @@ import 'package:omao_app/features/controller/presentation/screens/new_waveform_s
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   testWidgets('controller.waveform.editor.boundary-pages.disable-navigation', (
@@ -202,8 +203,12 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(800, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       SharedPreferences.setMockInitialValues({});
-      final database = TestDatabase();
-      addTearDown(database.close);
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
         database.db.controllerDao,
         database.db.userDao,
@@ -256,8 +261,12 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(800, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       SharedPreferences.setMockInitialValues({});
-      final database = TestDatabase();
-      addTearDown(database.close);
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
         database.db.controllerDao,
         database.db.userDao,
@@ -313,8 +322,12 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(800, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
-    final database = TestDatabase();
-    addTearDown(database.close);
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
@@ -398,8 +411,12 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(800, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
-    final database = TestDatabase();
-    addTearDown(database.close);
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
@@ -469,8 +486,12 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(800, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
-    final database = TestDatabase();
-    addTearDown(database.close);
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
@@ -510,8 +531,12 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(800, 900));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         SharedPreferences.setMockInitialValues({});
-        final database = TestDatabase();
-        addTearDown(database.close);
+        final resources = TestResources();
+        final database = resources.own(
+          TestDatabase(),
+          (database) => database.close(),
+        );
+        addTearDown(resources.dispose);
         final repository = ControllerRepositoryImpl(
           database.db.controllerDao,
           database.db.userDao,
@@ -576,8 +601,12 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(800, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
-    final database = TestDatabase();
-    addTearDown(database.close);
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
@@ -654,8 +683,12 @@ Future<ControllerRepositoryImpl> _pumpEditor(WidgetTester tester) async {
   await tester.binding.setSurfaceSize(const Size(800, 900));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   SharedPreferences.setMockInitialValues({});
-  final database = TestDatabase();
-  addTearDown(database.close);
+  final resources = TestResources();
+  final database = resources.own(
+    TestDatabase(),
+    (database) => database.close(),
+  );
+  addTearDown(resources.dispose);
   final repository = ControllerRepositoryImpl(
     database.db.controllerDao,
     database.db.userDao,

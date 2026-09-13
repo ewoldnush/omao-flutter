@@ -17,6 +17,7 @@ import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   late _ControllerHarness harness;
@@ -436,18 +437,30 @@ class _ControllerHarness {
     this.favoriteSlots = const [],
     this.waveformSource,
     this.favoriteSlotsSource,
-  }) : database = TestDatabase(),
-       manager = _TestBleConnectionManager() {
+  }) : resources = TestResources() {
+    database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    manager = resources.own(_TestBleConnectionManager(), (manager) {
+      manager.dispose();
+    });
     repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
     );
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
-      manager,
+    final arbitrator = resources.own(
+      BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      ),
+      (arbitrator) => arbitrator.dispose(),
     );
-    player = WaveformPlayerService(arbitrator);
-    container = ProviderContainer(
+    player = resources.own(
+      WaveformPlayerService(arbitrator),
+      (player) => player.dispose(),
+    );
+    container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
         waveformsProvider.overrideWith(
@@ -472,14 +485,15 @@ class _ControllerHarness {
       ],
     );
     _arbitrator = arbitrator;
-    _subscription = container.listen(
-      controllerStateNotifierProvider,
-      (_, __) {},
+    _subscription = resources.own(
+      container.listen(controllerStateNotifierProvider, (_, __) {}),
+      (subscription) => subscription.close(),
     );
   }
 
-  final TestDatabase database;
-  final _TestBleConnectionManager manager;
+  final TestResources resources;
+  late final TestDatabase database;
+  late final _TestBleConnectionManager manager;
   final List<Waveform> waveforms;
   final List<FavoriteSlot> favoriteSlots;
   final StateProvider<List<Waveform>>? waveformSource;
@@ -491,12 +505,7 @@ class _ControllerHarness {
   late final ProviderSubscription<ControllerUiState> _subscription;
 
   Future<void> dispose() async {
-    _subscription.close();
-    container.dispose();
-    player.dispose();
-    _arbitrator.dispose();
-    manager.dispose();
-    await database.close();
+    await resources.dispose();
   }
 }
 

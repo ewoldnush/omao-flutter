@@ -14,6 +14,7 @@ import 'package:omao_app/core/router/route_names.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   for (final channel in WaveformChannel.values) {
@@ -477,8 +478,12 @@ class _ConfigurationHarness {
 
 Future<_ConfigurationHarness> _createHarness() async {
   SharedPreferences.setMockInitialValues({});
-  final database = TestDatabase();
-  addTearDown(database.close);
+  final resources = TestResources();
+  final database = resources.own(
+    TestDatabase(),
+    (database) => database.close(),
+  );
+  addTearDown(resources.dispose);
   return _ConfigurationHarness(
     database,
     ControllerRepositoryImpl(database.db.controllerDao, database.db.userDao),

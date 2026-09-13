@@ -11,14 +11,18 @@ import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:omao_app/features/resonance/domain/models/subtitle.dart';
 import 'package:omao_app/features/resonance/domain/repositories/resonance_repository.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late Directory tempDirectory;
   String? selectedPath;
+  late TestResources resources;
 
   setUp(() async {
-    tempDirectory = await Directory.systemTemp.createTemp('omao_export_test_');
+    resources = TestResources();
+    tempDirectory = await resources.temporaryDirectory('omao_export_test_');
     selectedPath = null;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -50,9 +54,7 @@ void main() {
       const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
       null,
     );
-    if (await tempDirectory.exists()) {
-      await tempDirectory.delete(recursive: true);
-    }
+    await resources.dispose();
   });
 
   group('resonance.export-all', () {

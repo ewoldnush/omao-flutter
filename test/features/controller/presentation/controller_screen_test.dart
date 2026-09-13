@@ -29,29 +29,37 @@ import 'package:omao_app/features/resonance/application/providers/signal_provide
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/test_resources.dart';
 
 void main() {
   testWidgets(
     'controller.screen.selected-waveforms-resolve-to-their-slot-pages',
     (tester) async {
-      final database = TestDatabase();
-      final manager = _TestBleConnectionManager();
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(_TestBleConnectionManager(), (manager) {
+        manager.dispose();
+      });
       final repository = ControllerRepositoryImpl(
         database.db.controllerDao,
         database.db.userDao,
       );
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
-        manager,
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (arbitrator) => arbitrator.dispose(),
       );
-      final player = WaveformPlayerService(arbitrator);
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (player) => player.dispose(),
+      );
       final apiClient = _NoRemoteConfigApiClient();
-      addTearDown(() async {
-        player.dispose();
-        arbitrator.dispose();
-        manager.dispose();
-        await database.close();
-      });
+      addTearDown(resources.dispose);
 
       const swing = Waveform(
         id: 101,
@@ -110,24 +118,31 @@ void main() {
   testWidgets('controller.screen.settings-entry-opens-matching-channel', (
     tester,
   ) async {
-    final database = TestDatabase();
-    final manager = _TestBleConnectionManager();
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    final manager = resources.own(_TestBleConnectionManager(), (manager) {
+      manager.dispose();
+    });
     final repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
     );
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
-      manager,
+    final arbitrator = resources.own(
+      BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      ),
+      (arbitrator) => arbitrator.dispose(),
     );
-    final player = WaveformPlayerService(arbitrator);
+    final player = resources.own(
+      WaveformPlayerService(arbitrator),
+      (player) => player.dispose(),
+    );
     final apiClient = _NoRemoteConfigApiClient();
-    addTearDown(() async {
-      player.dispose();
-      arbitrator.dispose();
-      manager.dispose();
-      await database.close();
-    });
+    addTearDown(resources.dispose);
 
     const swing = Waveform(
       id: 301,
@@ -155,7 +170,8 @@ void main() {
         waveformId: 302,
       ),
     ];
-    final router = GoRouter(
+    final router = resources.own(
+      GoRouter(
       initialLocation: '/controller',
       routes: [
         GoRoute(
@@ -171,6 +187,8 @@ void main() {
               ),
         ),
       ],
+      ),
+      (router) => router.dispose(),
     );
 
     await tester.pumpWidget(
@@ -219,19 +237,31 @@ void main() {
   testWidgets('signal.mode.non-story-navigation-keeps-active-output', (
     tester,
   ) async {
-    final database = TestDatabase();
-    final manager = _TestBleConnectionManager();
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    final manager = resources.own(_TestBleConnectionManager(), (manager) {
+      manager.dispose();
+    });
     final repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
     );
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
-      manager,
+    final arbitrator = resources.own(
+      BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      ),
+      (arbitrator) => arbitrator.dispose(),
     );
-    final player = WaveformPlayerService(arbitrator);
+    final player = resources.own(
+      WaveformPlayerService(arbitrator),
+      (player) => player.dispose(),
+    );
     final apiClient = _NoRemoteConfigApiClient();
-    final container = ProviderContainer(
+    final container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
         waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
@@ -251,14 +281,9 @@ void main() {
         ),
       ],
     );
-    addTearDown(() async {
-      container.dispose();
-      player.dispose();
-      arbitrator.dispose();
-      manager.dispose();
-      await database.close();
-    });
-    final router = GoRouter(
+    addTearDown(resources.dispose);
+    final router = resources.own(
+      GoRouter(
       initialLocation: '/controller',
       routes: [
         GoRoute(
@@ -270,6 +295,8 @@ void main() {
           builder: (_, _) => const Scaffold(body: Text('其他页面')),
         ),
       ],
+      ),
+      (router) => router.dispose(),
     );
 
     await tester.pumpWidget(

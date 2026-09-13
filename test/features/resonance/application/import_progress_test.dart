@@ -3,10 +3,13 @@ import 'package:omao_app/features/resonance/application/models/import_preview.da
 import 'package:omao_app/features/resonance/application/providers/import_providers.dart';
 import 'package:riverpod/riverpod.dart';
 
+import '../../../support/test_resources.dart';
+
 void main() {
   test('resonance.import.preview-selection.toggle', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
+    final resources = TestResources();
+    final container = resources.providerContainer();
+    addTearDown(resources.dispose);
     final notifier = container.read(importProgressNotifierProvider.notifier);
     notifier.state = _state();
 
@@ -17,8 +20,9 @@ void main() {
   });
 
   test('resonance.import.preview-selection.select-all', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
+    final resources = TestResources();
+    final container = resources.providerContainer();
+    addTearDown(resources.dispose);
     final notifier = container.read(importProgressNotifierProvider.notifier);
     notifier.state = _state();
 
@@ -30,8 +34,9 @@ void main() {
   });
 
   test('resonance.import.preview-selection.invert', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
+    final resources = TestResources();
+    final container = resources.providerContainer();
+    addTearDown(resources.dispose);
     final notifier = container.read(importProgressNotifierProvider.notifier);
     notifier.state = _state();
 
