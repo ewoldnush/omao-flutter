@@ -96,7 +96,6 @@ void main() {
       'init',
       'enter-story-control',
       'show-unity',
-      'show-flutter',
       'exit-story-control',
     ]);
     expect(arbitrator.exclusiveSource, isNull);
@@ -152,11 +151,34 @@ void main() {
       'init',
       'enter-story-control',
       'show-unity',
-      'show-flutter',
       'exit-story-control',
+      'show-flutter',
     ]);
     expect(arbitrator.exclusiveSource, isNull);
     expect(arbitrator.authorizedSource, isNull);
+  });
+
+  test('story.exit.releases-control-when-flutter-switch-fails', () async {
+    final harness = _StoryHarness(
+      showFlutterError: StateError('channel failed'),
+    );
+    addTearDown(harness.dispose);
+
+    await harness.service.showStoryMenu();
+    expect(harness.arbitrator.exclusiveSource, SignalSource.story);
+
+    await expectLater(harness.service.exitScene(), throwsStateError);
+
+    expect(harness.calls, [
+      'init',
+      'pause-resonance',
+      'enter-story-control',
+      'show-unity',
+      'exit-story-control',
+      'show-flutter',
+    ]);
+    expect(harness.arbitrator.exclusiveSource, isNull);
+    expect(harness.arbitrator.authorizedSource, isNull);
   });
 
   test(
@@ -557,6 +579,7 @@ class _StoryHarness {
     Map<String, List<StoryCheckpoint>> checkpointsByStory = const {},
     Object? initError,
     Object? showError,
+    Object? showFlutterError,
     bool throwOnUpload = false,
   }) : repository = _FakeStoryRepository(
          checkpoints: checkpoints,
@@ -581,7 +604,10 @@ class _StoryHarness {
         calls.add('show-unity');
         if (showError != null) throw showError;
       },
-      showFlutter: () async => calls.add('show-flutter'),
+      showFlutter: () async {
+        calls.add('show-flutter');
+        if (showFlutterError != null) throw showFlutterError;
+      },
       storyRepository: repository,
       signalArbitrator: arbitrator,
       pauseResonancePlayback: () async => calls.add('pause-resonance'),

@@ -67,6 +67,8 @@ class StoryBridgeService {
   late final StreamSubscription<UnityMessage> _unitySubscription;
 
   _StorySession? _activeSession;
+  Future<void>? _exitInFlight;
+  bool _storyControlActive = false;
   bool _bluetoothEnabled = true;
   String? _lastAnimationState;
   bool? _lastBluetoothConnected;
@@ -131,6 +133,7 @@ class StoryBridgeService {
     // No active session — the user picks a story from Unity's menu.
     _activeSession = null;
     await _enterStoryControl?.call();
+    _storyControlActive = true;
 
     try {
       await _showUnity();
@@ -140,6 +143,7 @@ class StoryBridgeService {
         error: error,
         stackTrace: stackTrace,
       );
+      _storyControlActive = false;
       _exitStoryControl?.call();
       throw StateError('打开 Unity 视图失败：$error');
     }
@@ -182,6 +186,7 @@ class StoryBridgeService {
       unityStoryId: unityStoryId,
     );
     await _enterStoryControl?.call();
+    _storyControlActive = true;
 
     try {
       await _showUnity();
@@ -192,6 +197,7 @@ class StoryBridgeService {
         stackTrace: stackTrace,
       );
       _activeSession = null;
+      _storyControlActive = false;
       _exitStoryControl?.call();
       throw StateError('打开 Unity 视图失败：$error');
     }
@@ -209,28 +215,55 @@ class StoryBridgeService {
     );
   }
 
-  Future<void> exitScene({bool notifyUnity = true}) async {
+  /// Ends the Flutter-side story session exactly once.
+  ///
+  /// A Unity-originated [requestExit] has already switched the native surface
+  /// back to Flutter. The BLE hand-off must therefore complete before, and
+  /// independently from, any optional native UI call. Otherwise a missing or
+  /// failed MethodChannel call can leave [SignalSource.story] exclusive after
+  /// the user is visibly back in Flutter.
+  Future<void> exitScene({bool notifyUnity = true}) {
+    if (!notifyUnity && !_storyControlActive) {
+      return Future.value();
+    }
+    final inFlight = _exitInFlight;
+    if (inFlight != null) return inFlight;
+
+    late final Future<void> exit;
+    exit = _exitScene(notifyUnity: notifyUnity).whenComplete(() {
+      if (identical(_exitInFlight, exit)) {
+        _exitInFlight = null;
+      }
+    });
+    _exitInFlight = exit;
+    return exit;
+  }
+
+  Future<void> _exitScene({required bool notifyUnity}) async {
     AppLogger().info(
       '[BT-Sync] exitScene visit=$_unityVisitCount notifyUnity=$notifyUnity '
       'bluetoothEnabledBefore=$_bluetoothEnabled '
       'ts=${DateTime.now().toIso8601String()}',
     );
     _activeSession = null;
-
-    if (notifyUnity) {
-      await _sendToUnity(
-        const UnityMessage(type: FlutterToUnityMessages.exitScene),
-      );
-    }
-
+    _storyControlActive = false;
     _lastAnimationState = null;
     _bluetoothEnabled = true;
+    _exitStoryControl?.call();
     AppLogger().info(
       '[BT-Sync] exitScene reset bluetoothEnabled=true '
       'visit=$_unityVisitCount ts=${DateTime.now().toIso8601String()}',
     );
-    await _showFlutter();
-    _exitStoryControl?.call();
+
+    if (!notifyUnity) return;
+
+    try {
+      await _sendToUnity(
+        const UnityMessage(type: FlutterToUnityMessages.exitScene),
+      );
+    } finally {
+      await _showFlutter();
+    }
   }
 
   Future<void> skipToCheckpoint(String checkpointId) {

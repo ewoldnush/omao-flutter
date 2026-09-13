@@ -108,9 +108,9 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(StoryScreen), findsNothing);
-    // StoryBridgeService is global and may safely consume the duplicate Unity
-    // request, but the disposed screen itself must not pop or send an exit.
-    expect(exitCalls, 2);
+    // The global bridge ignores the duplicate once story control has already
+    // been released; the disposed screen must not pop or send another exit.
+    expect(exitCalls, 1);
     expect(sentMessages, isEmpty);
   });
 }

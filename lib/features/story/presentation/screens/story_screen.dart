@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,13 +44,16 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
   bool _checkingGate = true;
   String? _errorText;
   bool _unityVisible = false;
+  bool _exitRequested = false;
 
   @override
   void initState() {
     super.initState();
 
     final unityBridge = ref.read(unityBridgeProvider);
-    _unityMessageSubscription = unityBridge.messages.listen(_handleUnityMessage);
+    _unityMessageSubscription = unityBridge.messages.listen(
+      _handleUnityMessage,
+    );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_enterWithGate());
@@ -80,13 +83,21 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     return null;
   }
 
-  void _handleUnityMessage(UnityMessage message) {
+  Future<void> _handleUnityMessage(UnityMessage message) async {
     if (!mounted) return;
-    if (message.type == UnityToFlutterMessages.requestExit) {
-      setState(() => _unityVisible = false);
-      if (context.mounted && context.canPop()) {
-        context.pop();
-      }
+    if (message.type != UnityToFlutterMessages.requestExit || _exitRequested) {
+      return;
+    }
+
+    _exitRequested = true;
+    // The native host has already made Flutter visible for a Unity-originated
+    // exit. Await the shared bridge transaction so story's BLE exclusivity is
+    // released before this route disappears.
+    await _bridge.exitScene(notifyUnity: false);
+    if (!mounted) return;
+    setState(() => _unityVisible = false);
+    if (context.mounted && context.canPop()) {
+      context.pop();
     }
   }
 
