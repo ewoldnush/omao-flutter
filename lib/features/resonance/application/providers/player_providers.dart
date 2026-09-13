@@ -603,8 +603,29 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
         _suppressAutoAdvanceOnNextCompletion = false;
         final audioPlayer = ref.read(audioPlayerServiceProvider);
-        await audioPlayer.setSource(entry, skipValidation: skipValidation);
+        AppLogger().debug(
+          '[PlaybackLoad] begin generation=$generation entryId=${entry.id} '
+          'path=${entry.filePath} autoplay=$autoplay '
+          'skipValidation=$skipValidation',
+        );
+        try {
+          await audioPlayer.setSource(entry, skipValidation: skipValidation);
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '[PlaybackLoad] setSource failed generation=$generation '
+            'entryId=${entry.id} path=${entry.filePath}',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          rethrow;
+        }
         if (!_isCurrentLease(lease) || generation != _loadGeneration) return;
+
+        AppLogger().debug(
+          '[PlaybackLoad] source ready generation=$generation '
+          'entryId=${entry.id} duration=${audioPlayer.player.duration} '
+          'processingState=${audioPlayer.player.processingState.name}',
+        );
 
         await audioPlayer.setSingleTrackLooping(
           ref.read(playlistServiceProvider).currentPlaylist.repeatMode ==
@@ -615,6 +636,10 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
         if (autoplay) {
           // just_audio 的 play() 会等到曲终/pause/stop 才返回。
           // 若在此 await，会占住 _loadChain，导致首次播放后无法切歌。
+          AppLogger().debug(
+            '[PlaybackLoad] play requested generation=$generation '
+            'entryId=${entry.id}',
+          );
           unawaited(audioPlayer.play());
         } else {
           await audioPlayer.pause();

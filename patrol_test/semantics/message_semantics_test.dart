@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/message_seed.dart';
+import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
@@ -14,11 +16,13 @@ void main() {
   final skipUnlessHome = !PatrolDartDefines.launchesHome;
 
   patrolTest('messages.01: mark-all-read is present and tappable', ($) async {
-    final container = await PatrolAppLauncher.launchHome(
+    final context = await PatrolTestContext.startHome(
       $,
-      overrides: [MessageSeed.localOnly],
-      activateTestUser: true,
+      caseId: 'messages.01',
+      overrides: PatrolOverrides.localMessages(),
     );
+    final container = context.container;
+    context.addCleanup(() => MessageSeed.clear(container));
     await MessageSeed.clear(container);
 
     await $.tapById(SemanticsIds.tabMessage);
@@ -30,11 +34,13 @@ void main() {
   }, skip: skipUnlessHome);
 
   patrolTest('messages.02: seeded messages render as list items', ($) async {
-    final container = await PatrolAppLauncher.launchHome(
+    final context = await PatrolTestContext.startHome(
       $,
-      overrides: [MessageSeed.localOnly],
-      activateTestUser: true,
+      caseId: 'messages.02',
+      overrides: PatrolOverrides.localMessages(),
     );
+    final container = context.container;
+    context.addCleanup(() => MessageSeed.clear(container));
     final ids = await MessageSeed.seed(container, unread: 2, read: 1);
 
     await $.tapById(SemanticsIds.tabMessage);
@@ -45,11 +51,13 @@ void main() {
   }, skip: skipUnlessHome);
 
   patrolTest('messages.03: mark-all-read clears the unread count', ($) async {
-    final container = await PatrolAppLauncher.launchHome(
+    final context = await PatrolTestContext.startHome(
       $,
-      overrides: [MessageSeed.localOnly],
-      activateTestUser: true,
+      caseId: 'messages.03',
+      overrides: PatrolOverrides.localMessages(),
     );
+    final container = context.container;
+    context.addCleanup(() => MessageSeed.clear(container));
     final ids = await MessageSeed.seed(container, unread: 2, read: 1);
 
     await $.tapById(SemanticsIds.tabMessage);
@@ -68,11 +76,13 @@ void main() {
   patrolTest('messages.04: message detail opens and scrolls normally', (
     $,
   ) async {
-    final container = await PatrolAppLauncher.launchHome(
+    final context = await PatrolTestContext.startHome(
       $,
-      overrides: [MessageSeed.localOnly],
-      activateTestUser: true,
+      caseId: 'messages.04',
+      overrides: PatrolOverrides.localMessages(),
     );
+    final container = context.container;
+    context.addCleanup(() => MessageSeed.clear(container));
     final ids = await MessageSeed.seed(
       container,
       unread: 1,

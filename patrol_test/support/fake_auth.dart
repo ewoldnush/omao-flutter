@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/session/account_security_operation_scope.dart';
 import 'package:omao_app/core/storage/token_storage.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
@@ -32,7 +33,10 @@ class FakeAuthRepository implements AuthRepository {
   );
 
   @override
-  Future<void> sendVerificationCode(String phone, {bool isRegister = false}) async {
+  Future<void> sendVerificationCode(
+    String phone, {
+    bool isRegister = false,
+  }) async {
     sentCodePhones.add(phone);
   }
 
@@ -68,12 +72,16 @@ class FakeAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> setupPassword({required String password}) async {}
+  Future<void> setupPassword({
+    required String password,
+    required CapturedAuthRequest request,
+  }) async {}
 
   @override
   Future<VerificationResult> verifyIdentity({
     required String name,
     required String idNumber,
+    required CapturedAuthRequest request,
   }) {
     throw UnimplementedError('L1 不覆盖实名认证');
   }
@@ -99,8 +107,5 @@ class FakeAuthRepository implements AuthRepository {
 /// 把认证仓库换成 [FakeAuthRepository]，并把替身交还给用例做断言。
 ({Override override, FakeAuthRepository fake}) fakeAuthOverride() {
   final fake = FakeAuthRepository();
-  return (
-    override: authRepositoryProvider.overrideWithValue(fake),
-    fake: fake,
-  );
+  return (override: authRepositoryProvider.overrideWithValue(fake), fake: fake);
 }

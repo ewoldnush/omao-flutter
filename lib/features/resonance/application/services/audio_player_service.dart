@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
@@ -222,6 +223,17 @@ class AudioPlayerService {
         throw Exception('音频路径为空');
       }
 
+      final file = File(path);
+      final exists = await file.exists();
+      final byteLength = exists ? await file.length() : null;
+      AppLogger().debug(
+        '[PlaybackLoad] setSource requested '
+        'entryId=${entry.id} path=$path exists=$exists bytes=$byteLength '
+        'skipValidation=$skipValidation sessionActive=$_canUseSessionPlayback '
+        'playerPlaying=${_player.playing} '
+        'processingState=${_player.processingState.name}',
+      );
+
       if (!skipValidation) {
         await ResonanceMediaSupport.ensureLikelyPlayableMediaFile(
           path,
@@ -233,7 +245,15 @@ class AudioPlayerService {
         throw StateError('Playback session ended while loading media');
       }
 
+      AppLogger().debug('[PlaybackLoad] setFilePath begin entryId=${entry.id}');
       final duration = await _player.setFilePath(path);
+      AppLogger().debug(
+        '[PlaybackLoad] setFilePath completed '
+        'entryId=${entry.id} returnedDuration=$duration '
+        'playerDuration=${_player.duration} '
+        'processingState=${_player.processingState.name} '
+        'playerPlaying=${_player.playing}',
+      );
       if (!_canUseSessionPlayback) {
         await _player.stop();
         throw StateError('Playback session ended while loading media');

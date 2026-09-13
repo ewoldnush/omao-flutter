@@ -6,9 +6,11 @@ import 'package:omao_app/features/resonance/application/providers/resonance_prov
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/resonance_seed.dart';
 import '../support/media_fixtures.dart';
 import '../support/patrol_extensions.dart';
+import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
 
 /// 阶段四 I 组：资源导入。
@@ -42,11 +44,13 @@ void main() {
       // 封面故意与音频不同名：同名会被自动匹配掉，就走不到手动匹配页了。
       final cover = await MediaFixtures.writePng(dir, name: 'patrol_cover_x');
 
-      final container = await PatrolAppLauncher.launchHome(
+      final context = await PatrolTestContext.startHome(
         $,
-        overrides: [fakeImportOverride(files: [audio, cover])],
-        activateTestUser: true,
+        caseId: 'import.preview.01',
+        overrides: PatrolOverrides.importFiles([audio, cover]),
       );
+      final container = context.container;
+      context.addCleanup(() => ResonanceSeed.clear(container));
       await ResonanceSeed.clear(container);
 
       await openImportSource($);
@@ -77,11 +81,13 @@ void main() {
       final first = await MediaFixtures.writeWav(dir, name: 'patrol_audio_a');
       final second = await MediaFixtures.writeWav(dir, name: 'patrol_audio_b');
 
-      final container = await PatrolAppLauncher.launchHome(
+      final context = await PatrolTestContext.startHome(
         $,
-        overrides: [fakeImportOverride(files: [first, second])],
-        activateTestUser: true,
+        caseId: 'import.persist.02',
+        overrides: PatrolOverrides.importFiles([first, second]),
       );
+      final container = context.container;
+      context.addCleanup(() => ResonanceSeed.clear(container));
       await ResonanceSeed.clear(container);
 
       await openImportSource($);
@@ -94,10 +100,10 @@ void main() {
       final entries =
           await container.read(resonanceRepositoryProvider).getAllEntries();
       expect(entries, hasLength(2));
-      expect(
-        entries.map((entry) => entry.title).toSet(),
-        {'patrol_audio_a', 'patrol_audio_b'},
-      );
+      expect(entries.map((entry) => entry.title).toSet(), {
+        'patrol_audio_a',
+        'patrol_audio_b',
+      });
 
       for (final entry in entries) {
         // 文件被复制进了应用的导入目录，而不是仍然指向临时目录
@@ -127,13 +133,13 @@ void main() {
       final other = await MediaFixtures.writeWav(dir, name: 'patrol_audio_b');
       final cover = await MediaFixtures.writePng(dir, name: 'patrol_cover_x');
 
-      final container = await PatrolAppLauncher.launchHome(
+      final context = await PatrolTestContext.startHome(
         $,
-        overrides: [
-          fakeImportOverride(files: [audio, other, cover]),
-        ],
-        activateTestUser: true,
+        caseId: 'import.cover-match.03',
+        overrides: PatrolOverrides.importFiles([audio, other, cover]),
       );
+      final container = context.container;
+      context.addCleanup(() => ResonanceSeed.clear(container));
       await ResonanceSeed.clear(container);
 
       await openImportSource($);

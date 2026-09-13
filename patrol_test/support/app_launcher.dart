@@ -5,7 +5,6 @@ import 'package:omao_app/app.dart';
 import 'package:omao_app/core/storage/app_storage.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
-import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,8 +12,7 @@ import 'package:patrol/patrol.dart';
 
 import 'patrol_extensions.dart';
 import 'semantics_ids.dart';
-import 'fake_auth.dart';
-import 'fake_api_client.dart';
+import 'runtime/patrol_overrides.dart';
 
 /// Patrol 测试用 `--dart-define` 键名（与 `lib/core/router/app_router.dart` 一致，仅 debug 生效）。
 abstract final class PatrolDartDefines {
@@ -33,16 +31,12 @@ abstract final class PatrolDartDefines {
     '--dart-define=$routeKey=home',
   ];
 
-  static const loginCliArgs = <String>[
-    '--dart-define=$routeKey=login',
-  ];
+  static const loginCliArgs = <String>['--dart-define=$routeKey=login'];
 
   /// 阶段四 L1：注册是唯一能走到「验证码 → 设置密码」的入口。
   ///
   /// `register` 不在路由器的枚举值里，但它接受任何以 `/` 开头的原始路径。
-  static const registerCliArgs = <String>[
-    '--dart-define=$routeKey=/register',
-  ];
+  static const registerCliArgs = <String>['--dart-define=$routeKey=/register'];
 
   static String get normalizedRoute => routeValue.trim().toLowerCase();
 
@@ -82,7 +76,10 @@ abstract final class PatrolAppLauncher {
     PatrolIntegrationTester $, {
     Duration timeout = const Duration(seconds: 45),
   }) async {
-    await $.waitForSemanticsId(SemanticsIds.authLoginSendCode, timeout: timeout);
+    await $.waitForSemanticsId(
+      SemanticsIds.authLoginSendCode,
+      timeout: timeout,
+    );
   }
 
   /// 按编译期 dart-define 等待首屏。
@@ -135,12 +132,14 @@ abstract final class PatrolAppLauncher {
     List<Override> overrides = const [],
     bool activateTestUser = false,
     bool suppressFirstRunDialogs = true,
+    bool registerTeardown = true,
   }) async {
     final container = await pumpOmaoApp(
       $,
       overrides: overrides,
       activateTestUser: activateTestUser,
       suppressFirstRunDialogs: suppressFirstRunDialogs,
+      registerTeardown: registerTeardown,
     );
     await waitForHomeScreen($);
     return container;
@@ -150,8 +149,15 @@ abstract final class PatrolAppLauncher {
   static Future<ProviderContainer> launchLogin(
     PatrolIntegrationTester $, {
     List<Override> overrides = const [],
+    bool suppressFirstRunDialogs = true,
+    bool registerTeardown = true,
   }) async {
-    final container = await pumpOmaoApp($, overrides: overrides);
+    final container = await pumpOmaoApp(
+      $,
+      overrides: overrides,
+      suppressFirstRunDialogs: suppressFirstRunDialogs,
+      registerTeardown: registerTeardown,
+    );
     await waitForLoginScreen($);
     return container;
   }
@@ -163,8 +169,15 @@ abstract final class PatrolAppLauncher {
   static Future<ProviderContainer> launchRegister(
     PatrolIntegrationTester $, {
     List<Override> overrides = const [],
+    bool suppressFirstRunDialogs = true,
+    bool registerTeardown = true,
   }) async {
-    final container = await pumpOmaoApp($, overrides: overrides);
+    final container = await pumpOmaoApp(
+      $,
+      overrides: overrides,
+      suppressFirstRunDialogs: suppressFirstRunDialogs,
+      registerTeardown: registerTeardown,
+    );
     await $.waitForSemanticsId(SemanticsIds.authRegisterSendCode);
     return container;
   }
@@ -178,36 +191,32 @@ abstract final class PatrolAppLauncher {
     List<Override> overrides = const [],
     bool activateTestUser = false,
     bool suppressFirstRunDialogs = true,
+    bool registerTeardown = true,
   }) async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppStorage.init();
     if (suppressFirstRunDialogs) {
       await _markFirstRunDialogsSeen();
     }
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-    ]);
+    await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
 
     // 主页 bypass 不会写入 token。显式替换认证仓库，避免测试设备残留的
     // 凭据在 OmaoApp 挂载后触发真实认证恢复，并终止刚预置的 Patrol 会话。
     final effectiveOverrides = <Override>[
-      if (activateTestUser) fakeAuthOverride().override,
-      if (activateTestUser)
-        apiClientProvider.overrideWithValue(PatrolOfflineApiClient()),
+      if (activateTestUser) ...PatrolOverrides.homeOffline(),
       ...overrides,
     ];
     final container = ProviderContainer(overrides: effectiveOverrides);
-    addTearDown(container.dispose);
+    if (registerTeardown) {
+      addTearDown(container.dispose);
+    }
 
     if (activateTestUser) {
       await _prepareTestUserStorage(container);
     }
 
     await $.pumpWidgetAndSettle(
-      UncontrolledProviderScope(
-        container: container,
-        child: const OmaoApp(),
-      ),
+      UncontrolledProviderScope(container: container, child: const OmaoApp()),
     );
 
     if (activateTestUser) {

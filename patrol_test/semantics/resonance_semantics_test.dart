@@ -4,6 +4,7 @@ import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
 import '../support/patrol_extensions.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
 
 /// 共振页的基础导航：进入、返回、Tab 切换与排序面板开合。
@@ -24,38 +25,30 @@ void main() {
     skip: skipUnlessHome,
   );
 
-  patrolTest(
-    'resonance.basic.02: sort sheet opens and closes',
-    ($) async {
-      await PatrolAppLauncher.launchHome($);
-      await $.tapById(SemanticsIds.homeMenuResonance);
+  patrolTest('resonance.basic.02: sort sheet opens and closes', ($) async {
+    await PatrolAppLauncher.launchHome($);
+    await $.tapById(SemanticsIds.homeMenuResonance);
 
-      await $.tapById(SemanticsIds.resonanceSort);
-      await $.waitForSemanticsId(SemanticsIds.resonanceSortDone);
+    await $.tapById(SemanticsIds.resonanceSort);
+    await $.waitForSemanticsId(SemanticsIds.resonanceSortDone);
 
-      await $.tapById(SemanticsIds.resonanceSortDone);
-      await $.waitForSemanticsId(SemanticsIds.resonanceSort);
-      $.expectSemanticsIdAbsent(SemanticsIds.resonanceSortDone);
-    },
-    skip: skipUnlessHome,
-  );
+    await $.tapById(SemanticsIds.resonanceSortDone);
+    await $.waitForSemanticsId(SemanticsIds.resonanceSort);
+    $.expectSemanticsIdAbsent(SemanticsIds.resonanceSortDone);
+  }, skip: skipUnlessHome);
 
-  patrolTest(
-    'resonance.basic.03: back button returns to home',
-    ($) async {
-      await PatrolAppLauncher.launchHome($);
-      await $.tapById(SemanticsIds.homeMenuResonance);
-      await $.waitForSemanticsId(SemanticsIds.resonanceSort);
+  patrolTest('resonance.basic.03: back button returns to home', ($) async {
+    await PatrolAppLauncher.launchHome($);
+    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.waitForSemanticsId(SemanticsIds.resonanceSort);
 
-      await $.tapById(SemanticsIds.commonBack);
+    await $.tapById(SemanticsIds.commonBack);
 
-      // 回到主页的判据取主页专有的菜单入口，而不是底部 Tab——Tab 在共振页也在，
-      // 拿它判断的话「压根没返回」也会通过。
-      await $.waitForSemanticsId(SemanticsIds.homeMenuResonance);
-      $.expectSemanticsIdAbsent(SemanticsIds.resonanceSort);
-    },
-    skip: skipUnlessHome,
-  );
+    // 回到主页的判据取主页专有的菜单入口，而不是底部 Tab——Tab 在共振页也在，
+    // 拿它判断的话「压根没返回」也会通过。
+    await $.waitForSemanticsId(SemanticsIds.homeMenuResonance);
+    $.expectSemanticsIdAbsent(SemanticsIds.resonanceSort);
+  }, skip: skipUnlessHome);
 
   /// 点面板外的空白关闭排序面板。
   ///
@@ -84,7 +77,7 @@ void main() {
   patrolTest(
     'resonance.basic.05: collection tab swaps the tab-specific controls',
     ($) async {
-      await PatrolAppLauncher.launchHome($, activateTestUser: true);
+      await PatrolTestContext.startHome($, caseId: 'resonance.basic.05');
       await $.tapById(SemanticsIds.homeMenuResonance);
       await $.waitForSemanticsId(SemanticsIds.resonanceImportEntry);
 
@@ -110,7 +103,7 @@ void main() {
   patrolTest(
     'resonance.basic.06: sort sheet works on the collection tab',
     ($) async {
-      await PatrolAppLauncher.launchHome($, activateTestUser: true);
+      await PatrolTestContext.startHome($, caseId: 'resonance.basic.06');
       await $.tapById(SemanticsIds.homeMenuResonance);
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.waitForSemanticsId(SemanticsIds.resonanceCollectionCreate);

@@ -2,13 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/fake_auth.dart';
+import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
 /// 阶段四 L1：注册 → 验证码 → 设置密码 → 首页。
 ///
-/// 用 `ROUTE=register bash scripts/patrol_smoke.sh` 跑（与 home / login 组互斥，
+/// 配置环境变量ROUTE=register `bash scripts/patrol_test.sh` 跑（与 home / login 组互斥，
 /// 一次构建只有一套 dart-define）。
 ///
 /// 网络层由 [FakeAuthRepository] 顶替，因为真实验证码走短信通道、内容在用例里
@@ -24,8 +25,12 @@ void main() {
   patrolTest(
     'L1: register through verification and password setup lands on home',
     ($) async {
-      final auth = fakeAuthOverride();
-      await PatrolAppLauncher.launchRegister($, overrides: [auth.override]);
+      final auth = PatrolOverrides.registration();
+      await PatrolTestContext.startRegister(
+        $,
+        caseId: 'auth.register.l1',
+        overrides: [auth.override],
+      );
 
       // --- 第一步：注册页填手机号并请求验证码 ---
       await $.enterText(

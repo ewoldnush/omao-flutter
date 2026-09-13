@@ -1,15 +1,12 @@
-import 'dart:async';
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/controller_seed.dart';
 import '../support/patrol_extensions.dart';
+import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
 
 /// 阶段四 4.1：控制器页基础页面与简单操作。
@@ -19,10 +16,12 @@ void main() {
   patrolTest(
     'controller.basic.01: first connection page renders without a binding',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final context = await PatrolTestContext.startHome(
         $,
-        activateTestUser: true,
+        caseId: 'controller.basic.01',
       );
+      final container = context.container;
+      context.addCleanup(() => ControllerSeed.clearBinding(container));
       await ControllerSeed.clearBinding(container);
 
       await $.tapById(SemanticsIds.homeMenuController);
@@ -36,12 +35,14 @@ void main() {
   patrolTest(
     'controller.basic.02: connected controller page renders and scrolls',
     ($) async {
-      final manager = _FakeConnectedBleManager();
-      final container = await PatrolAppLauncher.launchHome(
+      final controller = PatrolOverrides.controllerOffline(connected: true);
+      final context = await PatrolTestContext.startHome(
         $,
-        activateTestUser: true,
-        overrides: [bleConnectionManagerProvider.overrideWithValue(manager)],
+        caseId: 'controller.basic.02',
+        overrides: controller.overrides,
       );
+      final container = context.container;
+      context.addCleanup(() => ControllerSeed.clearBinding(container));
       await ControllerSeed.seedBinding(container);
 
       await $.tapById(SemanticsIds.homeMenuController);
@@ -72,10 +73,14 @@ void main() {
   patrolTest(
     'controller.basic.03: bound but disconnected controller page renders and scrolls',
     ($) async {
-      final container = await PatrolAppLauncher.launchHome(
+      final controller = PatrolOverrides.controllerOffline();
+      final context = await PatrolTestContext.startHome(
         $,
-        activateTestUser: true,
+        caseId: 'controller.basic.03',
+        overrides: controller.overrides,
       );
+      final container = context.container;
+      context.addCleanup(() => ControllerSeed.clearBinding(container));
       await ControllerSeed.seedBinding(container);
 
       await $.tapById(SemanticsIds.homeMenuController);
@@ -100,10 +105,14 @@ void main() {
   );
 
   patrolTest('controller.basic.04: back button returns to home', ($) async {
-    final container = await PatrolAppLauncher.launchHome(
+    final controller = PatrolOverrides.controllerOffline();
+    final context = await PatrolTestContext.startHome(
       $,
-      activateTestUser: true,
+      caseId: 'controller.basic.04',
+      overrides: controller.overrides,
     );
+    final container = context.container;
+    context.addCleanup(() => ControllerSeed.clearBinding(container));
     await ControllerSeed.seedBinding(container);
     await $.tapById(SemanticsIds.homeMenuController);
     await $.waitForSemanticsId(SemanticsIds.controllerScreenBack);
@@ -206,22 +215,14 @@ void main() {
     ($) async {
       await _launchConnectedController($);
 
-      await _selectSecondPageWaveform(
-        $,
-        channel: 'swing',
-        itemIndex: 1,
-      );
+      await _selectSecondPageWaveform($, channel: 'swing', itemIndex: 1);
       await _selectStrength(
         $,
         SemanticsIds.controllerSwingStrength,
         index: 2,
         expectedValue: '中',
       );
-      await _selectSecondPageWaveform(
-        $,
-        channel: 'vibration',
-        itemIndex: 1,
-      );
+      await _selectSecondPageWaveform($, channel: 'vibration', itemIndex: 1);
       await _selectStrength(
         $,
         SemanticsIds.controllerVibrationStrength,
@@ -240,22 +241,14 @@ void main() {
     ($) async {
       await _launchConnectedController($);
 
-      await _selectSecondPageWaveform(
-        $,
-        channel: 'swing',
-        itemIndex: 1,
-      );
+      await _selectSecondPageWaveform($, channel: 'swing', itemIndex: 1);
       await _selectStrength(
         $,
         SemanticsIds.controllerSwingStrength,
         index: 2,
         expectedValue: '中',
       );
-      await _selectSecondPageWaveform(
-        $,
-        channel: 'vibration',
-        itemIndex: 1,
-      );
+      await _selectSecondPageWaveform($, channel: 'vibration', itemIndex: 1);
       await _selectStrength(
         $,
         SemanticsIds.controllerVibrationStrength,
@@ -279,12 +272,14 @@ void main() {
 }
 
 Future<void> _launchConnectedController(PatrolIntegrationTester $) async {
-  final manager = _FakeConnectedBleManager();
-  final container = await PatrolAppLauncher.launchHome(
+  final controller = PatrolOverrides.controllerOffline(connected: true);
+  final context = await PatrolTestContext.startHome(
     $,
-    activateTestUser: true,
-    overrides: [bleConnectionManagerProvider.overrideWithValue(manager)],
+    caseId: 'controller.basic.connected',
+    overrides: controller.overrides,
   );
+  final container = context.container;
+  context.addCleanup(() => ControllerSeed.clearBinding(container));
   await ControllerSeed.seedBinding(container);
   await $.tapById(SemanticsIds.homeMenuController);
   await $.waitForSemanticsId(SemanticsIds.controllerConnectionStatus);
@@ -296,10 +291,7 @@ Future<void> _launchConnectedController(PatrolIntegrationTester $) async {
     }
     await $.tester.pump(const Duration(milliseconds: 100));
   }
-  expect(
-    $.semanticsIdLabel(SemanticsIds.controllerConnectionStatus),
-    '设备已连接',
-  );
+  expect($.semanticsIdLabel(SemanticsIds.controllerConnectionStatus), '设备已连接');
   await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
   await $.waitForSemanticsIdEnabled(SemanticsIds.controllerSwingStrength);
 }
@@ -439,64 +431,4 @@ Finder _controllerScrollable(PatrolIntegrationTester $) {
           widget is Scrollable && widget.axisDirection == AxisDirection.down,
     ),
   );
-}
-
-class _FakeConnectedBleManager extends BleConnectionManager {
-  _FakeConnectedBleManager()
-    : _device = const BleDevice(
-        id: 'patrol-connected-device',
-        name: 'OMAO Patrol 已连接设备',
-        rssi: -42,
-        isConnected: true,
-      );
-
-  final BleDevice _device;
-  final _connectionStates = StreamController<BleConnectionState>.broadcast();
-  final _deviceInfos = StreamController<Map<String, dynamic>>.broadcast();
-
-  @override
-  Stream<BleConnectionState> get connectionStateStream =>
-      _connectionStates.stream;
-
-  @override
-  BleConnectionState get connectionState => BleConnectionState.ready;
-
-  @override
-  Stream<Map<String, dynamic>> get deviceInfoStream => _deviceInfos.stream;
-
-  @override
-  BleDevice? get connectedDevice => _device;
-
-  @override
-  bool get isConnected => true;
-
-  @override
-  Map<String, dynamic> get lastDeviceInfo => const {
-    'deviceName': 'OMAO Patrol 已连接设备',
-    'batteryLevel': 86,
-  };
-
-  @override
-  Future<void> stopScan() async {}
-
-  @override
-  Future<bool> ensureReadyForSignals() async => true;
-
-  @override
-  Future<bool> writePayload(
-    Uint8List payload, {
-    bool isSafetyStop = false,
-  }) async => true;
-
-  @override
-  Future<void> disconnect() async {
-    _connectionStates.add(BleConnectionState.disconnected);
-  }
-
-  @override
-  void dispose() {
-    _connectionStates.close();
-    _deviceInfos.close();
-    super.dispose();
-  }
 }

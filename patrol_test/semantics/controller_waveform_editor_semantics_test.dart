@@ -14,8 +14,10 @@ import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/controller_seed.dart';
 import '../support/patrol_extensions.dart';
+import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
 
 /// 阶段四 4.2：配置常用波形页面的渲染与简单操作。
@@ -134,14 +136,14 @@ void main() {
   patrolTest(
     'controller.waveformeditor.basic.05: playing waveforms stay selected after common presets are changed',
     ($) async {
-      final manager = _FakeConnectedBleManager();
-      final container = await PatrolAppLauncher.launchHome(
+      final controller = PatrolOverrides.controllerOffline(
+        connected: true,
+        apiClient: _successfulApiClient(),
+      );
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
-        overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
-          apiClientProvider.overrideWithValue(_successfulApiClient()),
-        ],
+        caseId: 'controller.waveformeditor.basic.05',
+        overrides: controller.overrides,
       );
       final fixture = await _seedLongChainFixture(container);
       await ControllerSeed.seedBinding(container);
@@ -196,11 +198,7 @@ void main() {
 
       await _scrollControllerUntilVisible(
         $,
-        SemanticsIds.controllerWaveformItemFor(
-          'swing',
-          fixture.swing.page,
-          0,
-        ),
+        SemanticsIds.controllerWaveformItemFor('swing', fixture.swing.page, 0),
       );
       _expectControllerWaveform(
         $,
@@ -395,8 +393,9 @@ Future<void> _switchToCommonWaveformPage(
   int targetPage,
 ) async {
   if (targetPage == 0) return;
-  final pageIndicator =
-      SemanticsIds.controllerWaveformCommonPageFor(targetPage);
+  final pageIndicator = SemanticsIds.controllerWaveformCommonPageFor(
+    targetPage,
+  );
   await $.tapById(pageIndicator);
   await $.tester.pump(const Duration(milliseconds: 300));
   await $.waitForSemanticsId(
@@ -509,11 +508,11 @@ Future<ProviderContainer> _openWaveformEditor(
   PatrolIntegrationTester $, {
   WaveformChannel channel = WaveformChannel.swing,
 }) async {
-  final manager = _FakeConnectedBleManager();
-  final container = await PatrolAppLauncher.launchHome(
+  final controller = PatrolOverrides.controllerOffline(connected: true);
+  final container = await PatrolTestContext.startHomeContainer(
     $,
-    activateTestUser: true,
-    overrides: [bleConnectionManagerProvider.overrideWithValue(manager)],
+    caseId: 'controller.waveformeditor.basic',
+    overrides: controller.overrides,
   );
   await ControllerSeed.seedBinding(container);
   await $.tapById(SemanticsIds.homeMenuController);
@@ -547,6 +546,8 @@ Future<void> _scrollEditorCandidatesToEnd(PatrolIntegrationTester $) async {
   await $.waitForSemanticsId(SemanticsIds.controllerWaveformEditorPresetCreate);
 }
 
+// Legacy helper retained temporarily for historical fixture comparison; no flow uses it.
+// ignore: unused_element
 class _FakeConnectedBleManager extends BleConnectionManager {
   _FakeConnectedBleManager()
     : _device = const BleDevice(

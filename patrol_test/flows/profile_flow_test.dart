@@ -2,7 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/fake_profile.dart';
+import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/patrol_extensions.dart';
 import '../support/semantics_ids.dart';
 
@@ -14,7 +15,7 @@ void main() {
   patrolTest(
     'F4: account security entries are reachable from profile',
     ($) async {
-      await PatrolAppLauncher.launchHome($, activateTestUser: true);
+      await PatrolTestContext.startHome($, caseId: 'profile.security.entries');
 
       await $.tapById(SemanticsIds.tabProfile);
       await $.tapById(SemanticsIds.profileAccountSecurity);
@@ -36,11 +37,11 @@ void main() {
     ($) async {
       const content = 'Patrol 回归测试提交的反馈';
 
-      final profile = fakeProfileOverride();
-      await PatrolAppLauncher.launchHome(
+      final profile = PatrolOverrides.profile();
+      await PatrolTestContext.startHome(
         $,
+        caseId: 'profile.feedback.submit',
         overrides: [profile.override],
-        activateTestUser: true,
       );
 
       await $.tapById(SemanticsIds.tabProfile);

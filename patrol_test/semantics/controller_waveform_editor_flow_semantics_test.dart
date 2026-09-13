@@ -17,9 +17,12 @@ import 'package:omao_app/features/controller/presentation/widgets/new_waveform_d
 import 'package:patrol/patrol.dart';
 
 import '../support/app_launcher.dart';
-import '../support/db_seed.dart';
+import '../support/data/seeds/controller_seed.dart';
 import '../support/patrol_extensions.dart';
+import '../support/runtime/patrol_overrides.dart';
+import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
+import '../support/ui/controller_waveform_actions.dart';
 
 /// 阶段四 4.3：自定义波形的新建、编辑、分页与删除。
 void main() {
@@ -65,8 +68,12 @@ void main() {
         savedName,
       );
       await $.tapById(SemanticsIds.controllerWaveformEditorSave);
-      await _waitForWaveformByName($, container, savedName);
-      await _waitForConfigPage($);
+      await ControllerWaveformActions.waitForWaveformByName(
+        $,
+        container,
+        savedName,
+      );
+      await ControllerWaveformActions.waitForConfigPage($);
       await _scrollEditorCandidatesToEnd($);
       expect(find.text(savedName), findsOneWidget);
     },
@@ -95,8 +102,12 @@ void main() {
         newName,
       );
       await $.tapById(SemanticsIds.controllerWaveformEditorSave);
-      await _waitForWaveformByName($, session.container, newName);
-      await _waitForConfigPage($);
+      await ControllerWaveformActions.waitForWaveformByName(
+        $,
+        session.container,
+        newName,
+      );
+      await ControllerWaveformActions.waitForConfigPage($);
       await _scrollEditorCandidatesToEnd($);
 
       expect(find.text(newName), findsOneWidget);
@@ -181,7 +192,7 @@ void main() {
         SemanticsIds.controllerWaveformEditorDialogConfirm,
       );
       await $.tapById(SemanticsIds.controllerWaveformEditorDialogConfirm);
-      await _waitForConfigPage($);
+      await ControllerWaveformActions.waitForConfigPage($);
       await _scrollEditorCandidatesToEnd($);
 
       expect(
@@ -200,11 +211,11 @@ void main() {
   patrolTest(
     'controller.waveformeditor.editor.05: playing custom waveforms cannot be edited and new waveforms persist after canceling config',
     ($) async {
-      final manager = _FakeConnectedBleManager();
-      final container = await PatrolAppLauncher.launchHome(
+      final controller = PatrolOverrides.controllerOffline(connected: true);
+      final container = await PatrolTestContext.startHomeContainer(
         $,
-        activateTestUser: true,
-        overrides: [bleConnectionManagerProvider.overrideWithValue(manager)],
+        caseId: 'controller.waveformeditor.editor.05',
+        overrides: controller.overrides,
       );
       final fixture = await _seedPlayingCustomWaveforms(container);
       await ControllerSeed.seedBinding(container);
@@ -253,8 +264,12 @@ void main() {
       await $.waitForSemanticsId(SemanticsIds.controllerWaveformEditorSave);
       await _dragPointUp($);
       await $.tapById(SemanticsIds.controllerWaveformEditorSave);
-      await _waitForWaveformByName($, container, createdName);
-      await _waitForConfigPage($);
+      await ControllerWaveformActions.waitForWaveformByName(
+        $,
+        container,
+        createdName,
+      );
+      await ControllerWaveformActions.waitForConfigPage($);
 
       await $.tapById('controller.waveform.edit.cancel');
       await $.waitForSemanticsId(SemanticsIds.controllerConnectionStatus);
@@ -439,11 +454,11 @@ Future<void> _scrollControllerUntilVisible(
 }
 
 Future<ProviderContainer> _openWaveformConfig(PatrolIntegrationTester $) async {
-  final manager = _FakeConnectedBleManager();
-  final container = await PatrolAppLauncher.launchHome(
+  final controller = PatrolOverrides.controllerOffline(connected: true);
+  final container = await PatrolTestContext.startHomeContainer(
     $,
-    activateTestUser: true,
-    overrides: [bleConnectionManagerProvider.overrideWithValue(manager)],
+    caseId: 'controller.waveformeditor.editor',
+    overrides: controller.overrides,
   );
   await ControllerSeed.seedBinding(container);
   await $.tapById(SemanticsIds.homeMenuController);
@@ -498,10 +513,6 @@ _openExistingWaveformEditor(
   return (container: container, waveformId: waveformId);
 }
 
-Future<void> _waitForConfigPage(PatrolIntegrationTester $) {
-  return $.waitForSemanticsId('controller.waveform.edit.save');
-}
-
 Future<void> _scrollEditorCandidatesToEnd(PatrolIntegrationTester $) async {
   // 预设面板的滚动容器当前没有语义 ID；从实际面板反向定位其唯一父容器。
   final presetPanel = find.byType(EditWaveformsPresetPanel);
@@ -546,20 +557,8 @@ Future<Waveform?> _findWaveformByName(
   return null;
 }
 
-Future<Waveform> _waitForWaveformByName(
-  PatrolIntegrationTester $,
-  ProviderContainer container,
-  String expectedName,
-) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 10));
-  while (DateTime.now().isBefore(deadline)) {
-    final waveform = await _findWaveformByName(container, expectedName);
-    if (waveform != null) return waveform;
-    await $.tester.pump(const Duration(milliseconds: 100));
-  }
-  throw TestFailure('未在 10 秒内保存波形：$expectedName');
-}
-
+// Legacy helper retained temporarily for historical fixture comparison; no flow uses it.
+// ignore: unused_element
 class _FakeConnectedBleManager extends BleConnectionManager {
   _FakeConnectedBleManager()
     : _device = const BleDevice(

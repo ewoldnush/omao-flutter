@@ -48,6 +48,8 @@ pubspec.lock
 patrol_test/test_bundle.dart
 android/app/src/androidTest/java/com/erotouch/omao/PatrolGeneratedTests.java
 build/patrol-logs/
+scripts/patrol_fixture_slots.json
+
 
 # Platform-specific
 **/ios/Pods/
