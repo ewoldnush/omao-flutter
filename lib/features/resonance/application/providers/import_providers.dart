@@ -15,6 +15,7 @@ import '../../domain/models/subtitle.dart';
 import '../services/import_service.dart';
 import '../services/resource_import_file_storage.dart';
 import 'audio_analysis_providers.dart';
+import 'player_providers.dart';
 import 'resonance_providers.dart';
 
 part 'import_providers.g.dart';
@@ -473,7 +474,11 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
             await _deleteFileIfExists(oldCover);
           }
 
-          await repo.updateEntry(entry.copyWith(coverPath: destCoverPath));
+          final updatedEntry = entry.copyWith(coverPath: destCoverPath);
+          await repo.updateEntry(updatedEntry);
+          await ref
+              .read(playerStateNotifierProvider.notifier)
+              .refreshCurrentEntry(updatedEntry);
         }
       }
 
