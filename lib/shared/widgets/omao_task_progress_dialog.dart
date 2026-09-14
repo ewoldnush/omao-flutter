@@ -10,16 +10,18 @@ class OmaoTaskProgressDialogHandle {
   final VoidCallback close;
 }
 
-/// 通用任务进度弹窗：支持 determinate / indeterminate 进度与取消。
+/// 通用任务进度弹窗：支持 determinate / indeterminate 进度，取消按钮可选。
 OmaoTaskProgressDialogHandle showOmaoTaskProgressDialog(
   BuildContext context, {
   required String title,
   (int current, int total)? progress,
   String? statusLabel,
+  bool canCancel = true,
   String cancelLabel = '取消',
   String cancelSemanticsIdentifier = 'common.task-progress.cancel',
-  required VoidCallback onCancel,
+  VoidCallback? onCancel,
 }) {
+  assert(!canCancel || onCancel != null, '可取消任务必须提供 onCancel');
   var closed = false;
 
   void close() {
@@ -42,10 +44,11 @@ OmaoTaskProgressDialogHandle showOmaoTaskProgressDialog(
             title: title,
             progress: progress,
             statusLabel: statusLabel,
+            canCancel: canCancel,
             cancelLabel: cancelLabel,
             cancelSemanticsIdentifier: cancelSemanticsIdentifier,
             onCancel: () {
-              onCancel();
+              onCancel?.call();
               if (dialogContext.mounted) {
                 Navigator.of(dialogContext).pop();
               }
@@ -63,6 +66,7 @@ class _OmaoTaskProgressDialogBody extends StatefulWidget {
     required this.title,
     required this.progress,
     required this.statusLabel,
+    required this.canCancel,
     required this.cancelLabel,
     required this.cancelSemanticsIdentifier,
     required this.onCancel,
@@ -71,6 +75,7 @@ class _OmaoTaskProgressDialogBody extends StatefulWidget {
   final String title;
   final (int current, int total)? progress;
   final String? statusLabel;
+  final bool canCancel;
   final String cancelLabel;
   final String cancelSemanticsIdentifier;
   final VoidCallback onCancel;
@@ -80,7 +85,8 @@ class _OmaoTaskProgressDialogBody extends StatefulWidget {
       _OmaoTaskProgressDialogBodyState();
 }
 
-class _OmaoTaskProgressDialogBodyState extends State<_OmaoTaskProgressDialogBody> {
+class _OmaoTaskProgressDialogBodyState
+    extends State<_OmaoTaskProgressDialogBody> {
   @override
   void initState() {
     super.initState();
@@ -127,32 +133,31 @@ class _OmaoTaskProgressDialogBodyState extends State<_OmaoTaskProgressDialogBody
             ExcludeSemantics(
               child: Text(
                 widget.statusLabel!,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF797979),
-                ),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF797979)),
               ),
             ),
           ],
-          const SizedBox(height: 18),
-          Semantics(
-            button: true,
-            label: widget.cancelLabel,
-            identifier: widget.cancelSemanticsIdentifier,
-            onTap: widget.onCancel,
-            child: ExcludeSemantics(
-              child: GestureDetector(
-                onTap: widget.onCancel,
-                child: Text(
-                  widget.cancelLabel,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    color: Color(0xFF6A53A7),
+          if (widget.canCancel) ...[
+            const SizedBox(height: 18),
+            Semantics(
+              button: true,
+              label: widget.cancelLabel,
+              identifier: widget.cancelSemanticsIdentifier,
+              onTap: widget.onCancel,
+              child: ExcludeSemantics(
+                child: GestureDetector(
+                  onTap: widget.onCancel,
+                  child: Text(
+                    widget.cancelLabel,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      color: Color(0xFF6A53A7),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
