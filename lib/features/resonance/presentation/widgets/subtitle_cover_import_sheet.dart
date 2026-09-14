@@ -1,10 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
 
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/storage/file_manager.dart';
@@ -13,6 +13,7 @@ import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
+import '../../../../shared/widgets/omao_task_progress_dialog.dart';
 import '../../application/providers/import_providers.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/resonance_providers.dart';
@@ -21,6 +22,7 @@ import '../../application/services/import_service.dart';
 import '../../application/services/resource_import_file_storage.dart';
 import '../../application/services/resource_replacement_service.dart';
 import '../../application/services/subtitle_service.dart';
+import '../../application/services/subtitle_resource_import_service.dart';
 import '../../domain/models/audio_entry.dart';
 import '../../domain/repositories/resonance_repository.dart';
 import 'import_instruction_sheet.dart';
@@ -64,7 +66,10 @@ class SubtitleCoverImportSheet extends ConsumerStatefulWidget {
     required int entryId,
   }) async {
     final importService = await ref.read(importServiceProvider.future);
-    final allowedExtensions = importService.subtitleExtensions.toList();
+    final playerNotifier = ref.read(playerStateNotifierProvider.notifier);
+    final playerState = ref.read(playerStateNotifierProvider);
+    final shouldResume =
+        playerState.currentEntry != null && playerState.isPlaying;
 
     final result = await FilePicker.platform.pickFiles(
       allowMultiple: false,
@@ -72,56 +77,71 @@ class SubtitleCoverImportSheet extends ConsumerStatefulWidget {
       withData: true,
       withReadStream: true,
     );
-    if (result == null || result.files.isEmpty) return;
-
-    final pickedFile = result.files.first;
-    final ext =
-        pickedFile.extension?.toLowerCase() ??
-        pickedFile.name.split('.').last.toLowerCase();
-    if (!allowedExtensions.contains(ext)) {
-      if (context.mounted) {
-        TopBannerToast.show(context, message: '不支持的文件格式: .$ext');
-      }
+    if (result == null || result.files.isEmpty) {
+      await _resumePlaybackIfNeeded(playerNotifier, shouldResume: shouldResume);
       return;
     }
+    if (!context.mounted) return;
 
+    final progress = showOmaoTaskProgressDialog(
+      context,
+      title: '正在导入字幕…',
+      statusLabel: '正在保存并加载字幕',
+      canCancel: false,
+    );
     try {
       final fileManager = ref.read(fileManagerProvider);
-      final importDir = fileManager.getImportDirectory();
-      final destPath = await _copyFileToImportDir(importDir, pickedFile);
       final repo = ref.read(resonanceRepositoryProvider);
       final subtitleService = ref.read(subtitleServiceProvider);
-      await ResourceReplacementService(
+      await SubtitleResourceImportService(
         repository: repo,
         subtitleService: subtitleService,
-      ).replaceSubtitle(entryId: entryId, newPath: destPath);
+      ).importPickedFile(
+        entryId: entryId,
+        importDirectory: fileManager.getImportDirectory(),
+        allowedExtensions: importService.subtitleExtensions,
+        file: result.files.first,
+      );
 
-      // Refresh subtitle in player
+      ref.read(entryResourceRefreshTickProvider(entryId).notifier).state++;
       ref.invalidate(currentSubtitleNotifierProvider);
+      try {
+        await ref
+            .refresh(currentSubtitleNotifierProvider.future)
+            .then<void>((_) {});
+      } catch (_) {
+        // Replacing the subtitle succeeded; an incidental reload error should
+        // not be presented as a failed import.
+      }
 
+      progress.close();
       if (context.mounted) {
         TopBannerToast.show(context, message: '字幕导入成功', isError: false);
       }
+    } on UnsupportedSubtitleImportFormat catch (error) {
+      progress.close();
+      if (context.mounted) {
+        TopBannerToast.show(context, message: '不支持的文件格式: .${error.extension}');
+      }
     } catch (e) {
+      progress.close();
       if (context.mounted) {
         TopBannerToast.show(context, message: e.errorDisplayMessage);
       }
+    } finally {
+      progress.close();
+      await _resumePlaybackIfNeeded(playerNotifier, shouldResume: shouldResume);
     }
   }
 
-  static Future<String> _copyFileToImportDir(
-    String importDir,
-    PlatformFile file,
-  ) async {
-    final destPath = p.join(importDir, file.name);
-    final destFile = File(destPath);
-    await destFile.parent.create(recursive: true);
-    if (file.path != null) {
-      await File(file.path!).copy(destPath);
-    } else if (file.bytes != null) {
-      await destFile.writeAsBytes(file.bytes!);
-    }
-    return destPath;
+  static Future<void> _resumePlaybackIfNeeded(
+    PlayerStateNotifier playerNotifier, {
+    required bool shouldResume,
+  }) async {
+    if (!shouldResume) return;
+    try {
+      await playerNotifier.play();
+    } catch (_) {}
   }
 
   @override
@@ -231,6 +251,19 @@ class _SubtitleCoverImportSheetState
   }
 
   void _onTap(BuildContext context, _ManualImportType type) {
+    if (type == _ManualImportType.subtitle) {
+      final importContext = Navigator.of(context, rootNavigator: true).context;
+      Navigator.of(context).pop();
+      unawaited(
+        SubtitleCoverImportSheet.pickAndImportSubtitle(
+          context: importContext,
+          ref: ref,
+          entryId: entry.id,
+        ),
+      );
+      return;
+    }
+
     // 在 pop 之前把所有需要的 provider 值读出来，避免 dispose 后使用 ref
     final feedbackOverlay = Navigator.of(context, rootNavigator: true).overlay;
     final feedbackTopPadding = MediaQuery.paddingOf(context).top;
@@ -324,12 +357,7 @@ class _SubtitleCoverImportSheetState
 
       switch (type) {
         case _ManualImportType.subtitle:
-          await ResourceReplacementService(
-            repository: repo,
-            subtitleService: subtitleService,
-          ).replaceSubtitle(entryId: entry.id, newPath: destPath);
-          resourceRefreshTick.state++;
-          break;
+          throw StateError('字幕导入应通过统一的一键导入流程执行');
         case _ManualImportType.script:
           await ResourceReplacementService(
             repository: repo,
