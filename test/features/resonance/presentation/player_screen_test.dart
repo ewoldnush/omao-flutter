@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart' hide RepeatMode;
@@ -29,9 +30,9 @@ void main() {
     for (final label in ['播放', '上一首', '下一首', '播放列表']) {
       expect(
         tester
-            .getSemantics(find.bySemanticsLabel(label))
-            .flagsCollection
-            .isEnabled ==
+                .getSemantics(find.bySemanticsLabel(label))
+                .flagsCollection
+                .isEnabled ==
             Tristate.isTrue,
         isFalse,
         reason: '$label should be disabled without a current entry',
@@ -49,6 +50,48 @@ void main() {
     expect(find.text('测试歌手'), findsOneWidget);
     expect(find.text('测试播放列表'), findsOneWidget);
     expect(find.byType(RotationTransition), findsWidgets);
+  });
+
+  testWidgets('resonance.player.fullscreen.cover-display', (tester) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    final cover = File('assets/figma/player/default_cover.png').absolute;
+
+    await harness.startPlaying(coverPath: cover.path);
+    await tester.pump();
+
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image is FileImage &&
+            (widget.image as FileImage).file.path == cover.path,
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('resonance.player.fullscreen.imported-cover-refreshes-display', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    final oldCover = File('assets/figma/player/default_cover.png').absolute;
+    final importedCover = File('assets/figma/player/disc.png').absolute;
+
+    await harness.startPlaying(coverPath: oldCover.path);
+    await tester.pump();
+    expect(_fileImagePath(tester), oldCover.path);
+
+    final player = harness.container.read(playerStateNotifierProvider.notifier);
+    final current =
+        harness.container.read(playerStateNotifierProvider).currentEntry!;
+    await player.refreshCurrentEntry(
+      current.copyWith(coverPath: importedCover.path),
+    );
+    await tester.pump();
+
+    expect(_fileImagePath(tester), importedCover.path);
   });
 
   testWidgets('resonance.player.fullscreen.repeat-settings', (tester) async {
@@ -142,7 +185,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('字幕选项'));
     await tester.pump(const Duration(milliseconds: 500));
 
-    expect(find.text('导入字幕/台本'), findsOneWidget);
+    expect(find.text('导入字幕/封面/台本'), findsOneWidget);
   });
 
   testWidgets('resonance.player.fullscreen.playback-animation-sync', (
@@ -290,6 +333,13 @@ Finder _enabledSwipeSurface() => find.byWidgetPredicate(
   (widget) => widget is GestureDetector && widget.onHorizontalDragEnd != null,
 );
 
+String _fileImagePath(WidgetTester tester) {
+  final image = tester
+      .widgetList<Image>(find.byType(Image))
+      .firstWhere((widget) => widget.image is FileImage);
+  return (image.image as FileImage).file.path;
+}
+
 Future<_Harness> _pumpPlayer(WidgetTester tester) async {
   await tester.binding.setSurfaceSize(const Size(800, 1000));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -321,27 +371,30 @@ class _Harness {
   final TestResources resources;
   final ProviderContainer container;
   final _FakeAudioPlayerService audio;
-  Future<void> startPlaying({bool withTwoEntries = false}) => container
-      .read(playerStateNotifierProvider.notifier)
-      .playAllEntry(
-        const AudioEntry(
-          id: 1,
-          title: '测试条目',
-          artist: '测试歌手',
-          filePath: 'test.mp3',
-        ),
-        context: [
-          const AudioEntry(
-            id: 1,
-            title: '测试条目',
-            artist: '测试歌手',
-            filePath: 'test.mp3',
-          ),
-          if (withTwoEntries)
-            const AudioEntry(id: 2, title: '下一首', filePath: 'next.mp3'),
-        ],
-        playlistTitle: '测试播放列表',
-      );
+  Future<void> startPlaying({bool withTwoEntries = false, String? coverPath}) =>
+      container
+          .read(playerStateNotifierProvider.notifier)
+          .playAllEntry(
+            AudioEntry(
+              id: 1,
+              title: '测试条目',
+              artist: '测试歌手',
+              filePath: 'test.mp3',
+              coverPath: coverPath,
+            ),
+            context: [
+              AudioEntry(
+                id: 1,
+                title: '测试条目',
+                artist: '测试歌手',
+                filePath: 'test.mp3',
+                coverPath: coverPath,
+              ),
+              if (withTwoEntries)
+                const AudioEntry(id: 2, title: '下一首', filePath: 'next.mp3'),
+            ],
+            playlistTitle: '测试播放列表',
+          );
   Future<void> dispose() => resources.dispose();
 }
 

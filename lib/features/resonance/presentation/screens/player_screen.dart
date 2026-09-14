@@ -979,9 +979,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           size: 24,
                           color: tokens.sheetPrimaryText,
                         ),
-                        title: Text('导入字幕/台本', style: primaryTextStyle),
+                        title: Text('导入字幕/封面/台本', style: primaryTextStyle),
                         subtitle: Text(
-                          '会覆盖当前条目的字幕或台本',
+                          '会覆盖当前条目的字幕、封面或台本',
                           style: primaryTextStyle,
                         ),
                         onTap: () {
@@ -989,6 +989,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           SubtitleCoverImportSheet.show(
                             this.context,
                             entry: currentEntry,
+                            allowCoverImport: true,
                           );
                         },
                       ),
