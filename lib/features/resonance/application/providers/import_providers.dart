@@ -13,6 +13,7 @@ import '../../domain/models/audio_entry.dart';
 import '../../domain/models/import_result.dart';
 import '../../domain/models/subtitle.dart';
 import '../services/import_service.dart';
+import '../services/resource_import_file_storage.dart';
 import 'audio_analysis_providers.dart';
 import 'resonance_providers.dart';
 
@@ -500,22 +501,96 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     ImportResult result,
   ) async {
     final repo = ref.read(resonanceRepositoryProvider);
+    final importDirectory = ref.read(fileManagerProvider).getImportDirectory();
+    final resourceStorage = ResourceImportFileStorage();
     final importedEntryIds = <int>[];
     final coverEntries = <ImportCoverMatchEntry>[];
 
     for (final item in result.succeeded) {
-      final entryId = await repo.insertEntry(
-        AudioEntry(
-          id: 0,
-          title: item.title,
-          filePath: item.filePath,
-          coverPath: item.coverPath,
-          mediaType: item.mediaType,
-          artist: item.artist,
-          album: item.album,
-          durationMs: item.durationMs,
-        ),
+      final entry = AudioEntry(
+        id: 0,
+        title: item.title,
+        filePath: item.filePath,
+        mediaType: item.mediaType,
+        artist: item.artist,
+        album: item.album,
+        durationMs: item.durationMs,
       );
+      int? entryId;
+      final movedPaths = <String>[];
+      try {
+        entryId = await repo.insertEntry(entry);
+        final coverPath = await _moveInitialResource(
+          sourcePath: item.coverPath,
+          resourceType: 'cover',
+          entryId: entryId,
+          importDirectory: importDirectory,
+          storage: resourceStorage,
+          movedPaths: movedPaths,
+        );
+        if (coverPath != null) {
+          await repo.updateEntry(
+            entry.copyWith(id: entryId, coverPath: coverPath),
+          );
+        }
+
+        final subtitlePath = await _moveInitialResource(
+          sourcePath: item.subtitlePath,
+          resourceType: 'subtitle',
+          entryId: entryId,
+          importDirectory: importDirectory,
+          storage: resourceStorage,
+          movedPaths: movedPaths,
+        );
+        if (subtitlePath != null) {
+          final ext = subtitlePath.split('.').last.toLowerCase();
+          final format =
+              SubtitleFormat.values.where((f) => f.name == ext).firstOrNull ??
+              SubtitleFormat.srt;
+          await repo.insertSubtitle(
+            SubtitleRef(
+              id: 0,
+              entryId: entryId,
+              language: 'default',
+              filePath: subtitlePath,
+              format: format,
+            ),
+          );
+        }
+
+        final signalPath = await _moveInitialResource(
+          sourcePath: item.signalPath,
+          resourceType: 'signal',
+          entryId: entryId,
+          importDirectory: importDirectory,
+          storage: resourceStorage,
+          movedPaths: movedPaths,
+        );
+        if (signalPath != null) {
+          await repo.insertSignalFile(entryId, signalPath);
+        }
+
+        final scriptPath = await _moveInitialResource(
+          sourcePath: item.scriptPath,
+          resourceType: 'script',
+          entryId: entryId,
+          importDirectory: importDirectory,
+          storage: resourceStorage,
+          movedPaths: movedPaths,
+        );
+        if (scriptPath != null) {
+          await repo.insertScriptFile(entryId, scriptPath);
+        }
+      } catch (_) {
+        if (entryId != null) {
+          await repo.deleteEntryCompletely(entryId);
+        }
+        for (final path in movedPaths) {
+          await _deleteFileIfExists(path);
+        }
+        rethrow;
+      }
+
       importedEntryIds.add(entryId);
       coverEntries.add(
         ImportCoverMatchEntry(
@@ -524,36 +599,31 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
           artist: item.artist,
         ),
       );
-
-      if (item.subtitlePath != null) {
-        final ext = item.subtitlePath!.split('.').last.toLowerCase();
-        final format =
-            SubtitleFormat.values.where((f) => f.name == ext).firstOrNull ??
-            SubtitleFormat.srt;
-        await repo.insertSubtitle(
-          SubtitleRef(
-            id: 0,
-            entryId: entryId,
-            language: 'default',
-            filePath: item.subtitlePath!,
-            format: format,
-          ),
-        );
-      }
-
-      if (item.signalPath != null) {
-        await repo.insertSignalFile(entryId, item.signalPath!);
-      }
-
-      if (item.scriptPath != null) {
-        await repo.insertScriptFile(entryId, item.scriptPath!);
-      }
     }
 
     ref.read(recentlyImportedEntryIdsProvider.notifier).state =
         importedEntryIds;
 
     return coverEntries;
+  }
+
+  Future<String?> _moveInitialResource({
+    required String? sourcePath,
+    required String resourceType,
+    required int entryId,
+    required String importDirectory,
+    required ResourceImportFileStorage storage,
+    required List<String> movedPaths,
+  }) async {
+    if (sourcePath == null) return null;
+    final path = await storage.moveFileToEntryDirectory(
+      importDirectory: importDirectory,
+      entryId: entryId,
+      resourceType: resourceType,
+      sourcePath: sourcePath,
+    );
+    movedPaths.add(path);
+    return path;
   }
 
   /// 结果页按钮：清理封面暂存并重置状态。

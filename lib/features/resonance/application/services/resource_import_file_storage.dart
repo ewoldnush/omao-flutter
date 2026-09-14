@@ -21,15 +21,11 @@ class ResourceImportFileStorage {
     required String resourceType,
     required PlatformFile file,
   }) async {
-    final extension = p.extension(file.name).toLowerCase();
-    final destination = File(
-      p.join(
-        importDirectory,
-        'entries',
-        entryId.toString(),
-        resourceType,
-        '${_uuid.v4()}$extension',
-      ),
+    final destination = _destinationFile(
+      importDirectory: importDirectory,
+      entryId: entryId,
+      resourceType: resourceType,
+      extension: p.extension(file.name).toLowerCase(),
     );
     await destination.parent.create(recursive: true);
 
@@ -70,5 +66,65 @@ class ResourceImportFileStorage {
     });
 
     return destination.path;
+  }
+
+  /// Moves a resource already staged by the initial import into the same
+  /// entry-scoped layout used by manual resource replacement.
+  Future<String> moveFileToEntryDirectory({
+    required String importDirectory,
+    required int entryId,
+    required String resourceType,
+    required String sourcePath,
+  }) async {
+    final source = File(sourcePath);
+    final destination = _destinationFile(
+      importDirectory: importDirectory,
+      entryId: entryId,
+      resourceType: resourceType,
+      extension: p.extension(sourcePath).toLowerCase(),
+    );
+    await destination.parent.create(recursive: true);
+
+    try {
+      await ResonanceMediaSupport.runWithPendingFsRetry(
+        () => source.rename(destination.path),
+      );
+    } on FileSystemException {
+      try {
+        await ResonanceMediaSupport.runWithPendingFsRetry(() async {
+          final sink = destination.openWrite();
+          try {
+            await sink.addStream(source.openRead());
+          } finally {
+            await sink.close();
+          }
+        });
+        await ResonanceMediaSupport.runWithPendingFsRetry(source.delete);
+      } catch (_) {
+        if (await destination.exists()) {
+          await destination.delete();
+        }
+        rethrow;
+      }
+    }
+
+    return destination.path;
+  }
+
+  File _destinationFile({
+    required String importDirectory,
+    required int entryId,
+    required String resourceType,
+    required String extension,
+  }) {
+    return File(
+      p.join(
+        importDirectory,
+        'entries',
+        entryId.toString(),
+        resourceType,
+        '${_uuid.v4()}$extension',
+      ),
+    );
   }
 }

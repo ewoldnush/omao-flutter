@@ -72,4 +72,24 @@ void main() {
       );
     },
   );
+
+  test('resonance.import.resource-storage.moves-staged-resource', () async {
+    final storage = ResourceImportFileStorage();
+    final staged = File(p.join(root.path, '同名字幕.lrc'));
+    await staged.writeAsString('[00:01.00]歌词');
+
+    final destination = await storage.moveFileToEntryDirectory(
+      importDirectory: root.path,
+      entryId: 3,
+      resourceType: 'subtitle',
+      sourcePath: staged.path,
+    );
+
+    expect(staged.exists(), completion(isFalse));
+    expect(
+      destination,
+      startsWith(p.join(root.path, 'entries', '3', 'subtitle')),
+    );
+    expect(await File(destination).readAsString(), '[00:01.00]歌词');
+  });
 }
