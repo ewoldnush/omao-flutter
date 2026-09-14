@@ -18,7 +18,7 @@ import '../../application/providers/player_providers.dart';
 import '../../application/providers/resonance_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
 import '../../application/services/import_service.dart';
-import '../../application/services/media_support.dart';
+import '../../application/services/resource_import_file_storage.dart';
 import '../../application/services/resource_replacement_service.dart';
 import '../../application/services/subtitle_service.dart';
 import '../../domain/models/audio_entry.dart';
@@ -315,7 +315,12 @@ class _SubtitleCoverImportSheetState
         );
         return;
       }
-      final destPath = await _copyIntoImportDirectory(importDir, pickedFile);
+      final destPath = await ResourceImportFileStorage().copyToEntryDirectory(
+        importDirectory: importDir,
+        entryId: entry.id,
+        resourceType: type.storageDirectory,
+        file: pickedFile,
+      );
 
       switch (type) {
         case _ManualImportType.subtitle:
@@ -367,68 +372,6 @@ class _SubtitleCoverImportSheetState
     await playerNotifier.refreshCurrentEntry(updatedEntry);
   }
 
-  Future<String> _copyIntoImportDirectory(
-    String importDir,
-    PlatformFile file,
-  ) async {
-    final fileName = file.name.trim();
-    if (fileName.isEmpty) {
-      throw Exception('所选文件缺少文件名');
-    }
-
-    var destPath = p.join(importDir, fileName);
-    var counter = 1;
-    while (await File(destPath).exists()) {
-      final baseName = p.basenameWithoutExtension(fileName);
-      final ext = p.extension(fileName);
-      destPath = p.join(importDir, '$baseName($counter)$ext');
-      counter++;
-    }
-
-    await ResonanceMediaSupport.runWithPendingFsRetry(() async {
-      final destFile = File(destPath);
-      if (await destFile.exists()) {
-        await destFile.delete();
-      }
-
-      final readStream = file.readStream;
-      if (readStream != null) {
-        final sink = destFile.openWrite();
-        try {
-          await sink.addStream(readStream);
-        } finally {
-          await sink.close();
-        }
-        return;
-      }
-
-      final bytes = file.bytes;
-      if (bytes != null) {
-        await destFile.writeAsBytes(bytes, flush: true);
-        return;
-      }
-
-      final sourcePath = file.path?.trim();
-      if (sourcePath == null || sourcePath.isEmpty) {
-        throw Exception('系统未返回可读取的文件内容，请换用“文件”来源后重试');
-      }
-
-      final sourceFile = File(sourcePath);
-      if (!await sourceFile.exists()) {
-        throw Exception('所选文件无法读取: ${file.name}');
-      }
-
-      final sink = destFile.openWrite();
-      try {
-        await sink.addStream(sourceFile.openRead());
-      } finally {
-        await sink.close();
-      }
-    });
-
-    return destPath;
-  }
-
   Future<void> _deleteFileIfExists(String path) async {
     final file = File(path);
     if (await file.exists()) {
@@ -463,13 +406,14 @@ class _SubtitleCoverImportSheetState
 }
 
 enum _ManualImportType {
-  subtitle('字幕'),
-  script('台本'),
-  cover('封面');
+  subtitle('字幕', 'subtitle'),
+  script('台本', 'script'),
+  cover('封面', 'cover');
 
-  const _ManualImportType(this.label);
+  const _ManualImportType(this.label, this.storageDirectory);
 
   final String label;
+  final String storageDirectory;
 }
 
 class _ImportOption extends StatelessWidget {
