@@ -587,8 +587,11 @@ core.storage.media-path.legacy-resolves
 | `resonance.resource-replacement.script-cleans-old-file` | 替换台本成功后，旧台本数据库记录和旧文件清理，新台本记录和文件保留 | Service + 内存 Drift + 临时文件 | ✅ | 同上 | 无 |
 | `resonance.import.manual-cover-selection-tracks-and-prevents-duplicates` | 人工封面匹配选择可选中/取消；同一音频已被其它封面选择时不可重复分配 | Provider | ✅ | `test/features/resonance/application/manual_cover_matching_test.dart` | 无 |
 | `resonance.import.manual-cover-confirm-persists-cover-and-cleans-old` | 确认人工封面匹配后更新音频封面，清理旧封面并保留源封面文件 | Provider + Repository + 临时文件 | ✅ | 同上 | 无 |
+| `resonance.import.manual-cover.auto-refreshes-entry-list` | 确认手动封面匹配后，已订阅的音频列表自动重算并读到新封面路径，无需额外刷新操作 | Provider + Repository + 临时文件 | ✅ | 同上 | 无 |
+| `resonance.import.manual-cover.auto-refreshes-mini-player` | 当前播放条目完成手动封面匹配后，播放器内存中的当前条目自动换为新封面路径，供迷你播放器立即重建渲染 | Provider + fake PlayerState + Repository | ✅ | 同上 | 无 |
 | `resonance.resource-import.cover-entry` | 从“全部”及“合集”条目右侧更多进入资源导入页，封面入口可见且可定位 | Widget | ✅ | `test/features/resonance/presentation/audio_entry_action_sheet_test.dart` | 无 |
 | `resonance.resource-import.subtitle-script-entry` | 从“全部”及“合集”条目右侧更多进入资源导入页，字幕和台本入口均可见且可定位 | Widget | ✅ | 同上 | 无 |
+| `resonance.subtitle-script.import-entry.more-menu` | 全屏播放页的“字幕选项”更多菜单提供“导入字幕/封面/台本”，并复用统一资源导入 Sheet | Widget + fake player state；Patrol 覆盖文件选择 | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 当前播放音频 |
 | `resonance.import.resource-storage.isolated-by-entry-and-type` | 手动导入与首次导入匹配资源均按条目 ID 与资源类型隔离存放；同名源文件不共享或覆盖物理路径 | Unit + 临时文件 | ✅ | `test/features/resonance/application/resource_import_file_storage_test.dart` | 无 |
 | `resonance.import.preview-selection.toggle` | 预览中单项选择/取消只影响可选项，不改变资源关联和不可选项状态 | Provider | ✅ | `test/features/resonance/application/import_progress_test.dart` | 无 |
 | `resonance.import.preview-selection.select-all` | 全选只选中支持导入的文件，不选中不可导入文件 | Provider | ✅ | 同上 | 无 |
@@ -611,6 +614,8 @@ core.storage.media-path.legacy-resolves
 |---|---|---|---|---|---|
 | `resonance.player.fullscreen.empty-state` | 无当前播放条目时，全屏页显示无播放状态，播放、上一首、下一首和播放列表控件处于禁用状态 | Widget + fake player state | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 无 |
 | `resonance.player.fullscreen.metadata` | 有当前条目时，全屏页显示标题、艺术家、播放列表标题和封面/唱片区域 | Widget + fake player state | ✅ | 同上 | 无 |
+| `resonance.player.fullscreen.cover-display` | 当前播放条目设置本地封面路径时，全屏封面/唱片区域使用该文件路径渲染封面 | Widget + fake player state | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 本地 PNG fixture |
+| `resonance.player.fullscreen.imported-cover-refreshes-display` | 当前播放条目导入新封面成功后，播放器状态更新会使全屏封面区域立即改用新文件路径渲染 | Widget + fake player state | ✅ | 同上 | 两个本地 PNG fixture |
 | `resonance.player.fullscreen.play-pause` | 全屏页播放/暂停按钮根据当前状态显示，并正确委派播放和暂停操作 | Widget + fake audio service | ✅ | `test/features/resonance/presentation/player_controls_test.dart` | 无 |
 | `resonance.player.fullscreen.previous-next` | 全屏页上一首/下一首按钮正确委派相邻曲目切换，并同步当前条目 | Widget + fake audio service | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.repeat-settings` | 全屏页播放设置入口可打开循环模式设置，选择模式后按钮图标和播放状态同步 | Widget + fake player state | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 无 |
@@ -633,6 +638,8 @@ core.storage.media-path.legacy-resolves
 | `resonance.resource-replacement.subtitle-cleans-old-file` | 替换字幕成功后，旧字幕数据库记录和旧文件清理，新字幕记录和文件保留 | Service + 内存 Drift + 临时文件 | ✅ | `test/features/resonance/application/resource_replacement_service_test.dart` | 无 |
 | `resonance.subtitle-import.single-select` | 从资源面板选择“字幕”后，仅接受一个字幕文件；取消选择不产生文件或数据库变更 | Patrol + 系统文件选择器 fake/driver | ⬜ | `patrol_test/features/resonance/subtitle_script_import_test.dart` | 有效 `.lrc`/`.srt` fixture |
 | `resonance.subtitle-import.replaces-active-entry` | 导入字幕复制文件、解析格式并将字幕关联到当前播放音频；不影响其他音频的字幕关联 | Service 集成 + 内存 Drift + 临时文件 | ✅ | `test/features/resonance/application/resource_replacement_service_test.dart` | 两条音频记录、`.lrc` fixture |
+| `resonance.subtitle-import.shared-flow.replaces-and-refreshes-entry` | 字幕空态页和资源 Sheet 共用的导入核心会校验、隔离存储并替换当前条目旧字幕 | Service 集成 + 内存 Drift + 临时文件 | ✅ | `test/features/resonance/application/subtitle_resource_import_service_test.dart` | `.lrc` fixture |
+| `resonance.subtitle-import.shared-flow.rejects-invalid-format` | 共用字幕导入核心拒绝不支持的文件格式，且不写入资源或关联 | Service + 临时文件 | ✅ | 同上 | `.txt` fixture |
 | `resonance.subtitle-import.invalid-format` | 选择非字幕扩展名时显示格式错误，不写入文件、不替换既有字幕 | Service/Widget + fake picker | ✅ | 同上 | `.txt` 或图片 fixture |
 | `resonance.script-import.single-select` | 从资源面板选择“台本”后，仅接受一个台本文件；取消选择不产生文件或数据库变更 | Patrol + 系统文件选择器 fake/driver | ⬜ | `patrol_test/features/resonance/subtitle_script_import_test.dart` | 有效 `.md`/`.pdf` fixture |
 | `resonance.script-import.replaces-active-entry` | 导入台本复制文件并关联到当前播放音频；替换时清理旧台本记录和文件，不影响其他音频 | Service 集成 + 内存 Drift + 临时文件 | ✅ | `test/features/resonance/application/resource_replacement_service_test.dart` | 两条音频记录、`.md` fixture |
@@ -641,7 +648,6 @@ core.storage.media-path.legacy-resolves
 | `resonance.subtitle.translation.display` | 开启字幕翻译后请求翻译 Provider，并按时间轴在原字幕下展示译文；关闭后只展示原文 | Widget + fake subtitle translation state | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` | 原字幕及对应译文 fixture |
 | `resonance.subtitle.translation.failure` | 翻译加载中显示提示，失败时保留原字幕并显示降级提示，不阻断播放或字幕跟随 | Widget + fake failing translation service | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` | 原字幕 fixture |
 | `resonance.subtitle.import-entry.empty-state` | 无字幕时，字幕页显示“导入字幕”入口；点击后直接进入单文件字幕选择流程 | Widget + callback fake；Patrol 尚待补文件选择 | 🟡 | `test/features/resonance/presentation/subtitle_view_test.dart` | 无字幕音频、`.lrc` fixture |
-| `resonance.subtitle-script.import-entry.more-menu` | 无论是否已有字幕，更多菜单均提供“导入字幕/台本”；可分别进入字幕和台本的选择流程 | Widget + fake player state；Patrol 覆盖文件选择 | 🟡 | `test/features/resonance/presentation/player_screen_test.dart`、`patrol_test/features/resonance/subtitle_script_import_test.dart` | 有/无字幕音频 |
 | `resonance.script.display` | 已导入的文本台本在台本模式加载并显示内容；缺失、空文件或读取失败时显示空状态 | Widget + fake repository + 临时文件 | ⬜ | `test/features/resonance/presentation/script_view_test.dart` | `.md`/`.txt` fixture |
 | `resonance.subtitle.scroll-and-seek` | 字幕列表可上下滑动；点击某条字幕委派 seek 到该条起始时间，并恢复跟随状态 | Widget + fake audio service/subtitle state | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` | 多条已解析字幕 |
 | `resonance.script.scroll` | 文本台本可独立上下滚动；在台本模式下页面级左右滑动保持禁用，不与台本滚动冲突 | Widget + 临时长文本台本 | ⬜ | `test/features/resonance/presentation/script_view_test.dart`、`player_screen_test.dart` | 长 `.md`/`.txt` fixture |
