@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
@@ -8,6 +9,7 @@ import '../support/patrol_extensions.dart';
 import '../support/runtime/patrol_overrides.dart';
 import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
+import '../support/ui/controller_waveform_actions.dart';
 
 /// 阶段四 4.1：控制器页基础页面与简单操作。
 void main() {
@@ -124,7 +126,7 @@ void main() {
   patrolTest(
     'controller.basic.05: waveform selection is exclusive and animated',
     ($) async {
-      await _launchConnectedController($);
+      await _launchConnectedController($, caseId: 'controller.basic.05');
       await $.waitForSemanticsId(
         SemanticsIds.controllerWaveformItemFor('swing', 0, 0),
       );
@@ -164,7 +166,7 @@ void main() {
   patrolTest(
     'controller.basic.06: swing and vibration waveform sections swipe horizontally',
     ($) async {
-      await _launchConnectedController($);
+      await _launchConnectedController($, caseId: 'controller.basic.06');
       final swingPageOne = SemanticsIds.controllerWaveformPageFor('swing', 1);
       final vibrationPageOne = SemanticsIds.controllerWaveformPageFor(
         'vibration',
@@ -186,7 +188,7 @@ void main() {
   patrolTest(
     'controller.basic.07: waveform settings buttons open common waveform configuration',
     ($) async {
-      await _launchConnectedController($);
+      await _launchConnectedController($, caseId: 'controller.basic.07');
       await $.waitForSemanticsId(SemanticsIds.controllerSwingWaveformSettings);
       await $.tapById(SemanticsIds.controllerSwingWaveformSettings);
       await $.waitForSemanticsId('controller.waveform.edit.save');
@@ -213,18 +215,23 @@ void main() {
   patrolTest(
     'controller.basic.08: selected waveform pages, items and strengths persist after re-entering controller',
     ($) async {
-      await _launchConnectedController($);
+      final container = await _launchConnectedController(
+        $,
+        caseId: 'controller.basic.08',
+      );
 
       await _selectSecondPageWaveform($, channel: 'swing', itemIndex: 1);
-      await _selectStrength(
+      await ControllerWaveformActions.selectStrength(
         $,
+        container,
         SemanticsIds.controllerSwingStrength,
         index: 2,
         expectedValue: '中',
       );
       await _selectSecondPageWaveform($, channel: 'vibration', itemIndex: 1);
-      await _selectStrength(
+      await ControllerWaveformActions.selectStrength(
         $,
+        container,
         SemanticsIds.controllerVibrationStrength,
         index: 3,
         expectedValue: '强',
@@ -239,18 +246,23 @@ void main() {
   patrolTest(
     'controller.basic.09: strengths persist after canceling common waveform configuration and re-entering controller',
     ($) async {
-      await _launchConnectedController($);
+      final container = await _launchConnectedController(
+        $,
+        caseId: 'controller.basic.09',
+      );
 
       await _selectSecondPageWaveform($, channel: 'swing', itemIndex: 1);
-      await _selectStrength(
+      await ControllerWaveformActions.selectStrength(
         $,
+        container,
         SemanticsIds.controllerSwingStrength,
         index: 2,
         expectedValue: '中',
       );
       await _selectSecondPageWaveform($, channel: 'vibration', itemIndex: 1);
-      await _selectStrength(
+      await ControllerWaveformActions.selectStrength(
         $,
+        container,
         SemanticsIds.controllerVibrationStrength,
         index: 3,
         expectedValue: '强',
@@ -271,11 +283,14 @@ void main() {
   );
 }
 
-Future<void> _launchConnectedController(PatrolIntegrationTester $) async {
+Future<ProviderContainer> _launchConnectedController(
+  PatrolIntegrationTester $, {
+  required String caseId,
+}) async {
   final controller = PatrolOverrides.controllerOffline(connected: true);
   final context = await PatrolTestContext.startHome(
     $,
-    caseId: 'controller.basic.connected',
+    caseId: caseId,
     overrides: controller.overrides,
   );
   final container = context.container;
@@ -294,6 +309,7 @@ Future<void> _launchConnectedController(PatrolIntegrationTester $) async {
   expect($.semanticsIdLabel(SemanticsIds.controllerConnectionStatus), '设备已连接');
   await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
   await $.waitForSemanticsIdEnabled(SemanticsIds.controllerSwingStrength);
+  return container;
 }
 
 Future<void> _selectWaveform(
@@ -382,21 +398,6 @@ Future<void> _ensureControllerTargetVisible(
   await $.tester.ensureVisible(target);
   await $.tester.pump();
   await $.waitForSemanticsId(identifier);
-}
-
-Future<void> _selectStrength(
-  PatrolIntegrationTester $,
-  String identifier, {
-  required int index,
-  required String expectedValue,
-}) async {
-  await $.scrollUntilSemanticsIdVisible(identifier, _controllerScrollable($));
-  await $.waitForSemanticsIdEnabled(identifier);
-  final rect = $.tester.getRect($.semanticsId(identifier));
-  final dx = index == 3 ? rect.right - 4 : rect.left + rect.width * (index / 3);
-  await $.tester.tapAt(Offset(dx, rect.top + 20));
-  await $.tester.pump(const Duration(milliseconds: 300));
-  _expectStrengthValue($, identifier, expectedValue);
 }
 
 void _expectStrengthValue(

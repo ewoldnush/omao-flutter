@@ -19,6 +19,7 @@ import '../support/patrol_extensions.dart';
 import '../support/runtime/patrol_overrides.dart';
 import '../support/runtime/patrol_test_context.dart';
 import '../support/semantics_ids.dart';
+import '../support/ui/controller_waveform_actions.dart';
 
 /// 阶段四 4.2：配置常用波形页面的渲染与简单操作。
 void main() {
@@ -27,7 +28,10 @@ void main() {
   patrolTest(
     'controller.waveformeditor.basic.01: swing and vibration tabs render',
     ($) async {
-      await _openWaveformEditor($);
+      await _openWaveformEditor(
+        $,
+        caseId: 'controller.waveformeditor.basic.01',
+      );
 
       await $.waitForSemanticsId('controller.waveform.channel.swing');
       await $.waitForSemanticsId(
@@ -57,7 +61,10 @@ void main() {
   patrolTest(
     'controller.waveformeditor.basic.02: common waveforms have three pages and twelve slots',
     ($) async {
-      await _openWaveformEditor($);
+      await _openWaveformEditor(
+        $,
+        caseId: 'controller.waveformeditor.basic.02',
+      );
 
       final pageView = find.byType(PageView).first;
       for (var page = 0; page < 3; page++) {
@@ -86,7 +93,10 @@ void main() {
   patrolTest(
     'controller.waveformeditor.basic.03: waveform candidates scroll to the bottom',
     ($) async {
-      await _openWaveformEditor($);
+      await _openWaveformEditor(
+        $,
+        caseId: 'controller.waveformeditor.basic.03',
+      );
 
       final scrollable = find.descendant(
         of: $.semanticsId(
@@ -109,11 +119,14 @@ void main() {
   patrolTest(
     'controller.waveformeditor.basic.04: canceling new waveform does not add one',
     ($) async {
-      final container = await _openWaveformEditor($);
+      final container = await _openWaveformEditor(
+        $,
+        caseId: 'controller.waveformeditor.basic.04',
+      );
       final before =
           await container.read(controllerRepositoryProvider).getAllWaveforms();
 
-      await _scrollEditorCandidatesToEnd($);
+      await ControllerWaveformActions.scrollEditorCandidatesToEnd($, container);
       await $.tapById(SemanticsIds.controllerWaveformEditorPresetCreate);
       await $.waitForSemanticsId(
         SemanticsIds.controllerWaveformEditorNewCancel,
@@ -150,32 +163,37 @@ void main() {
 
       await $.tapById(SemanticsIds.homeMenuController);
       await $.waitForSemanticsId(SemanticsIds.controllerSwingStrength);
-      await _selectControllerWaveform(
+      await ControllerWaveformActions.selectControllerWaveform(
         $,
+        container,
         channel: 'swing',
         page: fixture.swing.page,
         index: 1,
       );
-      await _selectStrength(
+      await ControllerWaveformActions.selectStrength(
         $,
+        container,
         SemanticsIds.controllerSwingStrength,
         index: 2,
         expectedValue: '中',
       );
 
-      await _scrollControllerToVibration($);
-      await _selectControllerWaveform(
+      await ControllerWaveformActions.scrollControllerToVibration($, container);
+      await ControllerWaveformActions.selectControllerWaveform(
         $,
+        container,
         channel: 'vibration',
         page: fixture.vibration.page,
         index: 1,
       );
-      await _scrollControllerUntilVisible(
+      await ControllerWaveformActions.scrollControllerUntilVisible(
         $,
+        container,
         SemanticsIds.controllerVibrationStrength,
       );
-      await _selectStrength(
+      await ControllerWaveformActions.selectStrength(
         $,
+        container,
         SemanticsIds.controllerVibrationStrength,
         index: 3,
         expectedValue: '强',
@@ -183,21 +201,24 @@ void main() {
 
       await _changeCurrentChannelPresets(
         $,
+        container: container,
         settingsIdentifier: SemanticsIds.controllerSwingWaveformSettings,
         channelIdentifier: 'controller.waveform.channel.swing',
         fixture: fixture.swing,
       );
 
-      await _scrollControllerToVibration($);
+      await ControllerWaveformActions.scrollControllerToVibration($, container);
       await _changeCurrentChannelPresets(
         $,
+        container: container,
         settingsIdentifier: SemanticsIds.controllerVibrationWaveformSettings,
         channelIdentifier: 'controller.waveform.channel.vibration',
         fixture: fixture.vibration,
       );
 
-      await _scrollControllerUntilVisible(
+      await ControllerWaveformActions.scrollControllerUntilVisible(
         $,
+        container,
         SemanticsIds.controllerWaveformItemFor('swing', fixture.swing.page, 0),
       );
       _expectControllerWaveform(
@@ -207,9 +228,10 @@ void main() {
         expectedName: fixture.swing.playingName,
       );
 
-      await _scrollControllerToVibration($);
-      await _scrollControllerUntilVisible(
+      await ControllerWaveformActions.scrollControllerToVibration($, container);
+      await ControllerWaveformActions.scrollControllerUntilVisible(
         $,
+        container,
         SemanticsIds.controllerWaveformItemFor(
           'vibration',
           fixture.vibration.page,
@@ -343,11 +365,16 @@ ApiClient _successfulApiClient() {
 
 Future<void> _changeCurrentChannelPresets(
   PatrolIntegrationTester $, {
+  required ProviderContainer container,
   required String settingsIdentifier,
   required String channelIdentifier,
   required _ChannelFixture fixture,
 }) async {
-  await _scrollControllerUntilVisible($, settingsIdentifier);
+  await ControllerWaveformActions.scrollControllerUntilVisible(
+    $,
+    container,
+    settingsIdentifier,
+  );
   await $.tapById(settingsIdentifier);
   await $.waitForSemanticsId(channelIdentifier);
   await _switchToCommonWaveformPage($, fixture.page);
@@ -374,8 +401,9 @@ Future<void> _changeCurrentChannelPresets(
     '常用波形${fixture.playingName}',
   );
 
-  await _scrollEditorCandidatesUntil(
+  await ControllerWaveformActions.scrollEditorCandidatesUntil(
     $,
+    container,
     'controller.waveform.preset.add.${fixture.addedId}',
   );
   await $.tapById('controller.waveform.preset.add.${fixture.addedId}');
@@ -403,96 +431,6 @@ Future<void> _switchToCommonWaveformPage(
   );
 }
 
-Future<void> _scrollEditorCandidatesUntil(
-  PatrolIntegrationTester $,
-  String identifier,
-) async {
-  await $.waitForSemanticsId(
-    SemanticsIds.controllerWaveformEditorCandidatesScroll,
-  );
-  final scrollable = find.descendant(
-    of: $.semanticsId(SemanticsIds.controllerWaveformEditorCandidatesScroll),
-    matching: find.byWidgetPredicate(
-      (widget) =>
-          widget is Scrollable && widget.axisDirection == AxisDirection.down,
-    ),
-  );
-  expect(scrollable, findsOneWidget);
-  await $.scrollUntilSemanticsIdVisible(identifier, scrollable);
-}
-
-Future<void> _selectControllerWaveform(
-  PatrolIntegrationTester $, {
-  required String channel,
-  required int page,
-  required int index,
-}) async {
-  final pageIdentifier = SemanticsIds.controllerWaveformPageFor(channel, page);
-  // “设置”按钮在卡片顶端；页码圆点在卡片底部。先把圆点滚入视口，
-  // 再点击，避免在长页面中命中已构建但被裁剪的语义节点。
-  await _scrollControllerUntilVisible($, pageIdentifier);
-  await $.tapById(pageIdentifier);
-  $.expectSemanticsIdSelected(pageIdentifier, selected: true);
-  final identifier = SemanticsIds.controllerWaveformItemFor(
-    channel,
-    page,
-    index,
-  );
-  await $.tapById(identifier);
-  await $.tester.pump(const Duration(milliseconds: 300));
-  $.expectSemanticsIdSelected(identifier, selected: true);
-}
-
-Future<void> _selectStrength(
-  PatrolIntegrationTester $,
-  String identifier, {
-  required int index,
-  String? expectedValue,
-}) async {
-  await $.waitForSemanticsId(identifier);
-  await $.waitForSemanticsIdEnabled(identifier);
-  final rect = $.tester.getRect($.semanticsId(identifier));
-  final dx = index == 3 ? rect.right - 4 : rect.left + rect.width * (index / 3);
-  await $.tester.tapAt(Offset(dx, rect.top + 20));
-  await $.tester.pump(const Duration(milliseconds: 300));
-  if (expectedValue != null) {
-    expect(
-      $.tester.getSemantics($.semanticsId(identifier)),
-      isSemantics(value: expectedValue),
-      reason: '$identifier 的强度应为 $expectedValue',
-    );
-  }
-}
-
-Future<void> _scrollControllerToVibration(PatrolIntegrationTester $) async {
-  await _scrollControllerUntilVisible(
-    $,
-    SemanticsIds.controllerVibrationWaveformSettings,
-  );
-}
-
-Future<void> _scrollControllerUntilVisible(
-  PatrolIntegrationTester $,
-  String identifier,
-) async {
-  await $.waitForSemanticsId(SemanticsIds.controllerContentScroll);
-  final scrollable = find.descendant(
-    of: $.semanticsId(SemanticsIds.controllerContentScroll),
-    matching: find.byWidgetPredicate(
-      (widget) =>
-          widget is Scrollable && widget.axisDirection == AxisDirection.down,
-    ),
-  );
-  expect(scrollable, findsOneWidget);
-  final target = $.semanticsId(identifier);
-  if (target.evaluate().isNotEmpty && $.tester.getTopLeft(target).dy < 0) {
-    final state = $.tester.state<ScrollableState>(scrollable);
-    state.position.jumpTo(0);
-    await $.tester.pump();
-  }
-  await $.scrollUntilSemanticsIdVisible(identifier, scrollable);
-}
-
 void _expectControllerWaveform(
   PatrolIntegrationTester $, {
   required String channel,
@@ -506,12 +444,13 @@ void _expectControllerWaveform(
 
 Future<ProviderContainer> _openWaveformEditor(
   PatrolIntegrationTester $, {
+  required String caseId,
   WaveformChannel channel = WaveformChannel.swing,
 }) async {
   final controller = PatrolOverrides.controllerOffline(connected: true);
   final container = await PatrolTestContext.startHomeContainer(
     $,
-    caseId: 'controller.waveformeditor.basic',
+    caseId: caseId,
     overrides: controller.overrides,
   );
   await ControllerSeed.seedBinding(container);
@@ -528,22 +467,6 @@ Future<ProviderContainer> _openWaveformEditor(
         : 'controller.waveform.channel.vibration',
   );
   return container;
-}
-
-Future<void> _scrollEditorCandidatesToEnd(PatrolIntegrationTester $) async {
-  await $.waitForSemanticsId(
-    SemanticsIds.controllerWaveformEditorCandidatesScroll,
-  );
-  final scrollable = find.descendant(
-    of: $.semanticsId(SemanticsIds.controllerWaveformEditorCandidatesScroll),
-    matching: find.byWidgetPredicate(
-      (widget) =>
-          widget is Scrollable && widget.axisDirection == AxisDirection.down,
-    ),
-  );
-  expect(scrollable, findsOneWidget);
-  await $.scrollToEnd(scrollable);
-  await $.waitForSemanticsId(SemanticsIds.controllerWaveformEditorPresetCreate);
 }
 
 // Legacy helper retained temporarily for historical fixture comparison; no flow uses it.

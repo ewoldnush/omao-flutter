@@ -59,7 +59,11 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      SemanticsService.announce('播放设置', TextDirection.ltr);
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        '播放设置',
+        TextDirection.ltr,
+      );
     });
     unawaited(_bootstrap());
   }
@@ -275,15 +279,6 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
     );
   }
 
-  /// 播放模式 item 图标：未选中 SVG 原色；选中紫底时统一染白。
-  Widget _repeatItemIcon(RepeatMode mode, {required bool isSelected}) {
-    final path = _repeatItemIconPath(mode);
-    if (!isSelected) {
-      return AppIcons.asset(path, width: 22, height: 22);
-    }
-    return AppIcons.icon(path, size: 22, color: Colors.white);
-  }
-
   /// 播放模式 item 图标路径。
   String _repeatItemIconPath(RepeatMode mode) {
     return switch (mode) {
@@ -390,10 +385,20 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
       children: [
         // —— 左侧文案(自适应宽度,过长截断;Text.rich 支持双段不同样式) ——
         Expanded(
-          child: Text.rich(
-            leftContent,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: Semantics(
+            container: true,
+            label:
+                timer.enabled
+                    ? _formatDuration(timer.remainingSeconds)
+                    : '选择时间，上次定时 ${_formatDuration(_lastSleepSeconds)}',
+            identifier: 'resonance.player.timer.status',
+            child: ExcludeSemantics(
+              child: Text.rich(
+                leftContent,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ),
         ),
         // —— 右侧开关图标(打开/关闭分别对应一张 PNG) ——
@@ -509,6 +514,7 @@ class _PlaySettingDialogState extends ConsumerState<PlaySettingDialog> {
       button: true,
       selected: isCustom,
       label: label,
+      identifier: 'resonance.player.timer.custom',
       onTap: _onCustomTap,
       child: ExcludeSemantics(
         child: GestureDetector(

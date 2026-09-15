@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/storage/file_manager.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
+import 'package:omao_app/features/resonance/application/providers/play_settings_providers.dart';
 import 'package:omao_app/features/resonance/application/services/play_settings_storage.dart';
 import 'package:omao_app/features/resonance/domain/models/playlist.dart';
 import 'package:patrol/patrol.dart';
@@ -1012,6 +1013,106 @@ void main() {
     },
     skip: skipFixtureTests,
   );
+
+  patrolTest(
+    'resonance.play.06: custom timer cancel leaves it idle and confirm starts countdown',
+    ($) async {
+      final context = await PatrolTestContext.startHome(
+        $,
+        caseId: 'resonance.play.06',
+      );
+      final container = context.container;
+      final uid = (await _seedPlayablePlaylist($, container, count: 1)).single;
+      await _startPlaylistItem($, container, uid);
+      await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
+      await $.waitForSemanticsId(SemanticsIds.resonancePlayerRepeatMode);
+
+      await $.tapById(SemanticsIds.resonancePlayerRepeatMode);
+      await $.waitForSemanticsId(SemanticsIds.resonancePlayerTimerCustom);
+      await $.tapById(SemanticsIds.resonancePlayerTimerCustom);
+      await $.waitForSemanticsId(SemanticsIds.resonancePlayerTimerCancel);
+      await $.tapById(SemanticsIds.resonancePlayerTimerCancel);
+      await $.waitUntilSemanticsIdAbsent(
+        SemanticsIds.resonancePlayerTimerCancel,
+      );
+      expect(
+        container.read(sleepTimerNotifierProvider).enabled,
+        isFalse,
+        reason: '取消自定义时间弹窗不应启动定时器',
+      );
+
+      await $.tapById(SemanticsIds.resonancePlayerTimerCustom);
+      await $.waitForSemanticsId(SemanticsIds.resonancePlayerTimerConfirm);
+      await $.tapById(SemanticsIds.resonancePlayerTimerConfirm);
+      await $.waitUntilSemanticsIdAbsent(
+        SemanticsIds.resonancePlayerTimerConfirm,
+      );
+
+      final timer = container.read(sleepTimerNotifierProvider);
+      expect(timer.enabled, isTrue, reason: '确认自定义时间后应启动定时器');
+      expect(timer.remainingSeconds, greaterThan(0));
+      await $.waitForSemanticsId(SemanticsIds.resonancePlayerTimerStatus);
+      expect(
+        $.semanticsIdLabel(SemanticsIds.resonancePlayerTimerStatus),
+        matches(RegExp(r'^(?:\\d+:)?\\d{2}:\\d{2}$')),
+        reason: '播放设置页应显示当前倒计时',
+      );
+    },
+    skip: skipUnlessHome,
+  );
+
+  patrolTest(
+    'resonance.play.08: device panel opens and closes without device actions',
+    ($) async {
+      final context = await PatrolTestContext.startHome(
+        $,
+        caseId: 'resonance.play.08',
+      );
+      final container = context.container;
+      final uid = (await _seedPlayablePlaylist($, container, count: 1)).single;
+      await _startPlaylistItem($, container, uid);
+      await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
+      await $.waitForSemanticsId(SemanticsIds.resonancePlayerDevicePanelToggle);
+
+      expect(
+        $.semanticsIdLabel(SemanticsIds.resonancePlayerDevicePanelToggle),
+        '展开设备控制',
+      );
+      $.expectSemanticsIdVisible(SemanticsIds.resonancePlayerDevicePanelAction);
+      await $.tapById(SemanticsIds.resonancePlayerDevicePanelToggle);
+      await _waitForSemanticsLabel(
+        $,
+        SemanticsIds.resonancePlayerDevicePanelToggle,
+        '收起设备控制',
+      );
+      $.expectSemanticsIdAbsent(SemanticsIds.resonancePlayerDevicePanelAction);
+
+      await $.tapById(SemanticsIds.resonancePlayerDevicePanelToggle);
+      await _waitForSemanticsLabel(
+        $,
+        SemanticsIds.resonancePlayerDevicePanelToggle,
+        '展开设备控制',
+      );
+      $.expectSemanticsIdVisible(SemanticsIds.resonancePlayerDevicePanelAction);
+    },
+    skip: skipUnlessHome,
+  );
+}
+
+Future<void> _waitForSemanticsLabel(
+  PatrolIntegrationTester $,
+  String identifier,
+  String expected,
+) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 10));
+  while (DateTime.now().isBefore(deadline)) {
+    if ($.semanticsId(identifier).evaluate().isNotEmpty &&
+        $.semanticsIdLabel(identifier) == expected) {
+      return;
+    }
+    await $.tester.pump(const Duration(milliseconds: 100));
+  }
+  throw TestFailure('$identifier 未在 10 秒内变为“$expected”');
 }
 
 /// 建立真正可播放的三曲列表。WAV 由设备端测试进程生成，路径可被 just_audio 直接读取。
