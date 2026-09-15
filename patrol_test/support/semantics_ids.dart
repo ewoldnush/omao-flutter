@@ -126,6 +126,15 @@ abstract final class SemanticsIds {
   static const resonancePlayerSeek = 'resonance.player.seek';
   static const resonancePlayerNext = 'resonance.player.next';
   static const resonancePlayerDisplayMode = 'resonance.player.display-mode';
+  static const resonancePlayerRepeatMode = 'resonance.player.repeat-mode';
+  static const resonancePlayerTimerCustom = 'resonance.player.timer.custom';
+  static const resonancePlayerTimerConfirm = 'resonance.player.timer.confirm';
+  static const resonancePlayerTimerCancel = 'resonance.player.timer.cancel';
+  static const resonancePlayerTimerStatus = 'resonance.player.timer.status';
+  static const resonancePlayerDevicePanelToggle =
+      'resonance.player.device-panel.toggle';
+  static const resonancePlayerDevicePanelAction =
+      'resonance.player.device-panel.action';
 
   /// 多选态的「取消选择」，同时也是「当前处于多选态」的判据。
   static const resonanceSelectionClear = 'resonance.selection.clear';
