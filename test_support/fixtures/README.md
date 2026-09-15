@@ -75,6 +75,8 @@ FLUTTER_FIXTURE_PROFILE="flutter-developer-local"
 
 # scripts/flutter_test.env
 FLUTTER_FIXTURE_TEST_PATHS="test/real_fixtures/resonance"
+# 可选：仅运行上述路径内测试名匹配该正则的用例。
+FLUTTER_FIXTURE_TEST_NAME_REGEX="resonance\\.format\\.(audio|video)\\..*"
 
 # 项目根目录
 bash scripts/flutter_fixture_test.sh

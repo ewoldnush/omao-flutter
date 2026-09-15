@@ -7,6 +7,7 @@
 #   FLUTTER_REQUIRE_PROFILE_SHA256
 #   FIXTURE_CACHE_DIR
 #   FLUTTER_FIXTURE_TEST_PATHS（逗号分隔的测试文件/目录；留空表示全部 real-fixture 测试）
+#   FLUTTER_FIXTURE_TEST_NAME_REGEX（可选；在上述路径内按正则匹配测试名）
 #
 # 用法：
 #   bash scripts/flutter_fixture_test.sh
@@ -33,7 +34,7 @@ fi
 source "$FIXTURE_CONFIG_FILE"
 
 if [[ $# -ne 0 ]]; then
-  echo '!! 此脚本不接收命令行参数；请在 env 文件中配置 FLUTTER_FIXTURE_TEST_PATHS。' >&2
+  echo '!! 此脚本不接收命令行参数；请在 env 文件中配置 FLUTTER_FIXTURE_TEST_PATHS 与 FLUTTER_FIXTURE_TEST_NAME_REGEX。' >&2
   exit 64
 fi
 
@@ -114,6 +115,7 @@ run_fixture_selection_tool() {
 }
 
 TEST_PATHS="${FLUTTER_FIXTURE_TEST_PATHS:-}"
+TEST_NAME_REGEX="${FLUTTER_FIXTURE_TEST_NAME_REGEX:-}"
 TEST_ARGS=()
 if [[ -n "$TEST_PATHS" ]]; then
   IFS=',' read -r -a TEST_ARGS <<<"$TEST_PATHS"
@@ -135,6 +137,7 @@ else
 fi
 export FLUTTER_FIXTURE_SCENARIOS
 echo "==> Flutter 测试路径：${TEST_PATHS:-全部 real-fixture 测试}"
+echo "==> Flutter 测试名正则：${TEST_NAME_REGEX:-全部匹配}"
 echo "==> Flutter fixture 场景：${FLUTTER_FIXTURE_SCENARIOS}"
 echo "==> 必需槽：$FIXTURE_SLOTS"
 
@@ -146,4 +149,10 @@ bash scripts/fixture_fetch.sh
 export OMAO_REAL_FIXTURES=1
 export FIXTURE_CACHE_DIR="${FIXTURE_CACHE_DIR:-build/test-fixtures}"
 export FLUTTER_FIXTURE_PROFILE
-flutter test --tags real-fixture "${TEST_ARGS[@]}"
+FLUTTER_TEST_NAME_ARGS=()
+if [[ -n "$TEST_NAME_REGEX" ]]; then
+  # Flutter test 会先在 TEST_ARGS 限定的文件/目录内发现测试，再用该正则
+  # 匹配完整测试名；因此正则不会扩大 FLUTTER_FIXTURE_TEST_PATHS 的范围。
+  FLUTTER_TEST_NAME_ARGS+=("--name=$TEST_NAME_REGEX")
+fi
+flutter test --tags real-fixture "${FLUTTER_TEST_NAME_ARGS[@]}" "${TEST_ARGS[@]}"

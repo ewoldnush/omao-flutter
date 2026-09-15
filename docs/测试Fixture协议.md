@@ -84,6 +84,10 @@ profile 不填写用例名。用例与槽的关系由本协议固定，避免某
 | 场景 ID | 测试路径 | 类型 | 必需数据槽 | 目的 |
 |---|---|---|---|---|
 | `resonancePlayback` | `test/real_fixtures/resonance` | 多文件 | `resonancePlaybackAudio`、`resonancePlaybackSubtitle` | 真实音频、字幕经正式文件存储与共振 repository 导入。 |
+| `resonanceFormatAudio` | `test/real_fixtures/resonance/resonance_audio_format_real_fixture_test.dart` | 多文件 | `resonanceFormatAudioMp3`、`resonanceFormatAudioFlac`、`resonanceFormatAudioWav`、`resonanceFormatAudioAac`、`resonanceFormatAudioM4a`、`resonanceFormatAudioOgg` | 验证真实音频素材可通过导入前媒体内容校验。 |
+| `resonanceFormatVideo` | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 多文件 | `resonanceFormatVideoMp4`、`resonanceFormatVideoMov`、`resonanceFormatVideoMkv`、`resonanceFormatVideoAvi` | 验证真实含音轨视频被导入流程识别为待抽取音轨的视频。 |
+| `resonanceFormatCover` | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 多文件 | `resonanceFormatCoverJpeg`、`resonanceFormatCoverPng`、`resonanceFormatCoverTiff`、`resonanceFormatCoverGif`、`resonanceFormatCoverWebp` | 验证真实封面图像被导入流程识别并收集。 |
+| `resonanceFormatSubtitle` | `test/real_fixtures/resonance/resonance_subtitle_format_real_fixture_test.dart` | 多文件 | `resonanceFormatSubtitleSrt`、`resonanceFormatSubtitleVtt`、`resonanceFormatSubtitleLrc`、`resonanceFormatSubtitleSub`、`resonanceFormatSubtitleStl` | 验证真实字幕素材按声明格式解析出预期时间轴。 |
 
 ### 3.2 数据槽合同
 
@@ -91,6 +95,26 @@ profile 不填写用例名。用例与槽的关系由本协议固定，避免某
 |---|---:|---|---|
 | `resonancePlaybackAudio` | 1 | `mp3`、`m4a`、`wav`；共振领域真实导入与播放准备使用的音频。 | `minimumDurationSeconds`（可选，音频时长下限（秒）） |
 | `resonancePlaybackSubtitle` | 1 | `lrc`；与共振测试音频关联的 UTF-8 LRC 字幕。 | `lines`（必填，预期字幕文本数组）<br>`cues`（可选，按时间点断言的 [{atMs, text}] 数组） |
+| `resonanceFormatAudioMp3` | 1 | `mp3`；真实 MP3 音频文件。 |  |
+| `resonanceFormatAudioFlac` | 1 | `flac`；真实 FLAC 音频文件。 |  |
+| `resonanceFormatAudioWav` | 1 | `wav`；真实 WAV 音频文件。 |  |
+| `resonanceFormatAudioAac` | 1 | `aac`；真实 AAC 音频文件。 |  |
+| `resonanceFormatAudioM4a` | 1 | `m4a`；真实 M4A 音频文件。 |  |
+| `resonanceFormatAudioOgg` | 1 | `ogg`；真实 Ogg 音频文件。 |  |
+| `resonanceFormatVideoMp4` | 1 | `mp4`；含音轨、供原生抽取的真实 MP4 视频文件。 |  |
+| `resonanceFormatVideoMov` | 1 | `mov`；含音轨、供原生抽取的真实 MOV 视频文件。 |  |
+| `resonanceFormatVideoMkv` | 1 | `mkv`；含音轨、供原生抽取的真实 MKV 视频文件。 |  |
+| `resonanceFormatVideoAvi` | 1 | `avi`；含音轨、供原生抽取的真实 AVI 视频文件。 |  |
+| `resonanceFormatCoverJpeg` | 1 | `jpeg`；真实 JPEG 封面图像。 |  |
+| `resonanceFormatCoverPng` | 1 | `png`；真实 PNG 封面图像。 |  |
+| `resonanceFormatCoverTiff` | 1 | `tiff`；真实 TIFF 封面图像。 |  |
+| `resonanceFormatCoverGif` | 1 | `gif`；真实 GIF 封面图像。 |  |
+| `resonanceFormatCoverWebp` | 1 | `webp`；真实 WebP 封面图像。 |  |
+| `resonanceFormatSubtitleSrt` | 1 | `srt`；真实 SRT 字幕文件。 | `lines`（必填，预期解析出的字幕文本数组）<br>`cues`（必填，按时间点断言的 [{atMs, text}] 数组） |
+| `resonanceFormatSubtitleVtt` | 1 | `vtt`；真实 WebVTT 字幕文件。 | `lines`（必填，预期解析出的字幕文本数组）<br>`cues`（必填，按时间点断言的 [{atMs, text}] 数组） |
+| `resonanceFormatSubtitleLrc` | 1 | `lrc`；真实 LRC 字幕文件。 | `lines`（必填，预期解析出的字幕文本数组）<br>`cues`（必填，按时间点断言的 [{atMs, text}] 数组） |
+| `resonanceFormatSubtitleSub` | 1 | `sub`；真实 Micro DVD 字幕文件。 | `lines`（必填，预期解析出的字幕文本数组）<br>`cues`（必填，按时间点断言的 [{atMs, text}] 数组） |
+| `resonanceFormatSubtitleStl` | 1 | `stl`；真实 Spruce STL 字幕文件。 | `lines`（必填，预期解析出的字幕文本数组）<br>`cues`（必填，按时间点断言的 [{atMs, text}] 数组） |
 
 数据槽不以“可复用媒体能力”命名，也不预留没有测试用例归属的通用槽。新增测试能力时，先在对应 Dart 注册表中新增最小槽和场景，再生成本文档，最后准备 profile。
 <!-- GENERATED: flutter-fixture-protocol:end -->
@@ -211,6 +235,8 @@ FIXTURE_CACHE_DIR="build/test-fixtures"
 ```bash
 # 通过测试文件或目录选择；脚本自动推导场景和数据槽。
 FLUTTER_FIXTURE_TEST_PATHS="test/real_fixtures/resonance"
+# 可选：仅运行上述路径内测试名匹配该正则的用例。
+FLUTTER_FIXTURE_TEST_NAME_REGEX="resonance\\.format\\.(audio|video)\\..*"
 ```
 
 随后直接运行：
@@ -221,7 +247,8 @@ bash scripts/flutter_fixture_test.sh
 
 `FLUTTER_FIXTURE_TEST_PATHS` 留空会执行全部带 `real-fixture` tag 的普通测试，因而
 profile 必须覆盖所有已注册场景；填写路径时，脚本只准备其在 Flutter 场景注册表中关联的
-槽。路径没有关联场景、路径不存在、或 profile 缺少对应槽都会失败。
+槽。`FLUTTER_FIXTURE_TEST_NAME_REGEX` 只进一步缩小所选路径内的测试名范围，不会扩大 fixture
+场景或槽位范围。路径没有关联场景、路径不存在、或 profile 缺少对应槽都会失败。
 脚本不启动 adb、不依赖 Patrol。
 
 <br>
