@@ -44,6 +44,12 @@ final backgroundDeviceControlBridgeProvider =
       return bridge;
     });
 
+/// Kept injectable so the Android-only activation path can be verified without
+/// requiring a platform channel in Flutter tests.
+final isAndroidBackgroundControlPlatformProvider = Provider<bool>((ref) {
+  return Platform.isAndroid;
+});
+
 final backgroundDeviceControlProvider = NotifierProvider<
   BackgroundDeviceControlNotifier,
   BackgroundDeviceControlUiState
@@ -117,7 +123,6 @@ class BackgroundDeviceControlNotifier
   static const _tag = 'BackgroundDeviceControlNotifier';
 
   StreamSubscription<BackgroundControlNativeAction>? _nativeActionSub;
-  StreamSubscription<BleConnectionState>? _connectionSub;
   late final BackgroundDeviceControlBridge _bridge;
   DateTime? _selfBackgroundedAt;
   bool _isActivating = false;
@@ -142,16 +147,6 @@ class BackgroundDeviceControlNotifier
     _bridge = ref.read(backgroundDeviceControlBridgeProvider);
     _nativeActionSub ??= _bridge.actionStream.listen(_onNativeAction);
 
-    _connectionSub ??= ref
-        .read(bleConnectionManagerProvider)
-        .connectionStateStream
-        .listen((connectionState) {
-          if (connectionState == BleConnectionState.disconnected &&
-              state.isSwitchOn) {
-            unawaited(disableSwitch());
-          }
-        });
-
     ref.listen(controllerStateNotifierProvider, (previous, next) {
       if (!state.isSwitchOn) {
         return;
@@ -161,6 +156,10 @@ class BackgroundDeviceControlNotifier
 
     ref.listen(controllerConnectionFlowProvider, (previous, next) {
       if (!state.isSwitchOn) {
+        return;
+      }
+      if (!next.isConnected) {
+        unawaited(disableSwitch());
         return;
       }
       unawaited(_syncFloatingUi());
@@ -177,7 +176,7 @@ class BackgroundDeviceControlNotifier
       return false;
     }
 
-    if (!Platform.isAndroid) {
+    if (!ref.read(isAndroidBackgroundControlPlatformProvider)) {
       return false;
     }
 
@@ -385,7 +384,6 @@ class BackgroundDeviceControlNotifier
 
   void _disposeSubscriptions() {
     unawaited(_nativeActionSub?.cancel());
-    unawaited(_connectionSub?.cancel());
     unawaited(_bridge.hideFloatingWindow());
   }
 }

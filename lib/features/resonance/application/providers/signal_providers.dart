@@ -5,13 +5,13 @@ import 'dart:io';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/storage/file_manager.dart';
+import '../../../controller/application/providers/controller_connection_flow.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../domain/models/player_state.dart';
 import '../../domain/models/signal_timeline.dart';
@@ -129,12 +129,10 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       }
     });
 
-    // 蓝牙断开时重置信号模式为 off，停止同步服务。
-    ref.listen(connectionStateProvider, (prev, next) {
-      final connState = next.valueOrNull;
-      if ((connState == BleConnectionState.disconnected ||
-              connState == BleConnectionState.degraded) &&
-          state != SignalMode.off) {
+    // 连接 flow 已处理底层 degraded/disconnected 及会话租约；信号状态
+    // 只响应其归一化后的断连，避免绕过连接状态边界。
+    ref.listen(controllerConnectionFlowProvider, (prev, next) {
+      if (!next.isConnected && state != SignalMode.off) {
         final syncService = ref.read(signalSyncServiceProvider);
         syncService.stop();
         _requestedMode = SignalMode.off;
@@ -399,11 +397,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
 class ResonanceIntensityNotifier extends _$ResonanceIntensityNotifier {
   @override
   ({int swing, int vibration}) build() {
-    // 蓝牙断开时两个电机强度归零。
-    ref.listen(connectionStateProvider, (prev, next) {
-      final connState = next.valueOrNull;
-      if (connState == BleConnectionState.disconnected ||
-          connState == BleConnectionState.degraded) {
+    // 连接 flow 已处理底层 degraded/disconnected 及会话租约。
+    ref.listen(controllerConnectionFlowProvider, (prev, next) {
+      if (!next.isConnected) {
         state = (swing: 0, vibration: 0);
       }
     });

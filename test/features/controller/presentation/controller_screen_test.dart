@@ -13,13 +13,17 @@ import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/platform/background_device_control_bridge.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/providers/background_device_control_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/controller_assets.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
@@ -32,6 +36,142 @@ import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
+  testWidgets(
+    'controller.connection.flow-disconnect-clears-output-and-background-control',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(_TestBleConnectionManager(), (manager) {
+        manager.dispose();
+      });
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (arbitrator) => arbitrator.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (player) => player.dispose(),
+      );
+      final apiClient = _NoRemoteConfigApiClient();
+      late _MutableControllerConnectionFlow flow;
+      final bridge = _RecordingBackgroundDeviceControlBridge();
+      final container = resources.providerContainer(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () =>
+                flow = _MutableControllerConnectionFlow(
+                  const ControllerConnectionFlowState(
+                    deviceName: 'Flow device',
+                    batteryLevel: 88,
+                    connectionStatus: DeviceConnectionStatus.connected,
+                  ),
+                ),
+          ),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const <FavoriteSlot>[],
+          ),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          apiClientProvider.overrideWithValue(apiClient),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: apiClient,
+              bleConnectionManager: manager,
+            ),
+          ),
+          backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
+          isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ControllerScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Flow device'), findsOneWidget);
+      expect(find.text('88%'), findsOneWidget);
+      final status = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.identifier == 'controller.connection.status',
+      );
+      expect(status, findsOneWidget);
+      expect(tester.getSemantics(status).label, '设备已连接');
+      expect(find.text('断开连接'), findsOneWidget);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      final controller = container.read(
+        controllerStateNotifierProvider.notifier,
+      );
+      controller
+        ..setSwingIntensity(66)
+        ..setVibrationIntensity(33);
+      expect(player.isPlaying, isTrue);
+
+      final background = container.read(
+        backgroundDeviceControlProvider.notifier,
+      );
+      background.activateSessionControl();
+      expect(await background.tryEnableSwitch(), isTrue);
+      expect(
+        container.read(backgroundDeviceControlProvider).isSwitchOn,
+        isTrue,
+      );
+
+      flow.update(
+        const ControllerConnectionFlowState(
+          deviceName: 'Flow device',
+          batteryLevel: 88,
+          connectionStatus: DeviceConnectionStatus.disconnected,
+        ),
+      );
+      await tester.pump();
+
+      expect(tester.getSemantics(status).label, '设备未连接');
+      expect(find.text('连接'), findsOneWidget);
+      for (final identifier in [
+        'controller.swing.strength',
+        'controller.vibration.strength',
+      ]) {
+        final strength = find.bySemanticsIdentifier(identifier);
+        expect(strength, findsOneWidget);
+        expect(
+          // ignore: deprecated_member_use
+          tester.getSemantics(strength).hasFlag(SemanticsFlag.isEnabled),
+          isFalse,
+        );
+      }
+      final controllerState = container.read(controllerStateNotifierProvider);
+      expect(controllerState.swingIntensity, 0);
+      expect(controllerState.vibrationIntensity, 0);
+      expect(player.isPlaying, isFalse);
+      expect(
+        container.read(backgroundDeviceControlProvider).isSwitchOn,
+        isFalse,
+      );
+      expect(bridge.hideCalls, greaterThanOrEqualTo(1));
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
   testWidgets(
     'controller.screen.selected-waveforms-resolve-to-their-slot-pages',
     (tester) async {
@@ -354,6 +494,7 @@ bool _isSelected(WidgetTester tester, String identifier) {
         widget is Semantics && widget.properties.identifier == identifier,
   );
   expect(finder, findsOneWidget);
+  // ignore: deprecated_member_use
   return tester.getSemantics(finder).hasFlag(SemanticsFlag.isSelected);
 }
 
@@ -390,4 +531,53 @@ class _TestBleConnectionManager extends BleConnectionManager {
   void dispose() {
     _states.close();
   }
+}
+
+class _MutableControllerConnectionFlow
+    extends ControllerConnectionFlowController {
+  _MutableControllerConnectionFlow(this._initialState);
+
+  final ControllerConnectionFlowState _initialState;
+
+  @override
+  ControllerConnectionFlowState build() => _initialState;
+
+  void update(ControllerConnectionFlowState next) {
+    state = next;
+  }
+}
+
+class _RecordingBackgroundDeviceControlBridge
+    extends BackgroundDeviceControlBridge {
+  int hideCalls = 0;
+
+  @override
+  Stream<BackgroundControlNativeAction> get actionStream =>
+      const Stream.empty();
+
+  @override
+  Future<bool> isOverlayPermissionGranted() async => true;
+
+  @override
+  Future<bool> showFloatingWindow({required int sessionGeneration}) async =>
+      true;
+
+  @override
+  Future<void> hideFloatingWindow() async {
+    hideCalls += 1;
+  }
+
+  @override
+  Future<void> moveAppToBackground({required int sessionGeneration}) async {}
+
+  @override
+  Future<void> syncFloatingUi({
+    required int sessionGeneration,
+    required String swingStatus,
+    required String vibrationStatus,
+    required bool isConnected,
+  }) async {}
+
+  @override
+  void dispose() {}
 }

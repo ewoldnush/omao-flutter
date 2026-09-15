@@ -9,8 +9,8 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../device/application/providers/device_history_providers.dart';
 import '../../domain/models/device_binding.dart';
-import 'controller_providers.dart';
 import '../../domain/models/device_connection_status.dart';
+import 'controller_providers.dart';
 
 class ControllerConnectionFlowState {
   const ControllerConnectionFlowState({
