@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
-import '../../application/providers/controller_ui_providers.dart';
+import '../../domain/models/device_connection_status.dart';
 import '../../controller_assets.dart';
 
 class ControllerDeviceStatusCard extends ConsumerStatefulWidget {

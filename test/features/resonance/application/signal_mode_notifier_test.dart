@@ -11,10 +11,12 @@ import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
@@ -197,7 +199,7 @@ void main() {
       expect(harness.player.isPlaying, isTrue);
       await _flush();
 
-      harness.manager.emit(BleConnectionState.disconnected);
+      harness.updateConnection(DeviceConnectionStatus.disconnected);
       await _flush();
 
       expect(
@@ -234,7 +236,7 @@ void main() {
       await _flush();
       final resumeCallsBeforeStop = harness.sync.resumeCalls;
 
-      harness.manager.emit(BleConnectionState.degraded);
+      harness.updateConnection(DeviceConnectionStatus.disconnected);
       await _flush();
 
       expect(
@@ -454,8 +456,17 @@ class _SignalModeHarness {
       (player) => player.dispose(),
     );
     sync = _RecordingSignalSyncService(arbitrator);
+    late _MutableControllerConnectionFlow flow;
     container = resources.providerContainer(
       overrides: [
+        controllerConnectionFlowProvider.overrideWith(
+          () =>
+              flow = _MutableControllerConnectionFlow(
+                const ControllerConnectionFlowState(
+                  connectionStatus: DeviceConnectionStatus.connected,
+                ),
+              ),
+        ),
         controllerRepositoryProvider.overrideWithValue(repository),
         bleConnectionManagerProvider.overrideWithValue(manager),
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
@@ -475,6 +486,7 @@ class _SignalModeHarness {
       container.listen(signalModeNotifierProvider, (_, __) {}),
       (subscription) => subscription.close(),
     );
+    this.flow = flow;
     if (activateSessionOutput) {
       // Application tests exercise an authenticated session explicitly; normal
       // output is closed by default in production until AuthNotifier activates it.
@@ -493,6 +505,7 @@ class _SignalModeHarness {
   late final BleSignalArbitrator arbitrator;
   late final WaveformPlayerService player;
   late final _RecordingSignalSyncService sync;
+  late final _MutableControllerConnectionFlow flow;
   late final ProviderContainer container;
   late final ProviderSubscription<SignalMode> subscription;
 
@@ -502,6 +515,10 @@ class _SignalModeHarness {
   _TestPlayerStateNotifier get playerState =>
       container.read(playerStateNotifierProvider.notifier)
           as _TestPlayerStateNotifier;
+
+  void updateConnection(DeviceConnectionStatus status) {
+    flow.update(ControllerConnectionFlowState(connectionStatus: status));
+  }
 
   Future<void> dispose() async {
     await resources.dispose();
@@ -538,6 +555,20 @@ class _TestPlayerStateNotifier extends PlayerStateNotifier {
 
   void setPlaying(bool value) {
     state = state.copyWith(isPlaying: value);
+  }
+}
+
+class _MutableControllerConnectionFlow
+    extends ControllerConnectionFlowController {
+  _MutableControllerConnectionFlow(this._initialState);
+
+  final ControllerConnectionFlowState _initialState;
+
+  @override
+  ControllerConnectionFlowState build() => _initialState;
+
+  void update(ControllerConnectionFlowState next) {
+    state = next;
   }
 }
 

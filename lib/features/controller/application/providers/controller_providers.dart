@@ -12,9 +12,11 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../domain/models/device_binding.dart' as domain;
+import '../../domain/models/device_connection_status.dart';
 import '../../domain/models/favorite_slot.dart' as domain;
 import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
+import 'controller_connection_flow.dart';
 import '../services/waveform_player_service.dart';
 import '../services/waveform_usage_log_service.dart';
 import '../../../../core/database/app_database.dart'
@@ -118,21 +120,6 @@ Future<domain.DeviceBinding?> activeDeviceBinding(Ref ref) {
 }
 
 @riverpod
-Stream<BleConnectionState> connectionState(Ref ref) {
-  final manager = ref.watch(bleConnectionManagerProvider);
-  // 广播流不会重放最新事件，需要先发出当前状态，否则新订阅者看不到已连接状态。
-  final initial = manager.connectionState;
-  return manager.connectionStateStream.transform(
-    StreamTransformer<BleConnectionState, BleConnectionState>.fromBind((
-      stream,
-    ) async* {
-      yield initial;
-      yield* stream;
-    }),
-  );
-}
-
-@riverpod
 WaveformPlayerService waveformPlayerService(Ref ref) {
   ref.keepAlive();
 
@@ -144,18 +131,25 @@ WaveformPlayerService waveformPlayerService(Ref ref) {
 
 @riverpod
 class ControllerStateNotifier extends _$ControllerStateNotifier {
+  var _wasConnectedInCurrentFlow = false;
+
   @override
   ControllerUiState build() {
     ref.keepAlive();
     ref.watch(waveformPlayerServiceProvider);
 
-    ref.listen(connectionStateProvider, (prev, next) {
-      next.whenData((connState) {
-        if (connState == BleConnectionState.disconnected ||
-            connState == BleConnectionState.degraded) {
-          _onDisconnected();
-        }
-      });
+    _wasConnectedInCurrentFlow =
+        ref.read(controllerConnectionFlowProvider).isConnected;
+    ref.listen(controllerConnectionFlowProvider, (previous, next) {
+      if (next.isConnected) {
+        _wasConnectedInCurrentFlow = true;
+        return;
+      }
+      if (_wasConnectedInCurrentFlow &&
+          next.connectionStatus == DeviceConnectionStatus.disconnected) {
+        _wasConnectedInCurrentFlow = false;
+        _onDisconnected();
+      }
     });
 
     ref.listen<AsyncValue<List<domain.FavoriteSlot>>>(

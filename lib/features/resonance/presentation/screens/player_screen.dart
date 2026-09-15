@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/storage/app_storage.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -19,7 +18,7 @@ import '../../../../shared/widgets/marquee_text.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
-import '../../../controller/application/providers/controller_providers.dart';
+import '../../../controller/application/providers/controller_connection_flow.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/signal_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
@@ -142,13 +141,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       playerStateNotifierProvider.select((state) => state.playlistTitle),
     );
     final hasEntry = currentEntry != null;
-    final connectionState =
-        ref.watch(connectionStateProvider).valueOrNull ??
-        BleConnectionState.disconnected;
-    final connectedDevice =
-        ref.watch(bleConnectionManagerProvider).connectedDevice;
+    final connectionFlow = ref.watch(controllerConnectionFlowProvider);
     final isDeviceConnected =
-        connectionState == BleConnectionState.ready && connectedDevice != null;
+        connectionFlow.isConnected && connectionFlow.connectedDevice != null;
     final showSubtitleStage = hasEntry && _displayMode == 1;
     final showScriptStage = hasEntry && _displayMode == 2;
     final bottomInset = MediaQuery.of(context).padding.bottom;
@@ -407,7 +402,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               appearanceMode: appearanceMode,
               hasEntry: hasEntry,
               isDeviceConnected: isDeviceConnected,
-              deviceName: connectedDevice?.name,
+              deviceName: connectionFlow.connectedDevice?.name,
             ),
           ],
         ),

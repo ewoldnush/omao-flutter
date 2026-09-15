@@ -4,11 +4,14 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
@@ -26,7 +29,7 @@ void main() {
   tearDown(() => harness.dispose());
 
   test('controller.favorite-slot.select-updates-player', () async {
-    final waveform = _waveform;
+    const waveform = _waveform;
     final notifier = harness.container.read(
       controllerStateNotifierProvider.notifier,
     );
@@ -70,6 +73,14 @@ void main() {
   });
 
   test('controller.connection.disconnected-resets-intensity', () async {
+    harness.container
+        .read(sessionLifecycleProvider)
+        .beginSession('controller-state-test');
+    harness.container.invalidate(controllerConnectionFlowProvider);
+    expect(
+      harness.container.read(controllerConnectionFlowProvider).isConnected,
+      isTrue,
+    );
     final notifier = harness.container.read(
       controllerStateNotifierProvider.notifier,
     );
@@ -78,8 +89,8 @@ void main() {
     notifier.setVibrationIntensity(60);
     expect(harness.player.isPlaying, isTrue);
 
-    // 让 Riverpod 完成 connectionState stream 的首次订阅；真实应用中该订阅
-    // 在控制器状态创建后持续存在。
+    // 控制状态只根据 controllerConnectionFlowProvider 的状态变化清零；
+    // 底层 BLE 事件会先被 flow 纳入会话保护并转换为连接状态。
     await Future<void>.delayed(Duration.zero);
     harness.manager.emitDisconnected();
     await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -484,8 +495,7 @@ class _ControllerHarness {
         ),
       ],
     );
-    _arbitrator = arbitrator;
-    _subscription = resources.own(
+    resources.own(
       container.listen(controllerStateNotifierProvider, (_, __) {}),
       (subscription) => subscription.close(),
     );
@@ -501,8 +511,6 @@ class _ControllerHarness {
   late final ControllerRepositoryImpl repository;
   late final WaveformPlayerService player;
   late final ProviderContainer container;
-  late final BleSignalArbitrator _arbitrator;
-  late final ProviderSubscription<ControllerUiState> _subscription;
 
   Future<void> dispose() async {
     await resources.dispose();
@@ -522,6 +530,13 @@ class _TestBleConnectionManager extends BleConnectionManager {
 
   @override
   bool get hasActiveLink => true;
+
+  @override
+  BleDevice? get connectedDevice => const BleDevice(
+    id: 'controller-state-test-device',
+    name: 'Controller test device',
+    rssi: -40,
+  );
 
   @override
   BleConnectionState get connectionState => BleConnectionState.ready;
