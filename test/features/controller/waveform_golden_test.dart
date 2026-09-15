@@ -5,7 +5,7 @@ import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/waveform_strength_policy.dart';
 
 void main() {
-  test('custom waveform storage fields retain exact JSON round trip', () {
+  test('controller.waveform.json.round-trips-storage-fields', () {
     const waveform = Waveform(
       id: 42,
       name: 'golden',
@@ -33,14 +33,14 @@ void main() {
     expect((json['keyframes'] as List<Object?>).length, 7);
   });
 
-  test('designed-value boundary normalization remains unchanged', () {
+  test('controller.waveform.strength.normalizes-designed-boundaries', () {
     const values = [0, 1, 2, 3, 7, 8, 14, 15, 16, 33, 66, 100];
     const expected = [0, 0, 0, 0, 0, 15, 15, 15, 16, 33, 66, 100];
 
     expect(values.map(WaveformStrengthPolicy.normalizeDesignedValue), expected);
   });
 
-  test('weak medium strong formulas and rounding remain unchanged', () {
+  test('controller.waveform.strength.applies-modes-and-rounds', () {
     const waveformValues = [8, 15, 16, 33, 66, 100];
 
     expect(

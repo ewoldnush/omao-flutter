@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/shared/widgets/top_banner_toast.dart';
 
 void main() {
-  testWidgets('new toast replaces an active toast', (tester) async {
+  testWidgets('shared.top-banner-toast.replaces-active-banner', (tester) async {
     late BuildContext context;
     await tester.pumpWidget(
       MaterialApp(

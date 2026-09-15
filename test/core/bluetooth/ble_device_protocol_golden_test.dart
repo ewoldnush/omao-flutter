@@ -5,7 +5,7 @@ import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 void main() {
   final protocol = BleDeviceProtocol();
 
-  test('current boundary intensities retain byte-for-byte encoding', () {
+  test('core.bluetooth.protocol.boundary-payload.matches-baseline', () {
     const boundaries = [0, 1, 2, 3, 7, 8, 14, 15, 16, 33, 66, 100];
 
     for (final value in boundaries) {
@@ -16,7 +16,7 @@ void main() {
     }
   });
 
-  test('story timing fields retain byte-for-byte encoding', () {
+  test('story.signal.protocol.encodes-timing-fields', () {
     final payload = protocol.encodeSignal(
       const BleSignal(
         swing: 14,

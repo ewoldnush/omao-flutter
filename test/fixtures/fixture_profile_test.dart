@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../test_support/fixtures/flutter_fixture_protocol.dart';
 
 void main() {
-  test('parses a version-one profile without owning runner slots', () {
+  test('fixture.profile.v1.parses-unknown-slots', () {
     final profile = FixtureProfile.parse('''
 {
   "id": "developer-local",
@@ -30,7 +30,7 @@ void main() {
     );
   });
 
-  test('rejects unsafe file paths and invalid checksums', () {
+  test('fixture.profile.validation.rejects-unsafe-path-and-checksum', () {
     expect(
       () => FixtureProfile.parse('''
 {
@@ -48,33 +48,36 @@ void main() {
     );
   });
 
-  test('Flutter scenario contracts are independent from Patrol', () {
-    expect(FlutterFixtureScenario.resonancePlayback.requiredSlots, [
-      FlutterFixtureSlot.resonancePlaybackAudio,
-      FlutterFixtureSlot.resonancePlaybackSubtitle,
-    ]);
-    expect(FlutterFixtureScenario.resonancePlayback.testPaths, [
-      'test/real_fixtures/resonance',
-    ]);
-    expect(
-      FlutterFixtureScenario.values.every(
-        (scenario) => scenario.purpose.isNotEmpty,
-      ),
-      isTrue,
-    );
-    expect(FlutterFixtureScenario.resonancePlayback.dataShape, '多文件');
-    expect(
-      flutterFixtureContracts[FlutterFixtureSlot.resonancePlaybackSubtitle]!
-          .expectedFields
-          .map((field) => field.name),
-      ['lines', 'cues'],
-    );
-    expect(
-      flutterFixtureContracts[FlutterFixtureSlot.resonancePlaybackSubtitle]!
-          .expectedFields
-          .first
-          .required,
-      isTrue,
-    );
-  });
+  test(
+    'fixture.flutter-scenario.resonance-playback.declares-independent-contract',
+    () {
+      expect(FlutterFixtureScenario.resonancePlayback.requiredSlots, [
+        FlutterFixtureSlot.resonancePlaybackAudio,
+        FlutterFixtureSlot.resonancePlaybackSubtitle,
+      ]);
+      expect(FlutterFixtureScenario.resonancePlayback.testPaths, [
+        'test/real_fixtures/resonance',
+      ]);
+      expect(
+        FlutterFixtureScenario.values.every(
+          (scenario) => scenario.purpose.isNotEmpty,
+        ),
+        isTrue,
+      );
+      expect(FlutterFixtureScenario.resonancePlayback.dataShape, '多文件');
+      expect(
+        flutterFixtureContracts[FlutterFixtureSlot.resonancePlaybackSubtitle]!
+            .expectedFields
+            .map((field) => field.name),
+        ['lines', 'cues'],
+      );
+      expect(
+        flutterFixtureContracts[FlutterFixtureSlot.resonancePlaybackSubtitle]!
+            .expectedFields
+            .first
+            .required,
+        isTrue,
+      );
+    },
+  );
 }

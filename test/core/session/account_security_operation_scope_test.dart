@@ -5,7 +5,7 @@ import 'package:omao_app/core/storage/token_storage.dart';
 
 void main() {
   group('core.session.account-security-operation-scope', () {
-    test('takes-frozen-options-only-once', () {
+    test('frozen-request-options.single-use', () {
       final lifecycle = SessionLifecycle()..beginSession('user-a');
       final request = _scope(lifecycle).capturedRequest();
 
@@ -13,7 +13,7 @@ void main() {
       expect(request.takeOptions, throwsA(isA<StateError>()));
     });
 
-    test('rejects-options-taken-after-session-ends', () {
+    test('normal-request.rejects-after-termination', () {
       final lifecycle = SessionLifecycle()..beginSession('user-a');
       final request = _scope(lifecycle).capturedRequest();
       final termination = lifecycle.beginTermination(
@@ -24,7 +24,7 @@ void main() {
       lifecycle.completeTermination(termination);
     });
 
-    test('deactivation-can-take-frozen-options-after-output-closes', () {
+    test('deactivation-request.allows-frozen-options-after-output-closes', () {
       final lifecycle = SessionLifecycle()..beginSession('user-a');
       final request =
           _scope(

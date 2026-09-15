@@ -15,7 +15,7 @@ import 'test_resources.dart';
 
 void main() {
   test(
-    'prepares a Flutter resonance fixture in a private imports directory',
+    'fixture.resonance-playback.prepares-private-imports',
     () async {
       final resources = TestResources();
       addTearDown(resources.dispose);

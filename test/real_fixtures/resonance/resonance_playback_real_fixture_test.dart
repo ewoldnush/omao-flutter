@@ -18,7 +18,7 @@ import '../../../test_support/fixtures/flutter_fixture_protocol.dart';
 
 void main() {
   test(
-    'resonance.real-fixture.play-02 persists a verified private audio copy',
+    'resonance.import.real-fixture.audio-persists-private-copy',
     () async {
       final harness = await _prepare(FlutterFixtureScenario.resonancePlayback);
       addTearDown(harness.dispose);
@@ -39,7 +39,7 @@ void main() {
   );
 
   test(
-    'resonance.real-fixture.play-04 keeps source data outside the test user import',
+    'resonance.import.real-fixture.cache-remains-immutable',
     () async {
       final harness = await _prepare(FlutterFixtureScenario.resonancePlayback);
       addTearDown(harness.dispose);
@@ -61,7 +61,7 @@ void main() {
   );
 
   test(
-    'resonance.real-fixture.play-07 imports and parses declared LRC cues',
+    'resonance.import.real-fixture.subtitle-parses-declared-cues',
     () async {
       final harness = await _prepare(FlutterFixtureScenario.resonancePlayback);
       addTearDown(harness.dispose);

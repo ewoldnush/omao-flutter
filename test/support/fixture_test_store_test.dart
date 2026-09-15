@@ -18,7 +18,7 @@ void main() {
   tearDown(() => cacheRoot.delete(recursive: true));
 
   test(
-    'rejects a profile whose id differs from the configured profile',
+    'fixture.store.profile.rejects-id-mismatch',
     () async {
       await _writeProfile(cacheRoot, id: 'another-profile', slots: {});
       final store = _store(cacheRoot);
@@ -37,7 +37,7 @@ void main() {
   );
 
   test(
-    'rejects a scenario whose required slot is absent from the profile',
+    'fixture.store.scenario.rejects-missing-required-slot',
     () async {
       await _writeProfile(cacheRoot, slots: {});
 
@@ -57,7 +57,7 @@ void main() {
   );
 
   test(
-    'rejects an unsafe profile path before resolving a cache file',
+    'fixture.store.profile.rejects-unsafe-path',
     () async {
       await _writeProfile(
         cacheRoot,
@@ -76,7 +76,7 @@ void main() {
     },
   );
 
-  test('rejects a missing cache file', () async {
+  test('fixture.store.cache.rejects-missing-blob', () async {
     await _writeProfile(
       cacheRoot,
       slots: {
@@ -99,7 +99,7 @@ void main() {
     );
   });
 
-  test('rejects a cached file whose sha256 differs from its profile', () async {
+  test('fixture.store.cache.rejects-sha256-mismatch', () async {
     await _writeBlob(cacheRoot, 'a' * 64, 'actual media');
     await _writeProfile(
       cacheRoot,
@@ -123,7 +123,7 @@ void main() {
     );
   });
 
-  test('rejects an extension outside the slot contract', () async {
+  test('fixture.store.contract.rejects-extension-mismatch', () async {
     const contents = 'plain text';
     await _writeFile(cacheRoot, 'media/audio.txt', contents);
     await _writeProfile(
@@ -148,7 +148,7 @@ void main() {
     );
   });
 
-  test('resolves and verifies a multi-file Flutter scenario', () async {
+  test('fixture.store.slot.resolves-verified-fixture', () async {
     const contents = 'single real fixture bytes';
     await _writeFile(cacheRoot, 'media/play-02.mp3', contents);
     await _writeProfile(
@@ -173,7 +173,7 @@ void main() {
   });
 
   test(
-    'resolves a multi-file scenario as immutable verified fixtures',
+    'fixture.store.scenario.resolves-immutable-fixtures',
     () async {
       const audioContents = 'real audio bytes';
       const subtitleContents = '[00:00.00]第一句\n[00:02.00]第二句';

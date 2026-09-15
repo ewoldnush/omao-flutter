@@ -89,8 +89,7 @@ void main() {
     },
   );
 
-  test('cancels pending commands without interrupting the active command',
-      () async {
+  test('core.bluetooth.gatt-queue.cancel-pending-preserves-active', () async {
     final queue = GattCommandQueue();
     final activeGate = Completer<void>();
     var activeCompleted = false;
@@ -131,14 +130,11 @@ void main() {
     await active;
     await Future.wait([normalCancelled, safetyCancelled]);
 
-    await queue.run<void>(
-      type: 'next',
-      action: () async => order.add('next'),
-    );
+    await queue.run<void>(type: 'next', action: () async => order.add('next'));
     expect(order, ['active:start', 'active:end', 'next']);
   });
 
-  test('a failed command does not block the next queued command', () async {
+  test('core.bluetooth.gatt-queue.failure-releases-next-command', () async {
     final queue = GattCommandQueue();
     final order = <String>[];
     final failed = queue.run<void>(

@@ -66,37 +66,34 @@ void main() {
     expect(transport.safetyFlags, [true]);
   });
 
-  test(
-    'disconnected normal signals wait and then send only the latest value',
-    () async {
-      final transport =
-          _FakeTransport()
-            ..isConnected = false
-            ..hasActiveLink = false;
-      final sender = BleSignalSender(transport, BleDeviceProtocol());
-      sender.activateSessionOutput();
-      addTearDown(sender.stop);
+  test('core.bluetooth.sender.disconnected-sends-latest-after-ready', () async {
+    final transport =
+        _FakeTransport()
+          ..isConnected = false
+          ..hasActiveLink = false;
+    final sender = BleSignalSender(transport, BleDeviceProtocol());
+    sender.activateSessionOutput();
+    addTearDown(sender.stop);
 
-      sender.updateSignal(
-        const BleSignal(swing: 20, vibration: 30, source: SignalSource.preset),
-      );
-      sender.updateSignal(
-        const BleSignal(swing: 77, vibration: 55, source: SignalSource.preset),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      expect(transport.writeCount, 0);
+    sender.updateSignal(
+      const BleSignal(swing: 20, vibration: 30, source: SignalSource.preset),
+    );
+    sender.updateSignal(
+      const BleSignal(swing: 77, vibration: 55, source: SignalSource.preset),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(transport.writeCount, 0);
 
-      transport
-        ..isConnected = true
-        ..hasActiveLink = true;
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+    transport
+      ..isConnected = true
+      ..hasActiveLink = true;
+    await Future<void>.delayed(const Duration(milliseconds: 250));
 
-      expect(transport.writeCount, 1);
-      expect(transport.payloads.single.sublist(0, 2), [77, 55]);
-    },
-  );
+    expect(transport.writeCount, 1);
+    expect(transport.payloads.single.sublist(0, 2), [77, 55]);
+  });
 
-  test('idle signal without an active link stops without writing', () async {
+  test('core.bluetooth.sender.idle-without-link.stops-without-write', () async {
     final transport =
         _FakeTransport()
           ..isConnected = false
@@ -114,38 +111,35 @@ void main() {
     expect(sender.isRunning, isFalse);
   });
 
-  test(
-    'a signal update during a slow write is sent on the next tick',
-    () async {
-      final transport = _FakeTransport();
-      final firstWrite = Completer<bool>();
-      transport.onWrite = (payload, {required isSafetyStop}) {
-        if (transport.writeCount == 1) return firstWrite.future;
-        return Future<bool>.value(true);
-      };
-      final sender = BleSignalSender(transport, BleDeviceProtocol());
-      sender.activateSessionOutput();
-      addTearDown(sender.stop);
+  test('core.bluetooth.sender.slow-write.sends-latest-next-tick', () async {
+    final transport = _FakeTransport();
+    final firstWrite = Completer<bool>();
+    transport.onWrite = (payload, {required isSafetyStop}) {
+      if (transport.writeCount == 1) return firstWrite.future;
+      return Future<bool>.value(true);
+    };
+    final sender = BleSignalSender(transport, BleDeviceProtocol());
+    sender.activateSessionOutput();
+    addTearDown(sender.stop);
 
-      sender.updateSignal(
-        const BleSignal(swing: 20, vibration: 30, source: SignalSource.preset),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      expect(transport.writeCount, 1);
-      expect(transport.payloads.single.sublist(0, 2), [20, 30]);
+    sender.updateSignal(
+      const BleSignal(swing: 20, vibration: 30, source: SignalSource.preset),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(transport.writeCount, 1);
+    expect(transport.payloads.single.sublist(0, 2), [20, 30]);
 
-      sender.updateSignal(
-        const BleSignal(swing: 80, vibration: 90, source: SignalSource.preset),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 220));
-      expect(transport.writeCount, 1);
+    sender.updateSignal(
+      const BleSignal(swing: 80, vibration: 90, source: SignalSource.preset),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(transport.writeCount, 1);
 
-      firstWrite.complete(true);
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      expect(transport.writeCount, 2);
-      expect(transport.payloads.last.sublist(0, 2), [80, 90]);
-    },
-  );
+    firstWrite.complete(true);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(transport.writeCount, 2);
+    expect(transport.payloads.last.sublist(0, 2), [80, 90]);
+  });
 
   test(
     'session-termination-sends-one-safety-packet-and-rejects-late-output',

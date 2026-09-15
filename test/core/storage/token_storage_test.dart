@@ -6,7 +6,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test(
-    'compare-and-clear-refuses-credentials-replaced-by-a-new-session',
+    'core.session.credentials.clear-if-matches.refuses-replaced',
     () async {
       final storage = TokenStorage();
       await storage.saveToken('token-a');
@@ -22,7 +22,7 @@ void main() {
     },
   );
 
-  test('compare-and-clear-removes-the-exact-captured-credentials', () async {
+  test('core.session.credentials.clear-if-matches.clears-exact-capture', () async {
     final storage = TokenStorage();
     await storage.saveToken('token-a');
     await storage.saveCurrentUserId('user-a');

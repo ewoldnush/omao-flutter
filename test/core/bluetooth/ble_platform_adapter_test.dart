@@ -6,7 +6,7 @@ import 'package:omao_app/core/bluetooth/ble_platform_adapter.dart';
 
 void main() {
   test(
-    'transient platform connection states do not emit disconnect events',
+    'core.bluetooth.platform-adapter.transient-state.ignores-disconnect',
     () async {
       final states = StreamController<BluetoothConnectionState>();
       addTearDown(states.close);
