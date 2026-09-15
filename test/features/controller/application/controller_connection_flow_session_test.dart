@@ -6,9 +6,8 @@ import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
-import 'package:omao_app/features/controller/application/providers/controller_ui_providers.dart';
+import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
-import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';

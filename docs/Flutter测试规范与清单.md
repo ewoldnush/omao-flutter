@@ -453,6 +453,7 @@ core.storage.media-path.legacy-resolves
 | `controller.swing.disconnected-cannot-change-strength` | 未连接时摇摆强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
 | `controller.vibration.disconnected-cannot-change-strength` | 未连接时震动强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | 同上 |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.connection.flow-disconnect-clears-output-and-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零、播放器停止，并关闭后台悬浮控制 | Widget + Provider + fake BLE / 悬浮桥 | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.waveform.empty-slot-cannot-select` | 没有配置波形的常用槽位不可触发选中回调 | Widget | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
 | `controller.waveform.no-config-disables-strength` | 页面没有任何配置波形时，传入禁用状态的强度控件为不可用语义，点击不得改变强度 | Widget | ✅ | 同上 |
 | `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |

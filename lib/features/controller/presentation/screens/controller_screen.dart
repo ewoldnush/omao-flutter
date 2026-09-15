@@ -17,8 +17,7 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
-import '../../application/providers/controller_ui_providers.dart'
-    show DeviceConnectionStatus;
+import '../../domain/models/device_connection_status.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
