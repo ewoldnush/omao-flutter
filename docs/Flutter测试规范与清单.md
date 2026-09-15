@@ -106,6 +106,9 @@ core.storage.media-path.legacy-resolves
 | `core.router.startup.resolves-route` | 登录态变化后，受保护页、认证页和注册/协议/隐私例外进入预期 Flutter 路由 | Router/Widget + Riverpod harness | ✅ | `test/core/router/app_router_test.dart` |
 | `core.router.unknown-in-app.retains-current-route` | App 内部导航到非法或不存在的路由时，保留当前有效页面，不进入默认错误页 | Router/Widget + Riverpod harness | ✅ | `test/core/router/app_router_test.dart` |
 | `core.startup.unity-prewarm.degrades-silently` | Unity 启动预热失败后静默降级，不阻断登录/主页流程，也不对未进入剧情的用户显示错误 | Widget + mock channel | ✅ | `test/core/startup/startup_failure_recovery_test.dart` |
+| `core.startup.cleanup.failure-degrades` | 临时文件清理 Provider 异常时记录并降级为成功完成，不阻断应用后续启动；正式 imports 的保护由 cleanup 合同覆盖 | Provider + fake cleanup service | ✅ | `test/core/startup/startup_artifact_cleanup_test.dart` |
+| `core.startup.failure.retries-do-not-repeat-unity-initialization` | 同一启动会话重复请求 Unity 预热时复用首次 Future；成功或失败后都不重复调用原生初始化 | Service | ✅ | `test/core/startup/startup_bootstrap_test.dart` |
+| `core.startup.failure.unity-init-error-degrades-once` | Unity 初始化首次失败后静默降级；同一启动会话后续请求复用已完成的失败结果，不重复调用原生初始化 | Service | ✅ | `test/core/startup/startup_bootstrap_test.dart` |
 | `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
 | `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `core.platform.channel.failure-degrades` | 原生通道未实现或抛异常时，Flutter 层给出可恢复结果而非崩溃 | Adapter/mock channel | ✅ | `test/core/platform/native_bridge_test.dart` |
@@ -199,6 +202,8 @@ core.storage.media-path.legacy-resolves
 | `auth.current-user.falls-back-to-minimal-local-user` | 获取当前用户的其他读取失败时回退最小本地用户 | Repository + fake API/Storage | ✅ | 同上 |
 | `auth.identity-verification.repository.maps-statuses` | 成年、未成年、身份信息不匹配、重复认证等服务端业务码映射正确 | Repository + fake API | ✅ | 同上 |
 | `auth.logout.repository.failure-does-not-mutate-local-token` | 后端退出接口失败时，仓储不直接改写本地凭证；认证状态层负责最终会话清理 | Repository + fake API/Storage | ✅ | 同上 |
+| `auth.logout.repository-uses-captured-credentials` | logout 请求将调用时捕获的 `userId` 写入 query，并携带同一份捕获的 `satoken` / Cookie | Repository + fake HTTP | ✅ | `test/features/auth/data/auth_repository_test.dart` |
+| `auth.logout.interceptor-does-not-overwrite-captured-credentials` | Auth interceptor 不得用当前全局凭证覆盖 logout 调用时捕获的 token、Cookie 或 query userId | Repository + fake HTTP/Storage | ✅ | 同上 |
 | `auth.login.provider-updates-session` | 登录成功后认证状态更新为用户信息，并切换对应用户存储 | Provider + fake Repository/Storage | ✅ | `test/features/auth/application/auth_state_test.dart` |
 | `auth.logout.success.clears-session` | 退出成功后清理认证状态、用户存储与依赖用户的数据入口 | Provider/Storage | ✅ | 同上 |
 | `auth.refresh-preserves-verified-state` | 本地已实名但服务端短暂返回未实名时，刷新不能回退已认证状态 | Provider + fake Repository | ✅ | 同上 |
@@ -767,6 +772,12 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 | `core.platform.unity-message.roundtrips-json` | `UnityMessage` 的 type 与 data 经 JSON 序列化/反序列化后保持一致 | Unit | ✅ | `test/core/platform/unity_message_test.dart` |
 | `core.platform.unity-bridge.forwards-valid-channel-message` | 原生 `onUnityMessage` 的合法 JSON 被解析并广播；Flutter 发送消息时以正确的 MethodChannel 方法和 JSON 负载转发 | Adapter + mock MethodChannel | ✅ | `test/core/platform/unity_bridge_test.dart` |
 | `core.platform.unity-bridge.contains-malformed-or-unknown-message` | 原生回调携带非 JSON、非字符串或未知 type 时，不令 Flutter 崩溃或关闭正常消息流；未知业务 type 不得造成状态写入 | Adapter + mock MethodChannel + Service | ✅ | `test/core/platform/unity_bridge_test.dart`；`test/features/story/application/story_bridge_service_test.dart` |
+| `core.platform.unity-bridge.send.failure-is-contained` | `sendToUnity` 的 MethodChannel 抛错时调用 Future 仍完成，既有 Unity 入站消息订阅可继续接收后续消息 | Adapter + mock MethodChannel | ✅ | `test/core/platform/unity_bridge_test.dart` |
+| `core.platform.native-bridge.show-hide.failure-degrades` | 切入 Unity 或切回 Flutter 的原生通道失败时，剧情服务返回可恢复错误并清理剧情独占，不残留活动剧情控制状态 | Service + mock MethodChannel | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
+| `core.platform.activity-lifecycle.native-owned` | Android/iOS Activity 前后台切换与返回手势分发由原生宿主负责；Flutter 仅消费桥接后的结果 | Patrol + 原生测试/人工真机回归 | ⏸️ | `android/`、`ios/`、Patrol 真机回归 |
+| `core.platform.unity-surface-lifecycle.native-owned` | Unity Surface 创建、销毁、恢复和跨 Activity 复用由原生 Unity 宿主负责 | Android/iOS 原生测试 + 人工真机回归 | ⏸️ | `android/`、`ios/`、Unity 工程 |
+| `core.platform.adb-reverse.native-owned` | 开发机到真机的 `adb reverse` 网络映射属于运行环境配置，不纳入 Flutter 普通测试 | CI/开发环境检查 + 人工真机回归 | ⏸️ | 测试运行环境 |
+| `core.platform.native-resource-release.native-owned` | Unity 引擎、Surface、音频及 Android/iOS 原生资源的最终释放由宿主层验证 | Android/iOS 原生测试 + 内存/生命周期真机回归 | ⏸️ | `android/`、`ios/`、Unity 工程 |
 | `story.entry.menu-initializes-pauses-and-enters-exclusive-control` | 打开 Unity 剧情菜单时按“初始化引擎 → 暂停共鸣音频 → 进入剧情独占 → 显示 Unity”执行；Unity 首包前不允许旧来源恢复输出 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
 | `story.entry.scene-bootstrap-sends-progress-and-cached-bluetooth-state` | 直接进入指定剧情时，完成进度同步后依次发送 `enterScene`、`userProgress`、`restoreUnlockProgress` 及缓存的蓝牙状态；消息包含角色、场景、剧情、权限和检查点合同 | Service + fake Unity bridge + fake Repository | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
 | `story.entry.init-or-show-failure-releases-exclusive-control` | Unity 初始化或显示失败时，向调用方返回可恢复错误；不保留活动剧情会话或剧情蓝牙独占 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |

@@ -4,6 +4,29 @@
 
 Patrol 的唯一注册表在 `test_support/fixtures/fixture_protocol.dart`；普通 `test/` 使用 `flutter_fixture_protocol.dart`，二者互不引用。本文第 2、3 节分别由 Patrol 与 Flutter 注册表自动生成。
 
+## 架构说明
+
+``` text 
+  共享：FixtureProfile / FixtureProfileEntry
+            │
+            ├── FlutterFixtureScenario / FlutterFixtureSlot
+            │       │
+  素材服务 ──┼── scripts/fixture_fetch.sh
+            │       └── build/test-fixtures/
+            │             ├── profiles/<profile>.json
+            │             └── blobs/<sha256>
+            │                    │
+            │                    └── FixtureTestStore
+            │                         └── ResonanceFixtureScenarios
+            │                              └── test/real_fixtures/**
+            │
+            └── PatrolFixtureScenario / PatrolFixtureSlot
+                    └── patrol_test/support/fixture_store.dart
+                          └── 真机 Application Support/
+                              patrol_fixtures/blobs/<sha256>
+```
+
+
 <br>
 <br>
 

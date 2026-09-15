@@ -1,15 +1,14 @@
 ﻿import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/native_bridge.dart';
 import '../../../../core/router/route_names.dart';
+import '../../../../core/startup/startup_bootstrap.dart';
 import '../../application/providers/auth_providers.dart';
 
 enum _StartupPhase {
@@ -40,6 +39,7 @@ class _StartupScreenState extends ConsumerState<StartupScreen>
 
   late final AnimationController _ambientController;
   final NativeBridge _nativeBridge = NativeBridge();
+  late final StartupBootstrap _bootstrapCoordinator;
 
   ProviderSubscription<AsyncValue<dynamic>>? _authSubscription;
   Timer? _introTimer;
@@ -62,6 +62,9 @@ class _StartupScreenState extends ConsumerState<StartupScreen>
       vsync: this,
       duration: const Duration(seconds: 10),
     )..repeat();
+    _bootstrapCoordinator = StartupBootstrap(
+      prepareUnity: _nativeBridge.tryInitUnityEngine,
+    );
 
     final authState = ref.read(authNotifierProvider);
     _authReady = !authState.isLoading;
@@ -107,16 +110,7 @@ class _StartupScreenState extends ConsumerState<StartupScreen>
   }
 
   Future<void> _prepareUnity() async {
-    try {
-      await _nativeBridge.tryInitUnityEngine();
-    } catch (error, stackTrace) {
-      AppLogger().warning('Unity init failed during app startup.');
-      AppLogger().error(
-        'Unity init exception',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+    await _bootstrapCoordinator.prepareUnityOnce();
   }
 
   Future<void> _checkInitializationCompletion() async {

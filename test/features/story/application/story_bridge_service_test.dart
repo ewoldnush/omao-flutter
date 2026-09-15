@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/platform/native_bridge.dart';
+import 'package:omao_app/core/platform/page_switcher.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
 import 'package:omao_app/features/story/application/services/story_bridge_service.dart';
 import 'package:omao_app/features/story/domain/models/story_catalog.dart';
@@ -14,6 +17,14 @@ import 'package:omao_app/features/story/domain/models/story_progress.dart';
 import 'package:omao_app/features/story/domain/repositories/story_repository.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const nativeChannel = MethodChannel('com.omao/native');
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(nativeChannel, null);
+  });
+
   test('story.entry.interrupts-preset-before-first-story-signal', () async {
     final messages = StreamController<UnityMessage>();
     final manager = _FakeBleConnectionManager();
@@ -179,6 +190,56 @@ void main() {
     ]);
     expect(harness.arbitrator.exclusiveSource, isNull);
     expect(harness.arbitrator.authorizedSource, isNull);
+  });
+
+  test('core.platform.native-bridge.show-hide.failure-degrades', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final pageSwitcher = PageSwitcher(NativeBridge());
+
+    messenger.setMockMethodCallHandler(nativeChannel, (call) async {
+      if (call.method == 'switchToUnity') {
+        throw PlatformException(code: 'show-failed');
+      }
+      return null;
+    });
+    final showFailure = _StoryHarness(showUnity: pageSwitcher.showUnity);
+    addTearDown(showFailure.dispose);
+
+    await expectLater(showFailure.service.showStoryMenu(), throwsStateError);
+    expect(showFailure.calls, [
+      'init',
+      'pause-resonance',
+      'enter-story-control',
+      'show-unity',
+      'exit-story-control',
+    ]);
+    expect(showFailure.arbitrator.exclusiveSource, isNull);
+
+    messenger.setMockMethodCallHandler(nativeChannel, (call) async {
+      if (call.method == 'switchToFlutter') {
+        throw PlatformException(code: 'hide-failed');
+      }
+      return null;
+    });
+    final hideFailure = _StoryHarness(showFlutter: pageSwitcher.showFlutter);
+    addTearDown(hideFailure.dispose);
+
+    await hideFailure.service.showStoryMenu();
+    await expectLater(
+      hideFailure.service.exitScene(),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(hideFailure.calls, [
+      'init',
+      'pause-resonance',
+      'enter-story-control',
+      'show-unity',
+      'exit-story-control',
+      'show-flutter',
+    ]);
+    expect(hideFailure.arbitrator.exclusiveSource, isNull);
+    expect(hideFailure.arbitrator.authorizedSource, isNull);
   });
 
   test(
@@ -580,6 +641,8 @@ class _StoryHarness {
     Object? initError,
     Object? showError,
     Object? showFlutterError,
+    Future<void> Function()? showUnity,
+    Future<void> Function()? showFlutter,
     bool throwOnUpload = false,
   }) : repository = _FakeStoryRepository(
          checkpoints: checkpoints,
@@ -602,10 +665,12 @@ class _StoryHarness {
       },
       showUnity: () async {
         calls.add('show-unity');
+        if (showUnity != null) return showUnity();
         if (showError != null) throw showError;
       },
       showFlutter: () async {
         calls.add('show-flutter');
+        if (showFlutter != null) return showFlutter();
         if (showFlutterError != null) throw showFlutterError;
       },
       storyRepository: repository,

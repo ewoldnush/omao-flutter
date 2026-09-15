@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -30,7 +29,7 @@ void main() {
     final subscription = bridge.messages.listen(received.add);
     addTearDown(subscription.cancel);
 
-    final incoming = const UnityMessage(
+    const incoming = UnityMessage(
       type: UnityToFlutterMessages.storyEntered,
       data: {'storyId': 'story-1', 'unityStoryId': 1},
     );
@@ -96,6 +95,44 @@ void main() {
       expect(received, const [UnityMessage(type: 'futureUnityMessage')]);
     },
   );
+
+  test('core.platform.unity-bridge.send.failure-is-contained', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final bridge = UnityBridge();
+    addTearDown(bridge.dispose);
+    final received = <UnityMessage>[];
+    final subscription = bridge.messages.listen(received.add);
+    addTearDown(subscription.cancel);
+
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'sendToUnity') {
+        throw PlatformException(code: 'host-unavailable');
+      }
+      return null;
+    });
+
+    await bridge
+        .sendToUnity(
+          const UnityMessage(
+            type: FlutterToUnityMessages.bluetoothState,
+            data: {'connected': false},
+          ),
+        )
+        .timeout(const Duration(seconds: 1));
+
+    const incoming = UnityMessage(type: UnityToFlutterMessages.unityReady);
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        MethodCall('onUnityMessage', jsonEncode(incoming.toJson())),
+      ),
+      (_) {},
+    );
+    await _flush();
+
+    expect(received, [incoming]);
+  });
 }
 
 Future<void> _flush() async {

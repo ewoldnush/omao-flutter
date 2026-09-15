@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/core/startup/startup_artifact_cleanup.dart';
 import 'package:path/path.dart' as p;
 
@@ -48,4 +49,29 @@ void main() {
       expect(await unrelatedZip.exists(), isTrue);
     });
   });
+
+  test('core.startup.cleanup.failure-degrades', () async {
+    final cleanup = _FailingCleanupService();
+    final container = ProviderContainer(
+      overrides: [
+        startupArtifactCleanupServiceProvider.overrideWithValue(cleanup),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(startupArtifactCleanupProvider.future);
+
+    expect(cleanup.calls, 1);
+    expect(container.read(startupArtifactCleanupProvider).hasError, isFalse);
+  });
+}
+
+class _FailingCleanupService extends StartupArtifactCleanupService {
+  var calls = 0;
+
+  @override
+  Future<int> cleanup({List<Directory>? scanDirectories}) async {
+    calls++;
+    throw StateError('temporary storage is unavailable');
+  }
 }

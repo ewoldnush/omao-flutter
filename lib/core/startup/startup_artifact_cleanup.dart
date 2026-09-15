@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -9,8 +9,21 @@ import '../../features/profile/application/services/app_update_download_service.
 import '../logging/app_logger.dart';
 import '../storage/import_temp_artifacts.dart';
 
+final startupArtifactCleanupServiceProvider =
+    Provider<StartupArtifactCleanupService>(
+      (_) => StartupArtifactCleanupService(),
+    );
+
 final startupArtifactCleanupProvider = FutureProvider<void>((ref) async {
-  await StartupArtifactCleanupService().cleanup();
+  try {
+    await ref.read(startupArtifactCleanupServiceProvider).cleanup();
+  } catch (error, stackTrace) {
+    // 启动清理只处理可再生临时文件；失败不能阻断认证与路由启动。
+    AppLogger().warning('[StartupCleanup] artifact cleanup failed: $error');
+    AppLogger().debug(
+      '[StartupCleanup] artifact cleanup stackTrace: $stackTrace',
+    );
+  }
   if (!Platform.isAndroid) {
     return;
   }

@@ -48,4 +48,10 @@ flutter test                                             # 运行测试
 
 ## 重要文档
 
-完整文档索引见项目根目录 [README.md — 文档](../README.md#文档)。改代码前建议按该节顺序阅读；Agent 约束以本文与 [UI组件与无障碍约定.md](./UI组件与无障碍约定.md) 为准。
+完整文档索引见项目根目录 [README.md — 文档](../README.md#文档)。改代码前建议按该节顺序阅读；
+相关请参考以下模块并遵循文档约定：
+UI 约束以本文与 [UI组件与无障碍约定.md](./UI组件与无障碍约定.md) 为准。
+Flutter 测试 [Flutter测试规范与清单.md](./Flutter测试规范与清单.md)
+Patrol 测试 [Patrol测试规范与清单.md](./Patrol测试规范与清单.md)
+真实数据测试 [测试Fixture协议.md](./测试Fixture协议.md)
+
