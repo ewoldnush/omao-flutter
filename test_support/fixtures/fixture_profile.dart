@@ -1,18 +1,18 @@
 import 'dart:convert';
 
-import 'fixture_slot.dart';
-
 /// 外部 fixture profile 的已解析内容。
 class FixtureProfile {
   FixtureProfile({
     required this.id,
     required this.schemaVersion,
-    required Map<FixtureSlot, FixtureProfileEntry> slots,
+    required Map<String, FixtureProfileEntry> slots,
   }) : slots = Map.unmodifiable(slots);
 
   final String id;
   final int schemaVersion;
-  final Map<FixtureSlot, FixtureProfileEntry> slots;
+
+  /// 槽名由各运行器自己的注册表解释；协议层不拥有 Patrol 或 Flutter 的槽枚举。
+  final Map<String, FixtureProfileEntry> slots;
 
   factory FixtureProfile.parse(String source) {
     final decoded = jsonDecode(source);
@@ -35,14 +35,9 @@ class FixtureProfile {
       throw const FormatException('fixture profile.slots 必须是 JSON object。');
     }
 
-    final slots = <FixtureSlot, FixtureProfileEntry>{};
+    final slots = <String, FixtureProfileEntry>{};
     for (final item in rawSlots.entries) {
-      final slot = FixtureSlot.values.where((value) => value.name == item.key);
-      if (slot.isEmpty) {
-        // profile 可以预先包含新版本测试才会用到的槽，旧测试无需因此失效。
-        continue;
-      }
-      slots[slot.single] = FixtureProfileEntry.parse(item.key, item.value);
+      slots[item.key] = FixtureProfileEntry.parse(item.key, item.value);
     }
     return FixtureProfile(id: id, schemaVersion: schemaVersion, slots: slots);
   }

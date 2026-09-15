@@ -1,9 +1,13 @@
 import 'dart:io';
 
 import '../test_support/fixtures/fixture_protocol.dart';
+import '../test_support/fixtures/flutter_fixture_protocol.dart';
 
-const _startMarker = '<!-- GENERATED: fixture-protocol:start -->';
-const _endMarker = '<!-- GENERATED: fixture-protocol:end -->';
+const _patrolStartMarker = '<!-- GENERATED: patrol-fixture-protocol:start -->';
+const _patrolEndMarker = '<!-- GENERATED: patrol-fixture-protocol:end -->';
+const _flutterStartMarker =
+    '<!-- GENERATED: flutter-fixture-protocol:start -->';
+const _flutterEndMarker = '<!-- GENERATED: flutter-fixture-protocol:end -->';
 const _defaultOutput = 'docs/测试Fixture协议.md';
 
 void main(List<String> arguments) {
@@ -22,19 +26,40 @@ void main(List<String> arguments) {
     return;
   }
   final source = output.readAsStringSync();
-  final start = source.indexOf(_startMarker);
-  final end = source.indexOf(_endMarker);
-  if (start < 0 || end < 0 || end <= start) {
-    stderr.writeln('协议文档缺少或错误排列自动生成边界标记。');
+  String? replaceSection(
+    String document,
+    String startMarker,
+    String endMarker,
+    String generated,
+  ) {
+    final start = document.indexOf(startMarker);
+    final end = document.indexOf(endMarker);
+    if (start < 0 || end < 0 || end <= start) return null;
+    return '${document.substring(0, start + startMarker.length)}\n'
+        '$generated\n'
+        '${document.substring(end)}';
+  }
+
+  final withPatrol = replaceSection(
+    source,
+    _patrolStartMarker,
+    _patrolEndMarker,
+    _renderPatrolSection(),
+  );
+  final updated =
+      withPatrol == null
+          ? null
+          : replaceSection(
+            withPatrol,
+            _flutterStartMarker,
+            _flutterEndMarker,
+            _renderFlutterSection(),
+          );
+  if (updated == null) {
+    stderr.writeln('协议文档缺少或错误排列 Patrol / Flutter 自动生成边界标记。');
     exitCode = 1;
     return;
   }
-
-  final generated = _renderGeneratedSection();
-  final updated =
-      '${source.substring(0, start + _startMarker.length)}\n'
-      '$generated\n'
-      '${source.substring(end)}';
   if (updated == source) {
     stdout.writeln('==> fixture 协议文档已同步：$_defaultOutput');
     return;
@@ -51,8 +76,8 @@ void main(List<String> arguments) {
   stdout.writeln('==> 已从 Dart 注册表生成：$_defaultOutput');
 }
 
-String _renderGeneratedSection() {
-  final scenarioRows = FixtureScenario.values
+String _renderPatrolSection() {
+  final scenarioRows = PatrolFixtureScenario.values
       .map((scenario) {
         final caseIds = scenario.caseIds.map(_code).join('、');
         final slots = scenario.requiredSlots
@@ -62,9 +87,9 @@ String _renderGeneratedSection() {
             '$slots | ${scenario.purpose}。 |';
       })
       .join('\n');
-  final slotRows = FixtureSlot.values
+  final slotRows = PatrolFixtureSlot.values
       .map((slot) {
-        final contract = fixtureContracts[slot]!;
+        final contract = patrolFixtureContracts[slot]!;
         final extensions = contract.extensions.map(_code).join('、');
         final expected = contract.expectedFields
             .map(
@@ -78,7 +103,61 @@ String _renderGeneratedSection() {
       })
       .join('\n');
 
-  return '''> 此区块由 `test_support/fixtures/` 中的 Dart 注册表自动生成；请勿手改。\n> 更新命令：`dart run tool/generate_fixture_protocol.dart`；CI 校验：加 `--check`。\n\n## 2. 已开放场景\n\n| 场景 ID | 测试用例 | 类型 | 必需数据槽 | 目的 |\n|---|---|---|---|---|\n$scenarioRows\n\n## 3. 数据槽合同\n\n| 槽 ID | 文件数 | 文件要求 | profile `expected` 字段 |\n|---|---:|---|---|\n$slotRows\n\n数据槽不以“可复用媒体能力”命名，也不预留没有测试用例归属的通用槽。新增测试能力时，先在 Dart 注册表中新增最小槽和场景，再生成本文档，最后准备 profile。''';
+  return _renderSection(
+    headingPrefix: '2',
+    runner: 'Patrol',
+    scenarioRows: scenarioRows,
+    slotRows: slotRows,
+    includesCaseIds: true,
+  );
+}
+
+String _renderFlutterSection() {
+  final scenarioRows = FlutterFixtureScenario.values
+      .map(
+        (scenario) =>
+            '| ${_code(scenario.name)} | '
+            '${scenario.testPaths.map(_code).join('、')} | ${scenario.dataShape} | '
+            '${scenario.requiredSlots.map((slot) => _code(slot.name)).join('、')} | '
+            '${scenario.purpose}。 |',
+      )
+      .join('\n');
+  final slotRows = FlutterFixtureSlot.values
+      .map((slot) {
+        final contract = flutterFixtureContracts[slot]!;
+        final extensions = contract.extensions.map(_code).join('、');
+        final expected = contract.expectedFields
+            .map(
+              (field) =>
+                  '${_code(field.name)}（${field.required ? '必填' : '可选'}，'
+                  '${field.description}）',
+            )
+            .join('<br>');
+        return '| ${_code(slot.name)} | ${contract.fileCount} | $extensions；'
+            '${contract.description}。 | $expected |';
+      })
+      .join('\n');
+  return _renderSection(
+    headingPrefix: '3',
+    runner: 'Flutter',
+    scenarioRows: scenarioRows,
+    slotRows: slotRows,
+    includesCaseIds: false,
+  );
+}
+
+String _renderSection({
+  required String headingPrefix,
+  required String runner,
+  required String scenarioRows,
+  required String slotRows,
+  required bool includesCaseIds,
+}) {
+  final scenarioHeader =
+      includesCaseIds
+          ? '| 场景 ID | 测试用例 | 类型 | 必需数据槽 | 目的 |\n|---|---|---|---|---|'
+          : '| 场景 ID | 测试路径 | 类型 | 必需数据槽 | 目的 |\n|---|---|---|---|---|';
+  return '''> 此区块由 `$runner` Dart 注册表自动生成；请勿手改。\n> 更新命令：`dart run tool/generate_fixture_protocol.dart`；CI 校验：加 `--check`。\n\n### $headingPrefix.1 已开放场景\n\n$scenarioHeader\n$scenarioRows\n\n### $headingPrefix.2 数据槽合同\n\n| 槽 ID | 文件数 | 文件要求 | profile `expected` 字段 |\n|---|---:|---|---|\n$slotRows\n\n数据槽不以“可复用媒体能力”命名，也不预留没有测试用例归属的通用槽。新增测试能力时，先在对应 Dart 注册表中新增最小槽和场景，再生成本文档，最后准备 profile。''';
 }
 
 String _code(String value) => '`$value`';

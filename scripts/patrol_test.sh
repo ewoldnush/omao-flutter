@@ -6,8 +6,7 @@
 # 但 PatrolAppService 的 Completer 是一次性的，一个应用进程只能跑一个 Dart 用例。
 # 所以这里编译安装一次，再为每个用例单独发起一次 instrumentation（天然新进程）。
 #
-# 配置：cp scripts/patrol.env.example scripts/patrol.env，填写全部字段后直接跑。
-# 所有可配置运行参数均从 scripts/patrol.env 读取；本脚本不提供默认值。
+# 配置：分别从 test.env.template 复制 patrol_test.env 与 fixture.env，填写字段后直接跑。
 #
 #   bash scripts/patrol_test.sh                 # 按 scripts/patrol.env
 
@@ -16,14 +15,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-CONFIG_FILE="scripts/patrol.env"
+CONFIG_FILE="${PATROL_ENV_FILE:-scripts/patrol_test.env}"
 if [[ ! -f "${CONFIG_FILE}" ]]; then
-  echo "!! 缺少 ${CONFIG_FILE}。先执行：cp scripts/patrol.env.example ${CONFIG_FILE}" >&2
+  echo "!! 缺少 ${CONFIG_FILE}。先执行：cp scripts/test.env.template ${CONFIG_FILE}" >&2
   exit 2
 fi
 # shellcheck source=/dev/null
 source "${CONFIG_FILE}"
 echo "==> 已加载配置: ${CONFIG_FILE}"
+
+FIXTURE_CONFIG_FILE="${FIXTURE_ENV_FILE:-scripts/fixture.env}"
+if [[ ! -f "${FIXTURE_CONFIG_FILE}" ]]; then
+  echo "!! 缺少 ${FIXTURE_CONFIG_FILE}。先执行：cp scripts/test.env.template ${FIXTURE_CONFIG_FILE}" >&2
+  exit 2
+fi
+# shellcheck source=/dev/null
+source "${FIXTURE_CONFIG_FILE}"
+echo "==> 已加载 fixture 配置: ${FIXTURE_CONFIG_FILE}"
 
 require_declared() {
   local name
@@ -46,30 +54,21 @@ require_nonempty() {
 }
 
 require_declared \
-  ROUTE ONLY PATROL_TIERS PATROL_FIXTURE PATROL_DEVICE \
-  FIXTURE_BASE_URL FIXTURE_PROFILE FIXTURE_PROFILE_SHA256 FIXTURE_CACHE_DIR \
-  ALLOW_MISSING_FIXTURES FIXTURE_PREFLIGHT \
-  SKIP_BUILD SKIP_CLEAN SKIP_LOGCAT SKIP_SCREENSHOT SKIP_ACTIVITY_NUDGE \
+  PATROL_ROUTE PATROL_ONLY PATROL_TIERS PATROL_FIXTURE PATROL_DEVICE \
+  FIXTURE_BASE_URL FIXTURE_CACHE_DIR PATROL_FIXTURE_PROFILE PATROL_FIXTURE_PROFILE_SHA256 \
+  PATROL_REQUIRE_PROFILE_SHA256 \
+  PATROL_ALLOW_MISSING_FIXTURES PATROL_FIXTURE_PREFLIGHT \
+  PATROL_SKIP_BUILD PATROL_SKIP_CLEAN PATROL_SKIP_LOGCAT PATROL_SKIP_SCREENSHOT PATROL_SKIP_ACTIVITY_NUDGE \
   PATROL_CASE_MATRIX_FILE PATROL_CASE_MATRIX_TOOL PATROL_FIXTURE_SLOT_MAP_FILE \
-  APP_PKG TEST_PKG PATROL_RUNNER PATROL_GENERATED_CLASS MAIN_ACTIVITY \
-  ACTIVITY_NUDGE_AFTER ACTIVITY_WAIT_SECONDS APP_APK TEST_APK BASE_LOG_DIR
+  PATROL_APP_PKG PATROL_TEST_PKG PATROL_RUNNER PATROL_GENERATED_CLASS PATROL_MAIN_ACTIVITY \
+  PATROL_ACTIVITY_NUDGE_AFTER PATROL_ACTIVITY_WAIT_SECONDS PATROL_APP_APK PATROL_TEST_APK PATROL_BASE_LOG_DIR
 require_nonempty \
-  ROUTE PATROL_FIXTURE PATROL_DEVICE FIXTURE_PROFILE FIXTURE_CACHE_DIR \
-  ALLOW_MISSING_FIXTURES FIXTURE_PREFLIGHT \
-  SKIP_BUILD SKIP_CLEAN SKIP_LOGCAT SKIP_SCREENSHOT SKIP_ACTIVITY_NUDGE \
+  PATROL_ROUTE PATROL_FIXTURE PATROL_DEVICE PATROL_FIXTURE_PROFILE FIXTURE_CACHE_DIR \
+  PATROL_ALLOW_MISSING_FIXTURES PATROL_FIXTURE_PREFLIGHT \
+  PATROL_SKIP_BUILD PATROL_SKIP_CLEAN PATROL_SKIP_LOGCAT PATROL_SKIP_SCREENSHOT PATROL_SKIP_ACTIVITY_NUDGE \
   PATROL_CASE_MATRIX_FILE PATROL_CASE_MATRIX_TOOL PATROL_FIXTURE_SLOT_MAP_FILE \
-  APP_PKG TEST_PKG PATROL_RUNNER PATROL_GENERATED_CLASS MAIN_ACTIVITY \
-  ACTIVITY_NUDGE_AFTER ACTIVITY_WAIT_SECONDS APP_APK TEST_APK BASE_LOG_DIR
-if ! declare -p PATROL_TARGETS >/dev/null 2>&1 || \
-    [[ "$(declare -p PATROL_TARGETS 2>/dev/null)" != "declare -a"* ]]; then
-  echo "!! ${CONFIG_FILE} 的必填变量 PATROL_TARGETS 必须是非空 Bash 数组。" >&2
-  exit 2
-fi
-if [[ ${#PATROL_TARGETS[@]} -eq 0 ]]; then
-  echo "!! ${CONFIG_FILE} 的必填变量 PATROL_TARGETS 不能为空。" >&2
-  exit 2
-fi
-
+  PATROL_APP_PKG PATROL_TEST_PKG PATROL_RUNNER PATROL_GENERATED_CLASS PATROL_MAIN_ACTIVITY \
+  PATROL_ACTIVITY_NUDGE_AFTER PATROL_ACTIVITY_WAIT_SECONDS PATROL_APP_APK PATROL_TEST_APK PATROL_BASE_LOG_DIR
 require_one_of() {
   local name="$1"
   shift
@@ -83,17 +82,50 @@ require_one_of() {
   exit 2
 }
 
-require_one_of ROUTE home login register
+require_one_of PATROL_ROUTE home login register
 require_one_of PATROL_FIXTURE any required none
 require_one_of PATROL_DEVICE android
-require_one_of FIXTURE_PREFLIGHT auto always never
-for toggle in ALLOW_MISSING_FIXTURES SKIP_BUILD SKIP_CLEAN SKIP_LOGCAT \
-  SKIP_SCREENSHOT SKIP_ACTIVITY_NUDGE; do
+require_one_of PATROL_FIXTURE_PREFLIGHT auto always never
+for toggle in PATROL_REQUIRE_PROFILE_SHA256 PATROL_ALLOW_MISSING_FIXTURES PATROL_SKIP_BUILD PATROL_SKIP_CLEAN PATROL_SKIP_LOGCAT \
+  PATROL_SKIP_SCREENSHOT PATROL_SKIP_ACTIVITY_NUDGE; do
   require_one_of "${toggle}" 0 1
 done
 
+if [[ -n "${PATROL_FIXTURE_PROFILE_SHA256}" && ! "${PATROL_FIXTURE_PROFILE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "!! PATROL_FIXTURE_PROFILE_SHA256 必须是 64 位小写十六进制 SHA-256。" >&2
+  exit 2
+fi
+if [[ "${PATROL_REQUIRE_PROFILE_SHA256}" == "1" && -z "${PATROL_FIXTURE_PROFILE_SHA256}" ]]; then
+  echo "!! PATROL_REQUIRE_PROFILE_SHA256=1 时必须配置 PATROL_FIXTURE_PROFILE_SHA256。" >&2
+  exit 2
+fi
+
+# 环境文件中的 Patrol 配置全部使用 PATROL_ 前缀。以下局部变量仅供本脚本
+# 内部复用，避免把实现细节再次暴露成另一套外部环境变量。
+ROUTE="${PATROL_ROUTE}"
+ONLY="${PATROL_ONLY}"
+FIXTURE_BASE_URL="${FIXTURE_BASE_URL}"
+FIXTURE_PROFILE="${PATROL_FIXTURE_PROFILE}"
+FIXTURE_PROFILE_SHA256="${PATROL_FIXTURE_PROFILE_SHA256}"
+FIXTURE_CACHE_DIR="${FIXTURE_CACHE_DIR}"
+ALLOW_MISSING_FIXTURES="${PATROL_ALLOW_MISSING_FIXTURES}"
+FIXTURE_PREFLIGHT="${PATROL_FIXTURE_PREFLIGHT}"
+SKIP_BUILD="${PATROL_SKIP_BUILD}"
+SKIP_CLEAN="${PATROL_SKIP_CLEAN}"
+SKIP_LOGCAT="${PATROL_SKIP_LOGCAT}"
+SKIP_SCREENSHOT="${PATROL_SKIP_SCREENSHOT}"
+SKIP_ACTIVITY_NUDGE="${PATROL_SKIP_ACTIVITY_NUDGE}"
+APP_PKG="${PATROL_APP_PKG}"
+TEST_PKG="${PATROL_TEST_PKG}"
+MAIN_ACTIVITY="${PATROL_MAIN_ACTIVITY}"
+ACTIVITY_NUDGE_AFTER="${PATROL_ACTIVITY_NUDGE_AFTER}"
+ACTIVITY_WAIT_SECONDS="${PATROL_ACTIVITY_WAIT_SECONDS}"
+APP_APK="${PATROL_APP_APK}"
+TEST_APK="${PATROL_TEST_APK}"
+BASE_LOG_DIR="${PATROL_BASE_LOG_DIR}"
+
 # E 阶段执行矩阵。PATROL_TIERS 以逗号选择 tier（smoke、offline-flow、fixture），
-# PATROL_FIXTURE 可为 any、required、none；ONLY 仍作为兼容的最终名称正则过滤。
+# PATROL_FIXTURE 可为 any、required、none；PATROL_ONLY 仍作为兼容的最终名称正则过滤。
 CASE_MATRIX_FILE="${PATROL_CASE_MATRIX_FILE}"
 CASE_MATRIX_TOOL="${PATROL_CASE_MATRIX_TOOL}"
 FIXTURE_SLOT_MAP_FILE="${PATROL_FIXTURE_SLOT_MAP_FILE}"
@@ -106,7 +138,21 @@ GENERATED_CLASS="${PATROL_GENERATED_CLASS}"
 
 # 本轮是否已确认该设备会拦截后台启动。首次确认后不再重复等待与提示。
 ROM_BLOCKS_BACKGROUND_START=0
-TARGETS=("${PATROL_TARGETS[@]}")
+
+# 构建必须包含全部 Patrol Dart 入口；PATROL_ONLY / PATROL_TIERS 等仅筛选本轮
+# 实际运行的原生测试方法，不能用来缩小编译入口。
+discover_patrol_targets() {
+  mapfile -t TARGETS < <(
+    find patrol_test -type f -name '*_test.dart' -print | LC_ALL=C sort
+  )
+  if [[ ${#TARGETS[@]} -eq 0 ]]; then
+    echo '!! patrol_test 下未发现 *_test.dart，无法构建 Patrol 测试包。' >&2
+    exit 2
+  fi
+  echo "==> 自动发现 ${#TARGETS[@]} 个 Patrol 测试入口"
+}
+
+discover_patrol_targets
 
 # 一次构建只有一套编译期常量，用例靠 PatrolDartDefines 自行 skip 不匹配的入口。
 if [[ "${ROUTE}" == "login" ]]; then
@@ -128,10 +174,11 @@ fi
 
 # 外部素材（带标签的音频、视频等生成不出来的东西）。
 #
-# FIXTURE_BASE_URL       素材服务地址
-# FIXTURE_PROFILE        profile 名称；与地址一起缺失则依赖素材的用例会失败
-# FIXTURE_PROFILE_SHA256 可选的 profile 内容校验
-# ALLOW_MISSING_FIXTURES 置 1 时改为跳过它们
+# FIXTURE_BASE_URL              素材服务地址（Patrol / Flutter 共用）
+# PATROL_FIXTURE_PROFILE        profile 名称；与地址一起缺失则依赖素材的用例会失败
+# PATROL_FIXTURE_PROFILE_SHA256 可选的 profile 内容校验
+# PATROL_REQUIRE_PROFILE_SHA256 CI 置 1 时强制 profile SHA 非空
+# PATROL_ALLOW_MISSING_FIXTURES 置 1 时改为跳过它们
 #
 # 设备自己拉取，不用 adb push：后者只有 Android 有，iOS 没有对应物。
 # 应用已全局允许明文（network_security_config.xml），走 HTTP 无需额外配置。
@@ -156,7 +203,6 @@ STALE_PACKAGES=(
   androidx.test.services
 )
 
-BASE_LOG_DIR="build/patrol-logs"
 LOG_DIR="${BASE_LOG_DIR}"
 
 PASSED=()
@@ -191,7 +237,18 @@ ensure_patrol_cli() {
 
 check_fixture_protocol_document() {
   echo "==> 校验 fixture Dart 注册表与协议文档同步"
-  dart run tool/generate_fixture_protocol.dart --check
+  # 协议未同步时不能继续：profile 必须按生成后的槽/合同准备，不能凭旧文档猜测。
+  if ! dart run tool/generate_fixture_protocol.dart --check; then
+    cat >&2 <<'EOF'
+!! Fixture 协议文档未同步。
+请先运行：
+  dart run tool/generate_fixture_protocol.dart
+
+生成后请按 docs/测试Fixture协议.md 的“2. patrol 测试”部分，修改
+PATROL_FIXTURE_PROFILE 对应的 profile。
+EOF
+    return 1
+  fi
   dart run tool/generate_patrol_fixture_slots.dart
 }
 
@@ -616,7 +673,7 @@ on_exit() {
 preflight_fixture() {
   case "${FIXTURE_PREFLIGHT}" in
     never)
-      echo "==> 跳过 fixture preflight（FIXTURE_PREFLIGHT=never）"
+      echo "==> 跳过 fixture preflight（PATROL_FIXTURE_PREFLIGHT=never）"
       return 0
       ;;
     auto)
@@ -625,23 +682,28 @@ preflight_fixture() {
     always)
       ;;
     *)
-      echo "!! FIXTURE_PREFLIGHT 只能是 auto、always 或 never：${FIXTURE_PREFLIGHT}" >&2
+      echo "!! PATROL_FIXTURE_PREFLIGHT 只能是 auto、always 或 never：${FIXTURE_PREFLIGHT}" >&2
       return 1
       ;;
   esac
 
   if [[ -z "${FIXTURE_BASE_URL}" || -z "${FIXTURE_PROFILE}" ]]; then
     if [[ "${FIXTURE_PREFLIGHT}" == "auto" && "${ALLOW_MISSING_FIXTURES}" == "1" ]]; then
-      echo "==> 未配置 fixture，且 ALLOW_MISSING_FIXTURES=1：跳过 preflight"
+      echo "==> 未配置 fixture，且 PATROL_ALLOW_MISSING_FIXTURES=1：跳过 preflight"
       return 0
     fi
-    echo "!! fixture preflight 需要 FIXTURE_BASE_URL 与 FIXTURE_PROFILE。" >&2
+    echo "!! fixture preflight 需要 FIXTURE_BASE_URL 与 PATROL_FIXTURE_PROFILE。" >&2
     return 1
   fi
 
   FIXTURE_PREFLIGHT_SLOTS="$(tr ',' '\n' <<<"${FIXTURE_PREFLIGHT_SLOTS}" | sed '/^$/d' | sort -u | paste -sd, -)"
   echo "==> fixture preflight（profile=${FIXTURE_PROFILE}，槽=${FIXTURE_PREFLIGHT_SLOTS}）"
-  if ! FIXTURE_SLOTS="${FIXTURE_PREFLIGHT_SLOTS}" PATROL_ENV_FILE="${CONFIG_FILE}" bash scripts/fixture_fetch.sh; then
+  if ! FIXTURE_BASE_URL="${FIXTURE_BASE_URL}" \
+    FIXTURE_PROFILE="${FIXTURE_PROFILE}" \
+    FIXTURE_PROFILE_SHA256="${FIXTURE_PROFILE_SHA256}" \
+    FIXTURE_CACHE_DIR="${FIXTURE_CACHE_DIR}" \
+    FIXTURE_SLOTS="${FIXTURE_PREFLIGHT_SLOTS}" \
+    FIXTURE_ENV_FILE="/dev/null" bash scripts/fixture_fetch.sh; then
     RUN_STATUS="preflight_failed"
     return 1
   fi
@@ -659,8 +721,8 @@ print_hint() {
     且始终没有 "MainActivity: onCreate"
   - 看关键日志：
       adb logcat -d -s TestEnvironment:V MainActivity:V PatrolJUnitRunner:V PatrolServer:V
-  - 配置项集中在 scripts/patrol.env（从 scripts/patrol.env.example 复制），
-    修改 ONLY / ROUTE / SKIP_BUILD 等参数后再运行脚本
+  - 配置项集中在 scripts/patrol_test.env（从 scripts/test.env.template 复制），
+    修改 PATROL_ONLY / PATROL_ROUTE / PATROL_SKIP_BUILD 等参数后再运行脚本
 EOF
 }
 
@@ -691,7 +753,7 @@ done
 
 if [[ "${#TESTS[@]}" -eq 0 ]]; then
   echo "!! 当前矩阵筛选没有匹配到用例。"
-  echo "   ROUTE=${ROUTE} PATROL_TIERS=${PATROL_TIERS} PATROL_FIXTURE=${PATROL_FIXTURE} PATROL_DEVICE=${PATROL_DEVICE} ONLY=${ONLY}"
+  echo "   PATROL_ROUTE=${ROUTE} PATROL_TIERS=${PATROL_TIERS} PATROL_FIXTURE=${PATROL_FIXTURE} PATROL_DEVICE=${PATROL_DEVICE} PATROL_ONLY=${ONLY}"
   echo "   可用用例："
   printf '   %s\n' "${ALL_TESTS[@]}"
   exit 1

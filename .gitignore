@@ -95,6 +95,7 @@ app.*.map.json
 *.env
 *.env.*
 !*.env.example
+!*.env.template
 credentials.json
 secrets.yaml
 

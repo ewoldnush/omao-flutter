@@ -2,7 +2,7 @@
 ///
 /// profile 只负责把槽绑定到本次运行的实际文件；测试代码始终引用这里的语义槽，
 /// 不直接引用文件名或 URL。
-enum FixtureSlot {
+enum PatrolFixtureSlot {
   resonancePlay02Audio,
   resonancePlay04Audio,
   resonancePlay07Audio,
@@ -37,8 +37,8 @@ class FixtureExpectedField {
   final bool required;
 }
 
-const fixtureContracts = <FixtureSlot, FixtureContract>{
-  FixtureSlot.resonancePlay02Audio: FixtureContract(
+const patrolFixtureContracts = <PatrolFixtureSlot, FixtureContract>{
+  PatrolFixtureSlot.resonancePlay02Audio: FixtureContract(
     extensions: {'mp3', 'm4a', 'wav'},
     description: 'resonance.play.02 的可播放音频，时长不少于 30 秒',
     expectedFields: [
@@ -48,7 +48,7 @@ const fixtureContracts = <FixtureSlot, FixtureContract>{
       ),
     ],
   ),
-  FixtureSlot.resonancePlay04Audio: FixtureContract(
+  PatrolFixtureSlot.resonancePlay04Audio: FixtureContract(
     extensions: {'mp3', 'm4a', 'wav'},
     description: 'resonance.play.04 的可播放音频，时长不少于 30 秒',
     expectedFields: [
@@ -58,7 +58,7 @@ const fixtureContracts = <FixtureSlot, FixtureContract>{
       ),
     ],
   ),
-  FixtureSlot.resonancePlay07Audio: FixtureContract(
+  PatrolFixtureSlot.resonancePlay07Audio: FixtureContract(
     extensions: {'mp3', 'm4a', 'wav'},
     description: 'resonance.play.07 的可播放音频，须与其字幕槽对应',
     expectedFields: [
@@ -68,7 +68,7 @@ const fixtureContracts = <FixtureSlot, FixtureContract>{
       ),
     ],
   ),
-  FixtureSlot.resonancePlay07Subtitle: FixtureContract(
+  PatrolFixtureSlot.resonancePlay07Subtitle: FixtureContract(
     extensions: {'lrc'},
     description: 'resonance.play.07 的 UTF-8 LRC 字幕，须与音频槽对应',
     expectedFields: [

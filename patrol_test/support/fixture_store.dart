@@ -16,7 +16,7 @@ abstract final class FixtureStore {
   ///
   /// 本地临时后端的用法：在素材目录起 `python3 -m http.server 8000`，
   /// Android 真机再加一句 `adb reverse tcp:8000 tcp:8000`，
-  /// 然后传 `FIXTURE_BASE_URL=http://127.0.0.1:8000`（脚本会转成 dart-define）。
+  /// 然后配置 `PATROL_FIXTURE_BASE_URL=http://127.0.0.1:8000`（脚本会转成 dart-define）。
   static const baseUrl = String.fromEnvironment('OMAO_TEST_FIXTURE_BASE_URL');
 
   /// 当前运行选择的 profile 名称，对应 `profiles/<name>.json`。
@@ -32,7 +32,7 @@ abstract final class FixtureStore {
   /// 未配置基地址时是否跳过相关用例。
   ///
   /// **默认 false，即未配置就失败**：素材缺失是环境没准备好，不该悄悄变绿。
-  /// 明知没有素材、只想跑其余用例时，用 `ALLOW_MISSING_FIXTURES=1` 显式选择跳过。
+  /// 明知没有素材、只想跑其余用例时，用 `PATROL_ALLOW_MISSING_FIXTURES=1` 显式选择跳过。
   static const allowMissing = bool.fromEnvironment(
     'OMAO_TEST_ALLOW_MISSING_FIXTURES',
   );
@@ -48,21 +48,21 @@ abstract final class FixtureStore {
   static bool get shouldSkip => !isConfigured && allowMissing;
 
   /// 取回 [slot] 对应的真实文件与 profile 声明的数据期望。
-  static Future<ResolvedFixture> require(FixtureSlot slot) async {
+  static Future<ResolvedFixture> require(PatrolFixtureSlot slot) async {
     if (!isConfigured) {
       throw StateError(
         '需要 fixture 槽 "${slot.name}"，但没有同时配置 '
         'OMAO_TEST_FIXTURE_BASE_URL 与 OMAO_TEST_FIXTURE_PROFILE。\n'
-        '给脚本传 FIXTURE_BASE_URL=<地址>、FIXTURE_PROFILE=<名称>；'
-        '或传 ALLOW_MISSING_FIXTURES=1 显式跳过依赖素材的用例。',
+        '给脚本传 PATROL_FIXTURE_BASE_URL=<地址>、PATROL_FIXTURE_PROFILE=<名称>；'
+        '或传 PATROL_ALLOW_MISSING_FIXTURES=1 显式跳过依赖素材的用例。',
       );
     }
     final profile = await (_profile ??= _loadProfile());
-    final entry = profile.slots[slot];
+    final entry = profile.slots[slot.name];
     if (entry == null) {
       throw StateError(
         'fixture profile "${profile.id}" 未提供槽 "${slot.name}"。'
-        '该槽要求：${fixtureContracts[slot]!.description}',
+        '该槽要求：${patrolFixtureContracts[slot]!.description}',
       );
     }
     _validateExtension(slot, entry.path);
@@ -114,7 +114,7 @@ abstract final class FixtureStore {
   ///
   /// 用例应优先调用本方法，以避免将“测试用例 -> 数据槽”的协议散落在测试代码中。
   static Future<ResolvedFixtureScenario> requireScenario(
-    FixtureScenario scenario,
+    PatrolFixtureScenario scenario,
   ) async {
     final fixtures = await Future.wait(scenario.requiredSlots.map(require));
     return ResolvedFixtureScenario(scenario: scenario, fixtures: fixtures);
@@ -177,9 +177,9 @@ abstract final class FixtureStore {
     return sha256.convert(await file.readAsBytes()).toString();
   }
 
-  static void _validateExtension(FixtureSlot slot, String filePath) {
+  static void _validateExtension(PatrolFixtureSlot slot, String filePath) {
     final extension = p.extension(filePath).replaceFirst('.', '').toLowerCase();
-    final contract = fixtureContracts[slot]!;
+    final contract = patrolFixtureContracts[slot]!;
     if (!contract.extensions.contains(extension)) {
       throw StateError(
         'fixture 槽 "${slot.name}" 不接受 .$extension 文件；'
@@ -208,7 +208,7 @@ class ResolvedFixture {
 
   /// profile 声明并已校验的内容 SHA-256，用于运行诊断与归档。
   final String sha256;
-  final FixtureSlot slot;
+  final PatrolFixtureSlot slot;
   final String profileId;
   final Map<String, Object?> expected;
 }
@@ -222,10 +222,10 @@ class ResolvedFixtureScenario {
          for (final fixture in fixtures) fixture.slot: fixture,
        });
 
-  final FixtureScenario scenario;
-  final Map<FixtureSlot, ResolvedFixture> _fixtures;
+  final PatrolFixtureScenario scenario;
+  final Map<PatrolFixtureSlot, ResolvedFixture> _fixtures;
 
-  ResolvedFixture operator [](FixtureSlot slot) {
+  ResolvedFixture operator [](PatrolFixtureSlot slot) {
     final fixture = _fixtures[slot];
     if (fixture == null) {
       throw StateError('场景 "${scenario.name}" 未声明槽 "${slot.name}"。');

@@ -8,7 +8,7 @@ import '../support/semantics_ids.dart';
 /// 阶段二 A 组：登录页锚点。
 ///
 /// 需要用 `OMAO_DEBUG_ROUTE=login` 构建，与主页组不是同一次构建。
-/// 用 `ROUTE=login bash scripts/patrol_test.sh` 跑。
+/// 配置 `PATROL_ROUTE=login` 后运行 `bash scripts/patrol_test.sh`。
 void main() {
   final skipUnlessLogin = !PatrolDartDefines.launchesLogin;
 

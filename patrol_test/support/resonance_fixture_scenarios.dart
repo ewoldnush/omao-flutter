@@ -14,7 +14,7 @@ import 'fixture_store.dart';
 abstract final class ResonanceFixtureScenarios {
   static Future<PreparedResonanceFixture> preparePlayback(
     ProviderContainer container,
-    FixtureScenario scenario,
+    PatrolFixtureScenario scenario,
   ) async {
     final fixtures = await FixtureStore.requireScenario(scenario);
     final plan = ResonanceFixturePlan.forScenario(scenario);
@@ -128,28 +128,28 @@ class ResonanceFixturePlan {
   });
 
   final FixturePreparationMode mode;
-  final FixtureSlot audioSlot;
-  final FixtureSlot? subtitleSlot;
+  final PatrolFixtureSlot audioSlot;
+  final PatrolFixtureSlot? subtitleSlot;
   final String? subtitleFormat;
 
-  static const _plans = <FixtureScenario, ResonanceFixturePlan>{
-    FixtureScenario.resonancePlay02: ResonanceFixturePlan(
+  static const _plans = <PatrolFixtureScenario, ResonanceFixturePlan>{
+    PatrolFixtureScenario.resonancePlay02: ResonanceFixturePlan(
       mode: FixturePreparationMode.directDb,
-      audioSlot: FixtureSlot.resonancePlay02Audio,
+      audioSlot: PatrolFixtureSlot.resonancePlay02Audio,
     ),
-    FixtureScenario.resonancePlay04: ResonanceFixturePlan(
+    PatrolFixtureScenario.resonancePlay04: ResonanceFixturePlan(
       mode: FixturePreparationMode.directDb,
-      audioSlot: FixtureSlot.resonancePlay04Audio,
+      audioSlot: PatrolFixtureSlot.resonancePlay04Audio,
     ),
-    FixtureScenario.resonancePlay07: ResonanceFixturePlan(
+    PatrolFixtureScenario.resonancePlay07: ResonanceFixturePlan(
       mode: FixturePreparationMode.directDb,
-      audioSlot: FixtureSlot.resonancePlay07Audio,
-      subtitleSlot: FixtureSlot.resonancePlay07Subtitle,
+      audioSlot: PatrolFixtureSlot.resonancePlay07Audio,
+      subtitleSlot: PatrolFixtureSlot.resonancePlay07Subtitle,
       subtitleFormat: 'lrc',
     ),
   };
 
-  static ResonanceFixturePlan forScenario(FixtureScenario scenario) {
+  static ResonanceFixturePlan forScenario(PatrolFixtureScenario scenario) {
     final plan = _plans[scenario];
     if (plan == null) {
       throw StateError('共振领域尚未登记 fixture 场景 "${scenario.name}" 的准备计划。');

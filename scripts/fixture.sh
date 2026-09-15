@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 管理 Patrol 外部 fixture：写回文件 SHA、校验 profile、提供本地 HTTP 服务。
+# 管理外部 fixture：写回文件 SHA、校验 profile、提供本地 HTTP 服务。
 #
 #   bash scripts/fixture.sh                  # hash -> verify -> serve（前台，Ctrl-C 退出）
 #   bash scripts/fixture.sh hash              # 只写回当前 profile 的文件 SHA
@@ -14,7 +14,7 @@ set -euo pipefail
 
 # =============================================================================
 # 运行环境与命令参数
-# 统一读取 patrol.env，并解析本次要操作的 profile。
+# 读取共享 fixture env（或 FIXTURE_ENV_FILE），并解析本次要操作的 profile。
 # =============================================================================
 CALLER_DIR="$(pwd -P)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,14 +23,14 @@ cd "$ROOT"
 COMMAND="${1:-start}"
 if [[ "$#" -gt 0 ]]; then shift; fi
 PROFILE_ARGUMENT="${1:-}"
-CONFIG_FILE="${PATROL_ENV_FILE:-scripts/patrol.env}"
+CONFIG_FILE="${FIXTURE_ENV_FILE:-scripts/fixture.env}"
 if [[ -f "${CONFIG_FILE}" ]]; then
   # shellcheck source=/dev/null
   source "${CONFIG_FILE}"
 fi
 
 FIXTURE_DIR="${FIXTURE_DIR:-test_fixtures}"
-FIXTURE_PROFILE="${FIXTURE_PROFILE:-developer-local}"
+FIXTURE_PROFILE="${FIXTURE_PROFILE:-${FLUTTER_FIXTURE_PROFILE:-flutter-developer-local}}"
 
 # =============================================================================
 # 命令与输入预检

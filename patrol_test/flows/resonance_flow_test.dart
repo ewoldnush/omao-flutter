@@ -884,7 +884,7 @@ void main() {
       final container = context.container;
       final prepared = await ResonanceFixtureScenarios.preparePlayback(
         container,
-        FixtureScenario.resonancePlay02,
+        PatrolFixtureScenario.resonancePlay02,
       );
 
       await ResonanceActions.openEntryAndWaitPlaying(
@@ -935,7 +935,7 @@ void main() {
       final container = context.container;
       final prepared = await ResonanceFixtureScenarios.preparePlayback(
         container,
-        FixtureScenario.resonancePlay04,
+        PatrolFixtureScenario.resonancePlay04,
       );
 
       await ResonanceActions.openEntryAndWaitPlaying(
@@ -980,7 +980,7 @@ void main() {
       final container = context.container;
       final prepared = await ResonanceFixtureScenarios.preparePlayback(
         container,
-        FixtureScenario.resonancePlay07,
+        PatrolFixtureScenario.resonancePlay07,
       );
       expect(prepared.subtitlePath, isNotNull, reason: '字幕场景必须准备 LRC 文件');
 

@@ -1,0 +1,31 @@
+{
+  "id": "这里改成环境变量中对应的FIXTURE_PROFILE：flutter-developer-local/flutter-developer-local",
+  "schemaVersion": 1,
+  "slots": {
+    "resonancePlay02Audio": {
+      "path": "media/resonance-playback.mp3",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expected": {"minimumDurationSeconds": 30}
+    },
+    "resonancePlay04Audio": {
+      "path": "media/resonance-playback.mp3",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expected": {"minimumDurationSeconds": 30}
+    },
+    "resonancePlay07Audio": {
+      "path": "media/resonance-playback.mp3",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expected": {"minimumDurationSeconds": 30}
+    },
+    "resonancePlay07Subtitle": {
+      "path": "text/resonance-playback.lrc",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expected": {
+        "lines": ["替换为真实字幕文本"],
+        "cues": [
+          {"atMs": 0, "text": "替换为真实字幕文本"}
+        ]
+      }
+    }
+  }
+}

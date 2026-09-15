@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # 按 fixture profile 拉取并校验主机侧缓存。
 #
-# 供 flutter test 前的 CI 步骤使用：普通测试从本地缓存读取真实字节，避免每条
-# 用例各自联网。Patrol 不依赖此脚本，仍由设备端 FixtureStore 拉取同一 profile。
+# 供 flutter test 前的 CI 步骤使用。profile 是运行器专属的槽映射，实际字节按
+# SHA-256 存入共享 blob 缓存，因此 Flutter 与 Patrol profile 可复用同一素材。
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-CONFIG_FILE="${PATROL_ENV_FILE:-scripts/patrol.env}"
+CONFIG_FILE="${FIXTURE_ENV_FILE:-scripts/fixture.env}"
 if [[ -f "${CONFIG_FILE}" ]]; then
   # shellcheck source=/dev/null
   source "${CONFIG_FILE}"
 fi
 
 FIXTURE_CACHE_DIR="${FIXTURE_CACHE_DIR:-build/test-fixtures}"
+FIXTURE_PROFILE="${FIXTURE_PROFILE:-${FLUTTER_FIXTURE_PROFILE:-}}"
 # 逗号分隔的本轮必需槽；留空时保持兼容行为，校验 profile 的全部槽。
 FIXTURE_SLOTS="${FIXTURE_SLOTS:-}"
 
@@ -68,9 +69,11 @@ if not isinstance(profile, dict) or profile.get('id') != profile_name:
 if profile.get('schemaVersion') != 1 or not isinstance(profile.get('slots'), dict):
     raise SystemExit('!! profile schemaVersion 或 slots 不合法')
 
-profile_dir = root / profile_name
-profile_dir.mkdir(parents=True, exist_ok=True)
-(profile_dir / 'profile.json').write_bytes(profile_bytes)
+profiles_dir = root / 'profiles'
+blobs_dir = root / 'blobs'
+profiles_dir.mkdir(parents=True, exist_ok=True)
+blobs_dir.mkdir(parents=True, exist_ok=True)
+(profiles_dir / f'{profile_name}.json').write_bytes(profile_bytes)
 
 selected_slots = {slot.strip() for slot in requested_slots.split(',') if slot.strip()}
 if selected_slots:
@@ -95,11 +98,7 @@ for slot, entry in entries:
     if not isinstance(expected_sha, str) or len(expected_sha) != 64 or any(c not in '0123456789abcdef' for c in expected_sha):
         raise SystemExit(f'!! 槽 {slot!r} 的 sha256 不合法')
 
-    target = (profile_dir / 'files' / path).resolve()
-    try:
-        target.relative_to(profile_dir.resolve())
-    except ValueError:
-        raise SystemExit(f'!! 槽 {slot!r} 的 path 逃出了缓存目录')
+    target = blobs_dir / expected_sha
 
     if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == expected_sha:
         print(f'  ✓ cache {slot}: {relative_path}')
@@ -120,5 +119,6 @@ for slot, entry in entries:
 
 print(f'==> fixture profile: {profile_name}')
 print(f'    profile sha256: {profile_sha}')
-print(f'    主机缓存: {profile_dir}')
+print(f'    profile 缓存: {profiles_dir / (profile_name + ".json")}')
+print(f'    共享 blob 缓存: {blobs_dir}')
 PY

@@ -1,8 +1,8 @@
 # Fixture 协议层
 
-这里是外部真实测试素材的**共享、纯 Dart 注册表**：不发网络请求、不访问设备文件系统、不依赖 Patrol 或业务模块。普通 `test/` 与 `patrol_test/` 都依赖这里，但彼此不依赖。
+这里是外部真实测试素材的**共享、纯 Dart 协议核心**：不发网络请求、不访问设备文件系统、不依赖业务模块。普通 `test/` 与 `patrol_test/` 共享 profile 格式和按 SHA 缓存的素材，但各自拥有独立的槽与场景注册表。
 
-`FixtureSlot`、`FixtureScenario` 和 `fixtureContracts` 是唯一事实源；[`docs/测试Fixture协议.md`](../../docs/测试Fixture协议.md) 的“已开放场景”和“数据槽合同”由它们自动生成。真实文件本身不进仓库，profile 只负责把已经注册的槽绑定到本次运行的文件。
+Patrol 使用 `PatrolFixtureSlot` / `PatrolFixtureScenario`；Flutter 使用 `FlutterFixtureSlot` / `FlutterFixtureScenario`。真实文件本身不进仓库；两个 profile 可以把各自槽绑定到相同 `path` 和 SHA。
 
 测试数据不进入代码仓库。
 
@@ -50,6 +50,10 @@ flowchart LR
 ```text
 profile JSON
   -> 本目录：FixtureProfile / FixtureSlot / FixtureScenario（纯协议与注册表）
+  -> scripts/fixture_fetch.sh（主机侧下载、SHA 校验和缓存）
+  -> test/support/fixture_test_store.dart（普通 Flutter 测试读取主机缓存）
+  -> test/support/*_fixture_scenarios.dart（普通测试的临时导入与业务关联）
+  -> test/real_fixtures/（普通 Dart / Widget 断言）
   -> patrol_test/support/fixture_store.dart（下载、SHA 校验、缓存）
   -> patrol_test/support/fixtures/（复制到用户目录）
   -> patrol_test/support/*_fixture_scenarios.dart（业务入库与关联）
@@ -61,6 +65,23 @@ profile JSON
 ```dart
 import '../../test_support/fixtures/fixture_protocol.dart';
 ```
+
+普通 Flutter 测试和 Patrol 只共享 `FixtureProfile`、`FixtureProfileEntry`、`FixtureContract` 与 blob 缓存格式，不能引用对方的槽、场景或 `support/` 实现。普通测试运行前使用：
+
+```bash
+# scripts/fixture.env
+FIXTURE_BASE_URL="<素材服务地址>"
+FLUTTER_FIXTURE_PROFILE="flutter-developer-local"
+
+# scripts/flutter_test.env
+FLUTTER_FIXTURE_TEST_PATHS="test/real_fixtures/resonance"
+
+# 项目根目录
+bash scripts/flutter_fixture_test.sh
+```
+
+脚本从所选测试路径关联的 `FlutterFixtureScenario` 自动推导 `FIXTURE_SLOTS`，调用 `fixture_fetch.sh` 准备
+`build/test-fixtures/profiles/<profile>.json` 与共享的 `build/test-fixtures/blobs/<sha256>`，再只运行 `real-fixture` tag。测试代码不维护文件路径、URL 或 SHA。
 
 内部实现文件可调整，但 `FixtureProfile`、`FixtureProfileEntry`、`FixtureSlot`、`FixtureContract`、`FixtureExpectedField`、`fixtureContracts` 和 `FixtureScenario` 通过该入口保持可用。
 
@@ -116,11 +137,22 @@ import '../../test_support/fixtures/fixture_protocol.dart';
 3. 仅为文档中已有的槽填写或修改：
 
    ```json
-   {
-     "path": "media/example.mp3",
-     "sha256": "<64 位小写十六进制 SHA-256>",
-     "expected": {}
-   }
+    "slots": {
+        "<fixture协议中的槽ID>": {
+          "path": "<文件路径>",
+          "sha256": "<文件hash>",
+          "expected": {
+            "minimumDurationSeconds": 30
+          }
+        },
+        "<fixture协议中的槽ID>": {
+          "path": "<文件路径>",
+          "sha256": "<文件hash>",
+          "expected": {
+            "minimumDurationSeconds": 30
+          }
+        }
+      }
    ```
 
    多个槽可以指向同一文件；是否复用由 profile 决定，而不是测试代码决定。
@@ -134,6 +166,38 @@ import '../../test_support/fixtures/fixture_protocol.dart';
 5. 本地调试时运行 `bash scripts/fixture.sh serve`，并配置环境变量 `FIXTURE_BASE_URL` 和 `FIXTURE_PROFILE`（见对应文档）
 
 如果发现需要新槽、不同文件数、不同格式或新的 `expected` 字段，不要直接把未知字段/槽塞进 profile：先按“编写新的真实素材测试能力”修改 Dart 注册表并生成文档。
+
+
+<br>
+
+### Profile 模板
+
+可提交的模板在 [`profile_templates/`](profile_templates/)；实际 profile 和素材仍放在
+被忽略的 `test_fixtures/`。两份模板使用同一组示例 `path`，表示 Patrol 与 Flutter
+可共享素材文件，但只能各自保留自己的槽。将模板复制到 fixture 数据目录下并配置需要测试的数据
+
+```bash
+mkdir -p test_fixtures/profiles
+cp test_support/fixtures/profile_templates/flutter-developer-local.template.json \
+  test_fixtures/profiles/flutter-developer-local.json
+cp test_support/fixtures/profile_templates/patrol-developer-local.template.json \
+  test_fixtures/profiles/patrol-developer-local.json
+
+# 放入 media/resonance-playback.mp3 和 text/resonance-playback.lrc 后，写回真实 SHA。
+FIXTURE_ENV_FILE=scripts/fixture.env bash scripts/fixture.sh hash \
+  profiles/flutter-developer-local.json
+FIXTURE_ENV_FILE=scripts/fixture.env FIXTURE_PROFILE=patrol-developer-local \
+  bash scripts/fixture.sh hash profiles/patrol-developer-local.json
+```
+
+`expected.lines` 与 `expected.cues` 必须改为实际 LRC 内容；全零 SHA 只用于模板，
+不能用于测试运行。
+
+`PATROL_FIXTURE_PROFILE_SHA256` 与 `FLUTTER_FIXTURE_PROFILE_SHA256` 都是最终 profile
+JSON 的 `sha256sum` 首列。开发机可留空；非空时运行入口会校验它。CI 分别设置
+`PATROL_REQUIRE_PROFILE_SHA256=1` 或 `FLUTTER_REQUIRE_PROFILE_SHA256=1` 后，对应 SHA
+必须非空。
+
 
 <br>
 <br>
@@ -149,5 +213,3 @@ flutter test test/fixtures/fixture_profile_test.dart
 ```
 
 `scripts/patrol_test.sh` 会在构建前执行 `--check`。因此 Dart 注册表更新后遗漏文档生成时，本地 Patrol 和使用该脚本的 CI 都会在连接设备前失败。
-
-

@@ -1,8 +1,8 @@
 # 测试 Fixture 协议
 
-本文档是外部测试数据的公开配置说明。准备 `test_fixtures/profiles/<profile>.json` 先按本表选择场景和数据槽，再在 profile 中将槽绑定为实际文件。
+本文档是 **Patrol** 外部测试数据的公开配置说明。Patrol 与普通 Flutter 测试使用独立 profile、槽和场景注册表；两边可将不同槽绑定到同一 `path`/SHA，从而共用同一份素材。
 
-机器执行的唯一注册表在顶层共享目录 `test_support/fixtures/`；普通 `test/` 与 `patrol_test/` 都只通过 `fixture_protocol.dart` 导入该协议，二者互不依赖。本文第 2、3 节由该 Dart 注册表自动生成。
+Patrol 的唯一注册表在 `test_support/fixtures/fixture_protocol.dart`；普通 `test/` 使用 `flutter_fixture_protocol.dart`，二者互不引用。本文第 2、3 节分别由 Patrol 与 Flutter 注册表自动生成。
 
 <br>
 <br>
@@ -20,14 +20,14 @@
 
 profile 不填写用例名。用例与槽的关系由本协议固定，避免某个环境配置悄悄改变测试输入结构。
 
-<!-- GENERATED: fixture-protocol:start -->
-> 此区块由 `test_support/fixtures/` 中的 Dart 注册表自动生成；请勿手改。
+
+## 2. patrol 测试
+
+<!-- GENERATED: patrol-fixture-protocol:start -->
+> 此区块由 `Patrol` Dart 注册表自动生成；请勿手改。
 > 更新命令：`dart run tool/generate_fixture_protocol.dart`；CI 校验：加 `--check`。
 
-<br>
-<br>
-
-## 2. 已开放场景
+### 2.1 已开放场景
 
 | 场景 ID | 测试用例 | 类型 | 必需数据槽 | 目的 |
 |---|---|---|---|---|
@@ -35,10 +35,7 @@ profile 不填写用例名。用例与槽的关系由本协议固定，避免某
 | `resonancePlay04` | `resonance.play.04` | 单文件 | `resonancePlay04Audio` | 真实音频播放时的进度拖动。 |
 | `resonancePlay07` | `resonance.play.07` | 多文件 | `resonancePlay07Audio`、`resonancePlay07Subtitle` | 同时导入音频与字幕，验证字幕关联和播放页字幕显示。 |
 
-<br>
-<br>
-
-## 3. 数据槽合同
+### 2.2 数据槽合同
 
 | 槽 ID | 文件数 | 文件要求 | profile `expected` 字段 |
 |---|---:|---|---|
@@ -47,11 +44,34 @@ profile 不填写用例名。用例与槽的关系由本协议固定，避免某
 | `resonancePlay07Audio` | 1 | `mp3`、`m4a`、`wav`；resonance.play.07 的可播放音频，须与其字幕槽对应。 | `minimumDurationSeconds`（可选，音频时长下限（秒）） |
 | `resonancePlay07Subtitle` | 1 | `lrc`；resonance.play.07 的 UTF-8 LRC 字幕，须与音频槽对应。 | `lines`（必填，预期展示的字幕文本数组）<br>`cues`（可选，按时间点断言的 [{atMs, text}] 数组） |
 
-数据槽不以“可复用媒体能力”命名，也不预留没有测试用例归属的通用槽。新增测试能力时，先在 Dart 注册表中新增最小槽和场景，再生成本文档，最后准备 profile。
-<!-- GENERATED: fixture-protocol:end -->
+数据槽不以“可复用媒体能力”命名，也不预留没有测试用例归属的通用槽。新增测试能力时，先在对应 Dart 注册表中新增最小槽和场景，再生成本文档，最后准备 profile。
+<!-- GENERATED: patrol-fixture-protocol:end -->
 
 <br>
 <br>
+
+## 3. Flutter 测试
+
+<!-- GENERATED: flutter-fixture-protocol:start -->
+> 此区块由 `Flutter` Dart 注册表自动生成；请勿手改。
+> 更新命令：`dart run tool/generate_fixture_protocol.dart`；CI 校验：加 `--check`。
+
+### 3.1 已开放场景
+
+| 场景 ID | 测试路径 | 类型 | 必需数据槽 | 目的 |
+|---|---|---|---|---|
+| `resonancePlayback` | `test/real_fixtures/resonance` | 多文件 | `resonancePlaybackAudio`、`resonancePlaybackSubtitle` | 真实音频、字幕经正式文件存储与共振 repository 导入。 |
+
+### 3.2 数据槽合同
+
+| 槽 ID | 文件数 | 文件要求 | profile `expected` 字段 |
+|---|---:|---|---|
+| `resonancePlaybackAudio` | 1 | `mp3`、`m4a`、`wav`；共振领域真实导入与播放准备使用的音频。 | `minimumDurationSeconds`（可选，音频时长下限（秒）） |
+| `resonancePlaybackSubtitle` | 1 | `lrc`；与共振测试音频关联的 UTF-8 LRC 字幕。 | `lines`（必填，预期字幕文本数组）<br>`cues`（可选，按时间点断言的 [{atMs, text}] 数组） |
+
+数据槽不以“可复用媒体能力”命名，也不预留没有测试用例归属的通用槽。新增测试能力时，先在对应 Dart 注册表中新增最小槽和场景，再生成本文档，最后准备 profile。
+<!-- GENERATED: flutter-fixture-protocol:end -->
+
 
 ## 4. Profile 写法
 
@@ -132,6 +152,55 @@ final subtitle = fixtures[FixtureSlot.resonancePlay07Subtitle];
 
 协议实现的目录职责和稳定 Dart 导入方式见 [`test_support/fixtures/README.md`](../test_support/fixtures/README.md)。
 
+### 普通 Flutter 测试
+
+普通测试不下载文件，也不直接读取 profile 路径。CI 或开发者先用
+`fixture_fetch.sh` 将所选场景的槽下载到主机缓存，再由
+`FixtureTestStore` 和领域准备器复制进本条测试独占的临时 imports 目录：
+
+```dart
+final prepared = await ResonanceFixtureScenarios.preparePlayback(
+  fixtureStore: FixtureTestStore(FixtureTestStoreConfig.fromEnvironment()),
+  scenario: FlutterFixtureScenario.resonancePlayback,
+  repository: repository,
+  importDirectory: imports,
+);
+```
+
+因此编写真实素材测试时只做两件事：引用已经注册的 `FlutterFixtureScenario`，并断言
+`prepared` 或正式业务状态；不得在测试中填写 profile 名、文件路径、URL 或 SHA。
+
+执行入口会从 env 文件中的场景配置自动推导数据槽。先在
+`scripts/fixture.env`（或 `FIXTURE_ENV_FILE` 指向的文件）配置数据来源：
+
+```bash
+FIXTURE_BASE_URL="<素材服务地址>"
+FLUTTER_FIXTURE_PROFILE="flutter-developer-local"
+# 本地可留空；非空时校验 profile JSON。
+FLUTTER_FIXTURE_PROFILE_SHA256=""
+# CI 设为 1 时强制要求上面的 SHA。
+FLUTTER_REQUIRE_PROFILE_SHA256="0"
+FIXTURE_CACHE_DIR="build/test-fixtures"
+```
+
+再在 `scripts/flutter_test.env`（或 `TEST_ENV_FILE` 指向的文件）配置执行范围：
+
+```bash
+# 通过测试文件或目录选择；脚本自动推导场景和数据槽。
+FLUTTER_FIXTURE_TEST_PATHS="test/real_fixtures/resonance"
+```
+
+随后直接运行：
+
+```bash
+bash scripts/flutter_fixture_test.sh
+```
+
+`FLUTTER_FIXTURE_TEST_PATHS` 留空会执行全部带 `real-fixture` tag 的普通测试，因而
+profile 必须覆盖所有已注册场景；填写路径时，脚本只准备其在 Flutter 场景注册表中关联的
+槽。路径没有关联场景、路径不存在、或 profile 缺少对应槽都会失败。
+脚本不启动 adb、不依赖 Patrol。
+
 <br>
 <br>
 
@@ -142,3 +211,11 @@ final subtitle = fixtures[FixtureSlot.resonancePlay07Subtitle];
 - **一个测试需要多个文件**：为该用例场景列出全部最小输入槽；profile 分别绑定这些槽。
 - **新增测试能力**：先更新 Dart 槽/场景注册表和其单元测试，再运行协议生成器，最后准备 profile；不能只在 profile 中凭空添加用例名。
 - **变更数据结构**：新建 profile ID；CI 用 profile SHA 锁定其内容。
+
+### 普通测试与数据准备的协作顺序
+
+1. **编写测试能力**：先注册专属 `FixtureSlot` 与 `FixtureScenario`，更新协议单测和本文档；测试代码只通过场景与普通测试侧领域准备器取数据。
+2. **准备数据**：数据维护者按本协议在 `test_fixtures/profiles/<profile>.json` 中把已注册槽绑定到实际 `path`、SHA 和 `expected`，运行 `bash scripts/fixture.sh hash`、`verify`。
+3. **运行测试**：用 `scripts/flutter_fixture_test.sh` 按场景下载、校验并执行；脚本通过 `tool/fixture_scenario_slots.dart` 从注册表推导槽，避免维护第二份“测试到文件”的映射。
+
+没有注册槽时，profile 中的未知槽可为未来版本预先保留，但当前测试不会引用它；不能以 profile 路径或文件名代替注册。

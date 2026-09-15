@@ -162,7 +162,7 @@ abstract final class PatrolAppLauncher {
     return container;
   }
 
-  /// 启动 App 并停在注册页，需构建时带 `ROUTE=register`。
+  /// 启动 App 并停在注册页，需配置 `PATROL_ROUTE=register`。
   ///
   /// 注册是唯一真正串起「验证码 → 设置密码」的链路：登录流在验证码页成功后
   /// 直接 `goNamed(home)`，不会走到设置密码。

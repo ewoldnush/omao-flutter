@@ -7,7 +7,7 @@ const _outputPath = 'scripts/patrol_fixture_slots.json';
 
 /// 生成执行脚本消费的 fixture case -> slot 映射。
 ///
-/// 场景和槽的唯一事实源仍是 `FixtureScenario`；执行矩阵只引用 case ID，
+/// 场景和槽的唯一事实源仍是 `PatrolFixtureScenario`；执行矩阵只引用 case ID，
 /// 不得重复维护 fixtureSlots。
 void main(List<String> arguments) {
   final checkOnly = arguments.length == 1 && arguments.single == '--check';
@@ -20,7 +20,7 @@ void main(List<String> arguments) {
   }
 
   final cases = <String, List<String>>{};
-  for (final scenario in FixtureScenario.values) {
+  for (final scenario in PatrolFixtureScenario.values) {
     final slots = scenario.requiredSlots.map((slot) => slot.name).toList();
     for (final caseId in scenario.caseIds) {
       if (cases.containsKey(caseId)) {
