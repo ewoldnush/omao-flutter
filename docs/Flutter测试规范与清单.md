@@ -86,7 +86,22 @@ core.storage.media-path.legacy-resolves
 “页面能打开”不等于业务合同已覆盖；只有数据、状态或对外输出被断言才可标记为 ✅。
 
 
-## 1.3 测试支撑约定
+## 1.3 测试层级与职责
+
+每层只验证自己最擅长的事实。不要把所有边界条件放进一条巨大的页面测试，也不要只用纯单测
+而遗漏 Provider、数据库和展示层之间的连接。
+
+| 层级 | 运行对象 | 验证内容 | 例子 |
+|---|---|---|---|
+| Domain 单测 | 纯 Dart 模型/服务 | 规则、转换、边界值 | 强度归一化、排序、表单校验、权限计算 |
+| Data/Repository 集成测试 | 真实 DAO + 内存数据库，或 repository + fake API | 存取、映射、失败处理、用户隔离 | 保存波形、消息已读、媒体合集关系 |
+| Provider/Service 测试 | `ProviderContainer` + fake 依赖 | 状态迁移和副作用编排 | 登录态、播放列表、BLE 信号优先级 |
+| Widget 测试 | 单页/组件 + Provider override | 用户可见结果与可访问性语义 | 错误提示、空态、列表项目、按钮 enabled |
+| Feature 流程测试 | 少量真实 Flutter 层串联 | 跨层业务结果 | 创建合集→读回列表；编辑波形→写入 payload |
+| 输出契约测试 | 真实编码/服务 + 记录器 | 对外 payload、消息、调用顺序 | BLE 五字节包、Unity bridge 消息、API 请求体 |
+
+
+## 1.4 测试支撑约定
 
 `test/` `test/support` 存放只供测试使用的基础设施，生产代码不得引用。新增测试优先复用以下工具，避免重复创建资源或遗漏释放：
 
@@ -122,33 +137,33 @@ core.storage.media-path.legacy-resolves
 |---|---|---|---|---|
 | `core.storage.media-path.relative.preserves` | 导入目录及其子目录的绝对路径转换为可持久化的相对路径，且可无损还原 | Domain | ✅ | `test/core/storage/media_path_resolver_test.dart` |
 | `core.storage.media-path.legacy.resolves` | 旧版仅存文件名的字幕路径仍能在历史子目录中被找到 | Domain + 临时目录 | ✅ | 同上 |
+| `core.storage.media-path.flat-file.preserves-name` | imports 根目录下的媒体文件仅存文件名，resolve 时可还原为绝对路径 | Domain | ✅ | 同上 |
+| `core.storage.media-path.resolve.restores-subdirectory` | 带子目录的相对路径 resolve 后指向 imports 下正确绝对路径 | Domain | ✅ | 同上 |
 | `core.storage.user-root.switches` | 登录用户切换后使用新的用户根目录和对应数据库，不继续读取前一用户数据 | Service + 真实临时目录/SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
+| `core.database.user.isolates-records` | 不同用户的数据库、存储路径和查询结果互不串数据 | Service + 独立真实 SQLite | ✅ | 同上 |
+| `core.storage.user-purge.deletes-root` | 账号注销时 `UserStorageNotifier.clear(deleteCurrentUserData: true)` 删除对应用户根目录 | Service + 临时目录 | ✅ | 同上 |
 | `core.database.waveform.save.persists-keyframes` | 写入波形主记录和关键帧后可按 id/频道完整读回，关键帧按时间排序 | DAO + 内存 Drift | ✅ | `test/core/database/controller_dao_test.dart` |
 | `core.database.waveform.delete.cleans-dependents` | 删除波形后关键帧与常用槽位均不得残留，避免后续读到失效关联数据 | DAO/Repository + 内存 Drift | ✅ | 同上 |
-| `core.database.user.isolates-records` | 不同用户的数据库、存储路径和查询结果互不串数据 | Service + 独立真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
 | `core.database.migration.upgrades-schema` | 旧版本数据库升级后表、字段和关键数据仍可用 | Migration 集成 | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.network.error.maps-omao-exception` | HTTP 超时、服务端 msg、业务 code 与未知异常统一转换为可展示的应用错误 | Client/Domain | ✅ | `test/core/error/omao_exception_test.dart` |
+| `core.error.display-maps-known-error` | 已知异常映射为稳定、面向用户的错误提示文案；未知对象有固定兜底提示 | Domain | ✅ | 同上 |
 | `core.network.request.serializes-payload` | 请求方法、路径、查询参数和 JSON body 与 API 合同一致；空响应和非法 JSON 明确失败 | Client + fake HTTP | ✅ | `test/core/network/api_client_test.dart` |
 | `core.router.startup.resolves-route` | 登录态变化后，受保护页、认证页和注册/协议/隐私例外进入预期 Flutter 路由 | Router/Widget + Riverpod harness | ✅ | `test/core/router/app_router_test.dart` |
-| `core.router.unknown-in-app.retains-current-route` | App 内部导航到非法或不存在的路由时，保留当前有效页面，不进入默认错误页 | Router/Widget + Riverpod harness | ✅ | `test/core/router/app_router_test.dart` |
+| `core.router.unknown-in-app.retains-current-route` | App 内部导航到非法或不存在的路由时，保留当前有效页面，不进入默认错误页 | Router/Widget + Riverpod harness | ✅ | 同上 |
 | `core.startup.unity-prewarm.degrades-silently` | Unity 启动预热失败后静默降级，不阻断登录/主页流程，也不对未进入剧情的用户显示错误 | Widget + mock channel | ✅ | `test/core/startup/startup_failure_recovery_test.dart` |
 | `core.startup.cleanup.failure-degrades` | 临时文件清理 Provider 异常时记录并降级为成功完成，不阻断应用后续启动；正式 imports 的保护由 cleanup 合同覆盖 | Provider + fake cleanup service | ✅ | `test/core/startup/startup_artifact_cleanup_test.dart` |
+| `core.startup.cleanup.removes-temp-only` | `StartupArtifactCleanupService` 冷启动只删临时 artifact 与 file_picker 缓存，不触碰用户 imports 正式媒体 | Service + 临时目录 | ✅ | 同上 |
 | `core.startup.failure.retries-do-not-repeat-unity-initialization` | 同一启动会话重复请求 Unity 预热时复用首次 Future；成功或失败后都不重复调用原生初始化 | Service | ✅ | `test/core/startup/startup_bootstrap_test.dart` |
-| `core.startup.failure.unity-init-error-degrades-once` | Unity 初始化首次失败后静默降级；同一启动会话后续请求复用已完成的失败结果，不重复调用原生初始化 | Service | ✅ | `test/core/startup/startup_bootstrap_test.dart` |
+| `core.startup.failure.unity-init-error-degrades-once` | Unity 初始化首次失败后静默降级；同一启动会话后续请求复用已完成的失败结果，不重复调用原生初始化 | Service | ✅ | 同上 |
 | `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
 | `core.bluetooth.protocol.boundary-payload.matches-baseline` | 边界强度值的双通道 BLE payload 保持字节级基线兼容 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_protocol_golden_test.dart` |
 | `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `core.platform.channel.failure-degrades` | 原生通道未实现或抛异常时，Flutter 层给出可恢复结果而非崩溃 | Adapter/mock channel | ✅ | `test/core/platform/native_bridge_test.dart` |
-| `core.error.display-maps-known-error` | 已知异常映射为稳定、面向用户的错误提示文案；未知对象有固定兜底提示 | Domain | ✅ | `test/core/error/omao_exception_test.dart` |
-| `core.storage.media-path.flat-file.preserves-name` | imports 根目录下的媒体文件仅存文件名，resolve 时可还原为绝对路径 | Domain | ✅ | `test/core/storage/media_path_resolver_test.dart` |
-| `core.storage.media-path.resolve.restores-subdirectory` | 带子目录的相对路径 resolve 后指向 imports 下正确绝对路径 | Domain | ✅ | 同上 |
 | `core.network.auth-interceptor.injects-token` | 本地有 token 时，出站请求自动附带 `satoken` header 与 `Cookie: satoken=…` | Client + fake storage | ✅ | `test/core/network/auth_interceptor_test.dart` |
 | `core.network.auth-interceptor.force-logout-on-401` | HTTP 401 或业务 code `401`/`1020` 时清 token 并触发强退回调；并发响应只触发一次 | Client + fake storage | ✅ | 同上 |
 | `core.network.auth-interceptor.skips-auth-paths` | `/auth/login` 等鉴权相关路径不触发强退；`getCurrentUserInfo` 仍可触发（供 heartbeat 踢下线） | Client + fake storage | ✅ | 同上 |
 | `core.storage.media-path.migration.repairs-stored` | 启动时 `MediaPathMigration` 将库内绝对路径改写为相对路径，重复执行幂等 | Service + 内存 Drift + 临时目录 | ✅ | `test/core/storage/media_path_migration_test.dart` |
 | `core.storage.import-temp.matches-only-owned` | `ImportTempArtifacts` 仅识别 `omao_zip_`/`omao_cover_staging_`/导出 zip 等约定临时路径，不误匹配正式 imports | Domain | ✅ | `test/core/storage/import_temp_artifacts_test.dart` |
-| `core.startup.cleanup.removes-temp-only` | `StartupArtifactCleanupService` 冷启动只删临时 artifact 与 file_picker 缓存，不触碰用户 imports 正式媒体 | Service + 临时目录 | ✅ | `test/core/startup/startup_artifact_cleanup_test.dart` |
-| `core.storage.user-purge.deletes-root` | 账号注销时 `UserStorageNotifier.clear(deleteCurrentUserData: true)` 删除对应用户根目录 | Service + 临时目录 | ✅ | `test/core/storage/user_storage_service_test.dart` |
 | `shared.task-progress-dialog.non-cancellable` | `canCancel: false` 时不显示取消按键 | Widget | ✅ | `test/shared/widgets/omao_task_progress_dialog_test.dart` |
 | `shared.task-progress-dialog.cancellable` | 默认可取消模式保留取消入口并触发回调 | Widget | ✅ | 同上 |
 | `core.bluetooth.sender.idle-stops-timer` | `BleSignalSender` 收到 idle 信号后停止 200ms 定时发送；断连时 skip/stop 行为符合预期 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
@@ -171,6 +186,10 @@ core.storage.media-path.legacy-resolves
 | `auth.force-logout.ignores-a-stale-session-generation` | 认证层收到非当前 generation 的强退请求时，保留当前登录态且不执行 participant 终止 | Provider + Riverpod harness | ✅ | 同上 |
 | `auth.security-operation.freezes-credentials-and-blocks-login` | 改密等安全操作冻结 A 凭据；操作完成前 B 登录必须排队 | Provider + Riverpod harness | ✅ | 同上 |
 | `auth.security-operation.rejects-request-after-session-ends` | 安全操作跨 await 后若会话已终止，禁止继续构造/发送请求 | Provider + Riverpod harness | ✅ | 同上 |
+| `auth.logout.success-clears-session` | 手动退出进入统一协调器并清理本地认证与会话状态 | Provider + Riverpod harness | ✅ | 同上 |
+| `auth.force-logout.clears-state-and-user-data` | 401/1020 强退同步关闭输出，并异步清理用户存储与 token | Provider + Riverpod harness | ✅ | 同上 |
+| `auth.account-deactivation.closes-output-before-local-logout` | 销户由认证层单一事务执行：先关闸，以 A 的冻结凭据提交，再清理 A；新 token 不被误删 | Provider + Riverpod harness | ✅ | 同上 |
+| `auth.account-deactivation.failure-keeps-login-queued-and-preserves-relogin-token` | 销户超时/失败时认证锁持续到 scoped 清理结束；同账号新 token 不被旧 cleanup 删除，后续登录才可开始 | Provider + Riverpod harness | ✅ | 同上 |
 | `core.session.account-security-operation-scope.frozen-request-options.single-use` | 活跃 A 会话的安全操作请求只能取得一次冻结的 `satoken` 请求选项；第二次读取抛出 `StateError` | Domain | ✅ | `test/core/session/account_security_operation_scope_test.dart` |
 | `core.session.account-security-operation-scope.normal-request.rejects-after-termination` | 正常改密操作在会话开始终止后不得再取得请求选项 | Domain | ✅ | 同上 |
 | `core.session.account-security-operation-scope.deactivation-request.allows-frozen-options-after-output-closes` | 销户操作允许在开始终止、输出已关闭后取得一次冻结的 A 凭据，但仍禁止第二次取得 | Domain | ✅ | 同上 |
@@ -178,44 +197,40 @@ core.storage.media-path.legacy-resolves
 | `BLE output cleanup isolates a core BLE failure` | 核心 BLE 步骤自身抛错时被隔离并记录，不能中断会话终止协调流程 | Application service | ✅ | 同上 |
 | `BLE-participant-disconnects-when-safety-stop-throws` | 零强度安全包写入出现非超时异常时，仍在 `finally` 执行用户主动断连 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_session_participant_test.dart` |
 | `BLE-participant-disconnects-when-stop-scan-throws` | 退出时先停止 BLE 扫描；即使 `stopScan()` 异常仍继续断开连接 | Service + fake BLE | ✅ | 同上 |
+| `BLE-participant-closes-output-before-disconnecting` | BLE participant 先撤销输出、发送安全零包、停止扫描，再执行断连 | Service + fake BLE | ✅ | 同上 |
 | `anonymous-session-rejects-normal-output-until-explicitly-activated` | 发送端在未显式激活会话时拒绝普通信号；显式激活后才允许输出 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.forwards-captured-session-generation` | 普通 BLE 包将激活时捕获的 generation 传入最终 session-aware transport | Service + fake BLE | ✅ | 同上 |
+| `core.bluetooth.sender.termination-rejects-late-output` | 终止后 timer 停止、仅发送一次安全零包，后续普通信号不再写入 | Service + fake BLE | ✅ | 同上 |
 | `core.bluetooth.arbitrator.anonymous-session-rejects-all-producers` | 仲裁器在匿名态拒绝授权、普通信号和剧情独占控制 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `core.bluetooth.arbitrator.terminated-session-rejects-stale-producers` | 终止后旧授权、重连回调和剧情准备均不能重新激活 BLE 输出 | Service + fake BLE | ✅ | 同上 |
 | `signal.mode.anonymous-session-rejects-user-output` | 匿名态拒绝预设/共鸣强度输入，保持 mode off，并验证播放 gate 未开启 | Provider + Riverpod harness | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `signal.mode.session-lease-preserves-existing-output-contracts` | 共鸣/预设模式控制在显式 active lease 下保持原有切换和匿名态拒绝语义 | Provider + Riverpod harness | ✅ | 同上 |
 | `core.session.lease.same-user-relogin-remains-invalid` | 同一账号退出后再次登录时，旧 lease 仍永久失效，新 lease 使用新 generation | Domain | ✅ | `test/core/session/session_lifecycle_test.dart` |
 | `core.session.lease.anonymous-rejects-creation` | 匿名态不能取得 active lease，也不能启动需要账号会话的任务 | Domain | ✅ | 同上 |
+| `core.session.lifecycle.state-transition-and-idempotent-termination` | 覆盖匿名→活动→终止→匿名、同步关闸、并发终止复用、过期完成忽略和终止中禁止新会话 | Domain | ✅ | 同上 |
 | `core.session.task-registry.invalidates-each-task-once` | 同一 generation 被重复作废时，每个已登记任务的 cancel 最多执行一次 | Service | ✅ | `test/core/session/session_task_registry_test.dart` |
 | `core.session.task-registry.cancellation-errors-are-isolated` | 一个任务 cancel 抛错时，后续任务仍被作废，并记录对应错误 | Service | ✅ | 同上 |
 | `core.session.task-registry.late-registration-is-cancelled` | 已失效 lease 的迟到任务登记会立即触发其 cancel，不可重新进入活动集合 | Service | ✅ | 同上 |
+| `core.session.task-registry.run-rejects-invalidated-lease-before-start` | 已失效 lease 调用原子 `run()` 时不会执行启动函数，且可选 cancel 被隔离执行 | Service | ✅ | 同上 |
+| `core.session.task-registry.run-releases-completed-task` | 已完成任务自动注销，后续 generation 作废不会重复取消 | Service | ✅ | 同上 |
 | `core.session.shutdown.invalidates-tasks-before-participants` | 终止同步关闸后，先作废旧 generation 任务，再执行 BLE/音频等 participant 清理 | Service | ✅ | `test/core/session/session_shutdown_coordinator_test.dart` |
+| `core.session.shutdown.timeout-completes-anonymization` | participant 永久 pending 时，deadline 后仍继续后续清理并完成 anonymous 转换 | Service | ✅ | 同上 |
+| `core.session.shutdown.orders-and-isolates-participants` | participant 在关闸后按注册顺序运行；单项异常不阻断后续清理；匿名态不运行 participant | Service | ✅ | 同上 |
+| `core.session.shutdown.concurrent-callers-share-cleanup` | 并发退出调用复用同一 cleanup Future，participant 仅执行一次 | Service | ✅ | 同上 |
 | `resonance.player.stale-initialize-cannot-load-or-play-after-relogin` | A 的音频初始化晚到且 B 已创建新会话时，旧任务不得设置 source、播放或写入 B 的播放器状态 | Provider + fake audio service | ✅ | `test/features/resonance/application/player_session_lease_test.dart` |
-| `signal.mode.session-lease-preserves-existing-output-contracts` | 共鸣/预设模式控制在显式 active lease 下保持原有切换和匿名态拒绝语义 | Provider + Riverpod harness | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `resonance.player.final-executor-rejects-stale-session` | 播放器加载的旧会话续体在重登后不得设置 source、播放或写入新会话 UI | Provider + fake audio service | ✅ | 同上 |
 | `controller-connection.termination-rejects-late-scan-and-connect` | 会话终止后旧扫描结果和连接请求均被 Lease 拒绝，匿名 UI 不保留候选设备 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller-connection.stale-connect-failure-does-not-update-ui` | 旧连接失败、ready 状态和设备信息晚到时，连接状态、设备名、电量不得污染匿名会话 | Provider + fake BLE | ✅ | 同上 |
+| `controller-connection.termination-rejects-late-scan-and-connect` | 终止后旧扫描、连接状态和设备信息不得改写匿名连接 UI | Provider + fake BLE | ✅ | 同上 |
 | `core.network.session-heartbeat.lifecycle-termination-cancels-timer-before-auth-state-changes` | lifecycle 先进入 terminating 时，心跳 timer 立即停止，即使认证 UI 状态尚未切换 | Provider + fake API | ✅ | `test/core/network/session_heartbeat_test.dart` |
+| `core.network.session-heartbeat.login-starts-and-logout-cancels-timer` | active 会话启动心跳，退出后取消 timer；网络错误不错误强退 | Provider + fake API | ✅ | 同上 |
 | `story-sync.flush-failure-after-termination-does-not-start-pull` | 旧会话 flush 在终止后抛错时，不得继续 pull/同步剧情；取消异常被隔离 | Provider + fake story repository | ✅ | `test/features/story/application/story_account_sync_test.dart` |
-| `core.session.task-registry.run-rejects-invalidated-lease-before-start` | 已失效 lease 调用原子 `run()` 时不会执行启动函数，且可选 cancel 被隔离执行 | Service | ✅ | `test/core/session/session_task_registry_test.dart` |
-| `core.session.task-registry.run-releases-completed-task` | 已完成任务自动注销，后续 generation 作废不会重复取消 | Service | ✅ | 同上 |
-| `core.session.shutdown.timeout-completes-anonymization` | participant 永久 pending 时，deadline 后仍继续后续清理并完成 anonymous 转换 | Service | ✅ | `test/core/session/session_shutdown_coordinator_test.dart` |
-| `core.bluetooth.sender.forwards-captured-session-generation` | 普通 BLE 包将激活时捕获的 generation 传入最终 session-aware transport | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `story-sync.flush-failure-after-termination-does-not-start-pull` | 剧情同步在终止后的失败/迟到结果不再触发 pull 或逐项写入 | Provider + fake story repository | ✅ | 同上 |
 | `core.bluetooth.connection-manager.rejects-invalidated-session-generation` | 最终 GATT 写入边界拒绝已失效 generation 的普通包；安全包不受该规则阻断 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `resonance.player.final-executor-rejects-stale-session` | 播放器加载的旧会话续体在重登后不得设置 source、播放或写入新会话 UI | Provider + fake audio service | ✅ | `test/features/resonance/application/player_session_lease_test.dart` |
-| `controller-connection.termination-rejects-late-scan-and-connect` | 终止后旧扫描、连接状态和设备信息不得改写匿名连接 UI | Provider + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `core.storage.user-root.stale-clear-target-cannot-delete-new-account` | A 捕获清理目标后切至 B，A 的延迟清理不得删除或卸载 B 的用户存储 | Service + 临时目录 | ✅ | `test/core/storage/user_storage_service_test.dart` |
 | `core.storage.user-root.clear-target-requires-session-resource-context` | 清理目标必须绑定冻结的 userId、generation、storage epoch 与 root；跨账号切换后拒绝执行 | Service + 临时目录 | ✅ | 同上 |
-| `core.session.lifecycle.state-transition-and-idempotent-termination` | 覆盖匿名→活动→终止→匿名、同步关闸、并发终止复用、过期完成忽略和终止中禁止新会话 | Domain | ✅ | `test/core/session/session_lifecycle_test.dart` |
-| `core.session.shutdown.orders-and-isolates-participants` | participant 在关闸后按注册顺序运行；单项异常不阻断后续清理；匿名态不运行 participant | Service | ✅ | `test/core/session/session_shutdown_coordinator_test.dart` |
-| `core.session.shutdown.concurrent-callers-share-cleanup` | 并发退出调用复用同一 cleanup Future，participant 仅执行一次 | Service | ✅ | 同上 |
-| `BLE-participant-closes-output-before-disconnecting` | BLE participant 先撤销输出、发送安全零包、停止扫描，再执行断连 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_session_participant_test.dart` |
-| `core.bluetooth.sender.termination-rejects-late-output` | 终止后 timer 停止、仅发送一次安全零包，后续普通信号不再写入 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
-| `core.bluetooth.arbitrator.terminated-session-rejects-stale-producers` | 终止后旧授权、重连回调和剧情准备均不能重新激活 BLE 输出 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `auth.logout.success-clears-session` | 手动退出进入统一协调器并清理本地认证与会话状态 | Provider + Riverpod harness | ✅ | `test/features/auth/application/auth_state_test.dart` |
-| `auth.force-logout.clears-state-and-user-data` | 401/1020 强退同步关闭输出，并异步清理用户存储与 token | Provider + Riverpod harness | ✅ | 同上 |
-| `auth.account-deactivation.closes-output-before-local-logout` | 销户由认证层单一事务执行：先关闸，以 A 的冻结凭据提交，再清理 A；新 token 不被误删 | Provider + Riverpod harness | ✅ | 同上 |
-| `auth.account-deactivation.failure-keeps-login-queued-and-preserves-relogin-token` | 销户超时/失败时认证锁持续到 scoped 清理结束；同账号新 token 不被旧 cleanup 删除，后续登录才可开始 | Provider + Riverpod harness | ✅ | 同上 |
 | `account.password.code.screen-sends-and-submits` | 验证码改密成功后按发起 scope 的 generation 触发强制退出 | Widget + provider fake | ✅ | `test/features/profile/presentation/change_password_code_screen_test.dart` |
 | `auth.account-switch.terminates-old-session-before-activating-new-one` | 不同账号登录时旧会话先完成终止，再激活新用户存储与新 generation | Provider + Riverpod harness | ✅ | 同上 |
-| `core.network.session-heartbeat.login-starts-and-logout-cancels-timer` | active 会话启动心跳，退出后取消 timer；网络错误不错误强退 | Provider + fake API | ✅ | `test/core/network/session_heartbeat_test.dart` |
-| `story-sync.flush-failure-after-termination-does-not-start-pull` | 剧情同步在终止后的失败/迟到结果不再触发 pull 或逐项写入 | Provider + fake story repository | ✅ | `test/features/story/application/story_account_sync_test.dart` |
 
 2.2 全量 Flutter 测试于本轮执行通过（`flutter test`，149 项）。真机 BLE/音频/Android 悬浮窗与服务端旧写请求拒绝属于外部验收，不计入本表的自动化通过项。
 
@@ -234,7 +249,7 @@ core.storage.media-path.legacy-resolves
 | `auth.current-user.falls-back-to-minimal-local-user` | 获取当前用户的其他读取失败时回退最小本地用户 | Repository + fake API/Storage | ✅ | 同上 |
 | `auth.identity-verification.repository.maps-statuses` | 成年、未成年、身份信息不匹配、重复认证等服务端业务码映射正确 | Repository + fake API | ✅ | 同上 |
 | `auth.logout.repository.failure-does-not-mutate-local-token` | 后端退出接口失败时，仓储不直接改写本地凭证；认证状态层负责最终会话清理 | Repository + fake API/Storage | ✅ | 同上 |
-| `auth.logout.repository-uses-captured-credentials` | logout 请求将调用时捕获的 `userId` 写入 query，并携带同一份捕获的 `satoken` / Cookie | Repository + fake HTTP | ✅ | `test/features/auth/data/auth_repository_test.dart` |
+| `auth.logout.repository-uses-captured-credentials` | logout 请求将调用时捕获的 `userId` 写入 query，并携带同一份捕获的 `satoken` / Cookie | Repository + fake HTTP | ✅ | 同上 |
 | `auth.logout.interceptor-does-not-overwrite-captured-credentials` | Auth interceptor 不得用当前全局凭证覆盖 logout 调用时捕获的 token、Cookie 或 query userId | Repository + fake HTTP/Storage | ✅ | 同上 |
 | `auth.login.provider-updates-session` | 登录成功后认证状态更新为用户信息，并切换对应用户存储 | Provider + fake Repository/Storage | ✅ | `test/features/auth/application/auth_state_test.dart` |
 | `auth.logout.success.clears-session` | 退出成功后清理认证状态、用户存储与依赖用户的数据入口 | Provider/Storage | ✅ | 同上 |
@@ -251,7 +266,7 @@ core.storage.media-path.legacy-resolves
 | `auth.register.validation.rejects-invalid-input` | 注册页手机号或协议不满足条件时不请求验证码，并展示对应校验提示 | Widget | ✅ | `test/features/auth/presentation/register_form_test.dart` |
 | `auth.verification-code.resend-and-countdown` | 验证码倒计时期间不可重复发送；倒计时结束后恢复可发送并重新开始倒计时 | Widget + fake Repository | ✅ | `test/features/auth/presentation/verification_code_screen_test.dart` |
 | `auth.verification-code.flow-routes` | 注册验证码输入完成后将验证码返回上一级流程 | Widget/Router + fake Repository | ✅ | 同上 |
-| `auth.forgot-password.resets-and-routes` | 忘记密码页发送验证码并进入重置流程；重置请求携带手机号、验证码和 trim 后的新密码；成功确认后跳转密码登录 | Widget/Router + fake API | ✅ | `test/features/auth/presentation/verification_code_screen_test.dart` |
+| `auth.forgot-password.resets-and-routes` | 忘记密码页发送验证码并进入重置流程；重置请求携带手机号、验证码和 trim 后的新密码；成功确认后跳转密码登录 | Widget/Router + fake API | ✅ | 同上 |
 | `permission.catalog.maps-feature-access` | 后端权限码被正确转换为各功能是否可用的权限目录 | Domain/Repository | ✅ | `test/features/permission/data/permission_repository_test.dart` |
 | `permission.repository.error-and-malformed-data` | 权限接口异常、非 200、空列表、畸形项与重复权限码时，权限结果保持可预期且安全拒绝 | Repository + fake API | ✅ | 同上 |
 | `posts-voucher-code-and-optional-device-serial-number` | 激活请求携带兑换码和可选设备序列号 | Repository + fake API | ✅ | 同上 |
@@ -377,6 +392,16 @@ core.storage.media-path.legacy-resolves
 | `controller.favorite-slot.save-persists` | 设置后再移出槽位时，保留槽位的页码、序号和波形 id 正确持久化并重新编号 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.remove-compacts-page-and-keeps-other-channel` | 移除某频道页内的中间槽位后，后续槽位前移压缩；另一频道的槽位完全不变 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.reorder-persists-page-order` | Repository 页内重排后，波形 id 与位置顺序可完整持久化读回 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-custom-response-persists-slots-and-waveform` | 无本地同名项的有效远端自定义配置，写入自定义波形、关键帧和常用槽位 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-official-key-resolves-catalog-waveform` | 远端官方引用按 `officialKey` 定位本地官方行，忽略远端名称与关键帧，不覆盖官方目录内容 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-missing-official-key-falls-back-to-local-name` | 兼容旧后端：远端未携带 key 时，按同频道本地名称复用官方或自定义波形，且本地内容优先 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-existing-custom-keeps-local-content` | 远端自定义项与本地同名时复用本地行，不以远端关键帧覆盖本地内容 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-mixed-official-and-custom-resolves-each` | 同一份远端配置可同时引用官方 key 与携带自定义内容，两类槽位分别落到正确本地波形 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-unresolved-item-does-not-partially-write` | 配置中任一官方 key 不可解析时，前序自定义项和全部槽位均不得部分写入 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-unknown-official-key-keeps-local-config` | 远端 `officialKey` 本地不存在时，整份配置失败且原有本地槽位不变 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-official-key-rejects-channel-mismatch` | 远端 `officialKey` 与当前频道不一致时，整份配置失败且不写入槽位 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-invalid-response-keeps-local-config` | 业务失败或结构无效的远程响应返回失败且不得改写原有本地波形、槽位 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-empty-response-creates-empty-marker` | 空远程配置应写入空标记，且后续本地兜底不得重新填入默认槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `core.database.migration.v10-removes-known-invalid-waveforms` | 从 v9 升级时清理三条历史脏官方记录及其关键帧/常用槽位；同时保留升级前自定义波形，并能经 Repository 完整读回其名称、频道、时长、分类、关键帧和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `controller.waveform.custom.displays-as-custom` | 自定义波形在震动频道的“自定义预设”区域展示；非内置波形不会混入官方预设 | Widget | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.save-persists-config-changes.swing` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | 同上 |
@@ -406,16 +431,6 @@ core.storage.media-path.legacy-resolves
 | `controller.waveform.config-page-switch.refreshes-candidates` | 从满页切换到有空位的页后，自定义候选立即恢复可添加状态 | Widget | ✅ | 同上 |
 | `controller.waveform.official.config-page-switch.refreshes-candidate` | 从满页切换到有空位页后，官方候选立即恢复可添加状态 | Widget | ✅ | 同上 |
 | `controller.config.save-payload-includes-official-key-only-for-official` | 上传常用配置时官方项携带稳定 `officialKey`；自定义项只携带其名称与关键帧内容 | Codec | ✅ | `test/features/controller/data/controller_waveform_config_codec_test.dart` |
-| `controller.config.remote-custom-response-persists-slots-and-waveform` | 无本地同名项的有效远端自定义配置，写入自定义波形、关键帧和常用槽位 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
-| `controller.config.remote-official-key-resolves-catalog-waveform` | 远端官方引用按 `officialKey` 定位本地官方行，忽略远端名称与关键帧，不覆盖官方目录内容 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-missing-official-key-falls-back-to-local-name` | 兼容旧后端：远端未携带 key 时，按同频道本地名称复用官方或自定义波形，且本地内容优先 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-existing-custom-keeps-local-content` | 远端自定义项与本地同名时复用本地行，不以远端关键帧覆盖本地内容 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-mixed-official-and-custom-resolves-each` | 同一份远端配置可同时引用官方 key 与携带自定义内容，两类槽位分别落到正确本地波形 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-unresolved-item-does-not-partially-write` | 配置中任一官方 key 不可解析时，前序自定义项和全部槽位均不得部分写入 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-unknown-official-key-keeps-local-config` | 远端 `officialKey` 本地不存在时，整份配置失败且原有本地槽位不变 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-official-key-rejects-channel-mismatch` | 远端 `officialKey` 与当前频道不一致时，整份配置失败且不写入槽位 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-invalid-response-keeps-local-config` | 业务失败或结构无效的远程响应返回失败且不得改写原有本地波形、槽位 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-empty-response-creates-empty-marker` | 空远程配置应写入空标记，且后续本地兜底不得重新填入默认槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-failure-falls-back-to-local-config` | 双频道远程请求均失败时，以各自离线官方目录恢复本地常用配置 | Provider + fake API + 内存 Drift | ✅ | `test/features/controller/application/controller_waveform_sync_test.dart` |
 | `controller.config.remote-partial-failure-falls-back-per-channel` | 摇摆同步成功而震动请求失败时，成功频道保留远端配置，失败频道仍独立回填本地配置 | Provider + fake API + 内存 Drift | ✅ | 同上 |
 
@@ -434,7 +449,7 @@ core.storage.media-path.legacy-resolves
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.waveform.official.normal-crud-rejects` | 普通 `saveWaveform` 与 `deleteWaveform` 均不得修改或删除官方波形，原记录保持不变 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
-| `controller.waveform.custom.save-persists` | 自定义波形保存后名称、频道、时长、`kind=custom`、`isBuiltIn=false` 及归一化后的关键帧可从数据库完整读回 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.waveform.custom.save-persists` | 自定义波形保存后名称、频道、时长、`kind=custom`、`isBuiltIn=false` 及归一化后的关键帧可从数据库完整读回 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.name-duplicate.rejects` | Repository 层拒绝同频道同名称的新建波形，不能只依赖编辑页的临时 UI 校验 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.update-missing-id.rejects` | 编辑不存在的非零 id 必须失败，不能返回传入 id 作为成功结果 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.save-failure.rolls-back` | 主记录更新或关键帧替换任一步失败时，原波形和原关键帧完整保留 | Repository + SQLite failure trigger | ✅ | 同上 |
@@ -465,18 +480,18 @@ core.storage.media-path.legacy-resolves
 |---|---|---|---|---|
 | `controller.favorite-slot.defaults-select-one-waveform-per-channel` | 常用配置加载后，摇摆与震动各自默认选中第一个有效槽位波形；每个频道状态只保留一个当前选中项 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | 同上 |
-| `controller.swing.disconnected-cannot-change-strength` | 未连接时摇摆强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
-| `controller.vibration.disconnected-cannot-change-strength` | 未连接时震动强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | 同上 |
-| `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.connection.flow-disconnect-clears-output-and-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零、播放器停止，并关闭后台悬浮控制 | Widget + Provider + fake BLE / 悬浮桥 | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
-| `controller.waveform.empty-slot-cannot-select` | 没有配置波形的常用槽位不可触发选中回调 | Widget | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
-| `controller.waveform.no-config-disables-strength` | 页面没有任何配置波形时，传入禁用状态的强度控件为不可用语义，点击不得改变强度 | Widget | ✅ | 同上 |
-| `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |
+| `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | 同上 |
 | `controller.favorite-slot.removing-selected-falls-back-to-next` | 移除当前选中的常用槽位后，自动选中同频道下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.deleting-selected-falls-back-to-next` | 当前选中波形被删除、旧槽位短暂残留时，自动跳过失效引用并回退到下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.moving-selected-out-of-channel-falls-back` | 当前选中波形被移出频道、旧槽位短暂残留时，自动跳过跨频道引用并回退到同频道下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.selected-item-opens-its-page` | 控制器卡片以当前选中波形所在标签页作为初始展示页 | Widget | ✅ | 同上 |
-| `controller.screen.selected-waveforms-resolve-to-their-slot-pages` | ControllerScreen 根据已选摇摆/震动波形及其常用槽位，分别自动展示第 3 页对应卡片，而非仅由卡片接收页码 | Widget + Provider | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.swing.disconnected-cannot-change-strength` | 未连接时摇摆强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
+| `controller.vibration.disconnected-cannot-change-strength` | 未连接时震动强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | 同上 |
+| `controller.waveform.empty-slot-cannot-select` | 没有配置波形的常用槽位不可触发选中回调 | Widget | ✅ | 同上 |
+| `controller.waveform.no-config-disables-strength` | 页面没有任何配置波形时，传入禁用状态的强度控件为不可用语义，点击不得改变强度 | Widget | ✅ | 同上 |
+| `controller.connection.flow-disconnect-clears-output-and-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零、播放器停止，并关闭后台悬浮控制 | Widget + Provider + fake BLE / 悬浮桥 | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.selected-waveforms-resolve-to-their-slot-pages` | ControllerScreen 根据已选摇摆/震动波形及其常用槽位，分别自动展示第 3 页对应卡片，而非仅由卡片接收页码 | Widget + Provider | ✅ | 同上 |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.swing` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.vibration` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | 同上 |
 
@@ -640,42 +655,42 @@ core.storage.media-path.legacy-resolves
 |---|---|---|---|---|---|
 | `resonance.player.fullscreen.empty-state` | 无当前播放条目时，全屏页显示无播放状态，播放、上一首、下一首和播放列表控件处于禁用状态 | Widget + fake player state | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 无 |
 | `resonance.player.fullscreen.metadata` | 有当前条目时，全屏页显示标题、艺术家、播放列表标题和封面/唱片区域 | Widget + fake player state | ✅ | 同上 | 无 |
-| `resonance.player.fullscreen.cover-display` | 当前播放条目设置本地封面路径时，全屏封面/唱片区域使用该文件路径渲染封面 | Widget + fake player state | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 本地 PNG fixture |
+| `resonance.player.fullscreen.cover-display` | 当前播放条目设置本地封面路径时，全屏封面/唱片区域使用该文件路径渲染封面 | Widget + fake player state | ✅ | 同上 | 本地 PNG fixture |
 | `resonance.player.fullscreen.imported-cover-refreshes-display` | 当前播放条目导入新封面成功后，播放器状态更新会使全屏封面区域立即改用新文件路径渲染 | Widget + fake player state | ✅ | 同上 | 两个本地 PNG fixture |
-| `resonance.player.fullscreen.play-pause` | 全屏页播放/暂停按钮根据当前状态显示，并正确委派播放和暂停操作 | Widget + fake audio service | ✅ | `test/features/resonance/presentation/player_controls_test.dart` | 无 |
-| `resonance.player.fullscreen.previous-next` | 全屏页上一首/下一首按钮正确委派相邻曲目切换，并同步当前条目 | Widget + fake audio service | ✅ | 同上 | 无 |
-| `resonance.player.fullscreen.repeat-settings` | 全屏页播放设置入口可打开循环模式设置，选择模式后按钮图标和播放状态同步 | Widget + fake player state | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 无 |
+| `resonance.player.fullscreen.repeat-settings` | 全屏页播放设置入口可打开循环模式设置，选择模式后按钮图标和播放状态同步 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.playlist-entry` | 全屏页播放列表入口可打开播放列表页面，当前播放列表和当前项保持一致 | Widget + fake playlist service | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.display-mode-cycle` | 全屏页可在封面、字幕、台本三种显示模式间切换，标题和主体内容随模式更新 | Widget + fake player state | ✅ | 同上 | 无 |
-| `resonance.player.fullscreen.seek` | 全屏页拖动进度条将目标位置委派给播放器，当前进度显示同步更新 | Widget + fake audio service | ✅ | `test/features/resonance/presentation/seek_bar_test.dart` | 无 |
-| `resonance.player.fullscreen.playback-animation-sync` | 播放、暂停和切换当前条目时，唱片旋转与唱针动画状态同步 | Widget + fake player state | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 无 |
+| `resonance.player.fullscreen.playback-animation-sync` | 播放、暂停和切换当前条目时，唱片旋转与唱针动画状态同步 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.short-title-static` | 歌名和歌手文本未超过可显示长度时保持固定显示，不触发滚动 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.long-title-marquee-loops` | 歌名和歌手文本超过可显示长度时，从开头滚动到末尾后跳回开头并循环显示全名 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.bottom-control-panel` | 全屏页底部显示播放控制面板，并与当前播放状态保持同步 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.cover-subtitle-horizontal-swipe` | 封面页和字幕页支持左右滑动切换显示模式 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.script-horizontal-swipe-disabled` | 台本页不响应页面级左右滑动，手势保留给台本内部渲染器 | Widget + fake player state | ✅ | 同上 | 无 |
+| `resonance.player.fullscreen.play-pause` | 全屏页播放/暂停按钮根据当前状态显示，并正确委派播放和暂停操作 | Widget + fake audio service | ✅ | `test/features/resonance/presentation/player_controls_test.dart` | 无 |
+| `resonance.player.fullscreen.previous-next` | 全屏页上一首/下一首按钮正确委派相邻曲目切换，并同步当前条目 | Widget + fake audio service | ✅ | 同上 | 无 |
+| `resonance.player.fullscreen.seek` | 全屏页拖动进度条将目标位置委派给播放器，当前进度显示同步更新 | Widget + fake audio service | ✅ | `test/features/resonance/presentation/seek_bar_test.dart` | 无 |
 
 
 ### 6.8 字幕与台本显示
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 | 所需数据 |
 |---|---|---|---|---|---|
-| `resonance.player.fullscreen.subtitle-options` | 字幕选项入口、字幕翻译开关和字幕跟随状态可操作，并反映到对应 Provider 状态 | Widget + fake subtitle state | ✅ | 同上 | 无 |
+| `resonance.player.fullscreen.subtitle-options` | 字幕选项入口、字幕翻译开关和字幕跟随状态可操作，并反映到对应 Provider 状态 | Widget + fake subtitle state | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 无 |
 | `resonance.resource-replacement.subtitle-cleans-old-file` | 替换字幕成功后，旧字幕数据库记录和旧文件清理，新字幕记录和文件保留 | Service + 内存 Drift + 临时文件 | ✅ | `test/features/resonance/application/resource_replacement_service_test.dart` | 无 |
+| `resonance.subtitle-import.replaces-active-entry` | 导入字幕复制文件、解析格式并将字幕关联到当前播放音频；不影响其他音频的字幕关联 | Service 集成 + 内存 Drift + 临时文件 | ✅ | 同上 | 两条音频记录、`.lrc` fixture |
+| `resonance.script-import.replaces-active-entry` | 导入台本复制文件并关联到当前播放音频；替换时清理旧台本记录和文件，不影响其他音频 | Service 集成 + 内存 Drift + 临时文件 | ✅ | 同上 | 两条音频记录、`.md` fixture |
 | `resonance.subtitle-import.single-select` | 从资源面板选择“字幕”后，仅接受一个字幕文件；取消选择不产生文件或数据库变更 | Patrol + 系统文件选择器 fake/driver | ⬜ | `patrol_test/features/resonance/subtitle_script_import_test.dart` | 有效 `.lrc`/`.srt` fixture |
-| `resonance.subtitle-import.replaces-active-entry` | 导入字幕复制文件、解析格式并将字幕关联到当前播放音频；不影响其他音频的字幕关联 | Service 集成 + 内存 Drift + 临时文件 | ✅ | `test/features/resonance/application/resource_replacement_service_test.dart` | 两条音频记录、`.lrc` fixture |
+| `resonance.script-import.single-select` | 从资源面板选择“台本”后，仅接受一个台本文件；取消选择不产生文件或数据库变更 | Patrol + 系统文件选择器 fake/driver | ⬜ | 同上 | 有效 `.md`/`.pdf` fixture |
 | `resonance.subtitle-import.shared-flow.replaces-and-refreshes-entry` | 字幕空态页和资源 Sheet 共用的导入核心会校验、隔离存储并替换当前条目旧字幕 | Service 集成 + 内存 Drift + 临时文件 | ✅ | `test/features/resonance/application/subtitle_resource_import_service_test.dart` | `.lrc` fixture |
 | `resonance.subtitle-import.shared-flow.rejects-invalid-format` | 共用字幕导入核心拒绝不支持的文件格式，且不写入资源或关联 | Service + 临时文件 | ✅ | 同上 | `.txt` fixture |
 | `resonance.subtitle-import.invalid-format` | 选择非字幕扩展名时显示格式错误，不写入文件、不替换既有字幕 | Service/Widget + fake picker | ✅ | 同上 | `.txt` 或图片 fixture |
-| `resonance.script-import.single-select` | 从资源面板选择“台本”后，仅接受一个台本文件；取消选择不产生文件或数据库变更 | Patrol + 系统文件选择器 fake/driver | ⬜ | `patrol_test/features/resonance/subtitle_script_import_test.dart` | 有效 `.md`/`.pdf` fixture |
-| `resonance.script-import.replaces-active-entry` | 导入台本复制文件并关联到当前播放音频；替换时清理旧台本记录和文件，不影响其他音频 | Service 集成 + 内存 Drift + 临时文件 | ✅ | `test/features/resonance/application/resource_replacement_service_test.dart` | 两条音频记录、`.md` fixture |
 | `resonance.subtitle.follow-auto-scroll` | 播放进度跨越字幕时间点时，开启跟随会将当前字幕滚动到视口中心；用户手动滚动后暂停跟随，超时后恢复 | Widget + fake subtitle/player state | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` | 三条以上已解析字幕 |
-| `resonance.subtitle.follow-toggle` | 更多菜单的“字幕跟随”开关可关闭/开启自动跟随；关闭后回到顶部且不再因播放进度自动滚动 | Widget + fake subtitle/player state | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` | 三条以上已解析字幕 |
-| `resonance.subtitle.translation.display` | 开启字幕翻译后请求翻译 Provider，并按时间轴在原字幕下展示译文；关闭后只展示原文 | Widget + fake subtitle translation state | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` | 原字幕及对应译文 fixture |
-| `resonance.subtitle.translation.failure` | 翻译加载中显示提示，失败时保留原字幕并显示降级提示，不阻断播放或字幕跟随 | Widget + fake failing translation service | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` | 原字幕 fixture |
-| `resonance.subtitle.import-entry.empty-state` | 无字幕时，字幕页显示“导入字幕”入口；点击后直接进入单文件字幕选择流程 | Widget + callback fake；Patrol 尚待补文件选择 | 🟡 | `test/features/resonance/presentation/subtitle_view_test.dart` | 无字幕音频、`.lrc` fixture |
+| `resonance.subtitle.follow-toggle` | 更多菜单的“字幕跟随”开关可关闭/开启自动跟随；关闭后回到顶部且不再因播放进度自动滚动 | Widget + fake subtitle/player state | ✅ | 同上 | 三条以上已解析字幕 |
+| `resonance.subtitle.translation.display` | 开启字幕翻译后请求翻译 Provider，并按时间轴在原字幕下展示译文；关闭后只展示原文 | Widget + fake subtitle translation state | ✅ | 同上 | 原字幕及对应译文 fixture |
+| `resonance.subtitle.translation.failure` | 翻译加载中显示提示，失败时保留原字幕并显示降级提示，不阻断播放或字幕跟随 | Widget + fake failing translation service | ✅ | 同上 | 原字幕 fixture |
+| `resonance.subtitle.import-entry.empty-state` | 无字幕时，字幕页显示“导入字幕”入口；点击后直接进入单文件字幕选择流程 | Widget + callback fake；Patrol 尚待补文件选择 | 🟡 | 同上 | 无字幕音频、`.lrc` fixture |
+| `resonance.subtitle.scroll-and-seek` | 字幕列表可上下滑动；点击某条字幕委派 seek 到该条起始时间，并恢复跟随状态 | Widget + fake audio service/subtitle state | ✅ | 同上 | 多条已解析字幕 |
 | `resonance.script.display` | 已导入的文本台本在台本模式加载并显示内容；缺失、空文件或读取失败时显示空状态 | Widget + fake repository + 临时文件 | ⬜ | `test/features/resonance/presentation/script_view_test.dart` | `.md`/`.txt` fixture |
-| `resonance.subtitle.scroll-and-seek` | 字幕列表可上下滑动；点击某条字幕委派 seek 到该条起始时间，并恢复跟随状态 | Widget + fake audio service/subtitle state | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` | 多条已解析字幕 |
 | `resonance.script.scroll` | 文本台本可独立上下滚动；在台本模式下页面级左右滑动保持禁用，不与台本滚动冲突 | Widget + 临时长文本台本 | ⬜ | `test/features/resonance/presentation/script_view_test.dart`、`player_screen_test.dart` | 长 `.md`/`.txt` fixture |
 
 ---
@@ -689,24 +704,24 @@ core.storage.media-path.legacy-resolves
 |---|---|---|---|---|
 | `signal.mode.sync-to-preset.stops-sync-and-clears-sync-strength` | 同步共鸣有非零强度时，开启预设强度必须停止同步、清零同步强度，并启动预设播放器 | Provider / 状态机 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `signal.mode.preset-to-sync.stops-preset-and-clears-preset-strength` | 预设有非零强度时，开启同步共鸣必须停止预设播放器、清零预设强度，并保留新的同步强度 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.audio-playback-only-controls-sync-mode` | 音频播放/暂停仅在同步共鸣模式下恢复/暂停同步服务，预设模式不受影响 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.automatic-playback-events-keep-strengths-off` | 初始关闭状态下，音频引擎自动播放/暂停事件不得开启预设或同步共鸣强度、启动预设播放器或恢复同步服务 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.background-keeps-active-output` | App 收到后台生命周期事件时，预设或同步共鸣不因生命周期本身停止；后续发送仍保持当前授权来源与最新强度 | Widget + Provider + fake BLE | ✅ | 同上 |
+| `signal.mode.bluetooth-stop.never-restores-preset-strength-automatically` | 蓝牙停止后，预设强度被清零、播放器停止；音频等自动状态变化不得重新开启预设强度或输出 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.bluetooth-stop.never-restores-sync-strength-automatically` | 蓝牙停止后，同步共鸣强度被清零、同步服务停止；后续音频播放状态变化不得恢复同步强度或输出 | Provider / 状态机 | ✅ | 同上 |
 | `signal.mode.story-exclusive.clears-output-and-blocks-user-input` | 进入剧情立即清零并停止既有输出；剧情独占期间拒绝预设和同步共鸣的强度写入；退出后恢复用户原先选择的模式上下文，但绝不恢复旧强度 | Provider + 仲裁器 | ✅ | 同上；`test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `story-exclusive-control.rejects-other-sources-before-first-story-packet` | 剧情进入独占到 Unity 首包到达前，预设和同步共鸣的遗留信号均不得恢复输出 | 单元 / 仲裁器 | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `signal.mode.audio-playback-only-controls-sync-mode` | 音频播放/暂停仅在同步共鸣模式下恢复/暂停同步服务，预设模式不受影响 | Provider / 状态机 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
-| `signal.mode.automatic-playback-events-keep-strengths-off` | 初始关闭状态下，音频引擎自动播放/暂停事件不得开启预设或同步共鸣强度、启动预设播放器或恢复同步服务 | Provider / 状态机 | ✅ | 同上 |
-| `controller.waveform.story-lock-exposes-disabled-hint` | 剧情独占时，控制器强度滑杆必须禁用，并向辅助功能暴露不可操作原因 | Widget / Semantics | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
-| `resonance.signal-mode.story-lock-disables-all-segments` | 剧情独占时，共鸣页关闭、同步共鸣、预设三个模式入口必须全部禁用，并具备稳定语义标识 | Widget / Semantics | ✅ | `test/features/resonance/presentation/signal_mode_toggle_test.dart` |
-| `authorized-source.rejects-unexpected-higher-source` | 已由协调器授权预设或同步来源后，未获当前授权的其他来源不能抢占；切换授权会先发送停止信号 | 单元 / 仲裁器 | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `unauthorized-source.cannot-start-output-before-authorization` | 协调器尚未授权时，任何普通来源的信号均被拒绝，不启动发送器或产生输出 | 单元 / 仲裁器 | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `authorized-source.rejects-unexpected-higher-source` | 已由协调器授权预设或同步来源后，未获当前授权的其他来源不能抢占；切换授权会先发送停止信号 | 单元 / 仲裁器 | ✅ | 同上 |
+| `unauthorized-source.cannot-start-output-before-authorization` | 协调器尚未授权时，任何普通来源的信号均被拒绝，不启动发送器或产生输出 | 单元 / 仲裁器 | ✅ | 同上 |
 | `controller.mode.resonance-leaves-controller-defaults-and-intensities-off` | 当前为同步共鸣时进入控制器，两个频道仍显示各自默认选中波形，但摇摆、震动强度均为 0，不启动预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `controller.screen.strength-change-activates-preset-mode` | 当前为同步共鸣时，在控制器页打开任一电机强度，必须停止同步、清零同步强度，并切换为预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `resonance.player.preset-strength-change-activates-preset-mode` | 当前为同步共鸣时，在共鸣页切到预设并打开任一电机强度，必须停止同步、清零同步强度，并使用全局已选预设输出 | Provider / 状态机 | ✅ | 同上 |
+| `controller.waveform.story-lock-exposes-disabled-hint` | 剧情独占时，控制器强度滑杆必须禁用，并向辅助功能暴露不可操作原因 | Widget / Semantics | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
+| `resonance.signal-mode.story-lock-disables-all-segments` | 剧情独占时，共鸣页关闭、同步共鸣、预设三个模式入口必须全部禁用，并具备稳定语义标识 | Widget / Semantics | ✅ | `test/features/resonance/presentation/signal_mode_toggle_test.dart` |
 | `story.entry.interrupts-preset-before-first-story-signal` | 从预设波形进入剧情选择/剧情会话时，路由事件即清零预设、停止预设输出并授予剧情独占；不等待 Unity 首包 | Story service | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
 | `story.exit.unity-request-releases-exclusive-control` | Unity 发出 `requestExit` 后，Flutter 切回自身界面但不回发退出消息；剧情仲裁独占与授权必须释放 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.flutter-return-releases-exclusive-control` | Flutter 主动返回时，向 Unity 发送 `exitScene`、切回 Flutter，并释放剧情仲裁独占与授权 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
 | `signal.mode.non-story-navigation-keeps-active-output` | 预设或同步共鸣输出中进入任意非剧情页面，不得切换模式、清零强度或停止当前蓝牙输出 | Widget + Provider + fake BLE | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
-| `signal.mode.background-keeps-active-output` | App 收到后台生命周期事件时，预设或同步共鸣不因生命周期本身停止；后续发送仍保持当前授权来源与最新强度 | Widget + Provider + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
-| `signal.mode.bluetooth-stop.never-restores-preset-strength-automatically` | 蓝牙停止后，预设强度被清零、播放器停止；音频等自动状态变化不得重新开启预设强度或输出 | Provider / 状态机 | ✅ | 同上 |
-| `signal.mode.bluetooth-stop.never-restores-sync-strength-automatically` | 蓝牙停止后，同步共鸣强度被清零、同步服务停止；后续音频播放状态变化不得恢复同步强度或输出 | Provider / 状态机 | ✅ | 同上 |
 
 
 ### 7.2 蓝牙功能测试
@@ -731,15 +746,18 @@ core.storage.media-path.legacy-resolves
 | `core.bluetooth.connection.scan.filters-deduplicates-and-cleans` | fake 扫描结果仅保留目标名称设备、按设备 id 去重并更新 RSSI；订阅取消、扫描结束及错误时均取消订阅、停止扫描并关闭流 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.scan.error-stops-and-propagates` | fake 扫描错误后停止活跃扫描，并将原始错误透出给调用方 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.device-info.reads-notifies-and-merges` | 设备信息特征的首次读取和后续通知正确解析电量、名称、档位、模式、剩余时间和控制源，并以增量合并形式发布 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.platform-options.preserve-connect-scan-write` | 管理器经适配器发起连接时固定传 `autoConnect: false` 与 15 秒超时；扫描传入调用方 timeout 与 Android 定位参数；写入按特征 `writeWithoutResponse` 属性选择模式 | Connection manager + recording fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.platform-adapter.transient-state.ignores-disconnect` | 平台若异常发出 `connecting` / `disconnecting` 过渡状态，不得被适配器映射为断链；只有明确 `disconnected` 才触发会话清理 | Adapter + mock plugin stream | ✅ | `test/core/bluetooth/ble_platform_adapter_test.dart` |
-| `core.bluetooth.connection.reconnect.cancels-stale-subscriptions` | 断开或重连后，旧信号通知、设备信息通知和旧特征流不得再更新当前会话数据 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.platform-options.preserve-connect-scan-write` | 管理器经适配器发起连接时固定传 `autoConnect: false` 与 15 秒超时；扫描传入调用方 timeout 与 Android 定位参数；写入按特征 `writeWithoutResponse` 属性选择模式 | Connection manager + recording fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.reconnect.cancels-stale-subscriptions` | 断开或重连后，旧信号通知、设备信息通知和旧特征流不得再更新当前会话数据 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.operation-timeout.releases-queue-and-degrades` | 服务发现、读、订阅或写入超时后，队列不被永久占用；必需通路失败清理会话，可选设备信息失败不阻断可写连接 | Connection manager + fake platform BLE + fake clock | ✅ | 同上 |
 | `core.bluetooth.connection.recovery.shares-inflight-operation` | 多次并发调用 `ensureReadyForSignals()` 时共用同一次恢复，不重复服务发现或并发重连 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.platform-adapter.scan.forwards-plugin-options` | 真实 adapter 经 `flutter_blue_plus` 静态 API 发起扫描时，插件平台收到预期的 Android 定位选项及默认扫描设置；停止扫描也只转发一次 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | `test/core/bluetooth/ble_platform_adapter_contract_test.dart` |
+| `core.bluetooth.platform-adapter.gatt.forwards-device-characteristic-requests` | 真实 adapter 的连接、服务发现、写入、通知与读取经 `flutter_blue_plus` 到达插件平台时，保留 remoteId、语义等价的 GATT UUID、payload、`withoutResponse` 和通知 enable 参数 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | 同上 |
+| `core.bluetooth.platform-adapter.failure.propagates-plugin-error` | 插件平台扫描调用抛错时，adapter Future 原样以该错误完成，不吞掉或改写异常 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | 同上 |
+| `core.bluetooth.platform-adapter.transient-state.ignores-disconnect` | 平台若异常发出 `connecting` / `disconnecting` 过渡状态，不得被适配器映射为断链；只有明确 `disconnected` 才触发会话清理 | Adapter + mock plugin stream | ✅ | `test/core/bluetooth/ble_platform_adapter_test.dart` |
 | `core.bluetooth.hardware.scan-connect-discover` | 在已开启蓝牙、已授权权限的真机上扫描到目标外设，选择后连接并发现写特征；验证 Android/iOS 系统限制和实际 UUID | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
-| `core.bluetooth.hardware.write-and-stop` | 真机连接后改变摇摆/震动强度、切换波形并归零，确认设备实际响应且最终停止包生效；覆盖 `writeWithoutResponse` 的固件兼容性 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
-| `core.bluetooth.hardware.link-loss-and-recovery` | 外设关机、离开范围或 App 前后台切换导致链路丢失后，界面归零；仍有用户连接意图时按上限恢复，主动断开时绝不重连 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
-| `core.bluetooth.hardware.adapter-off-and-permission-denied` | 蓝牙关闭、权限拒绝/撤销及恢复后，扫描给出可恢复错误，不残留扫描或连接会话 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
+| `core.bluetooth.hardware.write-and-stop` | 真机连接后改变摇摆/震动强度、切换波形并归零，确认设备实际响应且最终停止包生效；覆盖 `writeWithoutResponse` 的固件兼容性 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
+| `core.bluetooth.hardware.link-loss-and-recovery` | 外设关机、离开范围或 App 前后台切换导致链路丢失后，界面归零；仍有用户连接意图时按上限恢复，主动断开时绝不重连 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
+| `core.bluetooth.hardware.adapter-off-and-permission-denied` | 蓝牙关闭、权限拒绝/撤销及恢复后，扫描给出可恢复错误，不残留扫描或连接会话 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
 
 ### 7.3 其他
 
@@ -824,19 +842,19 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 |---|---|---|---|---|
 | `core.platform.unity-message.roundtrips-json` | `UnityMessage` 的 type 与 data 经 JSON 序列化/反序列化后保持一致 | Unit | ✅ | `test/core/platform/unity_message_test.dart` |
 | `core.platform.unity-bridge.forwards-valid-channel-message` | 原生 `onUnityMessage` 的合法 JSON 被解析并广播；Flutter 发送消息时以正确的 MethodChannel 方法和 JSON 负载转发 | Adapter + mock MethodChannel | ✅ | `test/core/platform/unity_bridge_test.dart` |
+| `core.platform.unity-bridge.send.failure-is-contained` | `sendToUnity` 的 MethodChannel 抛错时调用 Future 仍完成，既有 Unity 入站消息订阅可继续接收后续消息 | Adapter + mock MethodChannel | ✅ | 同上 |
 | `core.platform.unity-bridge.contains-malformed-or-unknown-message` | 原生回调携带非 JSON、非字符串或未知 type 时，不令 Flutter 崩溃或关闭正常消息流；未知业务 type 不得造成状态写入 | Adapter + mock MethodChannel + Service | ✅ | `test/core/platform/unity_bridge_test.dart`；`test/features/story/application/story_bridge_service_test.dart` |
-| `core.platform.unity-bridge.send.failure-is-contained` | `sendToUnity` 的 MethodChannel 抛错时调用 Future 仍完成，既有 Unity 入站消息订阅可继续接收后续消息 | Adapter + mock MethodChannel | ✅ | `test/core/platform/unity_bridge_test.dart` |
 | `core.platform.native-bridge.show-hide.failure-degrades` | 切入 Unity 或切回 Flutter 的原生通道失败时，剧情服务返回可恢复错误并清理剧情独占，不残留活动剧情控制状态 | Service + mock MethodChannel | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
-| `core.platform.activity-lifecycle.native-owned` | Android/iOS Activity 前后台切换与返回手势分发由原生宿主负责；Flutter 仅消费桥接后的结果 | Patrol + 原生测试/人工真机回归 | ⏸️ | `android/`、`ios/`、Patrol 真机回归 |
-| `core.platform.unity-surface-lifecycle.native-owned` | Unity Surface 创建、销毁、恢复和跨 Activity 复用由原生 Unity 宿主负责 | Android/iOS 原生测试 + 人工真机回归 | ⏸️ | `android/`、`ios/`、Unity 工程 |
-| `core.platform.native-resource-release.native-owned` | Unity 引擎、Surface、音频及 Android/iOS 原生资源的最终释放由宿主层验证 | Android/iOS 原生测试 + 内存/生命周期真机回归 | ⏸️ | `android/`、`ios/`、Unity 工程 |
-| `story.entry.menu-initializes-pauses-and-enters-exclusive-control` | 打开 Unity 剧情菜单时按“初始化引擎 → 暂停共鸣音频 → 进入剧情独占 → 显示 Unity”执行；Unity 首包前不允许旧来源恢复输出 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
-| `story.entry.scene-bootstrap-sends-progress-and-cached-bluetooth-state` | 直接进入指定剧情时，完成进度同步后依次发送 `enterScene`、`userProgress`、`restoreUnlockProgress` 及缓存的蓝牙状态；消息包含角色、场景、剧情、权限和检查点合同 | Service + fake Unity bridge + fake Repository | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
+| `story.entry.menu-initializes-pauses-and-enters-exclusive-control` | 打开 Unity 剧情菜单时按“初始化引擎 → 暂停共鸣音频 → 进入剧情独占 → 显示 Unity”执行；Unity 首包前不允许旧来源恢复输出 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
+| `story.entry.scene-bootstrap-sends-progress-and-cached-bluetooth-state` | 直接进入指定剧情时，完成进度同步后依次发送 `enterScene`、`userProgress`、`restoreUnlockProgress` 及缓存的蓝牙状态；消息包含角色、场景、剧情、权限和检查点合同 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.entry.init-or-show-failure-releases-exclusive-control` | Unity 初始化或显示失败时，向调用方返回可恢复错误；不保留活动剧情会话或剧情蓝牙独占 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.unity-request-releases-exclusive-control` | Unity 发出 `requestExit` 后切回 Flutter、不回发 `exitScene`，并释放剧情独占与授权 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.flutter-return-releases-exclusive-control` | Flutter 主动返回时向 Unity 发送 `exitScene`、切回 Flutter，并释放剧情独占与授权 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
+| `story.bridge.bluetooth-state-and-toggle-stay-synchronized` | Flutter 连接状态变化及 Unity `unityReady` 后，Unity 收到缓存的 `bluetoothState` 与 `bluetoothToggle`；Unity 关闭蓝牙时释放剧情来源，后续有效剧情信号可恢复转发 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
+| `core.platform.activity-lifecycle.native-owned` | Android/iOS Activity 前后台切换与返回手势分发由原生宿主负责；Flutter 仅消费桥接后的结果 | Patrol + 原生测试/人工真机回归 | ⏸️ | `android/`、`ios/`、Patrol 真机回归 |
+| `core.platform.unity-surface-lifecycle.native-owned` | Unity Surface 创建、销毁、恢复和跨 Activity 复用由原生 Unity 宿主负责 | Android/iOS 原生测试 + 人工真机回归 | ⏸️ | `android/`、`ios/`、Unity 工程 |
+| `core.platform.native-resource-release.native-owned` | Unity 引擎、Surface、音频及 Android/iOS 原生资源的最终释放由宿主层验证 | Android/iOS 原生测试 + 内存/生命周期真机回归 | ⏸️ | 同上 |
 | `story.bridge.unity-ready-prepares-one-ble-session-per-visit` | 同一次 Unity 显示会话中，`showUnity` 与 `unityReady` 重复触发时只共享一次成功的 BLE 就绪准备；失败后允许后续重试 | Provider + fake native bridge + fake BLE | ✅ | `test/features/story/application/story_providers_test.dart` |
-| `story.bridge.bluetooth-state-and-toggle-stay-synchronized` | Flutter 连接状态变化及 Unity `unityReady` 后，Unity 收到缓存的 `bluetoothState` 与 `bluetoothToggle`；Unity 关闭蓝牙时释放剧情来源，后续有效剧情信号可恢复转发 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
 
 
 | `story.bridge.config-ready-and-request-progress-publish-correct-scope` | Unity `configReady` 或 `requestUserProgress` 时，有活动剧情则始终推送该剧情进度；仅菜单态按请求的 `storyId` 推送，不混入其他剧情 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
@@ -884,20 +902,21 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 |---|---|---|---|
 | 参数化测试 | `controller.favorite-slot.save-persists-config-changes.${channel.name}` | `controller.favorite-slot.save-persists-config-changes.swing`、`controller.favorite-slot.save-persists-config-changes.vibration` | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` | `channel.name` 分别展开为 `swing` 与 `vibration`；每个展开用例独立对应清单合同。 |
 | 测试基础设施 | `support.resources.releases-owned-resources-in-reverse-order` | 不计入业务覆盖 | `test/support/test_support_test.dart` | 验证 `TestResources` 的释放顺序和幂等性。 |
-| 测试基础设施 | `support.fake-storage.isolates-user-directories` | 不计入业务覆盖 | `test/support/test_support_test.dart` | 验证 FakeUserStorage 为不同用户创建隔离的临时根目录与数据库。 |
-| 测试基础设施 | `support.app-harness.mounts-and-unmounts-a-widget` | 不计入业务覆盖 | `test/support/test_support_test.dart` | 验证 TestAppHarness 可挂载 widget，并在释放时卸载 widget、释放测试资源。 |
+| 测试基础设施 | `support.fake-storage.isolates-user-directories` | 不计入业务覆盖 | 同上 | 验证 FakeUserStorage 为不同用户创建隔离的临时根目录与数据库。 |
+| 测试基础设施 | `support.app-harness.mounts-and-unmounts-a-widget` | 不计入业务覆盖 | 同上 | 验证 TestAppHarness 可挂载 widget，并在释放时卸载 widget、释放测试资源。 |
+| 测试基础设施 | `support.app-harness.smoke-mounts-minimal-app` | 不计入业务覆盖 | `test/widget_test.dart` | 验证默认 Flutter 测试入口可通过 TestAppHarness 挂载最小 Riverpod/Material 应用。 |
 | 测试基础设施 | `fixture.profile.v1.parses-unknown-slots` | 不计入业务覆盖 | `test/fixtures/fixture_profile_test.dart` | 验证 schema v1 profile 解析、未知槽位前向兼容和 expected 字段读取。 |
-| 测试基础设施 | `fixture.profile.validation.rejects-unsafe-path-and-checksum` | 不计入业务覆盖 | `test/fixtures/fixture_profile_test.dart` | 验证 fixture profile 在解析阶段拒绝逃逸路径和非法 SHA-256。 |
-| 测试基础设施 | `fixture.flutter-scenario.resonance-playback.declares-independent-contract` | 不计入业务覆盖 | `test/fixtures/fixture_profile_test.dart` | 验证 Flutter `resonancePlayback` 的必需槽、测试路径、用途和字幕 expected 合同；不依赖 Patrol 或真实素材。 |
+| 测试基础设施 | `fixture.profile.validation.rejects-unsafe-path-and-checksum` | 不计入业务覆盖 | 同上 | 验证 fixture profile 在解析阶段拒绝逃逸路径和非法 SHA-256。 |
+| 测试基础设施 | `fixture.flutter-scenario.resonance-playback.declares-independent-contract` | 不计入业务覆盖 | 同上 | 验证 Flutter `resonancePlayback` 的必需槽、测试路径、用途和字幕 expected 合同；不依赖 Patrol 或真实素材。 |
 | 测试基础设施 | `fixture.resonance-playback.prepares-private-imports` | 不计入业务覆盖 | `test/support/resonance_fixture_scenarios_test.dart` | 验证准备器仅从临时 fixture cache 复制到测试私有 imports，建立数据库关联并在资源释放时清理临时目录；不读取真实素材。 |
 | 测试基础设施 | `fixture.store.profile.rejects-id-mismatch` | 不计入业务覆盖 | `test/support/fixture_test_store_test.dart` | 缓存 profile 的 id 与配置 profileName 不一致时，拒绝读取槽位。 |
-| 测试基础设施 | `fixture.store.scenario.rejects-missing-required-slot` | 不计入业务覆盖 | `test/support/fixture_test_store_test.dart` | 请求 Flutter fixture 场景时，拒绝缺少必需槽位的 profile。 |
-| 测试基础设施 | `fixture.store.profile.rejects-unsafe-path` | 不计入业务覆盖 | `test/support/fixture_test_store_test.dart` | 在解析缓存文件前拒绝 profile 中的逃逸路径。 |
-| 测试基础设施 | `fixture.store.cache.rejects-missing-blob` | 不计入业务覆盖 | `test/support/fixture_test_store_test.dart` | 拒绝 profile 已声明但 content-addressed cache blob 缺失的 fixture。 |
-| 测试基础设施 | `fixture.store.cache.rejects-sha256-mismatch` | 不计入业务覆盖 | `test/support/fixture_test_store_test.dart` | 拒绝 cache blob 内容与 profile SHA-256 不匹配的 fixture。 |
-| 测试基础设施 | `fixture.store.contract.rejects-extension-mismatch` | 不计入业务覆盖 | `test/support/fixture_test_store_test.dart` | 拒绝不符合 fixture slot 扩展名合同的文件。 |
-| 测试基础设施 | `fixture.store.slot.resolves-verified-fixture` | 不计入业务覆盖 | `test/support/fixture_test_store_test.dart` | 读取单槽 fixture 后验证 source path、内容和 expected 元数据。 |
-| 测试基础设施 | `fixture.store.scenario.resolves-immutable-fixtures` | 不计入业务覆盖 | `test/support/fixture_test_store_test.dart` | 读取多槽场景后验证全部 fixture、expected 元数据及返回对象的不可变性。 |
+| 测试基础设施 | `fixture.store.scenario.rejects-missing-required-slot` | 不计入业务覆盖 | 同上 | 请求 Flutter fixture 场景时，拒绝缺少必需槽位的 profile。 |
+| 测试基础设施 | `fixture.store.profile.rejects-unsafe-path` | 不计入业务覆盖 | 同上 | 在解析缓存文件前拒绝 profile 中的逃逸路径。 |
+| 测试基础设施 | `fixture.store.cache.rejects-missing-blob` | 不计入业务覆盖 | 同上 | 拒绝 profile 已声明但 content-addressed cache blob 缺失的 fixture。 |
+| 测试基础设施 | `fixture.store.cache.rejects-sha256-mismatch` | 不计入业务覆盖 | 同上 | 拒绝 cache blob 内容与 profile SHA-256 不匹配的 fixture。 |
+| 测试基础设施 | `fixture.store.contract.rejects-extension-mismatch` | 不计入业务覆盖 | 同上 | 拒绝不符合 fixture slot 扩展名合同的文件。 |
+| 测试基础设施 | `fixture.store.slot.resolves-verified-fixture` | 不计入业务覆盖 | 同上 | 读取单槽 fixture 后验证 source path、内容和 expected 元数据。 |
+| 测试基础设施 | `fixture.store.scenario.resolves-immutable-fixtures` | 不计入业务覆盖 | 同上 | 读取多槽场景后验证全部 fixture、expected 元数据及返回对象的不可变性。 |
 
 <br>
 <br>

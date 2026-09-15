@@ -89,6 +89,7 @@ dev_dependencies:
   # 内存 Drift 测试需要在 Linux CI 中显式配置 SQLite 动态库加载。
   sqlite3: ^2.9.4
   patrol: ^4.4.0
+  flutter_blue_plus_platform_interface: ^7.0.0
 
 patrol:
   app_name: OMAO
