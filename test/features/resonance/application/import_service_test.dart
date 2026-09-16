@@ -57,6 +57,23 @@ void main() {
     );
   });
 
+  test('resonance.import.preview.rejects-duplicate-basename', () async {
+    final other = await Directory('${files.path}/other').create();
+    final first = await _file(files, '同名.mp3');
+    final second = await _file(other, '同名.mp3');
+
+    await expectLater(
+      service.prepareFilesPreview([first, second]),
+      throwsA(
+        isA<Exception>().having(
+          (error) => error.toString(),
+          'message',
+          contains('同一级目录'),
+        ),
+      ),
+    );
+  });
+
   test('resonance.import.manual-cover.files-enters-matching-phase', () async {
     final media = await _file(files, '文件.mp3');
     final cover = await _file(files, '文件.jpg');
