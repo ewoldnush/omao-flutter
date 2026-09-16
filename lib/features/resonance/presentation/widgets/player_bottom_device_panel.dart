@@ -486,6 +486,8 @@ class _PlayerBottomDevicePanelState
                   SizedBox(height: metrics.cardHeaderGap),
                   _buildPresetSection(
                     title: '摇摆',
+                    strengthSemanticsIdentifier:
+                        'resonance.player.resonance.swing.strength',
                     svgPath: AppIcons.swing,
                     metrics: metrics,
                     playerTokens: playerTokens,
@@ -504,6 +506,8 @@ class _PlayerBottomDevicePanelState
                   SizedBox(height: metrics.sectionGap),
                   _buildPresetSection(
                     title: '震动',
+                    strengthSemanticsIdentifier:
+                        'resonance.player.resonance.vibration.strength',
                     svgPath: AppIcons.vibration,
                     metrics: metrics,
                     playerTokens: playerTokens,
@@ -525,6 +529,7 @@ class _PlayerBottomDevicePanelState
           else
             _buildModeCard(
               label: '同步共鸣',
+              semanticsIdentifier: 'resonance.player.mode.resonance',
               metrics: metrics,
               onTap: () async {
                 await ref
@@ -550,7 +555,13 @@ class _PlayerBottomDevicePanelState
                 children: [
                   _buildPresetSectionWithName(
                     presetName: swingName,
+                    selectedWaveformSemanticsIdentifier:
+                        'resonance.player.preset.swing.selected-waveform',
+                    switchSemanticsIdentifier:
+                        'resonance.player.preset.swing.switch',
                     title: '摇摆',
+                    strengthSemanticsIdentifier:
+                        'resonance.player.preset.swing.strength',
                     svgPath: AppIcons.swing,
                     metrics: metrics,
                     playerTokens: playerTokens,
@@ -569,7 +580,13 @@ class _PlayerBottomDevicePanelState
                   SizedBox(height: metrics.sectionGap),
                   _buildPresetSectionWithName(
                     presetName: vibrationName,
+                    selectedWaveformSemanticsIdentifier:
+                        'resonance.player.preset.vibration.selected-waveform',
+                    switchSemanticsIdentifier:
+                        'resonance.player.preset.vibration.switch',
                     title: '震动',
+                    strengthSemanticsIdentifier:
+                        'resonance.player.preset.vibration.strength',
                     svgPath: AppIcons.vibration,
                     metrics: metrics,
                     playerTokens: playerTokens,
@@ -591,6 +608,7 @@ class _PlayerBottomDevicePanelState
           else
             _buildModeCard(
               label: '使用预设',
+              semanticsIdentifier: 'resonance.player.mode.preset',
               metrics: metrics,
               onTap: _activateOrPickPreset,
               playerTokens: playerTokens,
@@ -602,6 +620,7 @@ class _PlayerBottomDevicePanelState
 
   Widget _buildModeCard({
     required String label,
+    required String semanticsIdentifier,
     required _DevicePanelMetrics metrics,
     required VoidCallback onTap,
     required PlayerAppearanceTokens playerTokens,
@@ -609,6 +628,7 @@ class _PlayerBottomDevicePanelState
     return Semantics(
       button: true,
       label: label,
+      identifier: semanticsIdentifier,
       child: ExcludeSemantics(
         child: GestureDetector(
           onTap: onTap,
@@ -641,7 +661,10 @@ class _PlayerBottomDevicePanelState
 
   Widget _buildPresetSectionWithName({
     required String presetName,
+    required String selectedWaveformSemanticsIdentifier,
+    required String switchSemanticsIdentifier,
     required String title,
+    required String strengthSemanticsIdentifier,
     required String svgPath,
     required _DevicePanelMetrics metrics,
     required PlayerAppearanceTokens playerTokens,
@@ -654,14 +677,20 @@ class _PlayerBottomDevicePanelState
         Row(
           children: [
             Expanded(
-              child: Text(
-                presetName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: metrics.presetNameFontSize,
-                  fontWeight: FontWeight.w500,
-                  color: playerTokens.sheetPrimaryText,
+              child: Semantics(
+                identifier: selectedWaveformSemanticsIdentifier,
+                label: presetName,
+                child: ExcludeSemantics(
+                  child: Text(
+                    presetName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: metrics.presetNameFontSize,
+                      fontWeight: FontWeight.w500,
+                      color: playerTokens.sheetPrimaryText,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -669,7 +698,7 @@ class _PlayerBottomDevicePanelState
             Semantics(
               button: true,
               label: '切换预设',
-              identifier: 'resonance.player.preset.switch',
+              identifier: switchSemanticsIdentifier,
               child: ExcludeSemantics(
                 child: GestureDetector(
                   onTap: onSettingsTap,
@@ -690,6 +719,7 @@ class _PlayerBottomDevicePanelState
         SizedBox(height: metrics.presetHeaderBottomGap),
         _buildPresetSection(
           title: title,
+          strengthSemanticsIdentifier: strengthSemanticsIdentifier,
           svgPath: svgPath,
           metrics: metrics,
           playerTokens: playerTokens,
@@ -703,6 +733,7 @@ class _PlayerBottomDevicePanelState
 
   Widget _buildPresetSection({
     required String title,
+    required String strengthSemanticsIdentifier,
     required String svgPath,
     required _DevicePanelMetrics metrics,
     required PlayerAppearanceTokens playerTokens,
@@ -745,6 +776,7 @@ class _PlayerBottomDevicePanelState
             ),
             SizedBox(height: metrics.sectionControlsGap),
             _buildStrengthControl(
+              semanticsIdentifier: strengthSemanticsIdentifier,
               playerTokens: playerTokens,
               value: value,
               metrics: metrics,
@@ -757,6 +789,7 @@ class _PlayerBottomDevicePanelState
   }
 
   Widget _buildStrengthControl({
+    required String semanticsIdentifier,
     required PlayerAppearanceTokens playerTokens,
     required double value,
     required _DevicePanelMetrics metrics,
@@ -778,7 +811,7 @@ class _PlayerBottomDevicePanelState
             max: 3,
             divisions: 3,
             semanticLabel: '设备强度',
-            semanticsIdentifier: 'resonance.player.device-strength',
+            semanticsIdentifier: semanticsIdentifier,
             semanticValueFormatter: (v) {
               const labels = ['关', '弱', '中', '强'];
               final index = v.round().clamp(0, labels.length - 1);
@@ -1147,6 +1180,8 @@ class _PlayerBottomDevicePanelState
                           final isSelected = selectedSwing?.id == w.id;
                           return _PresetRow(
                             name: w.name,
+                            semanticsIdentifier:
+                                'resonance.player.preset.swing.${w.id}',
                             isSelected: isSelected,
                             playerTokens: AppearanceTokenCatalog.player(
                               ref.read(appAppearanceProvider),
@@ -1169,6 +1204,8 @@ class _PlayerBottomDevicePanelState
                           final isSelected = selectedVibration?.id == w.id;
                           return _PresetRow(
                             name: w.name,
+                            semanticsIdentifier:
+                                'resonance.player.preset.vibration.${w.id}',
                             isSelected: isSelected,
                             playerTokens: AppearanceTokenCatalog.player(
                               ref.read(appAppearanceProvider),
@@ -1399,12 +1436,14 @@ enum _DevicePanelSnap { collapsed, preview, expanded }
 class _PresetRow extends StatelessWidget {
   const _PresetRow({
     required this.name,
+    required this.semanticsIdentifier,
     required this.isSelected,
     required this.playerTokens,
     required this.onTap,
   });
 
   final String name;
+  final String semanticsIdentifier;
   final bool isSelected;
   final PlayerAppearanceTokens playerTokens;
   final VoidCallback onTap;
@@ -1420,6 +1459,7 @@ class _PresetRow extends StatelessWidget {
       button: true,
       selected: isSelected,
       label: name,
+      identifier: semanticsIdentifier,
       child: ExcludeSemantics(
         child: GestureDetector(
           onTap: onTap,
