@@ -43,7 +43,7 @@
 - 需要真实 fixture 时，case ID 必须同时注册到 `FixtureScenario`；数据槽仍按测试最小输入单元命名，不能以 profile 文件名命名。
 - `patrolTest` 的人类可读标题可以写完整行为描述；case ID 仍以本规范为准，并在清单、fixture 注册表和运行 metadata 中保持一致。
 
-使用脚本时，`PATROL_ONLY` 匹配的是 Patrol 生成后的原生测试方法名，点分 case ID 通常会被转换为下划线。因此用 `PATROL_ONLY` 分组时使用对应前缀的下划线形式，例如 `resonance_play`；不要为了迁就 `PATROL_ONLY` 改写 case ID。
+使用脚本时，`PATROL_ONLY` 匹配的是 Patrol 生成后的原生测试方法名，点分 case ID 通常会被转换为下划线。因此用 `PATROL_ONLY` 分组时使用对应前缀的下划线形式，例如 `resonance_play`；不要为了迁就 `PATROL_ONLY` 改写 case ID。脚本会先用该筛选从运行矩阵反查需要编译的 Dart 入口，再在安装后的原生方法集合上做一次同样的最终筛选。
 
 <br>
 
@@ -79,8 +79,9 @@
 新增或迁移测试应遵守以下约定：
 
 - 新增 Patrol 用例前，先在本清单登记 case ID、前置数据、fixture 场景/槽（如适用）和运行 tier。
+- 本清单中 [所需数据] 一栏填需要的外部fixture数据情况，如非 fixture 测试，一律填无。
 - 启动、会话、文件回收、profile 下载和失败快照应调用公用工具，不应由用例自行实现。
-- 新增用例时，同时维护 `scripts/patrol_case_matrix.json`：为它声明 route、tier、fixture 与 device，并在重新构建后将 `PatrolGeneratedTests` 的**精确原生方法名**登记到 `rules[].methods`。不得用测试文件前缀、宽泛 pattern 或 `PATROL_ONLY` 代替登记；脚本会在执行前拒绝任何未登记方法。`PATROL_ONLY` 只用于已登记集合内临时缩小范围的最终正则筛选。
+- 新增用例时，同时维护 `scripts/patrol_case_matrix.json`：为它声明 route、tier、fixture、device、`targets`（该 rule 所在的 Dart 测试入口），并在重新构建后将 `PatrolGeneratedTests` 的**精确原生方法名**登记到 `rules[].methods`。不得用测试文件前缀、宽泛 pattern 或 `PATROL_ONLY` 代替登记；脚本会在执行前拒绝任何未登记方法。`PATROL_ONLY` 只用于已登记集合内临时缩小范围，并据此缩小本轮构建入口。
 - flow 默认从 `PatrolTestContext` 启动；只有最小宿主/启动冒烟可以直接使用 `PatrolAppLauncher`。不要在 flow 内自行创建裸 `ProviderContainer`、手写 teardown 或假定已有活动会话。
 - 新增语义锚点时，同时更新 `SemanticsIds` 与对应 semantics 用例。等待状态优先使用 `PatrolExtensions` 或 Page Action，不用固定时长 `pump`/`delay` 代替可观察条件。
 - 前置数据优先使用域 Seed，外部副作用优先使用命名 `PatrolOverrides`。替身只替换 HTTP、认证、BLE、文件选择器等不可控边界；页面、路由、本地数据库和文件复制尽量保持真实实现。
@@ -389,17 +390,32 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 | 手动封面匹配 | 运行时生成 2 个 WAV 和 1 个不同名 PNG → 确认导入 → 在封面匹配页选择其中一个音频 | `resonance.import.cover-match.03` | ✅ | 无远程 fixture；运行时 WAV + PNG | 选中条目的 `coverPath` 已写入且文件存在；未选中条目的 `coverPath` 保持为空。 | 同上 |
 
 
-### 6.6 导入格式测试 `resonance.import.format`
+## 七、蓝牙
+
+### 7.1 蓝牙断连提示 `bluetooth.basic`
 
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
-
+| 全局 Flutter Overlay | 注入已连接的 Patrol BLE 替身；在主页及消息页各触发一次 `ready → disconnected`；最后设为 Unity 前台并再次触发 | `bluetooth.basic.01` | ✅ | `PatrolBleConnectionManager`，无真实硬件 | 主页和消息页都显示一次“蓝牙已断开”顶部提示；`unitySurfaceVisible=true` 时不插入 Flutter 提示。 | `semantics/bluetooth_semantics_test.dart` |
 
 
 ---
 
 <br>
 <br>
+
+
+## 五、控制器
+
+控制器状态测试不连接真实蓝牙：未连接态使用本地设备绑定，已连接态使用 Patrol 的 Fake BLE Manager 注入连接状态、设备名称和电量。
+因此不会触发扫描、系统蓝牙权限或真实 GATT 连接。
+
+### 5.1：控制器页常规操作 `controller.basic`
+
+
+<br>
+<br>
+
 
 ## 常用命令
 
@@ -437,7 +453,7 @@ bash scripts/patrol_test.sh
 | 入口与筛选 | `PATROL_TIERS` | 逗号分隔的 `smoke`、`offline-flow`、`fixture`；可为空，表示不按 tier 过滤。 |
 | 入口与筛选 | `PATROL_FIXTURE` | `any`、`required` 或 `none`；按矩阵中 case 的 fixture 需求过滤。 |
 | 入口与筛选 | `PATROL_DEVICE` | 当前仅支持 `android`。 |
-| 入口与筛选 | `PATROL_ONLY` | 可为空；对已由矩阵选出的**原生方法名**做最终 Bash ERE 过滤，例如 `resonance_play`。 |
+| 入口与筛选 | `PATROL_ONLY` | 可为空；对已登记的**原生方法名**做 Bash ERE 筛选，例如 `resonance_play`。筛选结果同时决定本轮 `patrol build -t` 的 Dart 入口，并在安装后再次过滤原生方法。 |
 | fixture | `FIXTURE_BASE_URL` | 可为空；真实 fixture 用例需配置为 profile 服务根地址，例如 `http://127.0.0.1:8000`。 |
 | fixture | `FIXTURE_CACHE_DIR`、`PATROL_FIXTURE_PROFILE` | 必填；缓存目录和 Patrol profile 名称。即使本轮筛选 `fixture=none`，profile 名仍须显式配置。 |
 | fixture | `PATROL_FIXTURE_PROFILE_SHA256`、`PATROL_REQUIRE_PROFILE_SHA256` | 前者可为空；后者为 `1` 时前者必须是 64 位小写 SHA-256，CI 应启用。 |
@@ -475,7 +491,7 @@ bash scripts/patrol_test.sh
 ```
 
 > **注意**：不匹配当前入口的用例会被 `skip`，而 **skip 不要记为通过**。
-> 想确认某条真的跑过，看它有没有出现在逐条输出里；结构化筛选通过 `PATROL_ROUTE`、`PATROL_TIERS`、`PATROL_FIXTURE` 和 `PATROL_DEVICE` 设置，`PATROL_ONLY` 仅作为最后一层兼容正则。配置文件在脚本启动时被 `source`，因此不要依赖临时写在命令前的 `PATROL_TIERS=... bash ...` 覆盖文件内的值；应直接修改配置文件或通过 `PATROL_ENV_FILE` 选择另一份文件。
+> 想确认某条真的跑过，看它有没有出现在逐条输出里；结构化筛选通过 `PATROL_ROUTE`、`PATROL_TIERS`、`PATROL_FIXTURE` 和 `PATROL_DEVICE` 设置，`PATROL_ONLY` 会在已登记集合中进一步缩小构建入口与最终运行方法。配置文件在脚本启动时被 `source`，因此不要依赖临时写在命令前的 `PATROL_TIERS=... bash ...` 覆盖文件内的值；应直接修改配置文件或通过 `PATROL_ENV_FILE` 选择另一份文件。
 
 每轮会在 `build/patrol-logs/run-<时间>-<pid>/run-metadata.json` 写入筛选结果、Dart define、APK SHA、设备、fixture profile/槽 SHA、日志目录和通过/失败用例，可直接作为本地或 CI 归档。
 
