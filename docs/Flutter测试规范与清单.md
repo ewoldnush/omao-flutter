@@ -573,6 +573,7 @@ core.storage.media-path.legacy-resolves
 | `resonance.collection.add-entry` | “全部/合集”条目通过单条添加可正确写入目标合集 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.add-entry-idempotent` | 同一条目重复添加到同一合集不会产生重复关联 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.picker-membership-state` | 单条或批量选择添加时，已包含全部所选条目的合集 id 能被准确识别为不可选状态 | Repository + 内存 Drift | ✅ | 同上 |
+| `resonance.collection-picker.all-entry-existing-membership-disabled` | 从“全部”条目的更多菜单进入“添加到合集”弹窗时，已包含该条目的合集显示“已添加”且语义为 disabled；未包含该条目的合集仍可选择并使“完成”可用。 | Widget + 内存 Drift | ✅ | `test/features/resonance/presentation/collection_picker_dialog_test.dart` |
 | `resonance.collection.batch-add-missing-only` | 从合集中批量添加时，已有条目与未添加条目状态正确，最终只补齐缺失条目 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.remove-preserves-entry-data` | 从合集移除条目不影响条目存储、全部列表及其他合集中的关联 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.delete-cleans-links` | 删除合集只删除合集及交叉关联，不误删音声实体 | Repository + 内存 Drift | ✅ | 同上 |
@@ -580,7 +581,7 @@ core.storage.media-path.legacy-resolves
 | `resonance.collection.rename-from-detail` | 合集内入口重命名通过统一操作持久化新名称 | Service + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.delete-from-list` | 合集列表入口删除通过统一操作移除合集 | Service + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.delete-from-detail` | 合集内入口删除通过统一操作移除合集 | Service + 内存 Drift | ✅ | 同上 |
-| `resonance.collection.replace-cover` | 修改封面时复制新文件、更新合集封面路径，并在成功后清理旧封面 | Service + 内存 Drift + 临时文件 | ✅ | 同上 |
+| `resonance.collection.replace-cover` | 修改合集封面时复制新文件、更新合集封面路径，并在成功后清理旧封面 | Service + 内存 Drift + 临时文件 | ✅ | 同上 |
 | `resonance.entry.delete-completely-cleans-media` | 从“全部”删除条目时，音频、图片、字幕、信号、台本文件及数据库附带信息全部清理，并从所有合集移除 | Repository + 内存 Drift + 临时文件 | ✅ | 同上 |
 | `resonance.entry.rename-propagates` | 从任一列表重命名后，全部和所有拥有该条目的合集显示一致的新名称 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.sort-orders-entries` | 条目列表验证字母正序、字母倒序、时间正序、时间倒序，切换排序后按目标字段返回而非退化为插入顺序 | Provider/Repository | ✅ | `test/features/resonance/application/sort_test.dart` |
@@ -645,7 +646,7 @@ core.storage.media-path.legacy-resolves
 | `resonance.import.manual-cover.auto-refreshes-entry-list` | 确认手动封面匹配后，已订阅的音频列表自动重算并读到新封面路径，无需额外刷新操作 | Provider + Repository + 临时文件 | ✅ | 同上 | 无 |
 | `resonance.import.manual-cover.auto-refreshes-mini-player` | 当前播放条目完成手动封面匹配后，播放器内存中的当前条目自动换为新封面路径，供迷你播放器立即重建渲染 | Provider + fake PlayerState + Repository | ✅ | 同上 | 无 |
 | `resonance.collection-cover.import-entry.list-more` | 合集列表中点击指定合集卡片的“更多操作”后，必须出现“修改合集封面”；选择该操作后调用图片选择器。复制、数据库更新与旧封面清理由 `resonance.collection.replace-cover` 服务测试覆盖。 | Widget + mock FilePicker | ✅ | `test/features/resonance/presentation/collection_cover_import_test.dart` | 无 |
-| `resonance.collection-cover.import-entry.detail-button` | 合集内页头部提供“修改合集封面”按钮（`resonance.collection-detail.change-cover`）；点击后调用与列表“更多”同一图片选择入口。当前入口暂不开放，保留为后续实现合同。 | Widget + mock FilePicker | ⬜ | `test/features/resonance/presentation/collection_cover_import_test.dart` | 无 |
+| `resonance.collection-cover.import-entry.detail-button` | 合集内页头部提供“修改合集封面”按钮（`resonance.collection-detail.change-cover`）；点击后调用与列表“更多”同一图片选择入口。当前入口暂不开放，保留为后续实现合同（暂不做功能入口）。 | Widget + mock FilePicker | ⬜ | `test/features/resonance/presentation/collection_cover_import_test.dart` | 无 |
 | `resonance.resource-import.cover-entry` | 从“全部”及“合集”条目右侧更多进入资源导入页，封面入口可见且可定位 | Widget | ✅ | `test/features/resonance/presentation/audio_entry_action_sheet_test.dart` | 无 |
 | `resonance.resource-import.subtitle-script-entry` | 从“全部”及“合集”条目右侧更多进入资源导入页，字幕和台本入口均可见且可定位 | Widget | ✅ | 同上 | 无 |
 | `resonance.subtitle-script.import-entry.more-menu` | 全屏播放页的“字幕选项”更多菜单提供“导入字幕/封面/台本”，并复用统一资源导入 Sheet | Widget + fake player state；Patrol 覆盖文件选择 | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 当前播放音频 |
