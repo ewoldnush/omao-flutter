@@ -68,6 +68,7 @@ class AudioPlayerService {
       _audioHandler.onSkipToPrevious = _onSkipToPrevious;
       _audioHandler.onPlayRequested = play;
       _audioHandler.onPauseRequested = pause;
+      _audioHandler.onSeekRequested = seekTo;
     }
   }
 
@@ -120,6 +121,7 @@ class AudioPlayerService {
       _audioHandler.onSkipToPrevious = _onSkipToPrevious;
       _audioHandler.onPlayRequested = play;
       _audioHandler.onPauseRequested = pause;
+      _audioHandler.onSeekRequested = seekTo;
       _playbackErrorSubscription ??= _player.playbackEventStream.listen(
         (_) {},
         onError: (Object error, StackTrace stackTrace) {
@@ -259,18 +261,7 @@ class AudioPlayerService {
         throw StateError('Playback session ended while loading media');
       }
       _audioHandler.mediaItem.add(
-        MediaItem(
-          id: entry.id.toString(),
-          title: entry.title,
-          artist: entry.artist,
-          album: entry.album,
-          duration:
-              duration ??
-              (entry.durationMs > 0
-                  ? Duration(milliseconds: entry.durationMs)
-                  : null),
-          artUri: entry.coverPath != null ? Uri.file(entry.coverPath!) : null,
-        ),
+        MediaSessionProjection.mediaItemForEntry(entry, duration: duration),
       );
       return duration;
     } catch (e, st) {
@@ -337,14 +328,7 @@ class AudioPlayerService {
     if (!_initialized || !_canUseSessionPlayback) return;
 
     _audioHandler.mediaItem.add(
-      MediaItem(
-        id: entry.id.toString(),
-        title: entry.title,
-        artist: entry.artist,
-        album: entry.album,
-        duration: Duration(milliseconds: entry.durationMs),
-        artUri: entry.coverPath != null ? Uri.file(entry.coverPath!) : null,
-      ),
+      MediaSessionProjection.mediaItemForEntry(entry),
     );
   }
 
@@ -370,6 +354,7 @@ class AudioPlayerService {
       _audioHandler.onSkipToPrevious = null;
       _audioHandler.onPlayRequested = null;
       _audioHandler.onPauseRequested = null;
+      _audioHandler.onSeekRequested = null;
     }
     await stop();
     try {
@@ -398,24 +383,110 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
     _player.playbackEventStream.listen(_broadcastState);
   }
 
-  VoidCallback? onSkipToNext;
-  VoidCallback? onSkipToPrevious;
-  Future<void> Function()? onPlayRequested;
-  Future<void> Function()? onPauseRequested;
+  late final MediaSessionCommandRouter _commands = MediaSessionCommandRouter(
+    canHandle: canPlay,
+  );
+
+  FutureOr<void> Function()? get onSkipToNext => _commands.onSkipToNext;
+  set onSkipToNext(FutureOr<void> Function()? value) =>
+      _commands.onSkipToNext = value;
+
+  FutureOr<void> Function()? get onSkipToPrevious => _commands.onSkipToPrevious;
+  set onSkipToPrevious(FutureOr<void> Function()? value) =>
+      _commands.onSkipToPrevious = value;
+
+  FutureOr<void> Function()? get onPlayRequested => _commands.onPlay;
+  set onPlayRequested(FutureOr<void> Function()? value) =>
+      _commands.onPlay = value;
+
+  FutureOr<void> Function()? get onPauseRequested => _commands.onPause;
+  set onPauseRequested(FutureOr<void> Function()? value) =>
+      _commands.onPause = value;
+
+  FutureOr<void> Function(Duration position)? get onSeekRequested =>
+      _commands.onSeek;
+  set onSeekRequested(FutureOr<void> Function(Duration position)? value) =>
+      _commands.onSeek = value;
 
   void rebroadcast() {
     _broadcastState(_player.playbackEvent);
   }
 
   void _broadcastState(PlaybackEvent event) {
-    final alive = keepAlive();
-    final processing = _player.processingState;
-    final playing = _player.playing;
+    playbackState.add(
+      MediaSessionProjection.playbackStateFor(
+        previous: playbackState.value,
+        processing: _player.processingState,
+        playing: _player.playing,
+        keepAlive: keepAlive(),
+        position: _player.position,
+        bufferedPosition: _player.bufferedPosition,
+        speed: _player.speed,
+        queueIndex: event.currentIndex,
+      ),
+    );
+  }
 
-    // 切歌间隙 / 曲终瞬间不要把 completed 交给系统，否则 iOS 会清空 Now Playing。
+  @override
+  Future<void> play() => _commands.play();
+
+  @override
+  Future<void> pause() => _commands.pause();
+
+  @override
+  Future<void> seek(Duration position) => _commands.seek(position);
+
+  @override
+  Future<void> stop() async {
+    await _player.stop();
+    return super.stop();
+  }
+
+  @override
+  Future<void> skipToNext() => _commands.skipToNext();
+
+  @override
+  Future<void> skipToPrevious() => _commands.skipToPrevious();
+}
+
+/// Pure Dart projection used by the native media-session adapter.
+///
+/// Keeping this mapping free from method channels lets normal Flutter tests
+/// protect the data we send to Android/iOS without pretending to render a
+/// system notification.
+class MediaSessionProjection {
+  const MediaSessionProjection._();
+
+  static MediaItem mediaItemForEntry(AudioEntry entry, {Duration? duration}) {
+    return MediaItem(
+      id: entry.id.toString(),
+      title: entry.title,
+      artist: entry.artist,
+      album: entry.album,
+      duration:
+          duration ??
+          (entry.durationMs > 0
+              ? Duration(milliseconds: entry.durationMs)
+              : null),
+      artUri: entry.coverPath == null ? null : Uri.file(entry.coverPath!),
+    );
+  }
+
+  static PlaybackState playbackStateFor({
+    required PlaybackState previous,
+    required ProcessingState processing,
+    required bool playing,
+    required bool keepAlive,
+    required Duration position,
+    required Duration bufferedPosition,
+    required double speed,
+    required int? queueIndex,
+  }) {
+    // During automatic track changes and just after completion, keep the
+    // system session alive instead of briefly publishing a terminal state.
     final AudioProcessingState reportedProcessing;
     final bool reportedPlaying;
-    if (alive) {
+    if (keepAlive) {
       reportedProcessing = AudioProcessingState.loading;
       reportedPlaying = true;
     } else if (processing == ProcessingState.completed) {
@@ -432,65 +503,55 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
       reportedPlaying = playing;
     }
 
-    playbackState.add(
-      playbackState.value.copyWith(
-        controls: [
-          MediaControl.skipToPrevious,
-          if (reportedPlaying) MediaControl.pause else MediaControl.play,
-          MediaControl.skipToNext,
-        ],
-        systemActions: const {
-          MediaAction.seek,
-          MediaAction.seekForward,
-          MediaAction.seekBackward,
-        },
-        androidCompactActionIndices: const [0, 1, 2],
-        processingState: reportedProcessing,
-        playing: reportedPlaying,
-        updatePosition: _player.position,
-        bufferedPosition: _player.bufferedPosition,
-        speed: _player.speed,
-        queueIndex: event.currentIndex,
-      ),
+    return previous.copyWith(
+      controls: [
+        MediaControl.skipToPrevious,
+        if (reportedPlaying) MediaControl.pause else MediaControl.play,
+        MediaControl.skipToNext,
+      ],
+      systemActions: const {
+        MediaAction.seek,
+        MediaAction.seekForward,
+        MediaAction.seekBackward,
+      },
+      androidCompactActionIndices: const [0, 1, 2],
+      processingState: reportedProcessing,
+      playing: reportedPlaying,
+      updatePosition: position,
+      bufferedPosition: bufferedPosition,
+      speed: speed,
+      queueIndex: queueIndex,
     );
   }
+}
 
-  @override
-  Future<void> play() async {
-    final requested = onPlayRequested;
-    if (requested != null) {
-      await requested();
-      return;
-    }
-    if (canPlay()) await _player.play();
+/// Session-gated routing for system play/pause/skip/seek commands.
+class MediaSessionCommandRouter {
+  MediaSessionCommandRouter({required bool Function() canHandle})
+    : _canHandle = canHandle;
+
+  final bool Function() _canHandle;
+  FutureOr<void> Function()? onPlay;
+  FutureOr<void> Function()? onPause;
+  FutureOr<void> Function()? onSkipToNext;
+  FutureOr<void> Function()? onSkipToPrevious;
+  FutureOr<void> Function(Duration position)? onSeek;
+
+  Future<void> play() => _dispatch(onPlay);
+  Future<void> pause() => _dispatch(onPause);
+  Future<void> skipToNext() => _dispatch(onSkipToNext);
+  Future<void> skipToPrevious() => _dispatch(onSkipToPrevious);
+
+  Future<void> seek(Duration position) {
+    if (!_canHandle()) return Future.value();
+    final callback = onSeek;
+    return callback == null
+        ? Future.value()
+        : Future.sync(() => callback(position));
   }
 
-  @override
-  Future<void> pause() async {
-    final requested = onPauseRequested;
-    if (requested != null) {
-      await requested();
-      return;
-    }
-    await _player.pause();
-  }
-
-  @override
-  Future<void> seek(Duration position) => _player.seek(position);
-
-  @override
-  Future<void> stop() async {
-    await _player.stop();
-    return super.stop();
-  }
-
-  @override
-  Future<void> skipToNext() async {
-    onSkipToNext?.call();
-  }
-
-  @override
-  Future<void> skipToPrevious() async {
-    onSkipToPrevious?.call();
+  Future<void> _dispatch(FutureOr<void> Function()? callback) {
+    if (!_canHandle() || callback == null) return Future.value();
+    return Future.sync(callback);
   }
 }
