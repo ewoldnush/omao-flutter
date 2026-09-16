@@ -35,7 +35,7 @@ OMAO Flutter App 的普通自动化测试覆盖情况测试清单。
 - 测试类型由文件路径区分：`domain/`、`data/`、`application/`、`presentation/`、`flows/`。
 - 使用小写英文与连字符，例如 `controller.favorite-slot.remove.reindexes`。
 - 文档请填写***可索引用例名***
-- 同文件的测试用例在本文档同表格中尽量放到一起，除首行外，其他的文件都简写同上
+- 同文件的测试用例在本文档同表格中尽量放到一起（不同表格的根据情况放，不必硬放到一个表格中），除首行外，其他的文件都简写同上
 
 #### 源码测试名与清单 ID 的关联
 
@@ -705,8 +705,8 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.subtitle.translation.failure` | 翻译加载中显示提示，失败时保留原字幕并显示降级提示，不阻断播放或字幕跟随 | Widget + fake failing translation service | ✅ | 同上 | 原字幕 fixture |
 | `resonance.subtitle.import-entry.empty-state` | 无字幕时，字幕页显示“导入字幕”入口；点击后直接进入单文件字幕选择流程 | Widget + callback fake；Patrol 尚待补文件选择 | 🟡 | 同上 | 无字幕音频、`.lrc` fixture |
 | `resonance.subtitle.scroll-and-seek` | 字幕列表可上下滑动；点击某条字幕委派 seek 到该条起始时间，并恢复跟随状态 | Widget + fake audio service/subtitle state | ✅ | 同上 | 多条已解析字幕 |
-| `resonance.script.display` | 已导入的文本台本在台本模式加载并显示内容；缺失、空文件或读取失败时显示空状态 | Widget + fake repository + 临时文件 | ⬜ | `test/features/resonance/presentation/script_view_test.dart` | `.md`/`.txt` fixture |
-| `resonance.script.scroll` | 文本台本可独立上下滚动；在台本模式下页面级左右滑动保持禁用，不与台本滚动冲突 | Widget + 临时长文本台本 | ⬜ | `test/features/resonance/presentation/script_view_test.dart`、`player_screen_test.dart` | 长 `.md`/`.txt` fixture |
+| `resonance.script.display` | 已导入的文本台本在台本模式加载并显示内容；缺失、空文件或读取失败时显示空状态 | Widget + fake repository + 可注入文本读取 | ✅ | `test/features/resonance/presentation/script_view_test.dart` | 无 |
+| `resonance.script.scroll` | 文本台本可独立上下滚动；在台本模式下页面级左右滑动保持禁用，不与台本滚动冲突 | Widget + fake repository / 长文本；Widget + fake player state | ✅ | `test/features/resonance/presentation/script_view_test.dart`、`player_screen_test.dart` | 无 |
 
 
 ### 6.9 数据支持格式测试

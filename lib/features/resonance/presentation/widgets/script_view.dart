@@ -11,33 +11,43 @@ import '../../application/providers/resonance_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
 
 /// Displays a script (台本) — supports plain text (md/txt) and PDF files.
+typedef ScriptTextReader = Future<String> Function(String path);
+
 class ScriptView extends ConsumerWidget {
-  const ScriptView({super.key});
+  const ScriptView({super.key, this.entryId, this.textReader});
+
+  /// Explicit entry is primarily useful when embedding or testing the view.
+  /// Normal player usage continues to follow the current playback entry.
+  final int? entryId;
+  final ScriptTextReader? textReader;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final currentEntry = ref.watch(
-      playerStateNotifierProvider.select((s) => s.currentEntry),
-    );
-
-    if (currentEntry == null) {
+    final resolvedEntryId =
+        entryId ??
+        ref.watch(
+          playerStateNotifierProvider.select((state) => state.currentEntry?.id),
+        );
+    if (resolvedEntryId == null) {
       return const _EmptyState();
     }
 
     final refreshTick = ref.watch(
-      entryResourceRefreshTickProvider(currentEntry.id),
+      entryResourceRefreshTickProvider(resolvedEntryId),
     );
     return _ScriptContent(
-      key: ValueKey('${currentEntry.id}:$refreshTick'),
-      entryId: currentEntry.id,
+      key: ValueKey('$resolvedEntryId:$refreshTick'),
+      entryId: resolvedEntryId,
+      textReader: textReader,
     );
   }
 }
 
 class _ScriptContent extends ConsumerStatefulWidget {
-  const _ScriptContent({super.key, required this.entryId});
+  const _ScriptContent({super.key, required this.entryId, this.textReader});
 
   final int entryId;
+  final ScriptTextReader? textReader;
 
   @override
   ConsumerState<_ScriptContent> createState() => _ScriptContentState();
@@ -69,10 +79,10 @@ class _ScriptContentState extends ConsumerState<_ScriptContent> {
       final repo = ref.read(resonanceRepositoryProvider);
       final scriptPath = await repo.getScriptFilePathForEntry(widget.entryId);
       if (scriptPath != null) {
-        final file = File(scriptPath);
-        if (await file.exists()) {
-          final ext = p.extension(scriptPath).toLowerCase();
-          if (ext == '.pdf') {
+        final ext = p.extension(scriptPath).toLowerCase();
+        if (ext == '.pdf') {
+          final file = File(scriptPath);
+          if (await file.exists()) {
             if (mounted) {
               setState(() {
                 _scriptPath = scriptPath;
@@ -83,9 +93,12 @@ class _ScriptContentState extends ConsumerState<_ScriptContent> {
             }
             return;
           }
+        } else {
+          final text =
+              widget.textReader != null
+                  ? await widget.textReader!(scriptPath)
+                  : await File(scriptPath).readAsString();
 
-          // Plain text / markdown
-          final text = await file.readAsString();
           if (mounted) {
             setState(() {
               _scriptText = text;
@@ -214,9 +227,10 @@ class _EmptyState extends StatelessWidget {
           style: TextStyle(
             fontSize: 14,
             height: 1.45,
-            color: AppStorage.isDarkOpen
-                ? Colors.white.withValues(alpha: 0.45)
-                : const Color(0xFF4A4A4A).withValues(alpha: 0.45),
+            color:
+                AppStorage.isDarkOpen
+                    ? Colors.white.withValues(alpha: 0.45)
+                    : const Color(0xFF4A4A4A).withValues(alpha: 0.45),
           ),
         ),
       ),
