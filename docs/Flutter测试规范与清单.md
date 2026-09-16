@@ -644,6 +644,8 @@ core.storage.media-path.legacy-resolves
 | `resonance.import.manual-cover-confirm-persists-cover-and-cleans-old` | 确认人工封面匹配后更新音频封面，清理旧封面并保留源封面文件 | Provider + Repository + 临时文件 | ✅ | 同上 | 无 |
 | `resonance.import.manual-cover.auto-refreshes-entry-list` | 确认手动封面匹配后，已订阅的音频列表自动重算并读到新封面路径，无需额外刷新操作 | Provider + Repository + 临时文件 | ✅ | 同上 | 无 |
 | `resonance.import.manual-cover.auto-refreshes-mini-player` | 当前播放条目完成手动封面匹配后，播放器内存中的当前条目自动换为新封面路径，供迷你播放器立即重建渲染 | Provider + fake PlayerState + Repository | ✅ | 同上 | 无 |
+| `resonance.collection-cover.import-entry.list-more` | 合集列表中点击指定合集卡片的“更多操作”后，必须出现“修改合集封面”；选择该操作后调用图片选择器。复制、数据库更新与旧封面清理由 `resonance.collection.replace-cover` 服务测试覆盖。 | Widget + mock FilePicker | ✅ | `test/features/resonance/presentation/collection_cover_import_test.dart` | 无 |
+| `resonance.collection-cover.import-entry.detail-button` | 合集内页头部提供“修改合集封面”按钮（`resonance.collection-detail.change-cover`）；点击后调用与列表“更多”同一图片选择入口。当前入口暂不开放，保留为后续实现合同。 | Widget + mock FilePicker | ⬜ | `test/features/resonance/presentation/collection_cover_import_test.dart` | 无 |
 | `resonance.resource-import.cover-entry` | 从“全部”及“合集”条目右侧更多进入资源导入页，封面入口可见且可定位 | Widget | ✅ | `test/features/resonance/presentation/audio_entry_action_sheet_test.dart` | 无 |
 | `resonance.resource-import.subtitle-script-entry` | 从“全部”及“合集”条目右侧更多进入资源导入页，字幕和台本入口均可见且可定位 | Widget | ✅ | 同上 | 无 |
 | `resonance.subtitle-script.import-entry.more-menu` | 全屏播放页的“字幕选项”更多菜单提供“导入字幕/封面/台本”，并复用统一资源导入 Sheet | Widget + fake player state；Patrol 覆盖文件选择 | ✅ | `test/features/resonance/presentation/player_screen_test.dart` | 当前播放音频 |
