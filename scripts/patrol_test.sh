@@ -8,7 +8,7 @@
 #
 # 配置：分别从 test.env.template 复制 patrol_test.env 与 fixture.env，填写字段后直接跑。
 #
-#   bash scripts/patrol_test.sh                 # 按 scripts/patrol.env
+#   bash scripts/patrol_test.sh                 # 按 scripts/patrol_test.env 与 scripts/fixture.env
 
 set -euo pipefail
 
