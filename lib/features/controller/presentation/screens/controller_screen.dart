@@ -85,12 +85,6 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
           ref.read(controllerConnectionFlowProvider.notifier).clearInfo();
         }
 
-        if (previous?.connectionStatus == DeviceConnectionStatus.connected &&
-            next.connectionStatus == DeviceConnectionStatus.disconnected &&
-            mounted) {
-          TopBannerToast.show(context, message: '蓝牙已断开', isError: false);
-        }
-
         if (next.deviceSheetRequestToken != previous?.deviceSheetRequestToken &&
             next.deviceSheetRequestToken > 0 &&
             mounted) {

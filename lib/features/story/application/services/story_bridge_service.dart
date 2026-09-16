@@ -26,6 +26,7 @@ class StoryBridgeService {
     invalidateStoryProgress,
     required void Function(String storyId) invalidateStoryCheckpoints,
     Future<void> Function()? onAfterUnityShown,
+    void Function(bool visible)? onUnitySurfaceVisibilityChanged,
   }) : _sendToUnity = sendToUnity,
        _showUnity = showUnity,
        _showFlutter = showFlutter,
@@ -37,7 +38,8 @@ class StoryBridgeService {
        _exitStoryControl = exitStoryControl,
        _invalidateStoryProgress = invalidateStoryProgress,
        _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
-       _onAfterUnityShown = onAfterUnityShown {
+       _onAfterUnityShown = onAfterUnityShown,
+       _onUnitySurfaceVisibilityChanged = onUnitySurfaceVisibilityChanged {
     _unitySubscription = unityMessages.listen(
       handleUnityMessage,
       onError: (Object error, StackTrace stackTrace) {
@@ -63,6 +65,7 @@ class StoryBridgeService {
   _invalidateStoryProgress;
   final void Function(String storyId) _invalidateStoryCheckpoints;
   final Future<void> Function()? _onAfterUnityShown;
+  final void Function(bool visible)? _onUnitySurfaceVisibilityChanged;
 
   late final StreamSubscription<UnityMessage> _unitySubscription;
 
@@ -255,7 +258,12 @@ class StoryBridgeService {
       'visit=$_unityVisitCount ts=${DateTime.now().toIso8601String()}',
     );
 
-    if (!notifyUnity) return;
+    if (!notifyUnity) {
+      // `requestExit` is sent after Android has already returned Flutter to
+      // the foreground, so Flutter overlays may be shown again now.
+      _onUnitySurfaceVisibilityChanged?.call(false);
+      return;
+    }
 
     try {
       await _sendToUnity(
@@ -263,6 +271,8 @@ class StoryBridgeService {
       );
     } finally {
       await _showFlutter();
+      // Keep Unity marked visible if the native surface switch itself fails.
+      _onUnitySurfaceVisibilityChanged?.call(false);
     }
   }
 

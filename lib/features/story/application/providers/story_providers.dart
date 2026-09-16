@@ -14,6 +14,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/platform/native_bridge.dart';
 import '../../../../core/platform/page_switcher.dart';
 import '../../../../core/platform/unity_bridge.dart';
+import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../services/story_bridge_service.dart';
@@ -144,6 +145,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
         'ts=${DateTime.now().toIso8601String()}',
       );
       await pageSwitcher.showUnity();
+      ref.read(unitySurfaceVisibleProvider.notifier).state = true;
       service.onUnitySurfaceShown();
       AppLogger().info(
         '[BT-Sync] showUnity switchToUnity done visit=${service.unityVisitCount} '
@@ -160,6 +162,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
         'ts=${DateTime.now().toIso8601String()}',
       );
       await pageSwitcher.showFlutter();
+      ref.read(unitySurfaceVisibleProvider.notifier).state = false;
       AppLogger().info(
         '[BT-Sync] showFlutter done visit=${service.unityVisitCount} '
         'flutterBluetoothEnabled=${service.bluetoothEnabled} '
@@ -187,6 +190,9 @@ StoryBridgeService storyBridgeService(Ref ref) {
         (storyId) => ref.invalidate(storyCheckpointsProvider(storyId: storyId)),
     onAfterUnityShown:
         () => prepareBluetoothForUnity(reason: 'onAfterUnityShown'),
+    onUnitySurfaceVisibilityChanged:
+        (visible) =>
+            ref.read(unitySurfaceVisibleProvider.notifier).state = visible,
   );
 
   Future<void> syncBluetoothState(BleConnectionState state) {

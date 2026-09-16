@@ -83,7 +83,7 @@ profile 不填写用例名。用例与槽的关系由本协议固定，避免某
 
 | 场景 ID | 测试路径 | 类型 | 必需数据槽 | 目的 |
 |---|---|---|---|---|
-| `resonancePlayback` | `test/real_fixtures/resonance` | 多文件 | `resonancePlaybackAudio`、`resonancePlaybackSubtitle` | 真实音频、字幕经正式文件存储与共振 repository 导入。 |
+| `resonancePlayback` | `test/real_fixtures/resonance/resonance_playback_real_fixture_test.dart` | 多文件 | `resonancePlaybackAudio`、`resonancePlaybackSubtitle` | 真实音频、字幕经正式文件存储与共振 repository 导入。 |
 | `resonanceFormatAudio` | `test/real_fixtures/resonance/resonance_audio_format_real_fixture_test.dart` | 多文件 | `resonanceFormatAudioMp3`、`resonanceFormatAudioFlac`、`resonanceFormatAudioWav`、`resonanceFormatAudioAac`、`resonanceFormatAudioM4a`、`resonanceFormatAudioOgg` | 验证真实音频素材可通过导入前媒体内容校验。 |
 | `resonanceFormatVideo` | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 多文件 | `resonanceFormatVideoMp4`、`resonanceFormatVideoMov`、`resonanceFormatVideoMkv`、`resonanceFormatVideoAvi` | 验证真实含音轨视频被导入流程识别为待抽取音轨的视频。 |
 | `resonanceFormatCover` | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 多文件 | `resonanceFormatCoverJpeg`、`resonanceFormatCoverPng`、`resonanceFormatCoverTiff`、`resonanceFormatCoverGif`、`resonanceFormatCoverWebp` | 验证真实封面图像被导入流程识别并收集。 |

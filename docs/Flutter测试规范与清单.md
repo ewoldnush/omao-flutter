@@ -697,24 +697,26 @@ core.storage.media-path.legacy-resolves
 
 ### 6.9 数据支持格式测试
 
+本节验证真实文件经过正式解析/识别逻辑后，是否能产出后续业务可消费的数据：字幕必须产出带文本和起始时间的时间轴 cue，音频必须通过导入前的媒体内容校验，视频必须被识别并进入音轨抽取路径，图片必须被识别为可选封面。本节不覆盖字幕页面跟随、播放器控制或导入确认后的数据库持久化；这些行为见前文对应测试。
+
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 | 所需数据 |
 |---|---|---|---|---|---|
-| `resonance.format.subtitle.srt.parses-real-cues` | SRT 真实字幕 fixture 必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_subtitle_format_real_fixture_test.dart` | 1 个 SRT，并在 profile 填 `lines`、`cues` |
-| `resonance.format.subtitle.vtt.parses-real-cues` | WebVTT 真实字幕 fixture 必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 VTT，并在 profile 填 `lines`、`cues` |
-| `resonance.format.subtitle.lrc.parses-real-cues` | LRC 真实字幕 fixture 必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 LRC，并在 profile 填 `lines`、`cues` |
-| `resonance.format.subtitle.sub.parses-real-cues` | Micro DVD 真实字幕 fixture 必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 SUB，并在 profile 填 `lines`、`cues` |
-| `resonance.format.subtitle.stl.parses-real-cues` | Spruce STL 真实字幕 fixture 必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 STL，并在 profile 填 `lines`、`cues` |
-| `resonance.format.audio.mp3.accepts-real-fixture` | MP3 真实音频 fixture 必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_audio_format_real_fixture_test.dart` | 1 个可播放 MP3 |
-| `resonance.format.audio.flac.accepts-real-fixture` | FLAC 真实音频 fixture 必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 FLAC |
-| `resonance.format.audio.wav.accepts-real-fixture` | WAV 真实音频 fixture 必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 WAV |
-| `resonance.format.audio.aac.accepts-real-fixture` | AAC 真实音频 fixture 必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 AAC |
-| `resonance.format.audio.m4a.accepts-real-fixture` | M4A 真实音频 fixture 必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 M4A |
-| `resonance.format.audio.ogg.accepts-real-fixture` | Ogg 真实音频 fixture 必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 Ogg |
-| `resonance.format.video.mp4.routes-to-audio-extraction` | 含音轨 MP4 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 1 个含音轨 MP4 |
-| `resonance.format.video.mov.routes-to-audio-extraction` | 含音轨 MOV 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MOV |
-| `resonance.format.video.mkv.routes-to-audio-extraction` | 含音轨 MKV 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MKV |
-| `resonance.format.video.avi.routes-to-audio-extraction` | 含音轨 AVI 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 AVI |
-| `resonance.format.cover.supported-images.classifies-as-real-covers` | JPEG、PNG、TIFF、GIF、WebP 真实图像 fixture 必须全部被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 每种格式各 1 张真实图像 |
+| `resonance.format.subtitle.srt.parses-real-cues` | 验证正式字幕解析器能从真实 SRT 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_subtitle_format_real_fixture_test.dart` | 1 个 SRT，并在 profile 填 `lines`、`cues` |
+| `resonance.format.subtitle.vtt.parses-real-cues` | 验证正式字幕解析器能从真实 WebVTT 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 VTT，并在 profile 填 `lines`、`cues` |
+| `resonance.format.subtitle.lrc.parses-real-cues` | 验证正式字幕解析器能从真实 LRC 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 LRC，并在 profile 填 `lines`、`cues` |
+| `resonance.format.subtitle.sub.parses-real-cues` | 验证正式字幕解析器能从真实 Micro DVD SUB 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 SUB，并在 profile 填 `lines`、`cues` |
+| `resonance.format.subtitle.stl.parses-real-cues` | 验证正式字幕解析器能从真实 Spruce STL 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 STL，并在 profile 填 `lines`、`cues` |
+| `resonance.format.audio.mp3.accepts-real-fixture` | 验证导入预检能识别真实 MP3 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_audio_format_real_fixture_test.dart` | 1 个可播放 MP3 |
+| `resonance.format.audio.flac.accepts-real-fixture` | 验证导入预检能识别真实 FLAC 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 FLAC |
+| `resonance.format.audio.wav.accepts-real-fixture` | 验证导入预检能识别真实 WAV 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 WAV |
+| `resonance.format.audio.aac.accepts-real-fixture` | 验证导入预检能识别真实 AAC 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 AAC |
+| `resonance.format.audio.m4a.accepts-real-fixture` | 验证导入预检能识别真实 M4A 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 M4A |
+| `resonance.format.audio.ogg.accepts-real-fixture` | 验证导入预检能识别真实 Ogg 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 Ogg |
+| `resonance.format.video.mp4.routes-to-audio-extraction` | 验证正式导入预检能从含音轨真实 MP4 识别出视频媒体，并将其路由到音轨抽取流程 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 1 个含音轨 MP4 |
+| `resonance.format.video.mov.routes-to-audio-extraction` | 验证正式导入预检能从含音轨真实 MOV 识别出视频媒体，并将其路由到音轨抽取流程 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MOV |
+| `resonance.format.video.mkv.routes-to-audio-extraction` | 验证正式导入预检能从含音轨真实 MKV 识别出视频媒体，并将其路由到音轨抽取流程 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MKV |
+| `resonance.format.video.avi.routes-to-audio-extraction` | 验证正式导入预检能从含音轨真实 AVI 识别出视频媒体，并将其路由到音轨抽取流程 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 AVI |
+| `resonance.format.cover.supported-images.classifies-as-real-covers` | 验证正式导入预检能识别 JPEG、PNG、TIFF、GIF、WebP 真实图像为可选封面资源 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 每种格式各 1 张真实图像 |
 
 ---
 
@@ -759,6 +761,8 @@ core.storage.media-path.legacy-resolves
 | `core.bluetooth.sender.slow-write.sends-latest-next-tick` | 前一包慢写期间更新强度/波形时不重叠写入；写完成后的下一 tick 必须编码并发送最新信号 | Service + fake transport | ✅ | 同上 |
 | `core.bluetooth.connection.write-payload.rejects-without-ready-path` | 无连接或无写特征时 `writePayload` 返回 `false` 且不调用平台；普通帧在 GATT 忙时丢弃，idle 安全帧可排队等待当前写入完成 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.signal-recovery.requires-user-intent` | 初始未连接且不存在本次进程内的用户连接意图时，信号恢复检查必须返回 `false`，不得调用平台 `connect` 或自行开始重连 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.disconnect-notice.shows-on-flutter-surfaces` | BLE 状态由 `ready` 跃迁至 `disconnected` 时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次“蓝牙已断开”，不依赖控制器页是否已挂载 | Widget + fake BLE manager | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
+| `core.bluetooth.disconnect-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一断开跃迁，根级 Flutter 提示不得创建；Unity 内提示由原生/Unity 层负责 | Widget + fake BLE manager + Unity 可见状态 | ✅ | 同上 |
 | `core.bluetooth.connection.normal-write.drops-while-busy-safety-queues` | 无连接或无写特征时 `writePayload` 返回 `false` 且不调用平台；普通帧在 GATT 忙时丢弃，idle 安全帧可排队等待当前写入完成 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.disconnect.cancels-queued-safety-stop` | 断开或 dispose 时取消尚未执行的安全停止写；`writePayload` 以 `false` 返回，不向调用方泄露取消异常 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.stale-disconnect.preserves-new-ready-session` | 重连/断开后，旧连接代数残留的平台断开事件不得覆盖新会话状态，也不得把旧特征继续用于写入 | Connection manager + fake platform BLE | ✅ | 同上 |

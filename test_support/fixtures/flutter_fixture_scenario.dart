@@ -7,7 +7,9 @@ enum FlutterFixtureScenario {
       FlutterFixtureSlot.resonancePlaybackAudio,
       FlutterFixtureSlot.resonancePlaybackSubtitle,
     ],
-    testPaths: ['test/real_fixtures/resonance'],
+    testPaths: [
+      'test/real_fixtures/resonance/resonance_playback_real_fixture_test.dart',
+    ],
     purpose: '真实音频、字幕经正式文件存储与共振 repository 导入',
   ),
   resonanceFormatAudio(
