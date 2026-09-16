@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_picker/file_picker.dart';
 
+import '../../../../core/storage/file_manager.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_toast.dart';
+import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/collection_providers.dart';
 import '../../domain/models/audio_collection.dart';
 import 'create_collection_dialog.dart';
@@ -65,6 +68,40 @@ class CollectionOperations {
         OmaoToast.show(context, '删除失败: $error', isSuccess: false);
       }
       return false;
+    }
+  }
+
+  /// Opens the platform image picker and replaces [collection]'s persisted
+  /// cover. Both the collection-list action sheet and the detail header use
+  /// this method so their storage, refresh, and error behavior cannot drift.
+  static Future<void> pickAndReplaceCover({
+    required ProviderContainer container,
+    required OverlayState overlay,
+    required AudioCollection collection,
+  }) async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.image);
+    if (result == null || result.files.isEmpty) return;
+
+    final pickedPath = result.files.first.path;
+    if (pickedPath == null) return;
+
+    try {
+      await container
+          .read(collectionServiceProvider)
+          .replaceCollectionCover(
+            collection,
+            sourcePath: pickedPath,
+            importDirectory:
+                container.read(fileManagerProvider).getImportDirectory(),
+          );
+      container.invalidate(collectionsProvider);
+      TopBannerToast.showOnOverlay(overlay, message: '封面已更新');
+    } catch (error) {
+      TopBannerToast.showOnOverlay(
+        overlay,
+        message: '更新失败: $error',
+        isError: true,
+      );
     }
   }
 }

@@ -1,13 +1,8 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/storage/file_manager.dart';
-import '../../application/providers/collection_providers.dart';
-import '../../application/services/collection_service.dart';
 import '../../domain/models/audio_collection.dart';
-import '../../../../shared/widgets/top_banner_toast.dart';
 import 'collection_operations.dart';
 
 class CollectionActionSheet extends ConsumerWidget {
@@ -111,16 +106,11 @@ class CollectionActionSheet extends ConsumerWidget {
                       listen: false,
                     );
                     final overlay = Overlay.of(context);
-                    final fileManager = ref.read(fileManagerProvider);
-                    final collectionService = ref.read(
-                      collectionServiceProvider,
-                    );
                     Navigator.of(context).pop();
-                    _pickCover(
+                    CollectionOperations.pickAndReplaceCover(
                       container: container,
                       overlay: overlay,
-                      fileManager: fileManager,
-                      collectionService: collectionService,
+                      collection: collection,
                     );
                   },
                 ),
@@ -130,35 +120,6 @@ class CollectionActionSheet extends ConsumerWidget {
         ),
       ),
     );
-  }
-
-  Future<void> _pickCover({
-    required ProviderContainer container,
-    required OverlayState overlay,
-    required FileManager fileManager,
-    required CollectionService collectionService,
-  }) async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.image);
-    if (result == null || result.files.isEmpty) return;
-    final pickedPath = result.files.first.path;
-    if (pickedPath == null) return;
-
-    try {
-      await collectionService.replaceCollectionCover(
-        collection,
-        sourcePath: pickedPath,
-        importDirectory: fileManager.getImportDirectory(),
-      );
-      container.invalidate(collectionsProvider);
-
-      _showMessage(overlay, '封面已更新');
-    } catch (e) {
-      _showMessage(overlay, '更新失败: $e', isError: true);
-    }
-  }
-
-  void _showMessage(OverlayState overlay, String text, {bool isError = false}) {
-    TopBannerToast.showOnOverlay(overlay, message: text, isError: isError);
   }
 }
 
