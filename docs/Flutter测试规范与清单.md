@@ -35,7 +35,7 @@ OMAO Flutter App 的普通自动化测试覆盖情况测试清单。
 - 测试类型由文件路径区分：`domain/`、`data/`、`application/`、`presentation/`、`flows/`。
 - 使用小写英文与连字符，例如 `controller.favorite-slot.remove.reindexes`。
 - 文档请填写***可索引用例名***
-- 同文件的测试用例在本文档同表格中尽量放到一起，除首行外，其他的文件都简写同上
+- 同文件的测试用例在本文档同表格中尽量放到一起（不同表格的根据情况放，不必硬放到一个表格中），除首行外，其他的文件都简写同上
 
 #### 源码测试名与清单 ID 的关联
 
@@ -644,11 +644,16 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.import.media-content-extension-mismatch` | 扩展名虽支持但文件内容明显不是媒体时，导入被拒绝 | Service | ✅ | `test/features/resonance/application/media_format_validation_test.dart` | 无 |
 
 
-### 6.6 导入逻辑测试
+### 6.6 导入业务逻辑测试
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 | 所需数据 |
 |---|---|---|---|---|---|
 | `resonance.import.entry-only-in-all` | “全部”页显示导入入口，合集页不显示；系统文件选择与完整导入链路由 Patrol 覆盖 | Widget | ✅ | `test/features/resonance/presentation/import_entry_test.dart` | 无 |
+| `resonance.import.title.deduplicates-sequentially` | 导入文件名去掉扩展名后作为条目名；已有同名、同名1、同名2 时，新条目按十进制连续命名为同名3 | Service + 内存 Drift | ✅ | `test/features/resonance/application/import_persistence_test.dart` | 无 |
+| `resonance.import.preview.rejects-duplicate-basename` | 同一次普通文件选择出现来自不同目录的同 basename 时，拒绝并给出稳定错误，避免资源自动匹配歧义 | Service + 临时文件 | ✅ | `test/features/resonance/application/import_service_test.dart` | 无 |
+| `resonance.import.preview.selection-count-displays` | 勾选、取消、全选和反选后，预览页“已选 x/y”始终正确；不支持文件不计入 | Widget + fake ImportState | ✅ | `test/features/resonance/presentation/import_preview_view_test.dart` | 无 |
+| `resonance.import.result.displays-success-and-failure-counts` | 导入结果页显示成功数、失败数；部分失败时显示每项失败原因 | Widget + fake ImportResult | ✅ | `test/features/resonance/presentation/import_result_view_test.dart` | 无 |
+| `resonance.import.result.zero-failure-displays` | 全部成功时显示成功数量与失败 0，且不显示失败原因区域 | Widget + fake ImportResult | ✅ | 同上 | 无 |
 | `resonance.import.manual-cover.files-enters-matching-phase` | 普通文件导入预览识别封面并关联到对应音频，进入统一人工封面匹配输入 | Service | ✅ | `test/features/resonance/application/import_service_test.dart` | 无 |
 | `resonance.import.manual-cover.zip-enters-matching-phase` | ZIP 导入预览识别封面并关联到对应音频，进入统一人工封面匹配输入 | Service + 动态 ZIP | ✅ | 同上 | 测试时生成 ZIP；无真实 fixture |
 | `resonance.resource-replacement.invalid-subtitle-restores-old` | 新字幕为空或解析失败时，旧字幕记录和文件保持不变，失败导入文件清理 | Service + 内存 Drift + 临时文件 | ✅ | 同上 | 无 |
@@ -705,8 +710,8 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.subtitle.translation.failure` | 翻译加载中显示提示，失败时保留原字幕并显示降级提示，不阻断播放或字幕跟随 | Widget + fake failing translation service | ✅ | 同上 | 原字幕 fixture |
 | `resonance.subtitle.import-entry.empty-state` | 无字幕时，字幕页显示“导入字幕”入口；点击后直接进入单文件字幕选择流程 | Widget + callback fake；Patrol 尚待补文件选择 | 🟡 | 同上 | 无字幕音频、`.lrc` fixture |
 | `resonance.subtitle.scroll-and-seek` | 字幕列表可上下滑动；点击某条字幕委派 seek 到该条起始时间，并恢复跟随状态 | Widget + fake audio service/subtitle state | ✅ | 同上 | 多条已解析字幕 |
-| `resonance.script.display` | 已导入的文本台本在台本模式加载并显示内容；缺失、空文件或读取失败时显示空状态 | Widget + fake repository + 临时文件 | ⬜ | `test/features/resonance/presentation/script_view_test.dart` | `.md`/`.txt` fixture |
-| `resonance.script.scroll` | 文本台本可独立上下滚动；在台本模式下页面级左右滑动保持禁用，不与台本滚动冲突 | Widget + 临时长文本台本 | ⬜ | `test/features/resonance/presentation/script_view_test.dart`、`player_screen_test.dart` | 长 `.md`/`.txt` fixture |
+| `resonance.script.display` | 已导入的文本台本在台本模式加载并显示内容；缺失、空文件或读取失败时显示空状态 | Widget + fake repository + 可注入文本读取 | ✅ | `test/features/resonance/presentation/script_view_test.dart` | 无 |
+| `resonance.script.scroll` | 文本台本可独立上下滚动；在台本模式下页面级左右滑动保持禁用，不与台本滚动冲突 | Widget + fake repository / 长文本；Widget + fake player state | ✅ | `test/features/resonance/presentation/script_view_test.dart`、`player_screen_test.dart` | 无 |
 
 
 ### 6.9 数据支持格式测试

@@ -30,6 +30,25 @@ void main() {
     expect(await File(entry.filePath).exists(), isTrue);
   });
 
+  test('resonance.import.title.deduplicates-sequentially', () async {
+    final harness = await _ImportHarness.create();
+    addTearDown(harness.dispose);
+    final paths = await Future.wait([
+      harness.file('同名.mp3'),
+      harness.file('同名.wav'),
+      harness.file('同名.m4a'),
+      harness.file('同名.aac'),
+    ]);
+
+    await harness.importPaths(paths.take(3).toList());
+    await harness.importPaths([paths.last]);
+
+    expect(
+      (await harness.repository.getAllEntries()).map((entry) => entry.title),
+      containsAllInOrder(['同名', '同名1', '同名2', '同名3']),
+    );
+  });
+
   test('resonance.import.confirm-persists-resources', () async {
     final harness = await _ImportHarness.create();
     addTearDown(harness.dispose);
