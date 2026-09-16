@@ -64,14 +64,6 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
           TopBannerToast.show(context, message: errorMessage);
           ref.read(controllerConnectionFlowProvider.notifier).clearError();
         }
-
-        final infoMessage = next.infoMessage;
-        if (infoMessage != null &&
-            infoMessage != previous?.infoMessage &&
-            mounted) {
-          TopBannerToast.show(context, message: infoMessage, isError: false);
-          ref.read(controllerConnectionFlowProvider.notifier).clearInfo();
-        }
       },
     );
   }
@@ -88,7 +80,8 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
 
   Future<void> _handleBackTap() async {
     final connectionFlow = ref.read(controllerConnectionFlowProvider);
-    if (connectionFlow.isSearching || connectionFlow.isAwaitingDeviceSelection) {
+    if (connectionFlow.isSearching ||
+        connectionFlow.isAwaitingDeviceSelection) {
       await ref.read(controllerConnectionFlowProvider.notifier).stopScan();
     }
 
@@ -105,6 +98,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
     }
     unawaited(notifier.startScan());
   }
+
   static final Uri _purchaseUri = Uri.parse('https://j.youzan.com/4NWWvH');
   Future<void> _handleShopTap() async {
     try {

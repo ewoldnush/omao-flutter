@@ -77,14 +77,6 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
           ref.read(controllerConnectionFlowProvider.notifier).clearError();
         }
 
-        final infoMessage = next.infoMessage;
-        if (infoMessage != null &&
-            infoMessage != previous?.infoMessage &&
-            mounted) {
-          TopBannerToast.show(context, message: infoMessage, isError: false);
-          ref.read(controllerConnectionFlowProvider.notifier).clearInfo();
-        }
-
         if (next.deviceSheetRequestToken != previous?.deviceSheetRequestToken &&
             next.deviceSheetRequestToken > 0 &&
             mounted) {

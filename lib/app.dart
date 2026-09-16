@@ -4,6 +4,7 @@ import 'core/network/session_heartbeat.dart';
 import 'core/router/app_router.dart';
 import 'core/startup/startup_artifact_cleanup.dart';
 import 'core/theme/app_theme.dart';
+import 'features/controller/presentation/widgets/controller_connection_notice_listener.dart';
 import 'features/profile/application/services/app_update_checker.dart';
 import 'features/story/application/services/story_account_sync.dart';
 import 'shared/widgets/bluetooth_disconnect_notice_listener.dart';
@@ -35,8 +36,10 @@ class _OmaoAppState extends ConsumerState<OmaoApp> {
         routerConfig: router,
         debugShowCheckedModeBanner: false,
         builder:
-            (context, child) => BluetoothDisconnectNoticeListener(
-              child: child ?? const SizedBox.shrink(),
+            (context, child) => ControllerConnectionNoticeListener(
+              child: BluetoothDisconnectNoticeListener(
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
       ),
     );
