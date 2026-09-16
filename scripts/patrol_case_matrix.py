@@ -26,7 +26,55 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--tiers', default='')
     parser.add_argument('--fixture', choices=('any', 'required', 'none'), default='any')
     parser.add_argument('--device', default='android')
+    parser.add_argument(
+        '--targets-only',
+        action='store_true',
+        help=(
+            '输出满足 route/tier/fixture/device 条件的规则（case ID、Dart 构建入口、'
+            '原生方法名），不读取 stdin。调用方可继续按 Bash ERE 筛选方法名。'
+        ),
+    )
     return parser.parse_args()
+
+
+def matches_filters(rule: dict[str, object], args: argparse.Namespace) -> bool:
+    tiers = set(rule['tiers'])
+    requested_tiers = comma_values(args.tiers)
+    if args.route not in rule['routes']:
+        return False
+    if requested_tiers and not requested_tiers.intersection(tiers):
+        return False
+    if args.fixture != 'any' and rule['fixture'] != args.fixture:
+        return False
+    return args.device in rule['devices']
+
+
+def validate_rule(rule: object) -> dict[str, object]:
+    if not isinstance(rule, dict):
+        raise SystemExit(f'!! Patrol case matrix 规则必须为 object: {rule!r}')
+    required = ('id', 'methods', 'targets', 'tiers', 'fixture', 'routes', 'devices')
+    if any(key not in rule for key in required):
+        raise SystemExit(f'!! Patrol case matrix 规则字段不完整: {rule!r}')
+    if (
+        not isinstance(rule['id'], str)
+        or not isinstance(rule['methods'], list)
+        or not rule['methods']
+        or not all(isinstance(method, str) and method for method in rule['methods'])
+        or not isinstance(rule['targets'], list)
+        or not rule['targets']
+        or not all(
+            isinstance(target, str)
+            and target.startswith('patrol_test/')
+            and target.endswith('_test.dart')
+            and '..' not in Path(target).parts
+            for target in rule['targets']
+        )
+        or not isinstance(rule['tiers'], list)
+        or not isinstance(rule['routes'], list)
+        or not isinstance(rule['devices'], list)
+    ):
+        raise SystemExit(f'!! Patrol case matrix 规则字段格式不合法: {rule!r}')
+    return rule
 
 
 def main() -> None:
@@ -47,40 +95,38 @@ def main() -> None:
     ):
         raise SystemExit('!! fixture case-to-slot 映射 schemaVersion 或 cases 不合法')
 
-    requested_tiers = comma_values(args.tiers)
+    rules = [validate_rule(rule) for rule in matrix['rules']]
+    if args.targets_only:
+        for rule in rules:
+            if not matches_filters(rule, args):
+                continue
+            print(
+                '\t'.join(
+                    (
+                        rule['id'],
+                        ','.join(rule['targets']),
+                        ','.join(rule['methods']),
+                    )
+                )
+            )
+        return
+
     for spec in (line.strip() for line in sys.stdin):
         if not spec:
             continue
         method = spec.rpartition('#')[2]
-        matching_rules = [
-            item
-            for item in matrix['rules']
-            if isinstance(item, dict)
-            and isinstance(item.get('methods'), list)
-            and method in item['methods']
-        ]
+        matching_rules = [rule for rule in rules if method in rule['methods']]
         if not matching_rules:
             raise SystemExit(f'!! case matrix 未匹配测试方法: {spec}')
         if len(matching_rules) != 1:
             raise SystemExit(f'!! case matrix 测试方法重复登记: {spec}')
         rule = matching_rules[0]
-
-        required = ('id', 'methods', 'tiers', 'fixture', 'routes', 'devices')
-        if any(key not in rule for key in required):
-            raise SystemExit(f'!! case matrix 规则字段不完整: {rule!r}')
-        tiers = set(rule['tiers'])
         slots = fixture_slots['cases'].get(rule['id'], [])
         if not isinstance(slots, list) or any(not isinstance(slot, str) for slot in slots):
             raise SystemExit(f'!! fixture case-to-slot 映射不合法: {rule["id"]!r}')
         if rule['fixture'] == 'required' and not slots:
             raise SystemExit(f'!! fixture 用例必须声明 fixtureSlots: {rule!r}')
-        if args.route not in rule['routes']:
-            continue
-        if requested_tiers and not requested_tiers.intersection(tiers):
-            continue
-        if args.fixture != 'any' and rule['fixture'] != args.fixture:
-            continue
-        if args.device not in rule['devices']:
+        if not matches_filters(rule, args):
             continue
 
         print(
