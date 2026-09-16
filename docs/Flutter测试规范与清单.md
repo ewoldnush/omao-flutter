@@ -694,29 +694,28 @@ core.storage.media-path.legacy-resolves
 | `resonance.script.scroll` | 文本台本可独立上下滚动；在台本模式下页面级左右滑动保持禁用，不与台本滚动冲突 | Widget + 临时长文本台本 | ⬜ | `test/features/resonance/presentation/script_view_test.dart`、`player_screen_test.dart` | 长 `.md`/`.txt` fixture |
 
 
-
 ### 6.9 数据支持格式测试
 
 本节验证真实文件经过正式解析/识别逻辑后，是否能产出后续业务可消费的数据：字幕必须产出带文本和起始时间的时间轴 cue，音频必须通过导入前的媒体内容校验，视频必须被识别并进入音轨抽取路径，图片必须被识别为可选封面。本节不覆盖字幕页面跟随、播放器控制或导入确认后的数据库持久化；这些行为见前文对应测试。
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 | 所需数据 |
 |---|---|---|---|---|---|
-| `resonance.format.subtitle.srt.parses-real-cues` | 验证正式字幕解析器能从真实 SRT 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_subtitle_format_real_fixture_test.dart` | 1 个 SRT，并在 profile 填 `lines`、`cues` |
-| `resonance.format.subtitle.vtt.parses-real-cues` | 验证正式字幕解析器能从真实 WebVTT 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 VTT，并在 profile 填 `lines`、`cues` |
-| `resonance.format.subtitle.lrc.parses-real-cues` | 验证正式字幕解析器能从真实 LRC 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 LRC，并在 profile 填 `lines`、`cues` |
-| `resonance.format.subtitle.sub.parses-real-cues` | 验证正式字幕解析器能从真实 Micro DVD SUB 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 SUB，并在 profile 填 `lines`、`cues` |
-| `resonance.format.subtitle.stl.parses-real-cues` | 验证正式字幕解析器能从真实 Spruce STL 文件产出可用于播放跟随/跳转的时间轴 cue，并匹配声明的文本和起始时间 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 STL，并在 profile 填 `lines`、`cues` |
-| `resonance.format.audio.mp3.accepts-real-fixture` | 验证导入预检能识别真实 MP3 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_audio_format_real_fixture_test.dart` | 1 个可播放 MP3 |
-| `resonance.format.audio.flac.accepts-real-fixture` | 验证导入预检能识别真实 FLAC 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 FLAC |
-| `resonance.format.audio.wav.accepts-real-fixture` | 验证导入预检能识别真实 WAV 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 WAV |
-| `resonance.format.audio.aac.accepts-real-fixture` | 验证导入预检能识别真实 AAC 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 AAC |
-| `resonance.format.audio.m4a.accepts-real-fixture` | 验证导入预检能识别真实 M4A 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 M4A |
-| `resonance.format.audio.ogg.accepts-real-fixture` | 验证导入预检能识别真实 Ogg 为可接受的音频媒体，并通过媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 Ogg |
-| `resonance.format.video.mp4.routes-to-audio-extraction` | 验证正式导入预检能从含音轨真实 MP4 识别出视频媒体，并将其路由到音轨抽取流程 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 1 个含音轨 MP4 |
-| `resonance.format.video.mov.routes-to-audio-extraction` | 验证正式导入预检能从含音轨真实 MOV 识别出视频媒体，并将其路由到音轨抽取流程 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MOV |
-| `resonance.format.video.mkv.routes-to-audio-extraction` | 验证正式导入预检能从含音轨真实 MKV 识别出视频媒体，并将其路由到音轨抽取流程 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MKV |
-| `resonance.format.video.avi.routes-to-audio-extraction` | 验证正式导入预检能从含音轨真实 AVI 识别出视频媒体，并将其路由到音轨抽取流程 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 AVI |
-| `resonance.format.cover.supported-images.classifies-as-real-covers` | 验证正式导入预检能识别 JPEG、PNG、TIFF、GIF、WebP 真实图像为可选封面资源 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 每种格式各 1 张真实图像 |
+| `resonance.format.subtitle.srt.parses-real-cues` | SRT 真实字幕必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_subtitle_format_real_fixture_test.dart` | 1 个 SRT，并在 profile 填 `lines`、`cues` |
+| `resonance.format.subtitle.vtt.parses-real-cues` | WebVTT 真实字幕必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 VTT，并在 profile 填 `lines`、`cues` |
+| `resonance.format.subtitle.lrc.parses-real-cues` | LRC 真实字幕必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 LRC，并在 profile 填 `lines`、`cues` |
+| `resonance.format.subtitle.sub.parses-real-cues` | Micro DVD 真实字幕必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 SUB，并在 profile 填 `lines`、`cues` |
+| `resonance.format.subtitle.stl.parses-real-cues` | Spruce STL 真实字幕必须解析出 profile 声明的文本和时间点 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个 STL，并在 profile 填 `lines`、`cues` |
+| `resonance.format.audio.mp3.accepts-real-fixture` | MP3 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_audio_format_real_fixture_test.dart` | 1 个可播放 MP3 |
+| `resonance.format.audio.flac.accepts-real-fixture` | FLAC 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 FLAC |
+| `resonance.format.audio.wav.accepts-real-fixture` | WAV 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 WAV |
+| `resonance.format.audio.aac.accepts-real-fixture` | AAC 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 AAC |
+| `resonance.format.audio.m4a.accepts-real-fixture` | M4A 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 M4A |
+| `resonance.format.audio.ogg.accepts-real-fixture` | Ogg 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 Ogg |
+| `resonance.format.video.mp4.routes-to-audio-extraction` | 含音轨 MP4 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 1 个含音轨 MP4 |
+| `resonance.format.video.mov.routes-to-audio-extraction` | 含音轨 MOV 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MOV |
+| `resonance.format.video.mkv.routes-to-audio-extraction` | 含音轨 MKV 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MKV |
+| `resonance.format.video.avi.routes-to-audio-extraction` | 含音轨 AVI 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 AVI |
+| `resonance.format.cover.supported-images.classifies-as-real-covers` | JPEG、PNG、TIFF、GIF、WebP 真实图像 fixture 必须全部被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 每种格式各 1 张真实图像 |
 
 ---
 
