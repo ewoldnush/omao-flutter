@@ -720,6 +720,27 @@ core.storage.media-path.legacy-resolves
 ---
 
 
+### 6.10 下拉栏/锁屏控制
+
+本节的普通 Flutter 测试只验证 Dart 侧媒体会话合同：向 `audio_service` 发布的元数据/播放状态，以及系统命令回调到播放领域后的业务结果。测试不启动 Android `MediaSession`、前台服务或通知栏；通知卡片在具体 ROM 的实际展示、媒体按键分发与后台存活由 Patrol、Android instrumentation 或人工真机回归负责。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 | 所需数据 |
+|---|---|---|---|---|---|
+| `resonance.media-session.metadata.publishes-current-entry` | 加载/切换曲目时，媒体会话发布的 `MediaItem` 必须与当前 `AudioEntry` 一致：id、标题、作者、专辑、有效时长及可选本地封面 URI 均不得使用上一首残留值 | Service / 纯 Dart projection | ✅ | `test/features/resonance/application/media_session_bridge_test.dart` | 内存 `AudioEntry`；不需要真实媒体文件 |
+| `resonance.media-session.playback-state.publishes-controls-and-progress` | 播放器的 loading/buffering/ready/completed、播放布尔值、当前位置、缓冲位置和速度必须转换为预期媒体会话状态；控制项固定为上一首、播放/暂停、下一首，紧凑通知索引保持 `[0, 1, 2]` | Service / 纯 Dart projection | ✅ | 同上 | 内存播放事件序列 |
+| `resonance.media-session.command.play-pause.routes-to-player-state` | 系统 `play`、`pause` 指令必须通过会话门控路由到已注册的业务播放/暂停回调；无活跃会话、会话已终止或过期回调不得恢复播放 | Service / 纯 Dart command router | ✅ | 同上；`test/features/resonance/application/player_session_lease_test.dart` | 无 |
+| `resonance.media-session.command.skip.routes-to-playlist` | 系统上一首/下一首指令必须分别路由到已注册的 `previous`/`next` 业务回调；无活跃会话时不得分发指令 | Service / 纯 Dart command router | ✅ | `test/features/resonance/application/media_session_bridge_test.dart` | 无 |
+| `resonance.media-session.command.seek.routes-to-player` | 系统 seek 指令必须传递原始 `Duration` 给已注册播放器回调；会话不可用时不得发生 seek | Service / 纯 Dart command router | ✅ | 同上 | 内存时长 |
+| `resonance.media-session.transition.keeps-session-alive-between-tracks` | 自动切歌的短暂间隙必须临时发布 `loading + playing`，防止会话被提前清空；新曲目加载完成或失败后必须结束保活并发布真实状态 | Service / 纯 Dart projection | ✅ | 同上 | 内存播放状态序列 |
+| `resonance.media-session.session-termination.revokes-late-commands` | 会话终止后，播放、暂停、切歌和 seek 的迟到系统命令均不得到达业务回调或恢复旧曲目 | Service / 纯 Dart command router | ✅ | 同上；`test/features/resonance/application/player_session_lease_test.dart` | 无 |
+| `resonance.media-session.android-notification-and-coloros-surface` | Android 前台媒体服务、系统下拉栏/锁屏卡片、封面/按钮展示、耳机媒体键、切 Unity 后后台存活及 ColorOS 通知/省电策略下的行为 | Android instrumentation / Patrol 辅助 + 人工真机回归 | ⏸️ | 不纳入普通 `flutter test` | Android/ColorOS 真机、真实可播放音频、已授予通知权限 |
+
+
+---
+
+<br>
+<br>
+
 ## 七、蓝牙
 
 ### 7.1 蓝牙仲裁
