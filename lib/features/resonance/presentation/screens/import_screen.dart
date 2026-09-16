@@ -129,9 +129,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       },
       child:
           showSearch
-              ? _buildSearchView(
-                key: const ValueKey('media-search-bar'),
-              )
+              ? _buildSearchView(key: const ValueKey('media-search-bar'))
               : _buildTopBar(
                 context,
                 importState,
@@ -224,10 +222,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                     child: TextField(
                       controller: _mediaSearchController,
                       autofocus: true,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        color: Colors.white,
-                      ),
+                      style: const TextStyle(fontSize: 15, color: Colors.white),
                       cursorColor: Colors.white,
                       decoration: const InputDecoration(
                         isDense: true,
@@ -292,13 +287,15 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
         result: importState.result!,
         showCoverMatchEntry: importState.showCoverMatchEntryOnResult,
         onOpenCoverMatching:
-            () => ref
-                .read(importProgressNotifierProvider.notifier)
-                .reopenCoverMatching(),
+            () =>
+                ref
+                    .read(importProgressNotifierProvider.notifier)
+                    .reopenCoverMatching(),
         onImportAgain:
-            () => ref
-                .read(importProgressNotifierProvider.notifier)
-                .finishImportSession(),
+            () =>
+                ref
+                    .read(importProgressNotifierProvider.notifier)
+                    .finishImportSession(),
         onFinish: () async {
           await ref
               .read(importProgressNotifierProvider.notifier)
@@ -320,13 +317,12 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
             (entryId) => ref
                 .read(importProgressNotifierProvider.notifier)
                 .toggleCoverMediaSelection(entryId),
-        onConfirm:
-            () {
-              _resetMediaSearch();
-              ref
-                  .read(importProgressNotifierProvider.notifier)
-                  .confirmCoverMediaSelection();
-            },
+        onConfirm: () {
+          _resetMediaSearch();
+          ref
+              .read(importProgressNotifierProvider.notifier)
+              .confirmCoverMediaSelection();
+        },
       );
     }
 
@@ -334,20 +330,21 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       return ImportSelectCoverView(
         state: importState,
         onSkip:
-            () => ref
-                .read(importProgressNotifierProvider.notifier)
-                .skipCoverMatching(),
-        onOpenCover:
-            (coverId) {
-              _resetMediaSearch();
-              ref
-                  .read(importProgressNotifierProvider.notifier)
-                  .openCoverMediaSelection(coverId);
-            },
+            () =>
+                ref
+                    .read(importProgressNotifierProvider.notifier)
+                    .skipCoverMatching(),
+        onOpenCover: (coverId) {
+          _resetMediaSearch();
+          ref
+              .read(importProgressNotifierProvider.notifier)
+              .openCoverMediaSelection(coverId);
+        },
         onConfirm:
-            () => ref
-                .read(importProgressNotifierProvider.notifier)
-                .confirmCoverMatching(),
+            () =>
+                ref
+                    .read(importProgressNotifierProvider.notifier)
+                    .confirmCoverMatching(),
       );
     }
 
@@ -388,12 +385,9 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                   .read(importProgressNotifierProvider.notifier)
                   .pickFilesForPreview(),
       onPickZip:
-          () => ref
+          (zipPassword) => ref
               .read(importProgressNotifierProvider.notifier)
-              .pickZipForPreview(
-                zipPassword:
-                    _useZipPassword ? _passwordController.text.trim() : null,
-              ),
+              .pickZipForPreview(zipPassword: zipPassword),
     );
   }
 }

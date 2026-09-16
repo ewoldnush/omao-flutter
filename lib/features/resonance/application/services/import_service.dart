@@ -22,6 +22,7 @@ import 'media_support.dart';
 
 /// Callback for reporting import progress: (current, total).
 typedef ImportProgressCallback = void Function(int current, int total);
+typedef MediaDurationResolver = Future<int> Function(String filePath);
 
 /// 导入执行结果（含封面匹配阶段所需的图片路径）。
 class ImportExecutionOutcome {
@@ -80,6 +81,7 @@ class ImportService {
   final AudioArtworkBridge _audioArtworkBridge;
   final AudioMetadataBridge _audioMetadataBridge;
   final AudioEmbeddedLyricsExtractor _audioEmbeddedLyricsExtractor;
+  final MediaDurationResolver _mediaDurationResolver;
 
   ImportService({
     required String importDirectory,
@@ -87,13 +89,25 @@ class ImportService {
     AudioArtworkBridge? audioArtworkBridge,
     AudioMetadataBridge? audioMetadataBridge,
     AudioEmbeddedLyricsExtractor? audioEmbeddedLyricsExtractor,
+    MediaDurationResolver? mediaDurationResolver,
   }) : _importDir = importDirectory,
        _mediaExtractionBridge =
            mediaExtractionBridge ?? MediaExtractionBridge(),
        _audioArtworkBridge = audioArtworkBridge ?? AudioArtworkBridge(),
        _audioMetadataBridge = audioMetadataBridge ?? AudioMetadataBridge(),
        _audioEmbeddedLyricsExtractor =
-           audioEmbeddedLyricsExtractor ?? AudioEmbeddedLyricsExtractor();
+           audioEmbeddedLyricsExtractor ?? AudioEmbeddedLyricsExtractor(),
+       _mediaDurationResolver = mediaDurationResolver ?? _readMediaDuration;
+
+  static Future<int> _readMediaDuration(String filePath) async {
+    final player = AudioPlayer();
+    try {
+      final duration = await player.setFilePath(filePath);
+      return duration?.inMilliseconds ?? 0;
+    } finally {
+      await player.dispose();
+    }
+  }
 
   /// Pick regular files (non-zip) using the system file picker.
   Future<List<String>?> pickFiles() async {
@@ -152,6 +166,15 @@ class ImportService {
               .where((h) => !h.filename.endsWith('/'))
               .where((h) => !_isHiddenEntry(h.filename))
               .toList();
+      final hasEncryptedEntries = filteredHeaders.any(
+        (header) => header.generalPurposeBitFlag & 0x1 != 0,
+      );
+      if (hasEncryptedEntries && (password == null || password.isEmpty)) {
+        throw Exception('该压缩包可能有密码保护，请输入密码后重试');
+      }
+      if (hasEncryptedEntries) {
+        _verifyZipPassword(zipPath, filteredHeaders.first, password!);
+      }
       entryNames = <String>[];
       for (final h in filteredHeaders) {
         entryNames.add(await _repairZipEntryName(h.filename));
@@ -206,6 +229,25 @@ class ImportService {
 
   Future<void> cleanupPreview(ImportPreview? preview) async {
     await cleanupImportArtifacts(preview: preview);
+  }
+
+  /// ZIP directory entries do not authenticate an AES password. Verify one
+  /// encrypted entry in memory so preview can report a retryable password
+  /// error before any file is extracted to disk.
+  void _verifyZipPassword(
+    String zipPath,
+    ZipFileHeader header,
+    String password,
+  ) {
+    final stream = InputFileStream(zipPath);
+    try {
+      stream.setPosition(header.localHeaderOffset);
+      final file = ZipFile(header);
+      file.read(stream, password: password);
+      file.decompress(OutputMemoryStream());
+    } finally {
+      stream.close();
+    }
   }
 
   /// 将封面图从解压目录迁到独立暂存目录，便于立即删除整包解压 temp。
@@ -508,13 +550,7 @@ class ImportService {
           String? album;
           int durationMs = 0;
           try {
-            final player = AudioPlayer();
-            try {
-              final duration = await player.setFilePath(destPath);
-              durationMs = duration?.inMilliseconds ?? 0;
-            } finally {
-              await player.dispose();
-            }
+            durationMs = await _mediaDurationResolver(destPath);
           } catch (error) {
             throw Exception(_normalizeMediaProbeError(error, destPath));
           }
@@ -638,14 +674,7 @@ class ImportService {
     List<String> candidates,
     List<String>? extensionPriority,
   ) {
-    final matches =
-        <
-          ({
-            String path,
-            int rulePriority,
-            int extensionRank,
-          })
-        >[];
+    final matches = <({String path, int rulePriority, int extensionRank})>[];
 
     for (var index = 0; index < candidates.length; index++) {
       final candidate = candidates[index];
