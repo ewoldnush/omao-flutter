@@ -126,6 +126,7 @@ core.storage.media-path.legacy-resolves
 - 本地持久化测试除写入外，还应断言读回结果，以及删除、用户切换后的清理与隔离边界。
 - 成功路径之外，应覆盖网络失败、空或非法响应、平台通道缺失与取消操作等失败/降级路径。
 - 用例名使用业务合同式命名（如 `feature.action.expected-result`）；新增合同同步登记到本清单后方的对应模块表。
+- 本清单中 [所需数据] 一栏填需要的外部fixture数据情况，如非 fixture 测试，一律填无。
 
 ---
 
@@ -602,11 +603,13 @@ core.storage.media-path.legacy-resolves
 | `resonance.import.match.lexical-tiebreak` | 名称规则和格式优先级仍相同时，按稳定字典序选择第一个候选；例如 `文件.wav.a.vtt` 优先于 `文件.wav.b.vtt` | Service | ✅ | 同上 | 无 |
 | `resonance.import.match.multi-media-independent` | 多个同名或近似名音/视频分别独立选择最优字幕、封面、台本，不因其他媒体已匹配而被占用 | Service | ✅ | 同上 | 无 |
 | `resonance.import.match.unmatched-resources-not-auto-bound` | 未匹配的字幕、封面、台本不自动写入任何音频；无资源匹配的音/视频仍正常导入。封面是否进入后续人工匹配不属于本合同 | Service | ✅ | 同上 | 无 |
-| `resonance.import.match.zip-and-files-consistent` | 直接文件与 ZIP 导入在相同相对文件集下使用同一自动匹配规则并得到等价关联结果 | Service + ZIP fixture | ✅ | 同上 | 无 |
+| `resonance.import.match.zip-and-files-consistent` | 直接文件与 ZIP 导入在相同相对文件集下使用同一自动匹配规则并得到等价关联结果 | Service + 动态 ZIP | ✅ | 同上 | 无 |
 | `resonance.import.match.txt-subtitle-detects-format` | `.txt` 资源自动识别为字幕格式后参与匹配 | Service + 临时文件 | ⏸️ | 后续优化：待确定文本字幕格式识别规则 | 无 |
 
 
 ### 6.5 基础导入测试
+
+ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widget 测试中覆盖：测试运行时用 `ZipEncoder` 生成最小 ZIP（加密包也在运行时生成），不依赖下载或保存二进制 fixture。只有验证第三方工具生成的 ZIP 兼容性时，才使用外部真实 fixture；ZIP 与普通文件的自动匹配等价性仍登记在 6.4。
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 | 所需数据 |
 |---|---|---|---|---|---|
@@ -616,15 +619,24 @@ core.storage.media-path.legacy-resolves
 | `resonance.import.preview-selection.toggle` | 预览中单项选择/取消只影响可选项，不改变资源关联和不可选项状态 | Provider | ✅ | `test/features/resonance/application/import_progress_test.dart` | 无 |
 | `resonance.import.preview-selection.select-all` | 全选只选中支持导入的文件，不选中不可导入文件 | Provider | ✅ | 同上 | 无 |
 | `resonance.import.preview-selection.invert` | 反选行为正确，且不可选项状态保持不变 | Provider | ✅ | 同上 | 无 |
+| `resonance.import.zip.preview-lists-and-classifies-entries` | 读取 ZIP 中央目录后列出非隐藏文件，并按正式导入规则识别媒体、字幕、封面、台本和不支持文件；预览阶段不得解压条目 | Service + 动态 ZIP | ✅ | `test/features/resonance/application/import_zip_preview_test.dart` | 无 |
+| `resonance.import.zip.preview-selection.toggle` | ZIP 预览中选择/取消一个可选条目只改变该条目的选中状态；不支持条目不可选，资源与媒体的自动关联保持不变 | Provider + 动态 ZIP 预览 | ✅ | `test/features/resonance/application/import_progress_test.dart` | 无 |
+| `resonance.import.zip.preview-selection.select-all-and-invert` | ZIP 预览的全选和反选只作用于可导入条目，并保留不支持条目与自动匹配关系 | Provider + 动态 ZIP 预览 | ✅ | 同上 | 无 |
+| `resonance.import.zip.extracts-selected-media-and-matched-resources` | 确认导入 ZIP 后，仅解压并导入用户选中的媒体，以及与该媒体自动匹配的字幕、封面和台本；未选媒体及其资源不得写入 imports 或数据库 | Service 集成 + 内存 Drift + 动态 ZIP | ✅ | `test/features/resonance/application/import_zip_integration_test.dart` | 无 |
+| `resonance.import.zip.cleans-temporary-extraction` | ZIP 导入成功、失败或取消后清理 `omao_zip_` 解压目录；保留用户 imports 中已成功持久化的文件 | Service 集成 + 临时目录 + 动态 ZIP | ✅ | `test/features/resonance/application/import_zip_integration_test.dart` | 无 |
+| `resonance.import.zip.password-entry-and-submit` | 用户开启 ZIP 密码开关后显示密码输入框；选择 ZIP 时将 trim 后的密码传给导入 Provider，关闭开关则传 `null` | Widget + fake ImportNotifier | ✅ | `test/features/resonance/presentation/import_source_view_test.dart` | 无 |
+| `resonance.import.zip.password-required` | 读取加密 ZIP 未提供密码时，导入服务返回“需要密码”的可恢复错误，不创建解压目录或导入记录 | Service + 动态加密 ZIP | ✅ | `test/features/resonance/application/import_zip_password_test.dart` | 无 |
+| `resonance.import.zip.password-wrong-and-correct` | 错误密码返回可重试错误；正确密码可建立预览并在确认导入时解压选中内容 | Service + 动态加密 ZIP + 内存 Drift | ✅ | 同上 | 无 |
+| `resonance.import.zip.external-archive-compatibility` | 验证第三方工具生成的 ZIP（例如 ZipCrypto/AES、中文文件名、常见压缩方法）可被预览和解压；这是 ZIP 格式兼容性，不覆盖日常选择或密码 UI 流程 | Service + 真实 ZIP fixture | ⏸️ | `test/real_fixtures/resonance/import_zip_compatibility_real_fixture_test.dart` | 外部工具生成、带格式说明和 SHA 的 ZIP fixture |
 | `resonance.import.real-fixture.audio-persists-private-copy` | 真实 profile/cache 的音频复制进测试私有 imports 后，副本 SHA 与缓存一致、路径不同，并且入库条目指向该私有副本 | Service 集成 + 真实 fixture + SQLite | ✅ | `test/real_fixtures/resonance/resonance_playback_real_fixture_test.dart` | `resonancePlayback` 已校验音频 fixture |
 | `resonance.import.real-fixture.cache-remains-immutable` | 真实 fixture 缓存文件保持原样；导入副本必须位于测试私有 imports，且不位于缓存目录 | Service 集成 + 真实 fixture + SQLite | ✅ | 同上 | `resonancePlayback` 已校验音频 fixture |
 | `resonance.import.real-fixture.subtitle-parses-declared-cues` | 真实 LRC 导入后建立字幕数据库关联，解析出 profile 声明的文本；若声明 cues，逐条校验毫秒时间点和文本 | Service 集成 + 真实 fixture + SQLite | ✅ | 同上 | `resonancePlayback` 已校验音频 + LRC fixture |
-| `resonance.import.confirm-persists-entry` | 确认导入后音频条目正确写入数据库 | Service + 内存 Drift | ⬜ | `test/features/resonance/application/import_persistence_test.dart` | 有效音频或视频文件；通过 HTTP fixture 获取 |
-| `resonance.import.confirm-persists-resources` | 确认导入后字幕、封面、台本路径分别写入正确数据库字段和关联表 | Service + 内存 Drift | ⬜ | 同上 | 音频/视频 + 同名字幕、封面、台本文件；通过 HTTP fixture 获取 |
-| `resonance.import.confirm-skips-unselected-resources` | 取消选择资源后，不写入对应字幕、封面或台本关联 | Service + 内存 Drift | ⬜ | 同上 | 音频/视频 + 可选择和取消选择的字幕、封面、台本文件；通过 HTTP fixture 获取 |
-| `resonance.import.confirm-persists-failures` | 部分媒体导入失败时，成功项保存，失败项不产生残留记录 | Service + 内存 Drift | ⬜ | 同上 | 一个有效媒体文件和一个导入失败媒体文件；通过 HTTP fixture 获取 |
-| `resonance.import.confirm.files-persists-resources` | 普通文件导入确认后，音频/视频及其字幕、封面、台本均正确写入数据库和文件存储 | Service 集成 + 内存 Drift | ⬜ | `test/features/resonance/application/import_files_integration_test.dart` | 有效音频、视频、字幕、封面、台本文件；通过 HTTP fixture 获取 |
-| `resonance.import.confirm.zip-persists-resources` | ZIP 导入确认后，音频/视频及其字幕、封面、台本均正确解压、写入数据库和文件存储 | Service 集成 + ZIP + 内存 Drift | ⬜ | `test/features/resonance/application/import_zip_integration_test.dart` | 包含音频、视频、字幕、封面、台本的 ZIP；通过 HTTP fixture 获取 |
+| `resonance.import.confirm-persists-entry` | 确认导入后音频条目正确写入数据库 | Service + 内存 Drift | ✅ | `test/features/resonance/application/import_persistence_test.dart` | 动态测试文件 + 可注入媒体探测 |
+| `resonance.import.confirm-persists-resources` | 确认导入后字幕、封面、台本路径分别写入正确数据库字段和关联表 | Service + 内存 Drift | ✅ | 同上 | 动态测试文件 + 可注入媒体探测 |
+| `resonance.import.confirm-skips-unselected-resources` | 取消选择资源后，不写入对应字幕、封面或台本关联 | Service + 内存 Drift | ✅ | 同上 | 动态测试文件 + 可注入媒体探测 |
+| `resonance.import.confirm-persists-failures` | 部分媒体导入失败时，成功项保存，失败项不产生残留记录 | Service + 内存 Drift | ✅ | 同上 | 动态测试文件 + 可注入媒体探测 |
+| `resonance.import.confirm.files-persists-resources` | 普通文件导入确认后，音频/视频及其字幕、封面、台本均正确写入数据库和文件存储 | Service 集成 + 内存 Drift | ✅ | `test/features/resonance/application/import_persistence_test.dart` | 动态测试文件 + 可注入媒体探测 |
+| `resonance.import.confirm.zip-persists-resources` | ZIP 导入确认后，音频/视频及其字幕、封面、台本均正确解压、写入数据库和文件存储 | Service 集成 + 动态 ZIP + 内存 Drift | ✅ | 同上 | 测试时生成 ZIP；可注入媒体探测 |
 | `resonance.import.format.case-insensitive` | 大小写扩展名均能正确识别，如 `.MP3`、`.SRT`、`.JPG` | Service | ✅ | `test/features/resonance/application/import_format_test.dart` | 无 |
 | `resonance.import.format.supported-matrix` | 音频、视频、字幕、封面、台本的全部支持扩展名均能正确分类 | Service | ✅ | 同上 | 无 |
 | `resonance.import.format.unsupported-rejected` | 不支持扩展名和无扩展名文件被正确标记或拒绝 | Service | ✅ | 同上 | 无 |
@@ -637,7 +649,7 @@ core.storage.media-path.legacy-resolves
 |---|---|---|---|---|---|
 | `resonance.import.entry-only-in-all` | “全部”页显示导入入口，合集页不显示；系统文件选择与完整导入链路由 Patrol 覆盖 | Widget | ✅ | `test/features/resonance/presentation/import_entry_test.dart` | 无 |
 | `resonance.import.manual-cover.files-enters-matching-phase` | 普通文件导入预览识别封面并关联到对应音频，进入统一人工封面匹配输入 | Service | ✅ | `test/features/resonance/application/import_service_test.dart` | 无 |
-| `resonance.import.manual-cover.zip-enters-matching-phase` | ZIP 导入预览识别封面并关联到对应音频，进入统一人工封面匹配输入 | Service + ZIP fixture | ✅ | 同上 | 无 |
+| `resonance.import.manual-cover.zip-enters-matching-phase` | ZIP 导入预览识别封面并关联到对应音频，进入统一人工封面匹配输入 | Service + 动态 ZIP | ✅ | 同上 | 测试时生成 ZIP；无真实 fixture |
 | `resonance.resource-replacement.invalid-subtitle-restores-old` | 新字幕为空或解析失败时，旧字幕记录和文件保持不变，失败导入文件清理 | Service + 内存 Drift + 临时文件 | ✅ | 同上 | 无 |
 | `resonance.resource-replacement.script-cleans-old-file` | 替换台本成功后，旧台本数据库记录和旧文件清理，新台本记录和文件保留 | Service + 内存 Drift + 临时文件 | ✅ | 同上 | 无 |
 | `resonance.import.manual-cover-selection-tracks-and-prevents-duplicates` | 人工封面匹配选择可选中/取消；同一音频已被其它封面选择时不可重复分配 | Provider | ✅ | `test/features/resonance/application/manual_cover_matching_test.dart` | 无 |
