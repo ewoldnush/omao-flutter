@@ -125,7 +125,7 @@ TEST_APK="${PATROL_TEST_APK}"
 BASE_LOG_DIR="${PATROL_BASE_LOG_DIR}"
 
 # E 阶段执行矩阵。PATROL_TIERS 以逗号选择 tier（smoke、offline-flow、fixture），
-# PATROL_FIXTURE 可为 any、required、none；PATROL_ONLY 仍作为兼容的最终名称正则过滤。
+# PATROL_FIXTURE 可为 any、required、none；PATROL_ONLY 会缩小构建入口并在运行前复核。
 CASE_MATRIX_FILE="${PATROL_CASE_MATRIX_FILE}"
 CASE_MATRIX_TOOL="${PATROL_CASE_MATRIX_TOOL}"
 FIXTURE_SLOT_MAP_FILE="${PATROL_FIXTURE_SLOT_MAP_FILE}"
@@ -139,20 +139,73 @@ GENERATED_CLASS="${PATROL_GENERATED_CLASS}"
 # 本轮是否已确认该设备会拦截后台启动。首次确认后不再重复等待与提示。
 ROM_BLOCKS_BACKGROUND_START=0
 
-# 构建必须包含全部 Patrol Dart 入口；PATROL_ONLY / PATROL_TIERS 等仅筛选本轮
-# 实际运行的原生测试方法，不能用来缩小编译入口。
-discover_patrol_targets() {
-  mapfile -t TARGETS < <(
-    find patrol_test -type f -name '*_test.dart' -print | LC_ALL=C sort
-  )
-  if [[ ${#TARGETS[@]} -eq 0 ]]; then
-    echo '!! patrol_test 下未发现 *_test.dart，无法构建 Patrol 测试包。' >&2
+# 从精确 case metadata 反查本轮 Patrol Dart 入口。PATROL_ONLY 仍是 Bash ERE：
+# 它既缩小构建入口，也会在安装后再次筛选原生方法。不能匹配到 matrix rule 时
+# 直接失败，避免误以为本轮构建了目标用例。
+select_build_targets() {
+  if [[ ! -f "${CASE_MATRIX_FILE}" || ! -f "${CASE_MATRIX_TOOL}" ]]; then
+    echo "!! 缺少 Patrol case matrix：${CASE_MATRIX_FILE} 或 ${CASE_MATRIX_TOOL}" >&2
     exit 2
   fi
-  echo "==> 自动发现 ${#TARGETS[@]} 个 Patrol 测试入口"
-}
+  if [[ ! -f "${FIXTURE_SLOT_MAP_FILE}" ]]; then
+    echo "!! 缺少 Patrol fixture case-to-slot 映射：${FIXTURE_SLOT_MAP_FILE}" >&2
+    exit 2
+  fi
 
-discover_patrol_targets
+  local matrix_output
+  matrix_output="$(mktemp)"
+  if ! python3 "${CASE_MATRIX_TOOL}" \
+    --matrix "${CASE_MATRIX_FILE}" \
+    --fixture-slots "${FIXTURE_SLOT_MAP_FILE}" \
+    --route "${ROUTE}" \
+    --tiers "${PATROL_TIERS}" \
+    --fixture "${PATROL_FIXTURE}" \
+    --device "${PATROL_DEVICE}" \
+    --targets-only >"${matrix_output}"; then
+    rm -f "${matrix_output}"
+    exit 2
+  fi
+
+  local row case_id targets methods method target
+  local -a rule_methods rule_targets
+  local matched=0
+  declare -A selected_targets=()
+  while IFS= read -r row; do
+    [[ -z "${row}" ]] && continue
+    IFS=$'\t' read -r case_id targets methods <<<"${row}"
+    IFS=',' read -r -a rule_methods <<<"${methods}"
+    matched=0
+    for method in "${rule_methods[@]}"; do
+      # ONLY 是 Bash ERE 正则。右侧不能加引号，否则会退化为字面量匹配。
+      if [[ -z "${ONLY}" || "${method}" =~ ${ONLY} ]]; then
+        matched=1
+        break
+      fi
+    done
+    [[ "${matched}" == "1" ]] || continue
+
+    IFS=',' read -r -a rule_targets <<<"${targets}"
+    for target in "${rule_targets[@]}"; do
+      selected_targets["${target}"]=1
+    done
+  done <"${matrix_output}"
+  rm -f "${matrix_output}"
+
+  mapfile -t TARGETS < <(printf '%s\n' "${!selected_targets[@]}" | LC_ALL=C sort)
+  if [[ ${#TARGETS[@]} -eq 0 ]]; then
+    echo '!! 当前 route/tier/fixture/device/ONLY 没有匹配到已登记的 Patrol 构建入口。' >&2
+    echo "   PATROL_ROUTE=${ROUTE} PATROL_TIERS=${PATROL_TIERS} PATROL_FIXTURE=${PATROL_FIXTURE} PATROL_DEVICE=${PATROL_DEVICE} PATROL_ONLY=${ONLY}" >&2
+    exit 2
+  fi
+  for target in "${TARGETS[@]}"; do
+    if [[ ! -f "${target}" ]]; then
+      echo "!! case matrix 指向的 Patrol 构建入口不存在：${target}" >&2
+      exit 2
+    fi
+  done
+  echo "==> 按运行矩阵选中 ${#TARGETS[@]} 个 Patrol 构建入口"
+  printf '    %s\n' "${TARGETS[@]}"
+}
 
 # 一次构建只有一套编译期常量，用例靠 PatrolDartDefines 自行 skip 不匹配的入口。
 if [[ "${ROUTE}" == "login" ]]; then
@@ -328,7 +381,7 @@ build_and_install() {
   # 跳过运行时的发现启动，用例名因此可以静态选中。
   # --no-check-compatibility：该检查会跑 `gradlew :app:dependencies`，
   # 在本项目（Unity AAR + 大量依赖）上耗时十几分钟且没有收益。
-  echo "==> 编译（首次约 5-15 分钟，700MB+ APK）"
+  echo "==> 编译 ${#TARGETS[@]} 个选中的 Patrol 入口（首次约 5-15 分钟，700MB+ APK）"
   patrol build android \
     "${target_args[@]}" \
     "${DART_DEFINES[@]}" \
@@ -728,6 +781,7 @@ EOF
 
 ensure_patrol_cli
 check_fixture_protocol_document
+select_build_targets
 check_device
 clean_stale_packages
 build_and_install
