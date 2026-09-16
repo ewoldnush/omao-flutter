@@ -46,6 +46,45 @@ void main() {
     expect(notifier.state.preview!.items[1].selected, isFalse);
     expect(notifier.state.preview!.items[2].selected, isFalse);
   });
+
+  test('resonance.import.zip.preview-selection.toggle', () {
+    final resources = TestResources();
+    final container = resources.providerContainer();
+    addTearDown(resources.dispose);
+    final notifier = container.read(importProgressNotifierProvider.notifier);
+    notifier.state = _zipState();
+
+    notifier.togglePreviewSelection('archive/song.mp3');
+    notifier.togglePreviewSelection('archive/notes.docx');
+
+    final items = notifier.state.preview!.items;
+    expect(items[0].selected, isFalse);
+    expect(items[1].selected, isTrue);
+    expect(items[1].matchedTo, 'song.mp3');
+    expect(items[2].selected, isFalse);
+  });
+
+  test('resonance.import.zip.preview-selection.select-all-and-invert', () {
+    final resources = TestResources();
+    final container = resources.providerContainer();
+    addTearDown(resources.dispose);
+    final notifier = container.read(importProgressNotifierProvider.notifier);
+    notifier.state = _zipState();
+
+    notifier.selectAll();
+    expect(notifier.state.preview!.items.map((item) => item.selected), [
+      true,
+      true,
+      false,
+    ]);
+    notifier.invertSelection();
+    expect(notifier.state.preview!.items.map((item) => item.selected), [
+      false,
+      false,
+      false,
+    ]);
+    expect(notifier.state.preview!.items[1].matchedTo, 'song.mp3');
+  });
 }
 
 ImportState _state() => ImportState(
@@ -70,6 +109,38 @@ ImportState _state() => ImportState(
       ),
       ImportPreviewItem(
         path: '/tmp/notes.docx',
+        name: 'notes.docx',
+        type: ImportPreviewItemType.unsupported,
+        selected: false,
+        selectable: false,
+      ),
+    ],
+  ),
+);
+
+ImportState _zipState() => ImportState(
+  status: ImportStatus.preview,
+  preview: const ImportPreview(
+    sourceType: ImportSourceType.zip,
+    archivePath: '/tmp/archive.zip',
+    items: [
+      ImportPreviewItem(
+        path: 'archive/song.mp3',
+        name: 'song.mp3',
+        type: ImportPreviewItemType.audio,
+        selected: true,
+        selectable: true,
+      ),
+      ImportPreviewItem(
+        path: 'archive/song.srt',
+        name: 'song.srt',
+        type: ImportPreviewItemType.subtitle,
+        selected: true,
+        selectable: true,
+        matchedTo: 'song.mp3',
+      ),
+      ImportPreviewItem(
+        path: 'archive/notes.docx',
         name: 'notes.docx',
         type: ImportPreviewItemType.unsupported,
         selected: false,

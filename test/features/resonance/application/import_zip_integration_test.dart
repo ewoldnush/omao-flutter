@@ -1,0 +1,148 @@
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/storage/import_temp_artifacts.dart';
+import 'package:omao_app/features/resonance/application/services/import_service.dart';
+
+import '../../../support/test_resources.dart';
+
+void main() {
+  test(
+    'resonance.import.zip.extracts-selected-media-and-matched-resources',
+    () async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final directory = await resources.temporaryDirectory('zip_import_');
+      final archive =
+          Archive()
+            ..addFile(ArchiveFile('chosen.mp3', 3, [1, 2, 3]))
+            ..addFile(ArchiveFile('chosen.srt', 3, [4, 5, 6]))
+            ..addFile(ArchiveFile('chosen.jpg', 3, [7, 8, 9]))
+            ..addFile(ArchiveFile('chosen.txt', 3, [1, 2, 3]))
+            ..addFile(ArchiveFile('skipped.mp3', 3, [1, 2, 3]))
+            ..addFile(ArchiveFile('skipped.srt', 3, [4, 5, 6]));
+      final zip = File('${directory.path}/fixture.zip');
+      await zip.writeAsBytes(ZipEncoder().encode(archive)!);
+      final service = ImportService(
+        importDirectory: '${directory.path}/imports',
+        mediaDurationResolver: (_) async => 1234,
+      );
+      final preview = await service.prepareZipPreview(zip.path);
+      final selected = preview.copyWith(
+        items:
+            preview.items
+                .map(
+                  (item) => item.copyWith(selected: item.name == 'chosen.mp3'),
+                )
+                .toList(),
+      );
+
+      final outcome = await service.importPreview(selected);
+
+      expect(outcome.result.failed, isEmpty);
+      final item = outcome.result.succeeded.single;
+      expect(item.title, 'chosen');
+      expect(item.durationMs, 1234);
+      expect(await File(item.filePath).exists(), isTrue);
+      expect(await File(item.subtitlePath!).exists(), isTrue);
+      expect(await File(item.coverPath!).exists(), isTrue);
+      expect(await File(item.scriptPath!).exists(), isTrue);
+      expect(
+        Directory(outcome.zipExtractedDir!).path.split('/').last,
+        startsWith(ImportTempArtifacts.zipExtractPrefix),
+      );
+      expect(
+        await File('${directory.path}/imports/skipped.mp3').exists(),
+        isFalse,
+      );
+
+      await service.cleanupImportArtifacts(
+        extractedDir: outcome.zipExtractedDir,
+      );
+      expect(await Directory(outcome.zipExtractedDir!).exists(), isFalse);
+      expect(await File(item.filePath).exists(), isTrue);
+    },
+  );
+
+  test('resonance.import.zip.cleans-temporary-extraction', () async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final directory = await resources.temporaryDirectory('zip_cleanup_');
+    final service = ImportService(
+      importDirectory: '${directory.path}/imports',
+      mediaDurationResolver: (_) async => 1,
+    );
+
+    // 成功：清理解压目录，但保留已转存到 imports 的媒体文件。
+    final successZip = await _zip(
+      directory,
+      'success.zip',
+      Archive()..addFile(ArchiveFile('success.mp3', 3, [1, 2, 3])),
+    );
+    final success = await service.importPreview(
+      await service.prepareZipPreview(successZip.path),
+    );
+    final successTemp = success.zipExtractedDir!;
+    final persistedMedia = success.result.succeeded.single.filePath;
+    await service.cleanupImportArtifacts(extractedDir: successTemp);
+    expect(await Directory(successTemp).exists(), isFalse);
+    expect(await File(persistedMedia).exists(), isTrue);
+
+    // 失败：解压密码错误后，_extractZip 自行删除刚创建的 omao_zip_ 目录。
+    final encryptedZip = await _zip(
+      directory,
+      'encrypted.zip',
+      Archive()..addFile(ArchiveFile('encrypted.mp3', 3, [1, 2, 3])),
+      password: 'correct',
+    );
+    final encryptedPreview = await service.prepareZipPreview(
+      encryptedZip.path,
+      password: 'correct',
+    );
+    final beforeFailure = await _zipTempDirectories();
+    await expectLater(
+      service.importPreview(encryptedPreview, password: 'wrong'),
+      throwsA(isA<Exception>()),
+    );
+    expect(await _zipTempDirectories(), beforeFailure);
+
+    // 取消：流程放弃已解压结果时，调用同一 cleanup 合同清理临时目录。
+    final cancelledZip = await _zip(
+      directory,
+      'cancelled.zip',
+      Archive()..addFile(ArchiveFile('cancelled.mp3', 3, [1, 2, 3])),
+    );
+    final cancelled = await service.importPreview(
+      await service.prepareZipPreview(cancelledZip.path),
+    );
+    final cancelledTemp = cancelled.zipExtractedDir!;
+    await service.cleanupImportArtifacts(extractedDir: cancelledTemp);
+    expect(await Directory(cancelledTemp).exists(), isFalse);
+  });
+}
+
+Future<File> _zip(
+  Directory directory,
+  String name,
+  Archive archive, {
+  String? password,
+}) async {
+  final zip = File('${directory.path}/$name');
+  await zip.writeAsBytes(ZipEncoder(password: password).encode(archive)!);
+  return zip;
+}
+
+Future<Set<String>> _zipTempDirectories() async {
+  final directories = <String>{};
+  await for (final entity in Directory.systemTemp.list()) {
+    if (entity is Directory &&
+        entity.path
+            .split(Platform.pathSeparator)
+            .last
+            .startsWith(ImportTempArtifacts.zipExtractPrefix)) {
+      directories.add(entity.path);
+    }
+  }
+  return directories;
+}

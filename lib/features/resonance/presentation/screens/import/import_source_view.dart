@@ -23,7 +23,7 @@ class ImportSourceView extends StatelessWidget {
   final TextEditingController passwordController;
   final ValueChanged<bool> onPasswordToggle;
   final VoidCallback onPickFiles;
-  final VoidCallback onPickZip;
+  final ValueChanged<String?> onPickZip;
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +78,12 @@ class ImportSourceView extends StatelessWidget {
             title: '压缩包导入',
             subtitle: '先预览 ZIP 内容，再选择要导入的文件',
             semanticsIdentifier: 'resonance.import.source.zip',
-            onTap: busy ? null : onPickZip,
+            onTap:
+                busy
+                    ? null
+                    : () => onPickZip(
+                      useZipPassword ? passwordController.text.trim() : null,
+                    ),
           ),
           const SizedBox(height: 18),
           Container(
