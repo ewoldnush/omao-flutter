@@ -491,7 +491,7 @@ core.storage.media-path.legacy-resolves
 | `controller.vibration.disconnected-cannot-change-strength` | 未连接时震动强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | 同上 |
 | `controller.waveform.empty-slot-cannot-select` | 没有配置波形的常用槽位不可触发选中回调 | Widget | ✅ | 同上 |
 | `controller.waveform.no-config-disables-strength` | 页面没有任何配置波形时，传入禁用状态的强度控件为不可用语义，点击不得改变强度 | Widget | ✅ | 同上 |
-| `controller.connection.flow-disconnect-clears-output-and-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零、播放器停止，并关闭后台悬浮控制 | Widget + Provider + fake BLE / 悬浮桥 | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.connection.flow-disconnect-stops-output-and-keeps-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零、播放器停止；后台悬浮控制保持开启，并同步未连接状态 | Widget + Provider + fake BLE / 悬浮桥 | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.screen.selected-waveforms-resolve-to-their-slot-pages` | ControllerScreen 根据已选摇摆/震动波形及其常用槽位，分别自动展示第 3 页对应卡片，而非仅由卡片接收页码 | Widget + Provider | ✅ | 同上 |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.swing` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.vibration` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | 同上 |

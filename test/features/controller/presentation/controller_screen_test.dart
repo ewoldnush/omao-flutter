@@ -37,7 +37,7 @@ import '../../../support/test_resources.dart';
 
 void main() {
   testWidgets(
-    'controller.connection.flow-disconnect-clears-output-and-background-control',
+    'controller.connection.flow-disconnect-stops-output-and-keeps-background-control',
     (tester) async {
       final resources = TestResources();
       final database = resources.own(
@@ -135,6 +135,7 @@ void main() {
         container.read(backgroundDeviceControlProvider).isSwitchOn,
         isTrue,
       );
+      final hideCallsBeforeDisconnect = bridge.hideCalls;
 
       flow.update(
         const ControllerConnectionFlowState(
@@ -165,9 +166,14 @@ void main() {
       expect(player.isPlaying, isFalse);
       expect(
         container.read(backgroundDeviceControlProvider).isSwitchOn,
-        isFalse,
+        isTrue,
       );
-      expect(bridge.hideCalls, greaterThanOrEqualTo(1));
+      expect(bridge.hideCalls, hideCallsBeforeDisconnect);
+      expect(bridge.lastIsConnected, isFalse);
+      // 离开控制页仍应按页面生命周期关闭悬浮框；在 widget 仍挂载时执行，
+      // 避免测试框架卸载阶段再触发状态变更。
+      await background.disableSwitch();
+      await tester.pump();
       await tester.pump(const Duration(seconds: 2));
     },
   );
@@ -312,21 +318,21 @@ void main() {
     ];
     final router = resources.own(
       GoRouter(
-      initialLocation: '/controller',
-      routes: [
-        GoRoute(
-          path: '/controller',
-          builder: (_, _) => const ControllerScreen(),
-        ),
-        GoRoute(
-          path: '/edit-waveforms',
-          name: RouteNames.editWaveformsMain,
-          builder:
-              (_, state) => EditWaveformsMainScreen(
-                initialChannel: state.extra! as WaveformChannel,
-              ),
-        ),
-      ],
+        initialLocation: '/controller',
+        routes: [
+          GoRoute(
+            path: '/controller',
+            builder: (_, _) => const ControllerScreen(),
+          ),
+          GoRoute(
+            path: '/edit-waveforms',
+            name: RouteNames.editWaveformsMain,
+            builder:
+                (_, state) => EditWaveformsMainScreen(
+                  initialChannel: state.extra! as WaveformChannel,
+                ),
+          ),
+        ],
       ),
       (router) => router.dispose(),
     );
@@ -424,17 +430,17 @@ void main() {
     addTearDown(resources.dispose);
     final router = resources.own(
       GoRouter(
-      initialLocation: '/controller',
-      routes: [
-        GoRoute(
-          path: '/controller',
-          builder: (_, _) => const ControllerScreen(),
-        ),
-        GoRoute(
-          path: '/other',
-          builder: (_, _) => const Scaffold(body: Text('其他页面')),
-        ),
-      ],
+        initialLocation: '/controller',
+        routes: [
+          GoRoute(
+            path: '/controller',
+            builder: (_, _) => const ControllerScreen(),
+          ),
+          GoRoute(
+            path: '/other',
+            builder: (_, _) => const Scaffold(body: Text('其他页面')),
+          ),
+        ],
       ),
       (router) => router.dispose(),
     );
@@ -550,6 +556,7 @@ class _MutableControllerConnectionFlow
 class _RecordingBackgroundDeviceControlBridge
     extends BackgroundDeviceControlBridge {
   int hideCalls = 0;
+  bool? lastIsConnected;
 
   @override
   Stream<BackgroundControlNativeAction> get actionStream =>
@@ -576,7 +583,9 @@ class _RecordingBackgroundDeviceControlBridge
     required String swingStatus,
     required String vibrationStatus,
     required bool isConnected,
-  }) async {}
+  }) async {
+    lastIsConnected = isConnected;
+  }
 
   @override
   void dispose() {}
