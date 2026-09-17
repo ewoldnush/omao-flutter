@@ -17,13 +17,21 @@ class BackgroundDeviceControlBridge {
     _channel.setMethodCallHandler(_handleNativeCall);
   }
 
+  Future<T?> _tryInvoke<T>(String method, [Object? arguments]) async {
+    try {
+      return await _channel.invokeMethod<T>(method, arguments);
+    } on PlatformException catch (_) {
+      return null;
+    } on MissingPluginException catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> isOverlayPermissionGranted() async {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return false;
     }
-    final result = await _channel.invokeMethod<bool>(
-      'isOverlayPermissionGranted',
-    );
+    final result = await _tryInvoke<bool>('isOverlayPermissionGranted');
     return result ?? false;
   }
 
@@ -31,14 +39,14 @@ class BackgroundDeviceControlBridge {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    await _channel.invokeMethod<void>('openOverlayPermissionSettings');
+    await _tryInvoke<void>('openOverlayPermissionSettings');
   }
 
   Future<bool> showFloatingWindow({required int sessionGeneration}) async {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return false;
     }
-    final shown = await _channel.invokeMethod<bool>('showFloatingWindow', {
+    final shown = await _tryInvoke<bool>('showFloatingWindow', {
       'sessionGeneration': sessionGeneration,
     });
     return shown ?? false;
@@ -48,7 +56,7 @@ class BackgroundDeviceControlBridge {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    await _channel.invokeMethod<void>('hideFloatingWindow');
+    await _tryInvoke<void>('hideFloatingWindow');
   }
 
   /// Revokes [sessionGeneration] in the native host before local cleanup.
@@ -58,7 +66,7 @@ class BackgroundDeviceControlBridge {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    await _channel.invokeMethod<void>('invalidateSession', {
+    await _tryInvoke<void>('invalidateSession', {
       'sessionGeneration': sessionGeneration,
     });
   }
@@ -68,7 +76,7 @@ class BackgroundDeviceControlBridge {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    await _channel.invokeMethod<void>('moveAppToBackground', {
+    await _tryInvoke<void>('moveAppToBackground', {
       'sessionGeneration': sessionGeneration,
     });
   }
@@ -82,7 +90,7 @@ class BackgroundDeviceControlBridge {
     if (defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    await _channel.invokeMethod<void>('syncFloatingUi', {
+    await _tryInvoke<void>('syncFloatingUi', {
       'sessionGeneration': sessionGeneration,
       'swingStatus': swingStatus,
       'vibrationStatus': vibrationStatus,

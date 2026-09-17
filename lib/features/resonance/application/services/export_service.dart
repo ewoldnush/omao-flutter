@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
@@ -394,14 +394,12 @@ class ExportService {
     File sourceZip,
     String fileName,
   ) async {
-    Future<String?> invokeSave() => _mediaStoreChannel.invokeMethod<String>(
-      'saveToDownloads',
-      {
-        'sourcePath': sourceZip.path,
-        'fileName': fileName,
-        'mimeType': 'application/zip',
-      },
-    );
+    Future<String?> invokeSave() =>
+        _mediaStoreChannel.invokeMethod<String>('saveToDownloads', {
+          'sourcePath': sourceZip.path,
+          'fileName': fileName,
+          'mimeType': 'application/zip',
+        });
 
     try {
       return await invokeSave();
@@ -416,6 +414,8 @@ class ExportService {
         throw Exception('需要存储权限才能导出文件');
       }
       return invokeSave();
+    } on MissingPluginException {
+      throw Exception('当前设备暂不支持保存到下载目录');
     }
   }
 

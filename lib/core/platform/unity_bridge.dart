@@ -87,6 +87,7 @@ class UnityBridge {
   }
 
   void dispose() {
+    _channel.setMethodCallHandler(null);
     _messageController.close();
   }
 }

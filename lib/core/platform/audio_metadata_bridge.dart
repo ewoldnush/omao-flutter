@@ -25,12 +25,18 @@ class AudioEmbeddedMetadata {
 }
 
 class AudioMetadataBridge {
+  AudioMetadataBridge({bool Function()? isMobile})
+    : _isMobile = isMobile ?? _defaultIsMobile;
+
   static const _channel = MethodChannel('com.omao/audio_metadata');
+  final bool Function() _isMobile;
+
+  static bool _defaultIsMobile() => Platform.isAndroid || Platform.isIOS;
 
   Future<AudioEmbeddedMetadata?> extractEmbeddedMetadata({
     required String inputPath,
   }) async {
-    if (!Platform.isAndroid && !Platform.isIOS) {
+    if (!_isMobile()) {
       return null;
     }
 
@@ -43,6 +49,9 @@ class AudioMetadataBridge {
           throw Exception(
             message == null || message.isEmpty ? '音频元信息读取失败' : message,
           );
+        })
+        .onError<MissingPluginException>((_, __) {
+          throw Exception('当前平台暂不支持音频元信息读取');
         });
 
     if (payload == null || payload.isEmpty) {

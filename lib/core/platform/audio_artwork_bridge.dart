@@ -4,13 +4,19 @@ import 'package:flutter/services.dart';
 
 /// Native bridge for extracting embedded artwork from local audio files.
 class AudioArtworkBridge {
+  AudioArtworkBridge({bool Function()? isMobile})
+    : _isMobile = isMobile ?? _defaultIsMobile;
+
   static const _channel = MethodChannel('com.omao/audio_artwork');
+  final bool Function() _isMobile;
+
+  static bool _defaultIsMobile() => Platform.isAndroid || Platform.isIOS;
 
   Future<String?> extractEmbeddedArtwork({
     required String inputPath,
     required String outputPath,
   }) async {
-    if (!Platform.isAndroid && !Platform.isIOS) {
+    if (!_isMobile()) {
       return null;
     }
 
@@ -24,6 +30,9 @@ class AudioArtworkBridge {
           throw Exception(
             message == null || message.isEmpty ? '音频封面提取失败' : message,
           );
+        })
+        .onError<MissingPluginException>((_, __) {
+          throw Exception('当前平台暂不支持音频封面提取');
         });
 
     if (artworkPath == null || artworkPath.trim().isEmpty) {
