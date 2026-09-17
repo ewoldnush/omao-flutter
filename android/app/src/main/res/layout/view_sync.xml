@@ -29,6 +29,7 @@
                 android:background="@mipmap/icon_view_help"
                 android:layout_toRightOf="@+id/view_title"
                 android:layout_marginLeft="6dp"
+                android:visibility="gone"
                 android:layout_centerInParent="true"/>
 
         </RelativeLayout>
@@ -48,5 +49,5 @@
         android:layout_centerInParent="true"
         android:layout_alignParentRight="true"
         android:background="@mipmap/icon_view_help"/>
-    
+
 </RelativeLayout>
