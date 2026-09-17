@@ -63,7 +63,6 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(playlist.currentPlaylist.items.map((item) => item.entry.id), [
       allEntry.id,
-      collectionFirst.id,
     ]);
     expect(audioPlayer.loadedEntries, [allEntry]);
     expect(audioPlayer.playCalls, 1);

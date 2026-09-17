@@ -584,6 +584,10 @@ core.storage.media-path.legacy-resolves
 | `resonance.collection.delete-from-detail` | 合集内入口删除通过统一操作移除合集 | Service + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.replace-cover` | 修改合集封面时复制新文件、更新合集封面路径，并在成功后清理旧封面 | Service + 内存 Drift + 临时文件 | ✅ | 同上 |
 | `resonance.entry.delete-completely-cleans-media` | 从“全部”删除条目时，音频、图片、字幕、信号、台本文件及数据库附带信息全部清理，并从所有合集移除 | Repository + 内存 Drift + 临时文件 | ✅ | 同上 |
+| `resonance.entry.delete.runtime-playlist.removes-noncurrent` | 从“全部”确认删除非当前播放条目时，先从运行时播放列表移除该条目，不重新加载、不停止或打断当前播放；随后删除持久化条目 | Widget + PlayerStateNotifier + fake repository/audio service | ✅ | `test/features/resonance/presentation/audio_entry_delete_playback_test.dart` |
+| `resonance.entry.delete.runtime-playlist.current-advances-preserving-play-state` | 从“全部”确认删除非队尾当前播放条目时，播放列表切至下一条并加载；删除前正在播放则继续播放，删除前暂停则保持暂停；随后删除持久化条目 | Widget + PlayerStateNotifier + fake repository/audio service | ✅ | 同上 |
+| `resonance.entry.delete.runtime-playlist.current-tail-wraps-preserving-paused` | 从“全部”确认删除队尾当前播放条目时，播放列表回绕至第一条并加载，暂停状态保持；随后删除持久化条目 | Widget + PlayerStateNotifier + fake repository/audio service | ✅ | 同上 |
+| `resonance.entry.delete.runtime-playlist.current-only-stops-and-resets` | 从“全部”确认删除唯一当前播放条目时，停止底层播放，清空运行时播放列表及 `currentEntry`、位置、时长；随后删除持久化条目 | Widget + PlayerStateNotifier + fake repository/audio service | ✅ | 同上 |
 | `resonance.entry.rename-propagates` | 从任一列表重命名后，全部和所有拥有该条目的合集显示一致的新名称 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.sort-orders-entries` | 条目列表验证字母正序、字母倒序、时间正序、时间倒序，切换排序后按目标字段返回而非退化为插入顺序 | Provider/Repository | ✅ | `test/features/resonance/application/sort_test.dart` |
 | `resonance.collection.sort-orders-collections` | 合集列表验证字母正序、字母倒序、时间正序、时间倒序，切换排序后按目标字段返回而非退化为插入顺序 | Provider/Repository | ✅ | 同上 |
