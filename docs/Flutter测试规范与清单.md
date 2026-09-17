@@ -304,7 +304,6 @@ core.storage.media-path.legacy-resolves
 | `core.storage.app-update-cache.cleanup.keeps-active-download` | 清理期间保留正在下载的 APK 和其 manifest，不因版本或 TTL 规则误删 | Service + 可注入下载任务状态 | ✅ | 同上 |
 | `core.storage.app-update-cache.cleanup.delete-failure-degrades` | 删除过期 APK 或孤儿 manifest 失败时继续处理其他目标，不阻断启动或后续下载流程 | Service + 可注入文件操作失败 | ✅ | 同上 |
 | `core.storage.app-update-cache.cleanup.legacy-support-directory` | 兼容旧版 application support 目录中的 APK：同样按 TTL/版本规则清理 | Service + 临时目录 + 可控时钟 | ✅ | 同上 |
-| `core.storage.download-manager.removed-or-implements-contract` | 当前未引用且方法未实现。产品确认不需要通用下载时移除接口；若保留，先定义下载、进度、取消、失败清理和目标文件覆盖合同后再拆分测试 | 架构决策 | ⏸️ | `lib/core/storage/download_manager.dart` |
 
 说明：`FileManager` 指向用户正式 imports 目录，当前不应登记“清空缓存”测试或把该目录纳入缓存过期清理。APK 缓存测试依赖可注入缓存目录、时钟及文件删除失败替身；完成这些可测试性边界后再实现上述用例。
 
