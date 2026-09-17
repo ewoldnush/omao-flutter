@@ -32,18 +32,6 @@
 | 一层子域 | `homepage.tab.02`、`mine.basic.04` | 对应页面/能力下的第 N 条用例。 |
 | 两层及以上子域 | `resonance.play.07`、`resonance.audio.collection.03`、`controller.waveformeditor.editor.01` | 逐层缩小到明确的业务对象或操作域。 |
 
-<br>
-
-新增用例时遵守以下规则：
-
-- 先选能表达**用户可见业务能力**的主域和子域，不把文件名、Widget 名、实现类名、测试 tier、入口 route、fixture profile 或状态（如 `todo`、`fix`）编码进 case ID。
-- 同一前缀下新增序号时使用尚未占用的下一个序号；不要为填补历史空号而重编号，已有 ID 是清单、fixture 场景、运行归档和失败日志的稳定索引。
-- 保持一行对应一个identifier，能够稳定从测试用例索引到文档及从文档索引到用例
-- 用例拆分后保留原 ID 给语义最接近的检查；其余新检查追加新序号。用例合并或废弃时，在清单中标注状态，不复用原 ID。
-- 需要真实 fixture 时，case ID 必须同时注册到 `FixtureScenario`；数据槽仍按测试最小输入单元命名，不能以 profile 文件名命名。
-- `patrolTest` 的人类可读标题可以写完整行为描述；case ID 仍以本规范为准，并在清单、fixture 注册表和运行 metadata 中保持一致。
-
-使用脚本时，`PATROL_ONLY` 匹配的是 Patrol 生成后的原生测试方法名，点分 case ID 通常会被转换为下划线。因此用 `PATROL_ONLY` 分组时使用对应前缀的下划线形式，例如 `resonance_play`；不要为了迁就 `PATROL_ONLY` 改写 case ID。脚本会先用该筛选从运行矩阵反查需要编译的 Dart 入口，再在安装后的原生方法集合上做一次同样的最终筛选。
 
 <br>
 
@@ -78,20 +66,30 @@
 
 新增或迁移测试应遵守以下约定：
 
-- 新增 Patrol 用例前，先在本清单登记 case ID、前置数据、fixture 场景/槽（如适用）和运行 tier。
-- 本清单中 [所需数据] 一栏填需要的外部fixture数据情况，如非 fixture 测试，一律填无。
+- 新增 Patrol 用例前，先选能表达**用户可见业务能力**的主域和子域，不把文件名、Widget 名、实现类名、测试 tier、入口 route、fixture profile 或状态（如 `todo`、`fix`）编码进 case ID。
+- 在本清单登记 case ID、前置数据、fixture 场景/槽（如适用）和运行 tier，填写规则见 **`1.4 本文档填写约定`**。
+- 同一前缀下新增序号时使用尚未占用的下一个序号；不要为填补历史空号而重编号，已有 ID 是清单、fixture 场景、运行归档和失败日志的稳定索引。
 - 启动、会话、文件回收、profile 下载和失败快照应调用公用工具，不应由用例自行实现。
 - 新增用例时，同时维护 `scripts/patrol_case_matrix.json`：为它声明 route、tier、fixture、device、`targets`（该 rule 所在的 Dart 测试入口），并在重新构建后将 `PatrolGeneratedTests` 的**精确原生方法名**登记到 `rules[].methods`。不得用测试文件前缀、宽泛 pattern 或 `PATROL_ONLY` 代替登记；脚本会在执行前拒绝任何未登记方法。`PATROL_ONLY` 只用于已登记集合内临时缩小范围，并据此缩小本轮构建入口。
 - flow 默认从 `PatrolTestContext` 启动；只有最小宿主/启动冒烟可以直接使用 `PatrolAppLauncher`。不要在 flow 内自行创建裸 `ProviderContainer`、手写 teardown 或假定已有活动会话。
 - 新增语义锚点时，同时更新 `SemanticsIds` 与对应 semantics 用例。等待状态优先使用 `PatrolExtensions` 或 Page Action，不用固定时长 `pump`/`delay` 代替可观察条件。
 - 前置数据优先使用域 Seed，外部副作用优先使用命名 `PatrolOverrides`。替身只替换 HTTP、认证、BLE、文件选择器等不可控边界；页面、路由、本地数据库和文件复制尽量保持真实实现。
 - 用例断言用户可见结果、播放器状态或真实持久化结果；不要为了通过测试直接断言私有实现细节。场景层可以写库缩短前置，但不能取代 UI/业务结果断言。
-- 新增真实 fixture **测试能力**时，先注册 `FixtureSlot`、`FixtureScenario`、场景层和协议单测，再运行 `dart run tool/generate_fixture_protocol.dart` 与 `dart run tool/generate_patrol_fixture_slots.dart`。前者更新协议文档，后者从 Dart 注册表生成 case → 必需槽映射；不得手改 `scripts/patrol_fixture_slots.json`。只有真实文件准备好后，数据维护者才修改 profile 的 `path`、`sha256`、`expected`；flow 只引用 `FixtureScenario`/槽，不写 URL、文件名或 SHA。
+- 新增真实 fixture **测试能力**时，先注册 `FixtureSlot`、`FixtureScenario`、场景层和协议单测，再运行 `dart run tool/generate_fixture_protocol.dart` 与 `dart run tool/generate_patrol_fixture_slots.dart`。前者更新协议文档，后者从 Dart 注册表生成 case → 必需槽映射；不得手改 `scripts/patrol_fixture_slots.json`。只有真实文件准备好后，数据维护者才修改 profile 的 `path`、`sha256`、`expected`；flow 只引用 `FixtureScenario`/槽，不写 URL、文件名或 SHA。数据槽仍按测试最小输入单元命名，不能以 profile 文件名命名。
 - 每次新增外部替身，说明它替换的生产边界、保留的真实链路，以及用例如何验证替身收到的输入；每次新增会话保护的播放器、字幕或控制器测试，必须使用相应 context 建立和回收会话。
 - 失败信息优先复用 `FailureSnapshot`；当同一页面的等待、错误读取或滚动逻辑重复出现时，再抽取 Page Action，避免为单次简单点击过度封装。
 - 所有写库/写文件/激活播放器的场景必须有明确的用例级清理与活动会话，不能依赖上一条用例残留状态。
 - 执行时优先以 `PATROL_ROUTE`、`PATROL_TIERS`、`PATROL_FIXTURE` 和 `PATROL_DEVICE` 选择已登记集合；fixture 用例会按本轮选中的 case 自动收集必需槽并 preflight。失败归档从 `build/patrol-logs/run-*/run-metadata.json` 的 `artifacts.failuresBySpec[spec]` 查找该 spec 对应的 case ID、instrumentation、logcat 和截图，不按文件名推断归属。
 - 提交涉及 fixture 协议的改动前，运行 `dart run tool/generate_fixture_protocol.dart --check`；`patrol_test.sh` 会在执行前自动运行 `dart run tool/generate_patrol_fixture_slots.dart` 生成脚本侧映射，开发者无需手改或提交该 JSON。涉及执行矩阵或脚本时，至少运行 `bash -n scripts/patrol_test.sh`，并用当前构建生成的方法清单校验 matrix 覆盖。涉及 Dart 测试支持代码时，运行相应 `flutter analyze` / `flutter test`。
+- `patrolTest` 的人类可读标题可以写完整行为描述；case ID 仍以本规范为准，并在清单、fixture 注册表和运行 metadata 中保持一致。
+
+使用脚本时，`PATROL_ONLY` 匹配的是 Patrol 生成后的原生测试方法名，点分 case ID 通常会被转换为下划线。因此用 `PATROL_ONLY` 分组时使用对应前缀的下划线形式，例如 `resonance_play`；不要为了迁就 `PATROL_ONLY` 改写 case ID。脚本会先用该筛选从运行矩阵反查需要编译的 Dart 入口，再在安装后的原生方法集合上做一次同样的最终筛选。
+
+### 1.4 本文档填写约定
+
+- 同文件的测试用例在本文档同表格中尽量放到一起（不同表格的根据情况放，不必硬放到一个表格中），除首行外，其他的文件都简写“同上”。
+- 本清单中 [所需数据] 一栏填需要的外部fixture数据情况，如非 fixture 测试，一律单填“无”。
+- 保持一行对应一个identifier，能够稳定从测试用例索引到文档及从文档索引到用例。
 
 <br>
 <br>
@@ -182,8 +180,8 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 | Patrol 最小宿主 | 挂一个最小 `MaterialApp`，不加载 OMAO | `smoke.setup.01` | ✅ | 无 | Patrol 与设备握手成功，最小 ready 文本出现 | `example_test.dart` |
 | Patrol 原生通道与文本查找 | 挂最小 Widget，用文本查找器定位 | `smoke.harness.01` | ✅ | 无 | 能通过 Patrol finder 找到 ready 文本 | `smoke/harness_smoke_test.dart` |
 | Semantics identifier 查找 | 手搓一个 identifier 为 `smoke.harness.semantics-target` 的 `Semantics` 节点并查找 | `smoke.harness.02` | ✅ | 无 | `bySemanticsIdentifier` 能解析 `smoke.harness.semantics-target` | 同上 |
-| 真实 App 主页入口 | 启动真实 App（bypass 登录 + 直进主页） | `smoke.app.01` | ✅ | `PATROL_ROUTE=home` | 底部 Tab `tab.home` 出现 | `smoke/app_launch_smoke_test.dart` |
-| 真实 App 登录入口 | 启动真实 App（入口为登录页） | `smoke.app.02` | ✅ | `PATROL_ROUTE=login` | 登录页 `auth.login.send-code` 出现 | 同上 |
+| 真实 App 主页入口 | 启动真实 App（bypass 登录 + 直进主页） | `smoke.app.01` | ✅ | 无 | 底部 Tab `tab.home` 出现 | `smoke/app_launch_smoke_test.dart` |
+| 真实 App 登录入口 | 启动真实 App（入口为登录页） | `smoke.app.02` | ✅ | 无 | 登录页 `auth.login.send-code` 出现 | 同上 |
 
 ---
 
@@ -238,9 +236,9 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
 | 消息列表空状态 | 清空消息表，进入消息 Tab，点击「全部已读」 | `messages.01` | ✅ | 无 | 按钮仍可见，操作幂等且不崩溃 | `semantics/message_semantics_test.dart` |
-| 消息列表渲染 | 预置 2 条未读 + 1 条已读，进入消息 Tab | `messages.02` | ✅ | 本地 `MessageSeed`：2 条未读 + 1 条已读 | 每条消息的语义锚点均出现 | 同上 |
-| 全部标记已读 | 预置 2 条未读 + 1 条已读，点击「全部已读」 | `messages.03` | ✅ | 本地 `MessageSeed`：2 条未读 + 1 条已读 | 未读数变为 0，消息条目仍保留 | 同上 |
-| 消息详情与滚动 | 点击一条消息进入详情，连续上滑至内容底部 | `messages.04` | ✅ | 本地 `MessageSeed`：1 条长正文消息 | 详情页可进入，滚动容器可到达最大滚动位置 | 同上 |
+| 消息列表渲染 | 预置 2 条未读 + 1 条已读，进入消息 Tab | `messages.02` | ✅ | 无 | 每条消息的语义锚点均出现 | 同上 |
+| 全部标记已读 | 预置 2 条未读 + 1 条已读，点击「全部已读」 | `messages.03` | ✅ | 无 | 未读数变为 0，消息条目仍保留 | 同上 |
+| 消息详情与滚动 | 点击一条消息进入详情，连续上滑至内容底部 | `messages.04` | ✅ | 无 | 详情页可进入，滚动容器可到达最大滚动位置 | 同上 |
 
 ---
 
@@ -310,9 +308,9 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
-| 合集详情页 | 进「合集」Tab → 点该合集 | `resonance.collection.01` | ✅ | 一个含 2 条音声的合集 | 详情页「播放全部」「排序」都在，且合集内音声与预置一致 | 同上 |
-| 新建合集 | 进「合集」Tab → 点 `resonance.collection.create` → 填名称 → 点「确定」 | `resonance.collection.02` | ✅ | **清空**合集表（要断言「从无到有」，留旧数据就看不出是不是新建的） | 库里恰好多出 1 个合集且标题一致；卡片按回读到的 id 渲染出来 | `flows/resonance_flow_test.dart` |
-| 重命名 / 删除合集 | 卡片 `.more` → 重命名 → 改名确认；再 `.more` → 删除 → 通用弹窗确认 | `resonance.collection.03` | 🟡 | 一个含 1 条音声的合集 | 改名后**id 不变**、标题更新、数量不变；删除后卡片消失且库中无合集，但**合集内音声仍在**「全部」Tab（弹窗承诺「音频文件不会被删除」） | 同上 |
+| 合集详情页 | 进「合集」Tab → 点该合集 | `resonance.collection.01` | ✅ | 无 | 详情页「播放全部」「排序」都在，且合集内音声与预置一致 | `flows/resonance_flow_test.dart` |
+| 新建合集 | 进「合集」Tab → 点 `resonance.collection.create` → 填名称 → 点「确定」 | `resonance.collection.02` | ✅ | 无 | 库里恰好多出 1 个合集且标题一致；卡片按回读到的 id 渲染出来 | 同上 |
+| 重命名 / 删除合集 | 卡片 `.more` → 重命名 → 改名确认；再 `.more` → 删除 → 通用弹窗确认 | `resonance.collection.03` | 🟡 | 无 | 改名后**id 不变**、标题更新、数量不变；删除后卡片消失且库中无合集，但**合集内音声仍在**「全部」Tab（弹窗承诺「音频文件不会被删除」） | 同上 |
 
 ### 6.3 音频操作 `resonance.audio`
 
@@ -326,15 +324,22 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
-| 「全部」Tab 列表 | 进「全部」Tab | `resonance.list.01` | ✅ | 预置 3 条音声 | 每条的 `resonance.audio.item.*` 都出现 | `flows/resonance_flow_test.dart` |
-| 合集详情列表 | 进「合集」Tab → 点该合集 | `resonance.list.collection.01` | 🟡 | 一个含 3 条音声的合集 | 合集详情内每条 `resonance.audio.item.*` 都出现 | `flows/resonance_flow_test.dart` |
-| 「更多」面板开合 | [全部] / [合集] 各点条目 `.more` → 点屏幕左上角空白处 | `resonance.audio.all.01` / `resonance.audio.collection.01` | ✅ | 两侧各 3 条音声 | 两侧分别出现「重命名」；[全部]有「删除音频」无「移除音频」，[合集]相反；点空白后面板消失、条目仍在 | `flows/audio_action_test.dart` |
-| 重命名音频 | [全部] / [合集] 各执行：`.more` → 重命名 → 取消；再确认 | `resonance.audio.all.02` / `resonance.audio.collection.02` | ✅ | 两侧各 2 条音声，标题固定 | 两侧取消均不写库；确认只更新目标标题，另一条与总数不变 | 同上 |
-| 加入已有合集（多选） | [全部] / [合集] 各执行：`.more` → 添加到合集 → **勾选两个**合集 → 完成 | `resonance.audio.all.03` / `resonance.audio.collection.03` | ✅ | 两侧各 2 条音声 + 2 个空合集 | 两侧完成后**两个**合集的关联表里都出现该音声，勾选态为 true | 同上 |
-| 选择器内新建合集 | [全部] / [合集] 各执行：`.more` → 添加到合集 → `resonance.collection-picker.new` → 填名 → 确定 | `resonance.audio.all.04` / `resonance.audio.collection.04` | ✅ | 两侧各 2 条音声，**清空**合集表 | 两侧均恰好多出 1 个合集，且目标音声当场已加入 | 同上 |
-| 加入当前播放列表 | [全部] / [合集] 各执行：`.more` → 添加到当前播放列表 → 开播放列表面板 | `resonance.audio.all.05` / `resonance.audio.collection.05` | ✅ | 两侧各 2 条音声 | 两侧播放列表均恰好 1 项；按动态 uid 前缀统计 | 同上 |
-| 删除 / 移除音频 | [全部] 删除：加入播放列表 → `.more` → 删除 → 确认；[合集]移除：`.more` → 移除 → 确认 | `resonance.audio.all.06` / `resonance.audio.collection.06` | ✅ | 两侧各 2 条音声；合集侧另有不受影响的合集 | [全部]验证音声表、合集关联均清理，并直接检查 `PlaylistService` 内存列表为空；[合集]只删当前关联，另一合集与音声本身不受影响 | 同上 |
-| 长列表滚动到底 | [全部] / [合集] 各滚到底；[全部]使用懒加载列表，不能预先定位未构建的末条 | `resonance.audio.all.08` / `resonance.audio.collection.08` | 🟡 | 两侧各 20 条音声 | 两侧末条底边都在 mini player 栏顶边之上，即不被播放栏遮挡 | `flows/audio_action_test.dart` |
+| 「全部」Tab 列表 | 进「全部」Tab | `resonance.list.01` | ✅ | 无 | 每条的 `resonance.audio.item.*` 都出现 | `flows/resonance_flow_test.dart` |
+| 合集详情列表 | 进「合集」Tab → 点该合集 | `resonance.list.collection.01` | 🟡 | 无 | 合集详情内每条 `resonance.audio.item.*` 都出现 | 同上 |
+| 「更多」面板开合（全部） | [全部]点条目 `.more` → 点屏幕左上角空白处 | `resonance.audio.all.01` | ✅ | 无 | 出现「重命名」和「删除音频」、不出现「移除音频」；点空白后面板消失、条目仍在 | `flows/audio_action_test.dart` |
+| 「更多」面板开合（合集） | [合集]点条目 `.more` → 点屏幕左上角空白处 | `resonance.audio.collection.01` | ✅ | 无 | 出现「重命名」和「移除音频」、不出现「删除音频」；点空白后面板消失、条目仍在 | 同上 |
+| 重命名音频（全部） | [全部]执行：`.more` → 重命名 → 取消；再确认 | `resonance.audio.all.02` | ✅ | 无 | 取消不写库；确认只更新目标标题，另一条与总数不变 | 同上 |
+| 重命名音频（合集） | [合集]执行：`.more` → 重命名 → 取消；再确认 | `resonance.audio.collection.02` | ✅ | 无 | 取消不写库；确认只更新目标标题，另一条与总数不变 | 同上 |
+| 加入已有合集（多选，全部） | [全部]执行：`.more` → 添加到合集 → **勾选两个**合集 → 完成 | `resonance.audio.all.03` | ✅ | 无 | 两个合集的关联表里都出现该音声，勾选态为 true | 同上 |
+| 加入已有合集（多选，合集） | [合集]执行：`.more` → 添加到合集 → **勾选两个**合集 → 完成 | `resonance.audio.collection.03` | ✅ | 无 | 两个合集的关联表里都出现该音声，勾选态为 true | 同上 |
+| 选择器内新建合集（全部） | [全部]执行：`.more` → 添加到合集 → `resonance.collection-picker.new` → 填名 → 确定 | `resonance.audio.all.04` | ✅ | 无 | 恰好多出 1 个合集，且目标音声当场已加入 | 同上 |
+| 选择器内新建合集（合集） | [合集]执行：`.more` → 添加到合集 → `resonance.collection-picker.new` → 填名 → 确定 | `resonance.audio.collection.04` | ✅ | 无 | 恰好多出 1 个合集，且目标音声当场已加入 | 同上 |
+| 加入当前播放列表（全部） | [全部]执行：`.more` → 添加到当前播放列表 → 开播放列表面板 | `resonance.audio.all.05` | ✅ | 无 | 播放列表恰好 1 项；按动态 uid 前缀统计 | 同上 |
+| 加入当前播放列表（合集） | [合集]执行：`.more` → 添加到当前播放列表 → 开播放列表面板 | `resonance.audio.collection.05` | ✅ | 无 | 播放列表恰好 1 项；按动态 uid 前缀统计 | 同上 |
+| 删除音频（全部） | [全部]加入播放列表 → `.more` → 删除 → 确认 | `resonance.audio.all.06` | ✅ | 无 | 音声表、合集关联均清理，`PlaylistService` 内存列表为空 | 同上 |
+| 移除音频（合集） | [合集] `.more` → 移除 → 确认 | `resonance.audio.collection.06` | ✅ | 无 | 只删当前关联，另一合集与音声本身不受影响 | 同上 |
+| 长列表滚动到底（全部） | [全部]滚到底；使用懒加载列表，不能预先定位未构建的末条 | `resonance.audio.all.08` | 🟡 | 无 | 末条底边在 mini player 栏顶边之上，即不被播放栏遮挡 | 同上 |
+| 长列表滚动到底（合集） | [合集]滚到底 | `resonance.audio.collection.08` | 🟡 | 无 | 末条底边在 mini player 栏顶边之上，即不被播放栏遮挡 | 同上 |
 
 长列表用例按两种实际滚动容器分别固定向上拖动，先让懒加载末条进入语义树，再用
 `find.byType(MiniPlayerBar)` 取得播放栏顶部，严格断言末条底边不被遮挡。
@@ -343,15 +348,13 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
-| 排序结果 | [全部]进排序面板 → 选「按字母 A-Z」→ 点「完成」 | `resonance.rank.01` | ✅ | 3 条音声，标题 `Charlie`/`Alpha`/`Bravo` 且**插入时间递增** | 初始为 `Bravo→Alpha→Charlie`，切换后为 `Alpha→Bravo→Charlie`；顺序按屏幕纵坐标比较 | `flows/resonance_flow_test.dart` |
-| 排序结果（合集内页） | 进合集详情 → 开排序面板 → 选「按字母 A-Z」→ 点「完成」 | `resonance.rank.collection.01` | 🟡 | 一个含 3 条音声的合集，标题 `Charlie`/`Alpha`/`Bravo` 且**插入时间递增** | 初始为 `Bravo→Alpha→Charlie`，切换后为 `Alpha→Bravo→Charlie`；顺序按屏幕纵坐标比较 | `flows/resonance_flow_test.dart` |
-| 反向与时间排序 | [全部]开排序面板 → 选「按字母 Z-A」→ 完成；再选「时间正序」→ 完成 | `resonance.rank.02` | ✅ | 同上 | 选中项 `selected` 为 true 且其余三项为 false；Z-A 得 `Charlie→Bravo→Alpha`，时间正序回到 `Charlie→Alpha→Bravo` | `flows/resonance_flow_test.dart` |
-| 反向与时间排序（合集内页） | 进合集详情 → 选「按字母 Z-A」→ 完成；再选「时间正序」→ 完成 | `resonance.rank.collection.02` | 🟡 | 同上 | 合集内页同样验证排序选项互斥；Z-A 得 `Charlie→Bravo→Alpha`，时间正序回到 `Charlie→Alpha→Bravo` | `flows/resonance_flow_test.dart` |
-| 合集列表排序 | [合集]列表分别选「按字母 A-Z」与「时间正序」 | `resonance.rank.collections.01` | 🟡 | 3 个合集，名称 `Charlie`/`Alpha`/`Bravo`，创建顺序递增 | 名称正序为 `Alpha→Bravo→Charlie`，时间正序回到创建顺序 `Charlie→Alpha→Bravo` | `flows/resonance_flow_test.dart` |
-| 多选与清除选中 | 长按首项进多选 → 单击第二项加选 → 点 `resonance.selection.clear` | `resonance.rank.03` | ✅ | 3 条音声 | 进入前工具栏不存在；长按后首项 `checked` 为 true、第二项为 false；单击第二项后变 true（多选态下单击是加选而非播放，故不碰音频文件）；清除后工具栏消失、条目仍在 | `flows/resonance_flow_test.dart` |
-| 排序面板背景关闭（[全部]） | [全部]打开排序面板 → 点击左上角背景 | `resonance.basic.04` | 🟡 | 无 | 面板消失，排序按钮重新可见 | `semantics/resonance_semantics_test.dart` |
-| 排序面板背景关闭（[合集]列表） | [合集]列表打开排序面板 → 点击左上角背景 | `resonance.basic.06` | 🟡 | 无 | 面板消失，排序按钮重新可见 | `semantics/resonance_semantics_test.dart` |
-| 排序面板背景关闭（合集内页） | 进合集详情 → 打开排序面板 → 点击左上角背景 | `resonance.rank.collection.03` | 🟡 | 一个含 1 条音声的合集 | 面板消失，合集详情页排序按钮重新可见 | `flows/resonance_flow_test.dart` |
+| 排序结果 | [全部]进排序面板 → 选「按字母 A-Z」→ 点「完成」 | `resonance.rank.01` | ✅ | 无 | 初始为 `Bravo→Alpha→Charlie`，切换后为 `Alpha→Bravo→Charlie`；顺序按屏幕纵坐标比较 | `flows/resonance_flow_test.dart` |
+| 排序结果（合集内页） | 进合集详情 → 开排序面板 → 选「按字母 A-Z」→ 点「完成」 | `resonance.rank.collection.01` | 🟡 | 无 | 初始为 `Bravo→Alpha→Charlie`，切换后为 `Alpha→Bravo→Charlie`；顺序按屏幕纵坐标比较 | 同上 |
+| 反向与时间排序 | [全部]开排序面板 → 选「按字母 Z-A」→ 完成；再选「时间正序」→ 完成 | `resonance.rank.02` | ✅ | 无 | 选中项 `selected` 为 true 且其余三项为 false；Z-A 得 `Charlie→Bravo→Alpha`，时间正序回到 `Charlie→Alpha→Bravo` | 同上 |
+| 反向与时间排序（合集内页） | 进合集详情 → 选「按字母 Z-A」→ 完成；再选「时间正序」→ 完成 | `resonance.rank.collection.02` | 🟡 | 无 | 合集内页同样验证排序选项互斥；Z-A 得 `Charlie→Bravo→Alpha`，时间正序回到 `Charlie→Alpha→Bravo` | 同上 |
+| 合集列表排序 | [合集]列表分别选「按字母 A-Z」与「时间正序」 | `resonance.rank.collections.01` | 🟡 | 无 | 名称正序为 `Alpha→Bravo→Charlie`，时间正序回到创建顺序 `Charlie→Alpha→Bravo` | 同上 |
+| 多选与清除选中 | 长按首项进多选 → 单击第二项加选 → 点 `resonance.selection.clear` | `resonance.rank.03` | ✅ | 无 | 进入前工具栏不存在；长按后首项 `checked` 为 true、第二项为 false；单击第二项后变 true（多选态下单击是加选而非播放，故不碰音频文件）；清除后工具栏消失、条目仍在 | 同上 |
+| 排序面板背景关闭（合集内页） | 进合集详情 → 打开排序面板 → 点击左上角背景 | `resonance.rank.collection.03` | 🟡 | 无 | 面板消失，合集详情页排序按钮重新可见 | 同上 |
 
 ### 6.5 播放器与播放列表 `resonance.play`
 
@@ -366,10 +369,10 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 | 播放列表面板 | 测试代码生成 2 条、3 条真实可播 WAV 并加入播放列表 → 单曲循环仅剩当前曲目时删除；四种模式在播放中删除当前曲；单曲循环暂停时删除当前曲 | `resonance.play.09` | 🟡 | 无 | 单曲循环仅有当前曲目时删除后列表为空且停止；多首列表中删除当前曲均切到下一首，并保持删除前播放/暂停状态 | 同上 |
 | 全屏播放器下一首（非末项） | 测试代码在设备端生成 3 条真实可播 WAV 并加入播放列表 → 四种播放模式下，在非末项点 `resonance.player.next` | `resonance.play.10` | 🟡 | 无 | 四种模式均切到列表下一首；单曲循环仅在曲目自然播放结束后循环当前曲 | 同上 |
 | 全屏播放器下一首（末项） | 测试代码在设备端生成 3 条真实可播 WAV 并加入播放列表 → 四种播放模式下，在末项点 `resonance.player.next`；列表一次另测播放与暂停状态 | `resonance.play.11` | 🟡 | 无 | 单曲循环、列表循环均回第一首；列表一次也回第一首，且保持点击前的播放/暂停状态；随机播放生成新随机列表并从第一首播放（首项不得为刚播完的曲目） | 同上 |
-| mini player 播放/暂停 | 拉取场景 `resonancePlay02` 的真实音频、复制至测试用户导入目录并入库 → 点列表项起播 → 点 `resonance.mini-player.play-pause` | `resonance.play.02` | 🟡 | `resonancePlay02Audio` | 起播后位置推进；暂停与恢复均使播放器状态正确切换 | `flows/resonance_flow_test.dart` |
+| mini player 播放/暂停 | 拉取场景 `resonancePlay02` 的真实音频、复制至测试用户导入目录并入库 → 点列表项起播 → 点 `resonance.mini-player.play-pause` | `resonance.play.02` | 🟡 | `resonancePlay02Audio` | 起播后位置推进；暂停与恢复均使播放器状态正确切换 | 同上 |
 | 拖动进度条 | 拉取场景 `resonancePlay04` 的真实音频、复制至测试用户导入目录并入库 → 进入全屏播放器，点 `resonance.player.seek` 中段 | `resonance.play.04` | 🟡 | `resonancePlay04Audio` | 播放位置跳至至少 10 秒处，且大于操作前位置 | 同上 |
 | 定时关闭 | 测试代码生成真实可播 WAV 并入库、起播 → 播放器页 → 自定义定时；先点 `resonance.player.timer.cancel` 验证取消不生效，再点 `resonance.player.timer.confirm` | `resonance.play.06` | 🟡 | 无 | 取消自定义弹窗不启动定时器；确认后定时生效并显示倒计时。 | 同上 |
-| 字幕展示 | 拉取场景 `resonancePlay07` 的音频和 LRC、复制至测试用户导入目录并建立默认字幕关联 → 起播并切换播放器到字幕页 | `resonance.play.07` | 🟡 | `resonancePlay07Audio` + `resonancePlay07Subtitle` | 字幕区渲染 profile `expected.lines` 的首条文本 | `flows/resonance_flow_test.dart` |
+| 字幕展示 | 拉取场景 `resonancePlay07` 的音频和 LRC、复制至测试用户导入目录并建立默认字幕关联 → 起播并切换播放器到字幕页 | `resonance.play.07` | 🟡 | `resonancePlay07Audio` + `resonancePlay07Subtitle` | 字幕区渲染 profile `expected.lines` 的首条文本 | 同上 |
 | 设备面板开合 | 测试代码生成真实可播 WAV 并入库、起播 → 点 `resonance.player.device-panel.toggle` | `resonance.play.08` | 🟡 | 无 | 面板能开能合；不触发设备连接或发送动作。 | 同上 |
 
 **刻意不做**：不点设备面板里的连接/发送动作。会真发起 BLE 扫描，在无蓝牙权限的设备上
@@ -385,18 +388,33 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
-| 文件导入预览 | 运行时生成 1 个合法 WAV 与 1 个 PNG → fake picker 返回其路径 → 从共振页进入导入并选择文件 | `resonance.import.preview.01` | ✅ | 无远程 fixture；运行时 WAV + PNG | 预览页显示两个文件，分别标为「音频」「封面」；开始导入可用。 | `flows/import_flow_test.dart` |
-| 确认导入与落库 | 运行时生成 2 个合法 WAV → fake picker 返回其路径 → 确认导入 | `resonance.import.persist.02` | ✅ | 无远程 fixture；运行时 WAV | 结果页出现；本地库恰有 2 条记录，文件已复制进应用导入目录，且真实解码探测出的时长大于 0。 | 同上 |
-| 手动封面匹配 | 运行时生成 2 个 WAV 和 1 个不同名 PNG → 确认导入 → 在封面匹配页选择其中一个音频 | `resonance.import.cover-match.03` | ✅ | 无远程 fixture；运行时 WAV + PNG | 选中条目的 `coverPath` 已写入且文件存在；未选中条目的 `coverPath` 保持为空。 | 同上 |
+| 文件导入预览 | 运行时生成 1 个合法 WAV 与 1 个 PNG → fake picker 返回其路径 → 从共振页进入导入并选择文件 | `resonance.import.preview.01` | ✅ | 无 | 预览页显示两个文件，分别标为「音频」「封面」；开始导入可用。 | `flows/import_flow_test.dart` |
+| 确认导入与落库 | 运行时生成 2 个合法 WAV → fake picker 返回其路径 → 确认导入 | `resonance.import.persist.02` | ✅ | 无 | 结果页出现；本地库恰有 2 条记录，文件已复制进应用导入目录，且真实解码探测出的时长大于 0。 | 同上 |
+| 手动封面匹配 | 运行时生成 2 个 WAV 和 1 个不同名 PNG → 确认导入 → 在封面匹配页选择其中一个音频 | `resonance.import.cover-match.03` | ✅ | 无 | 选中条目的 `coverPath` 已写入且文件存在；未选中条目的 `coverPath` 保持为空。 | 同上 |
 
+待完成：
+统文件选择器进入子目录或返回父目录时清空已选文件，不能跨目录保留同 basename 选择 | Patrol / 原生选择器 driver 
 
-## 七、蓝牙
+## 七、蓝牙及共享
 
-### 7.1 蓝牙断连提示 `bluetooth.basic`
+### 7.1 基础测试 `bluetooth.basic`
 
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
-| 全局 Flutter Overlay | 注入已连接的 Patrol BLE 替身；在主页及消息页各触发一次 `ready → disconnected`；最后设为 Unity 前台并再次触发 | `bluetooth.basic.01` | ✅ | `PatrolBleConnectionManager`，无真实硬件 | 主页和消息页都显示一次“蓝牙已断开”顶部提示；`unitySurfaceVisible=true` 时不插入 Flutter 提示。 | `semantics/bluetooth_semantics_test.dart` |
+| 全局 Flutter Overlay | 注入已连接的 Patrol BLE 替身；在主页及消息页各触发一次 `ready → disconnected`；最后设为 Unity 前台并再次触发 | `bluetooth.basic.01` | ✅ | 无 | 主页和消息页都显示一次“蓝牙已断开”顶部提示；`unitySurfaceVisible=true` 时不插入 Flutter 提示。 | `semantics/bluetooth_semantics_test.dart` |
+| 共鸣控制面板同步共鸣 | 运行时生成可播放音频及持续为非零的共鸣信号时间线；在共鸣控制面板选择「同步共鸣」，将摇摆、震动均调为「弱」→ 暂停音频 → 恢复播放。 | `bluetooth.basic.02` | 🟡 | 无 | 暂停后 BLE 输出归零且不再继续发送非零摇摆、震动信号；面板中两路强度仍显示「弱」。恢复音频后，两路非零 BLE 信号继续发送。 | `flows/bluetooth_basic_flow_test.dart` |
+| 共鸣控制面板使用预设 | 运行时生成可播放音频与可选的摇摆、震动预设；在共鸣控制面板选择任一预设波形并将两路强度调为「弱」→ 暂停音频。 | `bluetooth.basic.03` | 🟡 | 无 | 暂停音频后，BLE 仍持续发送两路非零预设信号。 | 同上 |
+
+### 7.2 蓝牙仲裁 `bluetooth.focus`
+
+| <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
+|---|---|---|---|---|---|---|
+| 控制器波形配置 → 共鸣控制面板预设 | 在控制器中分别进入摇摆、震动的「修改」：各自只在第 2 页第 2 个槽位配置指定自定义波形，其余槽位均留空；切换到共鸣并打开控制面板的「使用预设」。 | `bluetooth.focus.01` | 🟡 | 无 | 面板中摇摆、震动的波形槽均与控制器配置一致：各自只有第 2 页第 2 个槽位显示该指定自定义波形，其余槽位为空；不得因跨页面同步补充、丢失或错位波形。 | `flows/bluetooth_focus_flow_test.dart` |
+| 控制器预设 → 同步共鸣模式切换 | 在控制器中分别为摇摆、震动选择第 3 页最后一个波形，并将强度调至「中」；进入共鸣，打开控制面板并切换至「同步共鸣」，再返回控制器。 | `bluetooth.focus.02` | 🟡 | 无 | 控制器仍停留在原波形标签页，且摇摆、震动均保持第 3 页最后一个波形为选中项；两路强度均归零。不得因模式切换重置波形页签或选中波形。 | 同上 |
+| 共鸣切换震动预设并接管强度 | 在控制器中选中摇摆、震动第 2 页第 3 个波形并将两路强度调至「强」；进入共鸣控制面板，将震动切换为控制器第 3 页第 2 个位置的另一波形并调至「弱」，再返回控制器。 | `bluetooth.focus.03` | 🟡 | 无 | 控制器震动停留在第 3 页且该页第 2 个波形选中、强度为「弱」；摇摆强度为「关」。 | 同上 |
+| 共鸣切换摇摆预设并接管强度 | 在控制器中选中震动第 1 页第 2 个波形并将强度调至「强」；进入共鸣控制面板，将摇摆切换为控制器第 3 页第 4 个位置的另一波形并调至「弱」，再返回控制器。 | `bluetooth.focus.04` | 🟡 | 无 | 控制器摇摆停留在第 3 页且该页第 4 个波形选中、强度为「弱」；震动强度为「关」。 | 同上 |
+| 控制器接管摇摆同步共鸣 | 从共鸣控制面板将摇摆、震动同步共鸣均调至「弱」；进入控制器，选定任意摇摆波形并将强度调至「中」；再进入共鸣控制面板。 | `bluetooth.focus.05` | 🟡 | 无 | 共鸣控制面板显示刚在控制器选定的摇摆波形及「中」强度；震动为「关」。 | 同上 |
+| 控制器接管震动同步共鸣 | 从共鸣控制面板将摇摆同步共鸣调至「弱」；进入控制器，选定任意震动波形并将强度调至「中」；再进入共鸣控制面板。 | `bluetooth.focus.06` | 🟡 | 无 | 共鸣控制面板显示刚在控制器选定的震动波形及「中」强度；摇摆为「关」。 | 同上 |
 
 
 ---

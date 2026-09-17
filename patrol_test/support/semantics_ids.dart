@@ -135,6 +135,21 @@ abstract final class SemanticsIds {
       'resonance.player.device-panel.toggle';
   static const resonancePlayerDevicePanelAction =
       'resonance.player.device-panel.action';
+  static const resonancePlayerModeResonance = 'resonance.player.mode.resonance';
+  static const resonancePlayerModePreset = 'resonance.player.mode.preset';
+  static String resonancePlayerPresetSwitchFor(String channel) =>
+      'resonance.player.preset.$channel.switch';
+  static const resonancePlayerPresetDone = 'resonance.player.preset.done';
+
+  /// 「使用预设」面板中按频道和波形 id 区分的候选项。
+  static String resonancePlayerPresetRowFor(String channel, int waveformId) =>
+      'resonance.player.preset.$channel.$waveformId';
+  static String resonancePlayerPresetStrengthFor(String channel) =>
+      'resonance.player.preset.$channel.strength';
+  static String resonancePlayerResonanceStrengthFor(String channel) =>
+      'resonance.player.resonance.$channel.strength';
+  static String resonancePlayerPresetSelectedWaveformFor(String channel) =>
+      'resonance.player.preset.$channel.selected-waveform';
 
   /// 多选态的「取消选择」，同时也是「当前处于多选态」的判据。
   static const resonanceSelectionClear = 'resonance.selection.clear';
