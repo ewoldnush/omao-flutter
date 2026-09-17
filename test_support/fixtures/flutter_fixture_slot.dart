@@ -24,6 +24,7 @@ enum FlutterFixtureSlot {
   resonanceFormatSubtitleLrc,
   resonanceFormatSubtitleSub,
   resonanceFormatSubtitleStl,
+  resonanceFormatScriptPdf,
 }
 
 final flutterFixtureContracts = <FlutterFixtureSlot, FixtureContract>{
@@ -78,6 +79,11 @@ final flutterFixtureContracts = <FlutterFixtureSlot, FixtureContract>{
   FlutterFixtureSlot.resonanceFormatSubtitleStl: _subtitleFormatContract(
     'Spruce STL',
   ),
+  FlutterFixtureSlot.resonanceFormatScriptPdf: FixtureContract(
+    extensions: {'pdf'},
+    description: '真实 PDF 台本文件',
+    expectedFields: const [],
+  ),
 };
 
 FixtureContract _audioFormatContract(String format) => FixtureContract(
@@ -93,7 +99,7 @@ FixtureContract _videoFormatContract(String format) => FixtureContract(
 );
 
 FixtureContract _coverFormatContract(String format) => FixtureContract(
-  extensions: {format.toLowerCase()},
+  extensions: format == 'JPEG' ? {'jpeg', 'jpg'} : {format.toLowerCase()},
   description: '真实 $format 封面图像',
   expectedFields: const [],
 );

@@ -86,8 +86,13 @@ profile 不填写用例名。用例与槽的关系由本协议固定，避免某
 | `resonancePlayback` | `test/real_fixtures/resonance/resonance_playback_real_fixture_test.dart` | 多文件 | `resonancePlaybackAudio`、`resonancePlaybackSubtitle` | 真实音频、字幕经正式文件存储与共振 repository 导入。 |
 | `resonanceFormatAudio` | `test/real_fixtures/resonance/resonance_audio_format_real_fixture_test.dart` | 多文件 | `resonanceFormatAudioMp3`、`resonanceFormatAudioFlac`、`resonanceFormatAudioWav`、`resonanceFormatAudioAac`、`resonanceFormatAudioM4a`、`resonanceFormatAudioOgg` | 验证真实音频素材可通过导入前媒体内容校验。 |
 | `resonanceFormatVideo` | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 多文件 | `resonanceFormatVideoMp4`、`resonanceFormatVideoMov`、`resonanceFormatVideoMkv`、`resonanceFormatVideoAvi` | 验证真实含音轨视频被导入流程识别为待抽取音轨的视频。 |
-| `resonanceFormatCover` | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 多文件 | `resonanceFormatCoverJpeg`、`resonanceFormatCoverPng`、`resonanceFormatCoverTiff`、`resonanceFormatCoverGif`、`resonanceFormatCoverWebp` | 验证真实封面图像被导入流程识别并收集。 |
+| `resonanceFormatCoverJpeg` | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 单文件 | `resonanceFormatCoverJpeg` | 验证真实 JPEG 封面图像被导入流程识别。 |
+| `resonanceFormatCoverPng` | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 单文件 | `resonanceFormatCoverPng` | 验证真实 PNG 封面图像被导入流程识别。 |
+| `resonanceFormatCoverTiff` | `test/real_fixtures/resonance/resonance_cover_tiff_format_real_fixture_test.dart` | 单文件 | `resonanceFormatCoverTiff` | 验证真实 TIFF 封面图像被导入流程识别。 |
+| `resonanceFormatCoverGif` | `test/real_fixtures/resonance/resonance_cover_gif_format_real_fixture_test.dart` | 单文件 | `resonanceFormatCoverGif` | 验证真实 GIF 封面图像被导入流程识别。 |
+| `resonanceFormatCoverWebp` | `test/real_fixtures/resonance/resonance_cover_webp_format_real_fixture_test.dart` | 单文件 | `resonanceFormatCoverWebp` | 验证真实 WebP 封面图像被导入流程识别。 |
 | `resonanceFormatSubtitle` | `test/real_fixtures/resonance/resonance_subtitle_format_real_fixture_test.dart` | 多文件 | `resonanceFormatSubtitleSrt`、`resonanceFormatSubtitleVtt`、`resonanceFormatSubtitleLrc`、`resonanceFormatSubtitleSub`、`resonanceFormatSubtitleStl` | 验证真实字幕素材按声明格式解析出预期时间轴。 |
+| `resonanceFormatScript` | `test/real_fixtures/resonance/resonance_script_format_real_fixture_test.dart` | 单文件 | `resonanceFormatScriptPdf` | 验证真实 PDF 台本在导入预览中被识别并关联到同名音频。 |
 
 ### 3.2 数据槽合同
 
@@ -105,7 +110,7 @@ profile 不填写用例名。用例与槽的关系由本协议固定，避免某
 | `resonanceFormatVideoMov` | 1 | `mov`；含音轨、供原生抽取的真实 MOV 视频文件。 |  |
 | `resonanceFormatVideoMkv` | 1 | `mkv`；含音轨、供原生抽取的真实 MKV 视频文件。 |  |
 | `resonanceFormatVideoAvi` | 1 | `avi`；含音轨、供原生抽取的真实 AVI 视频文件。 |  |
-| `resonanceFormatCoverJpeg` | 1 | `jpeg`；真实 JPEG 封面图像。 |  |
+| `resonanceFormatCoverJpeg` | 1 | `jpeg`、`jpg`；真实 JPEG 封面图像。 |  |
 | `resonanceFormatCoverPng` | 1 | `png`；真实 PNG 封面图像。 |  |
 | `resonanceFormatCoverTiff` | 1 | `tiff`；真实 TIFF 封面图像。 |  |
 | `resonanceFormatCoverGif` | 1 | `gif`；真实 GIF 封面图像。 |  |
@@ -115,6 +120,7 @@ profile 不填写用例名。用例与槽的关系由本协议固定，避免某
 | `resonanceFormatSubtitleLrc` | 1 | `lrc`；真实 LRC 字幕文件。 | `lines`（必填，预期解析出的字幕文本数组）<br>`cues`（必填，按时间点断言的 [{atMs, text}] 数组） |
 | `resonanceFormatSubtitleSub` | 1 | `sub`；真实 Micro DVD 字幕文件。 | `lines`（必填，预期解析出的字幕文本数组）<br>`cues`（必填，按时间点断言的 [{atMs, text}] 数组） |
 | `resonanceFormatSubtitleStl` | 1 | `stl`；真实 Spruce STL 字幕文件。 | `lines`（必填，预期解析出的字幕文本数组）<br>`cues`（必填，按时间点断言的 [{atMs, text}] 数组） |
+| `resonanceFormatScriptPdf` | 1 | `pdf`；真实 PDF 台本文件。 |  |
 
 数据槽不以“可复用媒体能力”命名，也不预留没有测试用例归属的通用槽。新增测试能力时，先在对应 Dart 注册表中新增最小槽和场景，再生成本文档，最后准备 profile。
 <!-- GENERATED: flutter-fixture-protocol:end -->

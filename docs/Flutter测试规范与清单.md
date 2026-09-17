@@ -731,11 +731,16 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.format.audio.aac.accepts-real-fixture` | AAC 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 AAC |
 | `resonance.format.audio.m4a.accepts-real-fixture` | M4A 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 M4A |
 | `resonance.format.audio.ogg.accepts-real-fixture` | Ogg 真实音频必须通过导入前的媒体内容校验 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个可播放 Ogg |
-| `resonance.format.video.mp4.routes-to-audio-extraction` | 含音轨 MP4 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 1 个含音轨 MP4 |
-| `resonance.format.video.mov.routes-to-audio-extraction` | 含音轨 MOV 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MOV |
-| `resonance.format.video.mkv.routes-to-audio-extraction` | 含音轨 MKV 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 MKV |
-| `resonance.format.video.avi.routes-to-audio-extraction` | 含音轨 AVI 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | 🟡 | 同上 | 1 个含音轨 AVI |
-| `resonance.format.cover.supported-images.classifies-as-real-covers` | JPEG、PNG、TIFF、GIF、WebP 真实图像 fixture 必须全部被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 每种格式各 1 张真实图像 |
+| `resonance.format.video.mp4.routes-to-audio-extraction` | 含音轨 MP4 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_video_format_real_fixture_test.dart` | 1 个含音轨 MP4 |
+| `resonance.format.video.mov.routes-to-audio-extraction` | 含音轨 MOV 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个含音轨 MOV |
+| `resonance.format.video.mkv.routes-to-audio-extraction` | 含音轨 MKV 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个含音轨 MKV |
+| `resonance.format.video.avi.routes-to-audio-extraction` | 含音轨 AVI 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个含音轨 AVI |
+| `resonance.format.cover.jpeg.classifies-as-real-cover` | JPEG/JPG 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 1 个真实 JPEG/JPG 图像 |
+| `resonance.format.cover.png.classifies-as-real-cover` | PNG 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个真实 PNG 图像 |
+| `resonance.format.cover.tiff.classifies-as-real-cover` | TIFF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_tiff_format_real_fixture_test.dart` | 1 个真实 TIFF 图像 |
+| `resonance.format.cover.gif.classifies-as-real-cover` | GIF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_gif_format_real_fixture_test.dart` | 1 个真实 GIF 图像 |
+| `resonance.format.cover.webp.classifies-as-real-cover` | WebP 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_webp_format_real_fixture_test.dart` | 1 个真实 WebP 图像 |
+| `resonance.format.script.pdf.classifies-as-real-script` | 真实 PDF 台本在正式导入预览中必须识别为可选择台本，并关联至同名音频条目 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_script_format_real_fixture_test.dart` | 1 个真实 PDF 台本，并在 profile 填 SHA |
 
 ---
 

@@ -10,7 +10,9 @@
 #   FLUTTER_FIXTURE_TEST_NAME_REGEX（可选；在上述路径内按正则匹配测试名）
 #
 # 用法：
-#   bash scripts/flutter_fixture_test.sh
+#   bash scripts/flutter_fixture_test.sh [--reporter expanded|json]
+#
+# 默认使用 expanded，逐条显示测试 ID；json 供 CI 收集结构化结果。
 
 set -euo pipefail
 
@@ -33,8 +35,15 @@ fi
 # shellcheck source=/dev/null
 source "$FIXTURE_CONFIG_FILE"
 
-if [[ $# -ne 0 ]]; then
-  echo '!! 此脚本不接收命令行参数；请在 env 文件中配置 FLUTTER_FIXTURE_TEST_PATHS 与 FLUTTER_FIXTURE_TEST_NAME_REGEX。' >&2
+TEST_REPORTER="expanded"
+if [[ $# -eq 2 && "${1}" == "--reporter" ]]; then
+  TEST_REPORTER="${2}"
+elif [[ $# -ne 0 ]]; then
+  echo '!! 用法：bash scripts/flutter_fixture_test.sh [--reporter expanded|json]。测试范围请在 env 文件中配置。' >&2
+  exit 64
+fi
+if [[ "${TEST_REPORTER}" != "expanded" && "${TEST_REPORTER}" != "json" ]]; then
+  echo '!! --reporter 仅支持 expanded 或 json。' >&2
   exit 64
 fi
 
@@ -138,6 +147,7 @@ fi
 export FLUTTER_FIXTURE_SCENARIOS
 echo "==> Flutter 测试路径：${TEST_PATHS:-全部 real-fixture 测试}"
 echo "==> Flutter 测试名正则：${TEST_NAME_REGEX:-全部匹配}"
+echo "==> Flutter 测试报告格式：${TEST_REPORTER}"
 echo "==> Flutter fixture 场景：${FLUTTER_FIXTURE_SCENARIOS}"
 echo "==> 必需槽：$FIXTURE_SLOTS"
 
@@ -155,4 +165,4 @@ if [[ -n "$TEST_NAME_REGEX" ]]; then
   # 匹配完整测试名；因此正则不会扩大 FLUTTER_FIXTURE_TEST_PATHS 的范围。
   FLUTTER_TEST_NAME_ARGS+=("--name=$TEST_NAME_REGEX")
 fi
-flutter test --tags real-fixture "${FLUTTER_TEST_NAME_ARGS[@]}" "${TEST_ARGS[@]}"
+flutter test --reporter="$TEST_REPORTER" --tags real-fixture "${FLUTTER_TEST_NAME_ARGS[@]}" "${TEST_ARGS[@]}"

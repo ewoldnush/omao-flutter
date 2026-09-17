@@ -1,7 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/features/resonance/application/models/import_preview.dart';
+import 'package:omao_app/features/resonance/application/services/import_service.dart';
 import 'package:path/path.dart' as p;
 
+import '../../support/test_resources.dart';
 import '../../support/fixture_test_store.dart';
 import '../../../test_support/fixtures/flutter_fixture_protocol.dart';
 
@@ -56,4 +60,22 @@ String? skipReasonForFixtureScenario(FlutterFixtureScenario scenario) {
   final scenarios = selected.split(',').map((value) => value.trim()).toSet();
   if (!scenarios.contains(scenario.name)) return '本轮仅准备场景：$selected。';
   return null;
+}
+
+Future<void> expectFixtureClassifiesAsCover(FlutterFixtureSlot slot) async {
+  final fixture = await requireFixture(slot);
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  final importDirectory = await resources.temporaryDirectory(
+    '.resonance_image_format_',
+    parent: Directory.current,
+  );
+  final image = await copyFixture(fixture, importDirectory, slot);
+  final preview = await ImportService(
+    importDirectory: importDirectory.path,
+  ).prepareFilesPreview([image.path]);
+
+  expect(preview.items, hasLength(1));
+  expect(preview.items.single.type, ImportPreviewItemType.cover);
+  expect(preview.items.single.selectable, isTrue);
 }

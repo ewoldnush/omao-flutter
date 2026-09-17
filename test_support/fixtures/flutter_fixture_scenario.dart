@@ -38,18 +38,40 @@ enum FlutterFixtureScenario {
     ],
     purpose: '验证真实含音轨视频被导入流程识别为待抽取音轨的视频',
   ),
-  resonanceFormatCover(
-    requiredSlots: [
-      FlutterFixtureSlot.resonanceFormatCoverJpeg,
-      FlutterFixtureSlot.resonanceFormatCoverPng,
-      FlutterFixtureSlot.resonanceFormatCoverTiff,
-      FlutterFixtureSlot.resonanceFormatCoverGif,
-      FlutterFixtureSlot.resonanceFormatCoverWebp,
-    ],
+  resonanceFormatCoverJpeg(
+    requiredSlots: [FlutterFixtureSlot.resonanceFormatCoverJpeg],
     testPaths: [
       'test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart',
     ],
-    purpose: '验证真实封面图像被导入流程识别并收集',
+    purpose: '验证真实 JPEG 封面图像被导入流程识别',
+  ),
+  resonanceFormatCoverPng(
+    requiredSlots: [FlutterFixtureSlot.resonanceFormatCoverPng],
+    testPaths: [
+      'test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart',
+    ],
+    purpose: '验证真实 PNG 封面图像被导入流程识别',
+  ),
+  resonanceFormatCoverTiff(
+    requiredSlots: [FlutterFixtureSlot.resonanceFormatCoverTiff],
+    testPaths: [
+      'test/real_fixtures/resonance/resonance_cover_tiff_format_real_fixture_test.dart',
+    ],
+    purpose: '验证真实 TIFF 封面图像被导入流程识别',
+  ),
+  resonanceFormatCoverGif(
+    requiredSlots: [FlutterFixtureSlot.resonanceFormatCoverGif],
+    testPaths: [
+      'test/real_fixtures/resonance/resonance_cover_gif_format_real_fixture_test.dart',
+    ],
+    purpose: '验证真实 GIF 封面图像被导入流程识别',
+  ),
+  resonanceFormatCoverWebp(
+    requiredSlots: [FlutterFixtureSlot.resonanceFormatCoverWebp],
+    testPaths: [
+      'test/real_fixtures/resonance/resonance_cover_webp_format_real_fixture_test.dart',
+    ],
+    purpose: '验证真实 WebP 封面图像被导入流程识别',
   ),
   resonanceFormatSubtitle(
     requiredSlots: [
@@ -63,6 +85,13 @@ enum FlutterFixtureScenario {
       'test/real_fixtures/resonance/resonance_subtitle_format_real_fixture_test.dart',
     ],
     purpose: '验证真实字幕素材按声明格式解析出预期时间轴',
+  ),
+  resonanceFormatScript(
+    requiredSlots: [FlutterFixtureSlot.resonanceFormatScriptPdf],
+    testPaths: [
+      'test/real_fixtures/resonance/resonance_script_format_real_fixture_test.dart',
+    ],
+    purpose: '验证真实 PDF 台本在导入预览中被识别并关联到同名音频',
   );
 
   const FlutterFixtureScenario({
