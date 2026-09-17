@@ -136,24 +136,13 @@ core.storage.media-path.legacy-resolves
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `core.storage.media-path.relative.preserves` | 导入目录及其子目录的绝对路径转换为可持久化的相对路径，且可无损还原 | Domain | ✅ | `test/core/storage/media_path_resolver_test.dart` |
-| `core.storage.media-path.legacy.resolves` | 旧版仅存文件名的字幕路径仍能在历史子目录中被找到 | Domain + 临时目录 | ✅ | 同上 |
-| `core.storage.media-path.flat-file.preserves-name` | imports 根目录下的媒体文件仅存文件名，resolve 时可还原为绝对路径 | Domain | ✅ | 同上 |
-| `core.storage.media-path.resolve.restores-subdirectory` | 带子目录的相对路径 resolve 后指向 imports 下正确绝对路径 | Domain | ✅ | 同上 |
-| `core.storage.user-root.switches` | 登录用户切换后使用新的用户根目录和对应数据库，不继续读取前一用户数据 | Service + 真实临时目录/SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
-| `core.database.user.isolates-records` | 不同用户的数据库、存储路径和查询结果互不串数据 | Service + 独立真实 SQLite | ✅ | 同上 |
-| `core.storage.user-purge.deletes-root` | 账号注销时 `UserStorageNotifier.clear(deleteCurrentUserData: true)` 删除对应用户根目录 | Service + 临时目录 | ✅ | 同上 |
-| `core.database.waveform.save.persists-keyframes` | 写入波形主记录和关键帧后可按 id/频道完整读回，关键帧按时间排序 | DAO + 内存 Drift | ✅ | `test/core/database/controller_dao_test.dart` |
-| `core.database.waveform.delete.cleans-dependents` | 删除波形后关键帧与常用槽位均不得残留，避免后续读到失效关联数据 | DAO/Repository + 内存 Drift | ✅ | 同上 |
-| `core.database.migration.upgrades-schema` | 旧版本数据库升级后表、字段和关键数据仍可用 | Migration 集成 | ✅ | `test/core/database/app_database_migration_test.dart` |
+
 | `core.network.error.maps-omao-exception` | HTTP 超时、服务端 msg、业务 code 与未知异常统一转换为可展示的应用错误 | Client/Domain | ✅ | `test/core/error/omao_exception_test.dart` |
 | `core.error.display-maps-known-error` | 已知异常映射为稳定、面向用户的错误提示文案；未知对象有固定兜底提示 | Domain | ✅ | 同上 |
 | `core.network.request.serializes-payload` | 请求方法、路径、查询参数和 JSON body 与 API 合同一致；空响应和非法 JSON 明确失败 | Client + fake HTTP | ✅ | `test/core/network/api_client_test.dart` |
 | `core.router.startup.resolves-route` | 登录态变化后，受保护页、认证页和注册/协议/隐私例外进入预期 Flutter 路由 | Router/Widget + Riverpod harness | ✅ | `test/core/router/app_router_test.dart` |
 | `core.router.unknown-in-app.retains-current-route` | App 内部导航到非法或不存在的路由时，保留当前有效页面，不进入默认错误页 | Router/Widget + Riverpod harness | ✅ | 同上 |
 | `core.startup.unity-prewarm.degrades-silently` | Unity 启动预热失败后静默降级，不阻断登录/主页流程，也不对未进入剧情的用户显示错误 | Widget + mock channel | ✅ | `test/core/startup/startup_failure_recovery_test.dart` |
-| `core.startup.cleanup.failure-degrades` | 临时文件清理 Provider 异常时记录并降级为成功完成，不阻断应用后续启动；正式 imports 的保护由 cleanup 合同覆盖 | Provider + fake cleanup service | ✅ | `test/core/startup/startup_artifact_cleanup_test.dart` |
-| `core.startup.cleanup.removes-temp-only` | `StartupArtifactCleanupService` 冷启动只删临时 artifact 与 file_picker 缓存，不触碰用户 imports 正式媒体 | Service + 临时目录 | ✅ | 同上 |
 | `core.startup.failure.retries-do-not-repeat-unity-initialization` | 同一启动会话重复请求 Unity 预热时复用首次 Future；成功或失败后都不重复调用原生初始化 | Service | ✅ | `test/core/startup/startup_bootstrap_test.dart` |
 | `core.startup.failure.unity-init-error-degrades-once` | Unity 初始化首次失败后静默降级；同一启动会话后续请求复用已完成的失败结果，不重复调用原生初始化 | Service | ✅ | 同上 |
 | `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
@@ -163,8 +152,6 @@ core.storage.media-path.legacy-resolves
 | `core.network.auth-interceptor.injects-token` | 本地有 token 时，出站请求自动附带 `satoken` header 与 `Cookie: satoken=…` | Client + fake storage | ✅ | `test/core/network/auth_interceptor_test.dart` |
 | `core.network.auth-interceptor.force-logout-on-401` | HTTP 401 或业务 code `401`/`1020` 时清 token 并触发强退回调；并发响应只触发一次 | Client + fake storage | ✅ | 同上 |
 | `core.network.auth-interceptor.skips-auth-paths` | `/auth/login` 等鉴权相关路径不触发强退；`getCurrentUserInfo` 仍可触发（供 heartbeat 踢下线） | Client + fake storage | ✅ | 同上 |
-| `core.storage.media-path.migration.repairs-stored` | 启动时 `MediaPathMigration` 将库内绝对路径改写为相对路径，重复执行幂等 | Service + 内存 Drift + 临时目录 | ✅ | `test/core/storage/media_path_migration_test.dart` |
-| `core.storage.import-temp.matches-only-owned` | `ImportTempArtifacts` 仅识别 `omao_zip_`/`omao_cover_staging_`/导出 zip 等约定临时路径，不误匹配正式 imports | Domain | ✅ | `test/core/storage/import_temp_artifacts_test.dart` |
 | `shared.task-progress-dialog.non-cancellable` | `canCancel: false` 时不显示取消按键 | Widget | ✅ | `test/shared/widgets/omao_task_progress_dialog_test.dart` |
 | `shared.task-progress-dialog.cancellable` | 默认可取消模式保留取消入口并触发回调 | Widget | ✅ | 同上 |
 | `core.bluetooth.sender.idle-stops-timer` | `BleSignalSender` 收到 idle 信号后停止 200ms 定时发送；断连时 skip/stop 行为符合预期 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
@@ -181,8 +168,6 @@ core.storage.media-path.legacy-resolves
 | `core.network.auth-interceptor.new-session-can-force-logout-after-an-earlier-force-logout` | 已处理过旧会话强退后，新会话仍可因新的 `401`/`1020` 触发一次强制退出 | Client + fake HTTP / token storage | ✅ | 同上 |
 | `core.network.auth-interceptor.preserves-captured-credentials-over-current-storage` | 本地 token 已切换为 B 时，请求级冻结凭据仍只发送 A 的 token | Client + fake HTTP / token storage | ✅ | 同上 |
 | `core.network.auth-interceptor.public-recovery-request-does-not-inherit-current-token` | 未登录找回密码请求不继承当前已登录账号的 token/Cookie | Client + fake HTTP | ✅ | 同上 |
-| `core.session.credentials.clear-if-matches.refuses-replaced` | A 捕获 token/userId 后切换为 B 时，A 的 scoped 清理必须拒绝，B 的凭据保持不变 | Storage service + mock SharedPreferences | ✅ | `test/core/storage/token_storage_test.dart` |
-| `core.session.credentials.clear-if-matches.clears-exact-capture` | 凭据未切换时，按捕获目标 scoped 清理成功并同时移除 token 与当前用户 ID | Storage service + mock SharedPreferences | ✅ | 同上 |
 | `auth.login.provider-updates-session` | 首次成功登录后显式开启共鸣、后台控制和播放器 gate | Provider + Riverpod harness | ✅ | `test/features/auth/application/auth_state_test.dart` |
 | `auth.force-logout.ignores-a-stale-session-generation` | 认证层收到非当前 generation 的强退请求时，保留当前登录态且不执行 participant 终止 | Provider + Riverpod harness | ✅ | 同上 |
 | `auth.security-operation.freezes-credentials-and-blocks-login` | 改密等安全操作冻结 A 凭据；操作完成前 B 登录必须排队 | Provider + Riverpod harness | ✅ | 同上 |
@@ -228,15 +213,103 @@ core.storage.media-path.legacy-resolves
 | `story-sync.flush-failure-after-termination-does-not-start-pull` | 旧会话 flush 在终止后抛错时，不得继续 pull/同步剧情；取消异常被隔离 | Provider + fake story repository | ✅ | `test/features/story/application/story_account_sync_test.dart` |
 | `story-sync.flush-failure-after-termination-does-not-start-pull` | 剧情同步在终止后的失败/迟到结果不再触发 pull 或逐项写入 | Provider + fake story repository | ✅ | 同上 |
 | `core.bluetooth.connection-manager.rejects-invalidated-session-generation` | 最终 GATT 写入边界拒绝已失效 generation 的普通包；安全包不受该规则阻断 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.storage.user-root.stale-clear-target-cannot-delete-new-account` | A 捕获清理目标后切至 B，A 的延迟清理不得删除或卸载 B 的用户存储 | Service + 临时目录 | ✅ | `test/core/storage/user_storage_service_test.dart` |
-| `core.storage.user-root.clear-target-requires-session-resource-context` | 清理目标必须绑定冻结的 userId、generation、storage epoch 与 root；跨账号切换后拒绝执行 | Service + 临时目录 | ✅ | 同上 |
 | `account.password.code.screen-sends-and-submits` | 验证码改密成功后按发起 scope 的 generation 触发强制退出 | Widget + provider fake | ✅ | `test/features/profile/presentation/change_password_code_screen_test.dart` |
 | `auth.account-switch.terminates-old-session-before-activating-new-one` | 不同账号登录时旧会话先完成终止，再激活新用户存储与新 generation | Provider + Riverpod harness | ✅ | 同上 |
 
 2.2 全量 Flutter 测试于本轮执行通过（`flutter test`，149 项）。真机 BLE/音频/Android 悬浮窗与服务端旧写请求拒绝属于外部验收，不计入本表的自动化通过项。
 
+### 2.3 数据库
 
-## 三、账号测试
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.database.user.isolates-records` | 不同用户的数据库、存储路径和查询结果互不串数据 | Service + 独立真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
+| `core.database.waveform.save.persists-keyframes` | 写入波形主记录和关键帧后可按 id/频道完整读回，关键帧按时间排序 | DAO + 内存 Drift | ✅ | `test/core/database/controller_dao_test.dart` |
+| `core.database.waveform.delete.cleans-dependents` | 删除波形后关键帧与常用槽位均不得残留，避免后续读到失效关联数据 | DAO/Repository + 内存 Drift | ✅ | 同上 |
+| `core.database.resonance.entry.write-read.persists` | 写入、更新、按 id/ids 查询及删除音频条目后，字段与返回结果一致；空 ids 查询或删除不产生记录或异常 | DAO + 内存 Drift | ✅ | `test/core/database/resonance_dao_test.dart` |
+| `core.database.resonance.entry.watch.emits-current-records` | 音频条目新增、更新和删除后，`watchAllEntries` 发出与当前记录一致的列表 | DAO + 内存 Drift | ✅ | 同上 |
+| `core.database.resonance.collection.membership.orders-and-deduplicates` | 合集添加单个或批量条目时保留加入顺序、忽略重复关联；重排后读回顺序正确，空批量不产生关联 | DAO + 内存 Drift | ✅ | 同上 |
+| `core.database.resonance.collection.watch.emits-current-records` | 合集新增、更新和删除后，`watchAllCollections` 发出与当前记录一致的列表 | DAO + 内存 Drift | ✅ | 同上 |
+| `core.database.resonance.entry.delete-completely.cleans-relations` | 批量彻底删除音频条目后，合集关联、播放列表项、字幕、信号文件和台本文件均不残留；空 ids 不误删其他数据 | DAO + 内存 Drift | ✅ | 同上 |
+| `core.database.message.list.orders-and-watches` | 消息按创建时间倒序读回；新增、更新或删除读状态后，消息列表与未读数 stream 发出正确结果 | DAO + 内存 Drift | ✅ | `test/core/database/message_dao_test.dart` |
+| `core.database.message.server-id.lookup-deduplicates-and-empty-returns-empty` | 按服务端消息 ID 查询时忽略重复输入并返回匹配本地记录；空输入直接返回空列表 | DAO + 内存 Drift | ✅ | 同上 |
+| `core.database.story.progress.upsert.replaces-existing` | 同一角色和剧情重复保存进度时原地更新而不新增重复行；不同角色或剧情互不覆盖 | DAO + 内存 Drift | ✅ | `test/core/database/story_dao_test.dart` |
+| `core.database.story.checkpoint.upsert-orders-and-unlocks` | 同一剧情和 checkpoint 重复保存时原地更新；读取按 checkpoint 行 id 排序，解锁只改写指定 checkpoint | DAO + 内存 Drift | ✅ | 同上 |
+| `core.database.user.preference.upsert.replaces-value` | 同一偏好 key 重复保存后读回最新值；不存在 key 返回空值 | DAO + 内存 Drift | ✅ | `test/core/database/user_dao_test.dart` |
+| `core.database.user.device-binding.upsert-orders-and-deactivates` | 设备绑定按绑定时间倒序读取；同一绑定保存时更新，批量停用后不存在活动绑定且其他字段保留 | DAO + 内存 Drift | ✅ | 同上 |
+| `core.database.migration.v8-to-v10.preserves-legacy-records` | 以 `fcb2db1d33ff2ed5808b5f1b507cf8f5b9056f10` 对应的线上 v8 真实 schema 升级至当前 v10 后，既有波形、关键帧与常用槽位可完整读回；历史行的 `kind` 默认 `official`，`officialKey` 与 `contentRevision` 保持 `null`；历史自定义行保留 `isBuiltIn: false` 并经兼容语义识别为 custom；关闭再打开数据库后数据和 schema 保持稳定 | Migration + 真实 SQLite + Repository | ✅ | `test/core/database/app_database_migration_test.dart` |
+| `core.database.migration.v8-to-v10.enforces-official-key-uniqueness` | 线上 v8 真实 schema 升级至当前 v10 后，`officialKey` 唯一索引存在且拒绝重复的非空值；多个历史 `null` 值仍可保留 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v8-to-v10.cleans-known-invalid-waveforms` | 线上 v8 真实 schema 升级至当前 v10 时，仅清理三类指定错误官方预设及其关键帧/常用槽位；同名但正确的摇摆“深海潜流”、自定义波形及其他关联数据保持不变 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+
+### 2.4 网络
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+
+| `device.history.fetch.maps-success-response` | GET `/userDevices/me`，兼容数值/字符串 `code` 的 0/200 成功响应，并将合法设备记录映射为领域模型 | Repository + fake HTTP | ✅ | `test/features/device/data/device_history_repository_test.dart` |
+| `device.history.fetch.reports-server-failure` | 设备历史接口返回非 0/200 时抛出服务端 `message`/`msg`；网络异常继续向调用方传播 | Repository + fake HTTP | ✅ | 同上 |
+| `device.history.fetch.non-list-returns-empty` | 成功响应的 `data` 为 null、非 List 或含非法项时返回空或仅保留可映射设备，不抛类型异常 | Repository + fake HTTP | ✅ | 同上 |
+| `device.history.has-ever-connected.returns-any-connected-record` | 设备历史为空时返回 false；任一设备已连接时返回 true | Repository + fake HTTP | ✅ | 同上 |
+| `device.history.connection.serializes-contract` | POST `/userDevices` 时 trim 序列号和可选型号/品牌，发送连接次数、首末连接时间及后端约定时间格式 | Repository + fake HTTP | ✅ | 同上 |
+| `device.history.connection.empty-serial.skips-request` | 空白设备序列号不发送请求 | Repository + fake HTTP | ✅ | 同上 |
+| `device.history.connection.failure-is-contained` | 设备历史上报遇到网络或业务失败时不向连接流程抛异常，且不产生额外请求 | Repository + fake HTTP | ✅ | 同上 |
+| `story.progress.pull.trims-story-code-and-persists-checkpoints` | GET trim 后的 `/checkPoints/storyProcess/{storyCode}`，映射远端 checkpoint 多种字段形式并 upsert 至真实 DAO 后读回 | Repository + fake HTTP + 内存 Drift | ✅ | `test/features/story/data/story_repository_test.dart` |
+| `story.progress.pull.empty-story.skips-request` | 空白 story ID 返回空列表且不发送请求 | Repository + fake HTTP + 内存 Drift | ✅ | 同上 |
+| `story.progress.pull.non-list.keeps-local-checkpoints` | 服务端成功但 `data` 非 List 时保留并返回已有本地 checkpoint，不清空本地数据 | Repository + fake HTTP + 内存 Drift | ✅ | 同上 |
+| `story.progress.pull.server-failure.reports-message` | 拉取接口业务失败时抛出服务端消息且不对本地 checkpoint 产生部分写入 | Repository + fake HTTP + 内存 Drift | ✅ | 同上 |
+| `story.progress.upload.serializes-resolved-order` | POST `/userProgresses/batchCreate`，发送 trim 后的剧情/检查点/角色、解析出的顺序和后端约定时间格式 | Repository + fake HTTP + 内存 Drift | ✅ | 同上 |
+| `story.progress.upload.missing-order.skips-request` | 无法从本地 checkpoint 或编码解析顺序时不发送上传请求 | Repository + fake HTTP + 内存 Drift | ✅ | 同上 |
+| `story.progress.upload.server-failure.reports-message` | 上传接口业务失败时抛出服务端消息 | Repository + fake HTTP + 内存 Drift | ✅ | 同上 |
+| `core.network.api-client.put.serializes-payload` | PUT 的方法、路径、查询参数、JSON body 与 Options 正确传递至 Dio | Client + fake HTTP | ✅ | `test/core/network/api_client_test.dart` |
+| `core.network.api-client.multipart.sets-content-type` | `FormData` 请求使用 multipart content type；普通 JSON 请求不被改写 | Client + fake HTTP | ✅ | 同上 |
+| `core.network.api-client.null-data.throws-bad-response` | HTTP 响应解码为 null data 时抛出 `DioExceptionType.badResponse` | Client + fake HTTP | ✅ | 同上 |
+| `core.network.error.receive-timeout.maps-display-message` | `DioExceptionType.receiveTimeout` 经 `NetworkException.fromDio` 映射为稳定的连接超时错误码和面向用户的提示文案 | Error mapping | ✅ | `test/core/error/omao_exception_test.dart` |
+| `core.network.error.connection-error.maps-display-message` | `DioExceptionType.connectionError` 经 `NetworkException.fromDio` 映射为稳定的连接超时错误码和面向用户的提示文案 | Error mapping | ✅ | 同上 |
+
+重试与取消尚未登记为测试合同：当前 `ApiClient` 未定义重试条件、次数、退避、POST 幂等性或取消语义。产品策略明确并实现为可注入能力后，再登记次数、退避和取消无副作用用例。
+
+
+### 2.5 存储
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+
+| `core.storage.media-path.relative.preserves` | 导入目录及其子目录的绝对路径转换为可持久化的相对路径，且可无损还原 | Domain | ✅ | `test/core/storage/media_path_resolver_test.dart` |
+| `core.storage.media-path.legacy.resolves` | 旧版仅存文件名的字幕路径仍能在历史子目录中被找到 | Domain + 临时目录 | ✅ | 同上 |
+| `core.storage.media-path.flat-file.preserves-name` | imports 根目录下的媒体文件仅存文件名，resolve 时可还原为绝对路径 | Domain | ✅ | 同上 |
+| `core.storage.media-path.resolve.restores-subdirectory` | 带子目录的相对路径 resolve 后指向 imports 下正确绝对路径 | Domain | ✅ | 同上 |
+| `core.storage.media-path.migration.repairs-stored` | 启动时 `MediaPathMigration` 将库内绝对路径改写为相对路径，重复执行幂等 | Service + 内存 Drift + 临时目录 | ✅ | `test/core/storage/media_path_migration_test.dart` |
+| `core.storage.user-root.switches` | 登录用户切换后使用新的用户根目录和对应数据库，不继续读取前一用户数据 | Service + 真实临时目录/SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
+| `core.storage.user-purge.deletes-root` | 账号注销时 `UserStorageNotifier.clear(deleteCurrentUserData: true)` 删除对应用户根目录 | Service + 临时目录 | ✅ | 同上 |
+| `core.storage.user-root.stale-clear-target-cannot-delete-new-account` | A 捕获清理目标后切至 B，A 的延迟清理不得删除或卸载 B 的用户存储 | Service + 临时目录 | ✅ | 同上 |
+| `core.storage.user-root.clear-target-requires-session-resource-context` | 清理目标必须绑定冻结的 userId、generation、storage epoch 与 root；跨账号切换后拒绝执行 | Service + 临时目录 | ✅ | 同上 |
+| `core.storage.token-storage.clear-if-matches.refuses-replaced` | A 捕获 token/userId 后切换为 B 时，A 的 scoped 清理必须拒绝，B 的凭据保持不变 | Storage service + mock SharedPreferences | ✅ | `test/core/storage/token_storage_test.dart` |
+| `core.storage.token-storage.clear-if-matches.clears-exact-capture` | 凭据未切换时，按捕获目标 scoped 清理成功并同时移除 token 与当前用户 ID | Storage service + mock SharedPreferences | ✅ | 同上 |
+| `core.storage.import-temp.startup-target.matches-owned-prefixes` | 仅以 `omao_zip_` 或 `omao_cover_staging_` 命名的临时目录被识别为冷启动清理目标；普通目录不匹配 | Domain | ✅ | `test/core/storage/import_temp_artifacts_test.dart` |
+| `core.storage.import-temp.export-zip.matches-owned-name` | 仅匹配 `omao_*.zip` 导出临时文件；普通 ZIP 和非 ZIP 文件不匹配 | Domain | ✅ | 同上 |
+| `core.storage.import-temp.cached-archive.rejects-managed-import-media` | 仅将 temp/cache/file_picker 中的 ZIP 识别为可删除缓存；用户 imports 内的媒体或 ZIP 不得被当作缓存 | Domain | ✅ | 同上 |
+| `core.storage.startup-cleanup.removes-temp-only` | `StartupArtifactCleanupService` 冷启动只删受管临时 artifact 与 file_picker 缓存，不触碰用户 imports 正式媒体或不相关 ZIP | Service + 临时目录 | ✅ | `test/core/startup/startup_artifact_cleanup_test.dart` |
+| `core.storage.startup-cleanup.failure-degrades` | 临时文件清理 Provider 异常时记录并降级为成功完成，不阻断应用后续启动 | Provider + fake cleanup service | ✅ | 同上 |
+| `core.storage.file-manager.import-directory.exposes-user-root` | `FileManager` 返回注入的用户 imports 根目录，不重写为缓存或其他用户路径 | Unit | ✅ | `test/core/storage/file_manager_test.dart` |
+| `core.storage.file-manager.cache-size.counts-recursive-files` | imports 目录不存在时返回 0；存在时递归统计各层普通文件字节数，目录不计入 | Unit + 临时目录 | ✅ | 同上 |
+| `core.storage.app-storage.init.restores-dark-preference` | 无持久化值时使用 false；初始化后从 SharedPreferences 恢复暗色模式并同步内存缓存 | Unit + mock SharedPreferences | ✅ | `test/core/storage/app_storage_test.dart` |
+| `core.storage.app-storage.save-dark.updates-memory-and-persistence` | 保存暗色模式后，`isDarkOpen` 立即更新且 SharedPreferences 可读回相同值 | Unit + mock SharedPreferences | ✅ | 同上 |
+| `core.storage.app-storage.get-dark.refreshes-memory-cache` | 外部持久化值变化后，`getDark` 返回最新值并刷新 `isDarkOpen` 内存缓存 | Unit + mock SharedPreferences | ✅ | 同上 |
+| `core.storage.app-storage.first-dark.persists-with-default` | `getFirstDark` 缺省为 false；`saveFirstDark` 后可持久化读回 true/false | Unit + mock SharedPreferences | ✅ | 同上 |
+| `core.storage.app-update-cache.hit-within-ttl` | 相同 URL/版本的 APK 在 7 天 TTL 内命中缓存，复用前校验 manifest、文件存在和修改时间 | Service + 临时目录 + 可控时钟 | ✅ | `test/features/profile/application/app_update_download_service_test.dart` |
+| `core.storage.app-update-cache.expired-is-not-reused` | APK 超过 7 天 TTL 时不复用，后续流程进入重新下载；边界时间定义明确 | Service + 临时目录 + 可控时钟 | ✅ | 同上 |
+| `core.storage.app-update-cache.hit.rejects-manifest-mismatch` | manifest 的 URL 或版本与当前下载目标不一致时，已有 APK 不得被复用 | Service + 临时目录 + 可控时钟 | ✅ | 同上 |
+| `core.storage.app-update-cache.hit.accepts-exact-ttl-boundary` | APK 修改时间恰为 7 天 TTL 边界时仍可命中；超过边界才视为过期 | Service + 临时目录 + 可控时钟 | ✅ | 同上 |
+| `core.storage.app-update-cache.cleanup.deletes-expired-and-obsolete-apks` | 冷启动清理仅删除过期 APK 或不高于已安装版本的可解析 APK，并清理无对应 APK 的孤儿 manifest | Service + 临时目录 | ✅ | `test/features/profile/application/app_update_download_service_test.dart` |
+| `core.storage.app-update-cache.cleanup.keeps-newer-and-unrelated-files` | 清理保留比已安装版本更新的 APK、无法解析版本的 APK、非 APK 文件；不得扫描或删除同一临时根下的用户 imports 正式文件 | Service + 临时目录 | ✅ | 同上 |
+| `core.storage.app-update-cache.cleanup.keeps-active-download` | 清理期间保留正在下载的 APK 和其 manifest，不因版本或 TTL 规则误删 | Service + 可注入下载任务状态 | ✅ | 同上 |
+| `core.storage.app-update-cache.cleanup.delete-failure-degrades` | 删除过期 APK 或孤儿 manifest 失败时继续处理其他目标，不阻断启动或后续下载流程 | Service + 可注入文件操作失败 | ✅ | 同上 |
+| `core.storage.app-update-cache.cleanup.legacy-support-directory` | 兼容旧版 application support 目录中的 APK：同样按 TTL/版本规则清理 | Service + 临时目录 + 可控时钟 | ✅ | 同上 |
+| `core.storage.download-manager.removed-or-implements-contract` | 当前未引用且方法未实现。产品确认不需要通用下载时移除接口；若保留，先定义下载、进度、取消、失败清理和目标文件覆盖合同后再拆分测试 | 架构决策 | ⏸️ | `lib/core/storage/download_manager.dart` |
+
+说明：`FileManager` 指向用户正式 imports 目录，当前不应登记“清空缓存”测试或把该目录纳入缓存过期清理。APK 缓存测试依赖可注入缓存目录、时钟及文件删除失败替身；完成这些可测试性边界后再实现上述用例。
+
+
+## 三、账号业务测试
 
 ### 3.1 认证与权限
 
@@ -403,7 +476,6 @@ core.storage.media-path.legacy-resolves
 | `controller.config.remote-official-key-rejects-channel-mismatch` | 远端 `officialKey` 与当前频道不一致时，整份配置失败且不写入槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-invalid-response-keeps-local-config` | 业务失败或结构无效的远程响应返回失败且不得改写原有本地波形、槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-empty-response-creates-empty-marker` | 空远程配置应写入空标记，且后续本地兜底不得重新填入默认槽位 | Repository + 内存 Drift | ✅ | 同上 |
-| `core.database.migration.v10-removes-known-invalid-waveforms` | 从 v9 升级时清理三条历史脏官方记录及其关键帧/常用槽位；同时保留升级前自定义波形，并能经 Repository 完整读回其名称、频道、时长、分类、关键帧和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `controller.waveform.custom.displays-as-custom` | 自定义波形在震动频道的“自定义预设”区域展示；非内置波形不会混入官方预设 | Widget | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.save-persists-config-changes.swing` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | 同上 |
 | `controller.favorite-slot.save-persists-config-changes.vibration` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | 同上 |

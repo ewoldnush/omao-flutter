@@ -18,6 +18,30 @@ void main() {
       expect(exception.displayMessage, '网络连接失败，请检查网络后重试');
     });
 
+    test('network.receive-timeout.maps-display-message', () {
+      final exception = NetworkException.fromDio(
+        DioException(
+          requestOptions: requestOptions,
+          type: DioExceptionType.receiveTimeout,
+        ),
+      );
+
+      expect(exception.code, NetworkErrorCode.connectionTimeout);
+      expect(exception.displayMessage, '网络连接失败，请检查网络后重试');
+    });
+
+    test('network.connection-error.maps-display-message', () {
+      final exception = NetworkException.fromDio(
+        DioException(
+          requestOptions: requestOptions,
+          type: DioExceptionType.connectionError,
+        ),
+      );
+
+      expect(exception.code, NetworkErrorCode.connectionTimeout);
+      expect(exception.displayMessage, '网络连接失败，请检查网络后重试');
+    });
+
     test('network.server-error.uses-response-message', () {
       final exception = NetworkException.fromDio(
         DioException(

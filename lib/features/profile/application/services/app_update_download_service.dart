@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
+import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -28,7 +29,18 @@ enum AppUpdateDownloadStartResult {
 /// APK 落在应用缓存目录（`BaseDirectory.temporary` → Android `cacheDir`），
 /// 可被「清除缓存」回收；并配套 7 天 TTL 与冷启动清理。
 class AppUpdateDownloadService {
-  AppUpdateDownloadService._();
+  AppUpdateDownloadService._({
+    Future<Directory> Function()? temporaryDirectory,
+    Future<Directory> Function()? applicationSupportDirectory,
+    DateTime Function()? now,
+    Future<void> Function(File)? deleteFile,
+    String? activeDownloadFilename,
+  }) : _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
+       _applicationSupportDirectory =
+           applicationSupportDirectory ?? getApplicationSupportDirectory,
+       _now = now ?? DateTime.now,
+       _deleteFile = deleteFile ?? ((file) => file.delete()),
+       _activeDownloadFilename = activeDownloadFilename;
 
   static final AppUpdateDownloadService instance = AppUpdateDownloadService._();
 
@@ -38,6 +50,26 @@ class AppUpdateDownloadService {
   static const _activeTaskId = 'app_update_active';
   static const _manifestName = 'current.json';
   static const apkTtl = Duration(days: 7);
+
+  final Future<Directory> Function() _temporaryDirectory;
+  final Future<Directory> Function() _applicationSupportDirectory;
+  final DateTime Function() _now;
+  final Future<void> Function(File) _deleteFile;
+
+  @visibleForTesting
+  AppUpdateDownloadService.testable({
+    required Future<Directory> Function() temporaryDirectory,
+    required Future<Directory> Function() applicationSupportDirectory,
+    required DateTime Function() now,
+    Future<void> Function(File)? deleteFile,
+    String? activeDownloadFilename,
+  }) : this._(
+         temporaryDirectory: temporaryDirectory,
+         applicationSupportDirectory: applicationSupportDirectory,
+         now: now,
+         deleteFile: deleteFile,
+         activeDownloadFilename: activeDownloadFilename,
+       );
 
   bool _initialized = false;
   String? _activeDownloadUrl;
@@ -91,7 +123,10 @@ class AppUpdateDownloadService {
           : AppUpdateDownloadStartResult.failed;
     }
 
-    final completedFile = await _findCompletedApkFile(url: url, version: version);
+    final completedFile = await _findCompletedApkFile(
+      url: url,
+      version: version,
+    );
     if (completedFile != null) {
       AppLogger().info(
         '[AppUpdate] using completed download record: ${completedFile.path}',
@@ -219,18 +254,9 @@ class AppUpdateDownloadService {
 
     FileDownloader().configureNotificationForGroup(
       _taskGroup,
-      running: const TaskNotification(
-        '正在下载更新',
-        '{displayName} {progress}',
-      ),
-      complete: const TaskNotification(
-        '下载完成',
-        '点击安装 {displayName}',
-      ),
-      error: const TaskNotification(
-        '下载失败',
-        '请稍后在「检查更新」中重试',
-      ),
+      running: const TaskNotification('正在下载更新', '{displayName} {progress}'),
+      complete: const TaskNotification('下载完成', '点击安装 {displayName}'),
+      error: const TaskNotification('下载失败', '请稍后在「检查更新」中重试'),
       progressBar: true,
       tapOpensFile: true,
     );
@@ -278,16 +304,16 @@ class AppUpdateDownloadService {
       if (!await file.exists()) {
         return null;
       }
-      final age = DateTime.now().difference((await file.stat()).modified);
+      final age = _now().difference((await file.stat()).modified);
       if (age > apkTtl) {
         return null;
       }
       return file;
     } catch (error, stackTrace) {
-      AppLogger().warning(
-        '[AppUpdate] findCompletedApkFile failed: $error',
+      AppLogger().warning('[AppUpdate] findCompletedApkFile failed: $error');
+      AppLogger().debug(
+        '[AppUpdate] findCompletedApkFile stackTrace: $stackTrace',
       );
-      AppLogger().debug('[AppUpdate] findCompletedApkFile stackTrace: $stackTrace');
       return null;
     }
   }
@@ -299,9 +325,7 @@ class AppUpdateDownloadService {
     }
 
     try {
-      final record = await FileDownloader().database.recordForId(
-        _activeTaskId,
-      );
+      final record = await FileDownloader().database.recordForId(_activeTaskId);
       if (record == null) {
         return null;
       }
@@ -316,9 +340,7 @@ class AppUpdateDownloadService {
       }
       return record.task;
     } catch (error, stackTrace) {
-      AppLogger().warning(
-        '[AppUpdate] recordForId failed: $error',
-      );
+      AppLogger().warning('[AppUpdate] recordForId failed: $error');
       AppLogger().debug('[AppUpdate] recordForId stackTrace: $stackTrace');
       return null;
     }
@@ -339,11 +361,7 @@ class AppUpdateDownloadService {
     _installOnComplete = installOnComplete;
   }
 
-  bool _taskMatchesTarget(
-    Task task, {
-    required String url,
-    String? version,
-  }) {
+  bool _taskMatchesTarget(Task task, {required String url, String? version}) {
     final meta = _decodeMeta(task.metaData);
     final taskUrl =
         ((meta?['url'] as String?)?.trim().isNotEmpty ?? false)
@@ -493,7 +511,7 @@ class AppUpdateDownloadService {
       final manifestFile = File(p.join(dir.path, manifestFilename));
       if (await manifestFile.exists()) {
         final stat = await manifestFile.stat();
-        final age = DateTime.now().difference(stat.modified);
+        final age = _now().difference(stat.modified);
         if (age <= apkTtl) {
           return manifestFile;
         }
@@ -511,7 +529,7 @@ class AppUpdateDownloadService {
     }
 
     final stat = await file.stat();
-    final age = DateTime.now().difference(stat.modified);
+    final age = _now().difference(stat.modified);
     if (age > apkTtl) {
       AppLogger().info(
         '[AppUpdate] cached apk expired age=${age.inDays}d path=${file.path}',
@@ -519,7 +537,8 @@ class AppUpdateDownloadService {
       return null;
     }
 
-    if (manifest != null && !_manifestMatchesTarget(manifest, url: url, version: version)) {
+    if (manifest != null &&
+        !_manifestMatchesTarget(manifest, url: url, version: version)) {
       AppLogger().info(
         '[AppUpdate] cached apk manifest mismatch, will re-download',
       );
@@ -528,6 +547,12 @@ class AppUpdateDownloadService {
 
     return file;
   }
+
+  @visibleForTesting
+  Future<File?> resolveCachedApkForTesting({
+    required String url,
+    String? version,
+  }) => _resolveCachedApk(url: url, version: version);
 
   bool _manifestMatchesTarget(
     Map<String, dynamic> manifest, {
@@ -556,7 +581,7 @@ class AppUpdateDownloadService {
     var deleted = 0;
     final keepActive = _activeDownloadVersion;
     final keepFilename = _activeDownloadFilename;
-    final now = DateTime.now();
+    final now = _now();
     final manifest = await _readManifest(dir);
     final manifestFilename = (manifest?['filename'] as String?)?.trim();
     final manifestVersion = (manifest?['version'] as String?)?.trim();
@@ -596,7 +621,7 @@ class AppUpdateDownloadService {
       }
 
       try {
-        await entity.delete();
+        await _deleteFile(entity);
         deleted++;
       } catch (error, stackTrace) {
         AppLogger().warning(
@@ -632,7 +657,7 @@ class AppUpdateDownloadService {
       return 0;
     }
     try {
-      await manifestFile.delete();
+      await _deleteFile(manifestFile);
       AppLogger().info(
         '[AppUpdate] removed orphan manifest (apk missing: $manifestFilename)',
       );
@@ -702,7 +727,7 @@ class AppUpdateDownloadService {
         continue;
       }
       try {
-        await entity.delete();
+        await _deleteFile(entity);
       } catch (_) {
         // ignore
       }
@@ -710,12 +735,12 @@ class AppUpdateDownloadService {
   }
 
   Future<Directory> _cacheUpdatesDirectory() async {
-    final root = await getTemporaryDirectory();
+    final root = await _temporaryDirectory();
     return Directory(p.join(root.path, _directory));
   }
 
   Future<Directory> _legacySupportUpdatesDirectory() async {
-    final root = await getApplicationSupportDirectory();
+    final root = await _applicationSupportDirectory();
     return Directory(p.join(root.path, _directory));
   }
 
@@ -737,7 +762,7 @@ class AppUpdateDownloadService {
           'version': version,
           'filename': filename,
           'completed': completed,
-          'updatedAt': DateTime.now().toIso8601String(),
+          'updatedAt': _now().toIso8601String(),
         }),
       );
     } catch (error, stackTrace) {
