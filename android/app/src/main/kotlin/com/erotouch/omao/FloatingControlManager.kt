@@ -208,6 +208,10 @@ class FloatingWindow(private val context: Context) {
     }
 
     private fun cycleChannel(isSwing: Boolean) {
+        // 蓝牙断开时点击摇摆/震动档位无效，不改强度。
+        if (!lastIsConnected) {
+            return
+        }
         val current = if (isSwing) lastSwingStatus else lastVibrationStatus
         val next = nextStatus(current, isSwing)
         val intensity = statusToIntensity(next)

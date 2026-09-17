@@ -123,6 +123,7 @@ class BackgroundDeviceControlNotifier
   static const _tag = 'BackgroundDeviceControlNotifier';
 
   StreamSubscription<BackgroundControlNativeAction>? _nativeActionSub;
+  StreamSubscription<BleConnectionState>? _connectionSub;
   late final BackgroundDeviceControlBridge _bridge;
   DateTime? _selfBackgroundedAt;
   bool _isActivating = false;
@@ -147,6 +148,17 @@ class BackgroundDeviceControlNotifier
     _bridge = ref.read(backgroundDeviceControlBridgeProvider);
     _nativeActionSub ??= _bridge.actionStream.listen(_onNativeAction);
 
+    // 蓝牙断开时不关闭悬浮框，只同步连接状态到 iv_status。
+    _connectionSub ??= ref
+        .read(bleConnectionManagerProvider)
+        .connectionStateStream
+        .listen((_) {
+          if (!state.isSwitchOn) {
+            return;
+          }
+          unawaited(_syncFloatingUi());
+        });
+
     ref.listen(controllerStateNotifierProvider, (previous, next) {
       if (!state.isSwitchOn) {
         return;
@@ -156,10 +168,6 @@ class BackgroundDeviceControlNotifier
 
     ref.listen(controllerConnectionFlowProvider, (previous, next) {
       if (!state.isSwitchOn) {
-        return;
-      }
-      if (!next.isConnected) {
-        unawaited(disableSwitch());
         return;
       }
       unawaited(_syncFloatingUi());
@@ -384,6 +392,7 @@ class BackgroundDeviceControlNotifier
 
   void _disposeSubscriptions() {
     unawaited(_nativeActionSub?.cancel());
+    unawaited(_connectionSub?.cancel());
     unawaited(_bridge.hideFloatingWindow());
   }
 }

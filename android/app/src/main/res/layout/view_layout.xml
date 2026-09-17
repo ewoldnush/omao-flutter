@@ -2,8 +2,11 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:padding="16dp"
-    android:background="@mipmap/icon_view_bg"
+    android:paddingTop="22dp"
+    android:paddingLeft="18dp"
+    android:paddingRight="18dp"
+    android:paddingBottom="12dp"
+    android:background="@drawable/bg_3"
     android:orientation="vertical">
 
     <RelativeLayout
@@ -16,6 +19,7 @@
             android:layout_centerInParent="true"
             android:layout_alignParentLeft="true"
             android:textColor="#000000"
+            android:textStyle="bold"
             android:textSize="16sp"
             android:text="OMAO 鲸"/>
 
@@ -86,7 +90,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
-        android:paddingTop="8dp">
+        android:paddingTop="4dp">
         <ImageView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

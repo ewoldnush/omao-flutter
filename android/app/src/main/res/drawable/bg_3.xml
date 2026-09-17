@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 外层：渐变 Border -->
+    <item>
+        <shape android:shape="rectangle">
+
+            <corners android:radius="32dp" />
+
+            <gradient
+                android:type="linear"
+                android:angle="159"
+                android:startColor="#E0FFFFFF"
+                android:centerColor="#2EFFFFFF"
+                android:endColor="#8CFFFFFF" />
+
+        </shape>
+    </item>
+
+    <!-- 内层：卡片背景 -->
+    <item
+        android:left="1.5dp"
+        android:top="1.5dp"
+        android:right="1.5dp"
+        android:bottom="1.5dp">
+
+        <shape android:shape="rectangle">
+
+            <corners android:radius="30.5dp" />
+
+            <gradient
+                android:type="linear"
+                android:angle="0"
+                android:startColor="#F1F6FF"
+                android:endColor="#F1F6FF" />
+
+        </shape>
+
+    </item>
+
+</layer-list>
