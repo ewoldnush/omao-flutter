@@ -60,14 +60,15 @@ class BackgroundDeviceControlNotifier
     final bridge = ref.read(backgroundDeviceControlBridgeProvider);
     _nativeActionSub ??= bridge.actionStream.listen(_onNativeAction);
 
+    // 蓝牙断开时不关闭悬浮框，只同步连接状态到 iv_status。
     _connectionSub ??= ref
         .read(bleConnectionManagerProvider)
         .connectionStateStream
-        .listen((connectionState) {
-          if (connectionState == BleConnectionState.disconnected &&
-              state.isSwitchOn) {
-            unawaited(disableSwitch());
+        .listen((_) {
+          if (!state.isSwitchOn) {
+            return;
           }
+          unawaited(_syncFloatingUi());
         });
 
     ref.listen(controllerStateNotifierProvider, (previous, next) {
