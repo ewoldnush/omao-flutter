@@ -206,7 +206,6 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   Future<void> playEntry(
     AudioEntry entry, {
     List<AudioEntry>? context,
-    List<AudioEntry>? allEntries,
   }) async {
     if (_activeSessionLease == null) return;
     if (context != null) {
@@ -216,7 +215,6 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     await playAllEntry(
       entry,
-      context: allEntries?.isNotEmpty == true ? allEntries! : [entry],
       playlistTitle: '全部音频',
     );
   }
@@ -230,14 +228,11 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     if (lease == null) return;
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     final playlistSvc = ref.read(playlistServiceProvider);
-    final allEntries = context?.isNotEmpty == true ? context! : [entry];
-
     // If this entry is already the currently loaded one, just continue playing
     // without reloading (avoids restarting from the beginning).
     if (state.currentEntry?.id == entry.id) {
-      // Still update the playlist so position/context is correct,
-      // but don't reload the audio source.
-      playlistSvc.playEntryFromAll(entry, allEntries);
+      // Keep the queue ordering in sync, but don't reload the audio source.
+      playlistSvc.playEntryFromAll(entry);
       state = state.copyWith(playlistTitle: playlistTitle);
       await audioPlayer.setSingleTrackLooping(
         playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
@@ -252,7 +247,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     await audioPlayer.initialize();
     if (!_isCurrentLease(lease)) return;
 
-    playlistSvc.playEntryFromAll(entry, allEntries);
+    playlistSvc.playEntryFromAll(entry);
 
     state = state.copyWith(playlistTitle: playlistTitle);
     await audioPlayer.setSingleTrackLooping(

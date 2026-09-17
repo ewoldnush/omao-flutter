@@ -9,7 +9,7 @@ void main() {
   setUp(() => service = PlaylistService());
   tearDown(() => service.dispose());
 
-  test('resonance.playlist.direct-all-inserts-and-selects', () {
+  test('resonance.playlist.direct-all.new-entry-inserts-and-selects', () {
     final previous = _entry(1);
     final selected = _entry(3);
     service.addEntry(previous);

@@ -543,7 +543,9 @@ core.storage.media-path.legacy-resolves
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `resonance.playlist.direct-all-replaces` | 直接点击“全部”条目时，以当前“全部”条目列表替换原播放列表，并将所点条目设为当前项 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
+| `resonance.playlist.direct-all.empty-creates-single-entry` | 点击“全部”条目且当前无播放列表时，创建仅含该条目的播放列表，将其设为当前项 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
+| `resonance.playlist.direct-all.new-entry-inserts-and-selects` | 点击“全部”中未在当前播放列表的条目时，将其插入原当前项后一位、设为当前项；原播放列表其余项不被替换 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-all.existing-moves-and-selects` | 点击“全部”中已在当前播放列表的非当前条目时，将其移动到原当前项后一位、设为当前项，且不产生重复 | PlaylistService | ✅ | 同上 |
 | `resonance.playlist.direct-collection-replaces` | 直接点击合集条目时，以当前合集条目重建播放列表，并将所点条目设为当前项 | PlaylistService | ✅ | 同上 |
 | `resonance.playlist.add-after-current.new-entry` | 将不在当前播放列表中的条目插入当前项后方，且当前项不变 | PlaylistService | ✅ | 同上 |
 | `resonance.playlist.add-after-current.existing-entry` | 将已在当前播放列表中的条目移动到当前项后方，且不产生重复 | PlaylistService | ✅ | 同上 |

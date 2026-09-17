@@ -17,13 +17,12 @@ class PlaylistService {
   Stream<Playlist> get playlistStream => _controller.stream;
   Playlist get currentPlaylist => _playlist;
 
-  /// Play an entry from the "all entries" context.
+  /// Play an entry tapped from "all entries" without replacing the queue.
   ///
-  /// A direct tap rebuilds the playlist from the current "all entries"
-  /// context, replacing any previous playback context. Adding an entry to the
-  /// current playlist is a separate action handled by [addEntry].
-  void playEntryFromAll(AudioEntry entry, List<AudioEntry> allEntries) {
-    playEntryFromCollection(entry, allEntries);
+  /// The tapped entry is inserted immediately after the current item (or moved
+  /// there when already queued), then selected as the new current item.
+  void playEntryFromAll(AudioEntry entry) {
+    _placeEntryAfterCurrent(entry, selectEntry: true);
   }
 
   /// Play an entry from a collection context.
@@ -103,6 +102,13 @@ class PlaylistService {
   /// Add an entry immediately after the current item without changing playhead.
   /// If entry already exists, move it to current+1 without changing playhead.
   void addEntry(AudioEntry entry) {
+    _placeEntryAfterCurrent(entry, selectEntry: false);
+  }
+
+  void _placeEntryAfterCurrent(
+    AudioEntry entry, {
+    required bool selectEntry,
+  }) {
     if (_playlist.isEmpty) {
       _playlist = Playlist(
         items: [PlaylistItem(uid: _uuid.v4(), entry: entry)],
@@ -131,7 +137,9 @@ class PlaylistService {
     items.insert(insertAt, target);
 
     var nextCurrentIndex = _playlist.currentIndex;
-    if (currentUid != null) {
+    if (selectEntry) {
+      nextCurrentIndex = items.indexWhere((item) => item.uid == target.uid);
+    } else if (currentUid != null) {
       nextCurrentIndex = items.indexWhere((item) => item.uid == currentUid);
     }
 
