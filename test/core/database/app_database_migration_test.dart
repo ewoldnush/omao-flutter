@@ -11,104 +11,335 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
-  test('core.database.migration.v10-removes-known-invalid-waveforms', () async {
-    configureSqliteForTests();
-    final resources = TestResources();
-    final directory = await resources.temporaryDirectory('omao-v9-');
-    final databaseFile = File('${directory.path}/app.db');
-    addTearDown(resources.dispose);
-
-    final initialDatabase = AppDatabase(NativeDatabase(databaseFile));
-    await initialDatabase.customSelect('SELECT 1').get();
-    await initialDatabase.close();
-
-    final legacy = sqlite3.open(databaseFile.path);
-    legacy.execute('PRAGMA foreign_keys = ON');
-    legacy.execute('PRAGMA user_version = 9');
-    for (final row in const [
-      (1, '丝绒摩挲', 'swing'),
-      (2, '耳鬓厮磨', 'swing'),
-      (3, '深海潜流', 'vibration'),
-      (4, '丝绸摩挲', 'swing'),
-      (5, '耳鬓斯磨', 'swing'),
-      (6, '深海潜流', 'swing'),
-    ]) {
-      legacy.execute(
-        'INSERT INTO waveforms (id, name, channel) VALUES (?, ?, ?)',
-        [row.$1, row.$2, row.$3],
+  group('core.database.migration.v8-to-v10', () {
+    test('preserves-legacy-records', () async {
+      final fixture = await _createV8Fixture();
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
       );
-      legacy.execute(
-        'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) '
-        'VALUES (?, 0, 50)',
-        [row.$1],
-      );
-      legacy.execute(
-        'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
-        'VALUES (?, 0, ?, ?)',
-        [row.$3, row.$1 - 1, row.$1],
-      );
-    }
-    legacy.execute(
-      "INSERT INTO waveforms "
-      "(id, name, channel, duration_ms, kind, is_built_in) "
-      "VALUES (7, '升级前自定义波形', 'vibration', 2000, 'custom', 0)",
-    );
-    legacy.execute(
-      'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) '
-      'VALUES (7, 0, 25), (7, 1000, 80)',
-    );
-    legacy.execute(
-      'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
-      "VALUES ('vibration', 1, 0, 7)",
-    );
-    legacy.dispose();
 
-    final upgraded = resources.own(
+      final legacy = await repository.getWaveformById(_legacyOfficialId);
+      final custom = await repository.getWaveformById(_customWaveformId);
+
+      expect(legacy, isNotNull);
+      expect(legacy!.name, 'v8 官方预设');
+      expect(legacy.channel, WaveformChannel.swing);
+      expect(legacy.kind, WaveformKind.official);
+      expect(legacy.officialKey, isNull);
+      expect(legacy.contentRevision, isNull);
+      expect(legacy.keyframes, const [
+        WaveformKeyframe(timeMs: 0, value: 20),
+        WaveformKeyframe(timeMs: 1000, value: 80),
+      ]);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        contains(
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 1)
+              .having((slot) => slot.index, 'index', 2)
+              .having(
+                (slot) => slot.waveformId,
+                'waveformId',
+                _legacyOfficialId,
+              ),
+        ),
+      );
+      expect(custom, isNotNull);
+      expect(custom!.name, 'v8 用户自定义');
+      expect(custom.isBuiltIn, isFalse);
+      expect(custom.kind, WaveformKind.official);
+      expect(custom.effectiveKind, WaveformKind.custom);
+      expect(custom.keyframes.single.value, 45);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        contains(
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 0)
+              .having((slot) => slot.index, 'index', 1)
+              .having(
+                (slot) => slot.waveformId,
+                'waveformId',
+                _customWaveformId,
+              ),
+        ),
+      );
+
+      await fixture.closeDatabase();
+      final reopened = fixture.openCurrentDatabase();
+      final reopenedRepository = ControllerRepositoryImpl(
+        reopened.controllerDao,
+        reopened.userDao,
+      );
+
+      expect(
+        (await reopenedRepository.getWaveformById(
+          _legacyOfficialId,
+        ))!.keyframes,
+        legacy.keyframes,
+      );
+      expect(
+        (await reopenedRepository.getWaveformById(_customWaveformId))!.name,
+        'v8 用户自定义',
+      );
+      expect(await _schemaVersion(fixture.databaseFile), 10);
+    });
+
+    test('enforces-official-key-uniqueness', () async {
+      final fixture = await _createV8Fixture();
+      final database = fixture.database;
+
+      await database.customStatement("""
+        INSERT INTO waveforms (name, channel, official_key, created_at, updated_at)
+        VALUES ('官方一', 'swing', 'official.swing.duplicate', 0, 0)
+      """);
+      await database.customStatement("""
+        INSERT INTO waveforms (name, channel, created_at, updated_at)
+        VALUES ('历史空 key 一', 'swing', 0, 0)
+      """);
+      await database.customStatement("""
+        INSERT INTO waveforms (name, channel, created_at, updated_at)
+        VALUES ('历史空 key 二', 'vibration', 0, 0)
+      """);
+
+      await expectLater(
+        database.customStatement("""
+          INSERT INTO waveforms (
+            name, channel, official_key, created_at, updated_at
+          ) VALUES ('官方二', 'swing', 'official.swing.duplicate', 0, 0)
+        """),
+        throwsA(isA<SqliteException>()),
+      );
+
+      final rows =
+          await database.customSelect("""
+        SELECT name, official_key
+        FROM waveforms
+        WHERE name IN ('历史空 key 一', '历史空 key 二')
+        ORDER BY name
+      """).get();
+      expect(rows, hasLength(2));
+      expect(
+        rows.every((row) => row.readNullable<String>('official_key') == null),
+        isTrue,
+      );
+    });
+
+    test('cleans-known-invalid-waveforms', () async {
+      final fixture = await _createV8Fixture();
+      final database = fixture.database;
+      final repository = ControllerRepositoryImpl(
+        database.controllerDao,
+        database.userDao,
+      );
+
+      final remaining =
+          await database
+              .customSelect('SELECT id FROM waveforms ORDER BY id')
+              .get();
+      expect(remaining.map((row) => row.read<int>('id')), [
+        _legacyOfficialId,
+        _correctSwingDeepSeaId,
+        _customWaveformId,
+        _unrelatedOfficialId,
+      ]);
+      expect(await _waveformIds(database, 'waveform_keyframes'), [
+        _legacyOfficialId,
+        _legacyOfficialId,
+        _correctSwingDeepSeaId,
+        _customWaveformId,
+        _unrelatedOfficialId,
+      ]);
+      expect(await _waveformIds(database, 'favorite_slots'), [
+        _legacyOfficialId,
+        _correctSwingDeepSeaId,
+        _customWaveformId,
+        _unrelatedOfficialId,
+      ]);
+      expect(
+        (await repository.getWaveformById(_correctSwingDeepSeaId))!.channel,
+        WaveformChannel.swing,
+      );
+      expect(
+        (await repository.getWaveformById(_customWaveformId))!.name,
+        'v8 用户自定义',
+      );
+      expect(
+        (await repository.getWaveformById(_unrelatedOfficialId))!.name,
+        '保留官方波形',
+      );
+    });
+  });
+}
+
+const _legacyOfficialId = 1;
+const _correctSwingDeepSeaId = 2;
+const _customWaveformId = 3;
+const _unrelatedOfficialId = 4;
+const _obsoleteWaveformIds = [5, 6, 7];
+
+class _V8Fixture {
+  _V8Fixture(this.resources, this.databaseFile, this.database);
+
+  final TestResources resources;
+  final File databaseFile;
+  AppDatabase database;
+
+  Future<void> closeDatabase() => database.close();
+
+  AppDatabase openCurrentDatabase() {
+    database = resources.own(
       AppDatabase(NativeDatabase(databaseFile)),
       (database) => database.close(),
     );
-    final repository = ControllerRepositoryImpl(
-      upgraded.controllerDao,
-      upgraded.userDao,
-    );
-    final remaining = await upgraded.customSelect(
-      'SELECT id, name, channel FROM waveforms ORDER BY id',
-    ).get();
-    final remainingIds = remaining.map((row) => row.read<int>('id')).toList();
+    return database;
+  }
+}
 
-    expect(remainingIds, [4, 5, 6, 7]);
-    expect(
-      (await upgraded.customSelect(
-        'SELECT waveform_id FROM waveform_keyframes ORDER BY waveform_id',
-      ).get()).map((row) => row.read<int>('waveform_id')),
-      [4, 5, 6, 7, 7],
-    );
-    expect(
-      (await upgraded.customSelect(
-        'SELECT waveform_id FROM favorite_slots ORDER BY waveform_id',
-      ).get()).map((row) => row.read<int>('waveform_id')),
-      [4, 5, 6, 7],
-    );
+Future<_V8Fixture> _createV8Fixture() async {
+  configureSqliteForTests();
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  final directory = await resources.temporaryDirectory('omao-v8-');
+  final databaseFile = File('${directory.path}/app.db');
+  _createV8SchemaAndRecords(databaseFile);
+  final fixture = _V8Fixture(
+    resources,
+    databaseFile,
+    resources.own(
+      AppDatabase(NativeDatabase(databaseFile)),
+      (database) => database.close(),
+    ),
+  );
+  await fixture.database.customSelect('SELECT 1').get();
+  return fixture;
+}
 
-    final custom = await repository.getWaveformById(7);
-    expect(custom, isNotNull);
-    expect(custom!.name, '升级前自定义波形');
-    expect(custom.channel, WaveformChannel.vibration);
-    expect(custom.durationMs, 2000);
-    expect(custom.kind, WaveformKind.custom);
-    expect(custom.isBuiltIn, isFalse);
-    expect(custom.keyframes, const [
-      WaveformKeyframe(timeMs: 0, value: 25),
-      WaveformKeyframe(timeMs: 1000, value: 80),
-    ]);
-    expect(
-      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
-      contains(
-        isA<dynamic>()
-            .having((slot) => slot.page, 'page', 1)
-            .having((slot) => slot.index, 'index', 0)
-            .having((slot) => slot.waveformId, 'waveformId', 7),
-      ),
+void _createV8SchemaAndRecords(File databaseFile) {
+  final legacy = sqlite3.open(databaseFile.path);
+  try {
+    legacy.execute('PRAGMA foreign_keys = ON');
+    legacy.execute('PRAGMA user_version = 8');
+    legacy.execute('''
+      CREATE TABLE waveforms (
+        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 8000,
+        signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+        signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+        is_built_in INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    legacy.execute('''
+      CREATE TABLE waveform_keyframes (
+        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms (id),
+        time_ms INTEGER NOT NULL,
+        value INTEGER NOT NULL,
+        UNIQUE (waveform_id, time_ms)
+      )
+    ''');
+    legacy.execute('''
+      CREATE TABLE favorite_slots (
+        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        channel TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        slot_index INTEGER NOT NULL,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms (id),
+        UNIQUE (channel, page, slot_index)
+      )
+    ''');
+
+    _insertV8Waveform(legacy, _legacyOfficialId, 'v8 官方预设', 'swing');
+    _insertV8Waveform(legacy, _correctSwingDeepSeaId, '深海潜流', 'swing');
+    _insertV8Waveform(
+      legacy,
+      _customWaveformId,
+      'v8 用户自定义',
+      'vibration',
+      isBuiltIn: false,
     );
-  });
+    _insertV8Waveform(legacy, _unrelatedOfficialId, '保留官方波形', 'vibration');
+    _insertV8Waveform(legacy, _obsoleteWaveformIds[0], '丝绒摩挲', 'swing');
+    _insertV8Waveform(legacy, _obsoleteWaveformIds[1], '耳鬓厮磨', 'swing');
+    _insertV8Waveform(legacy, _obsoleteWaveformIds[2], '深海潜流', 'vibration');
+
+    for (final id in [
+      _legacyOfficialId,
+      _correctSwingDeepSeaId,
+      _customWaveformId,
+      _unrelatedOfficialId,
+      ..._obsoleteWaveformIds,
+    ]) {
+      legacy.execute(
+        'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) VALUES (?, ?, ?)',
+        [id, 0, id == _customWaveformId ? 45 : 20],
+      );
+    }
+    legacy.execute(
+      'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) VALUES (?, ?, ?)',
+      [_legacyOfficialId, 1000, 80],
+    );
+    for (final id in [
+      _legacyOfficialId,
+      _correctSwingDeepSeaId,
+      _customWaveformId,
+      _unrelatedOfficialId,
+      ..._obsoleteWaveformIds,
+    ]) {
+      final (channel, page, slotIndex) = switch (id) {
+        _legacyOfficialId => ('swing', 1, 2),
+        _correctSwingDeepSeaId => ('swing', 0, 0),
+        _customWaveformId => ('vibration', 0, 1),
+        _unrelatedOfficialId => ('vibration', 0, 2),
+        5 => ('swing', 0, 1),
+        6 => ('swing', 0, 2),
+        _ => ('vibration', 0, 0),
+      };
+      legacy.execute(
+        'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) VALUES (?, ?, ?, ?)',
+        [channel, page, slotIndex, id],
+      );
+    }
+  } finally {
+    legacy.dispose();
+  }
+}
+
+void _insertV8Waveform(
+  Database legacy,
+  int id,
+  String name,
+  String channel, {
+  bool isBuiltIn = true,
+}) {
+  legacy.execute(
+    '''
+      INSERT INTO waveforms (
+        id, name, channel, duration_ms, signal_interval_ms, signal_delay_ms,
+        is_built_in, created_at, updated_at
+      ) VALUES (?, ?, ?, 2000, 200, 0, ?, 0, 0)
+    ''',
+    [id, name, channel, isBuiltIn ? 1 : 0],
+  );
+}
+
+Future<List<int>> _waveformIds(AppDatabase database, String table) async {
+  final rows =
+      await database
+          .customSelect('SELECT waveform_id FROM $table ORDER BY waveform_id')
+          .get();
+  return rows.map((row) => row.read<int>('waveform_id')).toList();
+}
+
+Future<int> _schemaVersion(File databaseFile) async {
+  final database = sqlite3.open(databaseFile.path);
+  try {
+    return database.select('PRAGMA user_version').single['user_version'] as int;
+  } finally {
+    database.dispose();
+  }
 }
