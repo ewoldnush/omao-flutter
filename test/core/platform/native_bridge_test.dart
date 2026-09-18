@@ -29,4 +29,28 @@ void main() {
     });
     expect(await bridge.tryInitUnityEngine(), isFalse);
   });
+
+  test('core.platform.native.lifecycle.serializes-methods', () async {
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    final bridge = NativeBridge();
+
+    await bridge.switchToUnity();
+    await bridge.switchToFlutter();
+    await bridge.initUnityEngine();
+    await bridge.destroyUnityEngine();
+
+    expect(calls.map((call) => call.method), [
+      'switchToUnity',
+      'switchToFlutter',
+      'initUnityEngine',
+      'destroyUnityEngine',
+    ]);
+    expect(calls.map((call) => call.arguments), everyElement(isNull));
+  });
 }

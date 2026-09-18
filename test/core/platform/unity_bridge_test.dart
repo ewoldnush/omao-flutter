@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,10 +90,18 @@ void main() {
         ),
         (_) {},
       );
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          const MethodCall('unknownUnityMethod', 'ignored'),
+        ),
+        (_) {},
+      );
       await _flush();
 
-      // Parsing failures are contained. Unknown valid message types may reach
-      // consumers, which must safely ignore them at the business layer.
+      // Parsing failures and unknown channel methods are contained. Unknown
+      // valid message types may reach consumers, which must safely ignore them
+      // at the business layer.
       expect(received, const [UnityMessage(type: 'futureUnityMessage')]);
     },
   );
@@ -132,6 +142,38 @@ void main() {
     await _flush();
 
     expect(received, [incoming]);
+  });
+
+  test('core.platform.unity-bridge.send.missing-plugin-is-contained', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      throw MissingPluginException('sendToUnity is unavailable');
+    });
+    final bridge = UnityBridge();
+    addTearDown(bridge.dispose);
+
+    await bridge.sendToUnity(
+      const UnityMessage(type: FlutterToUnityMessages.enterScene),
+    );
+  });
+
+  test('core.platform.unity-bridge.dispose.clears-inbound-handler', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final bridge = UnityBridge();
+    bridge.dispose();
+    final reply = Completer<ByteData?>();
+
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        const MethodCall('onUnityMessage', '{"type":"unityReady","data":{}}'),
+      ),
+      reply.complete,
+    );
+
+    expect(await reply.future, isNull);
   });
 }
 

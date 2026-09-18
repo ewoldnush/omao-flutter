@@ -14,9 +14,19 @@ import '../../domain/models/subtitle.dart';
 import '../../domain/repositories/resonance_repository.dart';
 
 class ExportService {
-  final ResonanceRepository _repository;
+  ExportService(
+    this._repository, {
+    bool Function()? isAndroid,
+    bool Function()? isIOS,
+  }) : _isAndroid = isAndroid ?? _defaultIsAndroid,
+       _isIOS = isIOS ?? _defaultIsIOS;
 
-  ExportService(this._repository);
+  final ResonanceRepository _repository;
+  final bool Function() _isAndroid;
+  final bool Function() _isIOS;
+
+  static bool _defaultIsAndroid() => Platform.isAndroid;
+  static bool _defaultIsIOS() => Platform.isIOS;
 
   /// 导出条目为 ZIP 压缩包并保存到用户选择的路径。
   /// [onProgress] 回调参数: (已处理文件数, 总文件数)。
@@ -342,11 +352,11 @@ class ExportService {
     final normalizedName =
         fileName.toLowerCase().endsWith('.zip') ? fileName : '$fileName.zip';
 
-    if (Platform.isAndroid) {
+    if (_isAndroid()) {
       return _saveToDownloadsAndroid(sourceZip, normalizedName);
     }
 
-    if (Platform.isIOS) {
+    if (_isIOS()) {
       final bytes = await sourceZip.readAsBytes();
       return FilePicker.platform.saveFile(
         dialogTitle: dialogTitle,
@@ -358,7 +368,7 @@ class ExportService {
 
     // iOS（以及未走 MediaStore 的 Android）要求 saveFile 必须传 bytes，
     // 由原生层弹出保存对话框并写入用户选择的位置。
-    if (Platform.isIOS) {
+    if (_isIOS()) {
       final bytes = await sourceZip.readAsBytes();
       final selectedPath = await FilePicker.platform.saveFile(
         dialogTitle: dialogTitle,

@@ -34,8 +34,8 @@ OMAO Flutter App 的普通自动化测试覆盖情况测试清单。
 - 最后一段必须是结果，不能只写动作。
 - 测试类型由文件路径区分：`domain/`、`data/`、`application/`、`presentation/`、`flows/`。
 - 使用小写英文与连字符，例如 `controller.favorite-slot.remove.reindexes`。
-- 文档请填写***可索引用例名***
-- 同文件的测试用例在本文档同表格中尽量放到一起（不同表格的根据情况放，不必硬放到一个表格中），除首行外，其他的文件都简写同上
+- 文档请填写***可索引用例名***。
+- 同文件的测试用例在本文档同表格中尽量放到一起（不同表格的根据情况放，不必硬放到一个表格中），除首行外，其他的文件都简写"同上"；注意在编写的时候看看原文件是否已经在表格中有测试项了，不要重复测试文件名；注意插入新测试项目的时候检查是否会导致上下的测试项的文件错误（"同上"导致的实际文件错误）。
 
 #### 源码测试名与清单 ID 的关联
 
@@ -136,7 +136,6 @@ core.storage.media-path.legacy-resolves
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-
 | `core.network.error.maps-omao-exception` | HTTP 超时、服务端 msg、业务 code 与未知异常统一转换为可展示的应用错误 | Client/Domain | ✅ | `test/core/error/omao_exception_test.dart` |
 | `core.error.display-maps-known-error` | 已知异常映射为稳定、面向用户的错误提示文案；未知对象有固定兜底提示 | Domain | ✅ | 同上 |
 | `core.network.request.serializes-payload` | 请求方法、路径、查询参数和 JSON body 与 API 合同一致；空响应和非法 JSON 明确失败 | Client + fake HTTP | ✅ | `test/core/network/api_client_test.dart` |
@@ -148,14 +147,12 @@ core.storage.media-path.legacy-resolves
 | `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
 | `core.bluetooth.protocol.boundary-payload.matches-baseline` | 边界强度值的双通道 BLE payload 保持字节级基线兼容 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_protocol_golden_test.dart` |
 | `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `core.platform.channel.failure-degrades` | 原生通道未实现或抛异常时，Flutter 层给出可恢复结果而非崩溃 | Adapter/mock channel | ✅ | `test/core/platform/native_bridge_test.dart` |
 | `core.network.auth-interceptor.injects-token` | 本地有 token 时，出站请求自动附带 `satoken` header 与 `Cookie: satoken=…` | Client + fake storage | ✅ | `test/core/network/auth_interceptor_test.dart` |
 | `core.network.auth-interceptor.force-logout-on-401` | HTTP 401 或业务 code `401`/`1020` 时清 token 并触发强退回调；并发响应只触发一次 | Client + fake storage | ✅ | 同上 |
 | `core.network.auth-interceptor.skips-auth-paths` | `/auth/login` 等鉴权相关路径不触发强退；`getCurrentUserInfo` 仍可触发（供 heartbeat 踢下线） | Client + fake storage | ✅ | 同上 |
 | `shared.task-progress-dialog.non-cancellable` | `canCancel: false` 时不显示取消按键 | Widget | ✅ | `test/shared/widgets/omao_task_progress_dialog_test.dart` |
 | `shared.task-progress-dialog.cancellable` | 默认可取消模式保留取消入口并触发回调 | Widget | ✅ | 同上 |
 | `core.bluetooth.sender.idle-stops-timer` | `BleSignalSender` 收到 idle 信号后停止 200ms 定时发送；断连时 skip/stop 行为符合预期 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
-| `core.platform.unity-message.roundtrips-json` | `UnityMessage` JSON 序列化/反序列化合同稳定，type 与 data 字段不丢失 | Domain | ✅ | `test/core/platform/unity_message_test.dart` |
 | `core.network.session-heartbeat.starts-on-login` | 登录后启动 session 定时检查，登出后取消 timer，网络错误不触发强退 | Provider + fake API + 短间隔 override | ✅ | `test/core/network/session_heartbeat_test.dart` |
 --- 
 
@@ -306,6 +303,38 @@ core.storage.media-path.legacy-resolves
 | `core.storage.app-update-cache.cleanup.legacy-support-directory` | 兼容旧版 application support 目录中的 APK：同样按 TTL/版本规则清理 | Service + 临时目录 + 可控时钟 | ✅ | 同上 |
 
 说明：`FileManager` 指向用户正式 imports 目录，当前不应登记“清空缓存”测试或把该目录纳入缓存过期清理。APK 缓存测试依赖可注入缓存目录、时钟及文件删除失败替身；完成这些可测试性边界后再实现上述用例。
+
+
+### 2.6 平台
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.platform.native.prewarm.failure-degrades` | `tryInitUnityEngine` 遇到 `PlatformException` 或 `MissingPluginException` 返回 false，不阻断启动 | Adapter + mock channel | ✅ | `test/core/platform/native_bridge_test.dart` |
+| `core.platform.native.lifecycle.serializes-methods` | `switchToUnity`、`switchToFlutter`、`initUnityEngine`、`destroyUnityEngine` 分别调用既定方法名、无多余参数，成功空返回可完成 | Adapter + mock channel | ✅ | 同上 |
+| `core.platform.unity-message.roundtrips-json` | `UnityMessage` JSON 序列化/反序列化合同稳定，type 与 data 字段不丢失 | Domain | ✅ | `test/core/platform/unity_message_test.dart` |
+| `core.platform.unity-bridge.send.serializes-and-contains-failure` | `sendToUnity` 发送完整 JSON payload；`PlatformException` 或 `MissingPluginException` 不向调用方传播 | Adapter + mock channel | ✅ | `test/core/platform/unity_bridge_test.dart` |
+| `core.platform.unity-bridge.inbound.parses-and-ignores-invalid` | `onUnityMessage` 解析合法 JSON；畸形 JSON、非字符串参数和未知 channel 方法不发出错误事件 | Adapter + mock channel | ✅ | 同上 |
+| `core.platform.unity-bridge.dispose.clears-inbound-handler` | dispose 后清除 `com.omao/unity` 入站 handler，不再处理迟到消息或向已关闭 stream 写入；不改变 Unity 消息协议 | Adapter + mock channel | ✅ | 同上 |
+| `core.platform.background-control.outbound.serializes-contract` | Android 下 overlay 权限、浮窗显示/隐藏、会话失效、退后台和 UI 同步均调用正确方法名及完整参数；bool 空值返回 false | Adapter + mock channel + Android target override | ✅ | 同上 |
+| `core.platform.background-control.inbound.maps-valid-actions` | 原生 `onChannelLevelChanged`、`onOpenAppFromFloating`、`onOverlayPermissionGranted` 映射为正确 action，保留可选 session generation | Adapter + mock channel + stream | ✅ | 同上 |
+| `core.platform.background-control.inbound.invalid-is-ignored-and-dispose-clears-handler` | 非法参数或未知方法不发 action；dispose 后不保留 handler | Adapter + mock channel + stream | ✅ | 同上 |
+| `core.platform.background-control.failure-and-missing-plugin-degrade` | Android channel 的 `PlatformException` 与 `MissingPluginException` 安全降级：bool 查询回退 false，void 操作完成但不抛出，不使控制流程崩溃 | Adapter + mock channel + Android target override | ✅ | 同上 |
+| `core.platform.translation.empty-input.skips-channel` | 空 texts 直接返回空列表，不调用 channel | Adapter + mock channel | ✅ | `test/core/platform/text_translation_bridge_test.dart` |
+| `core.platform.translation.serializes-and-maps-response` | `translateBatch` 发送 texts/sourceLanguage/targetLanguage；成功结果按字符串列表返回 | Adapter + mock channel | ✅ | 同上 |
+| `core.platform.translation.null-platform-error-and-missing-plugin-map` | null 结果、`PlatformException`、`MissingPluginException` 均转换为稳定、可展示的错误 | Adapter + mock channel | ✅ | 同上 |
+| `core.platform.audio-analysis.serializes-success-empty-and-platform-error` | 移动端调用 `analyzeAudio` 传递 `audioFilePath`；成功返回 JSON，空结果和 `PlatformException` 映射为稳定错误 | Adapter + mock channel + 可注入平台判断 | ✅ | `test/core/platform/audio_bridges_test.dart` |
+| `core.platform.audio-analysis.missing-plugin-degrades` | 移动端缺少音频分析插件时转换为“当前平台暂不支持音频分析”，不暴露裸 `MissingPluginException` | Adapter + mock channel + 可注入平台判断 | ✅ | 同上 |
+| `core.platform.audio-artwork.serializes-success-empty-and-platform-error` | 移动端调用 `extractEmbeddedArtwork` 传递 input/output 路径；有效路径返回、null/空返回 null、`PlatformException` 映射稳定错误 | Adapter + mock channel + 可注入平台判断 | ✅ | 同上 |
+| `core.platform.audio-artwork.missing-plugin-degrades` | 移动端缺少封面提取插件时转换为“当前平台暂不支持音频封面提取”，不暴露裸 `MissingPluginException` | Adapter + mock channel + 可注入平台判断 | ✅ | 同上 |
+| `core.platform.audio-metadata.serializes-and-normalizes-response` | 移动端调用 `extractEmbeddedMetadata` 传递 inputPath；有效字段 trim，null/空 map/全空字段返回 null | Adapter + mock channel + 可注入平台判断 | ✅ | 同上 |
+| `core.platform.audio-metadata.platform-error-and-missing-plugin-degrade` | `PlatformException` 与缺插件转换为稳定可展示结果；缺插件提示“当前平台暂不支持音频元信息读取” | Adapter + mock channel + 可注入平台判断 | ✅ | 同上 |
+| `core.platform.media-extraction.serializes-success-empty-and-platform-error` | 移动端调用 `extractAudio` 传递 input/output 路径；有效路径返回，空值与 `PlatformException` 转换为稳定错误 | Adapter + mock channel + 可注入平台判断 | ✅ | 同上 |
+| `core.platform.media-extraction.missing-plugin-degrades` | 移动端缺少媒体抽取插件时转换为“当前平台暂不支持视频音频抽取”，不暴露裸 `MissingPluginException` | Adapter + mock channel + 可注入平台判断 | ✅ | 同上 |
+| `core.platform.media-store.export.serializes-success-empty-and-platform-error` | 导出保存 channel 发送文件路径、显示名和 MIME；成功 URI、空 URI、`PlatformException` 均符合导出服务合同 | Service + mock channel | ✅ | `test/features/resonance/application/export_service_test.dart` |
+| `core.platform.media-store.export.missing-plugin-degrades` | 缺少 MediaStore channel 时转换为“当前设备暂不支持保存到下载目录”，不暴露裸插件异常 | Service + mock channel | ✅ | 同上 |
+
+说明：四个音频 bridge 与导出服务均通过可选的平台能力判断注入覆盖移动端 channel 分支；默认实现仍使用 `dart:io Platform`，不改变正常运行时的平台分支。所有“缺插件降级”项均以测试固定用户可见结果，不能把裸插件异常当作通过。
+
 
 
 ## 三、账号业务测试

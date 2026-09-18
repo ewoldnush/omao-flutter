@@ -54,6 +54,10 @@ void main() {
       const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
       null,
     );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.omao/media_store'),
+      null,
+    );
     await resources.dispose();
   });
 
@@ -144,6 +148,75 @@ void main() {
         ]),
       );
       expect(progress, [(0, 1), (1, 1)]);
+    });
+
+    test(
+      'core.platform.media-store.export.serializes-success-empty-and-platform-error',
+      () async {
+        final media = await _write(tempDirectory, 'source.mp3', 'audio');
+        final calls = <MethodCall>[];
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('com.omao/media_store'),
+          (call) async {
+            calls.add(call);
+            return 'content://downloads/omao.zip';
+          },
+        );
+        final service = ExportService(
+          _FakeResonanceRepository(entries: [_entry(media.path)]),
+          isAndroid: () => true,
+          isIOS: () => false,
+        );
+
+        expect(await service.exportAll(), 'content://downloads/omao.zip');
+        expect(calls.single.method, 'saveToDownloads');
+        final arguments = calls.single.arguments as Map;
+        expect(arguments['fileName'], 'omao_export.zip');
+        expect(arguments['mimeType'], 'application/zip');
+        expect((arguments['sourcePath'] as String).endsWith('.zip'), isTrue);
+
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('com.omao/media_store'),
+          (_) async => null,
+        );
+        expect(await service.exportAll(), isNull);
+
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('com.omao/media_store'),
+          (_) async => throw PlatformException(code: 'OTHER'),
+        );
+        await expectLater(
+          service.exportAll(),
+          throwsA(isA<PlatformException>()),
+        );
+      },
+    );
+
+    test('core.platform.media-store.export.missing-plugin-degrades', () async {
+      final media = await _write(tempDirectory, 'source.mp3', 'audio');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('com.omao/media_store'),
+            (_) async => throw MissingPluginException(),
+          );
+      final service = ExportService(
+        _FakeResonanceRepository(entries: [_entry(media.path)]),
+        isAndroid: () => true,
+        isIOS: () => false,
+      );
+
+      await expectLater(
+        service.exportAll(),
+        throwsA(
+          isA<Exception>().having(
+            (error) => '$error',
+            'message',
+            contains('当前设备暂不支持保存到下载目录'),
+          ),
+        ),
+      );
     });
   });
 }
