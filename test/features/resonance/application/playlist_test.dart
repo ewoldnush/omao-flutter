@@ -54,7 +54,7 @@ void main() {
     expect(service.currentPlaylist.currentItem!.entry.id, existing.id);
   });
 
-  test('resonance.playlist.direct-collection-replaces', () {
+  test('resonance.playlist.direct-collection.sequential-rebuilds', () {
     final previous = _entry(1);
     final first = _entry(2);
     final selected = _entry(3);
@@ -71,7 +71,83 @@ void main() {
     ]);
     expect(playlist.currentIndex, 1);
     expect(playlist.currentItem!.entry.id, selected.id);
+    expect(playlist.repeatMode, RepeatMode.sequential);
   });
+
+  test('resonance.playlist.direct-collection.single-rebuilds', () {
+    final previous = _entry(1);
+    final first = _entry(2);
+    final selected = _entry(3);
+    final last = _entry(4);
+    service.addEntry(previous);
+    service.setRepeatMode(RepeatMode.single);
+
+    service.playEntryFromCollection(selected, [first, selected, last]);
+
+    final playlist = service.currentPlaylist;
+    expect(playlist.items.map((item) => item.entry.id), [
+      first.id,
+      selected.id,
+      last.id,
+    ]);
+    expect(playlist.currentIndex, 1);
+    expect(playlist.currentItem!.entry.id, selected.id);
+    expect(playlist.repeatMode, RepeatMode.single);
+  });
+
+  test('resonance.playlist.direct-collection.empty-rebuilds-sequential', () {
+    final first = _entry(1);
+    final middle = _entry(2);
+    final selected = _entry(3);
+
+    service.playEntryFromCollection(selected, [first, middle, selected]);
+
+    final playlist = service.currentPlaylist;
+    expect(playlist.items.map((item) => item.entry.id), [
+      first.id,
+      middle.id,
+      selected.id,
+    ]);
+    expect(playlist.currentIndex, 2);
+    expect(playlist.currentItem!.entry.id, selected.id);
+    expect(playlist.repeatMode, RepeatMode.sequential);
+  });
+
+  test(
+    'resonance.playlist.direct-collection.shuffle-rebuilds-complete-cycle',
+    () {
+      final previous = _entry(1);
+      final first = _entry(2);
+      final selected = _entry(3);
+      final next = _entry(4);
+      final last = _entry(5);
+      final collection = [first, selected, next, last];
+      service.addEntry(previous);
+      service.setRepeatMode(RepeatMode.shuffle);
+
+      service.playEntryFromCollection(selected, collection);
+
+      final playlist = service.currentPlaylist;
+      expect(playlist.repeatMode, RepeatMode.shuffle);
+      expect(playlist.currentIndex, 0);
+      expect(playlist.currentItem!.entry.id, selected.id);
+      expect(
+        playlist.items.map((item) => item.entry.id).toSet(),
+        collection.map((entry) => entry.id).toSet(),
+      );
+      expect(playlist.items, hasLength(collection.length));
+
+      final playedIds = <int>[];
+      for (var index = 0; index < collection.length; index++) {
+        playedIds.add(service.currentPlaylist.currentItem!.entry.id);
+        if (index < collection.length - 1) {
+          expect(service.next(), isTrue);
+        }
+      }
+      expect(playedIds.toSet(), collection.map((entry) => entry.id).toSet());
+      expect(playedIds, hasLength(collection.length));
+    },
+  );
 
   test('resonance.playlist.add-after-current.new-entry', () {
     final first = _entry(1);

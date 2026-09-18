@@ -40,7 +40,7 @@ void main() {
     expect(container.read(playerStateNotifierProvider).isPlaying, isFalse);
   });
 
-  test('resonance.player.direct-tap-autoplays', () async {
+  test('resonance.player.direct-all.loads-selected', () async {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
     final playlist = PlaylistService();
@@ -52,34 +52,106 @@ void main() {
     );
     final notifier = _activatePlayerSession(container);
     final allEntry = _entry(1);
-    final collectionFirst = _entry(2);
-    final collectionSelected = _entry(3);
 
-    await notifier.playAllEntry(
-      allEntry,
-      context: [allEntry, collectionFirst],
-      playlistTitle: '全部音频',
-    );
+    await notifier.playAllEntry(allEntry, playlistTitle: '全部音频');
     await Future<void>.delayed(Duration.zero);
     expect(playlist.currentPlaylist.items.map((item) => item.entry.id), [
       allEntry.id,
     ]);
     expect(audioPlayer.loadedEntries, [allEntry]);
     expect(audioPlayer.playCalls, 1);
+  });
+
+  test(
+    'resonance.player.direct-collection.sequential-loads-selected',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final audioPlayer = _FakeAudioPlayerService();
+      final playlist = PlaylistService();
+      final container = _container(
+        overrides: [
+          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+          playlistServiceProvider.overrideWithValue(playlist),
+        ],
+      );
+      final notifier = _activatePlayerSession(container);
+      final selected = _entry(2);
+      await Future<void>.delayed(Duration.zero);
+      await notifier.setRepeatMode(RepeatMode.sequential);
+      playlist.addEntry(_entry(99));
+
+      await notifier.playCollectionEntry(
+        selected,
+        context: [_entry(1), selected, _entry(3)],
+        playlistTitle: '测试合集',
+      );
+
+      expect(playlist.currentPlaylist.currentItem!.entry, selected);
+      expect(playlist.currentPlaylist.repeatMode, RepeatMode.sequential);
+      expect(audioPlayer.loadedEntries, [selected]);
+      expect(audioPlayer.playCalls, 1);
+    },
+  );
+
+  test(
+    'resonance.player.direct-collection.single-enables-track-loop',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final audioPlayer = _FakeAudioPlayerService();
+      final playlist = PlaylistService();
+      final container = _container(
+        overrides: [
+          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+          playlistServiceProvider.overrideWithValue(playlist),
+        ],
+      );
+      final notifier = _activatePlayerSession(container);
+      final selected = _entry(2);
+      await Future<void>.delayed(Duration.zero);
+      await notifier.setRepeatMode(RepeatMode.single);
+      playlist.addEntry(_entry(99));
+
+      await notifier.playCollectionEntry(
+        selected,
+        context: [_entry(1), selected, _entry(3)],
+        playlistTitle: '测试合集',
+      );
+
+      expect(playlist.currentPlaylist.currentItem!.entry, selected);
+      expect(playlist.currentPlaylist.repeatMode, RepeatMode.single);
+      expect(audioPlayer.loadedEntries, [selected]);
+      expect(audioPlayer.playCalls, 1);
+      expect(audioPlayer.singleTrackLoopingValues.last, isTrue);
+    },
+  );
+
+  test('resonance.player.direct-collection.shuffle-loads-selected', () async {
+    SharedPreferences.setMockInitialValues({});
+    final audioPlayer = _FakeAudioPlayerService();
+    final playlist = PlaylistService();
+    final container = _container(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+        playlistServiceProvider.overrideWithValue(playlist),
+      ],
+    );
+    final notifier = _activatePlayerSession(container);
+    final selected = _entry(2);
+    await Future<void>.delayed(Duration.zero);
+    await notifier.setRepeatMode(RepeatMode.shuffle);
+    playlist.addEntry(_entry(99));
 
     await notifier.playCollectionEntry(
-      collectionSelected,
-      context: [collectionFirst, collectionSelected],
+      selected,
+      context: [_entry(1), selected, _entry(3)],
       playlistTitle: '测试合集',
     );
-    await Future<void>.delayed(Duration.zero);
-    expect(playlist.currentPlaylist.items.map((item) => item.entry.id), [
-      collectionFirst.id,
-      collectionSelected.id,
-    ]);
-    expect(playlist.currentPlaylist.currentIndex, 1);
-    expect(audioPlayer.loadedEntries, [allEntry, collectionSelected]);
-    expect(audioPlayer.playCalls, 2);
+
+    expect(playlist.currentPlaylist.repeatMode, RepeatMode.shuffle);
+    expect(playlist.currentPlaylist.currentIndex, 0);
+    expect(playlist.currentPlaylist.currentItem!.entry, selected);
+    expect(audioPlayer.loadedEntries, [selected]);
+    expect(audioPlayer.playCalls, 1);
   });
 
   test('resonance.player.play-pause-delegates', () async {

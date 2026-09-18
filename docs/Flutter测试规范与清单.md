@@ -539,23 +539,36 @@ core.storage.media-path.legacy-resolves
 真实音频播放、系统媒体控制、系统选择器、视频转码为 ⏸️。
 
 
-### 6.2 播放测试
+### 6.2.1 播放测试-新增/修改播放列表
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `resonance.playlist.direct-all.empty-creates-single-entry` | 点击“全部”条目且当前无播放列表时，创建仅含该条目的播放列表，将其设为当前项 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
 | `resonance.playlist.direct-all.new-entry-inserts-and-selects` | 点击“全部”中未在当前播放列表的条目时，将其插入原当前项后一位、设为当前项；原播放列表其余项不被替换 | PlaylistService | ✅ | 同上 |
 | `resonance.playlist.direct-all.existing-moves-and-selects` | 点击“全部”中已在当前播放列表的非当前条目时，将其移动到原当前项后一位、设为当前项，且不产生重复 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.direct-collection-replaces` | 直接点击合集条目时，以当前合集条目重建播放列表，并将所点条目设为当前项 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.add-after-current.new-entry` | 将不在当前播放列表中的条目插入当前项后方，且当前项不变 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.add-after-current.existing-entry` | 将已在当前播放列表中的条目移动到当前项后方，且不产生重复 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.add-after-current.empty-playlist` | 没有播放列表时新增仅含该条目的播放列表 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.repeat-mode-preserves-current` | 依次切换单曲循环、随机播放、列表一次、列表循环时，当前播放条目保持不变 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-collection.sequential-rebuilds` | 点击合集中条目，已有播放列表且用户模式为顺序循环时，清空旧列表并按合集原顺序重建；选中条目索引与合集一致，模式保持顺序循环 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-collection.single-rebuilds` | 点击合集中条目，已有播放列表且用户模式为单曲循环时，清空旧列表并按合集原顺序重建；选中条目索引与合集一致，模式保持单曲循环 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-collection.empty-rebuilds-sequential` | 点击合集中条目，且生成前无播放列表时，按合集原顺序创建播放列表、模式为顺序循环；选中条目的索引与其在合集中的索引一致 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-collection.shuffle-rebuilds-complete-cycle` | 点击合集中条目，已有播放列表且用户模式为随机播放时，清空旧列表；所选条目位于新播放列表第一项，其余条目随机排列，一个无干扰播放周期内与合集条目一一对应、无缺少无重复；不要求每次排列不同于合集顺序 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.add-after-current.new-entry` | 使用添加到播放列表，将不在当前播放列表中的条目插入当前项后方，且当前项不变 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.add-after-current.existing-entry` | 使用添加到播放列表，将已在当前播放列表中的条目移动到当前项后方，且不产生重复 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.add-after-current.empty-playlist` | 使用添加到播放列表，没有播放列表时新增仅含该条目的播放列表 | PlaylistService | ✅ | 同上 |
+| `resonance.player.direct-all.loads-selected` | 点击“全部”条目后，播放器加载并播放所选条目 | PlayerStateNotifier + fake audio service | ✅ | `test/features/resonance/application/player_state_test.dart` |
+| `resonance.player.direct-collection.sequential-loads-selected` | 点击合集中条目，顺序循环模式下，播放器加载并播放所选条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.direct-collection.single-enables-track-loop` | 点击合集中条目，单曲循环模式下，播放器加载并播放所选条目，且底层单曲循环标记开启 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.direct-collection.shuffle-loads-selected` | 点击合集中条目，随机模式下，播放器加载并播放位于新播放列表第一项的所选条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.playlist.add-preserves-playback-state` | 添加到当前播放列表不改变正在播放或暂停状态 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+
+
+
+### 6.2.2 播放测试-播放操作
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `resonance.playlist.repeat-mode-preserves-current` | 依次切换单曲循环、随机播放、列表一次、列表循环时，当前播放条目保持不变 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
 | `resonance.playlist.tail-next-by-repeat-mode.wraps` | 队尾下一首在单曲循环、列表循环、列表一次时切至第一首 | PlaylistService | ✅ | 同上 |
 | `resonance.playlist.tail-next-by-repeat-mode.shuffle-rebuilds` | 随机模式下队尾下一首重建无重复随机列表后切至新列表第一首 | PlaylistService | ✅ | 同上 |
-| `resonance.player.direct-tap-autoplays` | 直接点击“全部”或合集条目后，播放 source 切换为所点条目并请求自动播放 | PlayerStateNotifier + fake audio service | ✅ | `test/features/resonance/application/player_state_test.dart` |
-| `resonance.playlist.add-preserves-playback-state` | 添加到当前播放列表不改变正在播放或暂停状态 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
-| `resonance.player.play-pause-delegates` | 播放、暂停操作正确委派给底层音频服务 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.play-pause-delegates` | 播放、暂停操作正确委派给底层音频服务 | PlayerStateNotifier + fake audio service | ✅ | `test/features/resonance/application/player_state_test.dart` |
 | `resonance.playlist.repeat-mode-unified-writes` | 循环模式经 PlayerStateNotifier 统一同步到播放列表、底层单曲循环标记和本地偏好 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.player.next-previous-autoplay` | 上一首、下一首正确更新当前项，并重新加载和自动播放相邻条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.player.clear-stops-and-resets` | 清空播放列表时停止底层音频，并重置当前条目和播放状态 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
