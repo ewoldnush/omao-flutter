@@ -222,6 +222,7 @@ core.storage.media-path.legacy-resolves
 | `core.database.user.isolates-records` | 不同用户的数据库、存储路径和查询结果互不串数据 | Service + 独立真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
 | `core.database.waveform.save.persists-keyframes` | 写入波形主记录和关键帧后可按 id/频道完整读回，关键帧按时间排序 | DAO + 内存 Drift | ✅ | `test/core/database/controller_dao_test.dart` |
 | `core.database.waveform.delete.cleans-dependents` | 删除波形后关键帧与常用槽位均不得残留，避免后续读到失效关联数据 | DAO/Repository + 内存 Drift | ✅ | 同上 |
+| `core.database.usage-log.sync-state-and-empty-ids` | 使用日志按开始时间读取未同步记录；标记同步、批量删除仅影响指定 ID，空 ID 不产生写入或误删 | DAO + 内存 Drift | ✅ | `test/core/database/controller_dao_test.dart` |
 | `core.database.resonance.entry.write-read.persists` | 写入、更新、按 id/ids 查询及删除音频条目后，字段与返回结果一致；空 ids 查询或删除不产生记录或异常 | DAO + 内存 Drift | ✅ | `test/core/database/resonance_dao_test.dart` |
 | `core.database.resonance.entry.watch.emits-current-records` | 音频条目新增、更新和删除后，`watchAllEntries` 发出与当前记录一致的列表 | DAO + 内存 Drift | ✅ | 同上 |
 | `core.database.resonance.collection.membership.orders-and-deduplicates` | 合集添加单个或批量条目时保留加入顺序、忽略重复关联；重排后读回顺序正确，空批量不产生关联 | DAO + 内存 Drift | ✅ | 同上 |
@@ -236,6 +237,7 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v8-to-v10.preserves-legacy-records` | 以 `fcb2db1d33ff2ed5808b5f1b507cf8f5b9056f10` 对应的线上 v8 真实 schema 升级至当前 v10 后，既有波形、关键帧与常用槽位可完整读回；历史行的 `kind` 默认 `official`，`officialKey` 与 `contentRevision` 保持 `null`；历史自定义行保留 `isBuiltIn: false` 并经兼容语义识别为 custom；关闭再打开数据库后数据和 schema 保持稳定 | Migration + 真实 SQLite + Repository | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.database.migration.v8-to-v10.enforces-official-key-uniqueness` | 线上 v8 真实 schema 升级至当前 v10 后，`officialKey` 唯一索引存在且拒绝重复的非空值；多个历史 `null` 值仍可保留 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.cleans-known-invalid-waveforms` | 线上 v8 真实 schema 升级至当前 v10 时，仅清理三类指定错误官方预设及其关键帧/常用槽位；同名但正确的摇摆“深海潜流”、自定义波形及其他关联数据保持不变 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v9-to-v10.failure-rolls-back-and-recovers` | v10 清理在最后删除波形时发生 SQLite 失败，先前关联删除必须整体回滚、schema 保持 v9；移除故障后可重新升级至 v10 且不留关联孤儿记录 | Migration + 真实 SQLite + 故障触发器 | ❌ | 同上 |
 
 ### 2.4 网络
 

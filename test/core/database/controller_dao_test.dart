@@ -124,6 +124,54 @@ void main() {
         isEmpty,
       );
     });
+
+    test('usage-log.sync-state-and-empty-ids', () async {
+      final firstId = await _insertUsageLog(
+        database,
+        startTime: DateTime(2026, 1, 1, 10),
+      );
+      final syncedId = await _insertUsageLog(
+        database,
+        startTime: DateTime(2026, 1, 1, 11),
+        isSynced: true,
+      );
+      final lastId = await _insertUsageLog(
+        database,
+        startTime: DateTime(2026, 1, 1, 12),
+      );
+
+      expect(
+        (await database.db.controllerDao.getUnsyncedLogs()).map(
+          (log) => log.id,
+        ),
+        [firstId, lastId],
+      );
+
+      await database.db.controllerDao.markLogsSynced(const []);
+      await database.db.controllerDao.deleteUsageLogs(const []);
+      expect(
+        (await database.db.select(database.db.usageLogs).get()).map(
+          (log) => log.id,
+        ),
+        containsAll([firstId, syncedId, lastId]),
+      );
+
+      await database.db.controllerDao.markLogsSynced([firstId]);
+      expect(
+        (await database.db.controllerDao.getUnsyncedLogs()).map(
+          (log) => log.id,
+        ),
+        [lastId],
+      );
+
+      await database.db.controllerDao.deleteUsageLogs([firstId, lastId]);
+      expect(
+        (await database.db.select(database.db.usageLogs).get()).map(
+          (log) => log.id,
+        ),
+        [syncedId],
+      );
+    });
   });
 }
 
@@ -131,4 +179,24 @@ Future<int> _insertWaveform(TestDatabase database, String name) {
   return database.db.controllerDao.insertWaveform(
     WaveformsCompanion.insert(name: name, channel: 'swing'),
   );
+}
+
+Future<int> _insertUsageLog(
+  TestDatabase database, {
+  required DateTime startTime,
+  bool isSynced = false,
+}) async {
+  await database.db.controllerDao.insertUsageLog(
+    UsageLogsCompanion.insert(
+      startTime: startTime,
+      signalMode: 'swing',
+      waveformId: 'waveform-1',
+      intensityLevel: 50,
+      durationMs: 1000,
+      isSynced: Value(isSynced),
+    ),
+  );
+  return (await (database.db.select(database.db.usageLogs)
+        ..where((log) => log.startTime.equals(startTime))).getSingle())
+      .id;
 }
