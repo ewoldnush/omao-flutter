@@ -62,6 +62,50 @@ void main() {
     expect(audioPlayer.playCalls, 1);
   });
 
+  test('resonance.player.single-entry.sequential-keeps-looping', () async {
+    SharedPreferences.setMockInitialValues({});
+    final audioPlayer = _FakeAudioPlayerService();
+    final playlist = PlaylistService();
+    final container = _container(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+        playlistServiceProvider.overrideWithValue(playlist),
+      ],
+    );
+    final notifier = _activatePlayerSession(container);
+    await Future<void>.delayed(Duration.zero);
+    await notifier.setRepeatMode(RepeatMode.sequential);
+
+    await notifier.playAllEntry(_entry(1), playlistTitle: '全部音频');
+
+    expect(playlist.currentPlaylist.length, 1);
+    expect(playlist.currentPlaylist.repeatMode, RepeatMode.sequential);
+    expect(audioPlayer.singleTrackLoopingValues.last, isTrue);
+    expect(audioPlayer.playCalls, 1);
+  });
+
+  test('resonance.player.single-entry.shuffle-keeps-looping', () async {
+    SharedPreferences.setMockInitialValues({});
+    final audioPlayer = _FakeAudioPlayerService();
+    final playlist = PlaylistService();
+    final container = _container(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+        playlistServiceProvider.overrideWithValue(playlist),
+      ],
+    );
+    final notifier = _activatePlayerSession(container);
+    await Future<void>.delayed(Duration.zero);
+    await notifier.setRepeatMode(RepeatMode.shuffle);
+
+    await notifier.playAllEntry(_entry(1), playlistTitle: '全部音频');
+
+    expect(playlist.currentPlaylist.length, 1);
+    expect(playlist.currentPlaylist.repeatMode, RepeatMode.shuffle);
+    expect(audioPlayer.singleTrackLoopingValues.last, isTrue);
+    expect(audioPlayer.playCalls, 1);
+  });
+
   test(
     'resonance.player.direct-collection.sequential-loads-selected',
     () async {

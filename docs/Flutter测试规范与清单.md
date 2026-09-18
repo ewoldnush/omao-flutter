@@ -569,6 +569,8 @@ core.storage.media-path.legacy-resolves
 | `resonance.playlist.tail-next-by-repeat-mode.wraps` | 队尾下一首在单曲循环、列表循环、列表一次时切至第一首 | PlaylistService | ✅ | 同上 |
 | `resonance.playlist.tail-next-by-repeat-mode.shuffle-rebuilds` | 随机模式下队尾下一首重建无重复随机列表后切至新列表第一首 | PlaylistService | ✅ | 同上 |
 | `resonance.player.play-pause-delegates` | 播放、暂停操作正确委派给底层音频服务 | PlayerStateNotifier + fake audio service | ✅ | `test/features/resonance/application/player_state_test.dart` |
+| `resonance.player.single-entry.sequential-keeps-looping` | 列表循环仅有一条时，底层保持当前 source 循环且持续播放，不在曲终暂停 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.single-entry.shuffle-keeps-looping` | 随机播放仅有一条时，沿用持续播放语义：底层保持当前 source 循环，不在曲终暂停 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.playlist.repeat-mode-unified-writes` | 循环模式经 PlayerStateNotifier 统一同步到播放列表、底层单曲循环标记和本地偏好 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.player.next-previous-autoplay` | 上一首、下一首正确更新当前项，并重新加载和自动播放相邻条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.player.clear-stops-and-resets` | 清空播放列表时停止底层音频，并重置当前条目和播放状态 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
