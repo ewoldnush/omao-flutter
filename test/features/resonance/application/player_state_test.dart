@@ -62,6 +62,135 @@ void main() {
     expect(audioPlayer.playCalls, 1);
   });
 
+  test('resonance.player.repeat-mode.default-is-sequential', () async {
+    SharedPreferences.setMockInitialValues({});
+    final audioPlayer = _FakeAudioPlayerService();
+    final playlist = PlaylistService();
+    playlist.setRepeatMode(RepeatMode.listOne);
+    final container = _container(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+        playlistServiceProvider.overrideWithValue(playlist),
+      ],
+    );
+
+    _activatePlayerSession(container);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(playlist.currentPlaylist.repeatMode, RepeatMode.sequential);
+  });
+
+  test(
+    'resonance.player.repeat-mode.shuffle-preserves-playback-state',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final audioPlayer = _FakeAudioPlayerService();
+      final playlist = PlaylistService();
+      final container = _container(
+        overrides: [
+          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+          playlistServiceProvider.overrideWithValue(playlist),
+        ],
+      );
+      final notifier = _activatePlayerSession(container);
+      await Future<void>.delayed(Duration.zero);
+      playlist.playEntryFromCollection(_entry(2), [
+        _entry(1),
+        _entry(2),
+        _entry(3),
+      ]);
+
+      audioPlayer.emitPlaying(true);
+      await Future<void>.delayed(Duration.zero);
+      audioPlayer.resetCalls();
+      await notifier.setRepeatMode(RepeatMode.shuffle);
+
+      expect(container.read(playerStateNotifierProvider).isPlaying, isTrue);
+      expect(audioPlayer.loadedEntries, isEmpty);
+      expect(audioPlayer.playCalls, 0);
+
+      await notifier.setRepeatMode(RepeatMode.sequential);
+      audioPlayer.emitPlaying(false);
+      await Future<void>.delayed(Duration.zero);
+      audioPlayer.resetCalls();
+      await notifier.setRepeatMode(RepeatMode.shuffle);
+
+      expect(container.read(playerStateNotifierProvider).isPlaying, isFalse);
+      expect(audioPlayer.loadedEntries, isEmpty);
+      expect(audioPlayer.playCalls, 0);
+    },
+  );
+
+  test(
+    'resonance.player.shuffle.tail-manual-next-plays-reshuffled-first',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final audioPlayer = _FakeAudioPlayerService();
+      final playlist = PlaylistService();
+      final container = _container(
+        overrides: [
+          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+          playlistServiceProvider.overrideWithValue(playlist),
+        ],
+      );
+      final notifier = _activatePlayerSession(container);
+      final entries = [_entry(1), _entry(2), _entry(3), _entry(4)];
+      await Future<void>.delayed(Duration.zero);
+      playlist.playEntryFromCollection(entries.first, entries);
+      await notifier.setRepeatMode(RepeatMode.shuffle);
+      final tail = playlist.currentPlaylist.items.last;
+      expect(playlist.playItem(tail.uid), isTrue);
+      audioPlayer.emitPlaying(true);
+      await Future<void>.delayed(Duration.zero);
+      audioPlayer.resetCalls();
+
+      await notifier.next();
+
+      final rebuilt = playlist.currentPlaylist;
+      expect(rebuilt.repeatMode, RepeatMode.shuffle);
+      expect(rebuilt.currentIndex, 0);
+      expect(rebuilt.currentItem!.uid, isNot(tail.uid));
+      expect(audioPlayer.loadedEntries, [rebuilt.currentItem!.entry]);
+      expect(audioPlayer.playCalls, 1);
+    },
+  );
+
+  test(
+    'resonance.player.shuffle.tail-completion-plays-reshuffled-first',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final audioPlayer = _FakeAudioPlayerService();
+      final playlist = PlaylistService();
+      final container = _container(
+        overrides: [
+          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+          playlistServiceProvider.overrideWithValue(playlist),
+        ],
+      );
+      final notifier = _activatePlayerSession(container);
+      final entries = [_entry(1), _entry(2), _entry(3), _entry(4)];
+      await Future<void>.delayed(Duration.zero);
+      playlist.playEntryFromCollection(entries.first, entries);
+      await notifier.setRepeatMode(RepeatMode.shuffle);
+      final tail = playlist.currentPlaylist.items.last;
+      expect(playlist.playItem(tail.uid), isTrue);
+      audioPlayer.emitPlaying(true);
+      await Future<void>.delayed(Duration.zero);
+      audioPlayer.resetCalls();
+
+      audioPlayer.emitCompletion();
+      await audioPlayer.nextPlay;
+
+      final rebuilt = playlist.currentPlaylist;
+      expect(rebuilt.repeatMode, RepeatMode.shuffle);
+      expect(rebuilt.currentIndex, 0);
+      expect(rebuilt.currentItem!.uid, isNot(tail.uid));
+      expect(audioPlayer.loadedEntries, [rebuilt.currentItem!.entry]);
+      expect(audioPlayer.playCalls, 1);
+    },
+  );
+
   test('resonance.player.single-entry.sequential-keeps-looping', () async {
     SharedPreferences.setMockInitialValues({});
     final audioPlayer = _FakeAudioPlayerService();
@@ -422,6 +551,8 @@ ProviderContainer _container({List<Override> overrides = const []}) {
 
 class _FakeAudioPlayerService extends AudioPlayerService {
   final _playingController = StreamController<bool>.broadcast();
+  final _completionController = StreamController<void>.broadcast();
+  Completer<void> _nextPlay = Completer<void>();
   final loadedEntries = <AudioEntry>[];
   int playCalls = 0;
   int pauseCalls = 0;
@@ -438,12 +569,16 @@ class _FakeAudioPlayerService extends AudioPlayerService {
   Stream<Duration?> get durationStream => const Stream.empty();
 
   @override
-  Stream<void> get completionStream => const Stream.empty();
+  Stream<void> get completionStream => _completionController.stream;
 
   @override
   Stream<Object> get playbackErrorStream => const Stream.empty();
 
   void emitPlaying(bool isPlaying) => _playingController.add(isPlaying);
+
+  void emitCompletion() => _completionController.add(null);
+
+  Future<void> get nextPlay => _nextPlay.future;
 
   @override
   Future<void> initialize() async {}
@@ -460,6 +595,9 @@ class _FakeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> play() async {
     playCalls++;
+    if (!_nextPlay.isCompleted) {
+      _nextPlay.complete();
+    }
   }
 
   @override
@@ -484,10 +622,14 @@ class _FakeAudioPlayerService extends AudioPlayerService {
   }) {}
 
   @override
-  Future<void> dispose() => _playingController.close();
+  Future<void> dispose() async {
+    await _playingController.close();
+    await _completionController.close();
+  }
 
   void resetCalls() {
     loadedEntries.clear();
+    _nextPlay = Completer<void>();
     playCalls = 0;
     pauseCalls = 0;
     stopCalls = 0;

@@ -566,12 +566,19 @@ core.storage.media-path.legacy-resolves
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `resonance.playlist.repeat-mode-preserves-current` | 依次切换单曲循环、随机播放、列表一次、列表循环时，当前播放条目保持不变 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
+| `resonance.playlist.repeat-mode.single-preserves-queue` | 用户切换为单曲循环时，播放列表条目内容、顺序和当前项均不变，仅模式变为单曲循环 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.repeat-mode.shuffle-reorders-upcoming` | 用户切换为随机播放时，当前项移动为第一项；其余条目只改变顺序，且与切换前一一对应、数量不变 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.shuffle.next-before-tail-keeps-order` | 随机列表当前项不是队尾时，下一首按当前随机队列的后一项推进，不重新生成队列 | PlaylistService | ✅ | 同上 |
 | `resonance.playlist.tail-next-by-repeat-mode.wraps` | 队尾下一首在单曲循环、列表循环、列表一次时切至第一首 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.tail-next-by-repeat-mode.shuffle-rebuilds` | 随机模式下队尾下一首重建无重复随机列表后切至新列表第一首 | PlaylistService | ✅ | 同上 |
-| `resonance.player.play-pause-delegates` | 播放、暂停操作正确委派给底层音频服务 | PlayerStateNotifier + fake audio service | ✅ | `test/features/resonance/application/player_state_test.dart` |
+| `resonance.playlist.tail-next-by-repeat-mode.shuffle-rebuilds` | 随机模式下用户手动在队尾切换下一首时，基于当前播放列表重建无重复随机列表，并切至新列表第一首 | PlaylistService | ✅ | 同上 |
+| `resonance.player.repeat-mode.default-is-sequential` | 无本地播放模式偏好时，首次初始化恢复为列表循环，而非列表一次 | PlayerStateNotifier + mock SharedPreferences | ✅ | `test/features/resonance/application/player_state_test.dart` |
+| `resonance.player.play-pause-delegates` | 播放、暂停操作正确委派给底层音频服务 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.player.single-entry.sequential-keeps-looping` | 列表循环仅有一条时，底层保持当前 source 循环且持续播放，不在曲终暂停 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.player.single-entry.shuffle-keeps-looping` | 随机播放仅有一条时，沿用持续播放语义：底层保持当前 source 循环，不在曲终暂停 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.playlist.repeat-mode-unified-writes` | 循环模式经 PlayerStateNotifier 统一同步到播放列表、底层单曲循环标记和本地偏好 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.repeat-mode.shuffle-preserves-playback-state` | 用户切换为随机播放时，底层播放/暂停状态保持不变，不额外加载或播放条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.shuffle.tail-manual-next-plays-reshuffled-first` | 随机列表在队尾时，用户手动下一首后加载并播放新随机列表第一项 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.shuffle.tail-completion-plays-reshuffled-first` | 随机列表在队尾自然播放结束后，加载并播放新随机列表第一项 | PlayerStateNotifier + fake audio service + completion stream | ✅ | 同上 |
 | `resonance.player.next-previous-autoplay` | 上一首、下一首正确更新当前项，并重新加载和自动播放相邻条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.player.clear-stops-and-resets` | 清空播放列表时停止底层音频，并重置当前条目和播放状态 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.playlist.remove-non-current` | 删除非当前曲目不重新加载音频，当前播放内容保持不变 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
@@ -758,9 +765,9 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.format.video.avi.routes-to-audio-extraction` | 含音轨 AVI 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个含音轨 AVI |
 | `resonance.format.cover.jpeg.classifies-as-real-cover` | JPEG/JPG 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 1 个真实 JPEG/JPG 图像 |
 | `resonance.format.cover.png.classifies-as-real-cover` | PNG 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个真实 PNG 图像 |
-| `resonance.format.cover.tiff.classifies-as-real-cover` | TIFF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_tiff_format_real_fixture_test.dart` | 1 个真实 TIFF 图像 |
-| `resonance.format.cover.gif.classifies-as-real-cover` | GIF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_gif_format_real_fixture_test.dart` | 1 个真实 GIF 图像 |
-| `resonance.format.cover.webp.classifies-as-real-cover` | WebP 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_webp_format_real_fixture_test.dart` | 1 个真实 WebP 图像 |
+| `resonance.format.cover.tiff.classifies-as-real-cover` | TIFF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_cover_tiff_format_real_fixture_test.dart` | 1 个真实 TIFF 图像 |
+| `resonance.format.cover.gif.classifies-as-real-cover` | GIF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_cover_gif_format_real_fixture_test.dart` | 1 个真实 GIF 图像 |
+| `resonance.format.cover.webp.classifies-as-real-cover` | WebP 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_cover_webp_format_real_fixture_test.dart` | 1 个真实 WebP 图像 |
 | `resonance.format.script.pdf.classifies-as-real-script` | 真实 PDF 台本在正式导入预览中必须识别为可选择台本，并关联至同名音频条目 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_script_format_real_fixture_test.dart` | 1 个真实 PDF 台本，并在 profile 填 SHA |
 
 ---

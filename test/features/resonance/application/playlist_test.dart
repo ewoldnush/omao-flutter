@@ -221,6 +221,53 @@ void main() {
     }
   });
 
+  test('resonance.playlist.repeat-mode.single-preserves-queue', () {
+    final entries = [_entry(1), _entry(2), _entry(3)];
+    final current = entries[1];
+    service.playEntryFromCollection(current, entries);
+    final beforeUids =
+        service.currentPlaylist.items.map((item) => item.uid).toList();
+
+    service.setRepeatMode(RepeatMode.single);
+
+    final playlist = service.currentPlaylist;
+    expect(playlist.repeatMode, RepeatMode.single);
+    expect(playlist.items.map((item) => item.uid), beforeUids);
+    expect(playlist.currentItem!.entry.id, current.id);
+  });
+
+  test('resonance.playlist.repeat-mode.shuffle-reorders-upcoming', () {
+    final entries = [_entry(1), _entry(2), _entry(3), _entry(4)];
+    final current = entries[1];
+    service.playEntryFromCollection(current, entries);
+    final beforeUids =
+        service.currentPlaylist.items.map((item) => item.uid).toSet();
+
+    service.setRepeatMode(RepeatMode.shuffle);
+
+    final playlist = service.currentPlaylist;
+    expect(playlist.repeatMode, RepeatMode.shuffle);
+    expect(playlist.currentIndex, 0);
+    expect(playlist.currentItem!.entry.id, current.id);
+    expect(playlist.items.length, entries.length);
+    expect(playlist.items.map((item) => item.uid).toSet(), beforeUids);
+  });
+
+  test('resonance.playlist.shuffle.next-before-tail-keeps-order', () {
+    final entries = [_entry(1), _entry(2), _entry(3), _entry(4)];
+    service.playEntryFromCollection(entries.first, entries);
+    service.setRepeatMode(RepeatMode.shuffle);
+    final beforeUids =
+        service.currentPlaylist.items.map((item) => item.uid).toList();
+    final expectedNextUid = beforeUids[1];
+
+    expect(service.next(), isTrue);
+
+    final playlist = service.currentPlaylist;
+    expect(playlist.items.map((item) => item.uid), beforeUids);
+    expect(playlist.currentItem!.uid, expectedNextUid);
+  });
+
   test('resonance.playlist.tail-next-by-repeat-mode.wraps', () {
     for (final mode in [
       RepeatMode.single,
