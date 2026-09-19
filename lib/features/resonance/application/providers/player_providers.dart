@@ -152,9 +152,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       playlistSvc.playlistStream.listen((playlist) {
         if (!_hasActiveSessionLease) return;
         unawaited(
-          audioPlayer.setSingleTrackLooping(
-            playlist.repeatMode == RepeatMode.single,
-          ),
+          audioPlayer.setSingleTrackLooping(_shouldLoopCurrentSource(playlist)),
         );
         final currentEntry = playlist.currentItem?.entry;
         state = state.copyWith(currentEntry: currentEntry);
@@ -206,7 +204,6 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   Future<void> playEntry(
     AudioEntry entry, {
     List<AudioEntry>? context,
-    List<AudioEntry>? allEntries,
   }) async {
     if (_activeSessionLease == null) return;
     if (context != null) {
@@ -216,7 +213,6 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     await playAllEntry(
       entry,
-      context: allEntries?.isNotEmpty == true ? allEntries! : [entry],
       playlistTitle: '全部音频',
     );
   }
@@ -230,17 +226,14 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     if (lease == null) return;
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     final playlistSvc = ref.read(playlistServiceProvider);
-    final allEntries = context?.isNotEmpty == true ? context! : [entry];
-
     // If this entry is already the currently loaded one, just continue playing
     // without reloading (avoids restarting from the beginning).
     if (state.currentEntry?.id == entry.id) {
-      // Still update the playlist so position/context is correct,
-      // but don't reload the audio source.
-      playlistSvc.playEntryFromAll(entry, allEntries);
+      // Keep the queue ordering in sync, but don't reload the audio source.
+      playlistSvc.playEntryFromAll(entry);
       state = state.copyWith(playlistTitle: playlistTitle);
       await audioPlayer.setSingleTrackLooping(
-        playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
+        _shouldLoopCurrentSource(playlistSvc.currentPlaylist),
       );
       if (!_isCurrentLease(lease)) return;
       if (!state.isPlaying) {
@@ -252,11 +245,11 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     await audioPlayer.initialize();
     if (!_isCurrentLease(lease)) return;
 
-    playlistSvc.playEntryFromAll(entry, allEntries);
+    playlistSvc.playEntryFromAll(entry);
 
     state = state.copyWith(playlistTitle: playlistTitle);
     await audioPlayer.setSingleTrackLooping(
-      playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
+      _shouldLoopCurrentSource(playlistSvc.currentPlaylist),
     );
     if (!_isCurrentLease(lease)) return;
 
@@ -277,7 +270,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       playlistSvc.playEntryFromCollection(entry, context);
       state = state.copyWith(playlistTitle: playlistTitle);
       await audioPlayer.setSingleTrackLooping(
-        playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
+        _shouldLoopCurrentSource(playlistSvc.currentPlaylist),
       );
       if (!_isCurrentLease(lease)) return;
       if (!state.isPlaying) {
@@ -292,7 +285,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     state = state.copyWith(playlistTitle: playlistTitle);
     await audioPlayer.setSingleTrackLooping(
-      playlistSvc.currentPlaylist.repeatMode == RepeatMode.single,
+      _shouldLoopCurrentSource(playlistSvc.currentPlaylist),
     );
     if (!_isCurrentLease(lease)) return;
 
@@ -372,7 +365,9 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     }
     await ref
         .read(audioPlayerServiceProvider)
-        .setSingleTrackLooping(mode == RepeatMode.single);
+        .setSingleTrackLooping(
+          _shouldLoopCurrentSource(playlistSvc.currentPlaylist),
+        );
     if (persist) {
       await PlaySettingsStorage().setRepeatMode(mode);
     }
@@ -560,6 +555,11 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
         await next(source: 'completion-list-once');
       }
     } else if (playlist.length <= 1) {
+      if (_shouldLoopCurrentSource(playlist)) {
+        await audioPlayer.setSingleTrackLooping(true);
+        await audioPlayer.play();
+        return;
+      }
       _recordPlaybackAdvance(
         '[PlaybackAdvance] completion pauses at single-item boundary '
         '${_playlistCursor(playlist)}',
@@ -628,8 +628,9 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
         );
 
         await audioPlayer.setSingleTrackLooping(
-          ref.read(playlistServiceProvider).currentPlaylist.repeatMode ==
-              RepeatMode.single,
+          _shouldLoopCurrentSource(
+            ref.read(playlistServiceProvider).currentPlaylist,
+          ),
         );
         if (!_isCurrentLease(lease) || generation != _loadGeneration) return;
 
@@ -666,6 +667,13 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     final item = playlist.currentItem;
     return 'mode=${playlist.repeatMode.name} index=${playlist.currentIndex} '
         'length=${playlist.length} uid=${item?.uid} entryId=${item?.entry.id}';
+  }
+
+  bool _shouldLoopCurrentSource(Playlist playlist) {
+    if (playlist.repeatMode == RepeatMode.single) return true;
+    if (playlist.length != 1) return false;
+    return playlist.repeatMode == RepeatMode.sequential ||
+        playlist.repeatMode == RepeatMode.shuffle;
   }
 
   /// 最近的播放推进轨迹。用于诊断手动切歌与曲终回调的竞争；保留上限避免

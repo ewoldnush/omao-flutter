@@ -371,30 +371,28 @@ class _Harness {
   final TestResources resources;
   final ProviderContainer container;
   final _FakeAudioPlayerService audio;
-  Future<void> startPlaying({bool withTwoEntries = false, String? coverPath}) =>
-      container
-          .read(playerStateNotifierProvider.notifier)
-          .playAllEntry(
-            AudioEntry(
-              id: 1,
-              title: '测试条目',
-              artist: '测试歌手',
-              filePath: 'test.mp3',
-              coverPath: coverPath,
-            ),
-            context: [
-              AudioEntry(
-                id: 1,
-                title: '测试条目',
-                artist: '测试歌手',
-                filePath: 'test.mp3',
-                coverPath: coverPath,
-              ),
-              if (withTwoEntries)
-                const AudioEntry(id: 2, title: '下一首', filePath: 'next.mp3'),
-            ],
-            playlistTitle: '测试播放列表',
-          );
+  Future<void> startPlaying({
+    bool withTwoEntries = false,
+    String? coverPath,
+  }) async {
+    final entry = AudioEntry(
+      id: 1,
+      title: '测试条目',
+      artist: '测试歌手',
+      filePath: 'test.mp3',
+      coverPath: coverPath,
+    );
+    if (withTwoEntries) {
+      container.read(playlistServiceProvider).playEntryFromCollection(entry, [
+        entry,
+        const AudioEntry(id: 2, title: '下一首', filePath: 'next.mp3'),
+      ]);
+    }
+    await container
+        .read(playerStateNotifierProvider.notifier)
+        .playAllEntry(entry, playlistTitle: '测试播放列表');
+  }
+
   Future<void> dispose() => resources.dispose();
 }
 

@@ -48,15 +48,15 @@ void main() {
 
 Future<_Harness> _pumpControls(WidgetTester tester) async {
   final audio = _FakeAudio();
-  final app = TestAppHarness(overrides: [
-    audioPlayerServiceProvider.overrideWithValue(audio),
-    playlistServiceProvider.overrideWithValue(PlaylistService()),
-  ]);
+  final app = TestAppHarness(
+    overrides: [
+      audioPlayerServiceProvider.overrideWithValue(audio),
+      playlistServiceProvider.overrideWithValue(PlaylistService()),
+    ],
+  );
   final container = app.container;
   await tester.pumpWidget(
-    app.material(
-      home: const Scaffold(body: Center(child: PlayerControls())),
-    ),
+    app.material(home: const Scaffold(body: Center(child: PlayerControls()))),
   );
   container.read(sessionLifecycleProvider).beginSession('test-user');
   container
@@ -72,9 +72,15 @@ class _Harness {
   ProviderContainer get container => app.container;
   int? get currentId =>
       container.read(playerStateNotifierProvider).currentEntry?.id;
-  Future<void> start(int index) => container
-      .read(playerStateNotifierProvider.notifier)
-      .playAllEntry(entries[index], context: entries, playlistTitle: '测试列表');
+  Future<void> start(int index) async {
+    container
+        .read(playlistServiceProvider)
+        .playEntryFromCollection(entries[index], entries);
+    await container
+        .read(playerStateNotifierProvider.notifier)
+        .playAllEntry(entries[index], playlistTitle: '测试列表');
+  }
+
   Future<void> dispose() async {
     await app.dispose();
     await audio.dispose();

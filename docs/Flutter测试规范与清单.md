@@ -643,22 +643,46 @@ core.storage.media-path.legacy-resolves
 真实音频播放、系统媒体控制、系统选择器、视频转码为 ⏸️。
 
 
-### 6.2 播放测试
+### 6.2.1 播放测试-新增/修改播放列表
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `resonance.playlist.direct-all-replaces` | 直接点击“全部”条目时，以当前“全部”条目列表替换原播放列表，并将所点条目设为当前项 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
-| `resonance.playlist.direct-collection-replaces` | 直接点击合集条目时，以当前合集条目重建播放列表，并将所点条目设为当前项 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.add-after-current.new-entry` | 将不在当前播放列表中的条目插入当前项后方，且当前项不变 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.add-after-current.existing-entry` | 将已在当前播放列表中的条目移动到当前项后方，且不产生重复 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.add-after-current.empty-playlist` | 没有播放列表时新增仅含该条目的播放列表 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.repeat-mode-preserves-current` | 依次切换单曲循环、随机播放、列表一次、列表循环时，当前播放条目保持不变 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.tail-next-by-repeat-mode.wraps` | 队尾下一首在单曲循环、列表循环、列表一次时切至第一首 | PlaylistService | ✅ | 同上 |
-| `resonance.playlist.tail-next-by-repeat-mode.shuffle-rebuilds` | 随机模式下队尾下一首重建无重复随机列表后切至新列表第一首 | PlaylistService | ✅ | 同上 |
-| `resonance.player.direct-tap-autoplays` | 直接点击“全部”或合集条目后，播放 source 切换为所点条目并请求自动播放 | PlayerStateNotifier + fake audio service | ✅ | `test/features/resonance/application/player_state_test.dart` |
+| `resonance.playlist.direct-all.empty-creates-single-entry` | 点击“全部”条目且当前无播放列表时，创建仅含该条目的播放列表，将其设为当前项 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
+| `resonance.playlist.direct-all.new-entry-inserts-and-selects` | 点击“全部”中未在当前播放列表的条目时，将其插入原当前项后一位、设为当前项；原播放列表其余项不被替换 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-all.existing-moves-and-selects` | 点击“全部”中已在当前播放列表的非当前条目时，将其移动到原当前项后一位、设为当前项，且不产生重复 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-collection.sequential-rebuilds` | 点击合集中条目，已有播放列表且用户模式为顺序循环时，清空旧列表并按合集原顺序重建；选中条目索引与合集一致，模式保持顺序循环 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-collection.single-rebuilds` | 点击合集中条目，已有播放列表且用户模式为单曲循环时，清空旧列表并按合集原顺序重建；选中条目索引与合集一致，模式保持单曲循环 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-collection.empty-rebuilds-sequential` | 点击合集中条目，且生成前无播放列表时，按合集原顺序创建播放列表、模式为顺序循环；选中条目的索引与其在合集中的索引一致 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.direct-collection.shuffle-rebuilds-complete-cycle` | 点击合集中条目，已有播放列表且用户模式为随机播放时，清空旧列表；所选条目位于新播放列表第一项，其余条目随机排列，一个无干扰播放周期内与合集条目一一对应、无缺少无重复；不要求每次排列不同于合集顺序 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.add-after-current.new-entry` | 使用添加到播放列表，将不在当前播放列表中的条目插入当前项后方，且当前项不变 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.add-after-current.existing-entry` | 使用添加到播放列表，将已在当前播放列表中的条目移动到当前项后方，且不产生重复 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.add-after-current.empty-playlist` | 使用添加到播放列表，没有播放列表时新增仅含该条目的播放列表 | PlaylistService | ✅ | 同上 |
+| `resonance.player.direct-all.loads-selected` | 点击“全部”条目后，播放器加载并播放所选条目 | PlayerStateNotifier + fake audio service | ✅ | `test/features/resonance/application/player_state_test.dart` |
+| `resonance.player.direct-collection.sequential-loads-selected` | 点击合集中条目，顺序循环模式下，播放器加载并播放所选条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.direct-collection.single-enables-track-loop` | 点击合集中条目，单曲循环模式下，播放器加载并播放所选条目，且底层单曲循环标记开启 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.direct-collection.shuffle-loads-selected` | 点击合集中条目，随机模式下，播放器加载并播放位于新播放列表第一项的所选条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.playlist.add-preserves-playback-state` | 添加到当前播放列表不改变正在播放或暂停状态 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+
+
+
+### 6.2.2 播放测试-播放操作
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `resonance.playlist.repeat-mode-preserves-current` | 依次切换单曲循环、随机播放、列表一次、列表循环时，当前播放条目保持不变 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
+| `resonance.playlist.repeat-mode.single-preserves-queue` | 用户切换为单曲循环时，播放列表条目内容、顺序和当前项均不变，仅模式变为单曲循环 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.repeat-mode.shuffle-reorders-upcoming` | 用户切换为随机播放时，当前项移动为第一项；其余条目只改变顺序，且与切换前一一对应、数量不变 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.shuffle.next-before-tail-keeps-order` | 随机列表当前项不是队尾时，下一首按当前随机队列的后一项推进，不重新生成队列 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.tail-next-by-repeat-mode.wraps` | 队尾下一首在单曲循环、列表循环、列表一次时切至第一首 | PlaylistService | ✅ | 同上 |
+| `resonance.playlist.tail-next-by-repeat-mode.shuffle-rebuilds` | 随机模式下用户手动在队尾切换下一首时，基于当前播放列表重建无重复随机列表，并切至新列表第一首 | PlaylistService | ✅ | 同上 |
+| `resonance.player.repeat-mode.default-is-sequential` | 无本地播放模式偏好时，首次初始化恢复为列表循环，而非列表一次 | PlayerStateNotifier + mock SharedPreferences | ✅ | `test/features/resonance/application/player_state_test.dart` |
 | `resonance.player.play-pause-delegates` | 播放、暂停操作正确委派给底层音频服务 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.single-entry.sequential-keeps-looping` | 列表循环仅有一条时，底层保持当前 source 循环且持续播放，不在曲终暂停 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.single-entry.shuffle-keeps-looping` | 随机播放仅有一条时，沿用持续播放语义：底层保持当前 source 循环，不在曲终暂停 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.playlist.repeat-mode-unified-writes` | 循环模式经 PlayerStateNotifier 统一同步到播放列表、底层单曲循环标记和本地偏好 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.repeat-mode.shuffle-preserves-playback-state` | 用户切换为随机播放时，底层播放/暂停状态保持不变，不额外加载或播放条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.shuffle.tail-manual-next-plays-reshuffled-first` | 随机列表在队尾时，用户手动下一首后加载并播放新随机列表第一项 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
+| `resonance.player.shuffle.tail-completion-plays-reshuffled-first` | 随机列表在队尾自然播放结束后，加载并播放新随机列表第一项 | PlayerStateNotifier + fake audio service + completion stream | ✅ | 同上 |
 | `resonance.player.next-previous-autoplay` | 上一首、下一首正确更新当前项，并重新加载和自动播放相邻条目 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.player.clear-stops-and-resets` | 清空播放列表时停止底层音频，并重置当前条目和播放状态 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
 | `resonance.playlist.remove-non-current` | 删除非当前曲目不重新加载音频，当前播放内容保持不变 | PlayerStateNotifier + fake audio service | ✅ | 同上 |
@@ -688,6 +712,10 @@ core.storage.media-path.legacy-resolves
 | `resonance.collection.delete-from-detail` | 合集内入口删除通过统一操作移除合集 | Service + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.replace-cover` | 修改合集封面时复制新文件、更新合集封面路径，并在成功后清理旧封面 | Service + 内存 Drift + 临时文件 | ✅ | 同上 |
 | `resonance.entry.delete-completely-cleans-media` | 从“全部”删除条目时，音频、图片、字幕、信号、台本文件及数据库附带信息全部清理，并从所有合集移除 | Repository + 内存 Drift + 临时文件 | ✅ | 同上 |
+| `resonance.entry.delete.runtime-playlist.removes-noncurrent` | 从“全部”确认删除非当前播放条目时，先从运行时播放列表移除该条目，不重新加载、不停止或打断当前播放；随后删除持久化条目 | Widget + PlayerStateNotifier + fake repository/audio service | ✅ | `test/features/resonance/presentation/audio_entry_delete_playback_test.dart` |
+| `resonance.entry.delete.runtime-playlist.current-advances-preserving-play-state` | 从“全部”确认删除非队尾当前播放条目时，播放列表切至下一条并加载；删除前正在播放则继续播放，删除前暂停则保持暂停；随后删除持久化条目 | Widget + PlayerStateNotifier + fake repository/audio service | ✅ | 同上 |
+| `resonance.entry.delete.runtime-playlist.current-tail-wraps-preserving-paused` | 从“全部”确认删除队尾当前播放条目时，播放列表回绕至第一条并加载，暂停状态保持；随后删除持久化条目 | Widget + PlayerStateNotifier + fake repository/audio service | ✅ | 同上 |
+| `resonance.entry.delete.runtime-playlist.current-only-stops-and-resets` | 从“全部”确认删除唯一当前播放条目时，停止底层播放，清空运行时播放列表及 `currentEntry`、位置、时长；随后删除持久化条目 | Widget + PlayerStateNotifier + fake repository/audio service | ✅ | 同上 |
 | `resonance.entry.rename-propagates` | 从任一列表重命名后，全部和所有拥有该条目的合集显示一致的新名称 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.sort-orders-entries` | 条目列表验证字母正序、字母倒序、时间正序、时间倒序，切换排序后按目标字段返回而非退化为插入顺序 | Provider/Repository | ✅ | `test/features/resonance/application/sort_test.dart` |
 | `resonance.collection.sort-orders-collections` | 合集列表验证字母正序、字母倒序、时间正序、时间倒序，切换排序后按目标字段返回而非退化为插入顺序 | Provider/Repository | ✅ | 同上 |
@@ -841,9 +869,9 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.format.video.avi.routes-to-audio-extraction` | 含音轨 AVI 真实视频在正式导入预览中必须识别为视频，从而进入音轨抽取路径 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个含音轨 AVI |
 | `resonance.format.cover.jpeg.classifies-as-real-cover` | JPEG/JPG 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_image_format_real_fixture_test.dart` | 1 个真实 JPEG/JPG 图像 |
 | `resonance.format.cover.png.classifies-as-real-cover` | PNG 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ✅ | 同上 | 1 个真实 PNG 图像 |
-| `resonance.format.cover.tiff.classifies-as-real-cover` | TIFF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_tiff_format_real_fixture_test.dart` | 1 个真实 TIFF 图像 |
-| `resonance.format.cover.gif.classifies-as-real-cover` | GIF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_gif_format_real_fixture_test.dart` | 1 个真实 GIF 图像 |
-| `resonance.format.cover.webp.classifies-as-real-cover` | WebP 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | ⬜ | `test/real_fixtures/resonance/resonance_cover_webp_format_real_fixture_test.dart` | 1 个真实 WebP 图像 |
+| `resonance.format.cover.tiff.classifies-as-real-cover` | TIFF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_cover_tiff_format_real_fixture_test.dart` | 1 个真实 TIFF 图像 |
+| `resonance.format.cover.gif.classifies-as-real-cover` | GIF 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_cover_gif_format_real_fixture_test.dart` | 1 个真实 GIF 图像 |
+| `resonance.format.cover.webp.classifies-as-real-cover` | WebP 真实图像 fixture 必须被识别为可选择封面 | Service + SHA 校验真实 fixture | 🟡 | `test/real_fixtures/resonance/resonance_cover_webp_format_real_fixture_test.dart` | 1 个真实 WebP 图像 |
 | `resonance.format.script.pdf.classifies-as-real-script` | 真实 PDF 台本在正式导入预览中必须识别为可选择台本，并关联至同名音频条目 | Service + SHA 校验真实 fixture | ✅ | `test/real_fixtures/resonance/resonance_script_format_real_fixture_test.dart` | 1 个真实 PDF 台本，并在 profile 填 SHA |
 
 ---
