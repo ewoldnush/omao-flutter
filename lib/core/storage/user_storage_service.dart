@@ -7,6 +7,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../database/app_database.dart';
+import '../database/waveform_startup_repair.dart';
 import '../logging/app_logger.dart';
 import '../session/session_lifecycle.dart';
 import 'media_path_migration.dart';
@@ -131,13 +132,22 @@ class UserStorageService {
       '[UserStorage] initialized: dbExists=${await dbFile.exists()}',
     );
     _db = _openDatabase(dbFile);
-
-    final pathResolver = MediaPathResolver(
-      importDirectory: importDirectory,
-      userRoot: _userRoot,
-      avatarDirectory: avatarDirectory,
-    );
-    await MediaPathMigration.repairStoredPaths(_db!.resonanceDao, pathResolver);
+    try {
+      final pathResolver = MediaPathResolver(
+        importDirectory: importDirectory,
+        userRoot: _userRoot,
+        avatarDirectory: avatarDirectory,
+      );
+      await MediaPathMigration.repairStoredPaths(
+        _db!.resonanceDao,
+        pathResolver,
+      );
+      await WaveformStartupRepair(_db!.controllerDao).run();
+    } catch (_) {
+      await _db?.close();
+      _db = null;
+      rethrow;
+    }
 
     // await MediaPathDiagnostics.logUserStorageSnapshot(
     //   userId: userId,

@@ -237,13 +237,15 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v8-to-v10.preserves-legacy-records` | 以 `fcb2db1d33ff2ed5808b5f1b507cf8f5b9056f10` 对应的线上 v8 真实 schema 升级至当前 v10 后，既有波形、关键帧与常用槽位可完整读回；历史行的 `kind` 默认 `official`，`officialKey` 与 `contentRevision` 保持 `null`；历史自定义行保留 `isBuiltIn: false` 并经兼容语义识别为 custom；关闭再打开数据库后数据和 schema 保持稳定 | Migration + 真实 SQLite + Repository | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.database.migration.v8-to-v10.enforces-official-key-uniqueness` | 线上 v8 真实 schema 升级至当前 v10 后，`officialKey` 唯一索引存在且拒绝重复的非空值；多个历史 `null` 值仍可保留 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.cleans-known-invalid-waveforms` | 线上 v8 真实 schema 升级至当前 v10 时，仅清理三类指定错误官方预设及其关键帧/常用槽位；同名但正确的摇摆“深海潜流”、自定义波形及其他关联数据保持不变 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v9-to-v10.failure-rolls-back-and-recovers` | v10 清理在最后删除波形时发生 SQLite 失败，先前关联删除必须整体回滚、schema 保持 v9；移除故障后可重新升级至 v10 且不留关联孤儿记录 | Migration + 真实 SQLite + 故障触发器 | ❌ | 同上 |
+| `core.database.migration.v8-to-v10.completes-compatible-partial-v9-schema` | 旧安装已正确存在部分 v9 列时不重复 add column，只补缺失列和唯一索引；既有 v9 字段值、波形关联数据保持，重开幂等 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v8-to-v9.schema-failure-rolls-back-before-retry` | v8→v9 结构升级遇到不兼容的同名唯一索引时，新增列必须整体回滚，schema 和波形关联数据保持 v8；修复旧索引后可重新升级 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
+| `core.database.migration.v8-to-v10.repair-failure-keeps-database-usable-and-retries` | v8 结构升级完成后，v10 错误预设清理失败不得阻塞数据库使用；新列与既有数据完整可读，移除故障后同一 repair 可重试成功且不留关联孤儿记录 | Migration + 真实 SQLite + 故障触发器 | ✅ | 同上 |
+| `core.database.startup-repair.failure-does-not-block-ready-storage` | 用户存储打开时错误预设 repair 失败，只记录并延后重试；数据库仍可读写新旧字段相关数据 | Storage service + 真实 SQLite + 故障触发器 | ✅ | `test/core/storage/user_storage_service_test.dart` |
 
 ### 2.4 网络
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-
 | `device.history.fetch.maps-success-response` | GET `/userDevices/me`，兼容数值/字符串 `code` 的 0/200 成功响应，并将合法设备记录映射为领域模型 | Repository + fake HTTP | ✅ | `test/features/device/data/device_history_repository_test.dart` |
 | `device.history.fetch.reports-server-failure` | 设备历史接口返回非 0/200 时抛出服务端 `message`/`msg`；网络异常继续向调用方传播 | Repository + fake HTTP | ✅ | 同上 |
 | `device.history.fetch.non-list-returns-empty` | 成功响应的 `data` 为 null、非 List 或含非法项时返回空或仅保留可映射设备，不抛类型异常 | Repository + fake HTTP | ✅ | 同上 |

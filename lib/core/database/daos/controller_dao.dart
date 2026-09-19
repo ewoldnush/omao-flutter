@@ -139,6 +139,28 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
+  /// Best-effort startup repair for obsolete remote presets. The caller may
+  /// defer a failed repair without preventing the database from being used.
+  Future<void> deleteObsoleteOfficialWaveforms() async {
+    const obsoleteWaveformsWhere = """
+      (channel = 'swing' AND name IN ('丝绒摩挲', '耳鬓厮磨'))
+      OR (channel = 'vibration' AND name = '深海潜流')
+    """;
+    await transaction(() async {
+      await customStatement(
+        'DELETE FROM favorite_slots WHERE waveform_id IN '
+        '(SELECT id FROM waveforms WHERE $obsoleteWaveformsWhere)',
+      );
+      await customStatement(
+        'DELETE FROM waveform_keyframes WHERE waveform_id IN '
+        '(SELECT id FROM waveforms WHERE $obsoleteWaveformsWhere)',
+      );
+      await customStatement(
+        'DELETE FROM waveforms WHERE $obsoleteWaveformsWhere',
+      );
+    });
+  }
+
   Future<void> insertKeyframes(
     List<WaveformKeyframesCompanion> keyframes,
   ) async {

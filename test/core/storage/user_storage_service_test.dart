@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart';
@@ -40,6 +40,7 @@ void main() {
       Future<UserStorageService> factory(String userId) {
         return UserStorageService.create(userId, dependencies: dependencies);
       }
+
       final container = resources.providerContainer(
         overrides: [userStorageFactoryProvider.overrideWith((ref) => factory)],
       );
@@ -73,12 +74,14 @@ void main() {
         dependencies: dependencies,
       );
 
-      await first.db.into(first.db.userPreferences).insert(
-        UserPreferencesCompanion.insert(key: 'theme', value: 'dark'),
-      );
-      await second.db.into(second.db.userPreferences).insert(
-        UserPreferencesCompanion.insert(key: 'theme', value: 'light'),
-      );
+      await first.db
+          .into(first.db.userPreferences)
+          .insert(UserPreferencesCompanion.insert(key: 'theme', value: 'dark'));
+      await second.db
+          .into(second.db.userPreferences)
+          .insert(
+            UserPreferencesCompanion.insert(key: 'theme', value: 'light'),
+          );
       await first.dispose();
       await second.dispose();
 
@@ -135,6 +138,56 @@ void main() {
       expect(await File(reopened.databasePath).exists(), isTrue);
     });
 
+    test('repair-failure-does-not-block-ready-storage', () async {
+      final databaseFile = File(
+        p.join(root.path, 'users', 'repair-user', 'omao.db'),
+      );
+      await databaseFile.parent.create(recursive: true);
+      final seeded = AppDatabase(NativeDatabase(databaseFile));
+      final obsoleteId = await seeded.controllerDao.insertWaveform(
+        WaveformsCompanion.insert(name: '丝绒摩挲', channel: 'swing'),
+      );
+      await seeded.controllerDao.insertKeyframes([
+        WaveformKeyframesCompanion.insert(
+          waveformId: obsoleteId,
+          timeMs: 0,
+          value: 50,
+        ),
+      ]);
+      await seeded.customStatement('''
+        CREATE TRIGGER abort_v10_repair
+        BEFORE DELETE ON waveforms
+        WHEN OLD.id = $obsoleteId
+        BEGIN
+          SELECT RAISE(ABORT, 'injected repair failure');
+        END
+      ''');
+      await seeded.close();
+
+      final storage = await UserStorageService.create(
+        'repair-user',
+        dependencies: UserStorageDependencies(
+          getDocumentsDirectory: () async => root,
+          openDatabase: (file) => AppDatabase(NativeDatabase(file)),
+        ),
+      );
+      addTearDown(storage.dispose);
+
+      expect(
+        await storage.db.controllerDao.getWaveformById(obsoleteId),
+        isNotNull,
+      );
+      await storage.db
+          .into(storage.db.userPreferences)
+          .insert(UserPreferencesCompanion.insert(key: 'theme', value: 'dark'));
+      expect(
+        (await storage.db.select(storage.db.userPreferences).get())
+            .single
+            .value,
+        'dark',
+      );
+    });
+
     test('user-purge.deletes-root', () async {
       final dependencies = _backgroundFileDependencies(root);
       Future<UserStorageService> factory(String userId) {
@@ -153,16 +206,18 @@ void main() {
         p.join(firstRoot, 'imports', 'kept.mp3'),
       ).writeAsBytes([1, 2, 3], flush: true);
       final first = container.read(userStorageNotifierProvider).requireValue;
-      await first.db.into(first.db.userPreferences).insert(
-        UserPreferencesCompanion.insert(key: 'theme', value: 'dark'),
-      );
+      await first.db
+          .into(first.db.userPreferences)
+          .insert(UserPreferencesCompanion.insert(key: 'theme', value: 'dark'));
 
       await notifier.switchUser('second');
       final secondRoot = p.join(root.path, 'users', 'second');
       final second = container.read(userStorageNotifierProvider).requireValue;
-      await second.db.into(second.db.userPreferences).insert(
-        UserPreferencesCompanion.insert(key: 'theme', value: 'light'),
-      );
+      await second.db
+          .into(second.db.userPreferences)
+          .insert(
+            UserPreferencesCompanion.insert(key: 'theme', value: 'light'),
+          );
       await File(
         p.join(secondRoot, 'imports', 'removed.mp3'),
       ).writeAsBytes([4, 5, 6], flush: true);
@@ -268,17 +323,18 @@ UserStorageDependencies _memoryDependencies(Directory root) {
 UserStorageDependencies _backgroundFileDependencies(Directory root) {
   return UserStorageDependencies(
     getDocumentsDirectory: () async => root,
-    openDatabase: (file) => AppDatabase(
-      NativeDatabase.createInBackground(
-        file,
-        // Drift starts a separate isolate, which does not inherit the test
-        // process's sqlite loader override.
-        isolateSetup: configureSqliteForTests,
-        setup: (db) {
-          db.execute('PRAGMA journal_mode=WAL');
-          db.execute('PRAGMA busy_timeout=5000');
-        },
-      ),
-    ),
+    openDatabase:
+        (file) => AppDatabase(
+          NativeDatabase.createInBackground(
+            file,
+            // Drift starts a separate isolate, which does not inherit the test
+            // process's sqlite loader override.
+            isolateSetup: configureSqliteForTests,
+            setup: (db) {
+              db.execute('PRAGMA journal_mode=WAL');
+              db.execute('PRAGMA busy_timeout=5000');
+            },
+          ),
+        ),
   );
 }

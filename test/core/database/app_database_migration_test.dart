@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart' hide WaveformKeyframe;
+import 'package:omao_app/core/database/waveform_startup_repair.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -128,6 +129,7 @@ void main() {
     test('cleans-known-invalid-waveforms', () async {
       final fixture = await _createV8Fixture();
       final database = fixture.database;
+      expect(await WaveformStartupRepair(database.controllerDao).run(), isTrue);
       final repository = ControllerRepositoryImpl(
         database.controllerDao,
         database.userDao,
@@ -171,27 +173,80 @@ void main() {
     });
   });
 
-  group('core.database.migration.v9-to-v10', () {
-    test('failure-rolls-back-and-recovers', () async {
-      final fixture = await _createV9CleanupFailureFixture();
+  group('core.database.migration.v8-to-v10', () {
+    test('completes-compatible-partial-v9-schema', () async {
+      final fixture = await _createV8PartialV9Fixture();
+      final database = fixture.database;
+
+      final custom = await database.controllerDao.getWaveformById(
+        _customWaveformId,
+      );
+      expect(custom!.waveform.kind, 'custom');
+      expect(
+        (await database.controllerDao.getWaveformById(
+          _legacyOfficialId,
+        ))!.waveform.officialKey,
+        'legacy.partial.official',
+      );
+      expect(await _schemaVersion(fixture.databaseFile), 10);
+      _expectCompletedV9Schema(fixture.databaseFile);
+      expect(await _waveformIds(database, 'waveform_keyframes'), hasLength(8));
+      expect(await _waveformIds(database, 'favorite_slots'), hasLength(7));
+
+      await fixture.closeDatabase();
+      final reopened = fixture.openCurrentDatabase();
+      expect(await _schemaVersion(fixture.databaseFile), 10);
+      _expectCompletedV9Schema(fixture.databaseFile);
+      expect(
+        (await reopened.controllerDao.getWaveformById(
+          _customWaveformId,
+        ))!.waveform.kind,
+        'custom',
+      );
+    });
+
+    test('repair-failure-keeps-database-usable-and-retries', () async {
+      final fixture = await _createV8CleanupFailureFixture();
+      final database = AppDatabase(NativeDatabase(fixture.databaseFile));
+      addTearDown(database.close);
+      await database.customSelect('SELECT 1').get();
+
+      expect(await _schemaVersion(fixture.databaseFile), 10);
+      expect(
+        await WaveformStartupRepair(database.controllerDao).run(),
+        isFalse,
+      );
+      expect(_v9SchemaAndRecordsAreAvailable(fixture.databaseFile), isTrue);
+
+      final legacy = sqlite3.open(fixture.databaseFile.path);
+      try {
+        legacy.execute('DROP TRIGGER abort_v10_cleanup');
+      } finally {
+        legacy.dispose();
+      }
+
+      expect(await WaveformStartupRepair(database.controllerDao).run(), isTrue);
+      _expectV10CleanupCompleted(fixture.databaseFile);
+    });
+
+    test('schema-failure-rolls-back-before-retry', () async {
+      final fixture = await _createV8SchemaFailureFixture();
       final failedUpgrade = AppDatabase(NativeDatabase(fixture.databaseFile));
       try {
         await expectLater(
           failedUpgrade.customSelect('SELECT 1').get(),
-          throwsA(isA<SqliteException>()),
+          throwsA(isA<StateError>()),
         );
       } finally {
         await failedUpgrade.close();
       }
 
-      final schemaVersionAfterFailure = await _schemaVersion(
-        fixture.databaseFile,
-      );
-      final recordsWereUntouched = _v9RecordsAreUntouched(fixture.databaseFile);
+      expect(await _schemaVersion(fixture.databaseFile), 8);
+      expect(_v8ColumnsAndRecordsAreUntouched(fixture.databaseFile), isTrue);
 
       final legacy = sqlite3.open(fixture.databaseFile.path);
       try {
-        legacy.execute('DROP TRIGGER abort_v10_cleanup');
+        legacy.execute('DROP INDEX waveforms_official_key_unique');
       } finally {
         legacy.dispose();
       }
@@ -201,14 +256,6 @@ void main() {
       await recovered.customSelect('SELECT 1').get();
 
       expect(await _schemaVersion(fixture.databaseFile), 10);
-      _expectV10CleanupCompleted(fixture.databaseFile);
-      expect(schemaVersionAfterFailure, 9);
-      expect(
-        recordsWereUntouched,
-        isTrue,
-        reason:
-            'migration failure must roll back prior dependent-record deletes',
-      );
     });
   });
 }
@@ -256,82 +303,51 @@ Future<_V8Fixture> _createV8Fixture() async {
   return fixture;
 }
 
-Future<_V9FailureFixture> _createV9CleanupFailureFixture() async {
+Future<_V8FailureFixture> _createV8CleanupFailureFixture() async {
   configureSqliteForTests();
   final resources = TestResources();
   addTearDown(resources.dispose);
-  final directory = await resources.temporaryDirectory('omao-v9-failure-');
+  final directory = await resources.temporaryDirectory('omao-v8-failure-');
   final databaseFile = File('${directory.path}/app.db');
-  final legacy = sqlite3.open(databaseFile.path);
-  try {
-    legacy.execute('PRAGMA foreign_keys = ON');
-    legacy.execute('PRAGMA user_version = 9');
-    legacy.execute('''
-      CREATE TABLE waveforms (
-        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        channel TEXT NOT NULL,
-        duration_ms INTEGER NOT NULL DEFAULT 8000,
-        signal_interval_ms INTEGER NOT NULL DEFAULT 200,
-        signal_delay_ms INTEGER NOT NULL DEFAULT 0,
-        kind TEXT NOT NULL DEFAULT 'official',
-        official_key TEXT,
-        content_revision INTEGER,
-        is_built_in INTEGER NOT NULL DEFAULT 1,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      )
-    ''');
-    legacy.execute('''
-      CREATE TABLE waveform_keyframes (
-        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-        waveform_id INTEGER NOT NULL REFERENCES waveforms (id),
-        time_ms INTEGER NOT NULL,
-        value INTEGER NOT NULL,
-        UNIQUE (waveform_id, time_ms)
-      )
-    ''');
-    legacy.execute('''
-      CREATE TABLE favorite_slots (
-        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-        channel TEXT NOT NULL,
-        page INTEGER NOT NULL,
-        slot_index INTEGER NOT NULL,
-        waveform_id INTEGER NOT NULL REFERENCES waveforms (id),
-        UNIQUE (channel, page, slot_index)
-      )
-    ''');
-    legacy.execute(
-      'CREATE UNIQUE INDEX waveforms_official_key_unique '
-      'ON waveforms(official_key)',
-    );
-    legacy.execute('''
-      INSERT INTO waveforms (id, name, channel, created_at, updated_at)
-      VALUES (1, '丝绒摩挲', 'swing', 0, 0)
-    ''');
-    legacy.execute('''
-      INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
-      VALUES (1, 0, 50)
-    ''');
-    legacy.execute('''
-      INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
-      VALUES ('swing', 0, 0, 1)
-    ''');
-    legacy.execute('''
-      CREATE TRIGGER abort_v10_cleanup
-      BEFORE DELETE ON waveforms
-      WHEN OLD.id = 1
-      BEGIN
-        SELECT RAISE(ABORT, 'injected v10 cleanup failure');
-      END
-    ''');
-  } finally {
-    legacy.dispose();
-  }
-  return _V9FailureFixture(resources, databaseFile);
+  _createV8SchemaAndRecords(databaseFile, abortV10Cleanup: true);
+  return _V8FailureFixture(resources, databaseFile);
 }
 
-void _createV8SchemaAndRecords(File databaseFile) {
+Future<_V8Fixture> _createV8PartialV9Fixture() async {
+  configureSqliteForTests();
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  final directory = await resources.temporaryDirectory('omao-v8-partial-v9-');
+  final databaseFile = File('${directory.path}/app.db');
+  _createV8SchemaAndRecords(databaseFile, partialV9Schema: true);
+  final fixture = _V8Fixture(
+    resources,
+    databaseFile,
+    resources.own(
+      AppDatabase(NativeDatabase(databaseFile)),
+      (database) => database.close(),
+    ),
+  );
+  await fixture.database.customSelect('SELECT 1').get();
+  return fixture;
+}
+
+Future<_V8FailureFixture> _createV8SchemaFailureFixture() async {
+  configureSqliteForTests();
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  final directory = await resources.temporaryDirectory('omao-v8-schema-');
+  final databaseFile = File('${directory.path}/app.db');
+  _createV8SchemaAndRecords(databaseFile, invalidV9Index: true);
+  return _V8FailureFixture(resources, databaseFile);
+}
+
+void _createV8SchemaAndRecords(
+  File databaseFile, {
+  bool abortV10Cleanup = false,
+  bool invalidV9Index = false,
+  bool partialV9Schema = false,
+}) {
   final legacy = sqlite3.open(databaseFile.path);
   try {
     legacy.execute('PRAGMA foreign_keys = ON');
@@ -420,6 +436,34 @@ void _createV8SchemaAndRecords(File databaseFile) {
         [channel, page, slotIndex, id],
       );
     }
+    if (partialV9Schema) {
+      legacy.execute(
+        "ALTER TABLE waveforms ADD COLUMN kind TEXT NOT NULL DEFAULT 'official'",
+      );
+      legacy.execute('ALTER TABLE waveforms ADD COLUMN official_key TEXT');
+      legacy.execute(
+        "UPDATE waveforms SET kind = 'custom' WHERE id = $_customWaveformId",
+      );
+      legacy.execute(
+        "UPDATE waveforms SET official_key = 'legacy.partial.official' "
+        'WHERE id = $_legacyOfficialId',
+      );
+    }
+    if (abortV10Cleanup) {
+      legacy.execute('''
+        CREATE TRIGGER abort_v10_cleanup
+        BEFORE DELETE ON waveforms
+        WHEN OLD.id = 5
+        BEGIN
+          SELECT RAISE(ABORT, 'injected v10 cleanup failure');
+        END
+      ''');
+    }
+    if (invalidV9Index) {
+      legacy.execute(
+        'CREATE INDEX waveforms_official_key_unique ON waveforms(name)',
+      );
+    }
   } finally {
     legacy.dispose();
   }
@@ -460,20 +504,71 @@ Future<int> _schemaVersion(File databaseFile) async {
   }
 }
 
-class _V9FailureFixture {
-  const _V9FailureFixture(this.resources, this.databaseFile);
+class _V8FailureFixture {
+  const _V8FailureFixture(this.resources, this.databaseFile);
 
   final TestResources resources;
   final File databaseFile;
 }
 
-bool _v9RecordsAreUntouched(File databaseFile) {
+bool _v8ColumnsAndRecordsAreUntouched(File databaseFile) {
   final database = sqlite3.open(databaseFile.path);
   try {
-    return database.select('SELECT id FROM waveforms').length == 1 &&
+    final waveformColumns = database.select('PRAGMA table_info(waveforms)');
+    final columnNames =
+        waveformColumns.map((column) => column['name'] as String).toSet();
+    return !columnNames.contains('kind') &&
+        !columnNames.contains('official_key') &&
+        !columnNames.contains('content_revision') &&
+        database.select('SELECT id FROM waveforms').length == 7 &&
         database.select('SELECT waveform_id FROM waveform_keyframes').length ==
-            1 &&
-        database.select('SELECT waveform_id FROM favorite_slots').length == 1;
+            8 &&
+        database.select('SELECT waveform_id FROM favorite_slots').length == 7;
+  } finally {
+    database.dispose();
+  }
+}
+
+bool _v9SchemaAndRecordsAreAvailable(File databaseFile) {
+  final database = sqlite3.open(databaseFile.path);
+  try {
+    final columnNames =
+        database
+            .select('PRAGMA table_info(waveforms)')
+            .map((column) => column['name'] as String)
+            .toSet();
+    return columnNames.containsAll(const [
+          'kind',
+          'official_key',
+          'content_revision',
+        ]) &&
+        database.select('SELECT id FROM waveforms').length == 7 &&
+        database.select('SELECT waveform_id FROM waveform_keyframes').length ==
+            8 &&
+        database.select('SELECT waveform_id FROM favorite_slots').length == 7;
+  } finally {
+    database.dispose();
+  }
+}
+
+void _expectCompletedV9Schema(File databaseFile) {
+  final database = sqlite3.open(databaseFile.path);
+  try {
+    final columns =
+        database
+            .select('PRAGMA table_info(waveforms)')
+            .map((column) => column['name'] as String)
+            .toSet();
+    expect(columns, containsAll(['kind', 'official_key', 'content_revision']));
+    final indexes = database.select('PRAGMA index_list(waveforms)');
+    final index = indexes.singleWhere(
+      (index) => index['name'] == 'waveforms_official_key_unique',
+    );
+    expect(index['unique'], 1);
+    final indexColumns = database.select(
+      'PRAGMA index_info(waveforms_official_key_unique)',
+    );
+    expect(indexColumns.single['name'], 'official_key');
   } finally {
     database.dispose();
   }
@@ -482,12 +577,26 @@ bool _v9RecordsAreUntouched(File databaseFile) {
 void _expectV10CleanupCompleted(File databaseFile) {
   final database = sqlite3.open(databaseFile.path);
   try {
-    expect(database.select('SELECT id FROM waveforms'), isEmpty);
+    expect(database.select('SELECT id FROM waveforms ORDER BY id'), [
+      {'id': _legacyOfficialId},
+      {'id': _correctSwingDeepSeaId},
+      {'id': _customWaveformId},
+      {'id': _unrelatedOfficialId},
+    ]);
     expect(
-      database.select('SELECT waveform_id FROM waveform_keyframes'),
+      database.select('''
+        SELECT waveform_id FROM waveform_keyframes
+        WHERE waveform_id IN (5, 6, 7)
+      '''),
       isEmpty,
     );
-    expect(database.select('SELECT waveform_id FROM favorite_slots'), isEmpty);
+    expect(
+      database.select('''
+        SELECT waveform_id FROM favorite_slots
+        WHERE waveform_id IN (5, 6, 7)
+      '''),
+      isEmpty,
+    );
   } finally {
     database.dispose();
   }
