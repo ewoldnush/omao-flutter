@@ -42,9 +42,13 @@ class BleSessionParticipant implements SessionParticipant {
         stackTrace: stackTrace,
       );
     } finally {
+      // requestDisconnect clears the user intent synchronously. It must start
+      // before awaiting scan shutdown so a link-loss callback in that window
+      // cannot authorize a reconnect during session termination.
+      final disconnectFuture = _connectionManager.requestDisconnect(
+        reason: BleDisconnectReason.userDisconnect,
+      );
       try {
-        // A scan may still be active when logout occurs before a connection is
-        // established. Stop it before clearing the user connection intent.
         await _connectionManager.stopScan();
       } catch (error, stackTrace) {
         // Scan cleanup is best effort; it must not prevent the physical link
@@ -55,9 +59,7 @@ class BleSessionParticipant implements SessionParticipant {
           stackTrace: stackTrace,
         );
       } finally {
-        await _connectionManager.requestDisconnect(
-          reason: BleDisconnectReason.userDisconnect,
-        );
+        await disconnectFuture;
       }
     }
   }

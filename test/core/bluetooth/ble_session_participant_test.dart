@@ -31,7 +31,7 @@ void main() {
     await participant.terminateSession(termination);
 
     expect(arbitrator.isSessionOutputEnabled, isFalse);
-    expect(manager.events, ['scanStopped', 'disconnected']);
+    expect(manager.events, ['disconnected', 'scanStopped']);
     expect(manager.disconnectReasons, [BleDisconnectReason.userDisconnect]);
   });
 
@@ -55,7 +55,7 @@ void main() {
 
     await participant.terminateSession(termination);
 
-    expect(manager.events, ['scanStopped', 'disconnected']);
+    expect(manager.events, ['disconnected', 'scanStopped']);
     expect(manager.disconnectReasons, [BleDisconnectReason.userDisconnect]);
   });
 
@@ -82,7 +82,7 @@ void main() {
 
     await participant.terminateSession(termination);
 
-    expect(manager.events, ['scanStopped', 'disconnected']);
+    expect(manager.events, ['disconnected', 'scanStopped']);
     expect(manager.disconnectReasons, [BleDisconnectReason.userDisconnect]);
   });
 }

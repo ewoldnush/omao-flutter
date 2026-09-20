@@ -117,6 +117,39 @@ void main() {
       expect(container.read(controllerConnectionFlowProvider).batteryLevel, 0);
     },
   );
+
+  test(
+    'controller-connection.disconnect-revokes-intent-before-stopping-scan',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+
+      await flow.disconnect();
+
+      expect(manager.disconnectAndScanEvents, ['disconnect', 'stopScan']);
+    },
+  );
 }
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
@@ -126,6 +159,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   Completer<void>? _connectBlocker;
   final connectStarted = Completer<void>();
   var requestConnectCalls = 0;
+  final List<String> disconnectAndScanEvents = <String>[];
 
   @override
   Stream<List<BleDevice>> scanDevices({
@@ -144,6 +178,18 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     requestConnectCalls += 1;
     connectStarted.complete();
     await _connectBlocker?.future;
+  }
+
+  @override
+  Future<void> requestDisconnect({
+    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+  }) async {
+    disconnectAndScanEvents.add('disconnect');
+  }
+
+  @override
+  Future<void> stopScan() async {
+    disconnectAndScanEvents.add('stopScan');
   }
 
   void emitScanResult(List<BleDevice> devices) {

@@ -368,13 +368,27 @@ class ControllerConnectionFlowController
   }
 
   Future<void> disconnect() async {
-    await _stopScanInternal(
+    final manager = ref.read(bleConnectionManagerProvider);
+    // requestDisconnect synchronously invalidates the user connection intent
+    // before it starts the asynchronous physical disconnect. Do this before
+    // awaiting stopScan: a platform link-loss event during scan shutdown must
+    // never be allowed to start an authorized recovery.
+    final localScanCleanup = _stopScanInternal(
       clearDevices: false,
-      stopManagerScan: true,
+      stopManagerScan: false,
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
-    await ref.read(bleConnectionManagerProvider).requestDisconnect();
+    final disconnectFuture = manager.requestDisconnect();
+
+    try {
+      await localScanCleanup;
+      await manager.stopScan();
+    } finally {
+      // Even if scan shutdown fails, wait for the physical disconnect that
+      // was already initiated above.
+      await disconnectFuture;
+    }
   }
 
   void clearTimeoutFlag() {
