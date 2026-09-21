@@ -61,7 +61,6 @@ void main() {
             },
             passwordController: passwordController,
             onZipPasswordChanged: (_) {},
-            onVerifyZipPassword: () {},
           ),
         ),
       ),
@@ -89,8 +88,6 @@ void main() {
     final passwordController = TextEditingController();
     addTearDown(passwordController.dispose);
     var importCount = 0;
-    var verifyCount = 0;
-
     Future<void> pump(String? password, ZipPasswordCheckStatus checkStatus) =>
         tester.pumpWidget(
           MaterialApp(
@@ -113,7 +110,6 @@ void main() {
                 onInvertSelection: () {},
                 passwordController: passwordController,
                 onZipPasswordChanged: (_) {},
-                onVerifyZipPassword: () => verifyCount++,
               ),
             ),
           ),
@@ -125,22 +121,21 @@ void main() {
     expect(find.byType(ElevatedButton), findsOneWidget);
     expect(
       tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
-      isNull,
+      isNotNull,
     );
 
     await pump('secret', ZipPasswordCheckStatus.unchecked);
-    await tester.tap(find.text('验证密码'));
-    expect(verifyCount, 1);
+    expect(find.text('验证密码'), findsNothing);
     expect(
       tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
-      isNull,
+      isNotNull,
     );
 
     await pump('wrong', ZipPasswordCheckStatus.rejected);
-    expect(find.text('密码错误，请重新输入后验证。'), findsOneWidget);
+    expect(find.text('密码错误，请重新输入'), findsOneWidget);
     expect(
       tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
-      isNull,
+      isNotNull,
     );
 
     await pump('secret', ZipPasswordCheckStatus.accepted);
@@ -181,7 +176,6 @@ void main() {
               onInvertSelection: () {},
               passwordController: passwordController,
               onZipPasswordChanged: (_) {},
-              onVerifyZipPassword: () {},
             ),
           ),
         ),
@@ -201,6 +195,42 @@ void main() {
       expect(secondOffset, isNot(firstOffset));
     },
   );
+
+  testWidgets('resonance.import.preview.hides-footer-while-keyboard-is-open', (
+    tester,
+  ) async {
+    final passwordController = TextEditingController();
+    addTearDown(passwordController.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 300,
+            child: ImportPreviewView(
+              state: ImportState(
+                status: ImportStatus.preview,
+                preview: _preview().copyWith(
+                  sourceType: ImportSourceType.zip,
+                  requiresZipPassword: true,
+                ),
+              ),
+              onReselect: () {},
+              onImport: () {},
+              onToggle: (_) {},
+              onSelectAll: () {},
+              onInvertSelection: () {},
+              passwordController: passwordController,
+              onZipPasswordChanged: (_) {},
+              keyboardVisible: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.bySemanticsLabel('开始导入'), findsNothing);
+    expect(find.text('重新选择'), findsNothing);
+  });
 }
 
 ImportPreview _preview() => const ImportPreview(

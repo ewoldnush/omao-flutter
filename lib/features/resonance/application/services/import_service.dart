@@ -486,7 +486,14 @@ class ImportService {
             subtitleDest = await _copyToImportDir(matchedSubtitle);
           }
           if (matchedCover != null) {
-            coverDest = await _copyToImportDir(matchedCover);
+            // Keep the ZIP-temp source until the manual cover-match stage has
+            // collected every candidate image. Other resources can be moved
+            // immediately, but moving this file here would make the later
+            // directory scan empty and skip the cover-selection page.
+            coverDest = await _copyToImportDir(
+              matchedCover,
+              preserveSource: true,
+            );
           } else {
             coverDest = await _extractEmbeddedCoverIfAvailable(
               audioPath: destPath,
@@ -740,10 +747,14 @@ class ImportService {
     return copiedPath;
   }
 
-  Future<String> _copyToImportDir(String sourcePath) async {
+  Future<String> _copyToImportDir(
+    String sourcePath, {
+    bool preserveSource = false,
+  }) async {
     final fileName = p.basename(sourcePath);
     final destPath = await _reserveImportPath(fileName);
-    if (ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
+    if (!preserveSource &&
+        ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
       try {
         await File(sourcePath).rename(destPath);
         return destPath;
@@ -753,7 +764,8 @@ class ImportService {
     }
 
     await _copyFileWithRetry(sourcePath, destPath);
-    if (ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
+    if (!preserveSource &&
+        ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
       await deleteFileIfExists(sourcePath);
     }
     return destPath;

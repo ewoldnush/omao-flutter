@@ -360,16 +360,25 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     }
 
     if (preview.requiresZipPassword &&
-        (state.zipPassword == null ||
-            state.zipPassword!.isEmpty ||
-            (state.zipPasswordCheckStatus != ZipPasswordCheckStatus.accepted &&
-                state.zipPasswordCheckStatus !=
-                    ZipPasswordCheckStatus.unsupported))) {
-      state = state.copyWith(
-        status: ImportStatus.preview,
-        error: '该压缩包受密码保护，请输入密码后再导入',
-      );
+        (state.zipPassword == null || state.zipPassword!.isEmpty)) {
+      state = state.copyWith(status: ImportStatus.preview, error: '请输入压缩包密码');
       return;
+    }
+
+    if (preview.requiresZipPassword) {
+      await precheckZipPassword();
+      if (state.preview != preview) return;
+      if (state.zipPasswordCheckStatus == ZipPasswordCheckStatus.rejected) {
+        state = state.copyWith(
+          status: ImportStatus.preview,
+          error: '密码错误，请重新输入',
+        );
+        return;
+      }
+      if (state.zipPasswordCheckStatus != ZipPasswordCheckStatus.accepted &&
+          state.zipPasswordCheckStatus != ZipPasswordCheckStatus.unsupported) {
+        return;
+      }
     }
 
     state = state.copyWith(

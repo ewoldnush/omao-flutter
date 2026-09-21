@@ -4,6 +4,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/storage/import_temp_artifacts.dart';
 import 'package:omao_app/features/resonance/application/services/import_service.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../support/test_resources.dart';
 
@@ -48,6 +49,10 @@ void main() {
       expect(await File(item.subtitlePath!).exists(), isTrue);
       expect(await File(item.coverPath!).exists(), isTrue);
       expect(await File(item.scriptPath!).exists(), isTrue);
+      expect(
+        outcome.coverMatchImagePaths.map((path) => p.basename(path)),
+        contains('chosen.jpg'),
+      );
       expect(
         Directory(outcome.zipExtractedDir!).path.split('/').last,
         startsWith(ImportTempArtifacts.zipExtractPrefix),

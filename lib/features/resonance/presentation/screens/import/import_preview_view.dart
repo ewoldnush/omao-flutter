@@ -6,10 +6,11 @@ import '../../../application/providers/import_providers.dart';
 import '../../../application/services/zip_password_verifier.dart';
 
 String _passwordHint(ZipPasswordCheckStatus status) => switch (status) {
-  ZipPasswordCheckStatus.accepted => '密码预检通过；导入时仍会最终验证。',
-  ZipPasswordCheckStatus.rejected => '密码错误，请重新输入后验证。',
+  ZipPasswordCheckStatus.checking => '正在验证密码…',
+  ZipPasswordCheckStatus.accepted => '密码可用，正在开始导入。',
+  ZipPasswordCheckStatus.rejected => '请重新输入密码后开始导入。',
   ZipPasswordCheckStatus.unsupported => '当前格式无法快速验证，将在导入时最终确认。',
-  _ => '请输入密码并验证后导入。',
+  _ => '输入密码后点击开始导入。',
 };
 
 /// ZIP 文件预览界面 + 选择列表。
@@ -24,7 +25,7 @@ class ImportPreviewView extends StatelessWidget {
     required this.onInvertSelection,
     required this.passwordController,
     required this.onZipPasswordChanged,
-    required this.onVerifyZipPassword,
+    this.keyboardVisible = false,
   });
 
   final ImportState state;
@@ -35,20 +36,22 @@ class ImportPreviewView extends StatelessWidget {
   final VoidCallback onInvertSelection;
   final TextEditingController passwordController;
   final ValueChanged<String> onZipPasswordChanged;
-  final VoidCallback onVerifyZipPassword;
+  final bool keyboardVisible;
 
   @override
   Widget build(BuildContext context) {
     final preview = state.preview!;
     final importing = state.status == ImportStatus.importing;
     final requiresZipPassword = preview.requiresZipPassword;
-    final passwordMissing =
-        requiresZipPassword &&
-        (state.zipPassword == null || state.zipPassword!.isEmpty);
     final passwordCheck = state.zipPasswordCheckStatus;
-    final passwordReady =
-        passwordCheck == ZipPasswordCheckStatus.accepted ||
-        passwordCheck == ZipPasswordCheckStatus.unsupported;
+    final passwordChecking = passwordCheck == ZipPasswordCheckStatus.checking;
+    final passwordError =
+        passwordCheck == ZipPasswordCheckStatus.rejected
+            ? '密码错误，请重新输入'
+            : state.error == '请输入压缩包密码'
+            ? state.error
+            : null;
+    final keyboardVisible = this.keyboardVisible;
 
     return Column(
       key: ValueKey('preview-${preview.sourceType.name}'),
@@ -101,23 +104,26 @@ class ImportPreviewView extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                '音频/视频 ${preview.selectedMediaCount} 条，资源文件会按名称自动匹配到对应条目。',
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: AppColors.textSecondary,
+              if (!keyboardVisible) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '音频/视频 ${preview.selectedMediaCount} 条，资源文件会按名称自动匹配到对应条目。',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-              ),
+              ],
               if (requiresZipPassword) ...[
                 const SizedBox(height: 14),
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF4E5),
+                    gradient: AppColors.purpleButtonGradient,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFF0C37B)),
+                    border: Border.all(color: const Color(0xFF4A317E)),
+                    boxShadow: AppShadows.soft(color: const Color(0xFF543A99)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -126,7 +132,7 @@ class ImportPreviewView extends StatelessWidget {
                         '该压缩包受密码保护',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF8A5300),
+                          color: Colors.white,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -134,55 +140,46 @@ class ImportPreviewView extends StatelessWidget {
                         _passwordHint(passwordCheck),
                         style: const TextStyle(
                           fontSize: 13,
-                          color: Color(0xFF8A5300),
+                          color: Color(0xFFF7F2FF),
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Semantics(
-                              textField: true,
-                              label: '压缩包密码',
-                              identifier:
-                                  'resonance.import.preview.zip-password',
-                              obscured: true,
-                              excludeSemantics: true,
-                              child: TextField(
-                                controller: passwordController,
-                                enabled: !importing,
-                                obscureText: true,
-                                onChanged: onZipPasswordChanged,
-                                decoration: InputDecoration(
-                                  hintText: '输入压缩包密码',
-                                  isDense: true,
-                                  filled: true,
-                                  fillColor: Colors.white,
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: BorderSide.none,
-                                  ),
-                                ),
-                              ),
+                      Semantics(
+                        textField: true,
+                        label: '压缩包密码',
+                        identifier: 'resonance.import.preview.zip-password',
+                        obscured: true,
+                        excludeSemantics: true,
+                        child: TextField(
+                          controller: passwordController,
+                          enabled: !importing,
+                          obscureText: true,
+                          textInputAction: TextInputAction.done,
+                          onChanged: onZipPasswordChanged,
+                          onSubmitted: importing ? null : (_) => onImport(),
+                          decoration: InputDecoration(
+                            hintText: '输入压缩包密码',
+                            isDense: true,
+                            filled: true,
+                            fillColor: Colors.white,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          OutlinedButton(
-                            onPressed:
-                                importing ||
-                                        passwordMissing ||
-                                        passwordCheck ==
-                                            ZipPasswordCheckStatus.checking
-                                    ? null
-                                    : onVerifyZipPassword,
-                            child: Text(
-                              passwordCheck == ZipPasswordCheckStatus.checking
-                                  ? '验证中'
-                                  : '验证密码',
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
+                      if (passwordError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          passwordError,
+                          style: const TextStyle(
+                            color: Color(0xFFFFC1C1),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -230,75 +227,73 @@ class ImportPreviewView extends StatelessWidget {
             },
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: importing ? null : onReselect,
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
+        if (!keyboardVisible)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: importing ? null : onReselect,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      side: const BorderSide(color: Color(0xFFD6CCE4)),
+                    ),
+                    child: const Text('重新选择'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: AppColors.purpleButtonGradient,
                       borderRadius: BorderRadius.circular(18),
                     ),
-                    side: const BorderSide(color: Color(0xFFD6CCE4)),
-                  ),
-                  child: const Text('重新选择'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: AppColors.purpleButtonGradient,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Semantics(
-                    button: true,
-                    label: '开始导入',
-                    identifier: 'resonance.import.confirm',
-                    enabled:
-                        !(importing ||
-                            !preview.hasSelectedMedia ||
-                            passwordMissing ||
-                            !passwordReady),
-                    onTap:
-                        importing ||
-                                !preview.hasSelectedMedia ||
-                                passwordMissing ||
-                                !passwordReady
-                            ? null
-                            : onImport,
-                    child: ExcludeSemantics(
-                      child: ElevatedButton(
-                        onPressed:
-                            importing ||
-                                    !preview.hasSelectedMedia ||
-                                    passwordMissing ||
-                                    !passwordReady
-                                ? null
-                                : onImport,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.transparent,
-                          foregroundColor: Colors.white,
-                          shadowColor: Colors.transparent,
-                          disabledBackgroundColor: Colors.transparent,
-                          disabledForegroundColor: Colors.white70,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(18),
+                    child: Semantics(
+                      button: true,
+                      label: '开始导入',
+                      identifier: 'resonance.import.confirm',
+                      enabled:
+                          !(importing ||
+                              !preview.hasSelectedMedia ||
+                              passwordChecking),
+                      onTap:
+                          importing ||
+                                  !preview.hasSelectedMedia ||
+                                  passwordChecking
+                              ? null
+                              : onImport,
+                      child: ExcludeSemantics(
+                        child: ElevatedButton(
+                          onPressed:
+                              importing ||
+                                      !preview.hasSelectedMedia ||
+                                      passwordChecking
+                                  ? null
+                                  : onImport,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.transparent,
+                            foregroundColor: Colors.white,
+                            shadowColor: Colors.transparent,
+                            disabledBackgroundColor: Colors.transparent,
+                            disabledForegroundColor: Colors.white70,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
                           ),
+                          child: Text(passwordChecking ? '正在验证密码…' : '开始导入'),
                         ),
-                        child: const Text('开始导入'),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
       ],
     );
   }

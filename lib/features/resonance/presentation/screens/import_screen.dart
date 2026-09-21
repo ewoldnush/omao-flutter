@@ -61,6 +61,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   @override
   Widget build(BuildContext context) {
     final importState = ref.watch(importProgressNotifierProvider);
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -85,7 +86,11 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                     ),
                     child: Column(
                       children: [
-                        if (importState.error != null)
+                        if (importState.error != null &&
+                            !((importState.preview?.requiresZipPassword ??
+                                    false) &&
+                                (importState.error == '请输入压缩包密码' ||
+                                    importState.error == '密码错误，请重新输入')))
                           ImportErrorBanner(message: importState.error!),
                         Expanded(
                           child: AnimatedSwitcher(
@@ -99,7 +104,10 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                                 ],
                               );
                             },
-                            child: _buildBody(importState),
+                            child: _buildBody(
+                              importState,
+                              keyboardVisible: keyboardVisible,
+                            ),
                           ),
                         ),
                       ],
@@ -288,7 +296,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     );
   }
 
-  Widget _buildBody(ImportState importState) {
+  Widget _buildBody(ImportState importState, {bool keyboardVisible = false}) {
     if (importState.status == ImportStatus.done && importState.result != null) {
       return ImportResultView(
         result: importState.result!,
@@ -360,6 +368,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     if (importState.preview != null) {
       return ImportPreviewView(
         state: importState,
+        keyboardVisible: keyboardVisible,
         onReselect: () async {
           _clearZipPassword();
           await ref.read(importProgressNotifierProvider.notifier).reset();
@@ -385,11 +394,6 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
             (password) => ref
                 .read(importProgressNotifierProvider.notifier)
                 .setZipPassword(password),
-        onVerifyZipPassword:
-            () =>
-                ref
-                    .read(importProgressNotifierProvider.notifier)
-                    .precheckZipPassword(),
       );
     }
 
