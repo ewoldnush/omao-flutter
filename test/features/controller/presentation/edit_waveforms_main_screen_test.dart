@@ -102,6 +102,52 @@ void main() {
     );
 
     testWidgets(
+      'controller.favorite-slot.save-keeps-local-config-when-upload-fails.${channel.name}',
+      (tester) async {
+        final harness = await _createHarness();
+        final first = await harness.saveCustom('原常用', channel);
+        final second = await harness.saveCustom('离线新增', channel);
+        final initialSlot = FavoriteSlot(
+          channel: channel,
+          page: 0,
+          index: 0,
+          waveformId: first.id,
+        );
+        await harness.repository.replaceFavoriteSlotsForChannel(channel, [
+          initialSlot,
+        ]);
+
+        await _pumpConfiguration(
+          tester,
+          repository: harness.repository,
+          waveforms: [first, second],
+          slots: [initialSlot],
+          apiClient: _FailingApiClient(),
+          initialChannel: channel,
+        );
+        await tester.tap(find.bySemanticsLabel('常用波形第2页'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.bySemanticsLabel('添加预设${second.name}'));
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel('保存'));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(await harness.repository.getFavoriteSlotsByChannel(channel), [
+          initialSlot,
+          FavoriteSlot(
+            channel: channel,
+            page: 1,
+            index: 0,
+            waveformId: second.id,
+          ),
+        ]);
+        final queued = await harness.repository.getPendingLocalUpload(channel);
+        expect(queued, isNotNull);
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
       'controller.favorite-slot.remove-save-reopen-compacts-page.${channel.name}',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(800, 1200));
@@ -291,17 +337,14 @@ void main() {
         expect(find.text('当前波形正在播放，请先停止后再操作'), findsNothing);
         await tester.tap(find.bySemanticsLabel('保存'));
         await tester.pump(const Duration(milliseconds: 100));
-        expect(
-          await harness.repository.getFavoriteSlotsByChannel(channel),
-          [
-            FavoriteSlot(
-              channel: channel,
-              page: 0,
-              index: 0,
-              waveformId: playing.id,
-            ),
-          ],
-        );
+        expect(await harness.repository.getFavoriteSlotsByChannel(channel), [
+          FavoriteSlot(
+            channel: channel,
+            page: 0,
+            index: 0,
+            waveformId: playing.id,
+          ),
+        ]);
         await tester.pump(const Duration(seconds: 2));
       },
     );
@@ -406,7 +449,6 @@ void main() {
         ]);
       },
     );
-
   }
 
   testWidgets('controller.waveform.custom.displays-as-custom', (tester) async {
@@ -571,4 +613,16 @@ class _SuccessfulApiClient extends ApiClient {
     Map<String, dynamic>? queryParameters,
     Options? options,
   }) async => const {'code': 200};
+}
+
+class _FailingApiClient extends ApiClient {
+  _FailingApiClient() : super(Dio());
+
+  @override
+  Future<Map<String, dynamic>> post(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) => Future<Map<String, dynamic>>.error(StateError('network unavailable'));
 }

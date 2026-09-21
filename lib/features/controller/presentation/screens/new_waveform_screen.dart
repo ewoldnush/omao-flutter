@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +8,9 @@ import 'package:omao_app/features/controller/controller_assets.dart';
 import 'package:omao_app/shared/widgets/omao_toast.dart';
 
 import '../../application/providers/controller_providers.dart';
+import '../../application/services/waveform_config_editing_session.dart';
+import '../../application/services/waveform_config_sync_coordinator.dart';
+import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
 import '../widgets/new_waveform_editor_card.dart';
 import '../widgets/waveform_editor_page_background.dart';
@@ -32,6 +37,8 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   static const _controllerCount = 8;
 
   late final TextEditingController _nameController;
+  late final WaveformConfigEditingSession _editingSession;
+  late final int _editingToken;
 
   final List<List<int>> _pageValues = List.generate(
     _pageCount,
@@ -44,6 +51,8 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   @override
   void initState() {
     super.initState();
+    _editingSession = ref.read(waveformConfigEditingSessionProvider);
+    _editingToken = _editingSession.begin();
     _nameController = TextEditingController(text: widget.initialName);
     if (widget.existingWaveform != null) {
       _restoreExistingWaveform(widget.existingWaveform!);
@@ -52,6 +61,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
 
   @override
   void dispose() {
+    _editingSession.end(_editingToken);
     _nameController.dispose();
     super.dispose();
   }
@@ -389,11 +399,36 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     );
 
     final repo = ref.read(controllerRepositoryProvider);
-    await repo.saveWaveform(waveform);
-    ref.invalidate(waveformsProvider);
+    final waveformId = await repo.saveWaveform(waveform);
+    final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+    coordinator.notifyLocalConfigDataChanged();
+
+    final isUsedByFavoriteSlot = (await repo.getFavoriteSlotsByChannel(
+      widget.channel,
+    )).any((slot) => slot.waveformId == waveformId);
+    if (isUsedByFavoriteSlot) {
+      _editingSession.markLocalSave(_editingToken, widget.channel);
+      await repo.enqueueLatestLocalUpload(widget.channel);
+      await coordinator.discardRemotePendingAfterLocalEdit(widget.channel);
+      unawaited(_flushLocalUploadInBackground(coordinator, widget.channel));
+    }
 
     if (mounted) {
       Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _flushLocalUploadInBackground(
+    WaveformConfigSyncCoordinator coordinator,
+    WaveformChannel channel,
+  ) async {
+    try {
+      await coordinator.flushPendingLocalUpload(channel);
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[WaveformConfigSync] waveform editor upload queued for retry: $error',
+      );
+      AppLogger().debug('$stackTrace');
     }
   }
 
@@ -479,7 +514,9 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     if (existing != null) {
       final repo = ref.read(controllerRepositoryProvider);
       await repo.deleteWaveform(existing.id);
-      ref.invalidate(waveformsProvider);
+      ref
+          .read(waveformConfigSyncCoordinatorProvider)
+          .notifyLocalConfigDataChanged();
     }
 
     if (mounted) {
@@ -550,7 +587,11 @@ class _WaveformConfirmDialogState extends State<_WaveformConfirmDialog> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      SemanticsService.announce(widget.title, TextDirection.ltr);
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        widget.title,
+        TextDirection.ltr,
+      );
     });
   }
 

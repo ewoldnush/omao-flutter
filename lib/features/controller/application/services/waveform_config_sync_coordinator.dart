@@ -4,6 +4,7 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import 'waveform_config_editing_session.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/models/waveform_config_snapshot.dart';
 import '../../domain/repositories/controller_repository.dart';
@@ -17,18 +18,24 @@ class WaveformConfigSyncCoordinator {
     required ControllerRepository repository,
     required ApiClient apiClient,
     required SessionLifecycle lifecycle,
+    required WaveformConfigEditingSession editingSession,
     this.onStateChanged,
+    this.onConfigDataChanged,
   }) : _repository = repository,
        _apiClient = apiClient,
-       _lifecycle = lifecycle;
+       _lifecycle = lifecycle,
+       _editingSession = editingSession;
 
   final ControllerRepository _repository;
   final ApiClient _apiClient;
   final SessionLifecycle _lifecycle;
+  final WaveformConfigEditingSession _editingSession;
   final void Function()? onStateChanged;
+  final void Function()? onConfigDataChanged;
   Future<void>? _inFlight;
   int? _inFlightGeneration;
   int? _completedGeneration;
+  final Map<WaveformChannel, Future<void>> _localUploadInFlight = {};
 
   Future<void> startForActiveSession() {
     final lease = _lifecycle.activeLease;
@@ -65,46 +72,125 @@ class WaveformConfigSyncCoordinator {
     // snapshot when a new session is restored. Wait for this generation's
     // reset-and-compare pass so the UI never presents that stale snapshot.
     await startForActiveSession();
-    if (_lifecycle.activeLease == null) return const [];
+    if (_lifecycle.activeLease == null || _editingSession.isEditing) {
+      return const [];
+    }
 
     final pending = <WaveformConfigSnapshot>[];
     for (final channel in WaveformChannel.values) {
+      if (_editingSession.isEditing) return const [];
       final remote = await _repository.getPendingRemoteChannelConfig(channel);
       if (remote == null) continue;
       final local = await _repository.getLocalChannelConfigSnapshot(channel);
+      if (_editingSession.isEditing) return const [];
       if (remote.hash == local.hash) {
         await _repository.clearPendingRemoteChannelConfig(channel);
         onStateChanged?.call();
       } else {
+        // A snapshot captured during editing has not yet been compared to a
+        // stable local revision. It becomes a normal pending conflict only
+        // now, after the editing session has ended.
+        await _repository.recordRemoteChannelCheck(
+          channel: channel,
+          remoteSnapshot: remote,
+          localHash: local.hash,
+        );
         pending.add(remote);
       }
     }
     return pending;
   }
 
-  Future<void> useCloud(List<WaveformConfigSnapshot> snapshots) async {
-    for (final snapshot in snapshots) {
-      final local = await _repository.getLocalChannelConfigSnapshot(
-        snapshot.channel,
-      );
-      if (local.hash == snapshot.hash) continue;
-      if (!await _repository.applyPendingRemoteChannelConfig(snapshot)) {
-        throw StateError(
-          'Failed to apply remote ${snapshot.channel.name} config',
-        );
-      }
-      onStateChanged?.call();
+  /// Re-fetches the selected channels and applies the newest cloud snapshot.
+  /// The user's explicit cloud choice is authoritative, so the stale dialog
+  /// snapshot is never applied after local data may have changed.
+  Future<WaveformConfigResolutionResult> useLatestCloud(
+    Iterable<WaveformChannel> channels,
+  ) async {
+    if (_editingSession.isEditing) {
+      throw StateError('Cannot apply remote config while editing');
     }
+    final requested = channels.toSet().toList(growable: false);
+    final responses = await Future.wait(
+      requested
+          .map(
+            (channel) => _fetch(
+              channel,
+              channel == WaveformChannel.swing
+                  ? ApiEndpoints.querySwing
+                  : ApiEndpoints.queryVibration,
+            ),
+          )
+          .toList(growable: false),
+    );
+    final succeeded = <WaveformChannel>[];
+    final failed = <WaveformChannel, Object>{};
+    for (final result in responses) {
+      final channel = result.channel;
+      try {
+        if (_editingSession.isEditing) {
+          throw StateError('Cannot apply remote config while editing');
+        }
+        if (result.response == null) throw result.error!;
+        final latest = await _repository.decodeRemoteChannelConfigSnapshot(
+          channel,
+          result.response!,
+        );
+        if (latest == null ||
+            !await _repository.applyPendingRemoteChannelConfig(latest)) {
+          throw StateError('Invalid cloud configuration');
+        }
+        succeeded.add(channel);
+        onStateChanged?.call();
+        onConfigDataChanged?.call();
+      } catch (error) {
+        failed[channel] = error;
+        await _repository.recordRemoteChannelCheckFailure(channel, error);
+      }
+    }
+    return WaveformConfigResolutionResult(succeeded, failed);
   }
 
-  Future<void> keepLocal(List<WaveformConfigSnapshot> snapshots) async {
-    for (final remote in snapshots) {
-      await _repository.enqueueLatestLocalUpload(remote.channel);
-      await _flushLocalUpload(remote.channel);
-      await _repository.clearPendingRemoteChannelConfig(remote.channel);
-      onStateChanged?.call();
+  /// Uploads the current local snapshot, not the snapshot that happened to be
+  /// present when the confirmation dialog was opened.
+  Future<WaveformConfigResolutionResult> keepLatestLocal(
+    Iterable<WaveformChannel> channels,
+  ) async {
+    if (_editingSession.isEditing) {
+      throw StateError('Cannot resolve remote config while editing');
     }
+    final succeeded = <WaveformChannel>[];
+    final failed = <WaveformChannel, Object>{};
+    for (final channel in channels.toSet()) {
+      try {
+        if (_editingSession.isEditing) {
+          throw StateError('Cannot resolve remote config while editing');
+        }
+        await _repository.enqueueLatestLocalUpload(channel);
+        await flushPendingLocalUpload(channel);
+        await _repository.clearPendingRemoteChannelConfig(channel);
+        succeeded.add(channel);
+        onStateChanged?.call();
+      } catch (error) {
+        failed[channel] = error;
+      }
+    }
+    return WaveformConfigResolutionResult(succeeded, failed);
   }
+
+  /// The editor has committed a newer local configuration. Any remote
+  /// snapshot collected before or during that edit is no longer safe to
+  /// present; the newest local revision is uploaded by the caller instead.
+  Future<void> discardRemotePendingAfterLocalEdit(
+    WaveformChannel channel,
+  ) async {
+    await _repository.clearPendingRemoteChannelConfig(channel);
+    onStateChanged?.call();
+  }
+
+  /// Announces a committed local waveform/slot edit. The provider layer owns
+  /// reloading card data; screens must not invalidate individual providers.
+  void notifyLocalConfigDataChanged() => onConfigDataChanged?.call();
 
   Future<void> _flushLocalUpload(WaveformChannel channel) async {
     final pending = await _repository.getPendingLocalUpload(channel);
@@ -129,12 +215,35 @@ class WaveformConfigSyncCoordinator {
       revision: pending.revision,
       hash: pending.snapshot.hash,
     );
+    // A newer editor save may have replaced the queue while this request was
+    // in flight. The guarded completion above leaves that newer revision in
+    // place; drain it before releasing the per-channel upload lock.
+    if (await _repository.getPendingLocalUpload(channel) != null) {
+      await _flushLocalUpload(channel);
+    }
   }
 
   Future<void> flushPendingLocalUploads() async {
     for (final channel in WaveformChannel.values) {
-      await _flushLocalUpload(channel);
+      await flushPendingLocalUpload(channel);
     }
+  }
+
+  /// Attempts the newest queued local revision for one channel. A failed
+  /// request deliberately leaves its outbox entry intact for a later session.
+  Future<void> flushPendingLocalUpload(WaveformChannel channel) async {
+    final existing = _localUploadInFlight[channel];
+    if (existing != null) return existing;
+
+    late final Future<void> operation;
+    operation = _flushLocalUpload(channel).whenComplete(() {
+      if (identical(_localUploadInFlight[channel], operation)) {
+        _localUploadInFlight.remove(channel);
+      }
+      onStateChanged?.call();
+    });
+    _localUploadInFlight[channel] = operation;
+    return operation;
   }
 
   Future<void> _run(SessionLease lease) async {
@@ -189,6 +298,19 @@ class WaveformConfigSyncCoordinator {
         }
         final local = await _repository.getLocalChannelConfigSnapshot(channel);
         if (!lease.isCurrent) return;
+        if (_editingSession.isEditing) {
+          if (_editingSession.hasLocalPriority(channel)) {
+            // A successful save during this editor lifetime wins over any
+            // response that was started before it. Do not recreate pending.
+            continue;
+          }
+          await _repository.recordDeferredRemoteChannelCheck(
+            channel: channel,
+            remoteSnapshot: remote,
+          );
+          onStateChanged?.call();
+          continue;
+        }
         await _repository.recordRemoteChannelCheck(
           channel: channel,
           remoteSnapshot: remote,
@@ -281,4 +403,13 @@ class _ChannelResponse {
   final WaveformChannel channel;
   final Map<String, dynamic>? response;
   final Object? error;
+}
+
+class WaveformConfigResolutionResult {
+  const WaveformConfigResolutionResult(this.succeeded, this.failed);
+
+  final List<WaveformChannel> succeeded;
+  final Map<WaveformChannel, Object> failed;
+
+  bool get isCompleteSuccess => failed.isEmpty;
 }

@@ -1,18 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import '../../../../core/error/omao_exception.dart';
+import '../../../../core/logging/app_logger.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_providers.dart';
-import '../../data/controller_waveform_config_codec.dart';
+import '../../application/services/waveform_config_editing_session.dart';
+import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/services/waveform_policy.dart';
-import '../../../../core/network/api_client.dart';
-import '../../../../core/network/api_endpoints.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../widgets/edit_waveforms_channel_tabs.dart';
 import '../widgets/edit_waveforms_common_waveforms_section.dart';
@@ -42,8 +44,23 @@ class _EditWaveformsMainScreenState
       widget.initialChannel == WaveformChannel.swing ? 0 : 1;
   final List<int> _selectedCommonPageIndices = [0, 0];
   bool _isSaving = false;
+  late final WaveformConfigEditingSession _editingSession;
+  late final int _editingToken;
   final Map<WaveformChannel, List<FavoriteSlot>> _draftFavoriteSlotsByChannel =
       {};
+
+  @override
+  void initState() {
+    super.initState();
+    _editingSession = ref.read(waveformConfigEditingSessionProvider);
+    _editingToken = _editingSession.begin();
+  }
+
+  @override
+  void dispose() {
+    _editingSession.end(_editingToken);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -266,7 +283,6 @@ class _EditWaveformsMainScreenState
                                     onTap:
                                         () => _saveCurrentChannelConfig(
                                           currentChannel: currentChannel,
-                                          pages: pages,
                                         ),
                                   ),
                                 ),
@@ -413,7 +429,6 @@ class _EditWaveformsMainScreenState
 
   Future<void> _saveCurrentChannelConfig({
     required WaveformChannel currentChannel,
-    required List<List<Waveform>> pages,
   }) async {
     if (_isSaving) {
       return;
@@ -424,32 +439,27 @@ class _EditWaveformsMainScreenState
     });
 
     try {
-      final apiClient = ref.read(apiClientProvider);
-      final endpoint =
-          currentChannel == WaveformChannel.swing
-              ? ApiEndpoints.saveSwing
-              : ApiEndpoints.saveVibration;
-      final payload = ControllerWaveformConfigCodec.buildSavePayload(pages);
-      final json = await apiClient.post(endpoint, data: payload);
-      final code = json['code'] as int?;
-      if (code != 200 && code != 0) {
-        throw Exception(
-          json['message'] as String? ?? json['msg'] as String? ?? '保存失败',
-        );
-      }
-
       final repo = ref.read(controllerRepositoryProvider);
       await repo.replaceFavoriteSlotsForChannel(
         currentChannel,
         _draftFavoriteSlotsForChannel(currentChannel),
       );
-      ref.invalidate(favoriteSlotsProvider);
+      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+      coordinator.notifyLocalConfigDataChanged();
+      await repo.enqueueLatestLocalUpload(currentChannel);
 
       if (!mounted) {
         return;
       }
 
-      OmaoToast.show(context, '保存成功', isSuccess: true);
+      // Local persistence is the save boundary. Do not keep the editor open
+      // for a network request: the coordinator uploads the newest revision in
+      // the background and keeps the outbox entry if that request fails.
+      _editingSession.markLocalSave(_editingToken, currentChannel);
+      await coordinator.discardRemotePendingAfterLocalEdit(currentChannel);
+      if (!mounted) return;
+      unawaited(_flushLocalUploadInBackground(coordinator, currentChannel));
+      OmaoToast.show(context, '已保存到本地，正在同步', isSuccess: true);
 
       Navigator.of(context).maybePop();
     } catch (error) {
@@ -463,6 +473,20 @@ class _EditWaveformsMainScreenState
           _isSaving = false;
         });
       }
+    }
+  }
+
+  Future<void> _flushLocalUploadInBackground(
+    WaveformConfigSyncCoordinator coordinator,
+    WaveformChannel channel,
+  ) async {
+    try {
+      await coordinator.flushPendingLocalUpload(channel);
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[WaveformConfigSync] editor upload queued for retry: $error',
+      );
+      AppLogger().debug('$stackTrace');
     }
   }
 

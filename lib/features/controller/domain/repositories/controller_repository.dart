@@ -56,6 +56,12 @@ abstract class ControllerRepository {
     WaveformChannel channel,
     Object error,
   );
+  /// Stores a remote snapshot obtained while local editing is active. Its
+  /// final local-vs-remote decision must be deferred until editing ends.
+  Future<void> recordDeferredRemoteChannelCheck({
+    required WaveformChannel channel,
+    required WaveformConfigSnapshot remoteSnapshot,
+  });
 
   /// Discards remote-check data inherited from a previous authenticated
   /// session. Local slots and the local-upload outbox must remain intact.

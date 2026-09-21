@@ -9,6 +9,7 @@ import 'package:omao_app/core/router/route_names.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/storage/app_storage.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
+import '../../../../shared/widgets/omao_task_progress_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
@@ -16,6 +17,8 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
+import '../../application/services/waveform_config_editing_session.dart';
+import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
@@ -46,6 +49,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   bool _showTopGradient = false;
   bool _isConnectRequiredToastVisible = false;
   bool _isRemoteConfigDialogOpen = false;
+  late final WaveformConfigEditingSession _editingSession;
   Timer? _connectRequiredToastTimer;
   late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
 
@@ -53,6 +57,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _editingSession = ref.read(waveformConfigEditingSessionProvider);
+    _editingSession.addListener(_onEditingSessionChanged);
     _backgroundControlNotifier = ref.read(
       backgroundDeviceControlProvider.notifier,
     );
@@ -95,7 +101,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   Future<void> _offerPendingRemoteConfig() async {
     if (!mounted ||
         _isRemoteConfigDialogOpen ||
-        ref.read(waveformConfigEditingProvider) ||
+        _editingSession.isEditing ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
@@ -107,9 +113,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     try {
       final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
       final pending = await coordinator.pendingForController();
-      if (!mounted ||
-          pending.isEmpty ||
-          ref.read(waveformConfigEditingProvider)) {
+      if (!mounted || pending.isEmpty || _editingSession.isEditing) {
         return;
       }
       final names = pending
@@ -128,17 +132,44 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
         cancelSemanticsIdentifier: 'controller.remote-config.keep-local',
         confirmSemanticsIdentifier: 'controller.remote-config.use-cloud',
       );
-      if (!mounted || useCloud == null) {
+      if (!mounted || useCloud == null || _editingSession.isEditing) {
         return;
       }
-      if (useCloud) {
-        await coordinator.useCloud(pending);
-      } else {
-        await coordinator.keepLocal(pending);
+      final progress = showOmaoTaskProgressDialog(
+        context,
+        title: useCloud ? '正在同步云端配置' : '正在保存本地配置',
+        statusLabel: useCloud ? '正在获取最新配置，请稍候' : '正在同步最新本地配置，请稍候',
+        canCancel: false,
+        blockBackNavigation: true,
+      );
+      late final WaveformConfigResolutionResult result;
+      try {
+        result =
+            useCloud
+                ? await coordinator.useLatestCloud(
+                  pending.map((snapshot) => snapshot.channel),
+                )
+                : await coordinator.keepLatestLocal(
+                  pending.map((snapshot) => snapshot.channel),
+                );
+      } finally {
+        progress.close();
       }
       if (!mounted) return;
-      ref.invalidate(favoriteSlotsProvider);
-      ref.invalidate(waveformsProvider);
+      if (result.failed.isEmpty) {
+        TopBannerToast.show(context, message: '配置同步完成');
+      } else {
+        final labels = result.failed.keys
+            .map((channel) => channel == WaveformChannel.swing ? '摇摆' : '震动')
+            .join('、');
+        TopBannerToast.show(
+          context,
+          message:
+              result.succeeded.isEmpty
+                  ? '$labels 配置同步失败，已保留待重试'
+                  : '$labels 配置同步失败，其余配置已完成',
+        );
+      }
     } catch (error) {
       if (mounted) TopBannerToast.show(context, message: '配置同步失败，请稍后重试');
     } finally {
@@ -156,9 +187,15 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     });
   }
 
+  void _onEditingSessionChanged() {
+    if (!mounted || _editingSession.isEditing) return;
+    unawaited(_offerPendingRemoteConfig());
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _editingSession.removeListener(_onEditingSessionChanged);
     _connectRequiredToastTimer?.cancel();
     unawaited(_backgroundControlNotifier.disableSwitch());
     super.dispose();

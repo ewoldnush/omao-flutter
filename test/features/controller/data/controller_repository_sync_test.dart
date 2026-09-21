@@ -183,6 +183,150 @@ void main() {
       isNull,
     );
   });
+
+  test(
+    'controller.config.cloud-apply.commits-channel-atomically',
+    () async {
+      final oldId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'old slot',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final untouchedId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'not in favorites',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      await repository.setFavoriteSlot(
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: oldId,
+        ),
+      );
+      final remote = _completeSnapshot('cloud slot');
+      await repository.recordRemoteChannelCheck(
+        channel: WaveformChannel.swing,
+        remoteSnapshot: remote,
+        localHash: 'different',
+      );
+
+      expect(await repository.applyPendingRemoteChannelConfig(remote), isTrue);
+      expect(
+        (await repository.getLocalChannelConfigSnapshot(
+          WaveformChannel.swing,
+        )).hash,
+        remote.hash,
+      );
+      expect(await repository.getWaveformById(untouchedId), isNotNull);
+      expect(
+        await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.rejects-invalid-snapshot-without-write',
+    () async {
+      final localId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'local slot',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final localSlot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: localId,
+      );
+      await repository.setFavoriteSlot(localSlot);
+      final invalid = WaveformConfigSnapshot(
+        channel: WaveformChannel.swing,
+        slots: const [WaveformConfigSlotSnapshot.empty(0, 0)],
+      );
+
+      expect(
+        await repository.applyPendingRemoteChannelConfig(invalid),
+        isFalse,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [localSlot],
+      );
+    },
+  );
+
+  test('controller.config.cloud-apply.failure-rolls-back-channel', () async {
+    final oldId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: 'old slot',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      ),
+    );
+    final oldSlot = FavoriteSlot(
+      channel: WaveformChannel.swing,
+      page: 0,
+      index: 0,
+      waveformId: oldId,
+    );
+    await repository.setFavoriteSlot(oldSlot);
+    final remote = _completeSnapshot('must roll back');
+    await repository.recordRemoteChannelCheck(
+      channel: WaveformChannel.swing,
+      remoteSnapshot: remote,
+      localHash: 'different',
+    );
+    await database.db.customStatement('''
+      CREATE TRIGGER fail_remote_slot_replace
+      BEFORE INSERT ON favorite_slots
+      WHEN NEW.channel = 'swing'
+      BEGIN
+        SELECT RAISE(ABORT, 'injected favorite-slot failure');
+      END;
+    ''');
+
+    await expectLater(
+      repository.applyPendingRemoteChannelConfig(remote),
+      throwsA(isA<Object>()),
+    );
+
+    expect(await repository.getFavoriteSlotsByChannel(WaveformChannel.swing), [
+      oldSlot,
+    ]);
+    expect(
+      (await repository.getLocalChannelConfigSnapshot(
+        WaveformChannel.swing,
+      )).hash,
+      isNot(remote.hash),
+    );
+    expect(
+      await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
+      isNotNull,
+    );
+    expect(
+      (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).where((waveform) => waveform.name == 'must roll back'),
+      isEmpty,
+    );
+  });
 }
 
 WaveformConfigSnapshot _snapshot(String name) => WaveformConfigSnapshot(
@@ -192,4 +336,17 @@ WaveformConfigSnapshot _snapshot(String name) => WaveformConfigSnapshot(
       [1, 0, 0, 0, 0, 0, 0, 0],
     ]),
   ],
+);
+
+WaveformConfigSnapshot _completeSnapshot(String name) => WaveformConfigSnapshot(
+  channel: WaveformChannel.swing,
+  slots: List.generate(
+    12,
+    (flatIndex) =>
+        flatIndex == 0
+            ? WaveformConfigSlotSnapshot.custom(0, 0, name, const [
+              [1, 0, 0, 0, 0, 0, 0, 0],
+            ])
+            : WaveformConfigSlotSnapshot.empty(flatIndex ~/ 4, flatIndex % 4),
+  ),
 );

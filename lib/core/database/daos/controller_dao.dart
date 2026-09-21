@@ -243,12 +243,20 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     List<FavoriteSlotsCompanion> slots,
   ) async {
     await transaction(() async {
-      await (delete(favoriteSlots)
-        ..where((t) => t.channel.equals(channel))).go();
-      if (slots.isEmpty) return;
-      await batch((b) {
-        b.insertAll(favoriteSlots, slots);
-      });
+      await replaceFavoriteSlotsForChannelInTransaction(channel, slots);
+    });
+  }
+
+  /// Low-level replacement primitive for callers that already own the
+  /// surrounding transaction. Do not call this directly without one.
+  Future<void> replaceFavoriteSlotsForChannelInTransaction(
+    String channel,
+    List<FavoriteSlotsCompanion> slots,
+  ) async {
+    await (delete(favoriteSlots)..where((t) => t.channel.equals(channel))).go();
+    if (slots.isEmpty) return;
+    await batch((b) {
+      b.insertAll(favoriteSlots, slots);
     });
   }
 
