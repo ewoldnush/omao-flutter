@@ -237,6 +237,38 @@ void main() {
     expect(secondOffset, isNot(firstOffset));
   });
 
+  testWidgets('resonance.import.preview.shows-and-invokes-cancel', (
+    tester,
+  ) async {
+    final passwordController = TextEditingController();
+    addTearDown(passwordController.dispose);
+    var cancelCount = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ImportPreviewView(
+            state: ImportState(
+              status: ImportStatus.importing,
+              current: -1,
+              preview: _preview().copyWith(sourceType: ImportSourceType.zip),
+            ),
+            onReselect: () {},
+            onImport: () {},
+            onToggle: (_) {},
+            onSelectAll: () {},
+            onInvertSelection: () {},
+            passwordController: passwordController,
+            onZipPasswordChanged: (_) {},
+            onCancel: () => cancelCount++,
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('取消导入'));
+    expect(cancelCount, 1);
+  });
+
   testWidgets('resonance.import.preview.hides-footer-while-keyboard-is-open', (
     tester,
   ) async {

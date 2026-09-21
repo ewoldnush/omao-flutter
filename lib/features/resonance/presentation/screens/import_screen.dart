@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../application/providers/import_providers.dart';
 import '../widgets/import_instruction_sheet.dart';
 import 'import/import_preview_view.dart';
@@ -51,6 +52,21 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     _passwordController.clear();
     if (_useZipPassword) {
       setState(() => _useZipPassword = false);
+    }
+  }
+
+  Future<void> _confirmCancelImport() async {
+    final confirmed = await showOmaoConfirmDialog(
+      context,
+      title: '取消导入？',
+      message: '当前正在导入的文件将停止处理并清理，本次导入不会保存。',
+      cancelLabel: '取消导入',
+      confirmLabel: '继续导入',
+      cancelSemanticsIdentifier: 'resonance.import.cancel-confirm',
+      confirmSemanticsIdentifier: 'resonance.import.cancel-dismiss',
+    );
+    if (confirmed == false && mounted) {
+      await ref.read(importProgressNotifierProvider.notifier).cancelImport();
     }
   }
 
@@ -373,11 +389,10 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
           _clearZipPassword();
           await ref.read(importProgressNotifierProvider.notifier).reset();
         },
-        onImport:
-            () =>
-                ref
-                    .read(importProgressNotifierProvider.notifier)
-                    .importSelected(),
+        onImport: () {
+          FocusManager.instance.primaryFocus?.unfocus();
+          ref.read(importProgressNotifierProvider.notifier).importSelected();
+        },
         onToggle:
             (path) => ref
                 .read(importProgressNotifierProvider.notifier)
@@ -394,6 +409,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
             (password) => ref
                 .read(importProgressNotifierProvider.notifier)
                 .setZipPassword(password),
+        onCancel: () => _confirmCancelImport(),
       );
     }
 

@@ -37,6 +37,7 @@ enum ImportStatus {
   picking,
   preview,
   importing,
+  cancelling,
   coverMatching,
   coverMatchMedia,
   done,
@@ -193,6 +194,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
   ///
   /// 销毁阶段拿不到新的（见 [_cleanupImportTempArtifacts]），只能靠它兜底。
   ImportService? _cachedImportService;
+  ImportCancellationToken? _activeImportCancellation;
 
   bool _disposed = false;
 
@@ -381,6 +383,13 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
       }
     }
 
+    final cancellation = ImportCancellationToken();
+    _activeImportCancellation = cancellation;
+    final importPassword = state.zipPassword;
+    final passwordCheckStatus = state.zipPasswordCheckStatus;
+    ImportExecutionOutcome? outcome;
+    String? coverStagingDir;
+
     state = state.copyWith(
       status: ImportStatus.importing,
       current: 0,
@@ -393,11 +402,13 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
       final repo = ref.read(resonanceRepositoryProvider);
       final existingTitles = await repo.getAllEntryTitles();
 
-      final outcome = await importSvc.importPreview(
+      outcome = await importSvc.importPreview(
         preview,
         existingTitles: existingTitles,
         password: state.zipPassword,
+        cancellationToken: cancellation,
         onProgress: (current, total) {
+          if (cancellation.isCancelled || _disposed) return;
           state = state.copyWith(
             status: ImportStatus.importing,
             current: current,
@@ -406,20 +417,26 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         },
       );
 
-      final importedEntries = await _persistImportedItems(outcome.result);
+      cancellation.throwIfCancelled();
+      final execution = outcome;
+      final importedEntries = await _persistImportedItems(
+        execution.result,
+        cancellation: cancellation,
+      );
+      cancellation.throwIfCancelled();
       _preGenerateSignalFiles(
         importedEntries.map((entry) => entry.entryId).toList(),
       );
 
-      final shouldManualCoverMatch = outcome.coverMatchImagePaths.isNotEmpty;
+      final shouldManualCoverMatch = execution.coverMatchImagePaths.isNotEmpty;
 
-      String? coverStagingDir;
       List<ImportCoverImageItem> coverImages = const [];
       if (shouldManualCoverMatch) {
         final staged = await importSvc.stageCoverMatchImages(
-          outcome.coverMatchImagePaths,
+          execution.coverMatchImagePaths,
         );
         coverStagingDir = staged.directory.isEmpty ? null : staged.directory;
+        cancellation.throwIfCancelled();
         coverImages = staged.paths
             .map((path) => ImportCoverImageItem(id: path, path: path))
             .toList(growable: false);
@@ -427,14 +444,15 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
       await importSvc.cleanupImportArtifacts(
         preview: preview,
-        extractedDir: outcome.zipExtractedDir,
+        extractedDir: execution.zipExtractedDir,
       );
+      cancellation.throwIfCancelled();
 
       if (shouldManualCoverMatch) {
         state = _importState(
           status: ImportStatus.coverMatching,
           preview: preview,
-          result: outcome.result,
+          result: execution.result,
           zipPassword: state.zipPassword,
           coverStagingDir: coverStagingDir,
           coverImages: coverImages,
@@ -443,12 +461,41 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         return;
       }
 
-      state = _importState(status: ImportStatus.done, result: outcome.result);
+      state = _importState(status: ImportStatus.done, result: execution.result);
     } catch (e) {
       final importSvc = await _importService();
-      await importSvc.cleanupImportArtifacts(preview: preview);
+      await importSvc.cleanupImportArtifacts(
+        preview: preview,
+        extractedDir: outcome?.zipExtractedDir,
+        coverStagingDir: coverStagingDir,
+      );
+      if (e is ImportCancelledException || cancellation.isCancelled) {
+        if (!_disposed) {
+          state = _importState(
+            status: ImportStatus.preview,
+            preview: preview,
+            zipPassword: importPassword,
+            zipPasswordCheckStatus: passwordCheckStatus,
+          );
+        }
+        return;
+      }
       state = state.copyWith(status: ImportStatus.error, error: '$e');
+    } finally {
+      if (identical(_activeImportCancellation, cancellation)) {
+        _activeImportCancellation = null;
+      }
     }
+  }
+
+  Future<void> cancelImport() async {
+    final cancellation = _activeImportCancellation;
+    if (cancellation == null || cancellation.isCancelled) return;
+
+    cancellation.cancel();
+    state = state.copyWith(status: ImportStatus.cancelling, clearError: true);
+    final importSvc = _cachedImportService;
+    importSvc?.cancelActiveZipExtraction();
   }
 
   void openCoverMediaSelection(String coverId) {
@@ -563,15 +610,32 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
   }
 
   Future<List<ImportCoverMatchEntry>> _persistImportedItems(
-    ImportResult result,
-  ) async {
+    ImportResult result, {
+    required ImportCancellationToken cancellation,
+  }) async {
     final repo = ref.read(resonanceRepositoryProvider);
     final importDirectory = ref.read(fileManagerProvider).getImportDirectory();
     final resourceStorage = ResourceImportFileStorage();
     final importedEntryIds = <int>[];
     final coverEntries = <ImportCoverMatchEntry>[];
+    Future<void> rollbackCancelledPersistence() async {
+      for (final entryId in importedEntryIds) {
+        await repo.deleteEntryCompletely(entryId);
+        await _deleteDirectoryIfExists(
+          p.join(importDirectory, 'entries', entryId.toString()),
+        );
+      }
+      for (final item in result.succeeded) {
+        await _deleteFileIfExists(item.filePath);
+      }
+      ref.read(recentlyImportedEntryIdsProvider.notifier).state = const [];
+    }
 
     for (final item in result.succeeded) {
+      if (cancellation.isCancelled) {
+        await rollbackCancelledPersistence();
+        cancellation.throwIfCancelled();
+      }
       final entry = AudioEntry(
         id: 0,
         title: item.title,
@@ -585,6 +649,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
       final movedPaths = <String>[];
       try {
         entryId = await repo.insertEntry(entry);
+        cancellation.throwIfCancelled();
         final coverPath = await _moveInitialResource(
           sourcePath: item.coverPath,
           resourceType: 'cover',
@@ -593,10 +658,12 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
           storage: resourceStorage,
           movedPaths: movedPaths,
         );
+        cancellation.throwIfCancelled();
         if (coverPath != null) {
           await repo.updateEntry(
             entry.copyWith(id: entryId, coverPath: coverPath),
           );
+          cancellation.throwIfCancelled();
         }
 
         final subtitlePath = await _moveInitialResource(
@@ -607,6 +674,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
           storage: resourceStorage,
           movedPaths: movedPaths,
         );
+        cancellation.throwIfCancelled();
         if (subtitlePath != null) {
           final ext = subtitlePath.split('.').last.toLowerCase();
           final format =
@@ -621,6 +689,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
               format: format,
             ),
           );
+          cancellation.throwIfCancelled();
         }
 
         final signalPath = await _moveInitialResource(
@@ -631,8 +700,10 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
           storage: resourceStorage,
           movedPaths: movedPaths,
         );
+        cancellation.throwIfCancelled();
         if (signalPath != null) {
           await repo.insertSignalFile(entryId, signalPath);
+          cancellation.throwIfCancelled();
         }
 
         final scriptPath = await _moveInitialResource(
@@ -643,15 +714,23 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
           storage: resourceStorage,
           movedPaths: movedPaths,
         );
+        cancellation.throwIfCancelled();
         if (scriptPath != null) {
           await repo.insertScriptFile(entryId, scriptPath);
+          cancellation.throwIfCancelled();
         }
       } catch (_) {
         if (entryId != null) {
           await repo.deleteEntryCompletely(entryId);
+          await _deleteDirectoryIfExists(
+            p.join(importDirectory, 'entries', entryId.toString()),
+          );
         }
         for (final path in movedPaths) {
           await _deleteFileIfExists(path);
+        }
+        if (cancellation.isCancelled) {
+          await rollbackCancelledPersistence();
         }
         rethrow;
       }
@@ -664,6 +743,11 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
           artist: item.artist,
         ),
       );
+    }
+
+    if (cancellation.isCancelled) {
+      await rollbackCancelledPersistence();
+      cancellation.throwIfCancelled();
     }
 
     ref.read(recentlyImportedEntryIdsProvider.notifier).state =
@@ -762,6 +846,15 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
       final file = File(path);
       if (await file.exists()) {
         await file.delete();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _deleteDirectoryIfExists(String path) async {
+    try {
+      final directory = Directory(path);
+      if (await directory.exists()) {
+        await directory.delete(recursive: true);
       }
     } catch (_) {}
   }

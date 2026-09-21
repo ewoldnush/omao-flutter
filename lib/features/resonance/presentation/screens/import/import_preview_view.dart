@@ -25,6 +25,7 @@ class ImportPreviewView extends StatelessWidget {
     required this.onInvertSelection,
     required this.passwordController,
     required this.onZipPasswordChanged,
+    this.onCancel,
     this.keyboardVisible = false,
   });
 
@@ -36,12 +37,16 @@ class ImportPreviewView extends StatelessWidget {
   final VoidCallback onInvertSelection;
   final TextEditingController passwordController;
   final ValueChanged<String> onZipPasswordChanged;
+  final VoidCallback? onCancel;
   final bool keyboardVisible;
 
   @override
   Widget build(BuildContext context) {
     final preview = state.preview!;
-    final importing = state.status == ImportStatus.importing;
+    final importing =
+        state.status == ImportStatus.importing ||
+        state.status == ImportStatus.cancelling;
+    final cancelling = state.status == ImportStatus.cancelling;
     final requiresZipPassword = preview.requiresZipPassword;
     final passwordCheck = state.zipPasswordCheckStatus;
     final passwordChecking = passwordCheck == ZipPasswordCheckStatus.checking;
@@ -189,7 +194,9 @@ class ImportPreviewView extends StatelessWidget {
                 const _ImportBusyProgressBar(),
                 const SizedBox(height: 8),
                 Text(
-                  state.current < 0
+                  cancelling
+                      ? '正在取消导入并清理文件...'
+                      : state.current < 0
                       ? '正在解压...'
                       : state.total == 0
                       ? '准备中...'
@@ -218,7 +225,26 @@ class ImportPreviewView extends StatelessWidget {
             },
           ),
         ),
-        if (!keyboardVisible)
+        if (!keyboardVisible && importing)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: cancelling ? null : onCancel,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFB42318),
+                  side: const BorderSide(color: Color(0xFFF1B7B2)),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+                child: Text(cancelling ? '正在取消...' : '取消导入'),
+              ),
+            ),
+          )
+        else if (!keyboardVisible)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
             child: Row(

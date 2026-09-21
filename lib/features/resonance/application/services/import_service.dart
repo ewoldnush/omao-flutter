@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -26,6 +27,30 @@ import 'zip_password_verifier.dart';
 /// Callback for reporting import progress: (current, total).
 typedef ImportProgressCallback = void Function(int current, int total);
 typedef MediaDurationResolver = Future<int> Function(String filePath);
+
+/// Cooperative cancellation shared by the import coordinator and service.
+///
+/// Native media extraction cannot be interrupted by Dart while a platform call
+/// is in flight. Every await boundary in the Dart import pipeline checks this
+/// token, so cancellation stops the next safe step and triggers cleanup.
+class ImportCancellationToken {
+  bool _isCancelled = false;
+
+  bool get isCancelled => _isCancelled;
+
+  void cancel() => _isCancelled = true;
+
+  void throwIfCancelled() {
+    if (_isCancelled) throw const ImportCancelledException();
+  }
+}
+
+class ImportCancelledException implements Exception {
+  const ImportCancelledException();
+
+  @override
+  String toString() => 'ImportCancelledException';
+}
 
 /// 导入执行结果（含封面匹配阶段所需的图片路径）。
 class ImportExecutionOutcome {
@@ -86,6 +111,7 @@ class ImportService {
   final AudioEmbeddedLyricsExtractor _audioEmbeddedLyricsExtractor;
   final MediaDurationResolver _mediaDurationResolver;
   final ZipPasswordVerifier _zipPasswordVerifier;
+  _ActiveZipWorker? _activeZipWorker;
 
   ImportService({
     required String importDirectory,
@@ -117,6 +143,10 @@ class ImportService {
             zipPath: preview.archivePath!,
             password: password,
           );
+
+  /// Stops the active ZIP worker immediately. The caller must still await the
+  /// import future, which owns cleanup of its temporary directory.
+  void cancelActiveZipExtraction() => _activeZipWorker?.cancel();
 
   static Future<int> _readMediaDuration(String filePath) async {
     final player = AudioPlayer();
@@ -364,7 +394,10 @@ class ImportService {
     ImportProgressCallback? onProgress,
     List<String>? existingTitles,
     String? password,
+    ImportCancellationToken? cancellationToken,
   }) async {
+    final cancellation = cancellationToken ?? ImportCancellationToken();
+    final createdImportPaths = <String>{};
     if (preview.selectedPaths.isEmpty) {
       throw Exception('请先选择需要导入的文件');
     }
@@ -377,6 +410,7 @@ class ImportService {
     List<String> paths;
     String? tempDir;
     try {
+      cancellation.throwIfCancelled();
       if (preview.sourceType == ImportSourceType.zip &&
           preview.extractedDir == null &&
           preview.archivePath != null) {
@@ -387,7 +421,9 @@ class ImportService {
           preview.archivePath!,
           password: password,
           allowedNames: allowedNames,
+          cancellation: cancellation,
         );
+        cancellation.throwIfCancelled();
         tempDir = extracted.directory;
         paths = extracted.paths;
       } else {
@@ -440,6 +476,7 @@ class ImportService {
       }
 
       for (var i = 0; i < mediaFiles.length; i++) {
+        cancellation.throwIfCancelled();
         final mediaPath = mediaFiles[i];
         onProgress?.call(i + 1, mediaFiles.length);
 
@@ -450,6 +487,8 @@ class ImportService {
           usedTitles.add(title);
 
           final destPath = await _importMediaFile(mediaPath, rawTitle);
+          createdImportPaths.add(destPath);
+          cancellation.throwIfCancelled();
           const mediaType = 'audio';
 
           final matchedSubtitle = _takeBestMatch(
@@ -484,6 +523,8 @@ class ImportService {
 
           if (matchedSubtitle != null) {
             subtitleDest = await _copyToImportDir(matchedSubtitle);
+            createdImportPaths.add(subtitleDest);
+            cancellation.throwIfCancelled();
           }
           if (matchedCover != null) {
             // Keep the ZIP-temp source until the manual cover-match stage has
@@ -494,17 +535,25 @@ class ImportService {
               matchedCover,
               preserveSource: true,
             );
+            createdImportPaths.add(coverDest);
+            cancellation.throwIfCancelled();
           } else {
             coverDest = await _extractEmbeddedCoverIfAvailable(
               audioPath: destPath,
               rawTitle: rawTitle,
             );
+            if (coverDest != null) createdImportPaths.add(coverDest);
+            cancellation.throwIfCancelled();
           }
           if (matchedScript != null) {
             scriptDest = await _copyToImportDir(matchedScript);
+            createdImportPaths.add(scriptDest);
+            cancellation.throwIfCancelled();
           }
           if (matchedSignal != null) {
             signalDest = await _copyToImportDir(matchedSignal);
+            createdImportPaths.add(signalDest);
+            cancellation.throwIfCancelled();
           }
 
           // Try to read audio duration
@@ -513,6 +562,7 @@ class ImportService {
           int durationMs = 0;
           try {
             durationMs = await _mediaDurationResolver(destPath);
+            cancellation.throwIfCancelled();
           } catch (error) {
             throw Exception(_normalizeMediaProbeError(error, destPath));
           }
@@ -520,6 +570,7 @@ class ImportService {
           final embeddedMetadata = await _extractEmbeddedMetadataIfAvailable(
             audioPath: destPath,
           );
+          cancellation.throwIfCancelled();
           artist = embeddedMetadata?.artist;
           album = embeddedMetadata?.album;
 
@@ -527,6 +578,7 @@ class ImportService {
             final embeddedLyrics = await _extractEmbeddedLyricsIfAvailable(
               audioPath: destPath,
             );
+            cancellation.throwIfCancelled();
             if (embeddedLyrics?.timedLyrics != null) {
               subtitleDest = await _writeGeneratedTextResource(
                 rawTitle: rawTitle,
@@ -534,6 +586,7 @@ class ImportService {
                 extension: '.lrc',
                 content: embeddedLyrics!.timedLyrics!,
               );
+              createdImportPaths.add(subtitleDest);
             } else if (scriptDest == null &&
                 embeddedLyrics?.plainLyrics != null) {
               scriptDest = await _writeGeneratedTextResource(
@@ -542,7 +595,9 @@ class ImportService {
                 extension: '.txt',
                 content: embeddedLyrics!.plainLyrics!,
               );
+              createdImportPaths.add(scriptDest);
             }
+            cancellation.throwIfCancelled();
           }
 
           // LRC metadata tags are a fallback only. We don't override the
@@ -576,6 +631,7 @@ class ImportService {
             ),
           );
         } catch (e) {
+          if (e is ImportCancelledException) rethrow;
           failed.add(
             ImportFailure(
               fileName: p.basename(mediaPath),
@@ -597,6 +653,8 @@ class ImportService {
                   : const <String>[])
               : _collectCoverImagePaths(paths);
 
+      cancellation.throwIfCancelled();
+
       return ImportExecutionOutcome(
         result: ImportResult(succeeded: succeeded, failed: failed),
         zipExtractedDir: tempDir,
@@ -604,6 +662,11 @@ class ImportService {
       );
     } catch (error) {
       await deleteDirectoryIfExists(tempDir);
+      if (cancellation.isCancelled) {
+        for (final path in createdImportPaths) {
+          await deleteFileIfExists(path);
+        }
+      }
       rethrow;
     }
   }
@@ -884,17 +947,21 @@ class ImportService {
     String zipPath, {
     String? password,
     required Set<String> allowedNames,
+    required ImportCancellationToken cancellation,
   }) async {
+    cancellation.throwIfCancelled();
     final extractDir = await Directory.systemTemp.createTemp(
       ImportTempArtifacts.zipExtractPrefix,
     );
 
     try {
+      cancellation.throwIfCancelled();
       return await _extractZipInto(
         extractDir,
         zipPath,
         password: password,
         allowedNames: allowedNames,
+        cancellation: cancellation,
       );
     } catch (_) {
       // Clean up temp directory on any failure to avoid disk leaks.
@@ -910,7 +977,9 @@ class ImportService {
     String zipPath, {
     String? password,
     required Set<String> allowedNames,
+    required ImportCancellationToken cancellation,
   }) async {
+    cancellation.throwIfCancelled();
     // Pre-check: warn if free disk space is dangerously low
     final zipSize = await File(zipPath).length();
     final stat = await FileStat.stat(extractDir.path);
@@ -995,12 +1064,11 @@ class ImportService {
       );
     }
 
-    final extractedPaths = await Isolate.run(
-      () => _extractZipEntriesInWorker(
-        zipPath: zipPath,
-        password: password,
-        outputPathsByOffset: outputPathsByOffset,
-      ),
+    final extractedPaths = await _runZipWorker(
+      zipPath: zipPath,
+      password: password,
+      outputPathsByOffset: outputPathsByOffset,
+      cancellation: cancellation,
     );
 
     if (extractedPaths.isEmpty) {
@@ -1008,6 +1076,66 @@ class ImportService {
     }
 
     return (directory: extractDir.path, paths: extractedPaths);
+  }
+
+  Future<List<String>> _runZipWorker({
+    required String zipPath,
+    required String? password,
+    required Map<int, String> outputPathsByOffset,
+    required ImportCancellationToken cancellation,
+  }) async {
+    cancellation.throwIfCancelled();
+    final resultPort = ReceivePort();
+    final errorPort = ReceivePort();
+    final completion = Completer<List<String>>();
+    final worker = _ActiveZipWorker(completion);
+    _activeZipWorker = worker;
+
+    late final StreamSubscription<Object?> resultSubscription;
+    late final StreamSubscription<Object?> errorSubscription;
+    void closePorts() {
+      resultSubscription.cancel();
+      errorSubscription.cancel();
+      resultPort.close();
+      errorPort.close();
+    }
+
+    resultSubscription = resultPort.listen((message) {
+      if (completion.isCompleted) return;
+      if (message is List) {
+        completion.complete(message.cast<String>());
+      } else if (message is Map && message['error'] != null) {
+        completion.completeError(Exception('ZIP 解压失败: ${message['error']}'));
+      } else {
+        completion.completeError(Exception('ZIP 解压 worker 返回了无效结果'));
+      }
+    });
+    errorSubscription = errorPort.listen((message) {
+      if (!completion.isCompleted) {
+        completion.completeError(Exception('ZIP 解压失败: $message'));
+      }
+    });
+
+    try {
+      worker.isolate = await Isolate.spawn<Map<String, Object?>>(
+        _zipWorkerEntrypoint,
+        {
+          'resultPort': resultPort.sendPort,
+          'zipPath': zipPath,
+          'password': password,
+          'outputPathsByOffset': outputPathsByOffset,
+        },
+        onError: errorPort.sendPort,
+        errorsAreFatal: true,
+      );
+      if (cancellation.isCancelled) worker.cancel();
+      return await completion.future;
+    } finally {
+      if (identical(_activeZipWorker, worker)) {
+        _activeZipWorker = null;
+      }
+      closePorts();
+    }
   }
 
   ImportPreview _buildPreview(
@@ -1323,9 +1451,40 @@ class ImportService {
   Set<String> get signalExtensions => _signalExtensions;
 }
 
+class _ActiveZipWorker {
+  _ActiveZipWorker(this._completion);
+
+  final Completer<List<String>> _completion;
+  Isolate? isolate;
+
+  void cancel() {
+    isolate?.kill(priority: Isolate.immediate);
+    if (!_completion.isCompleted) {
+      _completion.completeError(const ImportCancelledException());
+    }
+  }
+}
+
 /// Runs outside the UI isolate. The archive package's ZIP decoding APIs are
 /// synchronous, so keeping all of the entry reads and decompression here is
 /// essential to prevent large selected files from blocking rendering.
+void _zipWorkerEntrypoint(Map<String, Object?> request) {
+  final resultPort = request['resultPort']! as SendPort;
+  try {
+    final outputPathsByOffset = Map<int, String>.from(
+      request['outputPathsByOffset']! as Map,
+    );
+    final paths = _extractZipEntriesInWorker(
+      zipPath: request['zipPath']! as String,
+      password: request['password'] as String?,
+      outputPathsByOffset: outputPathsByOffset,
+    );
+    resultPort.send(paths);
+  } catch (error) {
+    resultPort.send({'error': '$error'});
+  }
+}
+
 List<String> _extractZipEntriesInWorker({
   required String zipPath,
   required String? password,
