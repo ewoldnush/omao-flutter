@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/resonance/application/models/import_preview.dart';
 import 'package:omao_app/features/resonance/application/providers/import_providers.dart';
+import 'package:omao_app/features/resonance/application/services/zip_password_verifier.dart';
 import 'package:omao_app/features/resonance/presentation/screens/import/import_preview_view.dart';
 
 void main() {
@@ -9,6 +10,8 @@ void main() {
     tester,
   ) async {
     var preview = _preview();
+    final passwordController = TextEditingController();
+    addTearDown(passwordController.dispose);
 
     Future<void> pump() => tester.pumpWidget(
       MaterialApp(
@@ -56,6 +59,9 @@ void main() {
                         .toList(),
               );
             },
+            passwordController: passwordController,
+            onZipPasswordChanged: (_) {},
+            onVerifyZipPassword: () {},
           ),
         ),
       ),
@@ -76,6 +82,125 @@ void main() {
     await pump();
     expect(find.text('已选 1/3'), findsOneWidget);
   });
+
+  testWidgets('resonance.import.zip.preview.password-required-guides-entry', (
+    tester,
+  ) async {
+    final passwordController = TextEditingController();
+    addTearDown(passwordController.dispose);
+    var importCount = 0;
+    var verifyCount = 0;
+
+    Future<void> pump(String? password, ZipPasswordCheckStatus checkStatus) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ImportPreviewView(
+                state: ImportState(
+                  status: ImportStatus.preview,
+                  zipPassword: password,
+                  zipPasswordCheckStatus: checkStatus,
+                  preview: _preview().copyWith(
+                    sourceType: ImportSourceType.zip,
+                    archivePath: '/tmp/protected.zip',
+                    requiresZipPassword: true,
+                  ),
+                ),
+                onReselect: () {},
+                onImport: () => importCount++,
+                onToggle: (_) {},
+                onSelectAll: () {},
+                onInvertSelection: () {},
+                passwordController: passwordController,
+                onZipPasswordChanged: (_) {},
+                onVerifyZipPassword: () => verifyCount++,
+              ),
+            ),
+          ),
+        );
+
+    await pump(null, ZipPasswordCheckStatus.unchecked);
+    expect(find.text('该压缩包受密码保护'), findsOneWidget);
+    expect(find.bySemanticsLabel('压缩包密码'), findsOneWidget);
+    expect(find.byType(ElevatedButton), findsOneWidget);
+    expect(
+      tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
+      isNull,
+    );
+
+    await pump('secret', ZipPasswordCheckStatus.unchecked);
+    await tester.tap(find.text('验证密码'));
+    expect(verifyCount, 1);
+    expect(
+      tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
+      isNull,
+    );
+
+    await pump('wrong', ZipPasswordCheckStatus.rejected);
+    expect(find.text('密码错误，请重新输入后验证。'), findsOneWidget);
+    expect(
+      tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
+      isNull,
+    );
+
+    await pump('secret', ZipPasswordCheckStatus.accepted);
+    expect(
+      tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.text('开始导入'));
+    expect(importCount, 1);
+
+    await pump('unknown', ZipPasswordCheckStatus.unsupported);
+    expect(find.text('当前格式无法快速验证，将在导入时最终确认。'), findsOneWidget);
+    expect(
+      tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets(
+    'resonance.import.preview.extraction-progress-is-visibly-moving',
+    (tester) async {
+      final passwordController = TextEditingController();
+      addTearDown(passwordController.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ImportPreviewView(
+              state: ImportState(
+                status: ImportStatus.importing,
+                current: -1,
+                total: 0,
+                preview: _preview().copyWith(sourceType: ImportSourceType.zip),
+              ),
+              onReselect: () {},
+              onImport: () {},
+              onToggle: (_) {},
+              onSelectAll: () {},
+              onInvertSelection: () {},
+              passwordController: passwordController,
+              onZipPasswordChanged: (_) {},
+              onVerifyZipPassword: () {},
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('正在解压...'), findsOneWidget);
+      expect(find.bySemanticsLabel('导入处理中，请稍候'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      final segment = find.byKey(
+        const ValueKey('resonance.import.busy-progress.segment'),
+      );
+      final firstOffset =
+          tester.widget<Transform>(segment).transform.getTranslation().x;
+      await tester.pump(const Duration(milliseconds: 400));
+      final secondOffset =
+          tester.widget<Transform>(segment).transform.getTranslation().x;
+      expect(secondOffset, isNot(firstOffset));
+    },
+  );
 }
 
 ImportPreview _preview() => const ImportPreview(

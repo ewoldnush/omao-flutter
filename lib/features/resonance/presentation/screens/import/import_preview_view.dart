@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 import '../../../../../core/theme/app_colors.dart';
 import '../../../application/models/import_preview.dart';
 import '../../../application/providers/import_providers.dart';
+import '../../../application/services/zip_password_verifier.dart';
+
+String _passwordHint(ZipPasswordCheckStatus status) => switch (status) {
+  ZipPasswordCheckStatus.accepted => '密码预检通过；导入时仍会最终验证。',
+  ZipPasswordCheckStatus.rejected => '密码错误，请重新输入后验证。',
+  ZipPasswordCheckStatus.unsupported => '当前格式无法快速验证，将在导入时最终确认。',
+  _ => '请输入密码并验证后导入。',
+};
 
 /// ZIP 文件预览界面 + 选择列表。
 class ImportPreviewView extends StatelessWidget {
@@ -14,6 +22,9 @@ class ImportPreviewView extends StatelessWidget {
     required this.onToggle,
     required this.onSelectAll,
     required this.onInvertSelection,
+    required this.passwordController,
+    required this.onZipPasswordChanged,
+    required this.onVerifyZipPassword,
   });
 
   final ImportState state;
@@ -22,11 +33,22 @@ class ImportPreviewView extends StatelessWidget {
   final ValueChanged<String> onToggle;
   final VoidCallback onSelectAll;
   final VoidCallback onInvertSelection;
+  final TextEditingController passwordController;
+  final ValueChanged<String> onZipPasswordChanged;
+  final VoidCallback onVerifyZipPassword;
 
   @override
   Widget build(BuildContext context) {
     final preview = state.preview!;
     final importing = state.status == ImportStatus.importing;
+    final requiresZipPassword = preview.requiresZipPassword;
+    final passwordMissing =
+        requiresZipPassword &&
+        (state.zipPassword == null || state.zipPassword!.isEmpty);
+    final passwordCheck = state.zipPasswordCheckStatus;
+    final passwordReady =
+        passwordCheck == ZipPasswordCheckStatus.accepted ||
+        passwordCheck == ZipPasswordCheckStatus.unsupported;
 
     return Column(
       key: ValueKey('preview-${preview.sourceType.name}'),
@@ -53,7 +75,10 @@ class ImportPreviewView extends StatelessWidget {
                   if (!importing) ...[
                     ImportSelectActionChip(label: '全选', onTap: onSelectAll),
                     const SizedBox(width: 6),
-                    ImportSelectActionChip(label: '反选', onTap: onInvertSelection),
+                    ImportSelectActionChip(
+                      label: '反选',
+                      onTap: onInvertSelection,
+                    ),
                     const SizedBox(width: 6),
                   ],
                   Container(
@@ -84,18 +109,96 @@ class ImportPreviewView extends StatelessWidget {
                   color: AppColors.textSecondary,
                 ),
               ),
+              if (requiresZipPassword) ...[
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF4E5),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFF0C37B)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '该压缩包受密码保护',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF8A5300),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _passwordHint(passwordCheck),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF8A5300),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Semantics(
+                              textField: true,
+                              label: '压缩包密码',
+                              identifier:
+                                  'resonance.import.preview.zip-password',
+                              obscured: true,
+                              excludeSemantics: true,
+                              child: TextField(
+                                controller: passwordController,
+                                enabled: !importing,
+                                obscureText: true,
+                                onChanged: onZipPasswordChanged,
+                                decoration: InputDecoration(
+                                  hintText: '输入压缩包密码',
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: BorderSide.none,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed:
+                                importing ||
+                                        passwordMissing ||
+                                        passwordCheck ==
+                                            ZipPasswordCheckStatus.checking
+                                    ? null
+                                    : onVerifyZipPassword,
+                            child: Text(
+                              passwordCheck == ZipPasswordCheckStatus.checking
+                                  ? '验证中'
+                                  : '验证密码',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (importing) ...[
                 const SizedBox(height: 16),
-                LinearProgressIndicator(
-                  value:
-                      state.current < 0 || state.total == 0
-                          ? null
-                          : state.current / state.total,
-                  minHeight: 8,
-                  borderRadius: BorderRadius.circular(10),
-                  color: AppColors.primary,
-                  backgroundColor: const Color(0xFFE2D8F1),
-                ),
+                if (state.current < 0 || state.total == 0)
+                  const _ImportBusyProgressBar()
+                else
+                  LinearProgressIndicator(
+                    value: state.current / state.total,
+                    minHeight: 8,
+                    borderRadius: BorderRadius.circular(10),
+                    color: AppColors.primary,
+                    backgroundColor: const Color(0xFFE2D8F1),
+                  ),
                 const SizedBox(height: 8),
                 Text(
                   state.current < 0
@@ -155,15 +258,25 @@ class ImportPreviewView extends StatelessWidget {
                     button: true,
                     label: '开始导入',
                     identifier: 'resonance.import.confirm',
-                    enabled: !(importing || !preview.hasSelectedMedia),
+                    enabled:
+                        !(importing ||
+                            !preview.hasSelectedMedia ||
+                            passwordMissing ||
+                            !passwordReady),
                     onTap:
-                        importing || !preview.hasSelectedMedia
+                        importing ||
+                                !preview.hasSelectedMedia ||
+                                passwordMissing ||
+                                !passwordReady
                             ? null
                             : onImport,
                     child: ExcludeSemantics(
                       child: ElevatedButton(
                         onPressed:
-                            importing || !preview.hasSelectedMedia
+                            importing ||
+                                    !preview.hasSelectedMedia ||
+                                    passwordMissing ||
+                                    !passwordReady
                                 ? null
                                 : onImport,
                         style: ElevatedButton.styleFrom(
@@ -187,6 +300,84 @@ class ImportPreviewView extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// A deliberately obvious indeterminate progress bar for archive extraction
+/// and setup phases where a reliable percentage is not available yet.
+class _ImportBusyProgressBar extends StatefulWidget {
+  const _ImportBusyProgressBar();
+
+  @override
+  State<_ImportBusyProgressBar> createState() => _ImportBusyProgressBarState();
+}
+
+class _ImportBusyProgressBarState extends State<_ImportBusyProgressBar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '导入处理中，请稍候',
+      liveRegion: true,
+      child: SizedBox(
+        height: 8,
+        width: double.infinity,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const segmentFraction = 0.34;
+              final segmentWidth = constraints.maxWidth * segmentFraction;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  const ColoredBox(color: Color(0xFFE2D8F1)),
+                  AnimatedBuilder(
+                    animation: _controller,
+                    builder: (context, child) {
+                      final travel = constraints.maxWidth + segmentWidth;
+                      final offset = -segmentWidth + travel * _controller.value;
+                      return Transform.translate(
+                        key: const ValueKey(
+                          'resonance.import.busy-progress.segment',
+                        ),
+                        offset: Offset(offset, 0),
+                        child: child,
+                      );
+                    },
+                    child: SizedBox(
+                      width: segmentWidth,
+                      child: const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Color(0xFF8D61D7),
+                              AppColors.primary,
+                              Color(0xFFB99AEE),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
     );
   }
 }

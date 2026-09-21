@@ -56,6 +56,14 @@ void main() {
         await File('${directory.path}/imports/skipped.mp3').exists(),
         isFalse,
       );
+      expect(
+        await File('${outcome.zipExtractedDir}/skipped.mp3').exists(),
+        isFalse,
+      );
+      expect(
+        await File('${outcome.zipExtractedDir}/skipped.srt').exists(),
+        isFalse,
+      );
 
       await service.cleanupImportArtifacts(
         extractedDir: outcome.zipExtractedDir,
@@ -96,10 +104,7 @@ void main() {
       Archive()..addFile(ArchiveFile('encrypted.mp3', 3, [1, 2, 3])),
       password: 'correct',
     );
-    final encryptedPreview = await service.prepareZipPreview(
-      encryptedZip.path,
-      password: 'correct',
-    );
+    final encryptedPreview = await service.prepareZipPreview(encryptedZip.path);
     final beforeFailure = await _zipTempDirectories();
     await expectLater(
       service.importPreview(encryptedPreview, password: 'wrong'),

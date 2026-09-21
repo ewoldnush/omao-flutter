@@ -47,6 +47,13 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     }
   }
 
+  void _clearZipPassword() {
+    _passwordController.clear();
+    if (_useZipPassword) {
+      setState(() => _useZipPassword = false);
+    }
+  }
+
   void _openMediaSearch() {
     setState(() => _showMediaSearchBar = true);
   }
@@ -291,12 +298,14 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                 ref
                     .read(importProgressNotifierProvider.notifier)
                     .reopenCoverMatching(),
-        onImportAgain:
-            () =>
-                ref
-                    .read(importProgressNotifierProvider.notifier)
-                    .finishImportSession(),
+        onImportAgain: () async {
+          _clearZipPassword();
+          await ref
+              .read(importProgressNotifierProvider.notifier)
+              .finishImportSession();
+        },
         onFinish: () async {
+          _clearZipPassword();
           await ref
               .read(importProgressNotifierProvider.notifier)
               .finishImportSession();
@@ -352,6 +361,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       return ImportPreviewView(
         state: importState,
         onReselect: () async {
+          _clearZipPassword();
           await ref.read(importProgressNotifierProvider.notifier).reset();
         },
         onImport:
@@ -370,6 +380,16 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                 ref
                     .read(importProgressNotifierProvider.notifier)
                     .invertSelection(),
+        passwordController: _passwordController,
+        onZipPasswordChanged:
+            (password) => ref
+                .read(importProgressNotifierProvider.notifier)
+                .setZipPassword(password),
+        onVerifyZipPassword:
+            () =>
+                ref
+                    .read(importProgressNotifierProvider.notifier)
+                    .precheckZipPassword(),
       );
     }
 

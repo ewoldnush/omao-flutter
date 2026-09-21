@@ -14,6 +14,7 @@ import '../../domain/models/import_result.dart';
 import '../../domain/models/subtitle.dart';
 import '../services/import_service.dart';
 import '../services/resource_import_file_storage.dart';
+import '../services/zip_password_verifier.dart';
 import 'audio_analysis_providers.dart';
 import 'player_providers.dart';
 import 'resonance_providers.dart';
@@ -51,6 +52,7 @@ class ImportState {
     this.current = 0,
     this.total = 0,
     this.zipPassword,
+    this.zipPasswordCheckStatus = ZipPasswordCheckStatus.notRequired,
     this.coverStagingDir,
     this.coverImages = const [],
     this.importedEntries = const [],
@@ -66,6 +68,7 @@ class ImportState {
   final int current;
   final int total;
   final String? zipPassword;
+  final ZipPasswordCheckStatus zipPasswordCheckStatus;
 
   /// 封面手动匹配暂存目录（`omao_cover_staging_*`），会话结束后删除。
   final String? coverStagingDir;
@@ -91,6 +94,7 @@ class ImportState {
     int? total,
     String? zipPassword,
     bool clearZipPassword = false,
+    ZipPasswordCheckStatus? zipPasswordCheckStatus,
     String? coverStagingDir,
     bool clearCoverStagingDir = false,
     List<ImportCoverImageItem>? coverImages,
@@ -110,6 +114,8 @@ class ImportState {
       current: current ?? this.current,
       total: total ?? this.total,
       zipPassword: clearZipPassword ? null : (zipPassword ?? this.zipPassword),
+      zipPasswordCheckStatus:
+          zipPasswordCheckStatus ?? this.zipPasswordCheckStatus,
       coverStagingDir:
           clearCoverStagingDir
               ? null
@@ -156,6 +162,8 @@ ImportState _importState({
   int current = 0,
   int total = 0,
   String? zipPassword,
+  ZipPasswordCheckStatus zipPasswordCheckStatus =
+      ZipPasswordCheckStatus.notRequired,
   String? coverStagingDir,
   List<ImportCoverImageItem> coverImages = const [],
   List<ImportCoverMatchEntry> importedEntries = const [],
@@ -170,6 +178,7 @@ ImportState _importState({
   current: current,
   total: total,
   zipPassword: zipPassword,
+  zipPasswordCheckStatus: zipPasswordCheckStatus,
   coverStagingDir: coverStagingDir,
   coverImages: coverImages,
   importedEntries: importedEntries,
@@ -250,18 +259,47 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         return;
       }
 
-      final preview = await importSvc.prepareZipPreview(
-        zipPath,
-        password: zipPassword,
-      );
+      final preview = await importSvc.prepareZipPreview(zipPath);
       state = _importState(
         status: ImportStatus.preview,
         preview: preview,
         zipPassword: zipPassword,
+        zipPasswordCheckStatus:
+            preview.requiresZipPassword
+                ? ZipPasswordCheckStatus.unchecked
+                : ZipPasswordCheckStatus.notRequired,
       );
     } catch (e) {
       state = _importState(status: ImportStatus.error, error: '$e');
     }
+  }
+
+  void setZipPassword(String password) {
+    final normalized = password.trim();
+    state = state.copyWith(
+      zipPassword: normalized.isEmpty ? null : normalized,
+      clearZipPassword: normalized.isEmpty,
+      clearError: true,
+      zipPasswordCheckStatus:
+          state.preview?.requiresZipPassword == true
+              ? ZipPasswordCheckStatus.unchecked
+              : ZipPasswordCheckStatus.notRequired,
+    );
+  }
+
+  Future<void> precheckZipPassword() async {
+    final preview = state.preview;
+    final password = state.zipPassword;
+    if (preview == null || password == null || password.isEmpty) return;
+    state = state.copyWith(
+      zipPasswordCheckStatus: ZipPasswordCheckStatus.checking,
+    );
+    final result = await (await _importService()).precheckZipPassword(
+      preview: preview,
+      password: password,
+    );
+    if (state.preview != preview || state.zipPassword != password) return;
+    state = state.copyWith(zipPasswordCheckStatus: result.status);
   }
 
   void togglePreviewSelection(String path) {
@@ -318,6 +356,19 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     final preview = state.preview;
     if (preview == null) {
       state = _importState(status: ImportStatus.error, error: '没有可导入的预览内容');
+      return;
+    }
+
+    if (preview.requiresZipPassword &&
+        (state.zipPassword == null ||
+            state.zipPassword!.isEmpty ||
+            (state.zipPasswordCheckStatus != ZipPasswordCheckStatus.accepted &&
+                state.zipPasswordCheckStatus !=
+                    ZipPasswordCheckStatus.unsupported))) {
+      state = state.copyWith(
+        status: ImportStatus.preview,
+        error: '该压缩包受密码保护，请输入密码后再导入',
+      );
       return;
     }
 
