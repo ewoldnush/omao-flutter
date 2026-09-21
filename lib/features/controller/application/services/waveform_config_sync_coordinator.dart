@@ -28,10 +28,14 @@ class WaveformConfigSyncCoordinator {
   final void Function()? onStateChanged;
   Future<void>? _inFlight;
   int? _inFlightGeneration;
+  int? _completedGeneration;
 
   Future<void> startForActiveSession() {
     final lease = _lifecycle.activeLease;
     if (lease == null) return Future<void>.value();
+    if (_completedGeneration == lease.generation) {
+      return Future<void>.value();
+    }
     final existing = _inFlight;
     if (existing != null) {
       if (_inFlightGeneration == lease.generation) return existing;
@@ -46,6 +50,9 @@ class WaveformConfigSyncCoordinator {
     _inFlight = operation;
     _inFlightGeneration = lease.generation;
     return operation.whenComplete(() {
+      if (lease.isCurrent) {
+        _completedGeneration = lease.generation;
+      }
       if (identical(_inFlight, operation)) {
         _inFlight = null;
         _inFlightGeneration = null;
@@ -54,6 +61,12 @@ class WaveformConfigSyncCoordinator {
   }
 
   Future<List<WaveformConfigSnapshot>> pendingForController() async {
+    // A user-scoped database can still contain an old session's pending
+    // snapshot when a new session is restored. Wait for this generation's
+    // reset-and-compare pass so the UI never presents that stale snapshot.
+    await startForActiveSession();
+    if (_lifecycle.activeLease == null) return const [];
+
     final pending = <WaveformConfigSnapshot>[];
     for (final channel in WaveformChannel.values) {
       final remote = await _repository.getPendingRemoteChannelConfig(channel);
@@ -125,6 +138,14 @@ class WaveformConfigSyncCoordinator {
   }
 
   Future<void> _run(SessionLease lease) async {
+    // The database belongs to a user, not to an authentication session. A
+    // forced logout followed by a login on the same device would otherwise
+    // inherit the previous session's TTL and pending cloud snapshot. Those
+    // results may be stale after the account was active on another device.
+    for (final channel in WaveformChannel.values) {
+      await _repository.clearRemoteChannelCheckCache(channel);
+      if (!lease.isCurrent) return;
+    }
     await _repository.initializeOfficialCatalog();
     if (!lease.isCurrent) return;
     try {
@@ -134,16 +155,10 @@ class WaveformConfigSyncCoordinator {
       AppLogger().debug('$stackTrace');
     }
     if (!lease.isCurrent) return;
-    final channels = <WaveformChannel>[];
-    for (final channel in WaveformChannel.values) {
-      if (await _repository.needsRemoteChannelCheck(
-        channel,
-        now: DateTime.now(),
-      )) {
-        channels.add(channel);
-      }
-      if (!lease.isCurrent) return;
-    }
+    // The launcher invokes this once per SessionLease generation. Do not use
+    // a user-database TTL here: that TTL can outlive a server-forced logout
+    // and suppress the first check of a newly authenticated session.
+    const channels = WaveformChannel.values;
     final responses = await Future.wait(
       channels
           .map(

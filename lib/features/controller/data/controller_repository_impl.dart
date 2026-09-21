@@ -18,7 +18,6 @@ import 'controller_waveform_config_codec.dart';
 import '../domain/repositories/controller_repository.dart';
 
 class ControllerRepositoryImpl implements ControllerRepository {
-  static const waveformConfigCheckTtl = Duration(minutes: 30);
   final ControllerDao _dao;
   final UserDao _userDao;
   Future<void>? _initializeOfficialCatalogFuture;
@@ -543,6 +542,12 @@ class ControllerRepositoryImpl implements ControllerRepository {
             waveform.officialKey != null)
           waveform.officialKey!,
     };
+    final officialKeysByName = {
+      for (final waveform in waveforms)
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null)
+          waveform.name.trim(): waveform.officialKey!,
+    };
     if (slots.any(
       (slot) =>
           slot.officialKey != null && !officialKeys.contains(slot.officialKey),
@@ -552,6 +557,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     return ControllerWaveformConfigCodec.snapshotFromRemoteSlots(
       channel,
       slots,
+      officialKeysByName: officialKeysByName,
     );
   }
 
@@ -590,15 +596,19 @@ class ControllerRepositoryImpl implements ControllerRepository {
   );
 
   @override
-  Future<bool> needsRemoteChannelCheck(
-    WaveformChannel channel, {
-    required DateTime now,
-  }) async {
-    final state = await _dao.getWaveformConfigSyncState(channel.name);
-    final lastCheck = state?.lastSuccessfulCheckAt;
-    if (lastCheck == null || state?.lastSyncError != null) return true;
-    return now.difference(lastCheck) >= waveformConfigCheckTtl;
-  }
+  Future<void> clearRemoteChannelCheckCache(WaveformChannel channel) =>
+      _dao.upsertWaveformConfigSyncState(
+        db.WaveformConfigSyncStatesCompanion(
+          channel: Value(channel.name),
+          lastSeenRemoteHash: const Value(null),
+          lastSuccessfulCheckAt: const Value(null),
+          pendingRemoteHash: const Value(null),
+          pendingRemoteSnapshot: const Value(null),
+          pendingRemoteFetchedAt: const Value(null),
+          pendingNeedsReconciliation: const Value(false),
+          lastSyncError: const Value(null),
+        ),
+      );
 
   @override
   Future<PendingWaveformConfigUpload> enqueueLatestLocalUpload(

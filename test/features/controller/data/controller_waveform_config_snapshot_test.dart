@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
+import 'package:omao_app/features/controller/data/controller_waveform_config_codec.dart';
 
 void main() {
   group('controller.config.snapshot', () {
@@ -76,6 +77,34 @@ void main() {
       );
       expect(restored.canonicalJson, snapshot.canonicalJson);
       expect(restored.hash, snapshot.hash);
+    });
+
+    test('normalizes-legacy-official-name-to-catalog-key', () {
+      final remote = ControllerWaveformConfigCodec.snapshotFromRemoteSlots(
+        WaveformChannel.swing,
+        const [
+          DecodedWaveformSlot(
+            page: 0,
+            index: 0,
+            officialKey: null,
+            waveform: Waveform(
+              id: 0,
+              name: '官方摇摆',
+              channel: WaveformChannel.swing,
+              kind: WaveformKind.custom,
+              isBuiltIn: false,
+            ),
+          ),
+        ],
+        officialKeysByName: const {'官方摇摆': 'official.swing.example'},
+      );
+      const localSlot = WaveformConfigSlotSnapshot.official(
+        0,
+        0,
+        'official.swing.example',
+      );
+
+      expect(remote.slots.single.toJson(), localSlot.toJson());
     });
   });
 }

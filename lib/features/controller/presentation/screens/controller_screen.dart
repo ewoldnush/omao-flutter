@@ -99,15 +99,19 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
-    final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
-    final pending = await coordinator.pendingForController();
-    if (!mounted ||
-        pending.isEmpty ||
-        ref.read(waveformConfigEditingProvider)) {
-      return;
-    }
+    // Claim the dialog slot before awaiting the pending-state reconciliation.
+    // The post-frame callback and sync-version listener can both arrive while
+    // that reconciliation is in flight; claiming afterwards would stack one
+    // dialog for every caller.
     _isRemoteConfigDialogOpen = true;
     try {
+      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+      final pending = await coordinator.pendingForController();
+      if (!mounted ||
+          pending.isEmpty ||
+          ref.read(waveformConfigEditingProvider)) {
+        return;
+      }
       final names = pending
           .map(
             (snapshot) =>
@@ -116,10 +120,10 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
           .join(' / ');
       final useCloud = await showOmaoConfirmDialog(
         context,
-        title: '常用配置有更新',
-        message: '$names 配置有更新，是否使用云端配置？',
-        cancelLabel: '保留本地',
-        confirmLabel: '使用云端',
+        title: '常用配置更新',
+        message: '$names 检测到有自定义配置修改记录，是否同步自定义的配置？',
+        cancelLabel: '保留当前配置',
+        confirmLabel: '使用自定义记录',
         barrierDismissible: false,
         cancelSemanticsIdentifier: 'controller.remote-config.keep-local',
         confirmSemanticsIdentifier: 'controller.remote-config.use-cloud',

@@ -111,49 +111,29 @@ void main() {
     ]);
   });
 
-  test('controller.config.startup.respects-thirty-minute-ttl', () async {
-    final checkedAt = DateTime(2026, 1, 1, 12);
-    final snapshot = _snapshot('ttl');
+  test('controller.config.session.clear-remote-check-cache', () async {
+    final snapshot = _snapshot('previous-session');
     await repository.recordRemoteChannelCheck(
       channel: WaveformChannel.swing,
       remoteSnapshot: snapshot,
-      localHash: snapshot.hash,
+      localHash: 'a-different-local-hash',
     );
-    // Replace the recorded wall-clock timestamp with a deterministic instant.
-    await database.db.controllerDao.upsertWaveformConfigSyncState(
-      WaveformConfigSyncStatesCompanion(
-        channel: const Value('swing'),
-        lastSuccessfulCheckAt: Value(checkedAt),
-        lastSyncError: const Value(null),
-      ),
-    );
-
-    expect(
-      await repository.needsRemoteChannelCheck(
-        WaveformChannel.swing,
-        now: checkedAt.add(const Duration(minutes: 29)),
-      ),
-      isFalse,
-    );
-    expect(
-      await repository.needsRemoteChannelCheck(
-        WaveformChannel.swing,
-        now: checkedAt.add(const Duration(minutes: 30)),
-      ),
-      isTrue,
-    );
-
-    await repository.recordRemoteChannelCheckFailure(
+    final queued = await repository.enqueueLatestLocalUpload(
       WaveformChannel.swing,
-      StateError('network failed'),
     );
-    expect(
-      await repository.needsRemoteChannelCheck(
-        WaveformChannel.swing,
-        now: checkedAt.add(const Duration(minutes: 1)),
-      ),
-      isTrue,
+
+    await repository.clearRemoteChannelCheckCache(WaveformChannel.swing);
+
+    final state = await database.db.controllerDao.getWaveformConfigSyncState(
+      'swing',
     );
+    expect(state?.lastSeenRemoteHash, isNull);
+    expect(state?.lastSuccessfulCheckAt, isNull);
+    expect(state?.pendingRemoteHash, isNull);
+    expect(state?.pendingRemoteSnapshot, isNull);
+    expect(state?.lastSyncError, isNull);
+    expect(state?.pendingLocalUploadRevision, queued.revision);
+    expect(state?.pendingLocalUploadHash, queued.snapshot.hash);
   });
 
   test('controller.config.upload.coalesces-latest-local-revision', () async {

@@ -94,27 +94,32 @@ class ControllerWaveformConfigCodec {
 
   static WaveformConfigSnapshot snapshotFromRemoteSlots(
     WaveformChannel channel,
-    List<DecodedWaveformSlot> slots,
-  ) => WaveformConfigSnapshot(
+    List<DecodedWaveformSlot> slots, {
+    Map<String, String> officialKeysByName = const {},
+  }) => WaveformConfigSnapshot(
     channel: channel,
     slots: slots
-        .map(
-          (slot) =>
-              slot.officialKey != null
-                  ? WaveformConfigSlotSnapshot.official(
-                    slot.page,
-                    slot.index,
-                    slot.officialKey!,
-                  )
-                  : slot.waveform.name.trim().isEmpty
-                  ? WaveformConfigSlotSnapshot.empty(slot.page, slot.index)
-                  : WaveformConfigSlotSnapshot.custom(
-                    slot.page,
-                    slot.index,
-                    slot.waveform.name.trim(),
-                    _sliderValues(slot.waveform),
-                  ),
-        )
+        .map((slot) {
+          // Older server payloads identify official presets by name only.
+          // Normalize that legacy form back to the stable catalog key, or
+          // the same slot becomes custom remotely but official locally.
+          final officialKey =
+              slot.officialKey ?? officialKeysByName[slot.waveform.name.trim()];
+          return officialKey != null
+              ? WaveformConfigSlotSnapshot.official(
+                slot.page,
+                slot.index,
+                officialKey,
+              )
+              : slot.waveform.name.trim().isEmpty
+              ? WaveformConfigSlotSnapshot.empty(slot.page, slot.index)
+              : WaveformConfigSlotSnapshot.custom(
+                slot.page,
+                slot.index,
+                slot.waveform.name.trim(),
+                _sliderValues(slot.waveform),
+              );
+        })
         .toList(growable: false),
   );
 

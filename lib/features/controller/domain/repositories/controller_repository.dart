@@ -56,10 +56,10 @@ abstract class ControllerRepository {
     WaveformChannel channel,
     Object error,
   );
-  Future<bool> needsRemoteChannelCheck(
-    WaveformChannel channel, {
-    required DateTime now,
-  });
+
+  /// Discards remote-check data inherited from a previous authenticated
+  /// session. Local slots and the local-upload outbox must remain intact.
+  Future<void> clearRemoteChannelCheckCache(WaveformChannel channel);
   Future<Map<String, dynamic>> buildLocalChannelConfigSavePayload(
     WaveformChannel channel,
   );
