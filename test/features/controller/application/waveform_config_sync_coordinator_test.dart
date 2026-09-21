@@ -98,24 +98,39 @@ void main() {
   test(
     'controller.config.pending.local-catch-up-clears-stale-snapshot',
     () async {
+      final swingPayload = await repository.buildLocalChannelConfigSavePayload(
+        WaveformChannel.swing,
+      );
+      final vibrationPayload = await repository
+          .buildLocalChannelConfigSavePayload(WaveformChannel.vibration);
       final coordinator = coordinatorFor(
-        _RecordingConfigApiClient(emptyGets: true),
+        _RecordingConfigApiClient(
+          getResponses: {
+            ApiEndpoints.querySwing: {'code': 200, 'data': swingPayload},
+            ApiEndpoints.queryVibration: {
+              'code': 200,
+              'data': vibrationPayload,
+            },
+          },
+        ),
       );
       await coordinator.startForActiveSession();
       final local = await repository.getLocalChannelConfigSnapshot(
         WaveformChannel.swing,
       );
-    await repository.recordRemoteChannelCheck(
-      channel: WaveformChannel.swing,
-      remoteSnapshot: local,
-      localHash: 'old-local-hash',
-    );
-    expect(
-      (await repository.getPendingRemoteChannelConfig(WaveformChannel.swing))
-          ?.hash,
-      (await repository.getLocalChannelConfigSnapshot(WaveformChannel.swing))
-          .hash,
-    );
+      await repository.recordRemoteChannelCheck(
+        channel: WaveformChannel.swing,
+        remoteSnapshot: local,
+        localHash: 'old-local-hash',
+      );
+      expect(
+        (await repository.getPendingRemoteChannelConfig(
+          WaveformChannel.swing,
+        ))?.hash,
+        (await repository.getLocalChannelConfigSnapshot(
+          WaveformChannel.swing,
+        )).hash,
+      );
 
       expect(await coordinator.pendingForController(), isEmpty);
       expect(
@@ -219,11 +234,13 @@ class _RecordingConfigApiClient extends ApiClient {
     this.delayedGets = false,
     this.failPosts = false,
     this.emptyGets = false,
+    this.getResponses = const {},
   }) : super(Dio());
 
   final bool delayedGets;
   final bool failPosts;
   final bool emptyGets;
+  final Map<String, Map<String, dynamic>> getResponses;
   final getPaths = <String>[];
   final postPaths = <String>[];
   final postBodies = <Object?>[];
@@ -237,6 +254,8 @@ class _RecordingConfigApiClient extends ApiClient {
   }) {
     getPaths.add(path);
     if (!delayedGets) {
+      final configured = getResponses[path];
+      if (configured != null) return Future.value(configured);
       if (emptyGets) {
         return Future.value(const {
           'code': 200,

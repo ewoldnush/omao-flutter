@@ -69,9 +69,15 @@ class WaveformConfigSyncCoordinator {
 
   Future<List<WaveformConfigSnapshot>> pendingForController() async {
     // A user-scoped database can still contain an old session's pending
-    // snapshot when a new session is restored. Wait for this generation's
-    // reset-and-compare pass so the UI never presents that stale snapshot.
+    // snapshot when a new session is restored. Reconcile it before starting
+    // network work as well as afterwards: an already-matching local edit must
+    // never be re-offered merely because startup work is still in flight.
+    await _reconcilePendingRemoteConfigs();
     await startForActiveSession();
+    return _reconcilePendingRemoteConfigs();
+  }
+
+  Future<List<WaveformConfigSnapshot>> _reconcilePendingRemoteConfigs() async {
     if (_lifecycle.activeLease == null || _editingSession.isEditing) {
       return const [];
     }
