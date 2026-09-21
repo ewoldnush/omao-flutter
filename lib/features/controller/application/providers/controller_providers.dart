@@ -9,6 +9,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../domain/models/device_binding.dart' as domain;
@@ -19,6 +20,7 @@ import '../../domain/repositories/controller_repository.dart';
 import 'controller_connection_flow.dart';
 import '../services/waveform_player_service.dart';
 import '../services/waveform_usage_log_service.dart';
+import '../services/waveform_config_sync_coordinator.dart';
 import '../../../../core/database/app_database.dart'
     hide Waveform, DeviceBinding, FavoriteSlot;
 
@@ -40,6 +42,56 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
   );
 });
+
+final waveformConfigSyncCoordinatorProvider =
+    Provider<WaveformConfigSyncCoordinator>((ref) {
+      return WaveformConfigSyncCoordinator(
+        repository: ref.watch(controllerRepositoryProvider),
+        apiClient: ref.watch(apiClientProvider),
+        lifecycle: ref.watch(sessionLifecycleProvider),
+        onStateChanged: () {
+          ref.read(waveformConfigSyncVersionProvider.notifier).state++;
+        },
+      );
+    });
+
+/// Monotonically changes after remote configuration state is persisted.
+/// ControllerScreen uses it to consume a background result that arrives after
+/// the screen has already been displayed.
+final waveformConfigSyncVersionProvider = StateProvider<int>((ref) => 0);
+
+/// Starts waveform-config sync only after both account-session and its
+/// user-scoped storage are ready.  In particular, this provider must not read
+/// [controllerRepositoryProvider] while storage is still loading: auth is
+/// allowed to become active before database initialization completes.
+final waveformConfigSyncLauncherProvider = Provider<WaveformConfigSyncLauncher>(
+  (ref) {
+    final launcher = WaveformConfigSyncLauncher(
+      lifecycle: ref.read(sessionLifecycleProvider),
+      isStorageReadyFor:
+          (userId) =>
+              ref.read(userStorageNotifierProvider).valueOrNull?.userId ==
+              userId,
+      startCoordinator:
+          () =>
+              ref
+                  .read(waveformConfigSyncCoordinatorProvider)
+                  .startForActiveSession(),
+    );
+
+    ref.listen<AsyncValue<UserStorageService>>(
+      userStorageNotifierProvider,
+      (_, __) => launcher.startIfReady(),
+    );
+    ref.onDispose(launcher.dispose);
+    launcher.startIfReady();
+    return launcher;
+  },
+);
+
+/// True while any waveform editor owns an unsaved local configuration.
+/// Remote conflicts remain persisted but must not interrupt editing.
+final waveformConfigEditingProvider = StateProvider<bool>((ref) => false);
 
 @riverpod
 Future<List<Waveform>> waveforms(Ref ref) {

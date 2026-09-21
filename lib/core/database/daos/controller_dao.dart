@@ -12,7 +12,15 @@ class WaveformWithKeyframes {
   WaveformWithKeyframes({required this.waveform, required this.keyframes});
 }
 
-@DriftAccessor(tables: [Waveforms, WaveformKeyframes, FavoriteSlots, UsageLogs])
+@DriftAccessor(
+  tables: [
+    Waveforms,
+    WaveformKeyframes,
+    FavoriteSlots,
+    UsageLogs,
+    WaveformConfigSyncStates,
+  ],
+)
 class ControllerDao extends DatabaseAccessor<AppDatabase>
     with _$ControllerDaoMixin {
   ControllerDao(super.db);
@@ -243,6 +251,14 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
       });
     });
   }
+
+  Future<WaveformConfigSyncState?> getWaveformConfigSyncState(String channel) =>
+      (select(waveformConfigSyncStates)
+        ..where((t) => t.channel.equals(channel))).getSingleOrNull();
+
+  Future<void> upsertWaveformConfigSyncState(
+    WaveformConfigSyncStatesCompanion state,
+  ) => into(waveformConfigSyncStates).insertOnConflictUpdate(state);
 
   // --- 使用日志 ---
 

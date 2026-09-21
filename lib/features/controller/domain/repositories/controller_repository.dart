@@ -3,6 +3,7 @@ import '../models/official_waveform_change.dart';
 import '../models/favorite_slot.dart';
 import '../models/device_binding.dart';
 import '../models/usage_log.dart';
+import '../models/waveform_config_snapshot.dart';
 
 abstract class ControllerRepository {
   // --- 波形 CRUD ---
@@ -39,6 +40,45 @@ abstract class ControllerRepository {
     Map<String, dynamic> response,
   );
   Future<void> ensureLocalChannelConfig(WaveformChannel channel);
+  Future<WaveformConfigSnapshot> getLocalChannelConfigSnapshot(
+    WaveformChannel channel,
+  );
+  Future<WaveformConfigSnapshot?> decodeRemoteChannelConfigSnapshot(
+    WaveformChannel channel,
+    Map<String, dynamic> response,
+  );
+  Future<void> recordRemoteChannelCheck({
+    required WaveformChannel channel,
+    required WaveformConfigSnapshot remoteSnapshot,
+    required String localHash,
+  });
+  Future<void> recordRemoteChannelCheckFailure(
+    WaveformChannel channel,
+    Object error,
+  );
+  Future<bool> needsRemoteChannelCheck(
+    WaveformChannel channel, {
+    required DateTime now,
+  });
+  Future<Map<String, dynamic>> buildLocalChannelConfigSavePayload(
+    WaveformChannel channel,
+  );
+  Future<PendingWaveformConfigUpload> enqueueLatestLocalUpload(
+    WaveformChannel channel,
+  );
+  Future<PendingWaveformConfigUpload?> getPendingLocalUpload(
+    WaveformChannel channel,
+  );
+  Future<void> completePendingLocalUpload(
+    WaveformChannel channel, {
+    required int revision,
+    required String hash,
+  });
+  Future<WaveformConfigSnapshot?> getPendingRemoteChannelConfig(
+    WaveformChannel channel,
+  );
+  Future<void> clearPendingRemoteChannelConfig(WaveformChannel channel);
+  Future<bool> applyPendingRemoteChannelConfig(WaveformConfigSnapshot snapshot);
 
   // --- 设备绑定 ---
   Future<DeviceBinding?> getActiveDeviceBinding();

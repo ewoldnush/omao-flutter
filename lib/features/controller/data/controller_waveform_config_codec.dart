@@ -1,4 +1,6 @@
 import '../domain/models/waveform.dart';
+import '../domain/models/favorite_slot.dart';
+import '../domain/models/waveform_config_snapshot.dart';
 
 class ControllerWaveformConfigCodec {
   static const int totalPages = 3;
@@ -88,6 +90,82 @@ class ControllerWaveformConfigCodec {
         ),
       );
     });
+  }
+
+  static WaveformConfigSnapshot snapshotFromRemoteSlots(
+    WaveformChannel channel,
+    List<DecodedWaveformSlot> slots,
+  ) => WaveformConfigSnapshot(
+    channel: channel,
+    slots: slots
+        .map(
+          (slot) =>
+              slot.officialKey != null
+                  ? WaveformConfigSlotSnapshot.official(
+                    slot.page,
+                    slot.index,
+                    slot.officialKey!,
+                  )
+                  : slot.waveform.name.trim().isEmpty
+                  ? WaveformConfigSlotSnapshot.empty(slot.page, slot.index)
+                  : WaveformConfigSlotSnapshot.custom(
+                    slot.page,
+                    slot.index,
+                    slot.waveform.name.trim(),
+                    _sliderValues(slot.waveform),
+                  ),
+        )
+        .toList(growable: false),
+  );
+
+  static WaveformConfigSnapshot snapshotFromLocal(
+    WaveformChannel channel,
+    List<FavoriteSlot> slots,
+    List<Waveform> waveforms,
+  ) {
+    final byId = {for (final waveform in waveforms) waveform.id: waveform};
+    final byPosition = {
+      for (final slot in slots)
+        if (slot.channel == channel) (slot.page, slot.index): slot,
+    };
+    return WaveformConfigSnapshot(
+      channel: channel,
+      slots: List.generate(12, (flatIndex) {
+        final page = flatIndex ~/ slotsPerPage;
+        final index = flatIndex % slotsPerPage;
+        final waveform = byId[byPosition[(page, index)]?.waveformId];
+        if (waveform == null || waveform.name.trim().isEmpty) {
+          return WaveformConfigSlotSnapshot.empty(page, index);
+        }
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null) {
+          return WaveformConfigSlotSnapshot.official(
+            page,
+            index,
+            waveform.officialKey!,
+          );
+        }
+        return WaveformConfigSlotSnapshot.custom(
+          page,
+          index,
+          waveform.name.trim(),
+          _sliderValues(waveform),
+        );
+      }),
+    );
+  }
+
+  static List<List<int>> _sliderValues(Waveform waveform) {
+    final values = List.generate(4, (_) => List<int>.filled(8, 0));
+    for (final keyframe in waveform.keyframes) {
+      if (keyframe.timeMs <= 0 || keyframe.timeMs > 32000) continue;
+      final flatIndex = (keyframe.timeMs - 1) ~/ sliderStepMs;
+      values[flatIndex ~/ 8][flatIndex % 8] = keyframe.value;
+    }
+    while (values.isNotEmpty && values.last.every((value) => value == 0)) {
+      values.removeLast();
+    }
+    return values;
   }
 
   static Map<String, dynamic> _buildOptionalWaveformData(Waveform waveform) {

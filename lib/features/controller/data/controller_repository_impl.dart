@@ -10,6 +10,7 @@ import '../domain/models/favorite_slot.dart';
 import '../domain/models/official_waveform_change.dart';
 import '../domain/models/usage_log.dart';
 import '../domain/models/waveform.dart';
+import '../domain/models/waveform_config_snapshot.dart';
 import '../domain/services/waveform_strength_policy.dart';
 import 'bundled_official_waveform_catalog.dart';
 import 'controller_debug_waveform_presets.dart';
@@ -17,6 +18,7 @@ import 'controller_waveform_config_codec.dart';
 import '../domain/repositories/controller_repository.dart';
 
 class ControllerRepositoryImpl implements ControllerRepository {
+  static const waveformConfigCheckTtl = Duration(minutes: 30);
   final ControllerDao _dao;
   final UserDao _userDao;
   Future<void>? _initializeOfficialCatalogFuture;
@@ -488,6 +490,206 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
     await _seedDebugFavoriteSlotsForChannel(channel, channelWaveforms);
   }
+
+  @override
+  Future<WaveformConfigSnapshot> getLocalChannelConfigSnapshot(
+    WaveformChannel channel,
+  ) async {
+    final slots = await getFavoriteSlotsByChannel(channel);
+    final waveforms = await getWaveformsByChannel(channel);
+    return ControllerWaveformConfigCodec.snapshotFromLocal(
+      channel,
+      slots,
+      waveforms,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> buildLocalChannelConfigSavePayload(
+    WaveformChannel channel,
+  ) async {
+    final slots = await getFavoriteSlotsByChannel(channel);
+    final waveforms = await getWaveformsByChannel(channel);
+    final byId = {for (final waveform in waveforms) waveform.id: waveform};
+    final byPosition = {
+      for (final slot in slots) (slot.page, slot.index): slot.waveformId,
+    };
+    final pages = List.generate(
+      ControllerWaveformConfigCodec.totalPages,
+      (page) => List.generate(
+        ControllerWaveformConfigCodec.slotsPerPage,
+        (index) =>
+            byId[byPosition[(page, index)]] ??
+            Waveform(id: 0, name: '', channel: channel),
+      ),
+    );
+    return ControllerWaveformConfigCodec.buildSavePayload(pages);
+  }
+
+  @override
+  Future<WaveformConfigSnapshot?> decodeRemoteChannelConfigSnapshot(
+    WaveformChannel channel,
+    Map<String, dynamic> response,
+  ) async {
+    final slots = ControllerWaveformConfigCodec.decodeRemoteSlots(
+      channel: channel,
+      response: response,
+    );
+    if (slots == null) return null;
+    final waveforms = await getWaveformsByChannel(channel);
+    final officialKeys = {
+      for (final waveform in waveforms)
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null)
+          waveform.officialKey!,
+    };
+    if (slots.any(
+      (slot) =>
+          slot.officialKey != null && !officialKeys.contains(slot.officialKey),
+    )) {
+      return null;
+    }
+    return ControllerWaveformConfigCodec.snapshotFromRemoteSlots(
+      channel,
+      slots,
+    );
+  }
+
+  @override
+  Future<void> recordRemoteChannelCheck({
+    required WaveformChannel channel,
+    required WaveformConfigSnapshot remoteSnapshot,
+    required String localHash,
+  }) {
+    final differs = remoteSnapshot.hash != localHash;
+    return _dao.upsertWaveformConfigSyncState(
+      db.WaveformConfigSyncStatesCompanion(
+        channel: Value(channel.name),
+        lastSeenRemoteHash: Value(remoteSnapshot.hash),
+        lastSuccessfulCheckAt: Value(DateTime.now()),
+        pendingRemoteHash: Value(differs ? remoteSnapshot.hash : null),
+        pendingRemoteSnapshot: Value(
+          differs ? remoteSnapshot.canonicalJson : null,
+        ),
+        pendingRemoteFetchedAt: Value(differs ? DateTime.now() : null),
+        pendingNeedsReconciliation: const Value(false),
+        lastSyncError: const Value(null),
+      ),
+    );
+  }
+
+  @override
+  Future<void> recordRemoteChannelCheckFailure(
+    WaveformChannel channel,
+    Object error,
+  ) => _dao.upsertWaveformConfigSyncState(
+    db.WaveformConfigSyncStatesCompanion(
+      channel: Value(channel.name),
+      lastSyncError: Value(error.toString()),
+    ),
+  );
+
+  @override
+  Future<bool> needsRemoteChannelCheck(
+    WaveformChannel channel, {
+    required DateTime now,
+  }) async {
+    final state = await _dao.getWaveformConfigSyncState(channel.name);
+    final lastCheck = state?.lastSuccessfulCheckAt;
+    if (lastCheck == null || state?.lastSyncError != null) return true;
+    return now.difference(lastCheck) >= waveformConfigCheckTtl;
+  }
+
+  @override
+  Future<PendingWaveformConfigUpload> enqueueLatestLocalUpload(
+    WaveformChannel channel,
+  ) async {
+    final snapshot = await getLocalChannelConfigSnapshot(channel);
+    final current = await _dao.getWaveformConfigSyncState(channel.name);
+    final revision = (current?.localRevision ?? 0) + 1;
+    await _dao.upsertWaveformConfigSyncState(
+      db.WaveformConfigSyncStatesCompanion(
+        channel: Value(channel.name),
+        localRevision: Value(revision),
+        pendingLocalUploadSnapshot: Value(snapshot.canonicalJson),
+        pendingLocalUploadHash: Value(snapshot.hash),
+        pendingLocalUploadRevision: Value(revision),
+      ),
+    );
+    return PendingWaveformConfigUpload(snapshot: snapshot, revision: revision);
+  }
+
+  @override
+  Future<PendingWaveformConfigUpload?> getPendingLocalUpload(
+    WaveformChannel channel,
+  ) async {
+    final state = await _dao.getWaveformConfigSyncState(channel.name);
+    final source = state?.pendingLocalUploadSnapshot;
+    final revision = state?.pendingLocalUploadRevision;
+    if (source == null || revision == null) return null;
+    return PendingWaveformConfigUpload(
+      snapshot: WaveformConfigSnapshot.fromCanonicalJson(source),
+      revision: revision,
+    );
+  }
+
+  @override
+  Future<void> completePendingLocalUpload(
+    WaveformChannel channel, {
+    required int revision,
+    required String hash,
+  }) async {
+    final current = await _dao.getWaveformConfigSyncState(channel.name);
+    if (current?.pendingLocalUploadRevision != revision ||
+        current?.pendingLocalUploadHash != hash) {
+      return;
+    }
+    await _dao.upsertWaveformConfigSyncState(
+      db.WaveformConfigSyncStatesCompanion(
+        channel: Value(channel.name),
+        pendingLocalUploadSnapshot: const Value(null),
+        pendingLocalUploadHash: const Value(null),
+        pendingLocalUploadRevision: const Value(null),
+      ),
+    );
+  }
+
+  @override
+  Future<WaveformConfigSnapshot?> getPendingRemoteChannelConfig(
+    WaveformChannel channel,
+  ) async {
+    final state = await _dao.getWaveformConfigSyncState(channel.name);
+    final source = state?.pendingRemoteSnapshot;
+    return source == null
+        ? null
+        : WaveformConfigSnapshot.fromCanonicalJson(source);
+  }
+
+  @override
+  Future<void> clearPendingRemoteChannelConfig(WaveformChannel channel) =>
+      _dao.upsertWaveformConfigSyncState(
+        db.WaveformConfigSyncStatesCompanion(
+          channel: Value(channel.name),
+          pendingRemoteHash: const Value(null),
+          pendingRemoteSnapshot: const Value(null),
+          pendingRemoteFetchedAt: const Value(null),
+        ),
+      );
+
+  @override
+  Future<bool> applyPendingRemoteChannelConfig(
+    WaveformConfigSnapshot snapshot,
+  ) => _dao.runInTransaction(() async {
+    // Both the old-slot replacement and the pending-state cleanup occur in
+    // this transaction. A failure leaves the visible local configuration and
+    // pending remote snapshot untouched.
+    final applied = await syncChannelConfigFromRemoteResponse(
+      snapshot.channel,
+      snapshot.toRemoteResponse(),
+    );
+    if (applied) await clearPendingRemoteChannelConfig(snapshot.channel);
+    return applied;
+  });
 
   // --- 设备绑定 ---
 

@@ -32,6 +32,7 @@ part 'app_database.g.dart';
     WaveformKeyframes,
     FavoriteSlots,
     UsageLogs,
+    WaveformConfigSyncStates,
     // Story
     StoryProgresses,
     StoryCheckpoints,
@@ -48,7 +49,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration {
@@ -112,6 +113,27 @@ class AppDatabase extends _$AppDatabase {
           // v8 → v9: 官方目录稳定身份与内容版本。
           if (from < 9) {
             await _ensureV9WaveformSchema(m);
+          }
+          if (from < 11) {
+            await m.createTable(waveformConfigSyncStates);
+          }
+          if (from >= 11 && from < 12) {
+            await m.addColumn(
+              waveformConfigSyncStates,
+              waveformConfigSyncStates.localRevision,
+            );
+            await m.addColumn(
+              waveformConfigSyncStates,
+              waveformConfigSyncStates.pendingLocalUploadSnapshot,
+            );
+            await m.addColumn(
+              waveformConfigSyncStates,
+              waveformConfigSyncStates.pendingLocalUploadHash,
+            );
+            await m.addColumn(
+              waveformConfigSyncStates,
+              waveformConfigSyncStates.pendingLocalUploadRevision,
+            );
           }
         });
       },

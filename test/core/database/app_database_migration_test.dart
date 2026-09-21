@@ -12,7 +12,7 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
-  group('core.database.migration.v8-to-v10', () {
+  group('core.database.migration.v8-to-v12', () {
     test('preserves-legacy-records', () async {
       final fixture = await _createV8Fixture();
       final repository = ControllerRepositoryImpl(
@@ -83,7 +83,7 @@ void main() {
         (await reopenedRepository.getWaveformById(_customWaveformId))!.name,
         'v8 用户自定义',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 10);
+      expect(await _schemaVersion(fixture.databaseFile), 12);
     });
 
     test('enforces-official-key-uniqueness', () async {
@@ -173,7 +173,7 @@ void main() {
     });
   });
 
-  group('core.database.migration.v8-to-v10', () {
+  group('core.database.migration.v8-to-v12-compatibility', () {
     test('completes-compatible-partial-v9-schema', () async {
       final fixture = await _createV8PartialV9Fixture();
       final database = fixture.database;
@@ -188,14 +188,14 @@ void main() {
         ))!.waveform.officialKey,
         'legacy.partial.official',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 10);
+      expect(await _schemaVersion(fixture.databaseFile), 12);
       _expectCompletedV9Schema(fixture.databaseFile);
       expect(await _waveformIds(database, 'waveform_keyframes'), hasLength(8));
       expect(await _waveformIds(database, 'favorite_slots'), hasLength(7));
 
       await fixture.closeDatabase();
       final reopened = fixture.openCurrentDatabase();
-      expect(await _schemaVersion(fixture.databaseFile), 10);
+      expect(await _schemaVersion(fixture.databaseFile), 12);
       _expectCompletedV9Schema(fixture.databaseFile);
       expect(
         (await reopened.controllerDao.getWaveformById(
@@ -211,7 +211,7 @@ void main() {
       addTearDown(database.close);
       await database.customSelect('SELECT 1').get();
 
-      expect(await _schemaVersion(fixture.databaseFile), 10);
+      expect(await _schemaVersion(fixture.databaseFile), 12);
       expect(
         await WaveformStartupRepair(database.controllerDao).run(),
         isFalse,
@@ -255,7 +255,7 @@ void main() {
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
 
-      expect(await _schemaVersion(fixture.databaseFile), 10);
+      expect(await _schemaVersion(fixture.databaseFile), 12);
     });
   });
 }
