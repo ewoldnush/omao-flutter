@@ -62,12 +62,18 @@ class ImportPreview {
     required this.items,
     this.archivePath,
     this.extractedDir,
+    this.requiresZipPassword = false,
   });
 
   final ImportSourceType sourceType;
   final List<ImportPreviewItem> items;
   final String? archivePath;
   final String? extractedDir;
+
+  /// ZIP 中至少有一个可展示条目带加密标志。
+  ///
+  /// 此标志仅来自中央目录扫描，不表示已完成密码正确性校验。
+  final bool requiresZipPassword;
 
   List<ImportPreviewItem> get selectedItems =>
       items.where((item) => item.selected && item.selectable).toList();
@@ -91,12 +97,14 @@ class ImportPreview {
     List<ImportPreviewItem>? items,
     String? archivePath,
     String? extractedDir,
+    bool? requiresZipPassword,
   }) {
     return ImportPreview(
       sourceType: sourceType ?? this.sourceType,
       items: items ?? this.items,
       archivePath: archivePath ?? this.archivePath,
       extractedDir: extractedDir ?? this.extractedDir,
+      requiresZipPassword: requiresZipPassword ?? this.requiresZipPassword,
     );
   }
 }

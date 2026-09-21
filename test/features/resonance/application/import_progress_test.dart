@@ -1,6 +1,11 @@
+import 'dart:io';
+
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/resonance/application/models/import_preview.dart';
 import 'package:omao_app/features/resonance/application/providers/import_providers.dart';
+import 'package:omao_app/features/resonance/application/services/import_service.dart';
+import 'package:omao_app/features/resonance/application/services/zip_password_verifier.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_resources.dart';
@@ -85,6 +90,54 @@ void main() {
     ]);
     expect(notifier.state.preview!.items[1].matchedTo, 'song.mp3');
   });
+
+  test(
+    'resonance.import.zip.password-precheck.provider-updates-state',
+    () async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final directory = await resources.temporaryDirectory('zip_precheck_');
+      final zip = File('${directory.path}/encrypted.zip');
+      final archive = Archive()..addFile(ArchiveFile('song.mp3', 3, [1, 2, 3]));
+      await zip.writeAsBytes(ZipEncoder(password: 'secret').encode(archive)!);
+      final service = ImportService(
+        importDirectory: '${directory.path}/imports',
+      );
+      final preview = await service.prepareZipPreview(zip.path);
+      final container = resources.providerContainer(
+        overrides: [importServiceProvider.overrideWith((ref) async => service)],
+      );
+      final subscription = container.listen(
+        importProgressNotifierProvider,
+        (_, _) {},
+        fireImmediately: true,
+      );
+      addTearDown(subscription.close);
+      final notifier = container.read(importProgressNotifierProvider.notifier);
+      notifier.state = ImportState(
+        status: ImportStatus.preview,
+        preview: preview,
+      );
+
+      notifier.setZipPassword('wrong');
+      expect(
+        notifier.state.zipPasswordCheckStatus,
+        ZipPasswordCheckStatus.unchecked,
+      );
+      await notifier.precheckZipPassword();
+      expect(
+        notifier.state.zipPasswordCheckStatus,
+        ZipPasswordCheckStatus.rejected,
+      );
+
+      notifier.setZipPassword('secret');
+      await notifier.precheckZipPassword();
+      expect(
+        notifier.state.zipPasswordCheckStatus,
+        ZipPasswordCheckStatus.accepted,
+      );
+    },
+  );
 }
 
 ImportState _state() => ImportState(

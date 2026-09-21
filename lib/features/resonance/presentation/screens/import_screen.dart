@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
 import '../../application/providers/import_providers.dart';
 import '../widgets/import_instruction_sheet.dart';
 import 'import/import_preview_view.dart';
@@ -47,6 +48,28 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     }
   }
 
+  void _clearZipPassword() {
+    _passwordController.clear();
+    if (_useZipPassword) {
+      setState(() => _useZipPassword = false);
+    }
+  }
+
+  Future<void> _confirmCancelImport() async {
+    final confirmed = await showOmaoConfirmDialog(
+      context,
+      title: '取消导入？',
+      message: '当前正在导入的文件将停止处理并清理，本次导入不会保存。',
+      cancelLabel: '取消导入',
+      confirmLabel: '继续导入',
+      cancelSemanticsIdentifier: 'resonance.import.cancel-confirm',
+      confirmSemanticsIdentifier: 'resonance.import.cancel-dismiss',
+    );
+    if (confirmed == false && mounted) {
+      await ref.read(importProgressNotifierProvider.notifier).cancelImport();
+    }
+  }
+
   void _openMediaSearch() {
     setState(() => _showMediaSearchBar = true);
   }
@@ -54,6 +77,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   @override
   Widget build(BuildContext context) {
     final importState = ref.watch(importProgressNotifierProvider);
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -78,7 +102,11 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                     ),
                     child: Column(
                       children: [
-                        if (importState.error != null)
+                        if (importState.error != null &&
+                            !((importState.preview?.requiresZipPassword ??
+                                    false) &&
+                                (importState.error == '请输入压缩包密码' ||
+                                    importState.error == '密码错误，请重新输入')))
                           ImportErrorBanner(message: importState.error!),
                         Expanded(
                           child: AnimatedSwitcher(
@@ -92,7 +120,10 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                                 ],
                               );
                             },
-                            child: _buildBody(importState),
+                            child: _buildBody(
+                              importState,
+                              keyboardVisible: keyboardVisible,
+                            ),
                           ),
                         ),
                       ],
@@ -281,7 +312,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     );
   }
 
-  Widget _buildBody(ImportState importState) {
+  Widget _buildBody(ImportState importState, {bool keyboardVisible = false}) {
     if (importState.status == ImportStatus.done && importState.result != null) {
       return ImportResultView(
         result: importState.result!,
@@ -291,12 +322,14 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                 ref
                     .read(importProgressNotifierProvider.notifier)
                     .reopenCoverMatching(),
-        onImportAgain:
-            () =>
-                ref
-                    .read(importProgressNotifierProvider.notifier)
-                    .finishImportSession(),
+        onImportAgain: () async {
+          _clearZipPassword();
+          await ref
+              .read(importProgressNotifierProvider.notifier)
+              .finishImportSession();
+        },
         onFinish: () async {
+          _clearZipPassword();
           await ref
               .read(importProgressNotifierProvider.notifier)
               .finishImportSession();
@@ -351,14 +384,15 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     if (importState.preview != null) {
       return ImportPreviewView(
         state: importState,
+        keyboardVisible: keyboardVisible,
         onReselect: () async {
+          _clearZipPassword();
           await ref.read(importProgressNotifierProvider.notifier).reset();
         },
-        onImport:
-            () =>
-                ref
-                    .read(importProgressNotifierProvider.notifier)
-                    .importSelected(),
+        onImport: () {
+          FocusManager.instance.primaryFocus?.unfocus();
+          ref.read(importProgressNotifierProvider.notifier).importSelected();
+        },
         onToggle:
             (path) => ref
                 .read(importProgressNotifierProvider.notifier)
@@ -370,6 +404,12 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                 ref
                     .read(importProgressNotifierProvider.notifier)
                     .invertSelection(),
+        passwordController: _passwordController,
+        onZipPasswordChanged:
+            (password) => ref
+                .read(importProgressNotifierProvider.notifier)
+                .setZipPassword(password),
+        onCancel: () => _confirmCancelImport(),
       );
     }
 

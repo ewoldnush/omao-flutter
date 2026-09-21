@@ -57,7 +57,7 @@ class ImportSelectCoverView extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               const Text(
-                '已检测到以下文件为图片格式，请选择匹配对应音频',
+                '已检测到以下文件为图片格式，请选择匹配对应音频，如果未选择，将根据名称执行自动匹配',
                 style: TextStyle(
                   fontSize: 14,
                   height: 1.5,

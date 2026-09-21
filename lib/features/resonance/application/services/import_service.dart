@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:charset_converter/charset_converter.dart';
@@ -9,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
+import 'package:pointycastle/export.dart' as pc;
 
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/storage/import_temp_artifacts.dart';
@@ -19,10 +22,35 @@ import '../../../../core/platform/media_extraction_bridge.dart';
 import '../models/import_preview.dart';
 import '../../domain/models/import_result.dart';
 import 'media_support.dart';
+import 'zip_password_verifier.dart';
 
 /// Callback for reporting import progress: (current, total).
 typedef ImportProgressCallback = void Function(int current, int total);
 typedef MediaDurationResolver = Future<int> Function(String filePath);
+
+/// Cooperative cancellation shared by the import coordinator and service.
+///
+/// Native media extraction cannot be interrupted by Dart while a platform call
+/// is in flight. Every await boundary in the Dart import pipeline checks this
+/// token, so cancellation stops the next safe step and triggers cleanup.
+class ImportCancellationToken {
+  bool _isCancelled = false;
+
+  bool get isCancelled => _isCancelled;
+
+  void cancel() => _isCancelled = true;
+
+  void throwIfCancelled() {
+    if (_isCancelled) throw const ImportCancelledException();
+  }
+}
+
+class ImportCancelledException implements Exception {
+  const ImportCancelledException();
+
+  @override
+  String toString() => 'ImportCancelledException';
+}
 
 /// 导入执行结果（含封面匹配阶段所需的图片路径）。
 class ImportExecutionOutcome {
@@ -82,6 +110,8 @@ class ImportService {
   final AudioMetadataBridge _audioMetadataBridge;
   final AudioEmbeddedLyricsExtractor _audioEmbeddedLyricsExtractor;
   final MediaDurationResolver _mediaDurationResolver;
+  final ZipPasswordVerifier _zipPasswordVerifier;
+  _ActiveZipWorker? _activeZipWorker;
 
   ImportService({
     required String importDirectory,
@@ -90,6 +120,7 @@ class ImportService {
     AudioMetadataBridge? audioMetadataBridge,
     AudioEmbeddedLyricsExtractor? audioEmbeddedLyricsExtractor,
     MediaDurationResolver? mediaDurationResolver,
+    ZipPasswordVerifier? zipPasswordVerifier,
   }) : _importDir = importDirectory,
        _mediaExtractionBridge =
            mediaExtractionBridge ?? MediaExtractionBridge(),
@@ -97,7 +128,25 @@ class ImportService {
        _audioMetadataBridge = audioMetadataBridge ?? AudioMetadataBridge(),
        _audioEmbeddedLyricsExtractor =
            audioEmbeddedLyricsExtractor ?? AudioEmbeddedLyricsExtractor(),
-       _mediaDurationResolver = mediaDurationResolver ?? _readMediaDuration;
+       _mediaDurationResolver = mediaDurationResolver ?? _readMediaDuration,
+       _zipPasswordVerifier = zipPasswordVerifier ?? ZipPasswordVerifier();
+
+  Future<ZipPasswordCheckResult> precheckZipPassword({
+    required ImportPreview preview,
+    required String password,
+  }) =>
+      !preview.requiresZipPassword || preview.archivePath == null
+          ? Future.value(
+            const ZipPasswordCheckResult(ZipPasswordCheckStatus.notRequired),
+          )
+          : _zipPasswordVerifier.verify(
+            zipPath: preview.archivePath!,
+            password: password,
+          );
+
+  /// Stops the active ZIP worker immediately. The caller must still await the
+  /// import future, which owns cleanup of its temporary directory.
+  void cancelActiveZipExtraction() => _activeZipWorker?.cancel();
 
   static Future<int> _readMediaDuration(String filePath) async {
     final player = AudioPlayer();
@@ -149,47 +198,39 @@ class ImportService {
     return _buildPreview(normalizedPaths, sourceType: ImportSourceType.files);
   }
 
-  Future<ImportPreview> prepareZipPreview(
-    String zipPath, {
-    String? password,
-  }) async {
+  Future<ImportPreview> prepareZipPreview(String zipPath) async {
     // Read only the ZIP central directory (file names) without loading
     // any compressed data into memory. This keeps memory usage minimal
     // even for multi-GB archives.
     List<String> entryNames;
+    var requiresZipPassword = false;
     try {
       final inputStream = InputFileStream(zipPath);
-      final directory = ZipDirectory();
-      directory.read(inputStream, password: password);
-      final filteredHeaders =
-          directory.fileHeaders
-              .where((h) => !h.filename.endsWith('/'))
-              .where((h) => !_isHiddenEntry(h.filename))
-              .toList();
-      final hasEncryptedEntries = filteredHeaders.any(
-        (header) => header.generalPurposeBitFlag & 0x1 != 0,
-      );
-      if (hasEncryptedEntries && (password == null || password.isEmpty)) {
-        throw Exception('该压缩包可能有密码保护，请输入密码后重试');
+      try {
+        final directory = ZipDirectory();
+        directory.read(inputStream);
+        final filteredHeaders =
+            directory.fileHeaders
+                .where((h) => !h.filename.endsWith('/'))
+                .where((h) => !_isHiddenEntry(h.filename))
+                .toList();
+        requiresZipPassword = filteredHeaders.any(
+          (header) => header.generalPurposeBitFlag & 0x1 != 0,
+        );
+        entryNames = <String>[];
+        for (final h in filteredHeaders) {
+          entryNames.add(await _repairZipEntryName(h.filename));
+        }
+      } finally {
+        inputStream.close();
       }
-      if (hasEncryptedEntries) {
-        _verifyZipPassword(zipPath, filteredHeaders.first, password!);
-      }
-      entryNames = <String>[];
-      for (final h in filteredHeaders) {
-        entryNames.add(await _repairZipEntryName(h.filename));
-      }
-      inputStream.close();
     } catch (e) {
       final msg = e.toString().toLowerCase();
       if (msg.contains('filter') ||
           msg.contains('bad data') ||
           msg.contains('password') ||
           msg.contains('encrypted')) {
-        if (password == null || password.isEmpty) {
-          throw Exception('该压缩包可能有密码保护，请输入密码后重试');
-        }
-        throw Exception('密码错误或压缩包损坏，请检查密码后重试');
+        throw Exception('无法读取压缩包目录，请检查压缩包是否损坏');
       }
       rethrow;
     }
@@ -203,6 +244,7 @@ class ImportService {
       entryNames,
       sourceType: ImportSourceType.zip,
       archivePath: zipPath,
+      requiresZipPassword: requiresZipPassword,
     );
   }
 
@@ -229,25 +271,6 @@ class ImportService {
 
   Future<void> cleanupPreview(ImportPreview? preview) async {
     await cleanupImportArtifacts(preview: preview);
-  }
-
-  /// ZIP directory entries do not authenticate an AES password. Verify one
-  /// encrypted entry in memory so preview can report a retryable password
-  /// error before any file is extracted to disk.
-  void _verifyZipPassword(
-    String zipPath,
-    ZipFileHeader header,
-    String password,
-  ) {
-    final stream = InputFileStream(zipPath);
-    try {
-      stream.setPosition(header.localHeaderOffset);
-      final file = ZipFile(header);
-      file.read(stream, password: password);
-      file.decompress(OutputMemoryStream());
-    } finally {
-      stream.close();
-    }
   }
 
   /// 将封面图从解压目录迁到独立暂存目录，便于立即删除整包解压 temp。
@@ -371,7 +394,10 @@ class ImportService {
     ImportProgressCallback? onProgress,
     List<String>? existingTitles,
     String? password,
+    ImportCancellationToken? cancellationToken,
   }) async {
+    final cancellation = cancellationToken ?? ImportCancellationToken();
+    final createdImportPaths = <String>{};
     if (preview.selectedPaths.isEmpty) {
       throw Exception('请先选择需要导入的文件');
     }
@@ -384,57 +410,22 @@ class ImportService {
     List<String> paths;
     String? tempDir;
     try {
+      cancellation.throwIfCancelled();
       if (preview.sourceType == ImportSourceType.zip &&
           preview.extractedDir == null &&
           preview.archivePath != null) {
+        final allowedNames = _selectedZipEntryNames(preview);
         // Report extraction phase
         onProgress?.call(-1, 0); // -1 signals "extracting"
         final extracted = await _extractZip(
           preview.archivePath!,
           password: password,
+          allowedNames: allowedNames,
+          cancellation: cancellation,
         );
+        cancellation.throwIfCancelled();
         tempDir = extracted.directory;
-
-        // Filter extracted paths to only include user-selected entries.
-        // preview.selectedPaths contains ZIP entry names (e.g. "dir/song.mp3"),
-        // while extracted.paths are disk paths (e.g. "/tmp/omao_zip_.../dir/song.mp3").
-        // Also include non-media resources (subtitles, covers, etc.) that are
-        // matched to selected media files, so they get imported together.
-        final selectedNames =
-            preview.selectedItems.map((item) => item.path).toSet();
-
-        // Collect names of non-media items matched to selected media
-        final matchedResourceNames = <String>{};
-        for (final item in preview.items) {
-          if (!item.isMedia && item.selectable && item.matchedTo != null) {
-            // Check if any selected media item's name matches this item's matchedTo
-            final matchedMediaSelected = preview.selectedMediaItems.any(
-              (media) => media.name == item.matchedTo,
-            );
-            if (matchedMediaSelected) {
-              matchedResourceNames.add(item.path);
-            }
-          }
-        }
-
-        final allowedNames = {...selectedNames, ...matchedResourceNames};
-
-        final pathsSet = <String>{};
-        final discardPaths = <String>[];
-        for (final diskPath in extracted.paths) {
-          final relative = p.relative(diskPath, from: extracted.directory);
-          if (allowedNames.contains(relative)) {
-            pathsSet.add(diskPath);
-          } else {
-            discardPaths.add(diskPath);
-          }
-        }
-        paths = pathsSet.toList();
-
-        // Delete unselected extracted files immediately to free disk space.
-        for (final discard in discardPaths) {
-          await deleteFileIfExists(discard);
-        }
+        paths = extracted.paths;
       } else {
         paths = preview.selectedPaths;
       }
@@ -485,6 +476,7 @@ class ImportService {
       }
 
       for (var i = 0; i < mediaFiles.length; i++) {
+        cancellation.throwIfCancelled();
         final mediaPath = mediaFiles[i];
         onProgress?.call(i + 1, mediaFiles.length);
 
@@ -495,6 +487,8 @@ class ImportService {
           usedTitles.add(title);
 
           final destPath = await _importMediaFile(mediaPath, rawTitle);
+          createdImportPaths.add(destPath);
+          cancellation.throwIfCancelled();
           const mediaType = 'audio';
 
           final matchedSubtitle = _takeBestMatch(
@@ -529,20 +523,37 @@ class ImportService {
 
           if (matchedSubtitle != null) {
             subtitleDest = await _copyToImportDir(matchedSubtitle);
+            createdImportPaths.add(subtitleDest);
+            cancellation.throwIfCancelled();
           }
           if (matchedCover != null) {
-            coverDest = await _copyToImportDir(matchedCover);
+            // Keep the ZIP-temp source until the manual cover-match stage has
+            // collected every candidate image. Other resources can be moved
+            // immediately, but moving this file here would make the later
+            // directory scan empty and skip the cover-selection page.
+            coverDest = await _copyToImportDir(
+              matchedCover,
+              preserveSource: true,
+            );
+            createdImportPaths.add(coverDest);
+            cancellation.throwIfCancelled();
           } else {
             coverDest = await _extractEmbeddedCoverIfAvailable(
               audioPath: destPath,
               rawTitle: rawTitle,
             );
+            if (coverDest != null) createdImportPaths.add(coverDest);
+            cancellation.throwIfCancelled();
           }
           if (matchedScript != null) {
             scriptDest = await _copyToImportDir(matchedScript);
+            createdImportPaths.add(scriptDest);
+            cancellation.throwIfCancelled();
           }
           if (matchedSignal != null) {
             signalDest = await _copyToImportDir(matchedSignal);
+            createdImportPaths.add(signalDest);
+            cancellation.throwIfCancelled();
           }
 
           // Try to read audio duration
@@ -551,6 +562,7 @@ class ImportService {
           int durationMs = 0;
           try {
             durationMs = await _mediaDurationResolver(destPath);
+            cancellation.throwIfCancelled();
           } catch (error) {
             throw Exception(_normalizeMediaProbeError(error, destPath));
           }
@@ -558,6 +570,7 @@ class ImportService {
           final embeddedMetadata = await _extractEmbeddedMetadataIfAvailable(
             audioPath: destPath,
           );
+          cancellation.throwIfCancelled();
           artist = embeddedMetadata?.artist;
           album = embeddedMetadata?.album;
 
@@ -565,6 +578,7 @@ class ImportService {
             final embeddedLyrics = await _extractEmbeddedLyricsIfAvailable(
               audioPath: destPath,
             );
+            cancellation.throwIfCancelled();
             if (embeddedLyrics?.timedLyrics != null) {
               subtitleDest = await _writeGeneratedTextResource(
                 rawTitle: rawTitle,
@@ -572,6 +586,7 @@ class ImportService {
                 extension: '.lrc',
                 content: embeddedLyrics!.timedLyrics!,
               );
+              createdImportPaths.add(subtitleDest);
             } else if (scriptDest == null &&
                 embeddedLyrics?.plainLyrics != null) {
               scriptDest = await _writeGeneratedTextResource(
@@ -580,7 +595,9 @@ class ImportService {
                 extension: '.txt',
                 content: embeddedLyrics!.plainLyrics!,
               );
+              createdImportPaths.add(scriptDest);
             }
+            cancellation.throwIfCancelled();
           }
 
           // LRC metadata tags are a fallback only. We don't override the
@@ -614,6 +631,7 @@ class ImportService {
             ),
           );
         } catch (e) {
+          if (e is ImportCancelledException) rethrow;
           failed.add(
             ImportFailure(
               fileName: p.basename(mediaPath),
@@ -635,6 +653,8 @@ class ImportService {
                   : const <String>[])
               : _collectCoverImagePaths(paths);
 
+      cancellation.throwIfCancelled();
+
       return ImportExecutionOutcome(
         result: ImportResult(succeeded: succeeded, failed: failed),
         zipExtractedDir: tempDir,
@@ -642,8 +662,30 @@ class ImportService {
       );
     } catch (error) {
       await deleteDirectoryIfExists(tempDir);
+      if (cancellation.isCancelled) {
+        for (final path in createdImportPaths) {
+          await deleteFileIfExists(path);
+        }
+      }
       rethrow;
     }
+  }
+
+  Set<String> _selectedZipEntryNames(ImportPreview preview) {
+    final selectedNames =
+        preview.selectedItems.map((item) => item.path).toSet();
+    final matchedResourceNames = <String>{};
+    for (final item in preview.items) {
+      if (!item.isMedia && item.selectable && item.matchedTo != null) {
+        final matchedMediaSelected = preview.selectedMediaItems.any(
+          (media) => media.name == item.matchedTo,
+        );
+        if (matchedMediaSelected) {
+          matchedResourceNames.add(item.path);
+        }
+      }
+    }
+    return {...selectedNames, ...matchedResourceNames};
   }
 
   List<String> _collectCoverImagePaths(List<String> paths) {
@@ -768,10 +810,14 @@ class ImportService {
     return copiedPath;
   }
 
-  Future<String> _copyToImportDir(String sourcePath) async {
+  Future<String> _copyToImportDir(
+    String sourcePath, {
+    bool preserveSource = false,
+  }) async {
     final fileName = p.basename(sourcePath);
     final destPath = await _reserveImportPath(fileName);
-    if (ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
+    if (!preserveSource &&
+        ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
       try {
         await File(sourcePath).rename(destPath);
         return destPath;
@@ -781,7 +827,8 @@ class ImportService {
     }
 
     await _copyFileWithRetry(sourcePath, destPath);
-    if (ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
+    if (!preserveSource &&
+        ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
       await deleteFileIfExists(sourcePath);
     }
     return destPath;
@@ -899,13 +946,23 @@ class ImportService {
   Future<({String directory, List<String> paths})> _extractZip(
     String zipPath, {
     String? password,
+    required Set<String> allowedNames,
+    required ImportCancellationToken cancellation,
   }) async {
+    cancellation.throwIfCancelled();
     final extractDir = await Directory.systemTemp.createTemp(
       ImportTempArtifacts.zipExtractPrefix,
     );
 
     try {
-      return await _extractZipInto(extractDir, zipPath, password: password);
+      cancellation.throwIfCancelled();
+      return await _extractZipInto(
+        extractDir,
+        zipPath,
+        password: password,
+        allowedNames: allowedNames,
+        cancellation: cancellation,
+      );
     } catch (_) {
       // Clean up temp directory on any failure to avoid disk leaks.
       try {
@@ -919,7 +976,10 @@ class ImportService {
     Directory extractDir,
     String zipPath, {
     String? password,
+    required Set<String> allowedNames,
+    required ImportCancellationToken cancellation,
   }) async {
+    cancellation.throwIfCancelled();
     // Pre-check: warn if free disk space is dangerously low
     final zipSize = await File(zipPath).length();
     final stat = await FileStat.stat(extractDir.path);
@@ -989,60 +1049,27 @@ class ImportService {
       throw Exception('压缩包为空或密码错误');
     }
 
-    // Phase 2: extract each entry using an independent file handle.
-    // The archive library shares a single FileHandle (with a tiny 1024-byte
-    // buffer) between central-directory and local-header reads. For large
-    // ZIPs this causes non-deterministic buffer thrashing. Opening a fresh
-    // InputFileStream per entry eliminates the contention entirely.
-    final extractedPaths = <String>[];
-
+    // Resolve names on the UI isolate because filename repair can use a
+    // platform charset converter. Only selected entries are then handed to
+    // the worker isolate for the CPU-heavy read/decrypt/decompress work.
+    final outputPathsByOffset = <int, String>{};
     for (final header in headers) {
       final repairedName = await _repairZipEntryName(header.filename);
-      final outPath = p.join(extractDir.path, repairedName);
-      await File(outPath).parent.create(recursive: true);
-
-      try {
-        final entryStream = InputFileStream(zipPath);
-        try {
-          entryStream.setPosition(header.localHeaderOffset);
-          final zipFile = ZipFile(header);
-          zipFile.read(entryStream, password: password);
-
-          final outStream = OutputFileStream(outPath);
-          try {
-            zipFile.decompress(outStream);
-          } finally {
-            outStream.close();
-          }
-        } finally {
-          entryStream.close();
-        }
-
-        // Verify the extracted file is non-empty.
-        final outFile = File(outPath);
-        final outLen = await outFile.length();
-        if (outLen <= 0) {
-          AppLogger().warning(
-            '[Import] ZIP entry extracted as empty: ${header.filename} '
-            '(method=${header.compressionMethod}, '
-            'expected=${header.uncompressedSize})',
-          );
-          await outFile.delete();
-          continue;
-        }
-        extractedPaths.add(outPath);
-      } on OutOfMemoryError {
-        final partial = File(outPath);
-        if (await partial.exists()) await partial.delete();
-        AppLogger().warning(
-          '[Import] OOM decompressing ${header.filename}, skipped',
-        );
-      } catch (e) {
-        AppLogger().warning(
-          '[Import] Failed to extract ${header.filename}: $e',
-        );
+      if (!allowedNames.contains(repairedName)) {
+        continue;
       }
+      outputPathsByOffset[header.localHeaderOffset] = p.join(
+        extractDir.path,
+        repairedName,
+      );
     }
+
+    final extractedPaths = await _runZipWorker(
+      zipPath: zipPath,
+      password: password,
+      outputPathsByOffset: outputPathsByOffset,
+      cancellation: cancellation,
+    );
 
     if (extractedPaths.isEmpty) {
       throw Exception('压缩包为空或密码错误');
@@ -1051,11 +1078,72 @@ class ImportService {
     return (directory: extractDir.path, paths: extractedPaths);
   }
 
+  Future<List<String>> _runZipWorker({
+    required String zipPath,
+    required String? password,
+    required Map<int, String> outputPathsByOffset,
+    required ImportCancellationToken cancellation,
+  }) async {
+    cancellation.throwIfCancelled();
+    final resultPort = ReceivePort();
+    final errorPort = ReceivePort();
+    final completion = Completer<List<String>>();
+    final worker = _ActiveZipWorker(completion);
+    _activeZipWorker = worker;
+
+    late final StreamSubscription<Object?> resultSubscription;
+    late final StreamSubscription<Object?> errorSubscription;
+    void closePorts() {
+      resultSubscription.cancel();
+      errorSubscription.cancel();
+      resultPort.close();
+      errorPort.close();
+    }
+
+    resultSubscription = resultPort.listen((message) {
+      if (completion.isCompleted) return;
+      if (message is List) {
+        completion.complete(message.cast<String>());
+      } else if (message is Map && message['error'] != null) {
+        completion.completeError(Exception('ZIP 解压失败: ${message['error']}'));
+      } else {
+        completion.completeError(Exception('ZIP 解压 worker 返回了无效结果'));
+      }
+    });
+    errorSubscription = errorPort.listen((message) {
+      if (!completion.isCompleted) {
+        completion.completeError(Exception('ZIP 解压失败: $message'));
+      }
+    });
+
+    try {
+      worker.isolate = await Isolate.spawn<Map<String, Object?>>(
+        _zipWorkerEntrypoint,
+        {
+          'resultPort': resultPort.sendPort,
+          'zipPath': zipPath,
+          'password': password,
+          'outputPathsByOffset': outputPathsByOffset,
+        },
+        onError: errorPort.sendPort,
+        errorsAreFatal: true,
+      );
+      if (cancellation.isCancelled) worker.cancel();
+      return await completion.future;
+    } finally {
+      if (identical(_activeZipWorker, worker)) {
+        _activeZipWorker = null;
+      }
+      closePorts();
+    }
+  }
+
   ImportPreview _buildPreview(
     List<String> paths, {
     required ImportSourceType sourceType,
     String? archivePath,
     String? extractedDir,
+    bool requiresZipPassword = false,
   }) {
     var items =
         paths.map((filePath) {
@@ -1083,6 +1171,7 @@ class ImportService {
       items: items,
       archivePath: archivePath,
       extractedDir: extractedDir,
+      requiresZipPassword: requiresZipPassword,
     );
   }
 
@@ -1360,4 +1449,432 @@ class ImportService {
   Set<String> get scriptExtensions => _scriptExtensions;
 
   Set<String> get signalExtensions => _signalExtensions;
+}
+
+class _ActiveZipWorker {
+  _ActiveZipWorker(this._completion);
+
+  final Completer<List<String>> _completion;
+  Isolate? isolate;
+
+  void cancel() {
+    isolate?.kill(priority: Isolate.immediate);
+    if (!_completion.isCompleted) {
+      _completion.completeError(const ImportCancelledException());
+    }
+  }
+}
+
+/// Runs outside the UI isolate. The archive package's ZIP decoding APIs are
+/// synchronous, so keeping all of the entry reads and decompression here is
+/// essential to prevent large selected files from blocking rendering.
+void _zipWorkerEntrypoint(Map<String, Object?> request) {
+  final resultPort = request['resultPort']! as SendPort;
+  try {
+    final outputPathsByOffset = Map<int, String>.from(
+      request['outputPathsByOffset']! as Map,
+    );
+    final paths = _extractZipEntriesInWorker(
+      zipPath: request['zipPath']! as String,
+      password: request['password'] as String?,
+      outputPathsByOffset: outputPathsByOffset,
+    );
+    resultPort.send(paths);
+  } catch (error) {
+    resultPort.send({'error': '$error'});
+  }
+}
+
+List<String> _extractZipEntriesInWorker({
+  required String zipPath,
+  required String? password,
+  required Map<int, String> outputPathsByOffset,
+}) {
+  final directoryStream = InputFileStream(zipPath);
+  final ZipDirectory directory;
+  try {
+    directory = ZipDirectory()..read(directoryStream);
+  } finally {
+    directoryStream.close();
+  }
+
+  final headersByOffset = <int, ZipFileHeader>{
+    for (final header in directory.fileHeaders)
+      header.localHeaderOffset: header,
+  };
+  final extractedPaths = <String>[];
+
+  for (final task in outputPathsByOffset.entries) {
+    final header = headersByOffset[task.key];
+    if (header == null) continue;
+
+    final outPath = task.value;
+    try {
+      File(outPath).parent.createSync(recursive: true);
+      _extractZipEntryStreaming(
+        zipPath: zipPath,
+        header: header,
+        password: password,
+        outputPath: outPath,
+      );
+
+      final outFile = File(outPath);
+      if (outFile.lengthSync() <= 0) {
+        outFile.deleteSync();
+        continue;
+      }
+      extractedPaths.add(outPath);
+    } on OutOfMemoryError {
+      _deleteWorkerPartialFile(outPath);
+    } catch (_) {
+      _deleteWorkerPartialFile(outPath);
+    }
+  }
+
+  return extractedPaths;
+}
+
+/// Extracts non-encrypted entries directly from a bounded file view. Unlike
+/// [ZipFile.read], this never creates an in-memory copy of compressed data:
+/// the archive zlib decoder consumes the file in 1 KiB chunks and writes to
+/// [OutputFileStream]'s bounded buffer.
+void _extractZipEntryStreaming({
+  required String zipPath,
+  required ZipFileHeader header,
+  required String? password,
+  required String outputPath,
+}) {
+  if (header.generalPurposeBitFlag & 0x1 != 0) {
+    final aesDetails = _zipAesDetails(header);
+    if (password != null && password.isNotEmpty && aesDetails != null) {
+      _extractAesEntryStreaming(
+        zipPath: zipPath,
+        header: header,
+        password: password,
+        outputPath: outputPath,
+        details: aesDetails,
+      );
+      return;
+    }
+    if (password != null && password.isNotEmpty && aesDetails == null) {
+      _extractZipCryptoEntryStreaming(
+        zipPath: zipPath,
+        header: header,
+        password: password,
+        outputPath: outputPath,
+      );
+      return;
+    }
+    // Encrypted entries need a streaming cipher adapter as well as a bounded
+    // compressed-data view. Until that adapter is installed, retain archive's
+    // compatible decryptor rather than silently corrupting password ZIPs.
+    final entryStream = InputFileStream(zipPath);
+    try {
+      entryStream.setPosition(header.localHeaderOffset);
+      final zipFile = ZipFile(header);
+      zipFile.read(entryStream, password: password);
+      final outStream = OutputFileStream(outputPath);
+      try {
+        zipFile.decompress(outStream);
+      } finally {
+        outStream.closeSync();
+      }
+    } finally {
+      entryStream.closeSync();
+    }
+    return;
+  }
+
+  final entryStream = InputFileStream(zipPath);
+  try {
+    // Local file header: signature (4), then 22 bytes before filename/extra
+    // lengths. The central-directory header supplies the authoritative sizes,
+    // including ZIP64 entries.
+    entryStream.setPosition(header.localHeaderOffset + 26);
+    final filenameLength = entryStream.readUint16();
+    final extraLength = entryStream.readUint16();
+    entryStream.skip(filenameLength + extraLength);
+    final compressedData = entryStream.subset(
+      position: entryStream.position,
+      length: header.compressedSize,
+    );
+    final outStream = OutputFileStream(outputPath);
+    try {
+      switch (header.compressionMethod) {
+        case 0:
+          outStream.writeStream(compressedData);
+        case 8:
+          const ZLibDecoder().decodeStream(
+            compressedData,
+            outStream,
+            raw: true,
+          );
+        case 12:
+          BZip2Decoder().decodeStream(compressedData, outStream);
+        default:
+          throw UnsupportedError('不支持的 ZIP 压缩方式: ${header.compressionMethod}');
+      }
+    } finally {
+      outStream.closeSync();
+    }
+  } finally {
+    entryStream.closeSync();
+  }
+}
+
+_ZipAesDetails? _zipAesDetails(ZipFileHeader header) {
+  final extra = header.extraField;
+  if (extra == null) return null;
+  for (var index = 0; index + 4 <= extra.length;) {
+    final id = extra[index] | (extra[index + 1] << 8);
+    final length = extra[index + 2] | (extra[index + 3] << 8);
+    if (id == 0x9901 && length >= 7) {
+      return _ZipAesDetails(
+        strength: extra[index + 8],
+        compressionMethod: extra[index + 9] | (extra[index + 10] << 8),
+      );
+    }
+    index += 4 + length;
+  }
+  return null;
+}
+
+class _ZipAesDetails {
+  const _ZipAesDetails({
+    required this.strength,
+    required this.compressionMethod,
+  });
+
+  final int strength;
+  final int compressionMethod;
+}
+
+void _decodeZipCompressedData(
+  InputStream input,
+  OutputFileStream output,
+  int compressionMethod,
+) {
+  switch (compressionMethod) {
+    case 0:
+      output.writeStream(input);
+    case 8:
+      const ZLibDecoder().decodeStream(input, output, raw: true);
+    case 12:
+      BZip2Decoder().decodeStream(input, output);
+    default:
+      throw UnsupportedError('不支持的 ZIP 压缩方式: $compressionMethod');
+  }
+}
+
+void _extractAesEntryStreaming({
+  required String zipPath,
+  required ZipFileHeader header,
+  required String password,
+  required String outputPath,
+  required _ZipAesDetails details,
+}) {
+  final source = InputFileStream(zipPath);
+  final saltLength = switch (details.strength) {
+    1 => 8,
+    2 => 12,
+    _ => 16,
+  };
+  final keyLength = switch (details.strength) {
+    1 => 16,
+    2 => 24,
+    _ => 32,
+  };
+  final compressedPath = '$outputPath.compressed';
+  try {
+    source.setPosition(header.localHeaderOffset + 26);
+    final nameLength = source.readUint16();
+    final extraLength = source.readUint16();
+    source.skip(nameLength + extraLength);
+    final encrypted = source.subset(
+      position: source.position,
+      length: header.compressedSize,
+    );
+    final salt = encrypted.readBytes(saltLength).toUint8List();
+    final verification = encrypted.readBytes(2).toUint8List();
+    final derived = _deriveAesKey(password, salt, keyLength);
+    if (!_constantTimeEquals(verification, derived.sublist(keyLength * 2))) {
+      throw Exception('password error');
+    }
+    final cipher = _WinZipAesCtr(derived.sublist(0, keyLength));
+    final hmac = pc.HMac(pc.SHA1Digest(), 64)
+      ..init(pc.KeyParameter(derived.sublist(keyLength, keyLength * 2)));
+    final payloadLength = encrypted.length - 10;
+    final compressedOutput = OutputFileStream(compressedPath);
+    try {
+      var remaining = payloadLength;
+      while (remaining > 0) {
+        final count = remaining > 64 * 1024 ? 64 * 1024 : remaining;
+        final encryptedChunk = encrypted.readBytes(count).toUint8List();
+        hmac.update(encryptedChunk, 0, encryptedChunk.length);
+        cipher.decrypt(encryptedChunk);
+        compressedOutput.writeBytes(encryptedChunk);
+        remaining -= count;
+      }
+    } finally {
+      compressedOutput.closeSync();
+    }
+    final expectedMac = encrypted.readBytes(10).toUint8List();
+    final mac = Uint8List(hmac.macSize);
+    hmac.doFinal(mac, 0);
+    if (!_constantTimeEquals(expectedMac, mac.sublist(0, 10))) {
+      throw Exception('macs don\'t match');
+    }
+    final compressedInput = InputFileStream(compressedPath);
+    final output = OutputFileStream(outputPath);
+    try {
+      _decodeZipCompressedData(
+        compressedInput,
+        output,
+        details.compressionMethod,
+      );
+    } finally {
+      output.closeSync();
+      compressedInput.closeSync();
+    }
+  } finally {
+    source.closeSync();
+    _deleteWorkerPartialFile(compressedPath);
+  }
+}
+
+Uint8List _deriveAesKey(String password, Uint8List salt, int keyLength) {
+  final derivator = pc.PBKDF2KeyDerivator(pc.HMac(pc.SHA1Digest(), 64))
+    ..init(pc.Pbkdf2Parameters(salt, 1000, keyLength * 2 + 2));
+  return derivator.process(Uint8List.fromList(password.codeUnits));
+}
+
+bool _constantTimeEquals(List<int> left, List<int> right) {
+  if (left.length != right.length) return false;
+  var value = 0;
+  for (var index = 0; index < left.length; index++) {
+    value |= left[index] ^ right[index];
+  }
+  return value == 0;
+}
+
+class _WinZipAesCtr {
+  _WinZipAesCtr(List<int> key)
+    : _engine =
+          pc.AESEngine()..init(true, pc.KeyParameter(Uint8List.fromList(key)));
+
+  final pc.AESEngine _engine;
+  final _counter = Uint8List(16);
+  final _block = Uint8List(16);
+  var _nonce = 1;
+
+  void decrypt(Uint8List bytes) {
+    for (var offset = 0; offset < bytes.length; offset += 16) {
+      _counter.fillRange(0, _counter.length, 0);
+      _counter[0] = _nonce & 0xff;
+      _counter[1] = (_nonce >> 8) & 0xff;
+      _counter[2] = (_nonce >> 16) & 0xff;
+      _counter[3] = (_nonce >> 24) & 0xff;
+      _engine.processBlock(_counter, 0, _block, 0);
+      final size = bytes.length - offset < 16 ? bytes.length - offset : 16;
+      for (var index = 0; index < size; index++) {
+        bytes[offset + index] ^= _block[index];
+      }
+      _nonce++;
+    }
+  }
+}
+
+void _extractZipCryptoEntryStreaming({
+  required String zipPath,
+  required ZipFileHeader header,
+  required String password,
+  required String outputPath,
+}) {
+  final source = InputFileStream(zipPath);
+  try {
+    source.setPosition(header.localHeaderOffset + 26);
+    final nameLength = source.readUint16();
+    final extraLength = source.readUint16();
+    source.skip(nameLength + extraLength);
+    final encrypted = source.subset(
+      position: source.position,
+      length: header.compressedSize,
+    );
+    final decryptor = _ZipCryptoStreamDecryptor(password);
+    final cryptoHeader = decryptor.decrypt(
+      encrypted.readBytes(12).toUint8List(),
+    );
+    final expected =
+        header.generalPurposeBitFlag & 0x08 != 0
+            ? (header.lastModifiedFileTime >> 8) & 0xff
+            : (header.crc32 >> 24) & 0xff;
+    if (cryptoHeader.last != expected) throw Exception('password error');
+    final compressedPath = '$outputPath.compressed';
+    final compressedOutput = OutputFileStream(compressedPath);
+    try {
+      while (!encrypted.isEOS) {
+        final count =
+            encrypted.length > 64 * 1024 ? 64 * 1024 : encrypted.length;
+        compressedOutput.writeBytes(
+          decryptor.decrypt(encrypted.readBytes(count).toUint8List()),
+        );
+      }
+    } finally {
+      compressedOutput.closeSync();
+    }
+    final compressedInput = InputFileStream(compressedPath);
+    final output = OutputFileStream(outputPath);
+    try {
+      _decodeZipCompressedData(
+        compressedInput,
+        output,
+        header.compressionMethod,
+      );
+    } finally {
+      output.closeSync();
+      compressedInput.closeSync();
+      _deleteWorkerPartialFile(compressedPath);
+    }
+  } finally {
+    source.closeSync();
+  }
+}
+
+class _ZipCryptoStreamDecryptor {
+  _ZipCryptoStreamDecryptor(String password) {
+    for (final codeUnit in password.codeUnits) {
+      _update(codeUnit);
+    }
+  }
+
+  int _key0 = 305419896;
+  int _key1 = 591751049;
+  int _key2 = 878082192;
+
+  Uint8List decrypt(Uint8List bytes) {
+    for (var index = 0; index < bytes.length; index++) {
+      final plain = bytes[index] ^ _decryptByte();
+      _update(plain);
+      bytes[index] = plain;
+    }
+    return bytes;
+  }
+
+  int _decryptByte() {
+    final value = (_key2 & 0xffff) | 2;
+    return ((value * (value ^ 1)) >> 8) & 0xff;
+  }
+
+  void _update(int value) {
+    _key0 = getCrc32Byte(_key0, value);
+    _key1 = ((_key1 + (_key0 & 0xff)) * 134775813 + 1) & 0xffffffff;
+    _key2 = getCrc32Byte(_key2, (_key1 >> 24) & 0xff);
+  }
+}
+
+void _deleteWorkerPartialFile(String path) {
+  try {
+    final partial = File(path);
+    if (partial.existsSync()) partial.deleteSync();
+  } catch (_) {}
 }

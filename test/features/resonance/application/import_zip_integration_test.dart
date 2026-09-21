@@ -4,6 +4,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/storage/import_temp_artifacts.dart';
 import 'package:omao_app/features/resonance/application/services/import_service.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../support/test_resources.dart';
 
@@ -49,11 +50,23 @@ void main() {
       expect(await File(item.coverPath!).exists(), isTrue);
       expect(await File(item.scriptPath!).exists(), isTrue);
       expect(
+        outcome.coverMatchImagePaths.map((path) => p.basename(path)),
+        contains('chosen.jpg'),
+      );
+      expect(
         Directory(outcome.zipExtractedDir!).path.split('/').last,
         startsWith(ImportTempArtifacts.zipExtractPrefix),
       );
       expect(
         await File('${directory.path}/imports/skipped.mp3').exists(),
+        isFalse,
+      );
+      expect(
+        await File('${outcome.zipExtractedDir}/skipped.mp3').exists(),
+        isFalse,
+      );
+      expect(
+        await File('${outcome.zipExtractedDir}/skipped.srt').exists(),
         isFalse,
       );
 
@@ -96,10 +109,7 @@ void main() {
       Archive()..addFile(ArchiveFile('encrypted.mp3', 3, [1, 2, 3])),
       password: 'correct',
     );
-    final encryptedPreview = await service.prepareZipPreview(
-      encryptedZip.path,
-      password: 'correct',
-    );
+    final encryptedPreview = await service.prepareZipPreview(encryptedZip.path);
     final beforeFailure = await _zipTempDirectories();
     await expectLater(
       service.importPreview(encryptedPreview, password: 'wrong'),
@@ -119,6 +129,33 @@ void main() {
     final cancelledTemp = cancelled.zipExtractedDir!;
     await service.cleanupImportArtifacts(extractedDir: cancelledTemp);
     expect(await Directory(cancelledTemp).exists(), isFalse);
+  });
+
+  test('resonance.import.cancellation.stops-before-zip-extraction', () async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final directory = await resources.temporaryDirectory('zip_cancel_');
+    final zip = await _zip(
+      directory,
+      'cancel.zip',
+      Archive()..addFile(ArchiveFile('cancel.mp3', 3, [1, 2, 3])),
+    );
+    final service = ImportService(
+      importDirectory: '${directory.path}/imports',
+      mediaDurationResolver: (_) async => 1,
+    );
+    final cancellation = ImportCancellationToken()..cancel();
+    final beforeCancellation = await _zipTempDirectories();
+
+    await expectLater(
+      service.importPreview(
+        await service.prepareZipPreview(zip.path),
+        cancellationToken: cancellation,
+      ),
+      throwsA(isA<ImportCancelledException>()),
+    );
+    expect(await _zipTempDirectories(), beforeCancellation);
+    expect(await Directory('${directory.path}/imports').exists(), isFalse);
   });
 }
 

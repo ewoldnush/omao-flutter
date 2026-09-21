@@ -785,11 +785,24 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.import.zip.preview-lists-and-classifies-entries` | 读取 ZIP 中央目录后列出非隐藏文件，并按正式导入规则识别媒体、字幕、封面、台本和不支持文件；预览阶段不得解压条目 | Service + 动态 ZIP | ✅ | `test/features/resonance/application/import_zip_preview_test.dart` | 无 |
 | `resonance.import.zip.preview-selection.toggle` | ZIP 预览中选择/取消一个可选条目只改变该条目的选中状态；不支持条目不可选，资源与媒体的自动关联保持不变 | Provider + 动态 ZIP 预览 | ✅ | `test/features/resonance/application/import_progress_test.dart` | 无 |
 | `resonance.import.zip.preview-selection.select-all-and-invert` | ZIP 预览的全选和反选只作用于可导入条目，并保留不支持条目与自动匹配关系 | Provider + 动态 ZIP 预览 | ✅ | 同上 | 无 |
-| `resonance.import.zip.extracts-selected-media-and-matched-resources` | 确认导入 ZIP 后，仅解压并导入用户选中的媒体，以及与该媒体自动匹配的字幕、封面和台本；未选媒体及其资源不得写入 imports 或数据库 | Service 集成 + 内存 Drift + 动态 ZIP | ✅ | `test/features/resonance/application/import_zip_integration_test.dart` | 无 |
+| `resonance.import.zip.extracts-selected-media-and-matched-resources` | 确认导入 ZIP 后，仅解压并导入用户选中的媒体，以及与该媒体自动匹配的字幕、封面和台本；未选媒体及其资源不得出现在解压临时目录、imports 或数据库 | Service 集成 + 内存 Drift + 动态 ZIP | ✅ | `test/features/resonance/application/import_zip_integration_test.dart` | 无 |
 | `resonance.import.zip.cleans-temporary-extraction` | ZIP 导入成功、失败或取消后清理 `omao_zip_` 解压目录；保留用户 imports 中已成功持久化的文件 | Service 集成 + 临时目录 + 动态 ZIP | ✅ | `test/features/resonance/application/import_zip_integration_test.dart` | 无 |
 | `resonance.import.zip.password-entry-and-submit` | 用户开启 ZIP 密码开关后显示密码输入框；选择 ZIP 时将 trim 后的密码传给导入 Provider，关闭开关则传 `null` | Widget + fake ImportNotifier | ✅ | `test/features/resonance/presentation/import_source_view_test.dart` | 无 |
-| `resonance.import.zip.password-required` | 读取加密 ZIP 未提供密码时，导入服务返回“需要密码”的可恢复错误，不创建解压目录或导入记录 | Service + 动态加密 ZIP | ✅ | `test/features/resonance/application/import_zip_password_test.dart` | 无 |
-| `resonance.import.zip.password-wrong-and-correct` | 错误密码返回可重试错误；正确密码可建立预览并在确认导入时解压选中内容 | Service + 动态加密 ZIP + 内存 Drift | ✅ | 同上 | 无 |
+| `resonance.import.zip.encryption.detects-password-requirement` | 仅扫描加密 ZIP 的中央目录即可建立预览并标记“需要密码”；预览阶段不创建 imports 或解压目录 | Service + 动态加密 ZIP | ✅ | `test/features/resonance/application/import_zip_password_test.dart` | 无 |
+| `resonance.import.zip.encryption.preview-does-not-verify-password` | 加密 ZIP 的预览只负责识别加密和展示条目；密码正确性保留至后续导入阶段验证 | Service + 动态加密 ZIP | ✅ | 同上 | 无 |
+| `resonance.import.zip.password-precheck.accepts-and-rejects-aes` | AES ZIP 使用轻量密码预检时，错误密码被拒绝、正确密码被接受；不解压条目正文 | Service + 动态加密 ZIP | ✅ | 同上 | 无 |
+| `resonance.import.zip.password-precheck.leaves-extraction-artifacts-untouched` | 轻量密码预检前后不得创建 `omao_zip_*` 解压目录或 imports 文件；确保预检不进入正式解压路径 | Service + 动态加密 ZIP | ✅ | 同上 | 无 |
+| `resonance.import.zip.password-aes.imports-with-correct-password` | AES ZIP 使用正确密码时完成分块解密、认证和正式导入；导入结果指向持久化媒体文件 | Service 集成 + 动态 AES ZIP | ✅ | 同上 | 无 |
+| `resonance.import.zip.password-aes.streams-large-entry-without-artifacts` | 2 MiB 不可压缩 AES 条目完成分块解密、认证和导入后，持久化文件内容必须完全一致，解压目录不得遗留 `.compressed` 中间文件 | Service 集成 + 动态 AES ZIP | ✅ | 同上 | 无 |
+| `resonance.import.zip.password-zipcrypto.imports-with-correct-password` | 运行时由 Info-ZIP 生成的传统 ZipCrypto ZIP 使用正确密码后完成分块解密与导入 | Service 集成 + 动态 ZipCrypto ZIP | ✅ | 同上 | 测试主机需提供 `zip` 命令 |
+| `resonance.import.zip.password-precheck.provider-updates-state` | 输入密码后 Provider 先进入 `unchecked`；调用真实轻量预检器后，错误密码写回 `rejected`、正确密码写回 `accepted` | Provider + 动态加密 ZIP | ✅ | `test/features/resonance/application/import_progress_test.dart` | 无 |
+| `resonance.import.zip.preview.password-required-guides-entry` | 加密 ZIP 预览明确提示密码、提供受保护输入框；不显示独立“验证密码”按钮，输入密码后可直接点击开始导入 | Widget + fake ImportState | ✅ | `test/features/resonance/presentation/import_preview_view_test.dart` | 无 |
+| `resonance.import.zip.preview.password-error-guides-reentry` | 预检拒绝后在密码框下方显示红色“密码错误，请重新输入”；开始导入仍可再次触发预检，不要求额外验证步骤 | Widget + fake ImportState | ✅ | 同上 | 无 |
+| `resonance.import.preview.extraction-progress-is-visibly-moving` | ZIP 解压等无确定百分比阶段显示“正在解压”与循环移动条；移动色块在时间推进后必须改变位置，不能呈现静态进度 | Widget | ✅ | `test/features/resonance/presentation/import_preview_view_test.dart` | 无 |
+| `resonance.import.preview.item-progress-remains-visibly-moving` | 导入计数到达 `12/12` 时仍显示循环移动条和“正在导入 12/12”；不得显示静止的确定性百分比条，避免用户将最后一项处理或后续整理误解为卡死 | Widget + ImportState | ✅ | 同上 | 无 |
+| `resonance.import.preview.shows-and-invokes-cancel` | 导入中显示“取消导入”按钮，点击后调用取消回调 | Widget + fake callback | ✅ | `test/features/resonance/presentation/import_preview_view_test.dart` | 无 |
+| `resonance.import.cancellation.stops-before-zip-extraction` | 取消令牌在 ZIP 解压开始前中止导入，抛出取消异常且不创建新的 `omao_zip_*` 或 imports 产物 | Service 集成 + 动态 ZIP | ✅ | `test/features/resonance/application/import_zip_integration_test.dart` | 无 |
+| `resonance.import.preview.hides-footer-while-keyboard-is-open` | ZIP 密码输入唤起键盘后，由页面外层传入键盘状态；预览页必须收起底部按钮和次要说明，避免 `RenderFlex` 底部溢出 | Widget + 受限高度 | ✅ | 同上 | 无 |
 | `resonance.import.zip.external-archive-compatibility` | 验证第三方工具生成的 ZIP（例如 ZipCrypto/AES、中文文件名、常见压缩方法）可被预览和解压；这是 ZIP 格式兼容性，不覆盖日常选择或密码 UI 流程 | Service + 真实 ZIP fixture | ⏸️ | `test/real_fixtures/resonance/import_zip_compatibility_real_fixture_test.dart` | 外部工具生成、带格式说明和 SHA 的 ZIP fixture |
 | `resonance.import.real-fixture.audio-persists-private-copy` | 真实 profile/cache 的音频复制进测试私有 imports 后，副本 SHA 与缓存一致、路径不同，并且入库条目指向该私有副本 | Service 集成 + 真实 fixture + SQLite | ✅ | `test/real_fixtures/resonance/resonance_playback_real_fixture_test.dart` | `resonancePlayback` 已校验音频 fixture |
 | `resonance.import.real-fixture.cache-remains-immutable` | 真实 fixture 缓存文件保持原样；导入副本必须位于测试私有 imports，且不位于缓存目录 | Service 集成 + 真实 fixture + SQLite | ✅ | 同上 | `resonancePlayback` 已校验音频 fixture |
