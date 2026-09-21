@@ -186,16 +186,7 @@ class ImportPreviewView extends StatelessWidget {
               ],
               if (importing) ...[
                 const SizedBox(height: 16),
-                if (state.current < 0 || state.total == 0)
-                  const _ImportBusyProgressBar()
-                else
-                  LinearProgressIndicator(
-                    value: state.current / state.total,
-                    minHeight: 8,
-                    borderRadius: BorderRadius.circular(10),
-                    color: AppColors.primary,
-                    backgroundColor: const Color(0xFFE2D8F1),
-                  ),
+                const _ImportBusyProgressBar(),
                 const SizedBox(height: 8),
                 Text(
                   state.current < 0
@@ -299,8 +290,11 @@ class ImportPreviewView extends StatelessWidget {
   }
 }
 
-/// A deliberately obvious indeterminate progress bar for archive extraction
-/// and setup phases where a reliable percentage is not available yet.
+/// A deliberately obvious indeterminate progress bar for the entire import.
+///
+/// The item count reports which item is being handled, but does not mean that
+/// all work for that item has completed. A determinate bar would therefore
+/// misleadingly appear stuck at 100% during video extraction and finalization.
 class _ImportBusyProgressBar extends StatefulWidget {
   const _ImportBusyProgressBar();
 

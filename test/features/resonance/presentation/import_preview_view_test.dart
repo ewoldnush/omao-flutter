@@ -196,6 +196,47 @@ void main() {
     },
   );
 
+  testWidgets('resonance.import.preview.item-progress-remains-visibly-moving', (
+    tester,
+  ) async {
+    final passwordController = TextEditingController();
+    addTearDown(passwordController.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ImportPreviewView(
+            state: ImportState(
+              status: ImportStatus.importing,
+              current: 12,
+              total: 12,
+              preview: _preview(),
+            ),
+            onReselect: () {},
+            onImport: () {},
+            onToggle: (_) {},
+            onSelectAll: () {},
+            onInvertSelection: () {},
+            passwordController: passwordController,
+            onZipPasswordChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('正在导入 12/12'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.bySemanticsLabel('导入处理中，请稍候'), findsOneWidget);
+    final segment = find.byKey(
+      const ValueKey('resonance.import.busy-progress.segment'),
+    );
+    final firstOffset =
+        tester.widget<Transform>(segment).transform.getTranslation().x;
+    await tester.pump(const Duration(milliseconds: 400));
+    final secondOffset =
+        tester.widget<Transform>(segment).transform.getTranslation().x;
+    expect(secondOffset, isNot(firstOffset));
+  });
+
   testWidgets('resonance.import.preview.hides-footer-while-keyboard-is-open', (
     tester,
   ) async {
