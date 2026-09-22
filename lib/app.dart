@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/network/session_heartbeat.dart';
@@ -7,6 +9,9 @@ import 'core/theme/app_theme.dart';
 import 'features/controller/presentation/widgets/controller_connection_notice_listener.dart';
 import 'features/controller/application/providers/controller_providers.dart';
 import 'features/profile/application/services/app_update_checker.dart';
+import 'features/profile/application/services/app_update_coordinator.dart';
+import 'features/profile/application/services/app_update_download_service.dart';
+import 'features/profile/presentation/widgets/force_update_gate.dart';
 import 'features/story/application/services/story_account_sync.dart';
 import 'shared/widgets/bluetooth_disconnect_notice_listener.dart';
 
@@ -17,7 +22,28 @@ class OmaoApp extends ConsumerStatefulWidget {
   ConsumerState<OmaoApp> createState() => _OmaoAppState();
 }
 
-class _OmaoAppState extends ConsumerState<OmaoApp> {
+class _OmaoAppState extends ConsumerState<OmaoApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    AppUpdateDownloadService.instance.markInstallIncompleteOnResume();
+    unawaited(
+      ref.read(appUpdateCoordinatorProvider.notifier).refreshRequiredUpdate(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
@@ -27,6 +53,7 @@ class _OmaoAppState extends ConsumerState<OmaoApp> {
     ref.watch(storyAccountSyncProvider);
     ref.watch(appUpdateCheckerProvider);
     ref.watch(waveformConfigSyncLauncherProvider);
+    final updateUi = ref.watch(appUpdateCoordinatorProvider);
 
     return MediaQuery.withClampedTextScaling(
       minScaleFactor: 1.0,
@@ -38,10 +65,18 @@ class _OmaoAppState extends ConsumerState<OmaoApp> {
         routerConfig: router,
         debugShowCheckedModeBanner: false,
         builder:
-            (context, child) => ControllerConnectionNoticeListener(
-              child: BluetoothDisconnectNoticeListener(
-                child: child ?? const SizedBox.shrink(),
-              ),
+            (context, child) => Stack(
+              children: [
+                ControllerConnectionNoticeListener(
+                  child: BluetoothDisconnectNoticeListener(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                ),
+                if (updateUi.requiredUpdate case final requiredUpdate?)
+                  Positioned.fill(
+                    child: ForceUpdateGate(record: requiredUpdate),
+                  ),
+              ],
             ),
       ),
     );

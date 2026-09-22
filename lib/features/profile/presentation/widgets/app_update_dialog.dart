@@ -9,6 +9,11 @@ import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/services/app_update_download_service.dart';
 import '../../domain/models/app_version.dart';
 
+enum AppUpdateTargetPlatform { android, ios, other }
+
+typedef AppUpdateStartAction =
+    Future<void> Function(BuildContext context, AppVersion info);
+
 /// 展示更新确认对话框。返回 `true` 表示用户选择立即更新。
 Future<bool?> showAppUpdateConfirmDialog(
   BuildContext context,
@@ -27,12 +32,25 @@ Future<bool?> showAppUpdateConfirmDialog(
 }
 
 /// 根据 [AppVersion] 启动更新（Android 后台下载 / iOS 外链）。
-Future<void> startUpdateDownload(BuildContext context, AppVersion info) async {
-  if (Platform.isAndroid) {
-    await _startAndroidApkDownload(context, info);
+Future<void> startUpdateDownload(
+  BuildContext context,
+  AppVersion info, {
+  AppUpdateTargetPlatform? platform,
+  AppUpdateStartAction? onAndroid,
+  AppUpdateStartAction? onExternal,
+}) async {
+  final targetPlatform = platform ?? _currentTargetPlatform();
+  if (targetPlatform == AppUpdateTargetPlatform.android) {
+    await (onAndroid ?? _startAndroidApkDownload)(context, info);
     return;
   }
-  await _launchUpdateUrl(context, info);
+  await (onExternal ?? _launchUpdateUrl)(context, info);
+}
+
+AppUpdateTargetPlatform _currentTargetPlatform() {
+  if (Platform.isAndroid) return AppUpdateTargetPlatform.android;
+  if (Platform.isIOS) return AppUpdateTargetPlatform.ios;
+  return AppUpdateTargetPlatform.other;
 }
 
 String _dialogTitle(AppVersion info) {

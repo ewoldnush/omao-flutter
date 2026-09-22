@@ -7,6 +7,7 @@ import '../../features/auth/application/providers/auth_providers.dart';
 import '../session/session_lifecycle.dart';
 import '../storage/token_storage.dart';
 import 'api_endpoints.dart';
+import 'interceptors/app_metadata_interceptor.dart';
 import 'interceptors/auth_interceptor.dart';
 
 part 'api_client.g.dart';
@@ -113,6 +114,7 @@ Dio dio(Ref ref) {
       headers: {'Content-Type': 'application/json'},
     ),
   );
+  dio.interceptors.add(AppMetadataInterceptor());
   dio.interceptors.add(ref.watch(authInterceptorProvider));
   dio.interceptors.add(LoggingInterceptor());
   return dio;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/logging/app_logger.dart';
@@ -11,6 +12,8 @@ import '../../domain/models/app_version.dart';
 import '../../domain/models/update_check_result.dart';
 import '../providers/profile_providers.dart';
 import 'app_update_download_service.dart';
+import 'required_update_storage.dart';
+import 'required_update_policy.dart';
 import '../../presentation/widgets/app_update_dialog.dart';
 
 part 'app_update_coordinator.g.dart';
@@ -22,18 +25,22 @@ class AppUpdateUiState {
   const AppUpdateUiState({
     this.isManualChecking = false,
     this.hasUpdateAvailable = false,
+    this.requiredUpdate,
   });
 
   final bool isManualChecking;
   final bool hasUpdateAvailable;
+  final RequiredUpdateRecord? requiredUpdate;
 
   AppUpdateUiState copyWith({
     bool? isManualChecking,
     bool? hasUpdateAvailable,
+    RequiredUpdateRecord? requiredUpdate,
   }) {
     return AppUpdateUiState(
       isManualChecking: isManualChecking ?? this.isManualChecking,
       hasUpdateAvailable: hasUpdateAvailable ?? this.hasUpdateAvailable,
+      requiredUpdate: requiredUpdate ?? this.requiredUpdate,
     );
   }
 }
@@ -42,14 +49,33 @@ class AppUpdateUiState {
 @Riverpod(keepAlive: true)
 class AppUpdateCoordinator extends _$AppUpdateCoordinator {
   Future<UpdateCheckResult>? _inFlightCheck;
+
   /// 本会话内自动弹窗已处理过的版本（稍后再说 / 立即更新）。
   String? _autoHandledVersion;
   bool _updateDialogVisible = false;
   int _manualSessionId = 0;
   int? _discardedManualSessionId;
+  final _requiredUpdateStorage = RequiredUpdateStorage();
 
   @override
-  AppUpdateUiState build() => const AppUpdateUiState();
+  AppUpdateUiState build() {
+    unawaited(_restoreRequiredUpdate());
+    return const AppUpdateUiState();
+  }
+
+  Future<void> _restoreRequiredUpdate() async {
+    final record = await _requiredUpdateStorage.read();
+    if (record == null) return;
+    final installed = (await PackageInfo.fromPlatform()).version;
+    if (RequiredUpdatePolicy.isSatisfiedByInstalledVersion(
+      installedVersion: installed,
+      record: record,
+    )) {
+      await _requiredUpdateStorage.clear();
+      return;
+    }
+    state = state.copyWith(requiredUpdate: record, hasUpdateAvailable: true);
+  }
 
   /// 手动检查：立即禁用 + loading，可取消（仅 discard UI，不 abort HTTP）。
   Future<void> runManualCheck(BuildContext context) async {
@@ -86,6 +112,10 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
       final result = await _sharedCheck();
       closeProgress();
 
+      if (await _activateRequiredUpdate(result)) {
+        return;
+      }
+
       if (_discardedManualSessionId == sessionId) {
         AppLogger().info('[AppUpdateCoordinator] manual check discarded');
         return;
@@ -108,6 +138,9 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
   Future<bool> runAutoCheck(BuildContext context) async {
     try {
       final result = await _sharedCheck();
+      if (await _activateRequiredUpdate(result)) {
+        return result is UpdateCheckSuccess;
+      }
       if (!context.mounted) {
         return result is UpdateCheckSuccess;
       }
@@ -117,6 +150,31 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
       AppLogger().warning('[AppUpdateCoordinator] auto check failed: $error');
       AppLogger().debug('[AppUpdateCoordinator] stackTrace: $stackTrace');
       return false;
+    }
+  }
+
+  /// 应用回到前台时仅刷新强制策略；普通更新不在此处重复弹窗。
+  Future<void> refreshRequiredUpdate() async {
+    try {
+      final result = await _sharedCheck();
+      if (result case UpdateCheckSuccess(:final version)) {
+        state = state.copyWith(hasUpdateAvailable: version.hasUpdate);
+        final requiredRecord = RequiredUpdatePolicy.recordFor(version);
+        if (requiredRecord != null) {
+          await _requiredUpdateStorage.save(requiredRecord);
+          state = state.copyWith(
+            hasUpdateAvailable: true,
+            requiredUpdate: requiredRecord,
+          );
+        }
+      }
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[AppUpdateCoordinator] refresh required update failed: $error',
+      );
+      AppLogger().debug(
+        '[AppUpdateCoordinator] refresh required update stackTrace: $stackTrace',
+      );
     }
   }
 
@@ -143,6 +201,12 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
     switch (result) {
       case UpdateCheckSuccess(:final version):
         state = state.copyWith(hasUpdateAvailable: version.hasUpdate);
+        if (await _activateRequiredUpdate(result)) {
+          return;
+        }
+        if (!context.mounted) {
+          return;
+        }
         if (source == UpdateCheckSource.manual) {
           await _presentManual(context, version);
         } else {
@@ -153,6 +217,18 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
           OmaoToast.show(context, '检查更新失败，请稍后重试', isSuccess: false);
         }
     }
+  }
+
+  Future<bool> _activateRequiredUpdate(UpdateCheckResult result) async {
+    if (result is! UpdateCheckSuccess) return false;
+    final requiredRecord = RequiredUpdatePolicy.recordFor(result.version);
+    if (requiredRecord == null) return false;
+    await _requiredUpdateStorage.save(requiredRecord);
+    state = state.copyWith(
+      hasUpdateAvailable: true,
+      requiredUpdate: requiredRecord,
+    );
+    return true;
   }
 
   Future<void> _presentManual(BuildContext context, AppVersion version) async {
@@ -169,9 +245,7 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
     }
 
     final latest = version.latestVersion?.trim();
-    if (latest != null &&
-        latest.isNotEmpty &&
-        latest == _autoHandledVersion) {
+    if (latest != null && latest.isNotEmpty && latest == _autoHandledVersion) {
       AppLogger().info(
         '[AppUpdateCoordinator] auto update suppressed for handled version=$latest',
       );

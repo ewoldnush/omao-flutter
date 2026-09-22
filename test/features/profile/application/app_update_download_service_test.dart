@@ -264,6 +264,33 @@ void main() {
       expect(await expired.exists(), isFalse);
     },
   );
+
+  test(
+    'profile.app-update-download.installer-return-keeps-retry-state',
+    () async {
+      final service = _testableService(
+        cacheRoot,
+        supportRoot,
+        DateTime(2026, 9, 18, 12),
+        initialPhase: AppUpdateDownloadPhase.installing,
+      );
+      final state = service.states.first;
+
+      service.markInstallIncompleteOnResume();
+
+      expect(
+        await state,
+        isA<AppUpdateDownloadState>()
+            .having(
+              (value) => value.phase,
+              'phase',
+              AppUpdateDownloadPhase.failed,
+            )
+            .having((value) => value.message, 'message', '安装尚未完成，请重试。'),
+      );
+      expect(service.currentState.phase, AppUpdateDownloadPhase.failed);
+    },
+  );
 }
 
 AppUpdateDownloadService _testableService(
@@ -272,12 +299,14 @@ AppUpdateDownloadService _testableService(
   DateTime now, {
   String? activeDownloadFilename,
   Future<void> Function(File)? deleteFile,
+  AppUpdateDownloadPhase initialPhase = AppUpdateDownloadPhase.idle,
 }) => AppUpdateDownloadService.testable(
   temporaryDirectory: () async => cacheRoot,
   applicationSupportDirectory: () async => supportRoot,
   now: () => now,
   activeDownloadFilename: activeDownloadFilename,
   deleteFile: deleteFile,
+  initialPhase: initialPhase,
 );
 
 Future<Directory> _updatesDirectory(Directory root) async {
