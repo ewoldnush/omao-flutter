@@ -205,6 +205,11 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
       final preview = state.preview;
       final coverStagingDir = state.coverStagingDir;
       _disposed = true;
+      // 页面离开不应让解压 worker 或后续持久化继续在后台运行。
+      // importPreview 会在 worker 退出后自行清理它已创建但尚未来得及
+      // 写入 state 的 ZIP 临时目录。
+      _activeImportCancellation?.cancel();
+      _cachedImportService?.cancelActiveZipExtraction();
 
       unawaited(
         _cleanupImportTempArtifacts(
@@ -464,12 +469,15 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
       state = _importState(status: ImportStatus.done, result: execution.result);
     } catch (e) {
-      final importSvc = await _importService();
-      await importSvc.cleanupImportArtifacts(
-        preview: preview,
-        extractedDir: outcome?.zipExtractedDir,
-        coverStagingDir: coverStagingDir,
-      );
+      final importSvc =
+          _disposed ? _cachedImportService : await _importService();
+      if (importSvc != null) {
+        await importSvc.cleanupImportArtifacts(
+          preview: preview,
+          extractedDir: outcome?.zipExtractedDir,
+          coverStagingDir: coverStagingDir,
+        );
+      }
       if (e is ImportCancelledException || cancellation.isCancelled) {
         if (outcome != null && importedEntries.isNotEmpty) {
           await _rollbackPersistedImport(
@@ -633,7 +641,16 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         );
       }
       for (final item in result.succeeded) {
-        await _deleteFileIfExists(item.filePath);
+        for (final path
+            in [
+              item.filePath,
+              item.coverPath,
+              item.subtitlePath,
+              item.signalPath,
+              item.scriptPath,
+            ].whereType<String>()) {
+          await _deleteFileIfExists(path);
+        }
       }
       ref.read(recentlyImportedEntryIdsProvider.notifier).state = const [];
     }
@@ -795,7 +812,16 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
       );
     }
     for (final item in result.succeeded) {
-      await _deleteFileIfExists(item.filePath);
+      for (final path
+          in [
+            item.filePath,
+            item.coverPath,
+            item.subtitlePath,
+            item.signalPath,
+            item.scriptPath,
+          ].whereType<String>()) {
+        await _deleteFileIfExists(path);
+      }
     }
     ref.read(recentlyImportedEntryIdsProvider.notifier).state = const [];
   }

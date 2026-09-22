@@ -209,6 +209,53 @@ void main() {
     );
   });
 
+  test(
+    'resonance.import.cancellation.rolls-back-resources-and-multiple-entries',
+    () async {
+      late _ImportHarness harness;
+      var inserted = 0;
+      harness = await _ImportHarness.create(
+        onEntryInserted: () {
+          inserted++;
+          if (inserted == 2) harness.notifier.cancelImport();
+        },
+      );
+      addTearDown(harness.dispose);
+      final paths = await Future.wait([
+        harness.file('first.mp3'),
+        harness.file('first.jpg'),
+        harness.file('first.srt'),
+        harness.file('first.json'),
+        harness.file('first.txt'),
+        harness.file('second.mp3'),
+        harness.file('second.jpg'),
+        harness.file('second.srt'),
+        harness.file('second.json'),
+        harness.file('second.txt'),
+      ]);
+
+      await harness.importPaths(paths);
+
+      expect(inserted, 2);
+      expect(harness.notifier.state.status, ImportStatus.preview);
+      expect(await harness.repository.getAllEntries(), isEmpty);
+      expect(
+        await Directory(
+          '${harness.directory.path}/imports/entries',
+        ).list().toList(),
+        isEmpty,
+      );
+      expect(
+        (await Directory('${harness.directory.path}/imports').list().toList())
+            .where(
+              (entity) =>
+                  entity.path.split(Platform.pathSeparator).last != 'entries',
+            ),
+        isEmpty,
+      );
+    },
+  );
+
   test('resonance.import.cancellation.cleans-cover-staging', () async {
     late _ImportHarness harness;
     harness = await _ImportHarness.create(
