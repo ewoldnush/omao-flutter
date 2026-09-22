@@ -24,6 +24,22 @@ enum AppUpdateDownloadStartResult {
   failed,
 }
 
+enum AppUpdateDownloadPhase {
+  idle,
+  downloading,
+  installing,
+  installPermissionRequired,
+  failed,
+}
+
+class AppUpdateDownloadState {
+  const AppUpdateDownloadState(this.phase, {this.progress, this.message});
+
+  final AppUpdateDownloadPhase phase;
+  final double? progress;
+  final String? message;
+}
+
 /// Android 应用内 APK 更新下载（通知栏进度 + 完成后调起安装）。
 ///
 /// APK 落在应用缓存目录（`BaseDirectory.temporary` → Android `cacheDir`），
@@ -77,6 +93,28 @@ class AppUpdateDownloadService {
   String? _activeDownloadFilename;
   bool _installOnComplete = false;
   StreamSubscription<TaskUpdate>? _updatesSubscription;
+  final _stateController = StreamController<AppUpdateDownloadState>.broadcast();
+  AppUpdateDownloadPhase _lastPhase = AppUpdateDownloadPhase.idle;
+
+  Stream<AppUpdateDownloadState> get states => _stateController.stream;
+
+  void _publishState(
+    AppUpdateDownloadPhase phase, {
+    double? progress,
+    String? message,
+  }) {
+    _lastPhase = phase;
+    _stateController.add(
+      AppUpdateDownloadState(phase, progress: progress, message: message),
+    );
+  }
+
+  void markInstallIncompleteOnResume() {
+    if (_lastPhase != AppUpdateDownloadPhase.installing) return;
+    _publishState(AppUpdateDownloadPhase.failed, message: '安装尚未完成，请重试。');
+  }
+
+  Future<void> openInstallPermissionSettings() => ph.openAppSettings();
 
   /// 开始或替换后台 APK 下载；若缓存已有有效包则直接安装。
   Future<AppUpdateDownloadStartResult> startApkDownload({
@@ -84,11 +122,13 @@ class AppUpdateDownloadService {
     String? versionLabel,
   }) async {
     if (!Platform.isAndroid) {
+      _publishState(AppUpdateDownloadPhase.failed, message: '当前平台不支持 APK 下载');
       return AppUpdateDownloadStartResult.failed;
     }
 
     final url = downloadUrl.trim();
     if (url.isEmpty) {
+      _publishState(AppUpdateDownloadPhase.failed, message: '更新链接无效，请重试');
       return AppUpdateDownloadStartResult.failed;
     }
 
@@ -187,10 +227,12 @@ class AppUpdateDownloadService {
         completed: false,
       );
       AppLogger().info('[AppUpdate] enqueued apk download: $filename');
+      _publishState(AppUpdateDownloadPhase.downloading, progress: 0);
       return AppUpdateDownloadStartResult.started;
     }
 
     AppLogger().warning('[AppUpdate] failed to enqueue apk download');
+    _publishState(AppUpdateDownloadPhase.failed, message: '无法开始下载，请重试');
     return AppUpdateDownloadStartResult.failed;
   }
 
@@ -401,12 +443,21 @@ class AppUpdateDownloadService {
       return;
     }
 
+    if (update is TaskProgressUpdate) {
+      _publishState(
+        AppUpdateDownloadPhase.downloading,
+        progress: update.progress,
+      );
+      return;
+    }
+
     if (update is! TaskStatusUpdate) {
       return;
     }
 
     switch (update.status) {
       case TaskStatus.complete:
+        _publishState(AppUpdateDownloadPhase.installing);
         final shouldInstall = _installOnComplete;
         final url = _activeDownloadUrl;
         final version = _activeDownloadVersion;
@@ -433,17 +484,25 @@ class AppUpdateDownloadService {
         AppLogger().warning(
           '[AppUpdate] download ended with status=${update.status}',
         );
+        _publishState(AppUpdateDownloadPhase.failed, message: '下载失败，请重试');
       case TaskStatus.enqueued:
       case TaskStatus.running:
       case TaskStatus.waitingToRetry:
       case TaskStatus.paused:
+        _publishState(AppUpdateDownloadPhase.downloading);
         break;
     }
   }
 
   Future<void> _installApk(Task task) async {
     try {
-      await _ensureInstallPermission();
+      if (!await _ensureInstallPermission()) {
+        _publishState(
+          AppUpdateDownloadPhase.installPermissionRequired,
+          message: '请允许安装未知来源应用后重试。',
+        );
+        return;
+      }
       final opened = await FileDownloader().openFile(
         task: task,
         mimeType: _apkMimeType,
@@ -459,7 +518,13 @@ class AppUpdateDownloadService {
 
   Future<bool> _openApkPath(String filePath) async {
     try {
-      await _ensureInstallPermission();
+      if (!await _ensureInstallPermission()) {
+        _publishState(
+          AppUpdateDownloadPhase.installPermissionRequired,
+          message: '请允许安装未知来源应用后重试。',
+        );
+        return false;
+      }
       final opened = await FileDownloader().openFile(
         filePath: filePath,
         mimeType: _apkMimeType,
@@ -477,18 +542,19 @@ class AppUpdateDownloadService {
     }
   }
 
-  Future<void> _ensureInstallPermission() async {
+  Future<bool> _ensureInstallPermission() async {
     if (!Platform.isAndroid) {
-      return;
+      return false;
     }
 
     final status = await ph.Permission.requestInstallPackages.status;
     if (status.isGranted) {
-      return;
+      return true;
     }
 
     final result = await ph.Permission.requestInstallPackages.request();
     AppLogger().info('[AppUpdate] install packages permission=$result');
+    return result.isGranted;
   }
 
   Future<File?> _resolveCachedApk({

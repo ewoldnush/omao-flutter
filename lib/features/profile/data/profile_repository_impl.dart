@@ -383,11 +383,21 @@ class ProfileRepositoryImpl implements ProfileRepository {
         final changelog = _normalizeOptionalString(
           _readField(data, const ['changelog']),
         );
-        final hasUpdate = _isNewerVersion(latestVersion, currentVersion);
+        final calculatedHasUpdate = _isNewerVersion(
+          latestVersion,
+          currentVersion,
+        );
+        final hasUpdate =
+            _readStrictBoolean(data, 'hasUpdate') ?? calculatedHasUpdate;
+        final isForceUpdate = _readStrictBoolean(data, 'forceUpdate') ?? false;
+        final minSupportedVersion = _normalizeOptionalString(
+          data['minSupportedVersion'],
+        );
         AppLogger().info(
           '[Profile] checkForUpdate: platform=${_resolveUpdatePlatform()}, '
           'current=$currentVersion, latest=$latestVersion, '
-          'hasUpdate=$hasUpdate, downloadUrl=$downloadUrl, '
+          'hasUpdate=$hasUpdate, forceUpdate=$isForceUpdate, '
+          'minSupportedVersion=$minSupportedVersion, downloadUrl=$downloadUrl, '
           'appStoreUrl=$appStoreUrl',
         );
         return UpdateCheckSuccess(
@@ -395,7 +405,9 @@ class ProfileRepositoryImpl implements ProfileRepository {
             version: currentVersion,
             buildNumber: installedVersion.buildNumber,
             hasUpdate: hasUpdate,
+            isForceUpdate: isForceUpdate,
             latestVersion: latestVersion,
+            minSupportedVersion: minSupportedVersion,
             downloadUrl: downloadUrl,
             appStoreUrl: appStoreUrl,
             changelog: changelog,
@@ -442,6 +454,18 @@ class ProfileRepositoryImpl implements ProfileRepository {
       if (l < c) return false;
     }
     return false;
+  }
+
+  bool? _readStrictBoolean(Map<String, dynamic> data, String field) {
+    final value = data[field];
+    if (value == null) {
+      return null;
+    }
+    if (value is bool) {
+      return value;
+    }
+    AppLogger().warning('[Profile] checkForUpdate ignored non-boolean $field');
+    return null;
   }
 
   @override
