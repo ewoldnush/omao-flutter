@@ -101,6 +101,74 @@ void main() {
   );
 
   test(
+    'controller.waveform.catalog.initialize-leaves-unmatched-legacy-and-custom-untouched',
+    () async {
+      final swingCatalog = BundledOfficialWaveformCatalog.buildForChannel(
+        WaveformChannel.swing,
+      );
+      final vibrationNames =
+          BundledOfficialWaveformCatalog.buildForChannel(
+            WaveformChannel.vibration,
+          ).map((waveform) => waveform.name).toSet();
+      final target = swingCatalog.firstWhere(
+        (waveform) => !vibrationNames.contains(waveform.name),
+      );
+      const renamedLegacyName = '历史改名官方波形';
+
+      // A keyed record makes the legacy compatibility pass eligible without
+      // sharing an identity with any bundled item under test.
+      await _saveOfficialWaveform(
+        repository,
+        _officialWaveform(
+          name: '保留的官方锚点',
+          officialKey: 'official.swing.legacy-compatibility-anchor',
+          channel: WaveformChannel.swing,
+        ),
+      );
+      await database.db.customStatement(
+        "INSERT INTO waveforms (name, channel, kind, official_key, is_built_in) "
+        "VALUES ('$renamedLegacyName', 'swing', 'official', NULL, 1)",
+      );
+      await database.db.customStatement(
+        "INSERT INTO waveforms (name, channel, kind, official_key, is_built_in) "
+        "VALUES ('${target.name}', 'vibration', 'official', NULL, 1)",
+      );
+      final customId = await repository.saveWaveform(
+        _customWaveform(name: target.name, channel: WaveformChannel.swing),
+      );
+      final renamedLegacy = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((waveform) => waveform.name == renamedLegacyName);
+      final wrongChannelLegacy = (await repository.getWaveformsByChannel(
+        WaveformChannel.vibration,
+      )).singleWhere((waveform) => waveform.name == target.name);
+      final customBefore = await repository.getWaveformById(customId);
+      expect(customBefore, isNotNull);
+
+      await repository.initializeOfficialCatalog();
+
+      final renamedAfter = await repository.getWaveformById(renamedLegacy.id);
+      final wrongChannelAfter = await repository.getWaveformById(
+        wrongChannelLegacy.id,
+      );
+      final customAfter = await repository.getWaveformById(customId);
+      expect(renamedAfter, isNotNull);
+      expect(renamedAfter, renamedLegacy);
+      expect(wrongChannelAfter, isNotNull);
+      expect(wrongChannelAfter, wrongChannelLegacy);
+      expect(customAfter, isNotNull);
+      expect(customAfter, customBefore);
+      expect(customAfter!.effectiveKind, WaveformKind.custom);
+
+      final bundledAfter = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((waveform) => waveform.officialKey == target.officialKey);
+      expect(bundledAfter.id, isNot(customId));
+      expect(bundledAfter.name, target.name);
+    },
+  );
+
+  test(
     'controller.waveform.catalog.initialize-upgrades-stale-content-preserving-slots',
     () async {
       final bundled =
@@ -110,6 +178,10 @@ void main() {
       await repository.applyOfficialCatalogChanges([
         OfficialWaveformChange.upsert(
           bundled.copyWith(
+            name: '${bundled.name}（旧版）',
+            durationMs: bundled.durationMs + 1000,
+            signalIntervalMs: bundled.signalIntervalMs + 10,
+            signalDelayMs: bundled.signalDelayMs + 10,
             contentRevision: bundled.contentRevision! - 1,
             keyframes: const [WaveformKeyframe(timeMs: 1000, value: 1)],
           ),
@@ -131,6 +203,12 @@ void main() {
       final upgraded = await repository.getWaveformById(stale.id);
       expect(upgraded, isNotNull);
       expect(upgraded!.id, stale.id);
+      expect(upgraded.name, bundled.name);
+      expect(upgraded.channel, bundled.channel);
+      expect(upgraded.durationMs, bundled.durationMs);
+      expect(upgraded.signalIntervalMs, bundled.signalIntervalMs);
+      expect(upgraded.signalDelayMs, bundled.signalDelayMs);
+      expect(upgraded.officialKey, bundled.officialKey);
       expect(upgraded.contentRevision, bundled.contentRevision);
       expect(upgraded.keyframes, bundled.keyframes);
       expect(
@@ -176,6 +254,50 @@ void main() {
         expect(upgraded.contentRevision, expected.contentRevision);
         expect(upgraded.keyframes, expected.keyframes);
       }
+    },
+  );
+
+  test(
+    'controller.waveform.catalog.initialize-rejects-keyed-channel-mismatch-without-mutation',
+    () async {
+      final bundled =
+          BundledOfficialWaveformCatalog.buildForChannel(
+            WaveformChannel.swing,
+          ).first;
+      final mismatched = await _saveOfficialWaveform(
+        repository,
+        bundled.copyWith(
+          channel: WaveformChannel.vibration,
+          contentRevision: null,
+          keyframes: const [WaveformKeyframe(timeMs: 777, value: 8)],
+        ),
+      );
+      const slot = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 1,
+        waveformId: 0,
+      );
+      await repository.setFavoriteSlot(
+        slot.copyWith(waveformId: mismatched.id),
+      );
+
+      await expectLater(
+        repository.initializeOfficialCatalog(),
+        throwsA(isA<StateError>()),
+      );
+
+      final after = await repository.getWaveformById(mismatched.id);
+      expect(after, isNotNull);
+      expect(after!.id, mismatched.id);
+      expect(after.channel, WaveformChannel.vibration);
+      expect(after.officialKey, bundled.officialKey);
+      expect(after.contentRevision, isNull);
+      expect(after.keyframes, mismatched.keyframes);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        [slot.copyWith(waveformId: mismatched.id)],
+      );
     },
   );
 

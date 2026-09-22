@@ -71,5 +71,42 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(startedUsers, ['user-1', 'user-2']);
     });
+
+    test('retries-outbox-on-network-recovery', () async {
+      final lifecycle = SessionLifecycle();
+      final recovered = StreamController<void>();
+      var storageUserId = 'user-1';
+      var retries = 0;
+      final launcher = WaveformConfigSyncLauncher(
+        lifecycle: lifecycle,
+        isStorageReadyFor: (userId) => storageUserId == userId,
+        startCoordinator: () async {},
+        retryPendingUploads: () async {
+          retries += 1;
+        },
+        networkAvailable: recovered.stream,
+      );
+      addTearDown(() async {
+        launcher.dispose();
+        await recovered.close();
+        lifecycle.dispose();
+      });
+
+      // No active, ready session means a connectivity event must be ignored.
+      recovered.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(retries, 0);
+
+      lifecycle.beginSession('user-1');
+      await Future<void>.delayed(Duration.zero);
+      recovered.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(retries, 1);
+
+      storageUserId = 'other-user';
+      recovered.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(retries, 1);
+    });
   });
 }

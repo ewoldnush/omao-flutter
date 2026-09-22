@@ -157,7 +157,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
       final duplicate = sameChannel.any(
         (row) =>
             row.waveform.id != waveform.id &&
-            row.waveform.name.trim() == waveform.name.trim(),
+            row.waveform.name.trim() == waveform.name.trim() &&
+            _toWaveformDomain(row).effectiveKind == persistedKind,
       );
       if (duplicate) {
         throw StateError('Waveform name already exists in this channel');

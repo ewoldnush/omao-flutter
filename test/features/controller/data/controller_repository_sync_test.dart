@@ -1,7 +1,4 @@
-import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/database/app_database.dart'
-    hide FavoriteSlot, Waveform;
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
@@ -184,56 +181,53 @@ void main() {
     );
   });
 
-  test(
-    'controller.config.cloud-apply.commits-channel-atomically',
-    () async {
-      final oldId = await repository.saveWaveform(
-        const Waveform(
-          id: 0,
-          name: 'old slot',
-          channel: WaveformChannel.swing,
-          kind: WaveformKind.custom,
-          isBuiltIn: false,
-        ),
-      );
-      final untouchedId = await repository.saveWaveform(
-        const Waveform(
-          id: 0,
-          name: 'not in favorites',
-          channel: WaveformChannel.swing,
-          kind: WaveformKind.custom,
-          isBuiltIn: false,
-        ),
-      );
-      await repository.setFavoriteSlot(
-        FavoriteSlot(
-          channel: WaveformChannel.swing,
-          page: 0,
-          index: 0,
-          waveformId: oldId,
-        ),
-      );
-      final remote = _completeSnapshot('cloud slot');
-      await repository.recordRemoteChannelCheck(
+  test('controller.config.cloud-apply.commits-channel-atomically', () async {
+    final oldId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: 'old slot',
         channel: WaveformChannel.swing,
-        remoteSnapshot: remote,
-        localHash: 'different',
-      );
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      ),
+    );
+    final untouchedId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: 'not in favorites',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      ),
+    );
+    await repository.setFavoriteSlot(
+      FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: oldId,
+      ),
+    );
+    final remote = _completeSnapshot('cloud slot');
+    await repository.recordRemoteChannelCheck(
+      channel: WaveformChannel.swing,
+      remoteSnapshot: remote,
+      localHash: 'different',
+    );
 
-      expect(await repository.applyPendingRemoteChannelConfig(remote), isTrue);
-      expect(
-        (await repository.getLocalChannelConfigSnapshot(
-          WaveformChannel.swing,
-        )).hash,
-        remote.hash,
-      );
-      expect(await repository.getWaveformById(untouchedId), isNotNull);
-      expect(
-        await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
-        isNull,
-      );
-    },
-  );
+    expect(await repository.applyPendingRemoteChannelConfig(remote), isTrue);
+    expect(
+      (await repository.getLocalChannelConfigSnapshot(
+        WaveformChannel.swing,
+      )).hash,
+      remote.hash,
+    );
+    expect(await repository.getWaveformById(untouchedId), isNotNull);
+    expect(
+      await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
+      isNull,
+    );
+  });
 
   test(
     'controller.config.cloud-apply.rejects-invalid-snapshot-without-write',
@@ -254,9 +248,9 @@ void main() {
         waveformId: localId,
       );
       await repository.setFavoriteSlot(localSlot);
-      final invalid = WaveformConfigSnapshot(
+      const invalid = WaveformConfigSnapshot(
         channel: WaveformChannel.swing,
-        slots: const [WaveformConfigSlotSnapshot.empty(0, 0)],
+        slots: [WaveformConfigSlotSnapshot.empty(0, 0)],
       );
 
       expect(
@@ -266,6 +260,49 @@ void main() {
       expect(
         await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
         [localSlot],
+      );
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.protects-local-change-after-dialog-guard',
+    () async {
+      final remote = _completeSnapshot('cloud slot');
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+
+      // Simulates a local save after the conflict dialog opened. The current
+      // content deliberately remains the same to prove the revision guard is
+      // also enforced.
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+      final localBefore = await repository.getLocalChannelConfigSnapshot(
+        WaveformChannel.swing,
+      );
+
+      final outcome = await repository.applyLatestRemoteChannelConfig(
+        snapshot: remote,
+        expectedLocal: guard,
+      );
+
+      expect(outcome, WaveformConfigCloudApplyOutcome.localChanged);
+      expect(
+        (await repository.getLocalChannelConfigSnapshot(
+          WaveformChannel.swing,
+        )).hash,
+        localBefore.hash,
+      );
+      expect(
+        (await repository.getPendingRemoteChannelConfig(
+          WaveformChannel.swing,
+        ))?.hash,
+        remote.hash,
+      );
+      expect(
+        (await repository.getPendingLocalUpload(
+          WaveformChannel.swing,
+        ))?.snapshot.hash,
+        localBefore.hash,
       );
     },
   );

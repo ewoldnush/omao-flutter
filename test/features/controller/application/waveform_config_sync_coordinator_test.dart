@@ -203,6 +203,92 @@ void main() {
   });
 
   test(
+    'controller.config.resolution.cloud-refetches-latest-snapshot',
+    () async {
+      final api = _RecordingConfigApiClient(
+        getResponses: {
+          ApiEndpoints.querySwing: _response('latest cloud waveform'),
+        },
+      );
+
+      final result = await coordinatorFor(
+        api,
+      ).useLatestCloud([WaveformChannel.swing]);
+
+      expect(result.failed, isEmpty);
+      expect(api.getPaths, [ApiEndpoints.querySwing]);
+      final slots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+      expect(slots, isNotEmpty);
+      expect(
+        (await repository.getWaveformById(slots.single.waveformId))?.name,
+        'latest cloud waveform',
+      );
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.preserves-local-save-during-refetch',
+    () async {
+      final api = _RecordingConfigApiClient(delayedGets: true);
+      final coordinator = coordinatorFor(api);
+      final guards = await coordinator.captureLocalGuards([
+        WaveformChannel.swing,
+      ]);
+      final resolving = coordinator.useLatestCloud([
+        WaveformChannel.swing,
+      ], expectedLocalGuards: guards);
+      await Future<void>.delayed(Duration.zero);
+
+      final localId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'saved while dialog was open',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      await repository.setFavoriteSlot(
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: localId,
+        ),
+      );
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+
+      api.completeGet(
+        ApiEndpoints.querySwing,
+        _response('fresh cloud waveform'),
+      );
+      final result = await resolving;
+
+      expect(result.failed, isEmpty);
+      expect(result.applied, isEmpty);
+      expect(result.localChanged, [WaveformChannel.swing]);
+      final slots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+      final savedSlot = slots.singleWhere(
+        (slot) => slot.page == 0 && slot.index == 0,
+      );
+      expect(
+        (await repository.getWaveformById(savedSlot.waveformId))?.name,
+        'saved while dialog was open',
+      );
+      expect(
+        (await repository.getPendingLocalUpload(
+          WaveformChannel.swing,
+        ))?.snapshot.hash,
+        isNotNull,
+      );
+    },
+  );
+
+  test(
     'controller.config.keep-local.retains-pending-after-upload-failure',
     () async {
       final api = _RecordingConfigApiClient(failPosts: true);
@@ -216,6 +302,141 @@ void main() {
         await repository.getPendingLocalUpload(WaveformChannel.vibration),
         isNotNull,
       );
+    },
+  );
+
+  test('controller.config.upload.retries-after-network-recovery', () async {
+    await coordinatorFor(
+      _RecordingConfigApiClient(failPosts: true),
+    ).keepLatestLocal([WaveformChannel.swing]);
+    expect(
+      await repository.getPendingLocalUpload(WaveformChannel.swing),
+      isNotNull,
+    );
+
+    final recovered = coordinatorFor(_RecordingConfigApiClient());
+    await recovered.retryPendingLocalUploads();
+
+    expect(
+      await repository.getPendingLocalUpload(WaveformChannel.swing),
+      isNull,
+    );
+  });
+
+  test(
+    'controller.config.upload.coalesces-concurrent-retry-triggers',
+    () async {
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+      final api = _DeferredPostApiClient();
+      final coordinator = coordinatorFor(api);
+
+      final first = coordinator.retryPendingLocalUploads();
+      await api.waitForPost();
+      final second = coordinator.retryPendingLocalUploads();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(api.postPaths, hasLength(1));
+      api.completeNext();
+      await Future.wait([first, second]);
+      expect(
+        await repository.getPendingLocalUpload(WaveformChannel.swing),
+        isNull,
+      );
+    },
+  );
+
+  test('controller.config.upload.restores-pending-after-restart', () async {
+    await coordinatorFor(
+      _RecordingConfigApiClient(failPosts: true),
+    ).keepLatestLocal([WaveformChannel.vibration]);
+    expect(
+      await repository.getPendingLocalUpload(WaveformChannel.vibration),
+      isNotNull,
+    );
+
+    final restartedCoordinator = coordinatorFor(_RecordingConfigApiClient());
+    await restartedCoordinator.flushPendingLocalUpload(
+      WaveformChannel.vibration,
+    );
+
+    expect(
+      await repository.getPendingLocalUpload(WaveformChannel.vibration),
+      isNull,
+    );
+  });
+
+  test(
+    'controller.config.upload.late-old-completion-keeps-newer-revision',
+    () async {
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+      final api = _DeferredPostApiClient();
+      final coordinator = coordinatorFor(api);
+      final flushing = coordinator.flushPendingLocalUpload(
+        WaveformChannel.swing,
+      );
+      await api.waitForPost();
+
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+      final newer = await repository.getPendingLocalUpload(
+        WaveformChannel.swing,
+      );
+      api.completeNext();
+      await api.waitForPost(count: 2);
+      expect(
+        (await repository.getPendingLocalUpload(
+          WaveformChannel.swing,
+        ))?.revision,
+        newer?.revision,
+      );
+
+      api.completeNext();
+      await flushing;
+      expect(
+        await repository.getPendingLocalUpload(WaveformChannel.swing),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'controller.config.editing.remote-result-defers-then-cancel-reconciles',
+    () async {
+      final token = editingSession.begin();
+      final api = _RecordingConfigApiClient(delayedGets: true);
+      final coordinator = coordinatorFor(api);
+      final started = coordinator.startForActiveSession();
+      await Future<void>.delayed(Duration.zero);
+      api.completeGet(ApiEndpoints.querySwing, _response('remote during edit'));
+      api.completeGet(
+        ApiEndpoints.queryVibration,
+        _response('remote during edit'),
+      );
+      await started;
+
+      expect(await coordinator.pendingForController(), isEmpty);
+      editingSession.end(token);
+      expect(await coordinator.pendingForController(), hasLength(2));
+    },
+  );
+
+  test(
+    'controller.config.editing.remote-result-save-discards-stale-pending',
+    () async {
+      final token = editingSession.begin();
+      final api = _RecordingConfigApiClient(delayedGets: true);
+      final coordinator = coordinatorFor(api);
+      final started = coordinator.startForActiveSession();
+      await Future<void>.delayed(Duration.zero);
+      editingSession.markLocalSave(token, WaveformChannel.swing);
+      api.completeGet(ApiEndpoints.querySwing, _response('stale remote'));
+      api.completeGet(ApiEndpoints.queryVibration, _response('other remote'));
+      await started;
+      editingSession.end(token);
+
+      final pending = await coordinator.pendingForController();
+      expect(pending.map((snapshot) => snapshot.channel), [
+        WaveformChannel.vibration,
+      ]);
     },
   );
 }
@@ -233,13 +454,11 @@ class _RecordingConfigApiClient extends ApiClient {
   _RecordingConfigApiClient({
     this.delayedGets = false,
     this.failPosts = false,
-    this.emptyGets = false,
     this.getResponses = const {},
   }) : super(Dio());
 
   final bool delayedGets;
   final bool failPosts;
-  final bool emptyGets;
   final Map<String, Map<String, dynamic>> getResponses;
   final getPaths = <String>[];
   final postPaths = <String>[];
@@ -256,12 +475,6 @@ class _RecordingConfigApiClient extends ApiClient {
     if (!delayedGets) {
       final configured = getResponses[path];
       if (configured != null) return Future.value(configured);
-      if (emptyGets) {
-        return Future.value(const {
-          'code': 200,
-          'data': {'optionalWaveformsData': []},
-        });
-      }
       return Future.value(
         _response(path == ApiEndpoints.querySwing ? 'swing' : 'vibration'),
       );
@@ -284,4 +497,34 @@ class _RecordingConfigApiClient extends ApiClient {
     if (failPosts) return Future.error(StateError('network unavailable'));
     return Future.value(const {'code': 200});
   }
+}
+
+class _DeferredPostApiClient extends _RecordingConfigApiClient {
+  _DeferredPostApiClient();
+
+  final _posts = <Completer<Map<String, dynamic>>>[];
+
+  @override
+  Future<Map<String, dynamic>> post(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) {
+    postPaths.add(path);
+    postBodies.add(data);
+    final completer = Completer<Map<String, dynamic>>();
+    _posts.add(completer);
+    return completer.future;
+  }
+
+  Future<void> waitForPost({int count = 1}) async {
+    while (_posts.length < count) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  void completeNext() => _posts
+      .firstWhere((item) => !item.isCompleted)
+      .complete(const {'code': 200});
 }

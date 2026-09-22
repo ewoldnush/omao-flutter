@@ -197,15 +197,18 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
         final protectedLabels = result.localChanged
             .map((channel) => channel == WaveformChannel.swing ? '摇摆' : '震动')
             .join('、');
-        TopBannerToast.show(
-          context,
-          message:
-              result.failed.isEmpty
-                  ? '$protectedLabels 配置已在处理期间更新，已保留本地配置'
-                  : result.succeeded.isEmpty && result.localChanged.isEmpty
-                  ? '$labels 配置同步失败，已保留待重试'
-                  : '$labels 配置同步失败，其余配置已完成',
-        );
+        final message = switch ((
+          result.failed.isEmpty,
+          result.localChanged.isEmpty,
+          result.succeeded.isEmpty,
+        )) {
+          (true, false, _) => '$protectedLabels 配置已在处理期间更新，已保留本地配置',
+          (false, true, true) => '$labels 配置同步失败，已保留待重试',
+          (false, true, false) => '$labels 配置同步失败，其余配置已完成',
+          (false, false, _) => '$labels 配置同步失败；$protectedLabels 已保留本地配置',
+          _ => '配置同步完成',
+        };
+        TopBannerToast.show(context, message: message);
       }
     } catch (error) {
       if (mounted) TopBannerToast.show(context, message: '配置同步失败，请稍后重试');

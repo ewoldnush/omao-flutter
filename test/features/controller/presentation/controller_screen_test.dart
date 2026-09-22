@@ -98,7 +98,6 @@ void main() {
         ],
       );
       addTearDown(resources.dispose);
-
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
@@ -502,7 +501,10 @@ void main() {
         WaveformPlayerService(arbitrator),
         (value) => value.dispose(),
       );
-      final api = _DeferredConfigApiClient();
+      final api = resources.own(
+        _DeferredConfigApiClient(postResults: const {}),
+        (value) => value.completeOutstanding(),
+      );
       final container = resources.providerContainer(
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
@@ -527,6 +529,12 @@ void main() {
         ],
       );
       addTearDown(resources.dispose);
+      final dataVersions = <int>[];
+      container.listen<int>(
+        waveformConfigDataVersionProvider,
+        (_, next) => dataVersions.add(next),
+        fireImmediately: true,
+      );
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -544,6 +552,9 @@ void main() {
       expect(find.text('震动设置'), findsOneWidget);
       expect(find.text('常用配置更新'), findsNothing);
 
+      final editing = container.read(waveformConfigEditingSessionProvider);
+      final editingToken = editing.begin();
+
       api.complete(
         ApiEndpoints.querySwing,
         _remoteConfigResponse('cloud swing'),
@@ -551,14 +562,58 @@ void main() {
       api.complete(
         ApiEndpoints.queryVibration,
         _remoteConfigResponse('cloud vibration'),
-    );
-    await running;
-    expect(await sync.pendingForController(), hasLength(2));
-    container.read(waveformConfigSyncVersionProvider.notifier).state++;
-    await tester.pumpAndSettle();
+      );
+      await running;
+      await tester.pumpAndSettle();
+
+      expect(find.text('常用配置更新'), findsNothing);
+      editing.end(editingToken);
+      await tester.pumpAndSettle();
 
       expect(find.text('常用配置更新'), findsOneWidget);
       expect(find.textContaining('摇摆 / 震动'), findsOneWidget);
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.remote-config.keep-local'),
+      );
+      await tester.pump();
+      expect(find.text('正在保存本地配置'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.text('正在保存本地配置'), findsOneWidget);
+      await tester.pump();
+      expect(api.postCount, 1);
+      api.completeNextPost();
+      await tester.pump();
+      expect(api.postCount, 2);
+      // 摇摆已经成功，但震动仍在处理：不可提前关闭统一处理弹窗，
+      // 也不得因摇摆已提交而提前刷新底层卡片。
+      expect(find.text('正在保存本地配置'), findsOneWidget);
+      expect(dataVersions, [0]);
+      api.completeNextPost(response: const {'code': 500});
+      await tester.pump();
+      expect(find.text('正在保存本地配置'), findsNothing);
+      // Closing the route and inserting the overlay are consecutive async UI
+      // turns; advance both without reaching the 1.6s toast timeout.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('震动 配置同步失败，其余配置已完成'), findsOneWidget);
+      // `_TopBanner` 的延迟计时器在上一帧插入 Overlay 时才创建；先
+      // 推进展示期，再单独推进退场动画和其完成回调。
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(api.hasPendingRequests, isFalse);
+      expect(dataVersions, [0], reason: '保留本地只变更出站队列，处理期间及结束后都不应重载卡片');
+      expect(
+        await repository.getPendingLocalUpload(WaveformChannel.vibration),
+        isNotNull,
+        reason: '失败频道必须保留出站队列，供下次会话重试',
+      );
+      expect(
+        await repository.getPendingLocalUpload(WaveformChannel.swing),
+        isNull,
+        reason: '成功频道的出站队列必须完成并清除',
+      );
     },
   );
 }
@@ -612,9 +667,20 @@ class _NoRemoteConfigApiClient extends ApiClient {
 }
 
 class _DeferredConfigApiClient extends ApiClient {
-  _DeferredConfigApiClient() : super(Dio());
+  _DeferredConfigApiClient({this.postResults = const {}}) : super(Dio());
 
   final _responses = <String, Completer<Map<String, dynamic>>>{};
+  final _posts = <Completer<Map<String, dynamic>>>[];
+  final Map<String, Object> postResults;
+  final postPaths = <String>[];
+  final postBodies = <Object?>[];
+  final postCompletionOrder = <String>[];
+
+  int get postCount => _posts.length;
+
+  bool get hasPendingRequests =>
+      _responses.values.any((item) => !item.isCompleted) ||
+      _posts.any((item) => !item.isCompleted);
 
   @override
   Future<Map<String, dynamic>> get(
@@ -625,6 +691,54 @@ class _DeferredConfigApiClient extends ApiClient {
 
   void complete(String path, Map<String, dynamic> response) {
     _responses[path]!.complete(response);
+  }
+
+  @override
+  Future<Map<String, dynamic>> post(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) {
+    postPaths.add(path);
+    postBodies.add(data);
+    final completer = Completer<Map<String, dynamic>>();
+    _posts.add(completer);
+    final result = postResults[path];
+    if (result != null) {
+      Future<void>.microtask(() {
+        postCompletionOrder.add(path);
+        if (result is Map<String, dynamic>) {
+          completer.complete(result);
+        } else {
+          completer.completeError(result);
+        }
+      });
+    }
+    return completer.future;
+  }
+
+  void completeNextPost({Map<String, dynamic> response = const {'code': 200}}) {
+    final index = _posts.indexWhere((item) => !item.isCompleted);
+    _posts[index].complete(response);
+    postCompletionOrder.add(postPaths[index]);
+  }
+
+  /// Teardown fallback for a test that exits before advancing every controlled
+  /// request. It completes, rather than errors, so disposal cannot create an
+  /// unhandled asynchronous exception that hides the original assertion.
+  void completeOutstanding() {
+    for (final completer in _responses.values) {
+      if (!completer.isCompleted) {
+        completer.complete(const {
+          'code': 200,
+          'data': {'optionalWaveformsData': []},
+        });
+      }
+    }
+    for (final completer in _posts) {
+      if (!completer.isCompleted) completer.complete(const {'code': 200});
+    }
   }
 }
 
