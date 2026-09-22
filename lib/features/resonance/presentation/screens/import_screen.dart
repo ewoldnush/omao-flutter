@@ -15,6 +15,20 @@ import 'import/import_select_media_view.dart';
 import 'import/import_shared_widgets.dart';
 import 'import/import_source_view.dart';
 
+/// Returns true only when the destructive left action is chosen.
+Future<bool> showImportCancelConfirmation(BuildContext context) async {
+  final confirmed = await showOmaoConfirmDialog(
+    context,
+    title: '取消导入？',
+    message: '当前正在导入的文件将停止处理并清理，本次导入不会保存。',
+    cancelLabel: '取消导入',
+    confirmLabel: '继续导入',
+    cancelSemanticsIdentifier: 'resonance.import.cancel-confirm',
+    confirmSemanticsIdentifier: 'resonance.import.cancel-dismiss',
+  );
+  return confirmed == false;
+}
+
 class ImportScreen extends ConsumerStatefulWidget {
   const ImportScreen({super.key});
 
@@ -56,16 +70,8 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   }
 
   Future<void> _confirmCancelImport() async {
-    final confirmed = await showOmaoConfirmDialog(
-      context,
-      title: '取消导入？',
-      message: '当前正在导入的文件将停止处理并清理，本次导入不会保存。',
-      cancelLabel: '取消导入',
-      confirmLabel: '继续导入',
-      cancelSemanticsIdentifier: 'resonance.import.cancel-confirm',
-      confirmSemanticsIdentifier: 'resonance.import.cancel-dismiss',
-    );
-    if (confirmed == false && mounted) {
+    final shouldCancel = await showImportCancelConfirmation(context);
+    if (shouldCancel && mounted) {
       await ref.read(importProgressNotifierProvider.notifier).cancelImport();
     }
   }

@@ -4,13 +4,13 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/storage/file_manager.dart';
 import 'package:omao_app/core/storage/media_path_resolver.dart';
-import 'package:omao_app/features/resonance/application/models/import_preview.dart';
 import 'package:omao_app/features/resonance/application/providers/audio_analysis_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/import_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/resonance_providers.dart';
 import 'package:omao_app/features/resonance/application/services/audio_analysis_service.dart';
 import 'package:omao_app/features/resonance/application/services/import_service.dart';
 import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart';
+import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
@@ -167,7 +167,7 @@ void main() {
           ..addFile(ArchiveFile('zip.jpg', 3, [1, 2, 3]))
           ..addFile(ArchiveFile('zip.txt', 3, [1, 2, 3]));
     final zip = File('${harness.directory.path}/resources.zip');
-    await zip.writeAsBytes(ZipEncoder().encode(archive)!);
+    await zip.writeAsBytes(ZipEncoder().encode(archive));
     harness.notifier.state = ImportState(
       status: ImportStatus.preview,
       preview: await harness.service.prepareZipPreview(zip.path),
@@ -182,6 +182,77 @@ void main() {
     expect(
       await harness.repository.getScriptFilePathForEntry(entry.id),
       isNotNull,
+    );
+  });
+
+  test('resonance.import.cancellation.rolls-back-persistence', () async {
+    late _ImportHarness harness;
+    harness = await _ImportHarness.create(
+      onEntryInserted: () => harness.notifier.cancelImport(),
+    );
+    addTearDown(harness.dispose);
+    final media = await harness.file('cancel-persist.mp3');
+
+    await harness.importPaths([media]);
+
+    expect(harness.notifier.state.status, ImportStatus.preview);
+    expect(await harness.repository.getAllEntries(), isEmpty);
+    expect(
+      await File(
+        '${harness.directory.path}/imports/cancel-persist.mp3',
+      ).exists(),
+      isFalse,
+    );
+    expect(
+      await Directory('${harness.directory.path}/imports/entries').exists(),
+      isFalse,
+    );
+  });
+
+  test('resonance.import.cancellation.cleans-cover-staging', () async {
+    late _ImportHarness harness;
+    harness = await _ImportHarness.create(
+      onCoverStagingCreated: () => harness.notifier.cancelImport(),
+    );
+    addTearDown(harness.dispose);
+    final archive =
+        Archive()
+          ..addFile(ArchiveFile('cover.mp3', 3, [1, 2, 3]))
+          ..addFile(ArchiveFile('cover.jpg', 3, [1, 2, 3]));
+    final zip = File('${harness.directory.path}/cancel-cover.zip');
+    await zip.writeAsBytes(ZipEncoder().encode(archive));
+    final beforeStaging = await _coverStagingDirectories();
+    harness.notifier.state = ImportState(
+      status: ImportStatus.preview,
+      preview: await harness.service.prepareZipPreview(zip.path),
+    );
+
+    await harness.notifier.importSelected();
+
+    expect(harness.notifier.state.status, ImportStatus.preview);
+    expect(await harness.repository.getAllEntries(), isEmpty);
+    expect(await _coverStagingDirectories(), beforeStaging);
+  });
+
+  test('resonance.import.cancellation.is-idempotent', () async {
+    late _ImportHarness harness;
+    harness = await _ImportHarness.create(
+      duration: (_) async {
+        await harness.notifier.cancelImport();
+        await harness.notifier.cancelImport();
+        return 1;
+      },
+    );
+    addTearDown(harness.dispose);
+    final media = await harness.file('cancel-twice.mp3');
+
+    await harness.importPaths([media]);
+
+    expect(harness.notifier.state.status, ImportStatus.preview);
+    expect(await harness.repository.getAllEntries(), isEmpty);
+    expect(
+      await File('${harness.directory.path}/imports/cancel-twice.mp3').exists(),
+      isFalse,
     );
   });
 }
@@ -206,6 +277,8 @@ class _ImportHarness {
 
   static Future<_ImportHarness> create({
     MediaDurationResolver? duration,
+    void Function()? onEntryInserted,
+    void Function()? onCoverStagingCreated,
   }) async {
     final resources = TestResources();
     final database = resources.own(
@@ -217,16 +290,22 @@ class _ImportHarness {
       parent: Directory.current,
     );
     final imports = Directory('${directory.path}/imports');
-    final repository = ResonanceRepositoryImpl(
-      database.db.resonanceDao,
-      MediaPathResolver(
-        importDirectory: imports.path,
-        userRoot: directory.path,
-      ),
+    final pathResolver = MediaPathResolver(
+      importDirectory: imports.path,
+      userRoot: directory.path,
     );
+    final repository =
+        onEntryInserted == null
+            ? ResonanceRepositoryImpl(database.db.resonanceDao, pathResolver)
+            : _CancellingRepository(
+              database.db.resonanceDao,
+              pathResolver,
+              onEntryInserted,
+            );
     final service = ImportService(
       importDirectory: imports.path,
       mediaDurationResolver: duration ?? (_) async => 4567,
+      onCoverStagingCreated: onCoverStagingCreated,
     );
     final container = resources.providerContainer(
       overrides: [
@@ -236,6 +315,12 @@ class _ImportHarness {
         audioAnalysisServiceProvider.overrideWithValue(_NoopAnalysisService()),
       ],
     );
+    final subscription = container.listen(
+      importProgressNotifierProvider,
+      (_, _) {},
+      fireImmediately: true,
+    );
+    resources.own(subscription, (subscription) => subscription.close());
     return _ImportHarness._(
       resources,
       directory,
@@ -269,4 +354,31 @@ class _NoopAnalysisService extends AudioAnalysisService {
     required int entryId,
     required String importDir,
   }) async => '$importDir/signal_$entryId.json';
+}
+
+class _CancellingRepository extends ResonanceRepositoryImpl {
+  _CancellingRepository(super.dao, super.paths, this._onEntryInserted);
+
+  final void Function() _onEntryInserted;
+
+  @override
+  Future<int> insertEntry(AudioEntry entry) async {
+    final id = await super.insertEntry(entry);
+    _onEntryInserted();
+    return id;
+  }
+}
+
+Future<Set<String>> _coverStagingDirectories() async {
+  final directories = <String>{};
+  await for (final entity in Directory.systemTemp.list()) {
+    if (entity is Directory &&
+        entity.path
+            .split(Platform.pathSeparator)
+            .last
+            .startsWith('omao_cover_staging_')) {
+      directories.add(entity.path);
+    }
+  }
+  return directories;
 }

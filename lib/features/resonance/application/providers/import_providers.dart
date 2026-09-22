@@ -389,6 +389,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     final passwordCheckStatus = state.zipPasswordCheckStatus;
     ImportExecutionOutcome? outcome;
     String? coverStagingDir;
+    List<ImportCoverMatchEntry> importedEntries = const [];
 
     state = state.copyWith(
       status: ImportStatus.importing,
@@ -419,7 +420,7 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
       cancellation.throwIfCancelled();
       final execution = outcome;
-      final importedEntries = await _persistImportedItems(
+      importedEntries = await _persistImportedItems(
         execution.result,
         cancellation: cancellation,
       );
@@ -470,6 +471,12 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
         coverStagingDir: coverStagingDir,
       );
       if (e is ImportCancelledException || cancellation.isCancelled) {
+        if (outcome != null && importedEntries.isNotEmpty) {
+          await _rollbackPersistedImport(
+            result: outcome.result,
+            entries: importedEntries,
+          );
+        }
         if (!_disposed) {
           state = _importState(
             status: ImportStatus.preview,
@@ -773,6 +780,24 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     );
     movedPaths.add(path);
     return path;
+  }
+
+  Future<void> _rollbackPersistedImport({
+    required ImportResult result,
+    required List<ImportCoverMatchEntry> entries,
+  }) async {
+    final repo = ref.read(resonanceRepositoryProvider);
+    final importDirectory = ref.read(fileManagerProvider).getImportDirectory();
+    for (final entry in entries) {
+      await repo.deleteEntryCompletely(entry.entryId);
+      await _deleteDirectoryIfExists(
+        p.join(importDirectory, 'entries', entry.entryId.toString()),
+      );
+    }
+    for (final item in result.succeeded) {
+      await _deleteFileIfExists(item.filePath);
+    }
+    ref.read(recentlyImportedEntryIdsProvider.notifier).state = const [];
   }
 
   /// 结果页按钮：清理封面暂存并重置状态。

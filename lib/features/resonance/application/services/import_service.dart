@@ -111,6 +111,8 @@ class ImportService {
   final AudioEmbeddedLyricsExtractor _audioEmbeddedLyricsExtractor;
   final MediaDurationResolver _mediaDurationResolver;
   final ZipPasswordVerifier _zipPasswordVerifier;
+  final VoidCallback? _onZipWorkerStarted;
+  final VoidCallback? _onCoverStagingCreated;
   _ActiveZipWorker? _activeZipWorker;
 
   ImportService({
@@ -121,6 +123,8 @@ class ImportService {
     AudioEmbeddedLyricsExtractor? audioEmbeddedLyricsExtractor,
     MediaDurationResolver? mediaDurationResolver,
     ZipPasswordVerifier? zipPasswordVerifier,
+    @visibleForTesting VoidCallback? onZipWorkerStarted,
+    @visibleForTesting VoidCallback? onCoverStagingCreated,
   }) : _importDir = importDirectory,
        _mediaExtractionBridge =
            mediaExtractionBridge ?? MediaExtractionBridge(),
@@ -129,7 +133,9 @@ class ImportService {
        _audioEmbeddedLyricsExtractor =
            audioEmbeddedLyricsExtractor ?? AudioEmbeddedLyricsExtractor(),
        _mediaDurationResolver = mediaDurationResolver ?? _readMediaDuration,
-       _zipPasswordVerifier = zipPasswordVerifier ?? ZipPasswordVerifier();
+       _zipPasswordVerifier = zipPasswordVerifier ?? ZipPasswordVerifier(),
+       _onZipWorkerStarted = onZipWorkerStarted,
+       _onCoverStagingCreated = onCoverStagingCreated;
 
   Future<ZipPasswordCheckResult> precheckZipPassword({
     required ImportPreview preview,
@@ -284,6 +290,7 @@ class ImportService {
     final stagingDir = await Directory.systemTemp.createTemp(
       ImportTempArtifacts.coverStagingPrefix,
     );
+    _onCoverStagingCreated?.call();
     final stagedPaths = <String>[];
     final usedNames = <String>{};
 
@@ -564,6 +571,7 @@ class ImportService {
             durationMs = await _mediaDurationResolver(destPath);
             cancellation.throwIfCancelled();
           } catch (error) {
+            if (error is ImportCancelledException) rethrow;
             throw Exception(_normalizeMediaProbeError(error, destPath));
           }
 
@@ -1087,17 +1095,21 @@ class ImportService {
     cancellation.throwIfCancelled();
     final resultPort = ReceivePort();
     final errorPort = ReceivePort();
+    final exitPort = ReceivePort();
     final completion = Completer<List<String>>();
-    final worker = _ActiveZipWorker(completion);
+    final worker = _ActiveZipWorker();
     _activeZipWorker = worker;
 
     late final StreamSubscription<Object?> resultSubscription;
     late final StreamSubscription<Object?> errorSubscription;
+    late final StreamSubscription<Object?> exitSubscription;
     void closePorts() {
       resultSubscription.cancel();
       errorSubscription.cancel();
+      exitSubscription.cancel();
       resultPort.close();
       errorPort.close();
+      exitPort.close();
     }
 
     resultSubscription = resultPort.listen((message) {
@@ -1115,6 +1127,21 @@ class ImportService {
         completion.completeError(Exception('ZIP 解压失败: $message'));
       }
     });
+    exitSubscription = exitPort.listen((_) {
+      if (completion.isCompleted) return;
+      if (worker.isCancelled) {
+        completion.completeError(const ImportCancelledException());
+        return;
+      }
+      // Result and exit use different ports. Give an already-sent result
+      // message one event-loop turn to arrive before treating the exit as an
+      // unexpected worker failure.
+      Future<void>.delayed(Duration.zero, () {
+        if (!completion.isCompleted) {
+          completion.completeError(Exception('ZIP 解压 worker 意外退出'));
+        }
+      });
+    });
 
     try {
       worker.isolate = await Isolate.spawn<Map<String, Object?>>(
@@ -1126,8 +1153,10 @@ class ImportService {
           'outputPathsByOffset': outputPathsByOffset,
         },
         onError: errorPort.sendPort,
+        onExit: exitPort.sendPort,
         errorsAreFatal: true,
       );
+      _onZipWorkerStarted?.call();
       if (cancellation.isCancelled) worker.cancel();
       return await completion.future;
     } finally {
@@ -1452,16 +1481,14 @@ class ImportService {
 }
 
 class _ActiveZipWorker {
-  _ActiveZipWorker(this._completion);
+  _ActiveZipWorker();
 
-  final Completer<List<String>> _completion;
   Isolate? isolate;
+  bool isCancelled = false;
 
   void cancel() {
+    isCancelled = true;
     isolate?.kill(priority: Isolate.immediate);
-    if (!_completion.isCompleted) {
-      _completion.completeError(const ImportCancelledException());
-    }
   }
 }
 

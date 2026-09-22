@@ -24,7 +24,7 @@ void main() {
             ..addFile(ArchiveFile('skipped.mp3', 3, [1, 2, 3]))
             ..addFile(ArchiveFile('skipped.srt', 3, [4, 5, 6]));
       final zip = File('${directory.path}/fixture.zip');
-      await zip.writeAsBytes(ZipEncoder().encode(archive)!);
+      await zip.writeAsBytes(ZipEncoder().encode(archive));
       final service = ImportService(
         importDirectory: '${directory.path}/imports',
         mediaDurationResolver: (_) async => 1234,
@@ -157,6 +157,85 @@ void main() {
     expect(await _zipTempDirectories(), beforeCancellation);
     expect(await Directory('${directory.path}/imports').exists(), isFalse);
   });
+
+  test(
+    'resonance.import.cancellation.stops-active-zip-worker-and-cleans-artifacts',
+    () async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final directory = await resources.temporaryDirectory(
+        'zip_cancel_worker_',
+      );
+      final archive =
+          Archive()..addFile(
+            ArchiveFile(
+              'cancel.mp3',
+              4 * 1024 * 1024,
+              List.filled(4 * 1024 * 1024, 7),
+            ),
+          );
+      final zip = await _zip(directory, 'cancel-worker.zip', archive);
+      final cancellation = ImportCancellationToken();
+      late ImportService service;
+      var workerStarted = false;
+      service = ImportService(
+        importDirectory: '${directory.path}/imports',
+        mediaDurationResolver: (_) async => 1,
+        onZipWorkerStarted: () {
+          workerStarted = true;
+          cancellation.cancel();
+          service.cancelActiveZipExtraction();
+        },
+      );
+      final beforeCancellation = await _zipTempDirectories();
+
+      await expectLater(
+        service.importPreview(
+          await service.prepareZipPreview(zip.path),
+          cancellationToken: cancellation,
+        ),
+        throwsA(isA<ImportCancelledException>()),
+      );
+
+      expect(workerStarted, isTrue);
+      expect(await _zipTempDirectories(), beforeCancellation);
+      expect(await Directory('${directory.path}/imports').exists(), isFalse);
+    },
+  );
+
+  test(
+    'resonance.import.cancellation.cleans-media-created-before-duration-resolves',
+    () async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final directory = await resources.temporaryDirectory(
+        'file_cancel_media_',
+      );
+      final source = File('${directory.path}/cancel.mp3');
+      await source.writeAsBytes([1, 2, 3]);
+      final cancellation = ImportCancellationToken();
+      final service = ImportService(
+        importDirectory: '${directory.path}/imports',
+        mediaDurationResolver: (_) async {
+          cancellation.cancel();
+          return 1;
+        },
+      );
+
+      await expectLater(
+        service.importPreview(
+          await service.prepareFilesPreview([source.path]),
+          cancellationToken: cancellation,
+        ),
+        throwsA(isA<ImportCancelledException>()),
+      );
+
+      expect(
+        await File('${directory.path}/imports/cancel.mp3').exists(),
+        isFalse,
+      );
+    },
+  );
 }
 
 Future<File> _zip(
@@ -166,7 +245,7 @@ Future<File> _zip(
   String? password,
 }) async {
   final zip = File('${directory.path}/$name');
-  await zip.writeAsBytes(ZipEncoder(password: password).encode(archive)!);
+  await zip.writeAsBytes(ZipEncoder(password: password).encode(archive));
   return zip;
 }
 
