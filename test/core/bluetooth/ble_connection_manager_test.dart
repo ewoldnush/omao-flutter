@@ -58,6 +58,23 @@ void main() {
     },
   );
 
+  test('core.bluetooth.connection.coalesces-same-device-requests', () async {
+    final device = _readyDevice(_FakeBlePlatformCharacteristic());
+    final manager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(device),
+    );
+    addTearDown(manager.dispose);
+    const target = BleDevice(id: 'fake-device', name: 'OMAO fake', rssi: -42);
+
+    final first = manager.requestConnect(target);
+    final second = manager.requestConnect(target);
+
+    expect(identical(first, second), isTrue);
+    await Future.wait([first, second]);
+    expect(device.connectCalls, 1);
+    expect(manager.connectionState, BleConnectionState.ready);
+  });
+
   test(
     'core.bluetooth.connection.platform-options.preserve-connect-scan-write',
     () async {
@@ -230,6 +247,41 @@ void main() {
       device.emitConnectionState(false);
       await Future<void>.delayed(Duration.zero);
 
+      expect(manager.hasConnectionIntent, isFalse);
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(device.connectCalls, 1);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.user-disconnect-cancels-inflight-recovery',
+    () async {
+      final device = _readyDevice(_FakeBlePlatformCharacteristic());
+      final recoveryStarted = Completer<void>();
+      final releaseRecovery = Completer<void>();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        signalPathRecoveryDelays: const <Duration>[Duration.zero],
+        recoveryDelay: (_) {
+          recoveryStarted.complete();
+          return releaseRecovery.future;
+        },
+      );
+      addTearDown(manager.dispose);
+      const target = BleDevice(id: 'fake-device', name: 'OMAO fake', rssi: -42);
+      await manager.requestConnect(target);
+
+      // Simulate the platform link-loss path: it starts authorized recovery,
+      // then the user explicitly cancels their connection intent before the
+      // recovery may invoke native connect again.
+      device.emitConnectionState(false);
+      await recoveryStarted.future;
+      final recovery = manager.ensureReadyForSignals();
+      final disconnect = manager.requestDisconnect();
+      releaseRecovery.complete();
+
+      expect(await recovery, isFalse);
+      await disconnect;
       expect(manager.hasConnectionIntent, isFalse);
       expect(manager.connectionState, BleConnectionState.disconnected);
       expect(device.connectCalls, 1);

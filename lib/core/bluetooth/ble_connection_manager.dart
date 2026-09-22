@@ -105,6 +105,7 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
 
   int _consecutiveWriteFailures = 0;
   Future<bool>? _recoveryInFlight;
+  Future<void>? _connectInFlight;
   Future<void> _supervisorTail = Future<void>.value();
 
   /// 连接代数，用于让上一轮连接残留的平台事件失效。
@@ -327,15 +328,37 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
   /// App restarts intentionally lose this intent, so background flows cannot
   /// reconnect merely because a persisted device binding exists.
   Future<void> requestConnect(BleDevice device) {
+    final existingIntent = _connectionIntent;
+    final existingConnect = _connectInFlight;
+    // Both the automatic single-device picker and a user tap can reach this
+    // method before the controller UI has observed `connecting`. Deduplicate
+    // at the manager boundary so they cannot queue two native connect calls.
+    if (existingConnect != null && existingIntent?.device.id == device.id) {
+      return existingConnect;
+    }
     final intent = _ConnectionIntent(
       generation: ++_intentGeneration,
       device: device,
     );
     _connectionIntent = intent;
     _lastKnownDevice = device;
-    return _runSupervisor(
+    final connect = _runSupervisor(
       () => _connectLocked(device, intent, isRecovery: false),
     );
+    _connectInFlight = connect;
+    connect.then<void>(
+      (_) {
+        if (identical(_connectInFlight, connect)) {
+          _connectInFlight = null;
+        }
+      },
+      onError: (_, __) {
+        if (identical(_connectInFlight, connect)) {
+          _connectInFlight = null;
+        }
+      },
+    );
+    return connect;
   }
 
   /// Backwards-compatible user initiated entry point.

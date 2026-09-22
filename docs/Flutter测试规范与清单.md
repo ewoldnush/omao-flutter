@@ -146,6 +146,8 @@ core.storage.media-path.legacy-resolves
 | `core.startup.failure.unity-init-error-degrades-once` | Unity 初始化首次失败后静默降级；同一启动会话后续请求复用已完成的失败结果，不重复调用原生初始化 | Service | ✅ | 同上 |
 | `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
 | `core.bluetooth.protocol.boundary-payload.matches-baseline` | 边界强度值的双通道 BLE payload 保持字节级基线兼容 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_protocol_golden_test.dart` |
+| `core.bluetooth.connection.coalesces-same-device-requests` | 自动单设备选择与用户点击等并发入口请求同一设备时，复用同一个连接 Future，只能发起一次原生 `connect` | Service + fake BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.user-disconnect-cancels-inflight-recovery` | 平台掉线已启动自动恢复、尚在退避等待时用户手动断开；恢复继续后必须识别已撤销的连接意图，不得再次调用原生 `connect` | Service 集成 + 可控 recovery fake BLE | ✅ | 同上 |
 | `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `core.network.auth-interceptor.injects-token` | 本地有 token 时，出站请求自动附带 `satoken` header 与 `Cookie: satoken=…` | Client + fake storage | ✅ | `test/core/network/auth_interceptor_test.dart` |
 | `core.network.auth-interceptor.force-logout-on-401` | HTTP 401 或业务 code `401`/`1020` 时清 token 并触发强退回调；并发响应只触发一次 | Client + fake storage | ✅ | 同上 |
