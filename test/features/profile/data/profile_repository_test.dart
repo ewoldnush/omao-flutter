@@ -260,6 +260,9 @@ void main() {
               'latestVersion': '1.2.4',
               'apkUrl': 'https://example.test/omao.apk',
               'changelog': '修复问题',
+              'hasUpdate': true,
+              'forceUpdate': true,
+              'minSupportedVersion': '1.2.0',
             },
           }),
         );
@@ -271,7 +274,9 @@ void main() {
         expect(version.version, '1.2.3');
         expect(version.buildNumber, '45');
         expect(version.hasUpdate, isTrue);
+        expect(version.isForceUpdate, isTrue);
         expect(version.latestVersion, '1.2.4');
+        expect(version.minSupportedVersion, '1.2.0');
         expect(version.downloadUrl, 'https://example.test/omao.apk');
         expect(version.changelog, '修复问题');
         final request = adapter.requests.single;
@@ -294,6 +299,46 @@ void main() {
       expect(result, isA<UpdateCheckSuccess>());
       expect((result as UpdateCheckSuccess).version.hasUpdate, isFalse);
     });
+
+    test('uses-server-update-decision-and-strict-force-update-flag', () async {
+      final adapter = RecordingHttpAdapter(
+        (_) => _jsonResponse({
+          'code': 200,
+          'data': {
+            'latestVersion': '1.2.4',
+            'hasUpdate': false,
+            'forceUpdate': 'true',
+          },
+        }),
+      );
+
+      final result = await _repository(adapter).checkForUpdate();
+
+      expect(result, isA<UpdateCheckSuccess>());
+      final version = (result as UpdateCheckSuccess).version;
+      expect(version.hasUpdate, isFalse);
+      expect(version.isForceUpdate, isFalse);
+      expect(version.minSupportedVersion, isNull);
+    });
+
+    test(
+      'falls-back-to-local-version-comparison-when-has-update-is-missing',
+      () async {
+        final adapter = RecordingHttpAdapter(
+          (_) => _jsonResponse({
+            'code': 200,
+            'data': {'latestVersion': '1.2.4', 'forceUpdate': false},
+          }),
+        );
+
+        final result = await _repository(adapter).checkForUpdate();
+
+        expect(result, isA<UpdateCheckSuccess>());
+        final version = (result as UpdateCheckSuccess).version;
+        expect(version.hasUpdate, isTrue);
+        expect(version.isForceUpdate, isFalse);
+      },
+    );
 
     test('maps-a-non-success-response-to-server-failure', () async {
       final adapter = RecordingHttpAdapter(

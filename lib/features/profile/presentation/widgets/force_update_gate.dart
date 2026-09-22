@@ -14,12 +14,14 @@ class ForceUpdateGate extends StatefulWidget {
     super.key,
     required this.record,
     this.downloadStates,
+    this.initialDownloadState,
     this.onStartUpdate,
     this.onOpenInstallPermissionSettings,
   });
 
   final RequiredUpdateRecord record;
   final Stream<AppUpdateDownloadState>? downloadStates;
+  final AppUpdateDownloadState? initialDownloadState;
   final Future<void> Function(BuildContext context, AppVersion info)?
   onStartUpdate;
   final Future<void> Function()? onOpenInstallPermissionSettings;
@@ -37,6 +39,9 @@ class _ForceUpdateGateState extends State<ForceUpdateGate> {
   @override
   void initState() {
     super.initState();
+    _downloadState =
+        widget.initialDownloadState ??
+        AppUpdateDownloadService.instance.currentState;
     final states =
         widget.downloadStates ?? AppUpdateDownloadService.instance.states;
     _stateSubscription = states.listen((state) {

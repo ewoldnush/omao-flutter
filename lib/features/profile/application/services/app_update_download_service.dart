@@ -51,12 +51,15 @@ class AppUpdateDownloadService {
     DateTime Function()? now,
     Future<void> Function(File)? deleteFile,
     String? activeDownloadFilename,
+    AppUpdateDownloadPhase initialPhase = AppUpdateDownloadPhase.idle,
   }) : _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
        _applicationSupportDirectory =
            applicationSupportDirectory ?? getApplicationSupportDirectory,
        _now = now ?? DateTime.now,
        _deleteFile = deleteFile ?? ((file) => file.delete()),
-       _activeDownloadFilename = activeDownloadFilename;
+       _activeDownloadFilename = activeDownloadFilename,
+       _lastPhase = initialPhase,
+       _currentState = AppUpdateDownloadState(initialPhase);
 
   static final AppUpdateDownloadService instance = AppUpdateDownloadService._();
 
@@ -79,12 +82,14 @@ class AppUpdateDownloadService {
     required DateTime Function() now,
     Future<void> Function(File)? deleteFile,
     String? activeDownloadFilename,
+    AppUpdateDownloadPhase initialPhase = AppUpdateDownloadPhase.idle,
   }) : this._(
          temporaryDirectory: temporaryDirectory,
          applicationSupportDirectory: applicationSupportDirectory,
          now: now,
          deleteFile: deleteFile,
          activeDownloadFilename: activeDownloadFilename,
+         initialPhase: initialPhase,
        );
 
   bool _initialized = false;
@@ -94,9 +99,11 @@ class AppUpdateDownloadService {
   bool _installOnComplete = false;
   StreamSubscription<TaskUpdate>? _updatesSubscription;
   final _stateController = StreamController<AppUpdateDownloadState>.broadcast();
-  AppUpdateDownloadPhase _lastPhase = AppUpdateDownloadPhase.idle;
+  AppUpdateDownloadPhase _lastPhase;
+  AppUpdateDownloadState _currentState;
 
   Stream<AppUpdateDownloadState> get states => _stateController.stream;
+  AppUpdateDownloadState get currentState => _currentState;
 
   void _publishState(
     AppUpdateDownloadPhase phase, {
@@ -104,9 +111,12 @@ class AppUpdateDownloadService {
     String? message,
   }) {
     _lastPhase = phase;
-    _stateController.add(
-      AppUpdateDownloadState(phase, progress: progress, message: message),
+    _currentState = AppUpdateDownloadState(
+      phase,
+      progress: progress,
+      message: message,
     );
+    _stateController.add(_currentState);
   }
 
   void markInstallIncompleteOnResume() {
@@ -148,6 +158,9 @@ class AppUpdateDownloadService {
 
     if (_isSameInFlight(url: url, version: version)) {
       _installOnComplete = true;
+      if (_lastPhase != AppUpdateDownloadPhase.downloading) {
+        _publishState(AppUpdateDownloadPhase.downloading);
+      }
       AppLogger().info(
         '[AppUpdate] reuse in-flight download for same target (memory)',
       );
@@ -157,6 +170,7 @@ class AppUpdateDownloadService {
     final cached = await _resolveCachedApk(url: url, version: version);
     if (cached != null) {
       AppLogger().info('[AppUpdate] using cached apk: ${cached.path}');
+      _publishState(AppUpdateDownloadPhase.installing);
       final opened = await _openApkPath(cached.path);
       return opened
           ? AppUpdateDownloadStartResult.alreadyDownloaded
@@ -171,6 +185,7 @@ class AppUpdateDownloadService {
       AppLogger().info(
         '[AppUpdate] using completed download record: ${completedFile.path}',
       );
+      _publishState(AppUpdateDownloadPhase.installing);
       final opened = await _openApkPath(completedFile.path);
       return opened
           ? AppUpdateDownloadStartResult.alreadyDownloaded
@@ -401,6 +416,7 @@ class AppUpdateDownloadService {
             : _versionFromFilename(task.filename);
     _activeDownloadFilename = task.filename;
     _installOnComplete = installOnComplete;
+    _publishState(AppUpdateDownloadPhase.downloading);
   }
 
   bool _taskMatchesTarget(Task task, {required String url, String? version}) {
@@ -509,10 +525,12 @@ class AppUpdateDownloadService {
       );
       if (!opened) {
         AppLogger().warning('[AppUpdate] openFile returned false for apk');
+        _publishState(AppUpdateDownloadPhase.failed, message: '无法打开安装程序，请重试');
       }
     } catch (error, stackTrace) {
       AppLogger().warning('[AppUpdate] install apk failed: $error');
       AppLogger().debug('[AppUpdate] install stackTrace: $stackTrace');
+      _publishState(AppUpdateDownloadPhase.failed, message: '无法打开安装程序，请重试');
     }
   }
 
@@ -533,11 +551,13 @@ class AppUpdateDownloadService {
         AppLogger().warning(
           '[AppUpdate] openFile returned false for path=$filePath',
         );
+        _publishState(AppUpdateDownloadPhase.failed, message: '无法打开安装程序，请重试');
       }
       return opened;
     } catch (error, stackTrace) {
       AppLogger().warning('[AppUpdate] open apk path failed: $error');
       AppLogger().debug('[AppUpdate] open path stackTrace: $stackTrace');
+      _publishState(AppUpdateDownloadPhase.failed, message: '无法打开安装程序，请重试');
       return false;
     }
   }

@@ -13,6 +13,7 @@ import '../../domain/models/update_check_result.dart';
 import '../providers/profile_providers.dart';
 import 'app_update_download_service.dart';
 import 'required_update_storage.dart';
+import 'required_update_policy.dart';
 import '../../presentation/widgets/app_update_dialog.dart';
 
 part 'app_update_coordinator.g.dart';
@@ -66,7 +67,10 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
     final record = await _requiredUpdateStorage.read();
     if (record == null) return;
     final installed = (await PackageInfo.fromPlatform()).version;
-    if (_compareVersions(installed, record.requiredVersion) >= 0) {
+    if (RequiredUpdatePolicy.isSatisfiedByInstalledVersion(
+      installedVersion: installed,
+      record: record,
+    )) {
       await _requiredUpdateStorage.clear();
       return;
     }
@@ -155,7 +159,7 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
       final result = await _sharedCheck();
       if (result case UpdateCheckSuccess(:final version)) {
         state = state.copyWith(hasUpdateAvailable: version.hasUpdate);
-        final requiredRecord = _requiredRecordFor(version);
+        final requiredRecord = RequiredUpdatePolicy.recordFor(version);
         if (requiredRecord != null) {
           await _requiredUpdateStorage.save(requiredRecord);
           state = state.copyWith(
@@ -217,7 +221,7 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
 
   Future<bool> _activateRequiredUpdate(UpdateCheckResult result) async {
     if (result is! UpdateCheckSuccess) return false;
-    final requiredRecord = _requiredRecordFor(result.version);
+    final requiredRecord = RequiredUpdatePolicy.recordFor(result.version);
     if (requiredRecord == null) return false;
     await _requiredUpdateStorage.save(requiredRecord);
     state = state.copyWith(
@@ -225,40 +229,6 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
       requiredUpdate: requiredRecord,
     );
     return true;
-  }
-
-  RequiredUpdateRecord? _requiredRecordFor(AppVersion version) {
-    if (!version.hasUpdate) return null;
-    final latest = version.latestVersion?.trim();
-    if (latest == null || latest.isEmpty) return null;
-    final min = version.minSupportedVersion?.trim();
-    final belowMinimum =
-        min != null &&
-        min.isNotEmpty &&
-        _compareVersions(version.version, min) < 0;
-    if (!version.isForceUpdate && !belowMinimum) return null;
-    return RequiredUpdateRecord(
-      requiredVersion: version.isForceUpdate ? latest : min!,
-      latestVersion: latest,
-      downloadUrl: version.downloadUrl,
-      appStoreUrl: version.appStoreUrl,
-      changelog: version.changelog,
-    );
-  }
-
-  int _compareVersions(String left, String right) {
-    final leftParts = left.split('.').map((part) => int.tryParse(part) ?? 0);
-    final rightParts = right.split('.').map((part) => int.tryParse(part) ?? 0);
-    final leftList = leftParts.toList();
-    final rightList = rightParts.toList();
-    final length =
-        leftList.length > rightList.length ? leftList.length : rightList.length;
-    for (var index = 0; index < length; index++) {
-      final l = index < leftList.length ? leftList[index] : 0;
-      final r = index < rightList.length ? rightList[index] : 0;
-      if (l != r) return l.compareTo(r);
-    }
-    return 0;
   }
 
   Future<void> _presentManual(BuildContext context, AppVersion version) async {

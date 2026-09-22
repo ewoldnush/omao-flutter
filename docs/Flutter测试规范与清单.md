@@ -340,6 +340,29 @@ core.storage.media-path.legacy-resolves
 
 说明：四个音频 bridge 与导出服务均通过可选的平台能力判断注入覆盖移动端 channel 分支；默认实现仍使用 `dart:io Platform`，不改变正常运行时的平台分支。所有“缺插件降级”项均以测试固定用户可见结果，不能把裸插件异常当作通过。
 
+### 2.7 强制登录和门禁
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.network.app-metadata.adds-version-and-platform-to-every-request` | 经全局 Dio 发出的公开、认证和免认证请求均覆盖/携带 `X-App-Version`、`X-Platform`；调用方传入的伪造值不得覆盖安装包真实值 | Interceptor + fake HTTP | ✅ | `test/core/network/app_metadata_interceptor_test.dart` |
+| `profile.update-check.maps-server-force-and-min-supported-version` | `hasUpdate`、严格布尔 `forceUpdate`、可选 `minSupportedVersion` 映射到 `AppVersion`；iOS `downloadUrl=null` 与 App Store URL 正常保留 | Repository + fake API | ✅ | `test/features/profile/data/profile_repository_test.dart` |
+| `profile.update-check.invalid-force-value-is-not-forced` | `forceUpdate` 为字符串、数字、null 或缺失时不得触发强制状态；缺失 `hasUpdate` 时仅为兼容旧响应而回退到本地版本比较 | Repository + fake API | ✅ | 同上 |
+| `profile.required-update-record.roundtrips-app-scope` | 强制更新记录以应用级 SharedPreferences 保存和恢复；记录包含 required/latest version、下载地址、商店地址与更新说明，且不依赖登录用户 | Storage + mock SharedPreferences | ✅ | `test/features/profile/application/required_update_storage_test.dart` |
+| `profile.required-update-record.malformed-does-not-unlock` | JSON 损坏、缺少 required/latest version、非法字段类型时安全忽略该损坏记录且不抛异常；不得将其解释为“已升级” | Storage + mock SharedPreferences | ✅ | `test/features/profile/application/required_update_storage_test.dart` |
+| `profile.required-update.coordinator.activates-for-force-or-minimum-version` | `hasUpdate && forceUpdate` 或安装版本低于 `minSupportedVersion` 时写入记录并发布 `requiredUpdate`；可选更新不得写入 | Coordinator + fake Repository/Storage/PackageInfo | ✅ | `test/features/profile/application/app_update_coordinator_test.dart` |
+| `profile.required-update.coordinator.cancelled-manual-check-still-locks` | 手动检查的 loading 被取消、自动检查页面 context 已卸载时，已返回的强制结果仍必须持久化并激活门禁 | Coordinator + fake Repository/Storage | ✅ | `test/features/profile/application/app_update_coordinator_test.dart` |
+| `profile.required-update.restore-blocks-offline-old-version` | 冷启动读取记录后，本地版本低于 requiredVersion 即恢复门禁；该恢复流程不依赖网络请求 | Coordinator + mock SharedPreferences/PackageInfo | ✅ | `test/features/profile/application/app_update_coordinator_test.dart` |
+| `profile.required-update.restore-clears-after-target-version-installed` | 本地安装版本达到 requiredVersion 后删除持久化记录并不显示门禁；版本仍低于目标时不得清除 | Coordinator + mock SharedPreferences/PackageInfo | ✅ | 同上 |
+| `profile.required-update.record-is-sticky-across-server-false` | 已持久化的强制策略不因后续 `forceUpdate=false` 或网络失败解除；仅安装到 requiredVersion 后可清除 | Coordinator + fake Repository/Storage | ✅ | 同上 |
+| `profile.force-update-gate.blocks-system-back-and-taps` | 门禁不含“稍后再说”，系统返回和下层点击均不能关闭或触达业务页面 | Widget | ✅ | `test/features/profile/presentation/force_update_gate_test.dart` |
+| `profile.force-update-gate.renders-version-changelog-and-platform-action` | 展示目标版本和可选更新说明；门禁将持久化记录中的版本、APK/App Store 链接交给更新启动器，启动器再按 Android/iOS 分发 | Widget + platform/download launcher fake | ✅ | `test/features/profile/presentation/force_update_gate_test.dart`；`test/features/profile/presentation/app_update_dialog_test.dart` |
+| `profile.force-update-gate.shows-download-progress-and-disables-duplicate-start` | 下载状态流的中间进度、未知进度均有可访问文本；下载中禁用重复开始，门禁重建后展示最近下载状态 | Widget + fake download-state stream | ✅ | `test/features/profile/presentation/force_update_gate_test.dart` |
+| `profile.force-update-gate.download-failure-retries` | 下载服务发布失败状态时显示稳定错误与“重试更新”；重试仅针对当前记录的 URL/版本 | Widget + fake download-state stream | ✅ | `test/features/profile/presentation/force_update_gate_test.dart` |
+| `profile.force-update-gate.install-permission-guides-settings` | Android 未授予未知来源安装权限时显示“前往设置”；从设置返回后可重新尝试安装，拒绝权限不解除门禁 | Widget + fake permission/downloader | ✅ | `test/features/profile/presentation/force_update_gate_test.dart` |
+| `profile.force-update-gate.resume-after-installer-or-store` | Android 从安装器返回且未完成时下载服务转换为可重试状态；应用恢复时根部同时刷新强制策略。iOS App Store 的真实跳转/回调仍需真机验证 | Download service + App lifecycle + Widget | 🟡 | `test/features/profile/application/app_update_download_service_test.dart`；真机回归清单 |
+
+说明：服务端最低版本错误码拦截（方案 B/C）尚未实施，不在本节标记为客户端已覆盖。真机验证另需覆盖 Android 未知来源安装权限、真实 APK 下载/安装器取消及 iOS App Store 跳转；这些不替代上述可重复运行的 Flutter 测试。
+
 
 
 ## 三、账号业务测试
