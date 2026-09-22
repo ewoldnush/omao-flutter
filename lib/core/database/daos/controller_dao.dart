@@ -12,7 +12,15 @@ class WaveformWithKeyframes {
   WaveformWithKeyframes({required this.waveform, required this.keyframes});
 }
 
-@DriftAccessor(tables: [Waveforms, WaveformKeyframes, FavoriteSlots, UsageLogs])
+@DriftAccessor(
+  tables: [
+    Waveforms,
+    WaveformKeyframes,
+    FavoriteSlots,
+    UsageLogs,
+    WaveformConfigSyncStates,
+  ],
+)
 class ControllerDao extends DatabaseAccessor<AppDatabase>
     with _$ControllerDaoMixin {
   ControllerDao(super.db);
@@ -235,14 +243,30 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     List<FavoriteSlotsCompanion> slots,
   ) async {
     await transaction(() async {
-      await (delete(favoriteSlots)
-        ..where((t) => t.channel.equals(channel))).go();
-      if (slots.isEmpty) return;
-      await batch((b) {
-        b.insertAll(favoriteSlots, slots);
-      });
+      await replaceFavoriteSlotsForChannelInTransaction(channel, slots);
     });
   }
+
+  /// Low-level replacement primitive for callers that already own the
+  /// surrounding transaction. Do not call this directly without one.
+  Future<void> replaceFavoriteSlotsForChannelInTransaction(
+    String channel,
+    List<FavoriteSlotsCompanion> slots,
+  ) async {
+    await (delete(favoriteSlots)..where((t) => t.channel.equals(channel))).go();
+    if (slots.isEmpty) return;
+    await batch((b) {
+      b.insertAll(favoriteSlots, slots);
+    });
+  }
+
+  Future<WaveformConfigSyncState?> getWaveformConfigSyncState(String channel) =>
+      (select(waveformConfigSyncStates)
+        ..where((t) => t.channel.equals(channel))).getSingleOrNull();
+
+  Future<void> upsertWaveformConfigSyncState(
+    WaveformConfigSyncStatesCompanion state,
+  ) => into(waveformConfigSyncStates).insertOnConflictUpdate(state);
 
   // --- 使用日志 ---
 

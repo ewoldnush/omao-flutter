@@ -152,6 +152,7 @@ core.storage.media-path.legacy-resolves
 | `core.network.auth-interceptor.skips-auth-paths` | `/auth/login` 等鉴权相关路径不触发强退；`getCurrentUserInfo` 仍可触发（供 heartbeat 踢下线） | Client + fake storage | ✅ | 同上 |
 | `shared.task-progress-dialog.non-cancellable` | `canCancel: false` 时不显示取消按键 | Widget | ✅ | `test/shared/widgets/omao_task_progress_dialog_test.dart` |
 | `shared.task-progress-dialog.cancellable` | 默认可取消模式保留取消入口并触发回调 | Widget | ✅ | 同上 |
+| `shared.task-progress-dialog.blocks-system-back-when-requested` | `blockBackNavigation: true` 时，系统返回键不得关闭处理中弹窗；仅任务句柄可关闭它 | Widget | ✅ | 同上 |
 | `core.bluetooth.sender.idle-stops-timer` | `BleSignalSender` 收到 idle 信号后停止 200ms 定时发送；断连时 skip/stop 行为符合预期 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 | `core.network.session-heartbeat.starts-on-login` | 登录后启动 session 定时检查，登出后取消 timer，网络错误不触发强退 | Provider + fake API + 短间隔 override | ✅ | `test/core/network/session_heartbeat_test.dart` |
 --- 
@@ -599,6 +600,35 @@ core.storage.media-path.legacy-resolves
 | `controller.screen.selected-waveforms-resolve-to-their-slot-pages` | ControllerScreen 根据已选摇摆/震动波形及其常用槽位，分别自动展示第 3 页对应卡片，而非仅由卡片接收页码 | Widget + Provider | ✅ | 同上 |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.swing` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.vibration` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | 同上 |
+
+### 5.5 远程常用配置同步
+
+本节仅覆盖常用槽位的远程配置拉取、比较、确认和上传；未被常用槽引用的自定义波形库不在本期远程同步范围。所有 API 用例使用可录制 fake HTTP，断言 method、endpoint 与 payload；持久化用例使用独立内存 Drift 或临时用户存储，不访问真实网络或真实时间。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.config.sync-launcher.waits-for-current-user-storage` | 会话已 active 但 `UserStorageNotifier` 仍为 loading 或属于另一用户时，不构造控制器仓库、不发起拉取；当前用户存储 ready 后才启动一次 | Service + Riverpod harness | ✅ | `test/features/controller/application/waveform_config_sync_launcher_test.dart` |
+| `controller.config.sync-launcher.switches-user-after-storage-matches` | A 会话结束后 B 会话已 active 但存储仍属 A 时不启动；存储切为 B 后只为 B 启动一次 | Service + `SessionLifecycle` fake | ✅ | 同上 |
+| `controller.config.snapshot.normalizes-equivalent-content` | 本地与远端的同一官方/自定义 12 槽语义配置得到相同 hash；本地 id、创建/更新时间不参与 hash | Domain | ✅ | `test/features/controller/data/controller_waveform_config_snapshot_test.dart` |
+| `controller.config.snapshot.distinguishes-slot-content` | 自定义名称、任一滑杆值、槽位位置、空槽或频道变化均产生不同 hash；缺失值补零与尾部零行裁剪保持稳定 | Domain | ✅ | 同上 |
+| `controller.config.snapshot.round-trips-canonical-json` | 规范化快照经 canonical JSON 持久化和读回后 hash、通道和全部槽位内容保持不变 | Domain | ✅ | 同上 |
+| `controller.config.check.same-hash-records-success-without-pending` | 远端与本地 hash 相同时，仅更新最近成功检查时间，不留下待确认快照 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.check.different-hash-persists-pending-snapshot` | hash 不同时按通道保存规范化远端快照、hash 与拉取时间，另一通道状态不受影响 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.check.invalid-response-keeps-local-slots` | 非法响应、未知官方 key 或频道不匹配仅记录该通道失败，不修改既有常用槽位 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.pending.local-catch-up-clears-stale-snapshot` | 消费待确认快照时若本地已追平同一 hash，自动清除 stale pending；仍不同则保留 | Service + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.cloud-apply.commits-channel-atomically` | 使用云端时，目标通道的自定义波形引用、常用槽位和同步状态在同一事务提交后才可见 | Repository + SQLite failure trigger | ✅ | 同上 |
+| `controller.config.cloud-apply.failure-rolls-back-channel` | 云端应用任一步写入失败时完整回滚；旧槽位、旧同步状态和未引用自定义波形保持不变 | Repository + SQLite failure trigger | ✅ | 同上 |
+| `controller.config.startup.fetches-channels-before-comparing` | 官方目录初始化后并发请求摇摆、震动；取得结果后才逐通道比较并持久化 | Service + fake API + controllable futures | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.startup.deduplicates-current-session` | 同一 session/generation 的并发启动复用同一组请求，不重复 GET 或写同步状态 | Service + fake API | ✅ | 同上 |
+| `controller.config.startup.respects-thirty-minute-ttl` | 最近成功检查未过 30 分钟时不拉取；过期、无成功记录或上次失败时重新拉取 | Repository + 可控时间 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.startup.discards-stale-session-result` | A 的 GET 未完成即退出或切换 B 时，A 的迟到响应不得写入数据库；旧任务结束后 B 自动补启动一次 | Service + fake API + `SessionLifecycle` | ✅ | 同上 |
+| `controller.config.keep-local.uploads-latest-slot-snapshot` | 选择保留本地时在点击时重新读取最新 12 槽数据；POST 断言对应 endpoint、官方 key 与自定义滑杆 payload | Service + fake API + 内存 Drift | ✅ | 同上 |
+| `controller.config.keep-local.retains-pending-after-upload-failure` | POST 失败、异常或非 `0`/`200` 时不清 pending/处理记录；成功后才清除对应通道 | Service + fake API + 内存 Drift | ✅ | 同上 |
+| `controller.config.upload.coalesces-latest-local-revision` | 同频道连续修改只保留最终 revision；旧请求迟到返回不得清除最新待上传状态 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.screen.renders-local-cards-during-remote-check` | pending/远端检查加载、失败或超时时，摇摆和震动卡片始终由本地 Provider 显示，不出现整页空白 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.config.screen.merges-channel-update-dialog` | 两通道均有差异时仅显示一个合并确认弹窗；单通道只显示对应更新文案 | Widget + fake coordinator | ⬜ | 同上 |
+| `controller.config.screen.defers-dialog-while-editing-or-blocked` | 非控制器页、后台、编辑/保存中或已有 Dialog 时不弹窗；条件恢复且 pending 仍有效后才提示 | Widget + Provider override | ⬜ | 同上 |
+| `controller.config.screen.invalidates-dialog-after-local-change` | 弹窗显示后本地配置变化，旧云端选择失效，弹窗关闭或刷新，禁止按旧快照覆盖 | Widget + Provider override | ⬜ | 同上 |
 
 ### 备注：当前实现
 

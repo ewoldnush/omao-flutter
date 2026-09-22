@@ -39,6 +39,28 @@ void main() {
 
     expect(cancelled, isTrue);
   });
+
+  testWidgets('shared.task-progress-dialog.blocks-system-back-when-requested', (
+    tester,
+  ) async {
+    final context = await _pumpHost(tester);
+
+    final handle = showOmaoTaskProgressDialog(
+      context,
+      title: '正在同步配置',
+      canCancel: false,
+      blockBackNavigation: true,
+    );
+    await _pumpDialog(tester);
+
+    await tester.binding.handlePopRoute();
+    await _pumpDialog(tester);
+    expect(find.text('正在同步配置'), findsOneWidget);
+
+    handle.close();
+    await _pumpDialog(tester);
+    expect(find.text('正在同步配置'), findsNothing);
+  });
 }
 
 Future<BuildContext> _pumpHost(WidgetTester tester) async {

@@ -53,3 +53,22 @@ class UsageLogs extends Table {
   TextColumn get deviceSerial => text().nullable()();
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
 }
+
+class WaveformConfigSyncStates extends Table {
+  TextColumn get channel => text()();
+  TextColumn get lastSeenRemoteHash => text().nullable()();
+  DateTimeColumn get lastSuccessfulCheckAt => dateTime().nullable()();
+  TextColumn get pendingRemoteHash => text().nullable()();
+  TextColumn get pendingRemoteSnapshot => text().nullable()();
+  DateTimeColumn get pendingRemoteFetchedAt => dateTime().nullable()();
+  BoolColumn get pendingNeedsReconciliation =>
+      boolean().withDefault(const Constant(false))();
+  TextColumn get lastSyncError => text().nullable()();
+  IntColumn get localRevision => integer().withDefault(const Constant(0))();
+  TextColumn get pendingLocalUploadSnapshot => text().nullable()();
+  TextColumn get pendingLocalUploadHash => text().nullable()();
+  IntColumn get pendingLocalUploadRevision => integer().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {channel};
+}

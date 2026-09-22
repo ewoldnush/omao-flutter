@@ -7,9 +7,9 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 
 import '../../../../core/logging/app_logger.dart';
-import '../../../../core/network/api_client.dart';
-import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/storage/app_storage.dart';
+import '../../../../shared/widgets/omao_dialog.dart';
+import '../../../../shared/widgets/omao_task_progress_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
@@ -17,7 +17,8 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
-import '../../domain/models/device_connection_status.dart';
+import '../../application/services/waveform_config_editing_session.dart';
+import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
@@ -47,14 +48,17 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   bool _isDeviceSheetOpen = false;
   bool _showTopGradient = false;
   bool _isConnectRequiredToastVisible = false;
+  bool _isRemoteConfigDialogOpen = false;
+  late final WaveformConfigEditingSession _editingSession;
   Timer? _connectRequiredToastTimer;
-  late final Future<void> _waveformConfigBootstrapFuture;
   late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _editingSession = ref.read(waveformConfigEditingSessionProvider);
+    _editingSession.addListener(_onEditingSessionChanged);
     _backgroundControlNotifier = ref.read(
       backgroundDeviceControlProvider.notifier,
     );
@@ -84,55 +88,93 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
         }
       },
     );
+    ref.listenManual<int>(waveformConfigSyncVersionProvider, (_, __) {
+      unawaited(_offerPendingRemoteConfig());
+    });
 
-    _waveformConfigBootstrapFuture = _requestDefaultWaveformConfigs();
     unawaited(ref.read(waveformUsageLogServiceProvider).flushPendingLogs());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_offerPendingRemoteConfig());
+    });
   }
 
-  Future<void> _requestDefaultWaveformConfigs() async {
-    final apiClient = ref.read(apiClientProvider);
-    final repository = ref.read(controllerRepositoryProvider);
-
-    Future<void> syncChannel({
-      required WaveformChannel channel,
-      required String endpoint,
-    }) async {
-      var synced = false;
-      try {
-        final response = await apiClient.get(endpoint);
-        synced = await repository.syncChannelConfigFromRemoteResponse(
-          channel,
-          response,
-        );
-      } catch (error, stackTrace) {
-        AppLogger().warning(
-          'ControllerScreen: preload ${channel.name} waveform configs failed',
-        );
-        AppLogger().error(
-          'ControllerScreen: preload ${channel.name} waveform configs error',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
-
-      if (!synced) {
-        await repository.ensureLocalChannelConfig(channel);
-      }
+  Future<void> _offerPendingRemoteConfig() async {
+    if (!mounted ||
+        _isRemoteConfigDialogOpen ||
+        _editingSession.isEditing ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
     }
-
-    await Future.wait([
-      syncChannel(
-        channel: WaveformChannel.swing,
-        endpoint: ApiEndpoints.querySwing,
-      ),
-      syncChannel(
-        channel: WaveformChannel.vibration,
-        endpoint: ApiEndpoints.queryVibration,
-      ),
-    ]);
-
-    ref.invalidate(waveformsProvider);
-    ref.invalidate(favoriteSlotsProvider);
+    // Claim the dialog slot before awaiting the pending-state reconciliation.
+    // The post-frame callback and sync-version listener can both arrive while
+    // that reconciliation is in flight; claiming afterwards would stack one
+    // dialog for every caller.
+    _isRemoteConfigDialogOpen = true;
+    try {
+      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+      final pending = await coordinator.pendingForController();
+      if (!mounted || pending.isEmpty || _editingSession.isEditing) {
+        return;
+      }
+      final names = pending
+          .map(
+            (snapshot) =>
+                snapshot.channel == WaveformChannel.swing ? '摇摆' : '震动',
+          )
+          .join(' / ');
+      final useCloud = await showOmaoConfirmDialog(
+        context,
+        title: '常用配置更新',
+        message: '$names 检测到有自定义配置修改记录，是否同步自定义的配置？',
+        cancelLabel: '保留当前配置',
+        confirmLabel: '使用自定义记录',
+        barrierDismissible: false,
+        cancelSemanticsIdentifier: 'controller.remote-config.keep-local',
+        confirmSemanticsIdentifier: 'controller.remote-config.use-cloud',
+      );
+      if (!mounted || useCloud == null || _editingSession.isEditing) {
+        return;
+      }
+      final progress = showOmaoTaskProgressDialog(
+        context,
+        title: useCloud ? '正在同步云端配置' : '正在保存本地配置',
+        statusLabel: useCloud ? '正在获取最新配置，请稍候' : '正在同步最新本地配置，请稍候',
+        canCancel: false,
+        blockBackNavigation: true,
+      );
+      late final WaveformConfigResolutionResult result;
+      try {
+        result =
+            useCloud
+                ? await coordinator.useLatestCloud(
+                  pending.map((snapshot) => snapshot.channel),
+                )
+                : await coordinator.keepLatestLocal(
+                  pending.map((snapshot) => snapshot.channel),
+                );
+      } finally {
+        progress.close();
+      }
+      if (!mounted) return;
+      if (result.failed.isEmpty) {
+        TopBannerToast.show(context, message: '配置同步完成');
+      } else {
+        final labels = result.failed.keys
+            .map((channel) => channel == WaveformChannel.swing ? '摇摆' : '震动')
+            .join('、');
+        TopBannerToast.show(
+          context,
+          message:
+              result.succeeded.isEmpty
+                  ? '$labels 配置同步失败，已保留待重试'
+                  : '$labels 配置同步失败，其余配置已完成',
+        );
+      }
+    } catch (error) {
+      if (mounted) TopBannerToast.show(context, message: '配置同步失败，请稍后重试');
+    } finally {
+      _isRemoteConfigDialogOpen = false;
+    }
   }
 
   void _handleContentScroll(double offset) {
@@ -145,9 +187,15 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     });
   }
 
+  void _onEditingSessionChanged() {
+    if (!mounted || _editingSession.isEditing) return;
+    unawaited(_offerPendingRemoteConfig());
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _editingSession.removeListener(_onEditingSessionChanged);
     _connectRequiredToastTimer?.cancel();
     unawaited(_backgroundControlNotifier.disableSwitch());
     super.dispose();
@@ -212,42 +260,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                     ),
                   ),
                   Expanded(
-                    child: FutureBuilder<void>(
-                      future: _waveformConfigBootstrapFuture,
-                      builder: (context, snapshot) {
-                        if (snapshot.connectionState != ConnectionState.done) {
-                          return const Center();
-                        }
-
-                        final uiState = ref.watch(
-                          controllerStateNotifierProvider,
-                        );
-                        final favoriteSlotsAsync = ref.watch(
-                          favoriteSlotsProvider,
-                        );
-                        final waveformsAsync = ref.watch(waveformsProvider);
-
-                        return favoriteSlotsAsync.when(
-                          data:
-                              (slots) => waveformsAsync.when(
-                                data:
-                                    (waveforms) => _buildControlContent(
-                                      slots,
-                                      waveforms,
-                                      uiState,
-                                      connectionFlow.isConnected,
-                                    ),
-                                loading: () => const Center(),
-                                error: (error, _) => const Center(),
-                              ),
-                          loading: () => const Center(),
-                          error: (error, _) {
-                            AppLogger().debug('error=$error');
-                            return const Center();
-                          },
-                        );
-                      },
-                    ),
+                    child: _buildWaveformContent(connectionFlow.isConnected),
                   ),
                 ],
               ),
@@ -255,6 +268,28 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildWaveformContent(bool isConnected) {
+    final uiState = ref.watch(controllerStateNotifierProvider);
+    final favoriteSlotsAsync = ref.watch(favoriteSlotsProvider);
+    final waveformsAsync = ref.watch(waveformsProvider);
+    return favoriteSlotsAsync.when(
+      data:
+          (slots) => waveformsAsync.when(
+            data:
+                (waveforms) => _buildControlContent(
+                  slots,
+                  waveforms,
+                  uiState,
+                  isConnected,
+                ),
+            loading: () => const Center(),
+            error: (error, _) => const Center(),
+          ),
+      loading: () => const Center(),
+      error: (error, _) => const Center(),
     );
   }
 

@@ -5,6 +5,7 @@ import 'core/router/app_router.dart';
 import 'core/startup/startup_artifact_cleanup.dart';
 import 'core/theme/app_theme.dart';
 import 'features/controller/presentation/widgets/controller_connection_notice_listener.dart';
+import 'features/controller/application/providers/controller_providers.dart';
 import 'features/profile/application/services/app_update_checker.dart';
 import 'features/story/application/services/story_account_sync.dart';
 import 'shared/widgets/bluetooth_disconnect_notice_listener.dart';
@@ -25,6 +26,7 @@ class _OmaoAppState extends ConsumerState<OmaoApp> {
     ref.watch(startupArtifactCleanupProvider);
     ref.watch(storyAccountSyncProvider);
     ref.watch(appUpdateCheckerProvider);
+    ref.watch(waveformConfigSyncLauncherProvider);
 
     return MediaQuery.withClampedTextScaling(
       minScaleFactor: 1.0,

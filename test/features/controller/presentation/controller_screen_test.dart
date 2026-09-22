@@ -13,6 +13,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/platform/background_device_control_bridge.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -474,7 +475,102 @@ void main() {
     arbitrator.sender.stop();
     await tester.pump();
   });
+
+  testWidgets(
+    'controller.config.screen.renders-local-cards-during-remote-check',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final manager = resources.own(_TestBleConnectionManager(), (value) {
+        value.dispose();
+      });
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (value) => value.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (value) => value.dispose(),
+      );
+      final api = _DeferredConfigApiClient();
+      final container = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const <FavoriteSlot>[],
+          ),
+          apiClientProvider.overrideWithValue(api),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: api,
+              bleConnectionManager: manager,
+            ),
+          ),
+          backgroundDeviceControlBridgeProvider.overrideWithValue(
+            _RecordingBackgroundDeviceControlBridge(),
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ControllerScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      container.read(sessionLifecycleProvider).beginSession('screen-user');
+      final sync = container.read(waveformConfigSyncCoordinatorProvider);
+      final running = sync.startForActiveSession();
+      await tester.pump();
+
+      expect(find.text('摇摆设置'), findsOneWidget);
+      expect(find.text('震动设置'), findsOneWidget);
+      expect(find.text('常用配置更新'), findsNothing);
+
+      api.complete(
+        ApiEndpoints.querySwing,
+        _remoteConfigResponse('cloud swing'),
+      );
+      api.complete(
+        ApiEndpoints.queryVibration,
+        _remoteConfigResponse('cloud vibration'),
+    );
+    await running;
+    expect(await sync.pendingForController(), hasLength(2));
+    container.read(waveformConfigSyncVersionProvider.notifier).state++;
+    await tester.pumpAndSettle();
+
+      expect(find.text('常用配置更新'), findsOneWidget);
+      expect(find.textContaining('摇摆 / 震动'), findsOneWidget);
+    },
+  );
 }
+
+Map<String, dynamic> _remoteConfigResponse(String name) => {
+  'code': 200,
+  'data': {
+    'optionalWaveformsData': [
+      {'waveformName': name, 'sliderValue': []},
+    ],
+  },
+};
 
 Finder _settingsButton(WidgetTester tester, String title) {
   final card = find.byWidgetPredicate(
@@ -513,6 +609,23 @@ class _NoRemoteConfigApiClient extends ApiClient {
     Map<String, dynamic>? queryParameters,
     Options? options,
   }) async => const {};
+}
+
+class _DeferredConfigApiClient extends ApiClient {
+  _DeferredConfigApiClient() : super(Dio());
+
+  final _responses = <String, Completer<Map<String, dynamic>>>{};
+
+  @override
+  Future<Map<String, dynamic>> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) => (_responses[path] ??= Completer<Map<String, dynamic>>()).future;
+
+  void complete(String path, Map<String, dynamic> response) {
+    _responses[path]!.complete(response);
+  }
 }
 
 class _TestBleConnectionManager extends BleConnectionManager {

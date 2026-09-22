@@ -10,6 +10,7 @@ import '../domain/models/favorite_slot.dart';
 import '../domain/models/official_waveform_change.dart';
 import '../domain/models/usage_log.dart';
 import '../domain/models/waveform.dart';
+import '../domain/models/waveform_config_snapshot.dart';
 import '../domain/services/waveform_strength_policy.dart';
 import 'bundled_official_waveform_catalog.dart';
 import 'controller_debug_waveform_presets.dart';
@@ -487,6 +488,417 @@ class ControllerRepositoryImpl implements ControllerRepository {
     }
 
     await _seedDebugFavoriteSlotsForChannel(channel, channelWaveforms);
+  }
+
+  @override
+  Future<WaveformConfigSnapshot> getLocalChannelConfigSnapshot(
+    WaveformChannel channel,
+  ) async {
+    final slots = await getFavoriteSlotsByChannel(channel);
+    final waveforms = await getWaveformsByChannel(channel);
+    return ControllerWaveformConfigCodec.snapshotFromLocal(
+      channel,
+      slots,
+      waveforms,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> buildLocalChannelConfigSavePayload(
+    WaveformChannel channel,
+  ) async {
+    final slots = await getFavoriteSlotsByChannel(channel);
+    final waveforms = await getWaveformsByChannel(channel);
+    final byId = {for (final waveform in waveforms) waveform.id: waveform};
+    final byPosition = {
+      for (final slot in slots) (slot.page, slot.index): slot.waveformId,
+    };
+    final pages = List.generate(
+      ControllerWaveformConfigCodec.totalPages,
+      (page) => List.generate(
+        ControllerWaveformConfigCodec.slotsPerPage,
+        (index) =>
+            byId[byPosition[(page, index)]] ??
+            Waveform(id: 0, name: '', channel: channel),
+      ),
+    );
+    return ControllerWaveformConfigCodec.buildSavePayload(pages);
+  }
+
+  @override
+  Future<WaveformConfigSnapshot?> decodeRemoteChannelConfigSnapshot(
+    WaveformChannel channel,
+    Map<String, dynamic> response,
+  ) async {
+    final slots = ControllerWaveformConfigCodec.decodeRemoteSlots(
+      channel: channel,
+      response: response,
+    );
+    if (slots == null) return null;
+    final waveforms = await getWaveformsByChannel(channel);
+    final officialKeys = {
+      for (final waveform in waveforms)
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null)
+          waveform.officialKey!,
+    };
+    final officialKeysByName = {
+      for (final waveform in waveforms)
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null)
+          waveform.name.trim(): waveform.officialKey!,
+    };
+    if (slots.any(
+      (slot) =>
+          slot.officialKey != null && !officialKeys.contains(slot.officialKey),
+    )) {
+      return null;
+    }
+    return ControllerWaveformConfigCodec.snapshotFromRemoteSlots(
+      channel,
+      slots,
+      officialKeysByName: officialKeysByName,
+    );
+  }
+
+  @override
+  Future<void> recordRemoteChannelCheck({
+    required WaveformChannel channel,
+    required WaveformConfigSnapshot remoteSnapshot,
+    required String localHash,
+  }) {
+    final differs = remoteSnapshot.hash != localHash;
+    return _dao.upsertWaveformConfigSyncState(
+      db.WaveformConfigSyncStatesCompanion(
+        channel: Value(channel.name),
+        lastSeenRemoteHash: Value(remoteSnapshot.hash),
+        lastSuccessfulCheckAt: Value(DateTime.now()),
+        pendingRemoteHash: Value(differs ? remoteSnapshot.hash : null),
+        pendingRemoteSnapshot: Value(
+          differs ? remoteSnapshot.canonicalJson : null,
+        ),
+        pendingRemoteFetchedAt: Value(differs ? DateTime.now() : null),
+        pendingNeedsReconciliation: const Value(false),
+        lastSyncError: const Value(null),
+      ),
+    );
+  }
+
+  @override
+  Future<void> recordRemoteChannelCheckFailure(
+    WaveformChannel channel,
+    Object error,
+  ) => _dao.upsertWaveformConfigSyncState(
+    db.WaveformConfigSyncStatesCompanion(
+      channel: Value(channel.name),
+      lastSyncError: Value(error.toString()),
+    ),
+  );
+
+  @override
+  Future<void> recordDeferredRemoteChannelCheck({
+    required WaveformChannel channel,
+    required WaveformConfigSnapshot remoteSnapshot,
+  }) => _dao.upsertWaveformConfigSyncState(
+    db.WaveformConfigSyncStatesCompanion(
+      channel: Value(channel.name),
+      lastSeenRemoteHash: Value(remoteSnapshot.hash),
+      lastSuccessfulCheckAt: Value(DateTime.now()),
+      pendingRemoteHash: Value(remoteSnapshot.hash),
+      pendingRemoteSnapshot: Value(remoteSnapshot.canonicalJson),
+      pendingRemoteFetchedAt: Value(DateTime.now()),
+      pendingNeedsReconciliation: const Value(true),
+      lastSyncError: const Value(null),
+    ),
+  );
+
+  @override
+  Future<void> clearRemoteChannelCheckCache(WaveformChannel channel) =>
+      _dao.upsertWaveformConfigSyncState(
+        db.WaveformConfigSyncStatesCompanion(
+          channel: Value(channel.name),
+          lastSeenRemoteHash: const Value(null),
+          lastSuccessfulCheckAt: const Value(null),
+          pendingRemoteHash: const Value(null),
+          pendingRemoteSnapshot: const Value(null),
+          pendingRemoteFetchedAt: const Value(null),
+          pendingNeedsReconciliation: const Value(false),
+          lastSyncError: const Value(null),
+        ),
+      );
+
+  @override
+  Future<PendingWaveformConfigUpload> enqueueLatestLocalUpload(
+    WaveformChannel channel,
+  ) async {
+    final snapshot = await getLocalChannelConfigSnapshot(channel);
+    final current = await _dao.getWaveformConfigSyncState(channel.name);
+    final revision = (current?.localRevision ?? 0) + 1;
+    await _dao.upsertWaveformConfigSyncState(
+      db.WaveformConfigSyncStatesCompanion(
+        channel: Value(channel.name),
+        localRevision: Value(revision),
+        pendingLocalUploadSnapshot: Value(snapshot.canonicalJson),
+        pendingLocalUploadHash: Value(snapshot.hash),
+        pendingLocalUploadRevision: Value(revision),
+      ),
+    );
+    return PendingWaveformConfigUpload(snapshot: snapshot, revision: revision);
+  }
+
+  @override
+  Future<PendingWaveformConfigUpload?> getPendingLocalUpload(
+    WaveformChannel channel,
+  ) async {
+    final state = await _dao.getWaveformConfigSyncState(channel.name);
+    final source = state?.pendingLocalUploadSnapshot;
+    final revision = state?.pendingLocalUploadRevision;
+    if (source == null || revision == null) return null;
+    return PendingWaveformConfigUpload(
+      snapshot: WaveformConfigSnapshot.fromCanonicalJson(source),
+      revision: revision,
+    );
+  }
+
+  @override
+  Future<void> completePendingLocalUpload(
+    WaveformChannel channel, {
+    required int revision,
+    required String hash,
+  }) async {
+    final current = await _dao.getWaveformConfigSyncState(channel.name);
+    if (current?.pendingLocalUploadRevision != revision ||
+        current?.pendingLocalUploadHash != hash) {
+      return;
+    }
+    await _dao.upsertWaveformConfigSyncState(
+      db.WaveformConfigSyncStatesCompanion(
+        channel: Value(channel.name),
+        pendingLocalUploadSnapshot: const Value(null),
+        pendingLocalUploadHash: const Value(null),
+        pendingLocalUploadRevision: const Value(null),
+      ),
+    );
+  }
+
+  @override
+  Future<WaveformConfigSnapshot?> getPendingRemoteChannelConfig(
+    WaveformChannel channel,
+  ) async {
+    final state = await _dao.getWaveformConfigSyncState(channel.name);
+    final source = state?.pendingRemoteSnapshot;
+    return source == null
+        ? null
+        : WaveformConfigSnapshot.fromCanonicalJson(source);
+  }
+
+  @override
+  Future<void> clearPendingRemoteChannelConfig(WaveformChannel channel) =>
+      _dao.upsertWaveformConfigSyncState(
+        db.WaveformConfigSyncStatesCompanion(
+          channel: Value(channel.name),
+          pendingRemoteHash: const Value(null),
+          pendingRemoteSnapshot: const Value(null),
+          pendingRemoteFetchedAt: const Value(null),
+        ),
+      );
+
+  @override
+  Future<bool> applyPendingRemoteChannelConfig(
+    WaveformConfigSnapshot snapshot,
+  ) => _dao.runInTransaction(() async {
+    // This path intentionally does not call syncChannelConfigFromRemoteResponse.
+    // That legacy API-response adapter owns several nested save/replace
+    // operations, which makes the cloud-apply transaction boundary opaque.
+    final channel = snapshot.channel;
+    if (!_hasValidSnapshotShape(snapshot)) return false;
+
+    final existing =
+        (await _dao.getWaveformsByChannel(
+          channel.name,
+        )).map(_toWaveformDomain).toList();
+    final officialByKey = <String, Waveform>{
+      for (final waveform in existing)
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null)
+          waveform.officialKey!: waveform,
+    };
+    final customByName = <String, Waveform>{
+      for (final waveform in existing)
+        if (waveform.effectiveKind == WaveformKind.custom)
+          waveform.name.trim(): waveform,
+    };
+    final existingByName = <String, Waveform>{
+      for (final waveform in existing) waveform.name.trim(): waveform,
+    };
+
+    // Validate the complete snapshot before the first write. Unknown official
+    // identities and ambiguous custom names are invalid remote data.
+    for (final slot in snapshot.slots) {
+      final officialKey = slot.officialKey;
+      if (officialKey != null && !officialByKey.containsKey(officialKey)) {
+        return false;
+      }
+      final customName = slot.name;
+      if (customName != null && customName.trim().isEmpty) return false;
+      if (customName != null) {
+        final occupied = existingByName[customName.trim()];
+        if (occupied != null && occupied.effectiveKind != WaveformKind.custom) {
+          return false;
+        }
+      }
+    }
+
+    final slots = <FavoriteSlot>[];
+    for (final slot in snapshot.slots) {
+      final officialKey = slot.officialKey;
+      if (officialKey != null) {
+        slots.add(
+          FavoriteSlot(
+            channel: channel,
+            page: slot.page,
+            index: slot.index,
+            waveformId: officialByKey[officialKey]!.id,
+          ),
+        );
+        continue;
+      }
+
+      final customName = slot.name;
+      if (customName == null) continue;
+      final waveformId = await _upsertRemoteCustomWaveformInTransaction(
+        channel: channel,
+        name: customName.trim(),
+        sliderValues: slot.sliderValues,
+        existing: customByName[customName.trim()],
+      );
+      customByName[customName.trim()] = Waveform(
+        id: waveformId,
+        name: customName.trim(),
+        channel: channel,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      );
+      slots.add(
+        FavoriteSlot(
+          channel: channel,
+          page: slot.page,
+          index: slot.index,
+          waveformId: waveformId,
+        ),
+      );
+    }
+
+    await _dao.replaceFavoriteSlotsForChannelInTransaction(
+      channel.name,
+      slots
+          .map(
+            (slot) => FavoriteSlotsCompanion.insert(
+              channel: channel.name,
+              page: slot.page,
+              slotIndex: slot.index,
+              waveformId: slot.waveformId,
+            ),
+          )
+          .toList(growable: false),
+    );
+    await clearPendingRemoteChannelConfig(channel);
+    return true;
+  });
+
+  bool _hasValidSnapshotShape(WaveformConfigSnapshot snapshot) {
+    if (snapshot.slots.length != ControllerWaveformConfigCodec.totalSlots) {
+      return false;
+    }
+    final positions = <(int, int)>{};
+    for (final slot in snapshot.slots) {
+      if (slot.page < 0 ||
+          slot.page >= ControllerWaveformConfigCodec.totalPages ||
+          slot.index < 0 ||
+          slot.index >= ControllerWaveformConfigCodec.slotsPerPage ||
+          !positions.add((slot.page, slot.index))) {
+        return false;
+      }
+      final kinds =
+          [
+            slot.officialKey != null,
+            slot.name != null,
+          ].where((present) => present).length;
+      if (kinds > 1) return false;
+    }
+    return true;
+  }
+
+  Future<int> _upsertRemoteCustomWaveformInTransaction({
+    required WaveformChannel channel,
+    required String name,
+    required List<List<int>> sliderValues,
+    required Waveform? existing,
+  }) async {
+    final keyframes = <WaveformKeyframe>[];
+    for (var row = 0; row < sliderValues.length; row++) {
+      for (var index = 0; index < sliderValues[row].length; index++) {
+        keyframes.add(
+          WaveformKeyframe(
+            timeMs:
+                row * ControllerWaveformConfigCodec.sliderRowDurationMs +
+                (index + 1) * ControllerWaveformConfigCodec.sliderStepMs,
+            value: sliderValues[row][index],
+          ),
+        );
+      }
+    }
+    final durationMs =
+        sliderValues.isEmpty
+            ? 0
+            : sliderValues.length *
+                ControllerWaveformConfigCodec.sliderRowDurationMs;
+    final waveformId =
+        existing?.id ??
+        await _dao.insertWaveform(
+          WaveformsCompanion.insert(
+            name: name,
+            channel: channel.name,
+            durationMs: Value(durationMs),
+            signalIntervalMs: const Value(200),
+            signalDelayMs: const Value(0),
+            kind: const Value('custom'),
+            officialKey: const Value(null),
+            contentRevision: const Value(null),
+            isBuiltIn: const Value(false),
+          ),
+        );
+    if (existing != null) {
+      await _dao.updateWaveform(
+        WaveformsCompanion(
+          id: Value(waveformId),
+          name: Value(name),
+          channel: Value(channel.name),
+          durationMs: Value(durationMs),
+          signalIntervalMs: const Value(200),
+          signalDelayMs: const Value(0),
+          kind: const Value('custom'),
+          officialKey: const Value(null),
+          contentRevision: const Value(null),
+          isBuiltIn: const Value(false),
+        ),
+      );
+      await _dao.deleteKeyframesForWaveform(waveformId);
+    }
+    if (keyframes.isNotEmpty) {
+      await _dao.insertKeyframes(
+        keyframes
+            .map(
+              (keyframe) => WaveformKeyframesCompanion.insert(
+                waveformId: waveformId,
+                timeMs: keyframe.timeMs,
+                value: keyframe.value,
+              ),
+            )
+            .toList(growable: false),
+      );
+    }
+    return waveformId;
   }
 
   // --- 设备绑定 ---

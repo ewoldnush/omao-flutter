@@ -9,6 +9,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../domain/models/device_binding.dart' as domain;
@@ -19,6 +20,8 @@ import '../../domain/repositories/controller_repository.dart';
 import 'controller_connection_flow.dart';
 import '../services/waveform_player_service.dart';
 import '../services/waveform_usage_log_service.dart';
+import '../services/waveform_config_editing_session.dart';
+import '../services/waveform_config_sync_coordinator.dart';
 import '../../../../core/database/app_database.dart'
     hide Waveform, DeviceBinding, FavoriteSlot;
 
@@ -41,8 +44,72 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
   );
 });
 
+final waveformConfigSyncCoordinatorProvider =
+    Provider<WaveformConfigSyncCoordinator>((ref) {
+      return WaveformConfigSyncCoordinator(
+        repository: ref.watch(controllerRepositoryProvider),
+        apiClient: ref.watch(apiClientProvider),
+        lifecycle: ref.watch(sessionLifecycleProvider),
+        editingSession: ref.watch(waveformConfigEditingSessionProvider),
+        onStateChanged: () {
+          ref.read(waveformConfigSyncVersionProvider.notifier).state++;
+        },
+        onConfigDataChanged: () {
+          ref.read(waveformConfigDataVersionProvider.notifier).state++;
+        },
+      );
+    });
+
+/// Monotonically changes after remote configuration state is persisted.
+/// ControllerScreen uses it to consume a background result that arrives after
+/// the screen has already been displayed.
+final waveformConfigSyncVersionProvider = StateProvider<int>((ref) => 0);
+
+/// Changes only after local waveform data or favorite slots have committed.
+/// Data providers below depend on it, so every write entry point refreshes the
+/// same set of cards without presentation code having to know that set.
+final waveformConfigDataVersionProvider = StateProvider<int>((ref) => 0);
+
+/// Starts waveform-config sync only after both account-session and its
+/// user-scoped storage are ready.  In particular, this provider must not read
+/// [controllerRepositoryProvider] while storage is still loading: auth is
+/// allowed to become active before database initialization completes.
+final waveformConfigSyncLauncherProvider = Provider<WaveformConfigSyncLauncher>(
+  (ref) {
+    final launcher = WaveformConfigSyncLauncher(
+      lifecycle: ref.read(sessionLifecycleProvider),
+      isStorageReadyFor:
+          (userId) =>
+              ref.read(userStorageNotifierProvider).valueOrNull?.userId ==
+              userId,
+      startCoordinator:
+          () =>
+              ref
+                  .read(waveformConfigSyncCoordinatorProvider)
+                  .startForActiveSession(),
+    );
+
+    ref.listen<AsyncValue<UserStorageService>>(
+      userStorageNotifierProvider,
+      (_, __) => launcher.startIfReady(),
+    );
+    ref.onDispose(launcher.dispose);
+    launcher.startIfReady();
+    return launcher;
+  },
+);
+
+/// Shared editing guard for nested waveform editor routes.
+final waveformConfigEditingSessionProvider =
+    Provider<WaveformConfigEditingSession>((ref) {
+      final session = WaveformConfigEditingSession();
+      ref.onDispose(session.dispose);
+      return session;
+    });
+
 @riverpod
 Future<List<Waveform>> waveforms(Ref ref) {
+  ref.watch(waveformConfigDataVersionProvider);
   final repository = ref.watch(controllerRepositoryProvider);
   return repository.initializeOfficialCatalog().then(
     (_) => repository.getAllWaveforms(),
@@ -89,15 +156,16 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
     ),
   ]);
 
-  // Refresh waveforms & favorite slots providers so UI picks up changes.
-  ref.invalidate(waveformsProvider);
-  ref.invalidate(favoriteSlotsProvider);
+  if (anyChannelSynced) {
+    ref.read(waveformConfigDataVersionProvider.notifier).state++;
+  }
 
   return anyChannelSynced;
 }
 
 @riverpod
 Future<List<domain.FavoriteSlot>> favoriteSlots(Ref ref) {
+  ref.watch(waveformConfigDataVersionProvider);
   final repository = ref.watch(controllerRepositoryProvider);
   return repository.initializeOfficialCatalog().then(
     (_) => repository.getAllFavoriteSlots(),
@@ -109,6 +177,7 @@ Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
   Ref ref,
   WaveformChannel channel,
 ) {
+  ref.watch(waveformConfigDataVersionProvider);
   return ref
       .watch(controllerRepositoryProvider)
       .getFavoriteSlotsByChannel(channel);

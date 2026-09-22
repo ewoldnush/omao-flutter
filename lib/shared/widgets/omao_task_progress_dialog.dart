@@ -20,6 +20,7 @@ OmaoTaskProgressDialogHandle showOmaoTaskProgressDialog(
   String cancelLabel = '取消',
   String cancelSemanticsIdentifier = 'common.task-progress.cancel',
   VoidCallback? onCancel,
+  bool blockBackNavigation = false,
 }) {
   assert(!canCancel || onCancel != null, '可取消任务必须提供 onCancel');
   var closed = false;
@@ -38,22 +39,25 @@ OmaoTaskProgressDialogHandle showOmaoTaskProgressDialog(
     barrierDismissible: false,
     useRootNavigator: true,
     builder:
-        (dialogContext) => OmaoDialogFrame(
-          maxWidth: 360,
-          child: _OmaoTaskProgressDialogBody(
-            title: title,
-            progress: progress,
-            statusLabel: statusLabel,
-            canCancel: canCancel,
-            cancelLabel: cancelLabel,
-            cancelSemanticsIdentifier: cancelSemanticsIdentifier,
-            onCancel: () {
-              onCancel?.call();
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop();
-              }
-              closed = true;
-            },
+        (dialogContext) => PopScope(
+          canPop: !blockBackNavigation,
+          child: OmaoDialogFrame(
+            maxWidth: 360,
+            child: _OmaoTaskProgressDialogBody(
+              title: title,
+              progress: progress,
+              statusLabel: statusLabel,
+              canCancel: canCancel,
+              cancelLabel: cancelLabel,
+              cancelSemanticsIdentifier: cancelSemanticsIdentifier,
+              onCancel: () {
+                onCancel?.call();
+                if (dialogContext.mounted) {
+                  Navigator.of(dialogContext).pop();
+                }
+                closed = true;
+              },
+            ),
           ),
         ),
   );
@@ -91,7 +95,12 @@ class _OmaoTaskProgressDialogBodyState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      SemanticsService.announce(widget.title, TextDirection.ltr);
+      if (!mounted) return;
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        widget.title,
+        TextDirection.ltr,
+      );
     });
   }
 
