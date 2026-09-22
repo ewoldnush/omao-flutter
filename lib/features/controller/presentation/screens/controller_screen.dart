@@ -161,7 +161,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       _isRemoteConfigProcessing = true;
       final progress = showOmaoTaskProgressDialog(
         context,
-        title: useCloud ? '正在同步云端配置' : '正在保存本地配置',
+        title: useCloud ? '正在同步自定义配置' : '正在保存本地配置',
         statusLabel: useCloud ? '正在获取最新配置，请稍候' : '正在同步最新本地配置，请稍候',
         canCancel: false,
         blockBackNavigation: true,
