@@ -178,16 +178,19 @@ void main() {
       final cancellation = ImportCancellationToken();
       late ImportService service;
       var workerStarted = false;
+      String? extractedDirectory;
       service = ImportService(
         importDirectory: '${directory.path}/imports',
         mediaDurationResolver: (_) async => 1,
+        onZipExtractionDirectoryCreated: (path) {
+          extractedDirectory = path;
+        },
         onZipWorkerStarted: () {
           workerStarted = true;
           cancellation.cancel();
           service.cancelActiveZipExtraction();
         },
       );
-      final beforeCancellation = await _zipTempDirectories();
 
       await expectLater(
         service.importPreview(
@@ -198,7 +201,8 @@ void main() {
       );
 
       expect(workerStarted, isTrue);
-      expect(await _zipTempDirectories(), beforeCancellation);
+      expect(extractedDirectory, isNotNull);
+      expect(await Directory(extractedDirectory!).exists(), isFalse);
       expect(await Directory('${directory.path}/imports').exists(), isFalse);
     },
   );
@@ -234,6 +238,90 @@ void main() {
         await File('${directory.path}/imports/cancel.mp3').exists(),
         isFalse,
       );
+    },
+  );
+
+  test(
+    'resonance.import.cancellation.zipcrypto-cleans-compressed-artifacts',
+    () async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final directory = await resources.temporaryDirectory('zipcrypto_cancel_');
+      final source = File('${directory.path}/slow.mp3');
+      await source.writeAsBytes(List.filled(4 * 1024 * 1024, 3));
+      final created = await Process.run('zip', [
+        '-j',
+        '-P',
+        'secret',
+        'zipcrypto.zip',
+        source.path,
+      ], workingDirectory: directory.path);
+      expect(created.exitCode, 0, reason: created.stderr.toString());
+      final cancellation = ImportCancellationToken();
+      late ImportService service;
+      service = ImportService(
+        importDirectory: '${directory.path}/imports',
+        mediaDurationResolver: (_) async => 1,
+        onZipWorkerStarted: () {
+          cancellation.cancel();
+          service.cancelActiveZipExtraction();
+        },
+      );
+      final before = await _zipTempDirectories();
+
+      await expectLater(
+        service.importPreview(
+          await service.prepareZipPreview('${directory.path}/zipcrypto.zip'),
+          password: 'secret',
+          cancellationToken: cancellation,
+        ),
+        throwsA(isA<ImportCancelledException>()),
+      );
+
+      expect(await _zipTempDirectories(), before);
+      expect(await Directory('${directory.path}/imports').exists(), isFalse);
+    },
+  );
+
+  test(
+    'resonance.import.cancellation.worker-completion-race-is-terminal',
+    () async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final directory = await resources.temporaryDirectory('zip_worker_race_');
+      final zip = await _zip(
+        directory,
+        'race.zip',
+        Archive()..addFile(ArchiveFile('race.mp3', 3, [1, 2, 3])),
+      );
+      final cancellation = ImportCancellationToken();
+      late ImportService service;
+      service = ImportService(
+        importDirectory: '${directory.path}/imports',
+        mediaDurationResolver: (_) async => 1,
+        onZipWorkerStarted: () {
+          Future<void>(() {
+            cancellation.cancel();
+            service.cancelActiveZipExtraction();
+          });
+        },
+      );
+      final before = await _zipTempDirectories();
+
+      try {
+        final outcome = await service.importPreview(
+          await service.prepareZipPreview(zip.path),
+          cancellationToken: cancellation,
+        );
+        await service.cleanupImportArtifacts(
+          extractedDir: outcome.zipExtractedDir,
+        );
+        expect(outcome.result.succeeded, hasLength(1));
+      } on ImportCancelledException {
+        expect(await Directory('${directory.path}/imports').exists(), isFalse);
+      }
+
+      expect(await _zipTempDirectories(), before);
     },
   );
 }

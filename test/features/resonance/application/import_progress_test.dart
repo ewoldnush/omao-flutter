@@ -1,14 +1,20 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/storage/import_temp_artifacts.dart';
+import 'package:omao_app/core/storage/media_path_resolver.dart';
 import 'package:omao_app/features/resonance/application/models/import_preview.dart';
 import 'package:omao_app/features/resonance/application/providers/import_providers.dart';
 import 'package:omao_app/features/resonance/application/services/import_service.dart';
 import 'package:omao_app/features/resonance/application/services/zip_password_verifier.dart';
+import 'package:omao_app/features/resonance/application/providers/resonance_providers.dart';
+import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_resources.dart';
+import '../../../support/test_database.dart';
 
 void main() {
   test('resonance.import.preview-selection.toggle', () {
@@ -138,6 +144,79 @@ void main() {
       );
     },
   );
+
+  test('resonance.import.cancellation.dispose-stops-active-import', () async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final directory = await resources.temporaryDirectory('dispose_import_');
+    final archive =
+        Archive()..addFile(
+          ArchiveFile(
+            'slow.mp3',
+            4 * 1024 * 1024,
+            List.filled(4 * 1024 * 1024, 1),
+          ),
+        );
+    final zip = File('${directory.path}/slow.zip');
+    await zip.writeAsBytes(ZipEncoder().encode(archive));
+    final workerStarted = Completer<void>();
+    final service = ImportService(
+      importDirectory: '${directory.path}/imports',
+      mediaDurationResolver: (_) async => 1,
+      onZipWorkerStarted: workerStarted.complete,
+    );
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    final repository = ResonanceRepositoryImpl(
+      database.db.resonanceDao,
+      MediaPathResolver(
+        importDirectory: '${directory.path}/imports',
+        userRoot: directory.path,
+      ),
+    );
+    final container = resources.providerContainer(
+      overrides: [
+        importServiceProvider.overrideWith((ref) async => service),
+        resonanceRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    final subscription = container.listen(
+      importProgressNotifierProvider,
+      (_, _) {},
+      fireImmediately: true,
+    );
+    final notifier = container.read(importProgressNotifierProvider.notifier);
+    notifier.state = ImportState(
+      status: ImportStatus.preview,
+      preview: await service.prepareZipPreview(zip.path),
+    );
+    final before = await _zipTempDirectories();
+
+    final importing = notifier.importSelected();
+    await workerStarted.future;
+    container.dispose();
+    await importing;
+
+    expect(await _zipTempDirectories(), before);
+    expect(await Directory('${directory.path}/imports').exists(), isFalse);
+    subscription.close();
+  });
+}
+
+Future<Set<String>> _zipTempDirectories() async {
+  final directories = <String>{};
+  await for (final entity in Directory.systemTemp.list()) {
+    if (entity is Directory &&
+        entity.path
+            .split(Platform.pathSeparator)
+            .last
+            .startsWith(ImportTempArtifacts.zipExtractPrefix)) {
+      directories.add(entity.path);
+    }
+  }
+  return directories;
 }
 
 ImportState _state() => ImportState(

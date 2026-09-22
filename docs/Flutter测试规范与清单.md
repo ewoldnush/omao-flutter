@@ -146,6 +146,8 @@ core.storage.media-path.legacy-resolves
 | `core.startup.failure.unity-init-error-degrades-once` | Unity 初始化首次失败后静默降级；同一启动会话后续请求复用已完成的失败结果，不重复调用原生初始化 | Service | ✅ | 同上 |
 | `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
 | `core.bluetooth.protocol.boundary-payload.matches-baseline` | 边界强度值的双通道 BLE payload 保持字节级基线兼容 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_protocol_golden_test.dart` |
+| `core.bluetooth.connection.coalesces-same-device-requests` | 自动单设备选择与用户点击等并发入口请求同一设备时，复用同一个连接 Future，只能发起一次原生 `connect` | Service + fake BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.user-disconnect-cancels-inflight-recovery` | 平台掉线已启动自动恢复、尚在退避等待时用户手动断开；恢复继续后必须识别已撤销的连接意图，不得再次调用原生 `connect` | Service 集成 + 可控 recovery fake BLE | ✅ | 同上 |
 | `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `core.network.auth-interceptor.injects-token` | 本地有 token 时，出站请求自动附带 `satoken` header 与 `Cookie: satoken=…` | Client + fake storage | ✅ | `test/core/network/auth_interceptor_test.dart` |
 | `core.network.auth-interceptor.force-logout-on-401` | HTTP 401 或业务 code `401`/`1020` 时清 token 并触发强退回调；并发响应只触发一次 | Client + fake storage | ✅ | 同上 |
@@ -476,6 +478,12 @@ core.storage.media-path.legacy-resolves
 | `controller.waves.consistency.02` | 每条预设以 fixture 的 33/66/100 强度直接经过播放器、仲裁器、发送器和协议编码；断言从首包至周期结束后一个发送间隔的逻辑时间/payload 序列，并且停止包只写一次 | 输出契约 | ✅ | 同上 |
 | `controller.waves.consistency.03` | 固定摇摆/震动预设的 33/66、66/33、100/100 三组组合，断言合成后的完整逻辑时间/payload 序列 | 输出契约 | ✅ | 同上 |
 | `controller.waves.consistency.04` | 固定第一条摇摆预设：399ms 前无写入，400ms 时出现基线首包 | 输出契约 | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-upgrades-stale-content-preserving-slots` | 已安装版本的官方预设 `contentRevision` 低于 bundled 时，按 `officialKey` 覆盖关键帧等内容但保留数据库 ID 和常用槽位关联；本地版本更高时不得降级 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.waveform.catalog.initialize-upgrades-all-stale-officials` | 模拟完整旧版官方目录：全部 24 条预设的 `contentRevision` 均低于 bundled；初始化后应逐条更新至 bundled 内容和版本，且不重复创建记录 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.waveform.catalog.initialize-adds-missing-official-with-existing-catalog` | 数据库已存在部分官方预设时，bundled 新增的 `officialKey` 必须补入；既有预设的 ID、内容和常用槽位关联保持正确 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-upgrades-legacy-and-preserves-slot` | 无 `officialKey` 的旧版官方记录按兼容规则映射到 bundled 后，必须完成内容升级，并保留原数据库 ID 与常用槽位关联 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-is-idempotent` | 重复调用初始化（含并发调用）后，官方预设数量、`officialKey`、内容版本、数据库 ID 和常用槽位均保持稳定，不得重复写入或产生重复记录 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-keeps-remote-newer-content` | 已由远端目录写入更高 `contentRevision` 的官方预设后，再执行当前 bundled 初始化不得降级或覆盖其内容；后续更高版本目录仍可升级 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.json.round-trips-storage-fields` | 包含时长、发送间隔、延迟和 7 个关键帧的自定义波形 JSON 往返后与原对象相等，字段值和关键帧数量不变 | Golden/Domain | ✅ | `test/features/controller/waveform_golden_test.dart` |
 | `controller.waveform.strength.normalizes-designed-boundaries` | 固定断言设计值 0/1/2/3/7/8/14/15/16/33/66/100 的归一化结果保持兼容 | Golden/Domain | ✅ | 同上 |
 | `controller.waveform.strength.applies-modes-and-rounds` | 固定断言波形值 8/15/16/33/66/100 在 33%、66%、100% 三档强度下的输出与取整结果保持兼容 | Golden/Domain | ✅ | 同上 |
@@ -807,7 +815,13 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.import.cancellation.rolls-back-persistence` | 数据库条目插入后取消，必须删除已插入条目、`entries/<id>/` 资源目录和本轮媒体文件，并回到预览状态 | Provider 集成 + 内存 Drift + 可取消 Repository | ✅ | `test/features/resonance/application/import_persistence_test.dart` | 无 |
 | `resonance.import.cancel-confirmation.actions` | 取消弹窗左侧“取消导入”才返回取消确认；右侧深色“继续导入”及系统返回均不得停止任务 | Dialog Widget | ✅ | `test/features/resonance/presentation/import_screen_test.dart` | 无 |
 | `resonance.import.cancellation.cleans-cover-staging` | 封面候选暂存目录已创建后取消，`omao_cover_staging_*` 必须删除，且不得进入封面匹配页 | Provider 集成 + 封面暂存钩子 | ✅ | `test/features/resonance/application/import_persistence_test.dart` | 无 |
-| `resonance.import.cancellation.is-idempotent` | 用户重复确认取消或 worker 正常结束与取消竞争时，只执行一次清理，最终状态不得为 `cancelling`、错误或残留临时目录 | Provider/Service 集成 | ✅ | 同上 | 无 |
+| `resonance.import.cancellation.is-idempotent` | 用户连续两次确认取消时，只执行一次清理，最终回到预览状态且不残留媒体或数据库条目 | Provider/Service 集成 | ✅ | 同上 | 无 |
+| `resonance.import.cancellation.dispose-stops-active-import` | 导入页退出、Provider 销毁时，必须取消活动令牌和 ZIP worker；待异步任务结束后不得残留 `omao_zip_*`、imports 文件或数据库条目 | Provider 生命周期 + Service 集成 + 动态 ZIP | 🟡 | `test/features/resonance/application/import_progress_test.dart` 或新增生命周期测试文件 | 无 |
+| `resonance.import.cancellation.rolls-back-resources-and-multiple-entries` | 多条媒体及封面、字幕、信号、台本的持久化过程中取消；此前已完成和正在处理的条目、关联表、`entries/<id>/` 资源目录与本轮媒体均必须全部回滚 | Provider 集成 + 内存 Drift + 临时文件 | 🟡 | `test/features/resonance/application/import_persistence_test.dart` | 无 |
+| `resonance.import.cancel-confirmation.drives-import-state` | 导入中点击“取消导入”后，左侧确认按钮使真实 Provider 进入 `cancelling` 并最终回到预览；右侧“继续导入”和系统返回保持导入不变 | Screen Widget + Provider + 可控慢导入 | 🟡 | `test/features/resonance/presentation/import_screen_test.dart` | 无 |
+| `resonance.import.cancellation.video-cleans-after-native-extraction-returns` | 原生视频提取进行中取消时不要求立即中断；待 bridge 返回后必须停止后续处理、清除提取音频及持久化数据，并回到预览 | Service/Provider 集成 + 可控 `MediaExtractionBridge` | 🟡 | `test/features/resonance/application/import_service_test.dart` 或新增集成测试文件 | 无 |
+| `resonance.import.cancellation.zipcrypto-cleans-compressed-artifacts` | 加密 ZipCrypto 条目解压期间取消后，`omao_zip_*` 目录及其中短暂生成的 `.compressed` 中间文件必须全部删除 | Service 集成 + 动态 ZipCrypto ZIP | 🟡 | `test/features/resonance/application/import_zip_integration_test.dart` | 测试主机需提供 `zip` 命令 |
+| `resonance.import.cancellation.worker-completion-race-is-terminal` | ZIP worker 正常结束与取消竞争时，只能收敛到一次稳定终态：成功则产物完整，取消则产物全清；不得卡在 `cancelling`、重复回滚或遗留临时目录 | Service/Provider 集成 + 可控 worker 时序 | 🟡 | `test/features/resonance/application/import_zip_integration_test.dart` 或新增 worker 测试文件 | 无 |
 | `resonance.import.preview.hides-footer-while-keyboard-is-open` | ZIP 密码输入唤起键盘后，由页面外层传入键盘状态；预览页必须收起底部按钮和次要说明，避免 `RenderFlex` 底部溢出 | Widget + 受限高度 | ✅ | 同上 | 无 |
 | `resonance.import.zip.external-archive-compatibility` | 验证第三方工具生成的 ZIP（例如 ZipCrypto/AES、中文文件名、常见压缩方法）可被预览和解压；这是 ZIP 格式兼容性，不覆盖日常选择或密码 UI 流程 | Service + 真实 ZIP fixture | ⏸️ | `test/real_fixtures/resonance/import_zip_compatibility_real_fixture_test.dart` | 外部工具生成、带格式说明和 SHA 的 ZIP fixture |
 | `resonance.import.real-fixture.audio-persists-private-copy` | 真实 profile/cache 的音频复制进测试私有 imports 后，副本 SHA 与缓存一致、路径不同，并且入库条目指向该私有副本 | Service 集成 + 真实 fixture + SQLite | ✅ | `test/real_fixtures/resonance/resonance_playback_real_fixture_test.dart` | `resonancePlayback` 已校验音频 fixture |

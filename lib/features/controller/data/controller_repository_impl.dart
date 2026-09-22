@@ -54,11 +54,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
     if (existing
         .where((waveform) => waveform.effectiveKind == WaveformKind.official)
-        .isEmpty) {
-      await applyOfficialCatalogChanges(
-        bundled.map(OfficialWaveformChange.upsert).toList(growable: false),
-      );
-    } else {
+        .isNotEmpty) {
       for (final official in bundled) {
         final legacy = existing.where(
           (waveform) =>
@@ -73,11 +69,33 @@ class ControllerRepositoryImpl implements ControllerRepository {
           waveform.copyWith(
             kind: WaveformKind.official,
             officialKey: official.officialKey,
-            contentRevision: official.contentRevision,
+            // Keep this legacy row eligible for the versioned upsert below;
+            // assigning the bundled revision here would incorrectly mark old
+            // keyframes as current.
+            contentRevision: null,
             isBuiltIn: true,
           ),
         );
       }
+    }
+
+    final keyedOfficial = {
+      for (final waveform in (await _dao.getAllWaveforms()).map(
+        _toWaveformDomain,
+      ))
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null)
+          waveform.officialKey!: waveform,
+    };
+    final upgrades = [
+      for (final official in bundled)
+        if (keyedOfficial[official.officialKey] == null ||
+            (keyedOfficial[official.officialKey]!.contentRevision ?? 0) <
+                (official.contentRevision ?? 0))
+          OfficialWaveformChange.upsert(official),
+    ];
+    if (upgrades.isNotEmpty) {
+      await applyOfficialCatalogChanges(upgrades);
     }
 
     final allWaveforms =

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/platform/media_extraction_bridge.dart';
 import 'package:omao_app/features/resonance/application/models/import_preview.dart';
 import 'package:omao_app/features/resonance/application/services/import_service.dart';
 
@@ -105,6 +107,55 @@ void main() {
     expect(coverItem.matchedTo, '文件.mp3');
     expect(coverItem.selectable, isTrue);
   });
+
+  test(
+    'resonance.import.cancellation.video-cleans-after-native-extraction-returns',
+    () async {
+      final bridge = _ControlledMediaExtractionBridge();
+      service = ImportService(
+        importDirectory: '${files.path}/imports',
+        mediaExtractionBridge: bridge,
+        mediaDurationResolver: (_) async => 1,
+      );
+      final video = await _file(files, 'slow.mp4');
+      final cancellation = ImportCancellationToken();
+      final importing = service.importPreview(
+        await service.prepareFilesPreview([video]),
+        cancellationToken: cancellation,
+      );
+
+      await bridge.started.future;
+      cancellation.cancel();
+      bridge.finish();
+
+      await expectLater(importing, throwsA(isA<ImportCancelledException>()));
+      final imports = Directory('${files.path}/imports');
+      expect(
+        await imports.exists() ? await imports.list().toList() : const [],
+        isEmpty,
+      );
+    },
+  );
+}
+
+class _ControlledMediaExtractionBridge extends MediaExtractionBridge {
+  _ControlledMediaExtractionBridge() : super(isMobile: () => true);
+
+  final started = Completer<void>();
+  final _completed = Completer<void>();
+
+  @override
+  Future<String> extractAudio({
+    required String inputPath,
+    required String outputPath,
+  }) async {
+    started.complete();
+    await _completed.future;
+    await File(outputPath).writeAsBytes(const [0, 1, 2, 3]);
+    return outputPath;
+  }
+
+  void finish() => _completed.complete();
 }
 
 Future<String> _file(Directory directory, String name) async {

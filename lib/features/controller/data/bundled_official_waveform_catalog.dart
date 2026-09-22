@@ -7,7 +7,9 @@ import 'controller_debug_waveform_presets.dart';
 class BundledOfficialWaveformCatalog {
   const BundledOfficialWaveformCatalog._();
 
-  static const bundledContentRevision = 1;
+  /// Increment whenever bundled official waveform content changes. Existing
+  /// installations compare this value with their persisted catalog rows.
+  static const bundledContentRevision = 2;
 
   static List<Waveform> buildForChannel(WaveformChannel channel) =>
       ControllerDebugWaveformPresets.buildForChannel(channel)
