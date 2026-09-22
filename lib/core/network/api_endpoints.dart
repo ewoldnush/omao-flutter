@@ -1,4 +1,6 @@
-﻿/// Centralized API endpoint definitions.
+import 'package:flutter/foundation.dart';
+
+/// Centralized API endpoint definitions.
 class ApiEndpoints {
   ApiEndpoints._();
 
@@ -60,7 +62,40 @@ class ApiEndpoints {
   static const String updateNickname = '/userAccounts/updateUserName';
   static const String updateAvatar = '/user/avatar';
   static const String feedback = '/userFeedbacks';
-  static const String checkUpdate = '/app/check-update';
+
+  /// 仅供真机调试覆盖更新检查地址；未传时始终使用生产 API。
+  ///
+  /// 示例：`--dart-define=OMAO_UPDATE_CHECK_URL=http://192.168.1.10:8787/app/check-update`
+  static const String _updateCheckUrlOverride = String.fromEnvironment(
+    'OMAO_UPDATE_CHECK_URL',
+  );
+  static const bool _enableLocalUpdateCheckOverride = bool.fromEnvironment(
+    'OMAO_ENABLE_LOCAL_UPDATE_CHECK_OVERRIDE',
+  );
+
+  static String get checkUpdate {
+    return resolveCheckUpdateUrl(
+      isDebugMode: kDebugMode,
+      localOverrideEnabled: _enableLocalUpdateCheckOverride,
+      localOverrideUrl: _updateCheckUrlOverride,
+    );
+  }
+
+  /// 本地更新接口只能在显式启用的 Debug 构建中使用。
+  ///
+  /// Profile/Release（包括预发、生产安装包）一律返回生产相对路径。
+  @visibleForTesting
+  static String resolveCheckUpdateUrl({
+    required bool isDebugMode,
+    required bool localOverrideEnabled,
+    required String localOverrideUrl,
+  }) {
+    final override = localOverrideUrl.trim();
+    if (!isDebugMode || !localOverrideEnabled || override.isEmpty) {
+      return '/app/check-update';
+    }
+    return override;
+  }
 
   // Message
   static const String messages = '/messageBatch/app/planSendTime';

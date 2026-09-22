@@ -4,7 +4,7 @@
 #
 # 用法：
 #   bash scripts/omao.sh                              # 默认 run（staging + debug）
-#   bash scripts/omao.sh run [-d <device>] [--clean] [--codegen]
+#   bash scripts/omao.sh run [-d <device>] [--clean] [--codegen] [--update-check-url <URL>]
 #   bash scripts/omao.sh build <android|ios|all> [staging|release]
 #
 # 配置：scripts/build.config
@@ -28,7 +28,7 @@ usage() {
     cat <<'EOF'
 用法:
   bash scripts/omao.sh
-  bash scripts/omao.sh run [-d <device_id>] [--clean] [--codegen] [flutter run 参数...]
+  bash scripts/omao.sh run [-d <device_id>] [--clean] [--codegen] [--update-check-url <URL>] [flutter run 参数...]
   bash scripts/omao.sh build <android|ios|all> [staging|release]
   bash scripts/omao.sh build --platform <android|ios|all> --type <staging|release>
 
@@ -38,6 +38,9 @@ usage() {
          macOS 上会 patch Unity iOS IL2CPP，且需 .env.debug（iOS 真机签名）
          --clean    运行前执行 flutter clean
          --codegen  运行前执行 build_runner
+         --update-check-url <URL>
+                    仅覆盖检查更新接口；其他接口仍使用 staging 服务。
+                    例：http://192.168.1.10:8787/app/check-update
 
   build  打 release 包（必须显式指定平台，默认 staging）
          android / apk  → Android APK
@@ -207,6 +210,7 @@ print_build_banner() {
 parse_run_args() {
     RUN_CLEAN=0
     RUN_CODEGEN=0
+    RUN_UPDATE_CHECK_URL="${OMAO_UPDATE_CHECK_URL:-}"
     FLUTTER_RUN_ARGS=()
 
     while [[ $# -gt 0 ]]; do
@@ -221,6 +225,15 @@ parse_run_args() {
                 ;;
             --codegen)
                 RUN_CODEGEN=1
+                shift
+                ;;
+            --update-check-url)
+                shift
+                RUN_UPDATE_CHECK_URL="${1:-}"
+                if [[ -z "${RUN_UPDATE_CHECK_URL}" ]]; then
+                    echo "[ERR] --update-check-url 必须提供完整 URL" >&2
+                    exit 1
+                fi
                 shift
                 ;;
             android|apk|ios|all|staging|release|android/|apk/|ios/|all/)
@@ -295,6 +308,25 @@ parse_build_args() {
     fi
 }
 
+# 更新模拟服务指向开发机环回地址时，让真机的同端口反向转发到开发机。
+# 这与 fixture.sh 的策略一致，适用于 WSL2：无需暴露 WSL 内网 IP 或配置防火墙。
+setup_update_check_reverse() {
+    local url="${RUN_UPDATE_CHECK_URL:-}"
+    if [[ -z "${url}" ]]; then
+        return 0
+    fi
+    if [[ ! "${url}" =~ ^https?://(127\.0\.0\.1|localhost)(:([0-9]+))? ]]; then
+        return 0
+    fi
+
+    local port="${BASH_REMATCH[3]:-80}"
+    if adb reverse "tcp:${port}" "tcp:${port}" >/dev/null 2>&1; then
+        echo "[$(date '+%F %T')] 更新模拟服务端口转发就绪: 设备 127.0.0.1:${port} -> 本机"
+    else
+        echo "[WARN] adb reverse tcp:${port} 失败；请确认仅连接一台状态为 device 的 Android 真机" >&2
+    fi
+}
+
 apply_ios_debug_signing() {
     prepare_ios_debug_signing "${PROJECT_ROOT}" "${APPLICATION_ID}"
     write_ios_signing_xcconfig \
@@ -352,6 +384,12 @@ cmd_run() {
     echo "  application_id:  ${APPLICATION_ID}"
     echo "  version:         ${VERSION}"
     echo "  build_number:    ${BUILD_NUMBER:-<empty>}"
+    if [[ -n "${RUN_UPDATE_CHECK_URL}" ]]; then
+        echo "  update_check:    ${RUN_UPDATE_CHECK_URL}"
+        FLUTTER_RUN_ARGS+=("--dart-define=OMAO_UPDATE_CHECK_URL=${RUN_UPDATE_CHECK_URL}")
+        FLUTTER_RUN_ARGS+=("--dart-define=OMAO_ENABLE_LOCAL_UPDATE_CHECK_OVERRIDE=true")
+        setup_update_check_reverse
+    fi
 
     if ((${#FLUTTER_RUN_ARGS[@]} > 0)); then
         flutter run -t "${RUN_ENTRYPOINT}" "${FLUTTER_RUN_ARGS[@]}"

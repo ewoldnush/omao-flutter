@@ -404,6 +404,7 @@ core.storage.media-path.legacy-resolves
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `core.network.app-metadata.adds-version-and-platform-to-every-request` | 经全局 Dio 发出的公开、认证和免认证请求均覆盖/携带 `X-App-Version`、`X-Platform`；调用方传入的伪造值不得覆盖安装包真实值 | Interceptor + fake HTTP | ✅ | `test/core/network/app_metadata_interceptor_test.dart` |
+| `core.network.update-check.local-override-is-debug-only` | 本地检查更新 URL 仅在 Debug、显式启用开关和非空地址同时满足时生效；Profile/预发与 Release/生产即使传入完整本地参数也必须使用生产 `/app/check-update` 路径 | Endpoint policy / compile-time define | ✅ | `test/core/network/api_endpoints_test.dart` |
 | `profile.update-check.maps-server-force-and-min-supported-version` | `hasUpdate`、严格布尔 `forceUpdate`、可选 `minSupportedVersion` 映射到 `AppVersion`；iOS `downloadUrl=null` 与 App Store URL 正常保留 | Repository + fake API | ✅ | `test/features/profile/data/profile_repository_test.dart` |
 | `profile.update-check.invalid-force-value-is-not-forced` | `forceUpdate` 为字符串、数字、null 或缺失时不得触发强制状态；缺失 `hasUpdate` 时仅为兼容旧响应而回退到本地版本比较 | Repository + fake API | ✅ | 同上 |
 | `profile.required-update-record.roundtrips-app-scope` | 强制更新记录以应用级 SharedPreferences 保存和恢复；记录包含 required/latest version、下载地址、商店地址与更新说明，且不依赖登录用户 | Storage + mock SharedPreferences | ✅ | `test/features/profile/application/required_update_storage_test.dart` |
