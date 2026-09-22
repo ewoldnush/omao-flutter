@@ -126,3 +126,34 @@ class PendingWaveformConfigUpload {
   final WaveformConfigSnapshot snapshot;
   final int revision;
 }
+
+/// The local content/version observed when a remote-conflict dialog is shown.
+/// Both fields are checked again inside the cloud-apply transaction: the hash
+/// protects content while the revision catches a distinct local save that
+/// happens to restore the same content.
+class WaveformConfigLocalGuard {
+  const WaveformConfigLocalGuard({
+    required this.channel,
+    required this.hash,
+    required this.revision,
+  });
+
+  final WaveformChannel channel;
+  final String hash;
+  final int revision;
+}
+
+enum WaveformConfigCloudApplyOutcome {
+  /// The remote slots were atomically applied to local storage.
+  applied,
+
+  /// Local data already equals the fresh remote snapshot; no slot write ran.
+  alreadyMatched,
+
+  /// Local data changed after the dialog was shown, so it was preserved and
+  /// queued for upload instead of being overwritten by the remote result.
+  localChanged,
+
+  /// The remote snapshot failed validation before any write.
+  invalid,
+}

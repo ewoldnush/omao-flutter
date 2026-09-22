@@ -17,6 +17,7 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
+import '../../application/services/controller_sync_presentation_gate.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
@@ -49,7 +50,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   bool _showTopGradient = false;
   bool _isConnectRequiredToastVisible = false;
   bool _isRemoteConfigDialogOpen = false;
+  bool _isRemoteConfigProcessing = false;
   late final WaveformConfigEditingSession _editingSession;
+  late final ControllerSyncPresentationGate _syncPresentationGate;
   Timer? _connectRequiredToastTimer;
   late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
 
@@ -58,6 +61,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _editingSession = ref.read(waveformConfigEditingSessionProvider);
+    _syncPresentationGate = ref.read(controllerSyncPresentationGateProvider);
     _editingSession.addListener(_onEditingSessionChanged);
     _backgroundControlNotifier = ref.read(
       backgroundDeviceControlProvider.notifier,
@@ -86,6 +90,11 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
             mounted) {
           unawaited(_showDeviceSheet());
         }
+
+        if (_wasConnectionPresentationBlocked(previous) &&
+            !_isConnectionPresentationBlocked(next)) {
+          unawaited(_offerPendingRemoteConfig());
+        }
       },
     );
     ref.listenManual<int>(waveformConfigSyncVersionProvider, (_, __) {
@@ -93,16 +102,21 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     });
 
     unawaited(ref.read(waveformUsageLogServiceProvider).flushPendingLogs());
+    // A failed local edit may have left a durable outbox while the app stayed
+    // in the same authenticated session. Page entry is a safe extra retry
+    // trigger; the coordinator deduplicates concurrent attempts per channel.
+    unawaited(
+      ref
+          .read(waveformConfigSyncCoordinatorProvider)
+          .retryPendingLocalUploads(),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_offerPendingRemoteConfig());
     });
   }
 
   Future<void> _offerPendingRemoteConfig() async {
-    if (!mounted ||
-        _isRemoteConfigDialogOpen ||
-        _editingSession.isEditing ||
-        ModalRoute.of(context)?.isCurrent != true) {
+    if (_isRemoteConfigDialogOpen || !_canPresentRemoteConfig()) {
       return;
     }
     // Claim the dialog slot before awaiting the pending-state reconciliation.
@@ -113,9 +127,18 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     try {
       final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
       final pending = await coordinator.pendingForController();
-      if (!mounted || pending.isEmpty || _editingSession.isEditing) {
+      // A device picker, permission prompt, or another route can be opened
+      // while the database reconciliation above is awaiting. Re-check every
+      // presentation condition immediately before creating the dialog.
+      if (!mounted || !_canPresentRemoteConfig() || pending.isEmpty) {
         return;
       }
+      // Keep the exact local content/version shown by this dialog. The
+      // coordinator verifies it again inside its cloud-apply transaction.
+      final localGuards = await coordinator.captureLocalGuards(
+        pending.map((snapshot) => snapshot.channel),
+      );
+      if (!mounted || !_canPresentRemoteConfig()) return;
       final names = pending
           .map(
             (snapshot) =>
@@ -135,6 +158,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       if (!mounted || useCloud == null || _editingSession.isEditing) {
         return;
       }
+      _isRemoteConfigProcessing = true;
       final progress = showOmaoTaskProgressDialog(
         context,
         title: useCloud ? '正在同步云端配置' : '正在保存本地配置',
@@ -148,24 +172,37 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
             useCloud
                 ? await coordinator.useLatestCloud(
                   pending.map((snapshot) => snapshot.channel),
+                  expectedLocalGuards: localGuards,
                 )
                 : await coordinator.keepLatestLocal(
                   pending.map((snapshot) => snapshot.channel),
                 );
       } finally {
+        _isRemoteConfigProcessing = false;
         progress.close();
       }
       if (!mounted) return;
-      if (result.failed.isEmpty) {
+      // Keep cards stable until every selected channel has completed and the
+      // progress dialog has been dismissed. Keeping local only changes its
+      // outbox, so it deliberately needs no card refresh.
+      if (useCloud && result.applied.isNotEmpty) {
+        coordinator.notifyResolvedConfigDataChanged();
+      }
+      if (result.failed.isEmpty && result.localChanged.isEmpty) {
         TopBannerToast.show(context, message: '配置同步完成');
       } else {
         final labels = result.failed.keys
             .map((channel) => channel == WaveformChannel.swing ? '摇摆' : '震动')
             .join('、');
+        final protectedLabels = result.localChanged
+            .map((channel) => channel == WaveformChannel.swing ? '摇摆' : '震动')
+            .join('、');
         TopBannerToast.show(
           context,
           message:
-              result.succeeded.isEmpty
+              result.failed.isEmpty
+                  ? '$protectedLabels 配置已在处理期间更新，已保留本地配置'
+                  : result.succeeded.isEmpty && result.localChanged.isEmpty
                   ? '$labels 配置同步失败，已保留待重试'
                   : '$labels 配置同步失败，其余配置已完成',
         );
@@ -192,6 +229,26 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     unawaited(_offerPendingRemoteConfig());
   }
 
+  bool _canPresentRemoteConfig() {
+    final flow = ref.read(controllerConnectionFlowProvider);
+    return _syncPresentationGate.canPresent(
+      isMounted: mounted,
+      isCurrentRoute: ModalRoute.of(context)?.isCurrent == true,
+      isEditing: _editingSession.isEditing,
+      isProcessing: _isRemoteConfigProcessing,
+      isDeviceSheetOpen: _isDeviceSheetOpen,
+      isBluetoothSearching: flow.isSearching,
+      isAwaitingDeviceSelection: flow.isAwaitingDeviceSelection,
+    );
+  }
+
+  bool _isConnectionPresentationBlocked(ControllerConnectionFlowState state) =>
+      state.isSearching || state.isAwaitingDeviceSelection;
+
+  bool _wasConnectionPresentationBlocked(
+    ControllerConnectionFlowState? state,
+  ) => state != null && _isConnectionPresentationBlocked(state);
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -203,9 +260,11 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncPresentationGate.updateAppLifecycle(state);
     if (state != AppLifecycleState.resumed || !mounted) {
       return;
     }
+    unawaited(_offerPendingRemoteConfig());
     unawaited(_handleAppResumed());
   }
 
@@ -625,19 +684,23 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     }
 
     _isDeviceSheetOpen = true;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => const _ControllerDeviceSheet(),
-    );
-    _isDeviceSheetOpen = false;
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (context) => const _ControllerDeviceSheet(),
+      );
+    } finally {
+      _isDeviceSheetOpen = false;
+    }
 
     final notifier = ref.read(controllerConnectionFlowProvider.notifier);
     final latestState = ref.read(controllerConnectionFlowProvider);
     if (!latestState.isConnected && latestState.isAwaitingDeviceSelection) {
       await notifier.cancelDeviceSelection();
     }
+    if (mounted) unawaited(_offerPendingRemoteConfig());
   }
 
   void _selectWaveform({

@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/network/api_client.dart';
+import '../../../../core/network/network_availability_service.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -22,6 +23,7 @@ import '../services/waveform_player_service.dart';
 import '../services/waveform_usage_log_service.dart';
 import '../services/waveform_config_editing_session.dart';
 import '../services/waveform_config_sync_coordinator.dart';
+import '../services/controller_sync_presentation_gate.dart';
 import '../../../../core/database/app_database.dart'
     hide Waveform, DeviceBinding, FavoriteSlot;
 
@@ -60,6 +62,10 @@ final waveformConfigSyncCoordinatorProvider =
       );
     });
 
+final networkAvailabilityServiceProvider = Provider<NetworkAvailabilityService>(
+  (ref) => ConnectivityNetworkAvailabilityService(),
+);
+
 /// Monotonically changes after remote configuration state is persisted.
 /// ControllerScreen uses it to consume a background result that arrives after
 /// the screen has already been displayed.
@@ -87,6 +93,13 @@ final waveformConfigSyncLauncherProvider = Provider<WaveformConfigSyncLauncher>(
               ref
                   .read(waveformConfigSyncCoordinatorProvider)
                   .startForActiveSession(),
+      retryPendingUploads:
+          () =>
+              ref
+                  .read(waveformConfigSyncCoordinatorProvider)
+                  .retryPendingLocalUploads(),
+      networkAvailable:
+          ref.read(networkAvailabilityServiceProvider).onNetworkAvailable,
     );
 
     ref.listen<AsyncValue<UserStorageService>>(
@@ -106,6 +119,13 @@ final waveformConfigEditingSessionProvider =
       ref.onDispose(session.dispose);
       return session;
     });
+
+/// Page-local policy is isolated behind a provider so widget tests can model
+/// foreground and modal-blocking transitions without platform channels.
+final controllerSyncPresentationGateProvider =
+    Provider<ControllerSyncPresentationGate>(
+      (ref) => ControllerSyncPresentationGate(),
+    );
 
 @riverpod
 Future<List<Waveform>> waveforms(Ref ref) {

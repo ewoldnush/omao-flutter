@@ -43,6 +43,9 @@ abstract class ControllerRepository {
   Future<WaveformConfigSnapshot> getLocalChannelConfigSnapshot(
     WaveformChannel channel,
   );
+  Future<WaveformConfigLocalGuard> getLocalChannelConfigGuard(
+    WaveformChannel channel,
+  );
   Future<WaveformConfigSnapshot?> decodeRemoteChannelConfigSnapshot(
     WaveformChannel channel,
     Map<String, dynamic> response,
@@ -56,6 +59,7 @@ abstract class ControllerRepository {
     WaveformChannel channel,
     Object error,
   );
+
   /// Stores a remote snapshot obtained while local editing is active. Its
   /// final local-vs-remote decision must be deferred until editing ends.
   Future<void> recordDeferredRemoteChannelCheck({
@@ -85,6 +89,10 @@ abstract class ControllerRepository {
   );
   Future<void> clearPendingRemoteChannelConfig(WaveformChannel channel);
   Future<bool> applyPendingRemoteChannelConfig(WaveformConfigSnapshot snapshot);
+  Future<WaveformConfigCloudApplyOutcome> applyLatestRemoteChannelConfig({
+    required WaveformConfigSnapshot snapshot,
+    required WaveformConfigLocalGuard expectedLocal,
+  });
 
   // --- 设备绑定 ---
   Future<DeviceBinding?> getActiveDeviceBinding();

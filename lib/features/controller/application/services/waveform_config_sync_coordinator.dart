@@ -36,6 +36,7 @@ class WaveformConfigSyncCoordinator {
   int? _inFlightGeneration;
   int? _completedGeneration;
   final Map<WaveformChannel, Future<void>> _localUploadInFlight = {};
+  Future<void>? _pendingUploadRetryInFlight;
 
   Future<void> startForActiveSession() {
     final lease = _lifecycle.activeLease;
@@ -77,6 +78,19 @@ class WaveformConfigSyncCoordinator {
     return _reconcilePendingRemoteConfigs();
   }
 
+  /// Captures the local content/version that the confirmation dialog is
+  /// presenting. Callers must pass these guards back to [useLatestCloud] so a
+  /// later local edit cannot be overwritten by the cloud-apply transaction.
+  Future<Map<WaveformChannel, WaveformConfigLocalGuard>> captureLocalGuards(
+    Iterable<WaveformChannel> channels,
+  ) async {
+    final guards = <WaveformChannel, WaveformConfigLocalGuard>{};
+    for (final channel in channels.toSet()) {
+      guards[channel] = await _repository.getLocalChannelConfigGuard(channel);
+    }
+    return guards;
+  }
+
   Future<List<WaveformConfigSnapshot>> _reconcilePendingRemoteConfigs() async {
     if (_lifecycle.activeLease == null || _editingSession.isEditing) {
       return const [];
@@ -111,12 +125,20 @@ class WaveformConfigSyncCoordinator {
   /// The user's explicit cloud choice is authoritative, so the stale dialog
   /// snapshot is never applied after local data may have changed.
   Future<WaveformConfigResolutionResult> useLatestCloud(
-    Iterable<WaveformChannel> channels,
-  ) async {
+    Iterable<WaveformChannel> channels, {
+    Map<WaveformChannel, WaveformConfigLocalGuard> expectedLocalGuards =
+        const {},
+  }) async {
     if (_editingSession.isEditing) {
       throw StateError('Cannot apply remote config while editing');
     }
     final requested = channels.toSet().toList(growable: false);
+    final guards = <WaveformChannel, WaveformConfigLocalGuard>{
+      for (final channel in requested)
+        channel:
+            expectedLocalGuards[channel] ??
+            await _repository.getLocalChannelConfigGuard(channel),
+    };
     final responses = await Future.wait(
       requested
           .map(
@@ -130,6 +152,8 @@ class WaveformConfigSyncCoordinator {
           .toList(growable: false),
     );
     final succeeded = <WaveformChannel>[];
+    final applied = <WaveformChannel>[];
+    final localChanged = <WaveformChannel>[];
     final failed = <WaveformChannel, Object>{};
     for (final result in responses) {
       final channel = result.channel;
@@ -142,19 +166,38 @@ class WaveformConfigSyncCoordinator {
           channel,
           result.response!,
         );
-        if (latest == null ||
-            !await _repository.applyPendingRemoteChannelConfig(latest)) {
+        if (latest == null) {
           throw StateError('Invalid cloud configuration');
         }
-        succeeded.add(channel);
-        onStateChanged?.call();
-        onConfigDataChanged?.call();
+        final outcome = await _repository.applyLatestRemoteChannelConfig(
+          snapshot: latest,
+          expectedLocal: guards[channel]!,
+        );
+        switch (outcome) {
+          case WaveformConfigCloudApplyOutcome.applied:
+            succeeded.add(channel);
+            applied.add(channel);
+            onStateChanged?.call();
+          case WaveformConfigCloudApplyOutcome.alreadyMatched:
+            succeeded.add(channel);
+            onStateChanged?.call();
+          case WaveformConfigCloudApplyOutcome.localChanged:
+            localChanged.add(channel);
+            onStateChanged?.call();
+          case WaveformConfigCloudApplyOutcome.invalid:
+            throw StateError('Invalid cloud configuration');
+        }
       } catch (error) {
         failed[channel] = error;
         await _repository.recordRemoteChannelCheckFailure(channel, error);
       }
     }
-    return WaveformConfigResolutionResult(succeeded, failed);
+    return WaveformConfigResolutionResult(
+      succeeded,
+      failed,
+      applied: applied,
+      localChanged: localChanged,
+    );
   }
 
   /// Uploads the current local snapshot, not the snapshot that happened to be
@@ -198,6 +241,11 @@ class WaveformConfigSyncCoordinator {
   /// reloading card data; screens must not invalidate individual providers.
   void notifyLocalConfigDataChanged() => onConfigDataChanged?.call();
 
+  /// Publishes a batch of remote transaction commits after the caller has
+  /// finished its processing UI. Resolution methods intentionally do not call
+  /// this per channel: cards must not redraw behind an active progress dialog.
+  void notifyResolvedConfigDataChanged() => onConfigDataChanged?.call();
+
   Future<void> _flushLocalUpload(WaveformChannel channel) async {
     final pending = await _repository.getPendingLocalUpload(channel);
     if (pending == null) return;
@@ -235,6 +283,41 @@ class WaveformConfigSyncCoordinator {
     }
   }
 
+  /// Retries the durable outbox without repeating the startup GET/check flow.
+  /// Network availability is only a hint, so every failure remains queued and
+  /// is intentionally swallowed after logging.
+  Future<void> retryPendingLocalUploads() {
+    final lease = _lifecycle.activeLease;
+    if (lease == null) return Future<void>.value();
+    final existing = _pendingUploadRetryInFlight;
+    if (existing != null) return existing;
+
+    late final Future<void> operation;
+    operation = _retryPendingLocalUploads(lease).whenComplete(() {
+      if (identical(_pendingUploadRetryInFlight, operation)) {
+        _pendingUploadRetryInFlight = null;
+      }
+    });
+    _pendingUploadRetryInFlight = operation;
+    return operation;
+  }
+
+  Future<void> _retryPendingLocalUploads(SessionLease lease) async {
+    for (final channel in WaveformChannel.values) {
+      if (!lease.isCurrent) return;
+      try {
+        await flushPendingLocalUpload(channel);
+      } catch (error, stackTrace) {
+        if (lease.isCurrent) {
+          AppLogger().warning(
+            '[WaveformConfigSync] ${channel.name} outbox retry failed: $error',
+          );
+          AppLogger().debug('$stackTrace');
+        }
+      }
+    }
+  }
+
   /// Attempts the newest queued local revision for one channel. A failed
   /// request deliberately leaves its outbox entry intact for a later session.
   Future<void> flushPendingLocalUpload(WaveformChannel channel) async {
@@ -264,7 +347,7 @@ class WaveformConfigSyncCoordinator {
     await _repository.initializeOfficialCatalog();
     if (!lease.isCurrent) return;
     try {
-      await flushPendingLocalUploads();
+      await retryPendingLocalUploads();
     } catch (error, stackTrace) {
       AppLogger().warning('[WaveformConfigSync] pending upload failed: $error');
       AppLogger().debug('$stackTrace');
@@ -357,16 +440,22 @@ class WaveformConfigSyncLauncher {
     required SessionLifecycle lifecycle,
     required bool Function(String userId) isStorageReadyFor,
     required Future<void> Function() startCoordinator,
+    Future<void> Function()? retryPendingUploads,
+    Stream<void>? networkAvailable,
   }) : _lifecycle = lifecycle,
        _isStorageReadyFor = isStorageReadyFor,
-       _startCoordinator = startCoordinator {
+       _startCoordinator = startCoordinator,
+       _retryPendingUploads = retryPendingUploads {
     _lifecycleSubscription = _lifecycle.changes.listen((_) => startIfReady());
+    _networkSubscription = networkAvailable?.listen((_) => retryIfReady());
   }
 
   final SessionLifecycle _lifecycle;
   final bool Function(String userId) _isStorageReadyFor;
   final Future<void> Function() _startCoordinator;
+  final Future<void> Function()? _retryPendingUploads;
   late final StreamSubscription<SessionSnapshot> _lifecycleSubscription;
+  StreamSubscription<void>? _networkSubscription;
   int? _startedGeneration;
   bool _disposed = false;
 
@@ -397,9 +486,30 @@ class WaveformConfigSyncLauncher {
     }
   }
 
+  void retryIfReady() {
+    if (_disposed) return;
+    final lease = _lifecycle.activeLease;
+    if (lease == null || !_isStorageReadyFor(lease.userId)) return;
+    final retry = _retryPendingUploads;
+    if (retry == null) return;
+    unawaited(_retry(lease, retry));
+  }
+
+  Future<void> _retry(SessionLease lease, Future<void> Function() retry) async {
+    try {
+      await retry();
+    } catch (error, stackTrace) {
+      if (lease.isCurrent) {
+        AppLogger().warning('[WaveformConfigSync] outbox retry failed: $error');
+        AppLogger().debug('$stackTrace');
+      }
+    }
+  }
+
   void dispose() {
     _disposed = true;
     _lifecycleSubscription.cancel();
+    _networkSubscription?.cancel();
   }
 }
 
@@ -412,10 +522,17 @@ class _ChannelResponse {
 }
 
 class WaveformConfigResolutionResult {
-  const WaveformConfigResolutionResult(this.succeeded, this.failed);
+  const WaveformConfigResolutionResult(
+    this.succeeded,
+    this.failed, {
+    this.applied = const [],
+    this.localChanged = const [],
+  });
 
   final List<WaveformChannel> succeeded;
   final Map<WaveformChannel, Object> failed;
+  final List<WaveformChannel> applied;
+  final List<WaveformChannel> localChanged;
 
-  bool get isCompleteSuccess => failed.isEmpty;
+  bool get isCompleteSuccess => failed.isEmpty && localChanged.isEmpty;
 }

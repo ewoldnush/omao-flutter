@@ -504,6 +504,19 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }
 
   @override
+  Future<WaveformConfigLocalGuard> getLocalChannelConfigGuard(
+    WaveformChannel channel,
+  ) async {
+    final snapshot = await getLocalChannelConfigSnapshot(channel);
+    final state = await _dao.getWaveformConfigSyncState(channel.name);
+    return WaveformConfigLocalGuard(
+      channel: channel,
+      hash: snapshot.hash,
+      revision: state?.localRevision ?? 0,
+    );
+  }
+
+  @override
   Future<Map<String, dynamic>> buildLocalChannelConfigSavePayload(
     WaveformChannel channel,
   ) async {
@@ -706,12 +719,84 @@ class ControllerRepositoryImpl implements ControllerRepository {
   @override
   Future<bool> applyPendingRemoteChannelConfig(
     WaveformConfigSnapshot snapshot,
-  ) => _dao.runInTransaction(() async {
+  ) async {
+    // Legacy callers did not display a conflict dialog, so their expected
+    // baseline is captured immediately before the transaction.
+    final guard = await getLocalChannelConfigGuard(snapshot.channel);
+    final outcome = await applyLatestRemoteChannelConfig(
+      snapshot: snapshot,
+      expectedLocal: guard,
+    );
+    return outcome == WaveformConfigCloudApplyOutcome.applied ||
+        outcome == WaveformConfigCloudApplyOutcome.alreadyMatched;
+  }
+
+  @override
+  Future<WaveformConfigCloudApplyOutcome> applyLatestRemoteChannelConfig({
+    required WaveformConfigSnapshot snapshot,
+    required WaveformConfigLocalGuard expectedLocal,
+  }) => _dao.runInTransaction(() async {
     // This path intentionally does not call syncChannelConfigFromRemoteResponse.
     // That legacy API-response adapter owns several nested save/replace
     // operations, which makes the cloud-apply transaction boundary opaque.
     final channel = snapshot.channel;
-    if (!_hasValidSnapshotShape(snapshot)) return false;
+    if (expectedLocal.channel != channel || !_hasValidSnapshotShape(snapshot)) {
+      return WaveformConfigCloudApplyOutcome.invalid;
+    }
+
+    // This check and all following writes share one transaction. A local save
+    // can therefore run either before us (and be protected below) or after us,
+    // but can never be silently overwritten between comparison and commit.
+    final currentLocal = await getLocalChannelConfigSnapshot(channel);
+    final syncState = await _dao.getWaveformConfigSyncState(channel.name);
+    final currentRevision = syncState?.localRevision ?? 0;
+    if (currentLocal.hash == snapshot.hash) {
+      await _dao.upsertWaveformConfigSyncState(
+        db.WaveformConfigSyncStatesCompanion(
+          channel: Value(channel.name),
+          lastSeenRemoteHash: Value(snapshot.hash),
+          lastSuccessfulCheckAt: Value(DateTime.now()),
+          pendingRemoteHash: const Value(null),
+          pendingRemoteSnapshot: const Value(null),
+          pendingRemoteFetchedAt: const Value(null),
+          pendingNeedsReconciliation: const Value(false),
+          lastSyncError: const Value(null),
+        ),
+      );
+      return WaveformConfigCloudApplyOutcome.alreadyMatched;
+    }
+    if (currentLocal.hash != expectedLocal.hash ||
+        currentRevision != expectedLocal.revision) {
+      final keepExistingOutbox =
+          syncState?.pendingLocalUploadHash == currentLocal.hash &&
+          syncState?.pendingLocalUploadRevision != null;
+      final nextRevision = currentRevision + 1;
+      await _dao.upsertWaveformConfigSyncState(
+        db.WaveformConfigSyncStatesCompanion(
+          channel: Value(channel.name),
+          lastSeenRemoteHash: Value(snapshot.hash),
+          lastSuccessfulCheckAt: Value(DateTime.now()),
+          pendingRemoteHash: Value(snapshot.hash),
+          pendingRemoteSnapshot: Value(snapshot.canonicalJson),
+          pendingRemoteFetchedAt: Value(DateTime.now()),
+          pendingNeedsReconciliation: const Value(false),
+          lastSyncError: const Value(null),
+          localRevision:
+              keepExistingOutbox ? const Value.absent() : Value(nextRevision),
+          pendingLocalUploadSnapshot:
+              keepExistingOutbox
+                  ? const Value.absent()
+                  : Value(currentLocal.canonicalJson),
+          pendingLocalUploadHash:
+              keepExistingOutbox
+                  ? const Value.absent()
+                  : Value(currentLocal.hash),
+          pendingLocalUploadRevision:
+              keepExistingOutbox ? const Value.absent() : Value(nextRevision),
+        ),
+      );
+      return WaveformConfigCloudApplyOutcome.localChanged;
+    }
 
     final existing =
         (await _dao.getWaveformsByChannel(
@@ -737,14 +822,16 @@ class ControllerRepositoryImpl implements ControllerRepository {
     for (final slot in snapshot.slots) {
       final officialKey = slot.officialKey;
       if (officialKey != null && !officialByKey.containsKey(officialKey)) {
-        return false;
+        return WaveformConfigCloudApplyOutcome.invalid;
       }
       final customName = slot.name;
-      if (customName != null && customName.trim().isEmpty) return false;
+      if (customName != null && customName.trim().isEmpty) {
+        return WaveformConfigCloudApplyOutcome.invalid;
+      }
       if (customName != null) {
         final occupied = existingByName[customName.trim()];
         if (occupied != null && occupied.effectiveKind != WaveformKind.custom) {
-          return false;
+          return WaveformConfigCloudApplyOutcome.invalid;
         }
       }
     }
@@ -802,8 +889,19 @@ class ControllerRepositoryImpl implements ControllerRepository {
           )
           .toList(growable: false),
     );
-    await clearPendingRemoteChannelConfig(channel);
-    return true;
+    await _dao.upsertWaveformConfigSyncState(
+      db.WaveformConfigSyncStatesCompanion(
+        channel: Value(channel.name),
+        lastSeenRemoteHash: Value(snapshot.hash),
+        lastSuccessfulCheckAt: Value(DateTime.now()),
+        pendingRemoteHash: const Value(null),
+        pendingRemoteSnapshot: const Value(null),
+        pendingRemoteFetchedAt: const Value(null),
+        pendingNeedsReconciliation: const Value(false),
+        lastSyncError: const Value(null),
+      ),
+    );
+    return WaveformConfigCloudApplyOutcome.applied;
   });
 
   bool _hasValidSnapshotShape(WaveformConfigSnapshot snapshot) {

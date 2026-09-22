@@ -21,6 +21,7 @@ dependencies:
 
   # Network
   dio: ^5.7.0
+  connectivity_plus: ^6.1.4
 
   # Local Database
   drift: ^2.23.1
