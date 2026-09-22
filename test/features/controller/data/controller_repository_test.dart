@@ -55,7 +55,7 @@ void main() {
   });
 
   test(
-    'controller.waveform.catalog.initialize-migrates-legacy-official',
+    'controller.waveform.catalog.initialize-upgrades-legacy-and-preserves-slot',
     () async {
       const legacyName = '丝绸摩挲';
       const legacyChannel = WaveformChannel.swing;
@@ -84,6 +84,10 @@ void main() {
       expect(migrated.kind, WaveformKind.official);
       expect(migrated.officialKey, catalogItem.officialKey);
       expect(migrated.contentRevision, catalogItem.contentRevision);
+      expect(migrated.durationMs, catalogItem.durationMs);
+      expect(migrated.signalIntervalMs, catalogItem.signalIntervalMs);
+      expect(migrated.signalDelayMs, catalogItem.signalDelayMs);
+      expect(migrated.keyframes, catalogItem.keyframes);
       expect(
         (await repository.getWaveformsByChannel(
           legacyChannel,
@@ -93,6 +97,200 @@ void main() {
       expect(await repository.getFavoriteSlotsByChannel(legacyChannel), [
         slot.copyWith(waveformId: legacy.id),
       ]);
+    },
+  );
+
+  test(
+    'controller.waveform.catalog.initialize-upgrades-stale-content-preserving-slots',
+    () async {
+      final bundled =
+          BundledOfficialWaveformCatalog.buildForChannel(
+            WaveformChannel.swing,
+          ).first;
+      await repository.applyOfficialCatalogChanges([
+        OfficialWaveformChange.upsert(
+          bundled.copyWith(
+            contentRevision: bundled.contentRevision! - 1,
+            keyframes: const [WaveformKeyframe(timeMs: 1000, value: 1)],
+          ),
+        ),
+      ]);
+      final stale = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((waveform) => waveform.officialKey == bundled.officialKey);
+      const slot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: 0,
+      );
+      await repository.setFavoriteSlot(slot.copyWith(waveformId: stale.id));
+
+      await repository.initializeOfficialCatalog();
+
+      final upgraded = await repository.getWaveformById(stale.id);
+      expect(upgraded, isNotNull);
+      expect(upgraded!.id, stale.id);
+      expect(upgraded.contentRevision, bundled.contentRevision);
+      expect(upgraded.keyframes, bundled.keyframes);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [slot.copyWith(waveformId: stale.id)],
+      );
+    },
+  );
+
+  test(
+    'controller.waveform.catalog.initialize-upgrades-all-stale-officials',
+    () async {
+      final bundled = BundledOfficialWaveformCatalog.buildAll();
+      await repository.applyOfficialCatalogChanges([
+        for (final waveform in bundled)
+          OfficialWaveformChange.upsert(
+            waveform.copyWith(
+              contentRevision: waveform.contentRevision! - 1,
+              keyframes: const [WaveformKeyframe(timeMs: 1, value: 1)],
+            ),
+          ),
+      ]);
+
+      await repository.initializeOfficialCatalog();
+
+      final actual = [
+        ...await repository.getWaveformsByChannel(WaveformChannel.swing),
+        ...await repository.getWaveformsByChannel(WaveformChannel.vibration),
+      ];
+      expect(actual, hasLength(bundled.length));
+      expect(
+        actual.map((waveform) => waveform.officialKey).toSet(),
+        hasLength(bundled.length),
+      );
+      for (final expected in bundled) {
+        final upgraded = actual.singleWhere(
+          (waveform) => waveform.officialKey == expected.officialKey,
+        );
+        expect(upgraded.name, expected.name);
+        expect(upgraded.durationMs, expected.durationMs);
+        expect(upgraded.signalIntervalMs, expected.signalIntervalMs);
+        expect(upgraded.signalDelayMs, expected.signalDelayMs);
+        expect(upgraded.contentRevision, expected.contentRevision);
+        expect(upgraded.keyframes, expected.keyframes);
+      }
+    },
+  );
+
+  test(
+    'controller.waveform.catalog.initialize-adds-missing-official-with-existing-catalog',
+    () async {
+      final bundled = BundledOfficialWaveformCatalog.buildAll();
+      final retainedBundled = bundled.first;
+      await repository.applyOfficialCatalogChanges([
+        OfficialWaveformChange.upsert(retainedBundled),
+      ]);
+      final retained =
+          (await repository.getWaveformsByChannel(
+            retainedBundled.channel,
+          )).single;
+      const slot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 2,
+        index: 3,
+        waveformId: 0,
+      );
+      await repository.setFavoriteSlot(slot.copyWith(waveformId: retained.id));
+
+      await repository.initializeOfficialCatalog();
+
+      final actual = [
+        ...await repository.getWaveformsByChannel(WaveformChannel.swing),
+        ...await repository.getWaveformsByChannel(WaveformChannel.vibration),
+      ];
+      expect(actual, hasLength(bundled.length));
+      final retainedAfter = actual.singleWhere(
+        (waveform) => waveform.officialKey == retainedBundled.officialKey,
+      );
+      expect(retainedAfter.id, retained.id);
+      expect(retainedAfter.keyframes, retainedBundled.keyframes);
+      expect(
+        actual.singleWhere(
+          (waveform) => waveform.officialKey == bundled.last.officialKey,
+        ),
+        isNotNull,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        contains(slot.copyWith(waveformId: retained.id)),
+      );
+    },
+  );
+
+  test('controller.waveform.catalog.initialize-is-idempotent', () async {
+    await Future.wait([
+      repository.initializeOfficialCatalog(),
+      repository.initializeOfficialCatalog(),
+    ]);
+    final firstWaveforms = [
+      ...await repository.getWaveformsByChannel(WaveformChannel.swing),
+      ...await repository.getWaveformsByChannel(WaveformChannel.vibration),
+    ];
+    final firstSlots = await repository.getAllFavoriteSlots();
+
+    await repository.initializeOfficialCatalog();
+
+    final secondWaveforms = [
+      ...await repository.getWaveformsByChannel(WaveformChannel.swing),
+      ...await repository.getWaveformsByChannel(WaveformChannel.vibration),
+    ];
+    expect(
+      secondWaveforms.map((waveform) => waveform.officialKey).toSet(),
+      firstWaveforms.map((waveform) => waveform.officialKey).toSet(),
+    );
+    for (final before in firstWaveforms) {
+      final after = secondWaveforms.singleWhere(
+        (waveform) => waveform.officialKey == before.officialKey,
+      );
+      expect(after.id, before.id);
+      expect(after.contentRevision, before.contentRevision);
+      expect(after.keyframes, before.keyframes);
+    }
+    expect(await repository.getAllFavoriteSlots(), firstSlots);
+  });
+
+  test(
+    'controller.waveform.catalog.initialize-keeps-remote-newer-content',
+    () async {
+      final bundled =
+          BundledOfficialWaveformCatalog.buildForChannel(
+            WaveformChannel.vibration,
+          ).first;
+      final remoteNewer = bundled.copyWith(
+        contentRevision: bundled.contentRevision! + 1,
+        keyframes: const [WaveformKeyframe(timeMs: 1000, value: 99)],
+      );
+      await repository.applyOfficialCatalogChanges([
+        OfficialWaveformChange.upsert(remoteNewer),
+      ]);
+
+      await repository.initializeOfficialCatalog();
+
+      var actual = (await repository.getWaveformsByChannel(
+        WaveformChannel.vibration,
+      )).singleWhere((waveform) => waveform.officialKey == bundled.officialKey);
+      expect(actual.contentRevision, remoteNewer.contentRevision);
+      expect(actual.keyframes, remoteNewer.keyframes);
+
+      final remoteNewerAgain = remoteNewer.copyWith(
+        contentRevision: remoteNewer.contentRevision! + 1,
+        keyframes: const [WaveformKeyframe(timeMs: 2000, value: 88)],
+      );
+      await repository.applyOfficialCatalogChanges([
+        OfficialWaveformChange.upsert(remoteNewerAgain),
+      ]);
+      actual = (await repository.getWaveformsByChannel(
+        WaveformChannel.vibration,
+      )).singleWhere((waveform) => waveform.officialKey == bundled.officialKey);
+      expect(actual.contentRevision, remoteNewerAgain.contentRevision);
+      expect(actual.keyframes, remoteNewerAgain.keyframes);
     },
   );
 
@@ -349,8 +547,9 @@ void main() {
     expect(slots.where((slot) => slot.waveformId == id), isEmpty);
   });
 
-  test('controller.config.remote-custom-response-persists-slots-and-waveform', (
-    ) async {
+  test(
+    'controller.config.remote-custom-response-persists-slots-and-waveform',
+    () async {
       final synced = await repository.syncChannelConfigFromRemoteResponse(
         WaveformChannel.swing,
         _remoteResponse(
@@ -360,9 +559,10 @@ void main() {
       );
 
       expect(synced, isTrue);
-      final waveform = (await repository.getWaveformsByChannel(
-        WaveformChannel.swing,
-      )).single;
+      final waveform =
+          (await repository.getWaveformsByChannel(
+            WaveformChannel.swing,
+          )).single;
       expect(waveform.name, '远程摇摆');
       expect(waveform.durationMs, 8000);
       expect(waveform.keyframes, const [
@@ -389,71 +589,77 @@ void main() {
     },
   );
 
-  test('controller.config.remote-invalid-response-keeps-local-config', () async {
-    final waveformId = await repository.saveWaveform(
-      _customWaveform(name: '本地保留项'),
-    );
-    const localSlot = FavoriteSlot(
-      channel: WaveformChannel.vibration,
-      page: 1,
-      index: 2,
-      waveformId: 0,
-    );
-    await repository.setFavoriteSlot(localSlot.copyWith(waveformId: waveformId));
+  test(
+    'controller.config.remote-invalid-response-keeps-local-config',
+    () async {
+      final waveformId = await repository.saveWaveform(
+        _customWaveform(name: '本地保留项'),
+      );
+      const localSlot = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 1,
+        index: 2,
+        waveformId: 0,
+      );
+      await repository.setFavoriteSlot(
+        localSlot.copyWith(waveformId: waveformId),
+      );
 
-    final synced = await repository.syncChannelConfigFromRemoteResponse(
-      WaveformChannel.vibration,
-      const {'code': 500, 'data': {}},
-    );
+      final synced = await repository.syncChannelConfigFromRemoteResponse(
+        WaveformChannel.vibration,
+        const {'code': 500, 'data': {}},
+      );
 
-    expect(synced, isFalse);
-    expect(
-      (await repository.getWaveformById(waveformId))!.name,
-      '本地保留项',
-    );
-    expect(
-      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
-      [localSlot.copyWith(waveformId: waveformId)],
-    );
-  });
+      expect(synced, isFalse);
+      expect((await repository.getWaveformById(waveformId))!.name, '本地保留项');
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        [localSlot.copyWith(waveformId: waveformId)],
+      );
+    },
+  );
 
-  test('controller.config.remote-official-key-resolves-catalog-waveform', () async {
-    final official = await _saveOfficialWaveform(
-      repository,
-      _officialWaveform(
-        name: '官方原名称',
-        channel: WaveformChannel.swing,
-        officialKey: 'official.swing.remote-reference',
-        keyframes: const [WaveformKeyframe(timeMs: 0, value: 20)],
-      ),
-    );
-
-    final synced = await repository.syncChannelConfigFromRemoteResponse(
-      WaveformChannel.swing,
-      _remoteResponse(
-        name: '远端过期显示名称',
-        officialKey: official.officialKey,
-        values: const [99, 99, 99, 99, 99, 99, 99, 99],
-      ),
-    );
-
-    expect(synced, isTrue);
-    expect(
-      await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
-      [
-        FavoriteSlot(
+  test(
+    'controller.config.remote-official-key-resolves-catalog-waveform',
+    () async {
+      final official = await _saveOfficialWaveform(
+        repository,
+        _officialWaveform(
+          name: '官方原名称',
           channel: WaveformChannel.swing,
-          page: 0,
-          index: 0,
-          waveformId: official.id,
+          officialKey: 'official.swing.remote-reference',
+          keyframes: const [WaveformKeyframe(timeMs: 0, value: 20)],
         ),
-      ],
-    );
-    expect(await repository.getWaveformById(official.id), official);
-  });
+      );
 
-  test('controller.config.remote-missing-official-key-falls-back-to-local-name', (
-    ) async {
+      final synced = await repository.syncChannelConfigFromRemoteResponse(
+        WaveformChannel.swing,
+        _remoteResponse(
+          name: '远端过期显示名称',
+          officialKey: official.officialKey,
+          values: const [99, 99, 99, 99, 99, 99, 99, 99],
+        ),
+      );
+
+      expect(synced, isTrue);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: official.id,
+          ),
+        ],
+      );
+      expect(await repository.getWaveformById(official.id), official);
+    },
+  );
+
+  test(
+    'controller.config.remote-missing-official-key-falls-back-to-local-name',
+    () async {
       final official = await _saveOfficialWaveform(
         repository,
         _officialWaveform(
@@ -497,43 +703,46 @@ void main() {
     },
   );
 
-  test('controller.config.remote-existing-custom-keeps-local-content', () async {
-    final local = await repository.saveWaveform(
-      _customWaveform(
-        name: '同名自定义',
-        channel: WaveformChannel.swing,
-        keyframes: const [WaveformKeyframe(timeMs: 0, value: 20)],
-      ),
-    );
-
-    final synced = await repository.syncChannelConfigFromRemoteResponse(
-      WaveformChannel.swing,
-      _remoteResponse(
-        name: '同名自定义',
-        values: const [99, 99, 99, 99, 99, 99, 99, 99],
-      ),
-    );
-
-    expect(synced, isTrue);
-    expect(
-      await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
-      [
-        FavoriteSlot(
+  test(
+    'controller.config.remote-existing-custom-keeps-local-content',
+    () async {
+      final local = await repository.saveWaveform(
+        _customWaveform(
+          name: '同名自定义',
           channel: WaveformChannel.swing,
-          page: 0,
-          index: 0,
-          waveformId: local,
+          keyframes: const [WaveformKeyframe(timeMs: 0, value: 20)],
         ),
-      ],
-    );
-    expect(
-      (await repository.getWaveformById(local))!.keyframes,
-      const [WaveformKeyframe(timeMs: 0, value: 20)],
-    );
-  });
+      );
 
-  test('controller.config.remote-mixed-official-and-custom-resolves-each', (
-    ) async {
+      final synced = await repository.syncChannelConfigFromRemoteResponse(
+        WaveformChannel.swing,
+        _remoteResponse(
+          name: '同名自定义',
+          values: const [99, 99, 99, 99, 99, 99, 99, 99],
+        ),
+      );
+
+      expect(synced, isTrue);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: local,
+          ),
+        ],
+      );
+      expect((await repository.getWaveformById(local))!.keyframes, const [
+        WaveformKeyframe(timeMs: 0, value: 20),
+      ]);
+    },
+  );
+
+  test(
+    'controller.config.remote-mixed-official-and-custom-resolves-each',
+    () async {
       final official = await _saveOfficialWaveform(
         repository,
         _officialWaveform(
@@ -553,7 +762,16 @@ void main() {
           },
           {
             'waveformName': '远端自定义混合项',
-            'sliderValue': _sliderValues(const [20, 30, 40, 50, 60, 70, 80, 90]),
+            'sliderValue': _sliderValues(const [
+              20,
+              30,
+              40,
+              50,
+              60,
+              70,
+              80,
+              90,
+            ]),
           },
         ]),
       );
@@ -569,14 +787,24 @@ void main() {
     },
   );
 
-  test('controller.config.remote-unresolved-item-does-not-partially-write', (
-    ) async {
+  test(
+    'controller.config.remote-unresolved-item-does-not-partially-write',
+    () async {
       final synced = await repository.syncChannelConfigFromRemoteResponse(
         WaveformChannel.swing,
         _remoteEntriesResponse([
           {
             'waveformName': '不应部分写入的自定义项',
-            'sliderValue': _sliderValues(const [20, 30, 40, 50, 60, 70, 80, 90]),
+            'sliderValue': _sliderValues(const [
+              20,
+              30,
+              40,
+              50,
+              60,
+              70,
+              80,
+              90,
+            ]),
           },
           {
             'waveformName': '不存在的官方项',
@@ -598,8 +826,9 @@ void main() {
     },
   );
 
-  test('controller.config.remote-unknown-official-key-keeps-local-config', (
-    ) async {
+  test(
+    'controller.config.remote-unknown-official-key-keeps-local-config',
+    () async {
       final localCustomId = await repository.saveWaveform(
         _customWaveform(name: '本地配置', channel: WaveformChannel.swing),
       );
@@ -628,66 +857,72 @@ void main() {
     },
   );
 
-  test('controller.config.remote-official-key-rejects-channel-mismatch', () async {
-    await _saveOfficialWaveform(
-      repository,
-      _officialWaveform(
-        name: '震动官方项',
-        channel: WaveformChannel.vibration,
-        officialKey: 'official.vibration.channel-mismatch',
-      ),
-    );
+  test(
+    'controller.config.remote-official-key-rejects-channel-mismatch',
+    () async {
+      await _saveOfficialWaveform(
+        repository,
+        _officialWaveform(
+          name: '震动官方项',
+          channel: WaveformChannel.vibration,
+          officialKey: 'official.vibration.channel-mismatch',
+        ),
+      );
 
-    final synced = await repository.syncChannelConfigFromRemoteResponse(
-      WaveformChannel.swing,
-      _remoteResponse(
-        name: '震动官方项',
-        officialKey: 'official.vibration.channel-mismatch',
-        values: const [],
-      ),
-    );
+      final synced = await repository.syncChannelConfigFromRemoteResponse(
+        WaveformChannel.swing,
+        _remoteResponse(
+          name: '震动官方项',
+          officialKey: 'official.vibration.channel-mismatch',
+          values: const [],
+        ),
+      );
 
-    expect(synced, isFalse);
-    expect(
-      await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
-      isEmpty,
-    );
-  });
+      expect(synced, isFalse);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+    },
+  );
 
-  test('controller.config.remote-empty-response-creates-empty-marker', () async {
-    await repository.initializeOfficialCatalog();
-    final synced = await repository.syncChannelConfigFromRemoteResponse(
-      WaveformChannel.vibration,
-      const {
-        'code': 200,
-        'data': {'optionalWaveformsData': []},
-      },
-    );
+  test(
+    'controller.config.remote-empty-response-creates-empty-marker',
+    () async {
+      await repository.initializeOfficialCatalog();
+      final synced = await repository.syncChannelConfigFromRemoteResponse(
+        WaveformChannel.vibration,
+        const {
+          'code': 200,
+          'data': {'optionalWaveformsData': []},
+        },
+      );
 
-    expect(synced, isTrue);
-    expect(
-      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
-      isEmpty,
-    );
-    final waveforms = await repository.getWaveformsByChannel(
-      WaveformChannel.vibration,
-    );
-    expect(
-      waveforms,
-      contains(
-        isA<Waveform>()
-            .having((waveform) => waveform.name, 'name', '')
-            .having((waveform) => waveform.durationMs, 'durationMs', 0)
-            .having((waveform) => waveform.keyframes, 'keyframes', isEmpty),
-      ),
-    );
+      expect(synced, isTrue);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isEmpty,
+      );
+      final waveforms = await repository.getWaveformsByChannel(
+        WaveformChannel.vibration,
+      );
+      expect(
+        waveforms,
+        contains(
+          isA<Waveform>()
+              .having((waveform) => waveform.name, 'name', '')
+              .having((waveform) => waveform.durationMs, 'durationMs', 0)
+              .having((waveform) => waveform.keyframes, 'keyframes', isEmpty),
+        ),
+      );
 
-    await repository.ensureLocalChannelConfig(WaveformChannel.vibration);
-    expect(
-      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
-      isEmpty,
-    );
-  });
+      await repository.ensureLocalChannelConfig(WaveformChannel.vibration);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isEmpty,
+      );
+    },
+  );
 
   test('controller.favorite-slot.save-persists', () async {
     final firstId = await repository.saveWaveform(_customWaveform(name: '甲'));
@@ -918,12 +1153,12 @@ Map<String, dynamic> _remoteResponse({
   ]);
 }
 
-Map<String, dynamic> _remoteEntriesResponse(List<Map<String, dynamic>> entries) {
+Map<String, dynamic> _remoteEntriesResponse(
+  List<Map<String, dynamic>> entries,
+) {
   return {
     'code': 200,
-    'data': {
-      'optionalWaveformsData': entries,
-    },
+    'data': {'optionalWaveformsData': entries},
   };
 }
 
@@ -931,8 +1166,8 @@ List<Map<String, int>> _sliderValues(List<int> values) =>
     values.isEmpty
         ? const []
         : [
-            {
-              for (var index = 0; index < values.length; index++)
-                'value${index + 1}': values[index],
-            },
-          ];
+          {
+            for (var index = 0; index < values.length; index++)
+              'value${index + 1}': values[index],
+          },
+        ];

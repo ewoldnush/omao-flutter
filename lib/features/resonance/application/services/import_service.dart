@@ -113,6 +113,7 @@ class ImportService {
   final ZipPasswordVerifier _zipPasswordVerifier;
   final VoidCallback? _onZipWorkerStarted;
   final VoidCallback? _onCoverStagingCreated;
+  final ValueChanged<String>? _onZipExtractionDirectoryCreated;
   _ActiveZipWorker? _activeZipWorker;
 
   ImportService({
@@ -125,6 +126,7 @@ class ImportService {
     ZipPasswordVerifier? zipPasswordVerifier,
     @visibleForTesting VoidCallback? onZipWorkerStarted,
     @visibleForTesting VoidCallback? onCoverStagingCreated,
+    @visibleForTesting ValueChanged<String>? onZipExtractionDirectoryCreated,
   }) : _importDir = importDirectory,
        _mediaExtractionBridge =
            mediaExtractionBridge ?? MediaExtractionBridge(),
@@ -135,7 +137,8 @@ class ImportService {
        _mediaDurationResolver = mediaDurationResolver ?? _readMediaDuration,
        _zipPasswordVerifier = zipPasswordVerifier ?? ZipPasswordVerifier(),
        _onZipWorkerStarted = onZipWorkerStarted,
-       _onCoverStagingCreated = onCoverStagingCreated;
+       _onCoverStagingCreated = onCoverStagingCreated,
+       _onZipExtractionDirectoryCreated = onZipExtractionDirectoryCreated;
 
   Future<ZipPasswordCheckResult> precheckZipPassword({
     required ImportPreview preview,
@@ -963,6 +966,7 @@ class ImportService {
     );
 
     try {
+      _onZipExtractionDirectoryCreated?.call(extractDir.path);
       cancellation.throwIfCancelled();
       return await _extractZipInto(
         extractDir,
@@ -1097,8 +1101,10 @@ class ImportService {
     final errorPort = ReceivePort();
     final exitPort = ReceivePort();
     final completion = Completer<List<String>>();
+    final workerExited = Completer<void>();
     final worker = _ActiveZipWorker();
     _activeZipWorker = worker;
+    var workerSpawned = false;
 
     late final StreamSubscription<Object?> resultSubscription;
     late final StreamSubscription<Object?> errorSubscription;
@@ -1128,6 +1134,9 @@ class ImportService {
       }
     });
     exitSubscription = exitPort.listen((_) {
+      if (!workerExited.isCompleted) {
+        workerExited.complete();
+      }
       if (completion.isCompleted) return;
       if (worker.isCancelled) {
         completion.completeError(const ImportCancelledException());
@@ -1156,10 +1165,24 @@ class ImportService {
         onExit: exitPort.sendPort,
         errorsAreFatal: true,
       );
+      workerSpawned = true;
       _onZipWorkerStarted?.call();
       if (cancellation.isCancelled) worker.cancel();
-      return await completion.future;
+      // A result message can arrive before the worker isolate has fully
+      // exited. Wait for onExit before returning so the caller cannot remove
+      // the extraction directory while the worker is still able to create a
+      // late output path.
+      try {
+        return await completion.future;
+      } finally {
+        await workerExited.future;
+      }
     } finally {
+      // Isolate.spawn can fail before an onExit event exists. In that case
+      // there is no worker to wait for and _extractZip will clean its temp dir.
+      if (!workerSpawned && !workerExited.isCompleted) {
+        workerExited.complete();
+      }
       if (identical(_activeZipWorker, worker)) {
         _activeZipWorker = null;
       }

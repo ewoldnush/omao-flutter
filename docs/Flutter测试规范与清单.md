@@ -478,6 +478,12 @@ core.storage.media-path.legacy-resolves
 | `controller.waves.consistency.02` | 每条预设以 fixture 的 33/66/100 强度直接经过播放器、仲裁器、发送器和协议编码；断言从首包至周期结束后一个发送间隔的逻辑时间/payload 序列，并且停止包只写一次 | 输出契约 | ✅ | 同上 |
 | `controller.waves.consistency.03` | 固定摇摆/震动预设的 33/66、66/33、100/100 三组组合，断言合成后的完整逻辑时间/payload 序列 | 输出契约 | ✅ | 同上 |
 | `controller.waves.consistency.04` | 固定第一条摇摆预设：399ms 前无写入，400ms 时出现基线首包 | 输出契约 | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-upgrades-stale-content-preserving-slots` | 已安装版本的官方预设 `contentRevision` 低于 bundled 时，按 `officialKey` 覆盖关键帧等内容但保留数据库 ID 和常用槽位关联；本地版本更高时不得降级 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.waveform.catalog.initialize-upgrades-all-stale-officials` | 模拟完整旧版官方目录：全部 24 条预设的 `contentRevision` 均低于 bundled；初始化后应逐条更新至 bundled 内容和版本，且不重复创建记录 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.waveform.catalog.initialize-adds-missing-official-with-existing-catalog` | 数据库已存在部分官方预设时，bundled 新增的 `officialKey` 必须补入；既有预设的 ID、内容和常用槽位关联保持正确 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-upgrades-legacy-and-preserves-slot` | 无 `officialKey` 的旧版官方记录按兼容规则映射到 bundled 后，必须完成内容升级，并保留原数据库 ID 与常用槽位关联 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-is-idempotent` | 重复调用初始化（含并发调用）后，官方预设数量、`officialKey`、内容版本、数据库 ID 和常用槽位均保持稳定，不得重复写入或产生重复记录 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-keeps-remote-newer-content` | 已由远端目录写入更高 `contentRevision` 的官方预设后，再执行当前 bundled 初始化不得降级或覆盖其内容；后续更高版本目录仍可升级 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.json.round-trips-storage-fields` | 包含时长、发送间隔、延迟和 7 个关键帧的自定义波形 JSON 往返后与原对象相等，字段值和关键帧数量不变 | Golden/Domain | ✅ | `test/features/controller/waveform_golden_test.dart` |
 | `controller.waveform.strength.normalizes-designed-boundaries` | 固定断言设计值 0/1/2/3/7/8/14/15/16/33/66/100 的归一化结果保持兼容 | Golden/Domain | ✅ | 同上 |
 | `controller.waveform.strength.applies-modes-and-rounds` | 固定断言波形值 8/15/16/33/66/100 在 33%、66%、100% 三档强度下的输出与取整结果保持兼容 | Golden/Domain | ✅ | 同上 |

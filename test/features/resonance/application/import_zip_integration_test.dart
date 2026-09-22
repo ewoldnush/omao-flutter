@@ -178,16 +178,19 @@ void main() {
       final cancellation = ImportCancellationToken();
       late ImportService service;
       var workerStarted = false;
+      String? extractedDirectory;
       service = ImportService(
         importDirectory: '${directory.path}/imports',
         mediaDurationResolver: (_) async => 1,
+        onZipExtractionDirectoryCreated: (path) {
+          extractedDirectory = path;
+        },
         onZipWorkerStarted: () {
           workerStarted = true;
           cancellation.cancel();
           service.cancelActiveZipExtraction();
         },
       );
-      final beforeCancellation = await _zipTempDirectories();
 
       await expectLater(
         service.importPreview(
@@ -198,7 +201,8 @@ void main() {
       );
 
       expect(workerStarted, isTrue);
-      expect(await _zipTempDirectories(), beforeCancellation);
+      expect(extractedDirectory, isNotNull);
+      expect(await Directory(extractedDirectory!).exists(), isFalse);
       expect(await Directory('${directory.path}/imports').exists(), isFalse);
     },
   );
