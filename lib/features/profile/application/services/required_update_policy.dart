@@ -52,4 +52,19 @@ class RequiredUpdatePolicy {
         installedVersion: installedVersion,
         record: record,
       );
+
+  /// 只有本次响应不再要求强制更新，且后端明确撤销命中本地目标时，
+  /// 才允许远程解除。若响应同时携带新的强更，新的强更必须优先保留。
+  static bool shouldRevokeRequiredUpdate({
+    required AppVersion response,
+    required RequiredUpdateRecord record,
+  }) {
+    final revokedVersion = response.revokedRequiredVersion?.trim();
+    return !response.isForceUpdate &&
+        recordFor(response) == null &&
+        response.revokeRequiredUpdate &&
+        revokedVersion != null &&
+        revokedVersion.isNotEmpty &&
+        revokedVersion == record.requiredVersion;
+  }
 }

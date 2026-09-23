@@ -159,6 +159,9 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
       final result = await _sharedCheck();
       if (result case UpdateCheckSuccess(:final version)) {
         state = state.copyWith(hasUpdateAvailable: version.hasUpdate);
+        if (await _revokeRequiredUpdateIfRequested(version)) {
+          return;
+        }
         final requiredRecord = RequiredUpdatePolicy.recordFor(version);
         if (requiredRecord != null) {
           await _requiredUpdateStorage.save(requiredRecord);
@@ -221,12 +224,35 @@ class AppUpdateCoordinator extends _$AppUpdateCoordinator {
 
   Future<bool> _activateRequiredUpdate(UpdateCheckResult result) async {
     if (result is! UpdateCheckSuccess) return false;
+    await _revokeRequiredUpdateIfRequested(result.version);
     final requiredRecord = RequiredUpdatePolicy.recordFor(result.version);
     if (requiredRecord == null) return false;
     await _requiredUpdateStorage.save(requiredRecord);
     state = state.copyWith(
       hasUpdateAvailable: true,
       requiredUpdate: requiredRecord,
+    );
+    return true;
+  }
+
+  Future<bool> _revokeRequiredUpdateIfRequested(AppVersion response) async {
+    final record = state.requiredUpdate ?? await _requiredUpdateStorage.read();
+    if (record == null ||
+        !RequiredUpdatePolicy.shouldRevokeRequiredUpdate(
+          response: response,
+          record: record,
+        )) {
+      return false;
+    }
+
+    await _requiredUpdateStorage.clear();
+    state = AppUpdateUiState(
+      isManualChecking: state.isManualChecking,
+      hasUpdateAvailable: response.hasUpdate,
+    );
+    AppLogger().info(
+      '[AppUpdateCoordinator] revoked required update '
+      'requiredVersion=${record.requiredVersion}',
     );
     return true;
   }
