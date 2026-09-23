@@ -301,12 +301,23 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
     state = state.copyWith(
       zipPasswordCheckStatus: ZipPasswordCheckStatus.checking,
     );
-    final result = await (await _importService()).precheckZipPassword(
-      preview: preview,
-      password: password,
-    );
-    if (state.preview != preview || state.zipPassword != password) return;
-    state = state.copyWith(zipPasswordCheckStatus: result.status);
+    try {
+      final result = await (await _importService()).precheckZipPassword(
+        preview: preview,
+        password: password,
+      );
+      if (state.preview != preview || state.zipPassword != password) return;
+      state = state.copyWith(zipPasswordCheckStatus: result.status);
+    } catch (error) {
+      // A picker cache can disappear outside the app's control. Never leave
+      // the password UI in checking state: keep the preview actionable and
+      // tell the user to choose the archive again.
+      if (state.preview != preview || state.zipPassword != password) return;
+      state = state.copyWith(
+        zipPasswordCheckStatus: ZipPasswordCheckStatus.unchecked,
+        error: '压缩包已不可用，请重新选择',
+      );
+    }
   }
 
   void togglePreviewSelection(String path) {
@@ -473,7 +484,6 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
           _disposed ? _cachedImportService : await _importService();
       if (importSvc != null) {
         await importSvc.cleanupImportArtifacts(
-          preview: preview,
           extractedDir: outcome?.zipExtractedDir,
           coverStagingDir: coverStagingDir,
         );
@@ -828,7 +838,10 @@ class ImportProgressNotifier extends _$ImportProgressNotifier {
 
   /// 结果页按钮：清理封面暂存并重置状态。
   Future<void> finishImportSession() async {
-    await _cleanupImportTempArtifacts(coverStagingDir: state.coverStagingDir);
+    await _cleanupImportTempArtifacts(
+      preview: state.preview,
+      coverStagingDir: state.coverStagingDir,
+    );
     state = _importState(status: ImportStatus.idle);
   }
 
