@@ -123,7 +123,49 @@ curl http://127.0.0.1:8787/healthz
 
 强更门禁的解除条件与测试清单见 [Flutter测试规范与清单.md](Flutter测试规范与清单.md#27-强制登录和门禁)。
 
-## 3. 外部 Fixture 工具
+## 3. API Header 本地 mock：`scripts/api_header_mock_server.sh`
+
+用于在真机 Debug App 中查看本次接口改造实际生成的基础 header、请求关联 ID 和高风险 `X-Client-Ext`。服务只输出 header 白名单、`X-Client-Ext` 解码结果、请求路径、body 长度和凭证是否存在；**绝不输出** `satoken`、Cookie、Authorization、完整 query 或业务 body。
+
+它是 header 观察工具，不模拟完整业务数据模型。任意 `/api/*` 请求会返回最小成功响应，因此请求会被记录；页面后续若依赖具体业务 data，可能无法继续完成流程。需要观察某个高风险入口时，以服务终端已打印到该请求为准。
+
+先在一个终端启动 mock：
+
+```bash
+bash scripts/api_header_mock_server.sh
+
+# 可选：指定监听端口或地址
+bash scripts/api_header_mock_server.sh --host 127.0.0.1 --port 8788
+```
+
+再在另一个终端启动 Debug App：
+
+```bash
+bash scripts/omao.sh run \
+  --api-base-url http://127.0.0.1:8788/api
+```
+
+`--api-base-url` 仅向 Debug App 传入 `OMAO_API_BASE_URL` 与显式开关；Profile/Release 即使携带这些 define 也固定使用生产 API 地址。Android 传入 `127.0.0.1` 或 `localhost` 时，`omao.sh` 会自动执行 `adb reverse tcp:8788 tcp:8788`，完成设备环回地址到开发机本地端口的映射。使用局域网 IP 时不建立映射，需自行确保真机能访问该地址。
+
+服务输出示例：
+
+```text
+[api-header-mock] {"method":"POST","path":"/api/auth/v2/login",...,"headers":{"X-Device-Brand":"Xiaomi",...},"xClientExt":{"v":1,"mfr_os":"HyperOS"},"credentials":{"satokenPresent":false,...}}
+```
+
+验证顺序建议如下：
+
+1. 打开任意需要网络的页面，确认每次请求都有 `X-Device-*`、`X-App-*`、`X-Request-Id` 和 `X-Platform`。
+2. 触发登录、注册、实名认证、改密、注销、兑换码或绑定外设请求，确认 `xClientExt` 已解码为预期 JSON；无法识别 ROM、iOS 或采集超时时该字段应为 `null` 或缺失。
+3. 若要验证 `/clientErrorLogs`，额外透传 `--dart-define=OMAO_ENABLE_CLIENT_ERROR_LOGS=true`，并使用已有登录态；错误日志仅在存在会话 token 时发送。
+
+健康检查：
+
+```bash
+curl http://127.0.0.1:8788/healthz
+```
+
+## 4. 外部 Fixture 工具
 
 ### 3.1 管理和本地托管：`scripts/fixture.sh`
 
@@ -173,7 +215,7 @@ bash scripts/flutter_fixture_test.sh --reporter json
 
 该脚本会校验 Fixture 协议、根据测试范围确定所需槽、拉取缓存，并只运行带 `real-fixture` tag 的 Flutter 测试。
 
-## 4. Android Patrol 真机测试：`scripts/patrol_test.sh`
+## 5. Android Patrol 真机测试：`scripts/patrol_test.sh`
 
 脚本会根据 case matrix 选择用例，准备 fixture，构建/安装测试包，并将每个 Dart 用例作为独立 instrumentation 进程运行。首次使用：
 
@@ -195,7 +237,7 @@ bash scripts/patrol_test.sh
 
 `scripts/patrol_case_matrix.py` 与 `scripts/patrol_run_metadata.py` 是该脚本的内部辅助程序，通常不需要直接运行。
 
-## 5. iOS Unity / Flutter Bridge 排查 
+## 6. iOS Unity / Flutter Bridge 排查
 
 ### 5.1 实时系统日志：`scripts/debug_unity_flutter_bridge.sh` 
 
@@ -234,15 +276,16 @@ bash scripts/patch_unity_ios_internal_pinvoke.sh
 
 脚本会修改 `ios/Unity/Libraries/libil2cpp/vm/PlatformInvoke.cpp`，让 `__Internal` 和 `__InternalDynamic` 从当前进程解析符号；已修补时会安全退出。日常通过 `bash scripts/omao.sh` 在 macOS 上运行时会自动执行，无需手动重复运行。
 
-## 6. 内部构建辅助脚本 **一般不直接执行**
+## 7. 内部构建辅助脚本 **一般不直接执行**
 
 - `scripts/omao_build_lib.sh`：由 `omao.sh` 引入，提供配置、签名、构建产物命名等函数，**不直接执行**。
 - `scripts/update_mock_server.py`：由 `update_mock_server.sh` 包装；需要 Python 参数帮助时可运行 `python3 scripts/update_mock_server.py --help`。
+- `scripts/api_header_mock_server.py`：由 `api_header_mock_server.sh` 包装；需要 Python 参数帮助时可运行 `python3 scripts/api_header_mock_server.py --help`。
 
-## 7. 常用排查顺序
+## 8. 常用排查顺序
 
 1. `flutter devices` 确认真机/模拟器已连接。
-2. 如涉及更新门禁，先启动 `update_mock_server.sh`，再用 `omao.sh run --update-check-url ...` 安装 Debug App。
+2. 如涉及更新门禁，先启动 `update_mock_server.sh`，再用 `omao.sh run --update-check-url ...` 安装 Debug App；如需查看新 header，启动 `api_header_mock_server.sh` 并使用 `omao.sh run --api-base-url ...`。
 3. 访问 `/healthz`，确认 mock 服务可用；Android 仍无法访问时，检查 `adb reverse --list`。
 4. 如涉及 fixture，先执行 `fixture.sh verify`；真实数据测试再执行 `flutter_fixture_test.sh` 或 `patrol_test.sh`。
 5. iOS Unity bridge 问题优先跑实时日志脚本，再按需拉取 `bridge_diag.log`。

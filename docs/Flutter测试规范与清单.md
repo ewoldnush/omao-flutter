@@ -140,6 +140,8 @@ core.storage.media-path.legacy-resolves
 | `core.error.display-maps-known-error` | 已知异常映射为稳定、面向用户的错误提示文案；未知对象有固定兜底提示 | Domain | ✅ | 同上 |
 | `core.network.request.serializes-payload` | 请求方法、路径、查询参数和 JSON body 与 API 合同一致；空响应和非法 JSON 明确失败 | Client + fake HTTP | ✅ | `test/core/network/api_client_test.dart` |
 | `core.network.request-metadata.normalizes-contract-values` | 品牌、型号、版本等异常输入清除控制字符并按字段上限截断；非法 OS/终端类型及空构建号降级为 `unknown` | 输出契约 | ✅ | 同上 |
+| `core.network.api-base-url.allows-local-url-only-for-debug` | 显式启用时，Debug 构建接受合法的本地 HTTP/HTTPS API 根地址，并规范化尾部 `/`，用于 header mock 真机验证 | Endpoint 配置 | ✅ | `test/core/network/api_endpoints_test.dart` |
+| `core.network.api-base-url.release-ignores-local-and-invalid-url` | Profile/Release 构建或非法地址始终回退生产 API 根地址，`omao.sh build release` 不会连接本地 mock | Endpoint 配置 | ✅ | 同上 |
 | `core.network.logging.redacts-request-metadata-and-payload` | 请求日志仅输出安全路径、header 存在状态与 payload 结构；Authorization、Cookie、API key、风险扩展、query、请求/响应 body 中的敏感值和用户内容均不得出现 | Interceptor + fake logger | ✅ | `test/core/network/logging_interceptor_test.dart` |
 | `core.network.logging.redacts-form-data-and-error-response` | FormData、5xx 响应与 Dio 异常日志仅输出字段/条目数量和状态码，不输出验证码、密码、错误响应内容或 API key | Interceptor + fake logger | ✅ | 同上 |
 | `core.network.risk-context.omits-empty-header` | ROM/市场机型扩展信息均缺失时不生成 `X-Client-Ext`，避免将空 schema 作为设备画像上传 | Domain/输出契约 | ✅ | `test/core/network/client_risk_metadata_test.dart` |

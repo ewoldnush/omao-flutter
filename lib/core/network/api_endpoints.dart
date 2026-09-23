@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 class ApiEndpoints {
   ApiEndpoints._();
 
-  static const String baseUrl = 'https://app.erotouch.cn/api';
+  static const String productionBaseUrl = 'https://app.erotouch.cn/api';
 
   // Auth v2（参数走 JSON Body，与 /auth 下旧接口等价）
   static const String loginByCode = '/auth/v2/loginByCode';
@@ -73,6 +73,39 @@ class ApiEndpoints {
   static const bool _enableLocalUpdateCheckOverride = bool.fromEnvironment(
     'OMAO_ENABLE_LOCAL_UPDATE_CHECK_OVERRIDE',
   );
+  static const String _apiBaseUrlOverride = String.fromEnvironment(
+    'OMAO_API_BASE_URL',
+  );
+  static const bool _enableLocalApiBaseUrlOverride = bool.fromEnvironment(
+    'OMAO_ENABLE_LOCAL_API_BASE_URL_OVERRIDE',
+  );
+
+  /// Debug-only override for the complete API origin, used by the local header
+  /// mock. Release/Profile builds always retain [productionBaseUrl].
+  static String get baseUrl => resolveApiBaseUrl(
+    isDebugMode: kDebugMode,
+    localOverrideEnabled: _enableLocalApiBaseUrlOverride,
+    localOverrideUrl: _apiBaseUrlOverride,
+  );
+
+  @visibleForTesting
+  static String resolveApiBaseUrl({
+    required bool isDebugMode,
+    required bool localOverrideEnabled,
+    required String localOverrideUrl,
+  }) {
+    final override = localOverrideUrl.trim();
+    final uri = Uri.tryParse(override);
+    if (!isDebugMode ||
+        !localOverrideEnabled ||
+        uri == null ||
+        !uri.hasScheme ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return productionBaseUrl;
+    }
+    return override.replaceFirst(RegExp(r'/+$'), '');
+  }
 
   static String get checkUpdate {
     return resolveCheckUpdateUrl(

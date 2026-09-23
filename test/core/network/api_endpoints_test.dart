@@ -3,6 +3,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 
 void main() {
+  test('core.network.api-base-url.allows-local-url-only-for-debug', () {
+    expect(
+      ApiEndpoints.resolveApiBaseUrl(
+        isDebugMode: true,
+        localOverrideEnabled: true,
+        localOverrideUrl: 'http://127.0.0.1:8788/api/',
+      ),
+      'http://127.0.0.1:8788/api',
+    );
+  });
+
+  test('core.network.api-base-url.release-ignores-local-and-invalid-url', () {
+    expect(
+      ApiEndpoints.resolveApiBaseUrl(
+        isDebugMode: false,
+        localOverrideEnabled: true,
+        localOverrideUrl: 'http://127.0.0.1:8788/api',
+      ),
+      ApiEndpoints.productionBaseUrl,
+    );
+    expect(
+      ApiEndpoints.resolveApiBaseUrl(
+        isDebugMode: true,
+        localOverrideEnabled: true,
+        localOverrideUrl: 'not-a-url',
+      ),
+      ApiEndpoints.productionBaseUrl,
+    );
+  });
+
   test('core.network.update-check.respects-the-debug-url-define', () {
     const override = String.fromEnvironment('OMAO_UPDATE_CHECK_URL');
     const enabled = bool.fromEnvironment(

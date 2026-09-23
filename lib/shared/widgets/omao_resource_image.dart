@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -232,7 +232,7 @@ List<String> _buildDownloadCandidates(String raw) {
   }
 
   final encoded = Uri.encodeQueryComponent(value);
-  const base = ApiEndpoints.baseUrl;
+  final base = ApiEndpoints.baseUrl;
   final candidates = <String>[
     '$base/common/download?fileName=$encoded',
     '$base/common/download/resource?resource=$encoded',
@@ -279,7 +279,10 @@ bool _looksLikeImageBytes(Uint8List bytes) {
       bytes[3] == 0x47;
   final isJpeg = bytes[0] == 0xFF && bytes[1] == 0xD8;
   final isGif =
-      bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38;
+      bytes[0] == 0x47 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x38;
   final isWebp =
       bytes.length >= 12 &&
       bytes[0] == 0x52 &&
