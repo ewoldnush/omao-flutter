@@ -76,6 +76,85 @@ final waveformConfigSyncVersionProvider = StateProvider<int>((ref) => 0);
 /// same set of cards without presentation code having to know that set.
 final waveformConfigDataVersionProvider = StateProvider<int>((ref) => 0);
 
+/// The result is deliberately distinct from a successful initialization.
+/// Consumers may keep showing readable local rows after a catalog-content
+/// failure, but the failed state remains retryable and observable.
+enum ControllerCatalogInitializationResult { initialized, failed }
+
+/// Limits retry noise for deterministic historical-data conflicts while still
+/// allowing a repaired database to be retried after its storage epoch changes.
+class ControllerCatalogRetryGate {
+  ControllerCatalogRetryGate({
+    DateTime Function()? now,
+    this.retryDelay = const Duration(seconds: 30),
+  }) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
+  final Duration retryDelay;
+  int? _failedStorageEpoch;
+  String? _errorFingerprint;
+  DateTime? _failedAt;
+
+  bool shouldRetry(int storageEpoch) {
+    if (_failedStorageEpoch != storageEpoch || _failedAt == null) return true;
+    return _now().difference(_failedAt!) >= retryDelay;
+  }
+
+  void recordFailure(int storageEpoch, Object error) {
+    _failedStorageEpoch = storageEpoch;
+    _errorFingerprint = error.toString();
+    _failedAt = _now();
+  }
+
+  void recordSuccess(int storageEpoch) {
+    if (_failedStorageEpoch == storageEpoch) {
+      _failedStorageEpoch = null;
+      _errorFingerprint = null;
+      _failedAt = null;
+    }
+  }
+
+  String? get errorFingerprint => _errorFingerprint;
+}
+
+final controllerCatalogRetryGateProvider = Provider<ControllerCatalogRetryGate>(
+  (ref) => ControllerCatalogRetryGate(),
+);
+
+/// Initializes bundled official waveforms for one opened user database.
+///
+/// [userStorageEpochProvider] is a hard dependency: a login, account switch,
+/// or reopened user storage always gets a fresh attempt. Historical per-user
+/// data can violate a catalog invariant (for example, an official key saved
+/// under the wrong channel). That must not blank the controller page when the
+/// existing local rows are still readable, so content failures return
+/// [ControllerCatalogInitializationResult.failed] instead of escaping through
+/// the card providers. Database-schema initialization is outside this fallback
+/// and must have completed before [controllerRepositoryProvider] can exist.
+final controllerCatalogInitializationProvider =
+    FutureProvider<ControllerCatalogInitializationResult>((ref) async {
+      final storageEpoch = ref.watch(userStorageEpochProvider);
+      final repository = ref.watch(controllerRepositoryProvider);
+      final retryGate = ref.read(controllerCatalogRetryGateProvider);
+      try {
+        await repository.initializeOfficialCatalog();
+        retryGate.recordSuccess(storageEpoch);
+        return ControllerCatalogInitializationResult.initialized;
+      } on controller_data.OfficialCatalogDataConflictException catch (
+        error,
+        stackTrace
+      ) {
+        retryGate.recordFailure(storageEpoch, error);
+        AppLogger().warning(
+          '[ControllerCatalog] initialization failed '
+          '(storageEpoch=$storageEpoch); serving existing local configuration: '
+          '$error',
+        );
+        AppLogger().debug('$stackTrace');
+        return ControllerCatalogInitializationResult.failed;
+      }
+    });
+
 /// Starts waveform-config sync only after both account-session and its
 /// user-scoped storage are ready.  In particular, this provider must not read
 /// [controllerRepositoryProvider] while storage is still loading: auth is
@@ -131,9 +210,9 @@ final controllerSyncPresentationGateProvider =
 Future<List<Waveform>> waveforms(Ref ref) {
   ref.watch(waveformConfigDataVersionProvider);
   final repository = ref.watch(controllerRepositoryProvider);
-  return repository.initializeOfficialCatalog().then(
-    (_) => repository.getAllWaveforms(),
-  );
+  return ref
+      .watch(controllerCatalogInitializationProvider.future)
+      .then((_) => repository.getAllWaveforms());
 }
 
 /// Sync waveform presets from remote API, then refresh local provider.
@@ -187,9 +266,9 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
 Future<List<domain.FavoriteSlot>> favoriteSlots(Ref ref) {
   ref.watch(waveformConfigDataVersionProvider);
   final repository = ref.watch(controllerRepositoryProvider);
-  return repository.initializeOfficialCatalog().then(
-    (_) => repository.getAllFavoriteSlots(),
-  );
+  return ref
+      .watch(controllerCatalogInitializationProvider.future)
+      .then((_) => repository.getAllFavoriteSlots());
 }
 
 @riverpod

@@ -4,11 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_editing_session.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_sync_coordinator.dart';
+import 'package:omao_app/features/controller/data/bundled_official_waveform_catalog.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
+import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
 import '../../../support/test_database.dart';
@@ -16,6 +19,7 @@ import '../../../support/test_resources.dart';
 
 void main() {
   late TestResources resources;
+  late TestDatabase database;
   late ControllerRepositoryImpl repository;
   late ProviderContainer container;
   late SessionLifecycle lifecycle;
@@ -24,7 +28,7 @@ void main() {
 
   setUp(() async {
     resources = TestResources();
-    final database = resources.own(TestDatabase(), (value) => value.close());
+    database = resources.own(TestDatabase(), (value) => value.close());
     repository = ControllerRepositoryImpl(
       database.db.controllerDao,
       database.db.userDao,
@@ -52,6 +56,132 @@ void main() {
   });
 
   tearDown(() => resources.dispose());
+
+  test(
+    'controller.catalog-init.failure-serves-existing-local-configuration',
+    () async {
+      await database.db.customStatement('DELETE FROM favorite_slots');
+      await database.db.customStatement('DELETE FROM waveform_keyframes');
+      await database.db.customStatement('DELETE FROM waveforms');
+      final fallbackRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final bundled =
+          BundledOfficialWaveformCatalog.buildForChannel(
+            WaveformChannel.swing,
+          ).first;
+      await fallbackRepository.applyOfficialCatalogChanges([
+        OfficialWaveformChange.upsert(
+          bundled.copyWith(
+            channel: WaveformChannel.vibration,
+            contentRevision: null,
+          ),
+        ),
+      ]);
+      final malformed =
+          (await fallbackRepository.getWaveformsByChannel(
+            WaveformChannel.vibration,
+          )).single;
+      final slot = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: malformed.id,
+      );
+      await fallbackRepository.setFavoriteSlot(slot);
+      final fallbackContainer = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(fallbackRepository),
+        ],
+      );
+
+      final results = await Future.wait([
+        fallbackContainer.read(waveformsProvider.future),
+        fallbackContainer.read(favoriteSlotsProvider.future),
+      ]);
+      final waveforms = results[0] as List<Waveform>;
+      final slots = results[1] as List<FavoriteSlot>;
+
+      expect(
+        waveforms.singleWhere((waveform) => waveform.id == malformed.id),
+        malformed,
+      );
+      expect(slots, [slot]);
+      expect(
+        fallbackContainer
+            .read(controllerCatalogInitializationProvider)
+            .valueOrNull,
+        ControllerCatalogInitializationResult.failed,
+      );
+
+      // Reopening user storage (represented by its epoch) must not retain a
+      // failed catalog result forever. Once the historical row is repaired,
+      // the new attempt upgrades the bundled catalog normally.
+      await database.db.customStatement(
+        'UPDATE waveforms SET channel = ? WHERE id = ?',
+        [WaveformChannel.swing.name, malformed.id],
+      );
+      fallbackContainer.read(userStorageEpochProvider.notifier).state++;
+      expect(
+        await fallbackContainer.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        ControllerCatalogInitializationResult.initialized,
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-init.unexpected-database-error-is-not-downgraded',
+    () async {
+      await database.db.customStatement('DELETE FROM favorite_slots');
+      await database.db.customStatement('DELETE FROM waveform_keyframes');
+      await database.db.customStatement('DELETE FROM waveforms');
+      await database.db.customStatement('''
+        CREATE TRIGGER reject_catalog_waveform_insert
+        BEFORE INSERT ON waveforms
+        BEGIN
+          SELECT RAISE(ABORT, 'simulated database write failure');
+        END
+      ''');
+      final failingRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final failingContainer = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(failingRepository),
+        ],
+      );
+
+      await expectLater(
+        failingContainer.read(waveformsProvider.future),
+        throwsA(anything),
+      );
+      expect(
+        failingContainer.read(controllerCatalogInitializationProvider).hasError,
+        isTrue,
+      );
+    },
+  );
+
+  test('controller.catalog-init.retry-gate-backs-off-per-storage-epoch', () {
+    var now = DateTime(2026, 1, 1, 12);
+    final gate = ControllerCatalogRetryGate(
+      now: () => now,
+      retryDelay: const Duration(seconds: 30),
+    );
+
+    gate.recordFailure(3, StateError('same historical conflict'));
+    expect(gate.shouldRetry(3), isFalse);
+    expect(gate.shouldRetry(4), isTrue);
+
+    now = now.add(const Duration(seconds: 30));
+    expect(gate.shouldRetry(3), isTrue);
+    gate.recordSuccess(3);
+    expect(gate.shouldRetry(3), isTrue);
+  });
 
   test(
     'controller.config.data-version.cloud-apply-refreshes-providers',

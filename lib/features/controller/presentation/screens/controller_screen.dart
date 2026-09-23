@@ -8,6 +8,7 @@ import 'package:omao_app/core/router/route_names.dart';
 
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/storage/app_storage.dart';
+import '../../../../core/storage/user_storage_service.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_task_progress_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
@@ -72,6 +73,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
         return;
       }
       unawaited(_backgroundControlNotifier.disableSwitch());
+      _retryFailedCatalogInitializationIfAllowed();
     });
 
     ref.listenManual<ControllerConnectionFlowState>(
@@ -267,8 +269,26 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     if (state != AppLifecycleState.resumed || !mounted) {
       return;
     }
+    _retryFailedCatalogInitializationIfAllowed();
     unawaited(_offerPendingRemoteConfig());
     unawaited(_handleAppResumed());
+  }
+
+  void _retryFailedCatalogInitializationIfAllowed() {
+    // Do not re-run healthy catalog work when entering or returning to this
+    // page. A known historical-data conflict is retried only after its
+    // per-storage backoff window has elapsed.
+    if (ref.read(controllerCatalogInitializationProvider).valueOrNull !=
+        ControllerCatalogInitializationResult.failed) {
+      return;
+    }
+    final storageEpoch = ref.read(userStorageEpochProvider);
+    if (!ref
+        .read(controllerCatalogRetryGateProvider)
+        .shouldRetry(storageEpoch)) {
+      return;
+    }
+    ref.invalidate(controllerCatalogInitializationProvider);
   }
 
   Future<void> _handleAppResumed() async {

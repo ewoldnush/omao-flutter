@@ -281,6 +281,16 @@ void main() {
       await repository.setFavoriteSlot(
         slot.copyWith(waveformId: mismatched.id),
       );
+      final legacyBundled = BundledOfficialWaveformCatalog.buildForChannel(
+        WaveformChannel.swing,
+      ).firstWhere((waveform) => waveform.officialKey != bundled.officialKey);
+      await database.db.customStatement(
+        'INSERT INTO waveforms (name, channel, kind, official_key, is_built_in) '
+        'VALUES (\'${legacyBundled.name}\', \'swing\', \'official\', NULL, 1)',
+      );
+      final legacyBefore = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((waveform) => waveform.name == legacyBundled.name);
 
       await expectLater(
         repository.initializeOfficialCatalog(),
@@ -294,6 +304,11 @@ void main() {
       expect(after.officialKey, bundled.officialKey);
       expect(after.contentRevision, isNull);
       expect(after.keyframes, mismatched.keyframes);
+      expect(
+        (await repository.getWaveformById(legacyBefore.id))!.officialKey,
+        isNull,
+        reason: '预检失败不得留下此前旧记录的 officialKey 回填',
+      );
       expect(
         await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
         [slot.copyWith(waveformId: mismatched.id)],
