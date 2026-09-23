@@ -200,6 +200,122 @@ void main() {
     expect((await RequiredUpdateStorage().read())?.requiredVersion, '1.1.0');
   });
 
+  test(
+    'explicit-revoke-clears-only-the-matching-restored-required-update',
+    () async {
+      await RequiredUpdateStorage().save(_record);
+      final container = _container(
+        const AppVersion(
+          version: '1.0.0',
+          hasUpdate: false,
+          revokeRequiredUpdate: true,
+          revokedRequiredVersion: '1.1.0',
+        ),
+      );
+      addTearDown(container.dispose);
+
+      container.read(appUpdateCoordinatorProvider);
+      await _drainAsyncWork();
+      await container
+          .read(appUpdateCoordinatorProvider.notifier)
+          .refreshRequiredUpdate();
+
+      expect(
+        container.read(appUpdateCoordinatorProvider).requiredUpdate,
+        isNull,
+      );
+      expect(await RequiredUpdateStorage().read(), isNull);
+    },
+  );
+
+  test('mismatched-explicit-revoke-does-not-release-required-update', () async {
+    await RequiredUpdateStorage().save(_record);
+    final container = _container(
+      const AppVersion(
+        version: '1.0.0',
+        hasUpdate: false,
+        revokeRequiredUpdate: true,
+        revokedRequiredVersion: '1.1.1',
+      ),
+    );
+    addTearDown(container.dispose);
+
+    container.read(appUpdateCoordinatorProvider);
+    await _drainAsyncWork();
+    await container
+        .read(appUpdateCoordinatorProvider.notifier)
+        .refreshRequiredUpdate();
+
+    expect(
+      container
+          .read(appUpdateCoordinatorProvider)
+          .requiredUpdate
+          ?.requiredVersion,
+      '1.1.0',
+    );
+    expect((await RequiredUpdateStorage().read())?.requiredVersion, '1.1.0');
+  });
+
+  test('new-forced-update-takes-priority-over-matching-revoke', () async {
+    await RequiredUpdateStorage().save(_record);
+    final container = _container(
+      const AppVersion(
+        version: '1.0.0',
+        hasUpdate: true,
+        isForceUpdate: true,
+        latestVersion: '1.2.0',
+        revokeRequiredUpdate: true,
+        revokedRequiredVersion: '1.1.0',
+      ),
+    );
+    addTearDown(container.dispose);
+
+    container.read(appUpdateCoordinatorProvider);
+    await _drainAsyncWork();
+    await container
+        .read(appUpdateCoordinatorProvider.notifier)
+        .refreshRequiredUpdate();
+
+    expect(
+      container
+          .read(appUpdateCoordinatorProvider)
+          .requiredUpdate
+          ?.requiredVersion,
+      '1.2.0',
+    );
+    expect((await RequiredUpdateStorage().read())?.requiredVersion, '1.2.0');
+  });
+
+  test('minimum-version-update-takes-priority-over-matching-revoke', () async {
+    await RequiredUpdateStorage().save(_record);
+    final container = _container(
+      const AppVersion(
+        version: '1.0.0',
+        hasUpdate: true,
+        latestVersion: '1.3.0',
+        minSupportedVersion: '1.2.0',
+        revokeRequiredUpdate: true,
+        revokedRequiredVersion: '1.1.0',
+      ),
+    );
+    addTearDown(container.dispose);
+
+    container.read(appUpdateCoordinatorProvider);
+    await _drainAsyncWork();
+    await container
+        .read(appUpdateCoordinatorProvider.notifier)
+        .refreshRequiredUpdate();
+
+    expect(
+      container
+          .read(appUpdateCoordinatorProvider)
+          .requiredUpdate
+          ?.requiredVersion,
+      '1.2.0',
+    );
+    expect((await RequiredUpdateStorage().read())?.requiredVersion, '1.2.0');
+  });
+
   testWidgets('cancelled-manual-check-still-activates-forced-update', (
     tester,
   ) async {

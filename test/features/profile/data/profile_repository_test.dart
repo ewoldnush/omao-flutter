@@ -321,6 +321,50 @@ void main() {
       expect(version.minSupportedVersion, isNull);
     });
 
+    test('maps-explicit-required-update-revoke-fields', () async {
+      final adapter = RecordingHttpAdapter(
+        (_) => _jsonResponse({
+          'code': 200,
+          'data': {
+            'latestVersion': '1.2.4',
+            'hasUpdate': false,
+            'forceUpdate': false,
+            'revokeRequiredUpdate': true,
+            'revokedRequiredVersion': '1.2.3',
+          },
+        }),
+      );
+
+      final result = await _repository(adapter).checkForUpdate();
+
+      expect(result, isA<UpdateCheckSuccess>());
+      final version = (result as UpdateCheckSuccess).version;
+      expect(version.forceUpdateDirective, isFalse);
+      expect(version.revokeRequiredUpdate, isTrue);
+      expect(version.revokedRequiredVersion, '1.2.3');
+    });
+
+    test('ignores-invalid-explicit-required-update-revoke-fields', () async {
+      final adapter = RecordingHttpAdapter(
+        (_) => _jsonResponse({
+          'code': 200,
+          'data': {
+            'latestVersion': '1.2.4',
+            'hasUpdate': false,
+            'revokeRequiredUpdate': 'true',
+            'revokedRequiredVersion': 123,
+          },
+        }),
+      );
+
+      final result = await _repository(adapter).checkForUpdate();
+
+      expect(result, isA<UpdateCheckSuccess>());
+      final version = (result as UpdateCheckSuccess).version;
+      expect(version.revokeRequiredUpdate, isFalse);
+      expect(version.revokedRequiredVersion, isNull);
+    });
+
     test(
       'falls-back-to-local-version-comparison-when-has-update-is-missing',
       () async {

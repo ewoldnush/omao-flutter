@@ -389,7 +389,13 @@ class ProfileRepositoryImpl implements ProfileRepository {
         );
         final hasUpdate =
             _readStrictBoolean(data, 'hasUpdate') ?? calculatedHasUpdate;
-        final isForceUpdate = _readStrictBoolean(data, 'forceUpdate') ?? false;
+        final forceUpdateDirective = _readStrictBoolean(data, 'forceUpdate');
+        final isForceUpdate = forceUpdateDirective ?? false;
+        final revokeRequiredUpdate =
+            _readStrictBoolean(data, 'revokeRequiredUpdate') ?? false;
+        final revokedRequiredVersion = _readStrictOptionalString(
+          data['revokedRequiredVersion'],
+        );
         final minSupportedVersion = _normalizeOptionalString(
           data['minSupportedVersion'],
         );
@@ -397,6 +403,8 @@ class ProfileRepositoryImpl implements ProfileRepository {
           '[Profile] checkForUpdate: platform=${_resolveUpdatePlatform()}, '
           'current=$currentVersion, latest=$latestVersion, '
           'hasUpdate=$hasUpdate, forceUpdate=$isForceUpdate, '
+          'revokeRequiredUpdate=$revokeRequiredUpdate, '
+          'revokedRequiredVersion=$revokedRequiredVersion, '
           'minSupportedVersion=$minSupportedVersion, downloadUrl=$downloadUrl, '
           'appStoreUrl=$appStoreUrl',
         );
@@ -406,6 +414,9 @@ class ProfileRepositoryImpl implements ProfileRepository {
             buildNumber: installedVersion.buildNumber,
             hasUpdate: hasUpdate,
             isForceUpdate: isForceUpdate,
+            forceUpdateDirective: forceUpdateDirective,
+            revokeRequiredUpdate: revokeRequiredUpdate,
+            revokedRequiredVersion: revokedRequiredVersion,
             latestVersion: latestVersion,
             minSupportedVersion: minSupportedVersion,
             downloadUrl: downloadUrl,
@@ -466,6 +477,20 @@ class ProfileRepositoryImpl implements ProfileRepository {
     }
     AppLogger().warning('[Profile] checkForUpdate ignored non-boolean $field');
     return null;
+  }
+
+  String? _readStrictOptionalString(Object? value) {
+    if (value is! String) {
+      if (value != null) {
+        AppLogger().warning(
+          '[Profile] checkForUpdate ignored non-string '
+          'revokedRequiredVersion',
+        );
+      }
+      return null;
+    }
+    final normalized = value.trim();
+    return normalized.isEmpty ? null : normalized;
   }
 
   @override

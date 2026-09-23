@@ -33,6 +33,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--latest-version", default="99.0.0", help="latestVersion")
     parser.add_argument("--has-update", type=parse_bool, default=True, help="hasUpdate")
     parser.add_argument("--force-update", type=parse_bool, default=True, help="forceUpdate")
+    parser.add_argument(
+        "--revoke-required-update",
+        type=parse_bool,
+        default=False,
+        help="revokeRequiredUpdate；仅 true 表示撤销本地强更门禁",
+    )
+    parser.add_argument(
+        "--revoked-required-version",
+        default="",
+        help="revokedRequiredVersion；必须精确匹配客户端本地 requiredVersion",
+    )
     parser.add_argument("--min-supported-version", default="", help="minSupportedVersion；留空不返回")
     parser.add_argument("--download-url", default="", help="Android APK 下载 URL；留空返回 null")
     parser.add_argument("--app-store-url", default="", help="iOS App Store URL；留空返回 null")
@@ -48,6 +59,8 @@ def main() -> None:
         "appStoreUrl": optional_string(args.app_store_url),
         "changelog": optional_string(args.changelog),
         "forceUpdate": args.force_update,
+        "revokeRequiredUpdate": args.revoke_required_update,
+        "revokedRequiredVersion": optional_string(args.revoked_required_version),
         "hasUpdate": args.has_update,
     }
     min_supported_version = optional_string(args.min_supported_version)
