@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
+import '../../../../shared/widgets/omao_page_background.dart';
 import '../../application/services/app_update_download_service.dart';
 import '../../application/services/required_update_storage.dart';
 import '../../domain/models/app_version.dart';
@@ -62,60 +64,108 @@ class _ForceUpdateGateState extends State<ForceUpdateGate> {
     return PopScope(
       canPop: false,
       child: Material(
-        color: const Color(0xFFF8F6FC),
-        child: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    '需要更新应用',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    '当前版本暂不支持继续使用，请更新至 v${widget.record.latestVersion}。',
-                    textAlign: TextAlign.center,
-                  ),
-                  if (changelog != null && changelog.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(changelog, textAlign: TextAlign.center),
-                  ],
-                  const SizedBox(height: 28),
-                  if (_downloadState.phase ==
-                      AppUpdateDownloadPhase.downloading) ...[
-                    LinearProgressIndicator(value: _downloadState.progress),
-                    const SizedBox(height: 8),
-                    Text(_progressText()),
-                    const SizedBox(height: 16),
-                  ] else if (_downloadState.message case final message?) ...[
-                    Text(
-                      message,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Color(0xFFB3261E)),
+        color: Colors.transparent,
+        child: OmaoPageBackground(
+          child: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(32),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.82),
+                      borderRadius: BorderRadius.circular(AppRadii.lg),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.72),
+                      ),
+                      boxShadow: AppShadows.soft(color: AppColors.primary),
                     ),
-                    const SizedBox(height: 16),
-                  ] else if (_downloadState.phase ==
-                      AppUpdateDownloadPhase.installing) ...[
-                    const CircularProgressIndicator(),
-                    const SizedBox(height: 8),
-                    const Text('正在打开安装程序…'),
-                    const SizedBox(height: 16),
-                  ],
-                  SizedBox(
-                    width: 180,
-                    child: OmaoDialogActionButton(
-                      label: _buttonLabel(),
-                      filled: true,
-                      enabled:
-                          _downloadState.phase !=
-                          AppUpdateDownloadPhase.downloading,
-                      onTap: () => _startUpdate(context, info),
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            '需要更新应用',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            '当前版本暂不支持继续使用，请更新至 v${widget.record.latestVersion}。',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              height: 1.5,
+                            ),
+                          ),
+                          if (changelog != null && changelog.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              changelog,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: AppColors.textSecondary,
+                                height: 1.5,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 28),
+                          if (_downloadState.phase ==
+                              AppUpdateDownloadPhase.downloading) ...[
+                            LinearProgressIndicator(
+                              value: _downloadState.progress,
+                              color: AppColors.primary,
+                              backgroundColor: AppColors.primary.withValues(
+                                alpha: 0.16,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _progressText(),
+                              style: const TextStyle(color: AppColors.primary),
+                            ),
+                            const SizedBox(height: 16),
+                          ] else if (_downloadState.message
+                              case final message?) ...[
+                            Text(
+                              message,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: AppColors.error),
+                            ),
+                            const SizedBox(height: 16),
+                          ] else if (_downloadState.phase ==
+                              AppUpdateDownloadPhase.installing) ...[
+                            const CircularProgressIndicator(
+                              color: AppColors.primary,
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              '正在打开安装程序…',
+                              style: TextStyle(color: AppColors.primary),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                          SizedBox(
+                            width: 180,
+                            child: OmaoDialogActionButton(
+                              label: _buttonLabel(),
+                              filled: true,
+                              enabled:
+                                  _downloadState.phase !=
+                                  AppUpdateDownloadPhase.downloading,
+                              onTap: () => _startUpdate(context, info),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),

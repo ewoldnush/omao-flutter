@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/theme/app_colors.dart';
 import 'package:omao_app/features/profile/application/services/app_update_download_service.dart';
 import 'package:omao_app/features/profile/application/services/required_update_storage.dart';
-import 'package:omao_app/features/profile/presentation/widgets/force_update_gate.dart';
 import 'package:omao_app/features/profile/domain/models/app_version.dart';
+import 'package:omao_app/features/profile/presentation/widgets/force_update_gate.dart';
+import 'package:omao_app/shared/widgets/omao_page_background.dart';
 
 void main() {
   testWidgets('cannot-be-dismissed-with-system-back', (tester) async {
@@ -28,6 +30,18 @@ void main() {
 
     expect(find.text('需要更新应用'), findsOneWidget);
     expect(find.text('立即更新'), findsOneWidget);
+  });
+
+  testWidgets('uses-home-background-and-brand-colors', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: ForceUpdateGate(record: _record)),
+    );
+
+    expect(find.byType(OmaoPageBackground), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('需要更新应用')).style?.color,
+      AppColors.primary,
+    );
   });
 
   testWidgets('blocks-taps-from-reaching-the-underlying-app', (tester) async {
