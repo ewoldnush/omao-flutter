@@ -62,6 +62,7 @@ class ApiEndpoints {
   static const String updateNickname = '/userAccounts/updateUserName';
   static const String updateAvatar = '/user/avatar';
   static const String feedback = '/userFeedbacks';
+  static const String clientErrorLogs = '/clientErrorLogs';
 
   /// 仅供真机调试覆盖更新检查地址；未传时始终使用生产 API。
   ///

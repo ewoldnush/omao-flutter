@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app.dart';
+import 'core/error/client_error_reporter.dart';
 import 'core/storage/app_storage.dart';
 import 'features/controller/application/providers/controller_providers.dart';
 import 'features/controller/domain/models/device_binding.dart';
@@ -15,23 +18,32 @@ import 'features/controller/domain/models/device_binding.dart';
 /// connection; BLE-dependent controls remain governed by the real connection
 /// state.
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  AppStorage.init();
-  SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-  ]);
-  runApp(
-    ProviderScope(
-      overrides: [
-        activeDeviceBindingProvider.overrideWith(
-          (ref) async => DeviceBinding(
-            deviceId: 'debug-controller-device',
-            deviceName: 'Debug OMAO',
-            boundAt: DateTime.fromMillisecondsSinceEpoch(0),
-          ),
+  runZonedGuarded(
+    () {
+      WidgetsFlutterBinding.ensureInitialized();
+      ClientErrorReporter.install();
+      AppStorage.init();
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+      runApp(
+        ProviderScope(
+          overrides: [
+            activeDeviceBindingProvider.overrideWith(
+              (ref) async => DeviceBinding(
+                deviceId: 'debug-controller-device',
+                deviceName: 'Debug OMAO',
+                boundAt: DateTime.fromMillisecondsSinceEpoch(0),
+              ),
+            ),
+          ],
+          child: const OmaoApp(),
         ),
-      ],
-      child: const OmaoApp(),
-    ),
+      );
+    },
+    (error, stackTrace) {
+      ClientErrorReporter.reportUncaught(error, stackTrace);
+      FlutterError.presentError(
+        FlutterErrorDetails(exception: error, stack: stackTrace),
+      );
+    },
   );
 }

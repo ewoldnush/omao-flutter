@@ -170,7 +170,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'newPwd': nextValue,
           'confirmPassword': nextValue,
         },
-        options: request.takeOptions(),
+        options: ApiClient.withClientRiskMetadata(request.takeOptions()),
       );
       _ensurePasswordChangeSuccess(json);
     } on DioException catch (e) {
@@ -229,7 +229,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
           'code': codeValue,
           'newPwd': passwordValue,
         },
-        options: request.takeOptions(),
+        options: ApiClient.withClientRiskMetadata(request.takeOptions()),
       );
       _ensurePasswordChangeSuccess(json);
     } on DioException catch (e) {
@@ -262,6 +262,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
     final json = await _apiClient.post(
       ApiEndpoints.forgotPwdSendCode,
       data: {'mobile': phoneValue},
+      options: ApiClient.withClientRiskMetadata(null),
     );
     final code = json['code'] as int?;
     final msg = '${json['message'] ?? json['msg'] ?? ''}'.trim();
@@ -290,6 +291,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
       final json = await _apiClient.post(
         ApiEndpoints.sendCancelCode,
         data: await _buildSimpleCancelPayload(mobile: phoneValue),
+        options: ApiClient.withClientRiskMetadata(null),
       );
       ensureApiSuccess(json, fallbackMessage: '验证码发送失败');
     } on DioException catch (error) {
@@ -520,7 +522,7 @@ class ProfileRepositoryImpl implements ProfileRepository {
       final json = await _apiClient.post(
         ApiEndpoints.deactivateAccount,
         data: payload,
-        options: request.takeOptions(),
+        options: ApiClient.withClientRiskMetadata(request.takeOptions()),
       );
       ensureApiSuccess(json, fallbackMessage: '注销失败，请重试');
     } on DioException catch (error) {

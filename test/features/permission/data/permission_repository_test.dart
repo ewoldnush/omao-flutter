@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/network/client_risk_metadata.dart';
 import 'package:omao_app/features/permission/data/permission_repository_impl.dart';
 import 'package:omao_app/features/permission/domain/models/permission_code.dart';
 
@@ -26,6 +27,7 @@ void main() {
         'voucherCode': ' CODE-123 ',
         'deviceSerialNumber': 'SN-9',
       });
+      expect(request.extra[clientRiskMetadataExtraKey], isTrue);
     });
 
     test('omits-empty-device-serial-number', () async {
@@ -135,6 +137,7 @@ void main() {
         'deviceSn': 'SN-9',
         'omaoId': 'omao-1',
       });
+      expect(adapter.requests.single.extra[clientRiskMetadataExtraKey], isTrue);
     });
   });
 }

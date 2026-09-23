@@ -74,6 +74,7 @@ class MainActivity : AudioServiceActivity() {
         AudioAnalysisHost.attach(messenger = messenger)
         MediaStoreHost.attach(messenger = messenger, activity = this)
         BackgroundControlHost.attach(messenger = messenger, activity = this)
+        RiskDeviceMetadataHost.attach(messenger = messenger)
     }
 
     override fun onResume() {

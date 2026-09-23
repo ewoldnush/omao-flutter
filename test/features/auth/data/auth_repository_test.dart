@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/network/client_risk_metadata.dart';
 import 'package:omao_app/core/network/interceptors/auth_interceptor.dart';
 import 'package:omao_app/core/session/account_security_operation_scope.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -31,6 +32,12 @@ void main() {
       expect(adapter.requests[0].data, {'mobile': '13812345678'});
       expect(adapter.requests[1].path, '/auth/v2/sendRegisterCode');
       expect(adapter.requests[1].data, {'mobile': '13912345678'});
+      expect(
+        adapter.requests.map(
+          (request) => request.extra[clientRiskMetadataExtraKey],
+        ),
+        [true, true],
+      );
     });
 
     test('auth.login.repository.persists-token-and-user-id', () async {
@@ -57,6 +64,7 @@ void main() {
         'mobile': '13812345678',
         'code': '123456',
       });
+      expect(adapter.requests.single.extra[clientRiskMetadataExtraKey], isTrue);
     });
 
     test('auth.register.success.requires-token-and-id', () async {
@@ -87,6 +95,7 @@ void main() {
         'password': 'password-1',
         'veryPassword': 'password-1',
       });
+      expect(adapter.requests.single.extra[clientRiskMetadataExtraKey], isTrue);
     });
 
     test('auth.register.rejects-a-response-without-token-or-user-id', () async {

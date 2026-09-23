@@ -139,6 +139,18 @@ core.storage.media-path.legacy-resolves
 | `core.network.error.maps-omao-exception` | HTTP 超时、服务端 msg、业务 code 与未知异常统一转换为可展示的应用错误 | Client/Domain | ✅ | `test/core/error/omao_exception_test.dart` |
 | `core.error.display-maps-known-error` | 已知异常映射为稳定、面向用户的错误提示文案；未知对象有固定兜底提示 | Domain | ✅ | 同上 |
 | `core.network.request.serializes-payload` | 请求方法、路径、查询参数和 JSON body 与 API 合同一致；空响应和非法 JSON 明确失败 | Client + fake HTTP | ✅ | `test/core/network/api_client_test.dart` |
+| `core.network.request-metadata.normalizes-contract-values` | 品牌、型号、版本等异常输入清除控制字符并按字段上限截断；非法 OS/终端类型及空构建号降级为 `unknown` | 输出契约 | ✅ | 同上 |
+| `core.network.logging.redacts-request-metadata-and-payload` | 请求日志仅输出安全路径、header 存在状态与 payload 结构；Authorization、Cookie、API key、风险扩展、query、请求/响应 body 中的敏感值和用户内容均不得出现 | Interceptor + fake logger | ✅ | `test/core/network/logging_interceptor_test.dart` |
+| `core.network.logging.redacts-form-data-and-error-response` | FormData、5xx 响应与 Dio 异常日志仅输出字段/条目数量和状态码，不输出验证码、密码、错误响应内容或 API key | Interceptor + fake logger | ✅ | 同上 |
+| `core.network.risk-context.omits-empty-header` | ROM/市场机型扩展信息均缺失时不生成 `X-Client-Ext`，避免将空 schema 作为设备画像上传 | Domain/输出契约 | ✅ | `test/core/network/client_risk_metadata_test.dart` |
+| `core.network.risk-context.encodes-allowlisted-fields` | 风险扩展仅保留白名单字段，清除控制字符、截断超长值，并编码为无 `=` 填充的 Base64URL JSON | Domain/输出契约 | ✅ | 同上 |
+| `core.diagnostics.error-log.deduplicates-repeated-failure` | 同一进程内同类重复异常只上报一次，避免错误风暴影响日志链路 | Service + fake HTTP | ✅ | 同上 |
+| `core.diagnostics.error-log.never-inspects-error-to-string` | 自动日志生成摘要和去重指纹时不得调用异常实例的 `toString()`；即使自定义异常的该方法抛错，也不会产生新的未捕获异常或递归上报 | Service + fake HTTP | ✅ | 同上 |
+| `core.diagnostics.error-log.network-failure-is-contained` | 错误日志请求超时、5xx 或网络失败被吞掉，不冒泡到 Flutter 错误路径、不触发登出且不产生递归上报 | Service + fake HTTP | ✅ | `test/core/error/client_error_reporter_test.dart` |
+| `core.diagnostics.error-log.caps-reports-per-launch` | 同一进程超过 5 个不同异常类型后不再发送；相同事件类型和异常类型仍只发送一次 | Service + fake HTTP | ✅ | 同上 |
+| `core.diagnostics.error-log.omits-untrusted-error-content` | 自动错误日志不得上传异常原文或任意 stack 文本；JSON 形式的 Authorization/Cookie、Bearer token、URL 参数、文件路径、身份证号及任意用户内容均不会进入 body，只保留固定异常摘要和允许格式的栈帧 | Service/输出契约 + fake HTTP | ✅ | 同上 |
+| `core.diagnostics.error-log.disabled-does-not-install-reporting` | 未设置 `OMAO_ENABLE_CLIENT_ERROR_LOGS=true` 时不安装全局上报 handler、不创建错误日志网络请求；开启后才注册 handler | Service + feature-gate seam | ✅ | `test/core/error/client_error_reporter_test.dart` |
+| `core.diagnostics.error-log.uncaught-errors-report-without-blocking-ui` | Flutter 框架异常、平台未捕获异常和 Zone 未捕获异常均交由上报器处理，同时保持原有错误呈现；上报 Future 不阻塞 UI | Service + fake reporter | ✅ | `test/core/error/client_error_reporter_test.dart` |
 | `core.router.startup.resolves-route` | 登录态变化后，受保护页、认证页和注册/协议/隐私例外进入预期 Flutter 路由 | Router/Widget + Riverpod harness | ✅ | `test/core/router/app_router_test.dart` |
 | `core.router.unknown-in-app.retains-current-route` | App 内部导航到非法或不存在的路由时，保留当前有效页面，不进入默认错误页 | Router/Widget + Riverpod harness | ✅ | 同上 |
 | `core.startup.unity-prewarm.degrades-silently` | Unity 启动预热失败后静默降级，不阻断登录/主页流程，也不对未进入剧情的用户显示错误 | Widget + mock channel | ✅ | `test/core/startup/startup_failure_recovery_test.dart` |
@@ -301,8 +313,7 @@ core.storage.media-path.legacy-resolves
 | `controller.config.remote-failure-falls-back-to-local-config` | 双频道远程请求均失败时，以各自离线官方目录恢复本地常用配置 | Provider + fake API + 内存 Drift | ✅ | `test/features/controller/application/controller_waveform_sync_test.dart` |
 
 
-
-### 2.4 网络
+### 2.4.1 网络基础测试
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -328,6 +339,30 @@ core.storage.media-path.legacy-resolves
 
 重试与取消尚未登记为测试合同：当前 `ApiClient` 未定义重试条件、次数、退避、POST 幂等性或取消语义。产品策略明确并实现为可注入能力后，再登记次数、退避和取消无副作用用例。
 
+
+### 2.4.2 服务端接口测试
+
+本节登记 HTTP 请求/响应协议、预发联调和灰度验收；基础或组件测试保留在“2.1 Core 覆盖”。`⏸️` 项不计入 `flutter test` 覆盖率，不能因客户端单测通过而跳过。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.network.request-metadata.enriches-basic-and-risk-headers` | 普通请求统一携带基础设备/App header 与一次性请求关联 ID；显式标记的高风险请求额外携带 Base64URL 风险扩展，普通请求不得携带该扩展 | HTTP 输出契约 + fake HTTP | ✅ | `test/core/network/app_metadata_interceptor_test.dart` |
+| `core.network.risk-context.high-risk-paths-carry-header` | 登录/注册及验证码、实名认证、改密/找回密码、注销、兑换码、绑定外设的真实 repository 请求均显式标记并最终携带风险扩展；当前已覆盖代表性路径，剩余路径待补齐 | Repository + fake HTTP | 🟡 | `test/features/auth/data/auth_repository_test.dart`、`test/features/profile/data/profile_repository_test.dart`、`test/features/permission/data/permission_repository_test.dart` |
+| `device.history.connection.omits-risk-context` | 与绑定外设共用 `/userDevices` 的设备连接历史上报不得携带 `X-Client-Ext`，防止按 URL 误判为高风险操作 | Repository + fake HTTP | ✅ | `test/features/device/data/device_history_repository_test.dart` |
+| `core.diagnostics.error-log.sends-sanitized-context` | 自动错误日志向独立端点发送版本、设备和屏幕诊断上下文；密码、token、手机号等敏感值必须脱敏 | HTTP 输出契约 + fake HTTP | ✅ | `test/core/error/client_error_reporter_test.dart` |
+| `core.diagnostics.error-log.skips-anonymous-or-invalid-session` | 自动错误日志在匿名、空会话、损坏 token 或凭证读取失败时不创建网络请求，不消耗上报配额 | HTTP 输出契约 + fake HTTP | ✅ | 同上 |
+| `core.diagnostics.error-log.attaches-current-session-credentials` | 自动错误日志请求显式携带当前 `satoken` 和 Cookie，但不接入会触发登出的通用认证拦截器 | HTTP 输出契约 + fake HTTP | ✅ | 同上 |
+| `core.network.contract.server-parses-all-header-variants` | 后端对基础 header、空/合法/非法/未知版本/超长 `X-Client-Ext` 分别规范化、忽略或记录 `risk_ext_invalid`，主业务结果不受非法扩展影响 | 后端集成测试 | ⏸️ | 后端 CI |
+| `core.diagnostics.error-log.server-validates-retention-and-redaction` | 后端拒绝超长或非法错误 body，二次脱敏敏感字段，限制查询权限并按 30 天自动删除；网关访问日志不记录完整 body/header | 后端集成测试 + 存储审计 | ⏸️ | 后端 CI / 数据治理任务 |
+| `core.diagnostics.error-log.server-authenticates-and-rate-limits` | 后端拒绝匿名/失效会话日志；按账号、IP、设备上下文和错误指纹限流、采样、去重；超限不会写入日志或影响业务请求 | 后端集成测试 + 压测 | ⏸️ | 后端 CI / 网关限流配置 |
+| `core.network.rollout.correlates-request-id-end-to-end` | 预发环境响应回传同一 `X-Request-Id`，并可通过该 ID 关联风险扩展解析状态与错误日志接收结果 | 预发端到端 + 抓包 | ⏸️ | 预发环境 / 后端监控 |
+| `core.network.rollout.progresses-without-business-regression` | 1%→5%→20%→50%→100% 灰度期间，解析失败率、认证/改密/注销成功率、验证码挑战率与人工复核误伤率均不越过预设阈值；异常时可关闭规则并恢复仅观测 | 生产灰度验收 | ⏸️ | 发布平台 / 监控看板 / 安全复核 |
+| `core.network.request-metadata.preserves-caller-request-id` | 调用方已提供 `X-Request-Id` 时必须原样透传；未提供时才生成单次 UUID，且不得持久化为设备标识 | Client + fake HTTP | ✅ | `test/core/network/app_metadata_interceptor_test.dart` |
+| `core.network.request-metadata.collection-failure-degrades` | `PackageInfo`、设备信息或扩展信息采集抛错时，普通业务请求仍可继续；基础字段按约定降级为 `unknown`，高风险扩展不发送 | Client + fake HTTP | ✅ | 同上 |
+| `core.network.request-metadata.collection-timeout-degrades-without-blocking-requests` | PackageInfo 或设备平台调用永不返回时，基础请求在 300ms 采集上限后仍会发出并使用 `unknown`；超时降级结果被缓存，后续请求不重复等待或重复调用平台通道 | Client + fake HTTP + pending Future | ✅ | 同上 |
+| `core.network.request-metadata.caches-process-stable-values` | 同一进程的连续请求只读取一次 App、设备和 ROM 元数据，后续请求复用缓存但各自有新的请求关联 ID | Client + fake HTTP + call counter | ✅ | 同上 |
+| `core.network.risk-context.collector-failure-omits-header` | Android ROM 原生通道抛错、返回非字符串或空 map 时，安全降级为不发送 `X-Client-Ext` | Adapter + mock MethodChannel | ✅ | `test/core/network/client_risk_metadata_test.dart` |
+| `core.network.risk-context.collector-timeout-omits-header` | Android ROM 原生通道永不返回时，采集器在 300ms 上限后降级为空扩展；高风险请求仍按时发出且不带 `X-Client-Ext` | Adapter + pending Future + fake HTTP | ✅ | `test/core/network/client_risk_metadata_test.dart`、`test/core/network/app_metadata_interceptor_test.dart` |
 
 ### 2.5 存储
 
@@ -375,6 +410,8 @@ core.storage.media-path.legacy-resolves
 |---|---|---|---|---|
 | `core.platform.native.prewarm.failure-degrades` | `tryInitUnityEngine` 遇到 `PlatformException` 或 `MissingPluginException` 返回 false，不阻断启动 | Adapter + mock channel | ✅ | `test/core/platform/native_bridge_test.dart` |
 | `core.platform.native.lifecycle.serializes-methods` | `switchToUnity`、`switchToFlutter`、`initUnityEngine`、`destroyUnityEngine` 分别调用既定方法名、无多余参数，成功空返回可完成 | Adapter + mock channel | ✅ | 同上 |
+| `core.platform.risk-metadata.native-collector.degrades-on-unsupported-rom` | Android 真机/原生测试验证白名单 `getprop` 读取；不支持 ROM、命令失败或字段为空时返回空 map，不读取唯一设备标识 | Android 原生测试 + 真机回归 | ⏸️ | `android/app/src/main/kotlin/com/erotouch/omao/RiskDeviceMetadataHost.kt` |
+| `core.platform.risk-metadata.ios-omits-header` | iOS 真机验证高风险请求不读取 ROM/市场机型，也不会生成 `X-Client-Ext`；基础 header 仍可用 | iOS 真机回归 + 抓包 | ⏸️ | `ios/`、真机回归 |
 | `core.platform.unity-message.roundtrips-json` | `UnityMessage` JSON 序列化/反序列化合同稳定，type 与 data 字段不丢失 | Domain | ✅ | `test/core/platform/unity_message_test.dart` |
 | `core.platform.unity-bridge.send.serializes-and-contains-failure` | `sendToUnity` 发送完整 JSON payload；`PlatformException` 或 `MissingPluginException` 不向调用方传播 | Adapter + mock channel | ✅ | `test/core/platform/unity_bridge_test.dart` |
 | `core.platform.unity-bridge.inbound.parses-and-ignores-invalid` | `onUnityMessage` 解析合法 JSON；畸形 JSON、非字符串参数和未知 channel 方法不发出错误事件 | Adapter + mock channel | ✅ | 同上 |

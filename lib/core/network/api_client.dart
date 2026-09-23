@@ -7,6 +7,7 @@ import '../../features/auth/application/providers/auth_providers.dart';
 import '../session/session_lifecycle.dart';
 import '../storage/token_storage.dart';
 import 'api_endpoints.dart';
+import 'client_risk_metadata.dart';
 import 'interceptors/app_metadata_interceptor.dart';
 import 'interceptors/auth_interceptor.dart';
 
@@ -31,6 +32,13 @@ class ApiClient {
   final Dio _dio;
 
   ApiClient(this._dio);
+
+  /// Marks a request as eligible for the high-risk [X-Client-Ext] header.
+  static Options withClientRiskMetadata(Options? base) {
+    return (base ?? Options()).copyWith(
+      extra: {...?base?.extra, clientRiskMetadataExtraKey: true},
+    );
+  }
 
   Future<Map<String, dynamic>> get(
     String path, {

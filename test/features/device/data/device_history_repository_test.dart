@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/network/client_risk_metadata.dart';
 import 'package:omao_app/features/device/data/device_history_repository_impl.dart';
 
 import '../../../support/recording_http_adapter.dart';
@@ -154,6 +155,7 @@ void main() {
         matches(RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')),
       );
       expect(body['lastConnectionAt'], body['firstConnectionAt']);
+      expect(request.extra[clientRiskMetadataExtraKey], isNot(true));
     });
 
     test('empty-serial.skips-request', () async {

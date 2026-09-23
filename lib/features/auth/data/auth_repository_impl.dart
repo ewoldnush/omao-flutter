@@ -135,7 +135,7 @@ class AuthRepositoryImpl implements AuthRepository {
           'residentIdCardName': name,
           // auditCheck/modify 服务端用于区分补充认证场景，默认不传即可
         },
-        options: request.takeOptions(),
+        options: ApiClient.withClientRiskMetadata(request.takeOptions()),
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.connectionTimeout ||
@@ -305,7 +305,11 @@ class AuthRepositoryImpl implements AuthRepository {
     Options? options,
   }) async {
     try {
-      final json = await _apiClient.post(path, data: body, options: options);
+      final json = await _apiClient.post(
+        path,
+        data: body,
+        options: ApiClient.withClientRiskMetadata(options),
+      );
       final code = json['code'] as int?;
 
       if (code == 200 || code == 0) return json;

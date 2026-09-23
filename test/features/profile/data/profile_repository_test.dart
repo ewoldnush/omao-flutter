@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/network/client_risk_metadata.dart';
 import 'package:omao_app/core/session/account_security_operation_scope.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/token_storage.dart';
@@ -208,6 +209,7 @@ void main() {
           'newPwd': 'new-password',
           'confirmPassword': 'new-password',
         });
+        expect(request.extra[clientRiskMetadataExtraKey], isTrue);
       },
     );
 
@@ -227,6 +229,7 @@ void main() {
         'code': '123456',
         'newPwd': 'new-password',
       });
+      expect(adapter.requests.single.extra[clientRiskMetadataExtraKey], isTrue);
     });
 
     test('account.deactivate.repository-sends-session-and-code', () async {
@@ -245,6 +248,12 @@ void main() {
       expect(
         (adapter.requests[1].data as Map<String, dynamic>)['verificationCode'],
         '654321',
+      );
+      expect(
+        adapter.requests.map(
+          (request) => request.extra[clientRiskMetadataExtraKey],
+        ),
+        [true, true],
       );
     });
   });

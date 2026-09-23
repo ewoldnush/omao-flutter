@@ -74,7 +74,11 @@ class PermissionRepositoryImpl implements PermissionRepository {
       data['deviceSerialNumber'] = deviceSerialNumber;
     }
 
-    final json = await _apiClient.post(ApiEndpoints.redeemCode, data: data);
+    final json = await _apiClient.post(
+      ApiEndpoints.redeemCode,
+      data: data,
+      options: ApiClient.withClientRiskMetadata(null),
+    );
     final respCode = json['code'] as int?;
     if (respCode != 200) {
       final message = json['message'] as String? ?? '激活失败';
@@ -92,6 +96,7 @@ class PermissionRepositoryImpl implements PermissionRepository {
       final json = await _apiClient.post(
         ApiEndpoints.userDevices,
         data: {'deviceSn': deviceSn, 'omaoId': omaoId},
+        options: ApiClient.withClientRiskMetadata(null),
       );
       debugPrint('[BindDevice] response: $json');
       final respCode = json['code'] as int?;
