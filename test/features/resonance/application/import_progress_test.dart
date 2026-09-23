@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/storage/file_manager.dart';
 import 'package:omao_app/core/storage/import_temp_artifacts.dart';
 import 'package:omao_app/core/storage/media_path_resolver.dart';
 import 'package:omao_app/features/resonance/application/models/import_preview.dart';
@@ -11,7 +12,6 @@ import 'package:omao_app/features/resonance/application/services/import_service.
 import 'package:omao_app/features/resonance/application/services/zip_password_verifier.dart';
 import 'package:omao_app/features/resonance/application/providers/resonance_providers.dart';
 import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart';
-import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_resources.dart';
 import '../../../support/test_database.dart';
@@ -142,6 +142,77 @@ void main() {
         notifier.state.zipPasswordCheckStatus,
         ZipPasswordCheckStatus.accepted,
       );
+    },
+  );
+
+  test(
+    'resonance.import.zip.password-cancel-keeps-preview-usable-for-retry',
+    () async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final directory = await resources.temporaryDirectory('zip_retry_');
+      final zip = File('${directory.path}/protected.zip');
+      await zip.writeAsBytes(
+        ZipEncoder(
+          password: 'secret',
+        ).encode(Archive()..addFile(ArchiveFile('song.mp3', 3, [1, 2, 3])))!,
+      );
+      var cancelFirstWorker = true;
+      late ImportProgressNotifier notifier;
+      final service = ImportService(
+        importDirectory: '${directory.path}/imports',
+        mediaDurationResolver: (_) async => 1,
+        onZipWorkerStarted: () {
+          if (!cancelFirstWorker) return;
+          cancelFirstWorker = false;
+          unawaited(notifier.cancelImport());
+        },
+      );
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final repository = ResonanceRepositoryImpl(
+        database.db.resonanceDao,
+        MediaPathResolver(
+          importDirectory: '${directory.path}/imports',
+          userRoot: directory.path,
+        ),
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          importServiceProvider.overrideWith((ref) async => service),
+          resonanceRepositoryProvider.overrideWithValue(repository),
+          fileManagerProvider.overrideWithValue(
+            FileManager('${directory.path}/imports'),
+          ),
+        ],
+      );
+      final subscription = container.listen(
+        importProgressNotifierProvider,
+        (_, _) {},
+        fireImmediately: true,
+      );
+      addTearDown(subscription.close);
+      notifier = container.read(importProgressNotifierProvider.notifier);
+      notifier.state = ImportState(
+        status: ImportStatus.preview,
+        preview: await service.prepareZipPreview(zip.path),
+      );
+      notifier.setZipPassword('secret');
+
+      await notifier.importSelected();
+
+      expect(notifier.state.status, ImportStatus.preview);
+      expect(
+        notifier.state.zipPasswordCheckStatus,
+        ZipPasswordCheckStatus.accepted,
+      );
+      expect(await zip.exists(), isTrue);
+
+      await notifier.importSelected();
+
+      expect(notifier.state.status, ImportStatus.done);
     },
   );
 

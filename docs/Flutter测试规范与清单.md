@@ -866,6 +866,7 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.import.zip.password-aes.streams-large-entry-without-artifacts` | 2 MiB 不可压缩 AES 条目完成分块解密、认证和导入后，持久化文件内容必须完全一致，解压目录不得遗留 `.compressed` 中间文件 | Service 集成 + 动态 AES ZIP | ✅ | 同上 | 无 |
 | `resonance.import.zip.password-zipcrypto.imports-with-correct-password` | 运行时由 Info-ZIP 生成的传统 ZipCrypto ZIP 使用正确密码后完成分块解密与导入 | Service 集成 + 动态 ZipCrypto ZIP | ✅ | 同上 | 测试主机需提供 `zip` 命令 |
 | `resonance.import.zip.password-precheck.provider-updates-state` | 输入密码后 Provider 先进入 `unchecked`；调用真实轻量预检器后，错误密码写回 `rejected`、正确密码写回 `accepted` | Provider + 动态加密 ZIP | ✅ | `test/features/resonance/application/import_progress_test.dart` | 无 |
+| `resonance.import.zip.password-cancel-keeps-preview-usable-for-retry` | 密码 ZIP 开始导入后取消，必须保留当前预览依赖的源 ZIP；再次点击开始导入会重新完成轻量预检并成功导入，不得卡在 `checking` | Provider 集成 + 动态 ZIP + 内存 Drift | ✅ | 同上 | 无 |
 | `resonance.import.zip.preview.password-required-guides-entry` | 加密 ZIP 预览明确提示密码、提供受保护输入框；不显示独立“验证密码”按钮，输入密码后可直接点击开始导入 | Widget + fake ImportState | ✅ | `test/features/resonance/presentation/import_preview_view_test.dart` | 无 |
 | `resonance.import.zip.preview.password-error-guides-reentry` | 预检拒绝后在密码框下方显示红色“密码错误，请重新输入”；开始导入仍可再次触发预检，不要求额外验证步骤 | Widget + fake ImportState | ✅ | 同上 | 无 |
 | `resonance.import.preview.extraction-progress-is-visibly-moving` | ZIP 解压等无确定百分比阶段显示“正在解压”与循环移动条；移动色块在时间推进后必须改变位置，不能呈现静态进度 | Widget | ✅ | `test/features/resonance/presentation/import_preview_view_test.dart` | 无 |
