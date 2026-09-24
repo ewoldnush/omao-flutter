@@ -38,6 +38,27 @@ void main() {
 
     expect(find.text('结果：放行'), findsOneWidget);
   });
+
+  testWidgets('auth.verification-guard.force-remote-check-refreshes-cache', (
+    tester,
+  ) async {
+    final notifier = _FixedAuthNotifier(verified, unverified);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [authNotifierProvider.overrideWith(() => notifier)],
+        child: const MaterialApp(
+          home: _VerificationGuardHarness(forceRemoteCheck: true),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('检查实名认证'));
+    await tester.pumpAndSettle();
+
+    expect(notifier.refreshCalls, 1);
+    expect(notifier.preserveVerifiedArguments, [false]);
+    expect(find.text('认证提示'), findsOneWidget);
+  });
 }
 
 Future<void> _pumpGuard(
@@ -65,16 +86,26 @@ class _FixedAuthNotifier extends AuthNotifier {
 
   final User? initialUser;
   final User? refreshedUser;
+  int refreshCalls = 0;
+  final preserveVerifiedArguments = <bool>[];
 
   @override
   AsyncValue<User?> build() => AsyncData(initialUser);
 
   @override
-  Future<User?> refreshCurrentUser() async => refreshedUser;
+  Future<User?> refreshCurrentUser({
+    bool preserveVerifiedOnStaleResponse = true,
+  }) async {
+    refreshCalls += 1;
+    preserveVerifiedArguments.add(preserveVerifiedOnStaleResponse);
+    return refreshedUser;
+  }
 }
 
 class _VerificationGuardHarness extends ConsumerStatefulWidget {
-  const _VerificationGuardHarness();
+  const _VerificationGuardHarness({this.forceRemoteCheck = false});
+
+  final bool forceRemoteCheck;
 
   @override
   ConsumerState<_VerificationGuardHarness> createState() =>
@@ -94,7 +125,11 @@ class _VerificationGuardHarnessState
           children: [
             TextButton(
               onPressed: () async {
-                final allowed = await VerificationGuard.check(context, ref);
+                final allowed = await VerificationGuard.check(
+                  context,
+                  ref,
+                  forceRemoteCheck: widget.forceRemoteCheck,
+                );
                 if (mounted) setState(() => _allowed = allowed);
               },
               child: const Text('检查实名认证'),

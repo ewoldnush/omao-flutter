@@ -27,7 +27,13 @@ class StoryEntryGate {
   /// 已由本方法处理完毕）。
   static Future<bool> check(BuildContext context, WidgetRef ref) async {
     // 第一关：实名认证
-    final verified = await VerificationGuard.check(context, ref);
+    // Unity is a restricted entry point: always use the server's latest
+    // verification result instead of the cached login state.
+    final verified = await VerificationGuard.check(
+      context,
+      ref,
+      forceRemoteCheck: true,
+    );
     if (!verified) return false;
     if (!context.mounted) return false;
 

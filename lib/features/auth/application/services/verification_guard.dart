@@ -9,7 +9,13 @@ import '../../presentation/widgets/verification_prompt_dialog.dart';
 import '../../presentation/widgets/verification_result_dialog.dart';
 
 class VerificationGuard {
-  static Future<bool> check(BuildContext context, WidgetRef ref) async {
+  /// [forceRemoteCheck] is for security-sensitive entry points. It refreshes
+  /// the account from the server even when the local state is verified.
+  static Future<bool> check(
+    BuildContext context,
+    WidgetRef ref, {
+    bool forceRemoteCheck = false,
+  }) async {
     try {
       var user = ref.read(authNotifierProvider).valueOrNull;
 
@@ -18,12 +24,16 @@ class VerificationGuard {
         return false;
       }
 
-      if (_isVerified(user)) {
+      if (_isVerified(user) && !forceRemoteCheck) {
         AppLogger().info('[VerificationGuard] local state already verified');
         return true;
       }
 
-      user = await ref.read(authNotifierProvider.notifier).refreshCurrentUser();
+      user = await ref
+          .read(authNotifierProvider.notifier)
+          .refreshCurrentUser(
+            preserveVerifiedOnStaleResponse: !forceRemoteCheck,
+          );
       if (user == null) return false;
 
       if (_isVerified(user)) {

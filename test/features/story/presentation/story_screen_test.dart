@@ -24,6 +24,67 @@ import 'package:omao_app/features/story/presentation/screens/story_screen.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets(
+    'story.screen.direct-route-runs-remote-verification-and-device-history-gates',
+    (tester) async {
+      final unityBridge = _FakeUnityBridge();
+      final manager = _FakeBleConnectionManager();
+      final arbitrator = BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      );
+      var showStoryMenuCalls = 0;
+      var deviceHistoryReads = 0;
+      final auth = _VerifiedAuthNotifier();
+      final service = StoryBridgeService(
+        unityMessages: unityBridge.messages,
+        sendToUnity: (_) async {},
+        showUnity: () async => showStoryMenuCalls += 1,
+        showFlutter: () async {},
+        initUnityEngine: () async {},
+        storyRepository: _FakeStoryRepository(),
+        signalArbitrator: arbitrator,
+        enterStoryControl: () async {},
+        exitStoryControl: () {},
+        invalidateStoryProgress: (_, _) {},
+        invalidateStoryCheckpoints: (_) {},
+      );
+      final router = GoRouter(
+        initialLocation: '/story',
+        routes: [
+          GoRoute(path: '/story', builder: (_, _) => const StoryScreen()),
+        ],
+      );
+      addTearDown(() async {
+        router.dispose();
+        service.dispose();
+        unityBridge.dispose();
+        arbitrator.dispose();
+        manager.dispose();
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            unityBridgeProvider.overrideWithValue(unityBridge),
+            storyBridgeServiceProvider.overrideWithValue(service),
+            authNotifierProvider.overrideWith(() => auth),
+            hasEverConnectedDeviceProvider.overrideWith((_) async {
+              deviceHistoryReads += 1;
+              return true;
+            }),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(auth.refreshCalls, 1);
+      expect(deviceHistoryReads, 1);
+      expect(showStoryMenuCalls, 1);
+    },
+  );
+
   testWidgets('story.screen.request-exit-pops-once-and-disposes-subscription', (
     tester,
   ) async {
@@ -149,6 +210,8 @@ class _FakeUnityBridge extends UnityBridge {
 }
 
 class _VerifiedAuthNotifier extends AuthNotifier {
+  int refreshCalls = 0;
+
   @override
   AsyncValue<User?> build() => const AsyncData(
     User(
@@ -158,6 +221,14 @@ class _VerifiedAuthNotifier extends AuthNotifier {
       verificationStatus: VerificationStatus.verified,
     ),
   );
+
+  @override
+  Future<User?> refreshCurrentUser({
+    bool preserveVerifiedOnStaleResponse = true,
+  }) async {
+    refreshCalls += 1;
+    return state.valueOrNull;
+  }
 }
 
 class _FakeBleConnectionManager extends BleConnectionManager {

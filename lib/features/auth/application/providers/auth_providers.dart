@@ -72,7 +72,14 @@ class AuthNotifier extends _$AuthNotifier {
     });
   }
 
-  Future<User?> refreshCurrentUser() async {
+  /// Refreshes the server-side account state.
+  ///
+  /// Normal UI refreshes tolerate a transient stale "unverified" response
+  /// after in-app verification. Security-sensitive gates can opt out and must
+  /// obey the server response.
+  Future<User?> refreshCurrentUser({
+    bool preserveVerifiedOnStaleResponse = true,
+  }) async {
     return _runSerializedTransition(() async {
       final user = await ref.read(authRepositoryProvider).getCurrentUser();
       if (user != null && user.id.trim().isNotEmpty) {
@@ -101,7 +108,8 @@ class AuthNotifier extends _$AuthNotifier {
       // 如果本地 state 已经是已认证，但服务端因异步延迟仍返回未认证，
       // 保留本地的认证状态，避免把用户刚完成的认证"吞掉"。
       final previous = state.valueOrNull;
-      if (user != null &&
+      if (preserveVerifiedOnStaleResponse &&
+          user != null &&
           previous != null &&
           previous.id == user.id &&
           previous.verificationStatus == VerificationStatus.verified &&
