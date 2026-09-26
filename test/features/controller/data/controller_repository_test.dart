@@ -101,6 +101,95 @@ void main() {
   );
 
   test(
+    'controller.waveform.catalog.initialize-repairs-keyed-invalid-official',
+    () async {
+      final bundled =
+          BundledOfficialWaveformCatalog.buildForChannel(
+            WaveformChannel.swing,
+          ).first;
+      await database.db.customStatement(
+        "INSERT INTO waveforms "
+        "(name, channel, kind, official_key, is_built_in) VALUES "
+        "('损坏官方预设', 'invalid-channel', 'invalid-kind', "
+        "'${bundled.officialKey}', 1)",
+      );
+      final row =
+          await database.db
+              .customSelect(
+                "SELECT id FROM waveforms WHERE official_key = '${bundled.officialKey}'",
+              )
+              .getSingle();
+      final id = row.read<int>('id');
+
+      await repository.initializeOfficialCatalog();
+
+      final repaired = await repository.getWaveformById(id);
+      expect(repaired, isNotNull);
+      expect(repaired!.id, id);
+      expect(repaired.channel, bundled.channel);
+      expect(repaired.kind, WaveformKind.official);
+      expect(repaired.officialKey, bundled.officialKey);
+      expect(repaired.contentRevision, bundled.contentRevision);
+      expect(repaired.keyframes, bundled.keyframes);
+    },
+  );
+
+  test('controller.waveform.catalog.initialize-skips-invalid-custom', () async {
+    await database.db.customStatement(
+      "INSERT INTO waveforms "
+      "(name, channel, kind, is_built_in) VALUES "
+      "('损坏自定义波形', 'invalid-channel', 'invalid-kind', 0)",
+    );
+    final row =
+        await database.db
+            .customSelect("SELECT id FROM waveforms WHERE name = '损坏自定义波形'")
+            .getSingle();
+    final id = row.read<int>('id');
+
+    await repository.initializeOfficialCatalog();
+
+    expect(await repository.getWaveformById(id), isNull);
+    expect(
+      await repository.getAllWaveforms(),
+      isNot(
+        contains(isA<Waveform>().having((waveform) => waveform.id, 'id', id)),
+      ),
+    );
+    expect(
+      await database.db
+          .customSelect('SELECT id FROM waveforms WHERE id = $id')
+          .get(),
+      hasLength(1),
+    );
+  });
+
+  test('controller.favorite-slot.read-skips-invalid-channel', () async {
+    await repository.initializeOfficialCatalog();
+    final waveform =
+        (await repository.getWaveformsByChannel(WaveformChannel.swing)).first;
+    await database.db.customStatement(
+      "INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) "
+      "VALUES ('invalid-channel', 0, 0, ${waveform.id})",
+    );
+
+    final slots = await repository.getAllFavoriteSlots();
+
+    expect(slots, isNotEmpty);
+    expect(
+      slots,
+      isNot(
+        contains(
+          isA<FavoriteSlot>().having(
+            (slot) => slot.channel.name,
+            'channel',
+            'invalid-channel',
+          ),
+        ),
+      ),
+    );
+  });
+
+  test(
     'controller.waveform.catalog.initialize-leaves-unmatched-legacy-and-custom-untouched',
     () async {
       final swingCatalog = BundledOfficialWaveformCatalog.buildForChannel(

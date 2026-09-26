@@ -260,7 +260,9 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v5-to-v12.initializes-controller-cards` | 按 v5 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v6-to-v12.initializes-controller-cards` | 按 v6 迁移边界构造的历史 schema 直升v12版本后，既有控制器波形和常用槽位关联可读取，并完成当前官方目录初始化；摇摆、震动两个频道均可展示 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v7-to-v12.initializes-controller-cards` | 按 v7 迁移边界构造的历史 schema 直升v12版本后，既有控制器波形和常用槽位关联可读取，并完成当前官方目录初始化；摇摆、震动两个频道均可展示 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v8-to-v12.initializes-controller-cards` | 线上 v8 真实 schema 升级至当前版本后，官方波形目录可补齐缺失预设；当前因历史 `waveforms.created_at` 无默认值，补预设插入失败并阻塞双通道卡片加载 | Migration + 真实 SQLite + Repository | ❌ | 同上 |
+| `core.database.migration.v8-to-v12.initializes-controller-cards` | 线上 v8 真实 schema 升级至当前版本后，官方波形目录可补齐缺失预设；持久化层显式写入创建和更新时间，兼容历史 `waveforms.created_at` 无默认值的表结构，摇摆与震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+
+
 
 
 ### 2.3.2.1 数据库 - 官方预设波形更新
@@ -305,6 +307,9 @@ core.storage.media-path.legacy-resolves
 | `controller.waveform.catalog.initialize-is-idempotent` | 重复调用初始化（含并发调用）后，官方预设数量、`officialKey`、内容版本、数据库 ID 和常用槽位均保持稳定，不得重复写入或产生重复记录 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-keeps-remote-newer-content` | 已由远端目录写入更高 `contentRevision` 的官方预设后，再执行当前 bundled 初始化不得降级或覆盖其内容；后续更高版本目录仍可升级 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-migrates-legacy-official` | 初始化官方目录时，为历史内置波形补稳定 `officialKey` 与内容版本，保留原本地 id 和关联常用槽位，且不产生重复波形 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-repairs-keyed-invalid-official` | 已有稳定 `officialKey` 的官方行其频道或分类值损坏时，按内置目录原地恢复频道、分类、内容和关键帧，保留本地 id | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-skips-invalid-custom` | 频道或分类值损坏、且不具备可靠官方身份的自定义行保留在库中但不得出现在控制器读取结果或阻塞目录初始化 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.read-skips-invalid-channel` | 常用槽位频道值损坏时跳过该行，其他有效槽位仍可正常读取，不得阻塞控制器卡片 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.type-round-trips` | 官方波形经目录 `upsert`、自定义波形经普通保存后，读回的分类身份保持不变 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.official.upsert-preserves-id-and-favorite-slot` | 官方目录以同一 `officialKey` 更新内容时原地更新，保留本地 id 及关联常用槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.official.normal-crud-rejects` | 普通 `saveWaveform` 与 `deleteWaveform` 均不得修改或删除官方波形，原记录保持不变 | Repository + 内存 Drift | ✅ | 同上 |
