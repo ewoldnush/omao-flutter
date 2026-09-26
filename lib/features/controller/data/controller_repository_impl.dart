@@ -195,6 +195,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     }
 
     if (waveform.id == 0) {
+      final now = DateTime.now();
       final waveformId = await _dao.insertWaveform(
         WaveformsCompanion.insert(
           name: waveform.name,
@@ -206,6 +207,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
           officialKey: Value(waveform.officialKey),
           contentRevision: Value(waveform.contentRevision),
           isBuiltIn: Value(persistedKind == WaveformKind.official),
+          createdAt: Value(now),
+          updatedAt: Value(now),
         ),
       );
       if (normalizedKeyframes.isNotEmpty) {
