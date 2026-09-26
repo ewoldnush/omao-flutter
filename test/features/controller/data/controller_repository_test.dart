@@ -347,7 +347,7 @@ void main() {
   );
 
   test(
-    'controller.waveform.catalog.initialize-rejects-keyed-channel-mismatch-without-mutation',
+    'controller.waveform.catalog.initialize-repairs-keyed-channel-mismatch-and-migrates-slot',
     () async {
       final bundled =
           BundledOfficialWaveformCatalog.buildForChannel(
@@ -381,26 +381,97 @@ void main() {
         WaveformChannel.swing,
       )).singleWhere((waveform) => waveform.name == legacyBundled.name);
 
-      await expectLater(
-        repository.initializeOfficialCatalog(),
-        throwsA(isA<StateError>()),
-      );
+      await repository.initializeOfficialCatalog();
 
       final after = await repository.getWaveformById(mismatched.id);
       expect(after, isNotNull);
       expect(after!.id, mismatched.id);
-      expect(after.channel, WaveformChannel.vibration);
+      expect(after.name, bundled.name);
+      expect(after.channel, WaveformChannel.swing);
+      expect(after.durationMs, bundled.durationMs);
+      expect(after.signalIntervalMs, bundled.signalIntervalMs);
+      expect(after.signalDelayMs, bundled.signalDelayMs);
+      expect(after.kind, WaveformKind.official);
       expect(after.officialKey, bundled.officialKey);
-      expect(after.contentRevision, isNull);
-      expect(after.keyframes, mismatched.keyframes);
+      expect(after.contentRevision, bundled.contentRevision);
+      expect(after.keyframes, bundled.keyframes);
       expect(
         (await repository.getWaveformById(legacyBefore.id))!.officialKey,
-        isNull,
-        reason: '预检失败不得留下此前旧记录的 officialKey 回填',
+        legacyBundled.officialKey,
+        reason: '可确认的旧内置波形应与同次目录初始化一起升级',
       );
       expect(
-        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
-        [slot.copyWith(waveformId: mismatched.id)],
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        contains(
+          slot.copyWith(
+            channel: WaveformChannel.swing,
+            waveformId: mismatched.id,
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'controller.waveform.catalog.initialize-drops-migrated-slot-on-target-conflict',
+    () async {
+      final bundled =
+          BundledOfficialWaveformCatalog.buildForChannel(
+            WaveformChannel.swing,
+          ).first;
+      final mismatched = await _saveOfficialWaveform(
+        repository,
+        bundled.copyWith(channel: WaveformChannel.vibration),
+      );
+      const movedSlot = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 1,
+        waveformId: 0,
+      );
+      await repository.setFavoriteSlot(
+        movedSlot.copyWith(waveformId: mismatched.id),
+      );
+      final targetWaveform = await repository.saveWaveform(
+        _customWaveform(name: '不应被迁移覆盖的用户槽位', channel: WaveformChannel.swing),
+      );
+      const targetSlot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 1,
+        waveformId: 0,
+      );
+      await repository.setFavoriteSlot(
+        targetSlot.copyWith(waveformId: targetWaveform),
+      );
+
+      await repository.initializeOfficialCatalog();
+
+      final swingSlots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+      expect(
+        swingSlots,
+        contains(targetSlot.copyWith(waveformId: targetWaveform)),
+      );
+      expect(
+        swingSlots,
+        isNot(
+          contains(
+            movedSlot.copyWith(
+              channel: WaveformChannel.swing,
+              waveformId: mismatched.id,
+            ),
+          ),
+        ),
+      );
+      final vibrationSlots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.vibration,
+      );
+      expect(vibrationSlots, isNotEmpty);
+      expect(
+        vibrationSlots,
+        isNot(contains(movedSlot.copyWith(waveformId: mismatched.id))),
       );
     },
   );

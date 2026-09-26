@@ -125,12 +125,13 @@ final controllerCatalogRetryGateProvider = Provider<ControllerCatalogRetryGate>(
 ///
 /// [userStorageEpochProvider] is a hard dependency: a login, account switch,
 /// or reopened user storage always gets a fresh attempt. Historical per-user
-/// data can violate a catalog invariant (for example, an official key saved
-/// under the wrong channel). That must not blank the controller page when the
-/// existing local rows are still readable, so content failures return
-/// [ControllerCatalogInitializationResult.failed] instead of escaping through
-/// the card providers. Database-schema initialization is outside this fallback
-/// and must have completed before [controllerRepositoryProvider] can exist.
+/// data can violate a catalog invariant. Rows with a bundled [officialKey]
+/// are repaired in place, including a wrong stored channel. Other recognised
+/// catalog content conflicts may still safely serve readable local rows, so
+/// those failures return [ControllerCatalogInitializationResult.failed]
+/// instead of escaping through the card providers. Database-schema
+/// initialization is outside this fallback and must have completed before
+/// [controllerRepositoryProvider] can exist.
 final controllerCatalogInitializationProvider =
     FutureProvider<ControllerCatalogInitializationResult>((ref) async {
       final storageEpoch = ref.watch(userStorageEpochProvider);
@@ -152,6 +153,18 @@ final controllerCatalogInitializationProvider =
         );
         AppLogger().debug('$stackTrace');
         return ControllerCatalogInitializationResult.failed;
+      } catch (error, stackTrace) {
+        // Only known historical catalog-content conflicts can safely fall
+        // back to the rows already on disk. Schema, constraint, or index
+        // errors must remain visible to dependents so the page can offer a
+        // retry instead of silently rendering no controller cards.
+        AppLogger().error(
+          '[ControllerCatalog] unexpected initialization failure '
+          '(storageEpoch=$storageEpoch)',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        rethrow;
       }
     });
 

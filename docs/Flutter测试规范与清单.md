@@ -265,6 +265,10 @@ core.storage.media-path.legacy-resolves
 
 
 
+
+
+
+
 ### 2.3.2.1 数据库 - 官方预设波形更新
 
 - 已有 officialKey 官方预设更新
@@ -303,7 +307,8 @@ core.storage.media-path.legacy-resolves
 | `controller.waveform.catalog.initialize-adds-missing-official-with-existing-catalog` | 数据库已存在部分官方预设时，bundled 新增的 `officialKey` 必须补入；既有预设的 ID、内容和常用槽位关联保持正确 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-upgrades-legacy-and-preserves-slot` | 无 `officialKey` 的旧版官方记录按兼容规则映射到 bundled 后，必须完成内容升级，并保留原数据库 ID 与常用槽位关联 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-leaves-unmatched-legacy-and-custom-untouched` | 无 `officialKey` 的改名官方、同名但跨频道官方，以及同名自定义波形均不得被错误认领或覆盖；新版对应官方预设应独立补入 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-rejects-keyed-channel-mismatch-without-mutation` | 已有 `officialKey` 与 bundled 频道不一致时，初始化显式拒绝升级；错误行、关键帧和常用槽位均保持原状 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-repairs-keyed-channel-mismatch-and-migrates-slot` | 已有 `officialKey` 与 bundled 频道不一致时，初始化以最新内置官方内容原位覆盖并保留波形 id；关联常用槽位迁移至正确频道 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-drops-migrated-slot-on-target-conflict` | 纠正官方波形频道时，目标频道同页同位置已有槽位不得被覆盖；旧频道的失效引用删除，随后由目录默认槽位逻辑补齐空频道 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-is-idempotent` | 重复调用初始化（含并发调用）后，官方预设数量、`officialKey`、内容版本、数据库 ID 和常用槽位均保持稳定，不得重复写入或产生重复记录 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-keeps-remote-newer-content` | 已由远端目录写入更高 `contentRevision` 的官方预设后，再执行当前 bundled 初始化不得降级或覆盖其内容；后续更高版本目录仍可升级 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-migrates-legacy-official` | 初始化官方目录时，为历史内置波形补稳定 `officialKey` 与内容版本，保留原本地 id 和关联常用槽位，且不产生重复波形 | Repository + 内存 Drift | ✅ | 同上 |
@@ -717,8 +722,9 @@ core.storage.media-path.legacy-resolves
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.favorite-slot.defaults-select-one-waveform-per-channel` | 常用配置加载后，摇摆与震动各自默认选中第一个有效槽位波形；每个频道状态只保留一个当前选中项 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.catalog-init.failure-serves-existing-local-configuration` | 官方目录初始化遇到 `officialKey`/频道历史冲突时，仍读取可用本地波形和常用槽位；失败态在 `storageEpoch` 更新后必须重新初始化，不能永久缓存 | Provider + 内存 Drift | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
+| `controller.catalog-init.recovers-keyed-channel-mismatch` | `officialKey` 可确认但频道错误的历史官方行必须由目录初始化修复；波形和常用槽位 Provider 返回修复后的正确频道数据，不能进入失败降级态 | Provider + 内存 Drift | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
 | `controller.catalog-init.unexpected-database-error-is-not-downgraded` | SQLite 写入异常不得被误认为历史目录冲突；目录 Provider 必须维持 error，而非读取可能不可靠的旧数据 | Provider + SQLite trigger | ✅ | 同上 |
+| `controller.screen.waveform-load-failure.shows-retry` | 波形或常用槽位加载发生未降级的异常时，控制器页保留连接卡并显示可访问的失败提示与重试入口；重试后重新读取卡片数据 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.catalog-init.retry-gate-backs-off-per-storage-epoch` | 同一用户存储 epoch 的已知目录冲突在 30 秒退避内不重复重试；epoch 改变或退避到期后允许新尝试 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |

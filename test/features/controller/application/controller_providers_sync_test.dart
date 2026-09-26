@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
-import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_editing_session.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_sync_coordinator.dart';
@@ -57,80 +56,64 @@ void main() {
 
   tearDown(() => resources.dispose());
 
-  test(
-    'controller.catalog-init.failure-serves-existing-local-configuration',
-    () async {
-      await database.db.customStatement('DELETE FROM favorite_slots');
-      await database.db.customStatement('DELETE FROM waveform_keyframes');
-      await database.db.customStatement('DELETE FROM waveforms');
-      final fallbackRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
-        database.db.userDao,
-      );
-      final bundled =
-          BundledOfficialWaveformCatalog.buildForChannel(
-            WaveformChannel.swing,
-          ).first;
-      await fallbackRepository.applyOfficialCatalogChanges([
-        OfficialWaveformChange.upsert(
-          bundled.copyWith(
-            channel: WaveformChannel.vibration,
-            contentRevision: null,
-          ),
+  test('controller.catalog-init.recovers-keyed-channel-mismatch', () async {
+    await database.db.customStatement('DELETE FROM favorite_slots');
+    await database.db.customStatement('DELETE FROM waveform_keyframes');
+    await database.db.customStatement('DELETE FROM waveforms');
+    final fallbackRepository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    final bundled =
+        BundledOfficialWaveformCatalog.buildForChannel(
+          WaveformChannel.swing,
+        ).first;
+    await fallbackRepository.applyOfficialCatalogChanges([
+      OfficialWaveformChange.upsert(
+        bundled.copyWith(
+          channel: WaveformChannel.vibration,
+          contentRevision: null,
         ),
-      ]);
-      final malformed =
-          (await fallbackRepository.getWaveformsByChannel(
-            WaveformChannel.vibration,
-          )).single;
-      final slot = FavoriteSlot(
-        channel: WaveformChannel.vibration,
-        page: 0,
-        index: 0,
-        waveformId: malformed.id,
-      );
-      await fallbackRepository.setFavoriteSlot(slot);
-      final fallbackContainer = resources.providerContainer(
-        overrides: [
-          controllerRepositoryProvider.overrideWithValue(fallbackRepository),
-        ],
-      );
+      ),
+    ]);
+    final malformed =
+        (await fallbackRepository.getWaveformsByChannel(
+          WaveformChannel.vibration,
+        )).single;
+    final slot = FavoriteSlot(
+      channel: WaveformChannel.vibration,
+      page: 0,
+      index: 0,
+      waveformId: malformed.id,
+    );
+    await fallbackRepository.setFavoriteSlot(slot);
+    final fallbackContainer = resources.providerContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(fallbackRepository),
+      ],
+    );
 
-      final results = await Future.wait([
-        fallbackContainer.read(waveformsProvider.future),
-        fallbackContainer.read(favoriteSlotsProvider.future),
-      ]);
-      final waveforms = results[0] as List<Waveform>;
-      final slots = results[1] as List<FavoriteSlot>;
+    final results = await Future.wait([
+      fallbackContainer.read(waveformsProvider.future),
+      fallbackContainer.read(favoriteSlotsProvider.future),
+    ]);
+    final waveforms = results[0] as List<Waveform>;
+    final slots = results[1] as List<FavoriteSlot>;
 
-      expect(
-        waveforms.singleWhere((waveform) => waveform.id == malformed.id),
-        malformed,
-      );
-      expect(slots, [slot]);
-      expect(
-        fallbackContainer
-            .read(controllerCatalogInitializationProvider)
-            .valueOrNull,
-        ControllerCatalogInitializationResult.failed,
-      );
-
-      // Reopening user storage (represented by its epoch) must not retain a
-      // failed catalog result forever. Once the historical row is repaired,
-      // the new attempt upgrades the bundled catalog normally.
-      await database.db.customStatement(
-        'UPDATE waveforms SET channel = ? WHERE id = ?',
-        [WaveformChannel.swing.name, malformed.id],
-      );
-      fallbackContainer.read(userStorageEpochProvider.notifier).state++;
-      expect(
-        await fallbackContainer.read(
-          controllerCatalogInitializationProvider.future,
-        ),
-        ControllerCatalogInitializationResult.initialized,
-      );
-    },
-  );
+    final repaired = waveforms.singleWhere(
+      (waveform) => waveform.id == malformed.id,
+    );
+    expect(repaired.channel, WaveformChannel.swing);
+    expect(repaired.officialKey, bundled.officialKey);
+    expect(repaired.contentRevision, bundled.contentRevision);
+    expect(slots, contains(slot.copyWith(channel: WaveformChannel.swing)));
+    expect(
+      fallbackContainer
+          .read(controllerCatalogInitializationProvider)
+          .valueOrNull,
+      ControllerCatalogInitializationResult.initialized,
+    );
+  });
 
   test(
     'controller.catalog-init.unexpected-database-error-is-not-downgraded',

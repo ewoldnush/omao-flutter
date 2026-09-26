@@ -368,10 +368,51 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                   isConnected,
                 ),
             loading: () => const Center(),
-            error: (error, _) => const Center(),
+            error: (error, _) => _buildWaveformLoadFailure(),
           ),
       loading: () => const Center(),
-      error: (error, _) => const Center(),
+      error: (error, _) => _buildWaveformLoadFailure(),
+    );
+  }
+
+  /// Retries only the data that backs the controller setting cards. The
+  /// connection flow remains intact, so an already connected device is not
+  /// disconnected merely because local catalog initialization failed.
+  void _retryWaveformLoad() {
+    ref
+      ..invalidate(controllerCatalogInitializationProvider)
+      ..invalidate(waveformsProvider)
+      ..invalidate(favoriteSlotsProvider);
+  }
+
+  Widget _buildWaveformLoadFailure() {
+    return Center(
+      child: Semantics(
+        container: true,
+        identifier: 'controller.waveform-load.error',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('控制器配置加载失败'),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: _retryWaveformLoad,
+              style: FilledButton.styleFrom(
+                backgroundColor: ControllerAssets.accent,
+                foregroundColor: Colors.white,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(999)),
+                ),
+              ),
+              child: Semantics(
+                identifier: 'controller.waveform-load.retry',
+                button: true,
+                child: const Text('重试'),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

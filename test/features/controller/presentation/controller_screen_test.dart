@@ -178,6 +178,122 @@ void main() {
     },
   );
 
+  testWidgets('controller.screen.waveform-load-failure.shows-retry', (
+    tester,
+  ) async {
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    final manager = resources.own(_TestBleConnectionManager(), (manager) {
+      manager.dispose();
+    });
+    final repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    final arbitrator = resources.own(
+      BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      ),
+      (arbitrator) => arbitrator.dispose(),
+    );
+    final player = resources.own(
+      WaveformPlayerService(arbitrator),
+      (player) => player.dispose(),
+    );
+    final apiClient = _NoRemoteConfigApiClient();
+    var waveformReads = 0;
+    const waveform = Waveform(
+      id: 401,
+      name: '重试后显示的摇摆波形',
+      channel: WaveformChannel.swing,
+      isBuiltIn: false,
+    );
+    final container = resources.providerContainer(
+      overrides: [
+        controllerConnectionFlowProvider.overrideWith(
+          () => _MutableControllerConnectionFlow(
+            const ControllerConnectionFlowState(
+              deviceName: '仍可连接的设备',
+              batteryLevel: 66,
+              connectionStatus: DeviceConnectionStatus.connected,
+            ),
+          ),
+        ),
+        controllerRepositoryProvider.overrideWithValue(repository),
+        waveformsProvider.overrideWith((ref) async {
+          waveformReads++;
+          if (waveformReads == 1) {
+            throw StateError('simulated waveform storage failure');
+          }
+          return const [waveform];
+        }),
+        favoriteSlotsProvider.overrideWith(
+          (ref) async => const [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: 401,
+            ),
+          ],
+        ),
+        bleConnectionManagerProvider.overrideWithValue(manager),
+        apiClientProvider.overrideWithValue(apiClient),
+        waveformPlayerServiceProvider.overrideWithValue(player),
+        waveformUsageLogServiceProvider.overrideWithValue(
+          WaveformUsageLogService(
+            repository: repository,
+            apiClient: apiClient,
+            bleConnectionManager: manager,
+          ),
+        ),
+      ],
+    );
+    addTearDown(resources.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: ControllerScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('仍可连接的设备'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('controller.connection.status'),
+      findsOneWidget,
+    );
+    expect(find.text('控制器配置加载失败'), findsOneWidget);
+    final retry = find.bySemanticsIdentifier('controller.waveform-load.retry');
+    expect(retry, findsOneWidget);
+    final retryButtonFinder = find.ancestor(
+      of: retry,
+      matching: find.byType(FilledButton),
+    );
+    expect(retryButtonFinder, findsOneWidget);
+    final retryButton = tester.widget<FilledButton>(retryButtonFinder);
+    expect(
+      retryButton.style!.backgroundColor!.resolve(const <WidgetState>{}),
+      ControllerAssets.accent,
+    );
+    final retryShape =
+        retryButton.style!.shape!.resolve(const <WidgetState>{})!
+            as RoundedRectangleBorder;
+    expect(retryShape.borderRadius.resolve(TextDirection.ltr).topLeft.x, 999);
+
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+
+    expect(waveformReads, 2);
+    expect(find.text('控制器配置加载失败'), findsNothing);
+    expect(find.text(waveform.name), findsOneWidget);
+  });
+
   testWidgets(
     'controller.screen.selected-waveforms-resolve-to-their-slot-pages',
     (tester) async {

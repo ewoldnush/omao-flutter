@@ -68,7 +68,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     final bundledByKey = {
       for (final waveform in bundled) waveform.officialKey!: waveform,
     };
-    await _repairKeyedInvalidOfficialRows(
+    await _repairConfirmedOfficialRows(
       await _dao.getAllWaveforms(),
       bundledByKey,
     );
@@ -80,43 +80,24 @@ class ControllerRepositoryImpl implements ControllerRepository {
           waveform.officialKey!: waveform,
     };
 
-    // Validate all stable identities before performing any legacy backfill.
-    // A channel mismatch is a historical data conflict, not a reason to leave
-    // a half-upgraded local catalog behind.
-    for (final entry in keyedOfficial.entries) {
-      final bundledWaveform = bundledByKey[entry.key];
-      if (bundledWaveform != null &&
-          entry.value.channel != bundledWaveform.channel) {
-        throw OfficialCatalogDataConflictException(
-          'Official waveform ${entry.key} has channel '
-          '${entry.value.channel.name}, expected '
-          '${bundledWaveform.channel.name}',
-        );
-      }
-    }
-
     final legacyBackfills = <Waveform>[];
-    if (existing.any(
-      (waveform) => waveform.effectiveKind == WaveformKind.official,
-    )) {
-      for (final official in bundled) {
-        if (keyedOfficial.containsKey(official.officialKey)) continue;
-        final legacy = existing.where(
-          (waveform) =>
-              waveform.isBuiltIn &&
-              waveform.officialKey == null &&
-              waveform.channel == official.channel &&
-              waveform.name == official.name,
-        );
-        if (legacy.isEmpty) continue;
-        final waveform = legacy.first;
-        // Upgrade the matching historical row in-place. Keeping its ID
-        // preserves favorite-slot references, while using the bundled content
-        // avoids a second same-key upsert in this transaction.
-        final backfill = official.copyWith(id: waveform.id);
-        legacyBackfills.add(backfill);
-        keyedOfficial[official.officialKey!] = backfill;
-      }
+    for (final official in bundled) {
+      if (keyedOfficial.containsKey(official.officialKey)) continue;
+      final legacy = existing.where(
+        (waveform) =>
+            waveform.isBuiltIn &&
+            waveform.officialKey == null &&
+            waveform.channel == official.channel &&
+            waveform.name == official.name,
+      );
+      if (legacy.isEmpty) continue;
+      final waveform = legacy.first;
+      // Older rows only had isBuiltIn + name/channel as their identity. Once
+      // that combination uniquely matches bundled content, upgrade it
+      // in-place so favorite-slot references retain the same waveform id.
+      final backfill = official.copyWith(id: waveform.id);
+      legacyBackfills.add(backfill);
+      keyedOfficial[official.officialKey!] = backfill;
     }
 
     final upgrades = [
@@ -153,55 +134,169 @@ class ControllerRepositoryImpl implements ControllerRepository {
     });
   }
 
-  /// A stable official key is sufficient to recover a row whose enum fields
-  /// were corrupted by an older build. Rows without that identity remain
-  /// untouched and are filtered from controller reads below.
-  Future<void> _repairKeyedInvalidOfficialRows(
+  /// A bundled [officialKey] is a stable identity. Once it is recognised,
+  /// catalog content is authoritative even when historical rows have a valid
+  /// but wrong channel (or stale content / enum fields). Keep the row id so
+  /// references survive, and migrate its favorite slots in the same
+  /// transaction.
+  Future<void> _repairConfirmedOfficialRows(
     List<WaveformWithKeyframes> rows,
     Map<String, Waveform> bundledByKey,
   ) async {
     final repairs = <(WaveformWithKeyframes, Waveform)>[];
     for (final row in rows) {
-      if (_toWaveformDomainIfValid(row) != null) continue;
       final officialKey = row.waveform.officialKey;
       final bundled = officialKey == null ? null : bundledByKey[officialKey];
-      if (bundled != null) {
+      if (bundled != null && _requiresBundledRepair(row, bundled)) {
         repairs.add((row, bundled));
       }
     }
     if (repairs.isEmpty) return;
 
     await _dao.runInTransaction(() async {
+      final correctedChannels = <int, WaveformChannel>{};
       for (final (row, bundled) in repairs) {
         final waveformId = row.waveform.id;
-        await _dao.updateWaveform(
-          WaveformsCompanion(
-            id: Value(waveformId),
-            name: Value(bundled.name),
-            channel: Value(bundled.channel.name),
-            durationMs: Value(bundled.durationMs),
-            signalIntervalMs: Value(bundled.signalIntervalMs),
-            signalDelayMs: Value(bundled.signalDelayMs),
-            kind: Value(WaveformKind.official.name),
-            officialKey: Value(bundled.officialKey),
-            contentRevision: Value(bundled.contentRevision),
-            isBuiltIn: const Value(true),
-          ),
-        );
-        await _dao.deleteKeyframesForWaveform(waveformId);
-        await _dao.insertKeyframes(
-          bundled.keyframes
-              .map(
-                (keyframe) => WaveformKeyframesCompanion.insert(
-                  waveformId: waveformId,
-                  timeMs: keyframe.timeMs,
-                  value: keyframe.value,
-                ),
-              )
-              .toList(),
-        );
+        if (row.waveform.channel != bundled.channel.name) {
+          correctedChannels[waveformId] = bundled.channel;
+        }
+        await _overwriteWithBundledOfficialInTransaction(waveformId, bundled);
       }
+      await _migrateFavoriteSlotsForCorrectedChannels(correctedChannels);
     });
+  }
+
+  bool _requiresBundledRepair(WaveformWithKeyframes row, Waveform bundled) {
+    final waveform = row.waveform;
+    if (waveform.channel != bundled.channel.name ||
+        waveform.kind != WaveformKind.official.name ||
+        !waveform.isBuiltIn) {
+      return true;
+    }
+
+    // A synchronised server catalog may legitimately be newer than the
+    // bundled fallback. Preserve it unless the stable identity's channel or
+    // ownership fields are corrupted.
+    final persistedRevision = waveform.contentRevision ?? 0;
+    final bundledRevision = bundled.contentRevision ?? 0;
+    if (persistedRevision > bundledRevision) {
+      return false;
+    }
+
+    if (waveform.name != bundled.name ||
+        waveform.durationMs != bundled.durationMs ||
+        waveform.signalIntervalMs != bundled.signalIntervalMs ||
+        waveform.signalDelayMs != bundled.signalDelayMs ||
+        waveform.officialKey != bundled.officialKey ||
+        waveform.contentRevision != bundled.contentRevision ||
+        row.keyframes.length != bundled.keyframes.length) {
+      return true;
+    }
+    for (var index = 0; index < row.keyframes.length; index++) {
+      final persisted = row.keyframes[index];
+      final expected = bundled.keyframes[index];
+      if (persisted.timeMs != expected.timeMs ||
+          persisted.value != expected.value) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _overwriteWithBundledOfficialInTransaction(
+    int waveformId,
+    Waveform bundled,
+  ) async {
+    await _dao.updateWaveform(
+      WaveformsCompanion(
+        id: Value(waveformId),
+        name: Value(bundled.name),
+        channel: Value(bundled.channel.name),
+        durationMs: Value(bundled.durationMs),
+        signalIntervalMs: Value(bundled.signalIntervalMs),
+        signalDelayMs: Value(bundled.signalDelayMs),
+        kind: Value(WaveformKind.official.name),
+        officialKey: Value(bundled.officialKey),
+        contentRevision: Value(bundled.contentRevision),
+        isBuiltIn: const Value(true),
+      ),
+    );
+    await _dao.deleteKeyframesForWaveform(waveformId);
+    await _dao.insertKeyframes(
+      bundled.keyframes
+          .map(
+            (keyframe) => WaveformKeyframesCompanion.insert(
+              waveformId: waveformId,
+              timeMs: keyframe.timeMs,
+              value: keyframe.value,
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  /// Moves slots that only became invalid because a confirmed official row was
+  /// corrected to its bundled channel. A user slot already occupying the
+  /// destination wins; the stale source reference is removed instead.
+  Future<void> _migrateFavoriteSlotsForCorrectedChannels(
+    Map<int, WaveformChannel> correctedChannels,
+  ) async {
+    if (correctedChannels.isEmpty) return;
+
+    final slots = await _dao.getAllFavoriteSlots();
+    final movingSlots =
+        slots
+            .where(
+              (slot) =>
+                  correctedChannels[slot.waveformId] != null &&
+                  slot.channel != correctedChannels[slot.waveformId]!.name,
+            )
+            .toList();
+    if (movingSlots.isEmpty) return;
+
+    final movingSlotIds = movingSlots.map((slot) => slot.id).toSet();
+    final occupiedPositions = <(String, int, int)>{
+      for (final slot in slots)
+        if (!movingSlotIds.contains(slot.id))
+          (slot.channel, slot.page, slot.slotIndex),
+    };
+    final migratedSlots = <(db.FavoriteSlot, String)>[];
+    for (final slot in movingSlots) {
+      final channel = correctedChannels[slot.waveformId]!.name;
+      final target = (channel, slot.page, slot.slotIndex);
+      if (occupiedPositions.add(target)) {
+        migratedSlots.add((slot, channel));
+      }
+    }
+
+    final affectedChannels = <String>{
+      for (final slot in movingSlots) slot.channel,
+      for (final (_, channel) in migratedSlots) channel,
+    };
+    for (final channel in affectedChannels) {
+      final replacements = <FavoriteSlotsCompanion>[
+        for (final slot in slots)
+          if (!movingSlotIds.contains(slot.id) && slot.channel == channel)
+            FavoriteSlotsCompanion.insert(
+              channel: slot.channel,
+              page: slot.page,
+              slotIndex: slot.slotIndex,
+              waveformId: slot.waveformId,
+            ),
+        for (final (slot, targetChannel) in migratedSlots)
+          if (targetChannel == channel)
+            FavoriteSlotsCompanion.insert(
+              channel: targetChannel,
+              page: slot.page,
+              slotIndex: slot.slotIndex,
+              waveformId: slot.waveformId,
+            ),
+      ];
+      await _dao.replaceFavoriteSlotsForChannelInTransaction(
+        channel,
+        replacements,
+      );
+    }
   }
 
   // --- 波形 CRUD ---
