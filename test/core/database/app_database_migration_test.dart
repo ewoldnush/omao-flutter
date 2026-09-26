@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/database/app_database.dart' hide WaveformKeyframe;
+import 'package:omao_app/core/database/app_database.dart'
+    hide Waveform, WaveformKeyframe;
 import 'package:omao_app/core/database/waveform_startup_repair.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
@@ -12,7 +13,85 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
+  group('core.database.migration', () {
+    for (final version in Iterable<int>.generate(7, (index) => index + 1)) {
+      test('v$version-to-v12.initializes-controller-cards', () async {
+        final fixture = await _createLegacyV1ToV7Fixture(version);
+        final repository = ControllerRepositoryImpl(
+          fixture.database.controllerDao,
+          fixture.database.userDao,
+        );
+
+        await repository.initializeOfficialCatalog();
+
+        final waveforms = await repository.getAllWaveforms();
+        final slots = await repository.getAllFavoriteSlots();
+        for (final channel in WaveformChannel.values) {
+          expect(
+            waveforms.where((waveform) => waveform.channel == channel),
+            isNotEmpty,
+            reason:
+                'v$version upgrade must initialize ${channel.name} waveforms',
+          );
+          expect(
+            slots.where((slot) => slot.channel == channel),
+            isNotEmpty,
+            reason: 'v$version upgrade must initialize ${channel.name} slots',
+          );
+        }
+        if (version >= 6) {
+          expect(
+            waveforms,
+            contains(
+              isA<Waveform>()
+                  .having((waveform) => waveform.id, 'id', 1)
+                  .having((waveform) => waveform.name, 'name', '历史摇摆'),
+            ),
+          );
+          expect(
+            slots,
+            contains(
+              isA<dynamic>()
+                  .having(
+                    (slot) => slot.channel,
+                    'channel',
+                    WaveformChannel.swing,
+                  )
+                  .having((slot) => slot.waveformId, 'waveformId', 1),
+            ),
+          );
+        }
+        expect(await _schemaVersion(fixture.databaseFile), 12);
+      });
+    }
+  });
+
   group('core.database.migration.v8-to-v12', () {
+    test('initializes-controller-cards', () async {
+      final fixture = await _createV8Fixture();
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      await repository.initializeOfficialCatalog();
+
+      final waveforms = await repository.getAllWaveforms();
+      final slots = await repository.getAllFavoriteSlots();
+      for (final channel in WaveformChannel.values) {
+        expect(
+          waveforms.where((waveform) => waveform.channel == channel),
+          isNotEmpty,
+          reason: 'v8 upgrade must initialize ${channel.name} waveforms',
+        );
+        expect(
+          slots.where((slot) => slot.channel == channel),
+          isNotEmpty,
+          reason: 'v8 upgrade must initialize ${channel.name} slots',
+        );
+      }
+    });
+
     test('preserves-legacy-records', () async {
       final fixture = await _createV8Fixture();
       final repository = ControllerRepositoryImpl(
@@ -282,6 +361,156 @@ class _V8Fixture {
     );
     return database;
   }
+}
+
+/// Builds the minimum faithful schema for each historical migration boundary.
+///
+/// v1-v5 controller records are intentionally not asserted after upgrade: the
+/// documented v5->v6 migration recreates that data model. v6-v7 use the
+/// single-channel waveform shape that the migration preserves into v8+.
+Future<_V8Fixture> _createLegacyV1ToV7Fixture(int version) async {
+  assert(version >= 1 && version <= 7);
+  configureSqliteForTests();
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  final directory = await resources.temporaryDirectory('omao-v$version-');
+  final databaseFile = File('${directory.path}/app.db');
+  final legacy = sqlite3.open(databaseFile.path);
+  try {
+    legacy.execute('PRAGMA foreign_keys = ON');
+    legacy.execute('PRAGMA user_version = $version');
+    _createLegacyControllerSchema(legacy, version);
+    _createLegacyAudioEntriesSchema(legacy);
+    if (version >= 2) {
+      _createLegacyUsageLogsSchema(legacy);
+    }
+    if (version >= 3) {
+      _createLegacyMessagesSchema(legacy);
+    }
+    if (version >= 4) {
+      _createLegacyScriptFilesSchema(legacy);
+    }
+  } finally {
+    legacy.dispose();
+  }
+
+  final database = resources.own(
+    AppDatabase(NativeDatabase(databaseFile)),
+    (database) => database.close(),
+  );
+  await database.customSelect('SELECT 1').get();
+  return _V8Fixture(resources, databaseFile, database);
+}
+
+void _createLegacyControllerSchema(Database database, int version) {
+  if (version < 6) {
+    database.execute('''
+      CREATE TABLE waveforms (
+        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL
+      )
+    ''');
+    database.execute('''
+      CREATE TABLE waveform_keyframes (
+        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms (id),
+        time_ms INTEGER NOT NULL,
+        value INTEGER NOT NULL
+      )
+    ''');
+    return;
+  }
+
+  database.execute('''
+    CREATE TABLE waveforms (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 8000,
+      signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+      signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+      is_built_in INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+      updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+    )
+  ''');
+  database.execute('''
+    CREATE TABLE waveform_keyframes (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      waveform_id INTEGER NOT NULL REFERENCES waveforms (id),
+      time_ms INTEGER NOT NULL,
+      value INTEGER NOT NULL,
+      UNIQUE (waveform_id, time_ms)
+    )
+  ''');
+  database.execute('''
+    CREATE TABLE favorite_slots (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      channel TEXT NOT NULL,
+      page INTEGER NOT NULL,
+      slot_index INTEGER NOT NULL,
+      waveform_id INTEGER NOT NULL REFERENCES waveforms (id),
+      UNIQUE (channel, page, slot_index)
+    )
+  ''');
+  database.execute('''
+    INSERT INTO waveforms (
+      id, name, channel, duration_ms, signal_interval_ms, signal_delay_ms,
+      is_built_in, created_at, updated_at
+    ) VALUES (1, '历史摇摆', 'swing', 2000, 200, 0, 0, 0, 0)
+  ''');
+  database.execute('''
+    INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+    VALUES (1, 0, 50)
+  ''');
+  database.execute('''
+    INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+    VALUES ('swing', 0, 0, 1)
+  ''');
+}
+
+void _createLegacyAudioEntriesSchema(Database database) {
+  database.execute('''
+    CREATE TABLE audio_entries (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT
+    )
+  ''');
+}
+
+void _createLegacyUsageLogsSchema(Database database) {
+  database.execute('''
+    CREATE TABLE usage_logs (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      start_time INTEGER NOT NULL,
+      signal_mode TEXT NOT NULL,
+      waveform_id INTEGER NOT NULL,
+      intensity_level INTEGER NOT NULL,
+      duration_ms INTEGER NOT NULL,
+      device_model TEXT,
+      device_serial TEXT,
+      is_synced INTEGER NOT NULL DEFAULT 0
+    )
+  ''');
+}
+
+void _createLegacyMessagesSchema(Database database) {
+  database.execute('''
+    CREATE TABLE messages (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0
+    )
+  ''');
+}
+
+void _createLegacyScriptFilesSchema(Database database) {
+  database.execute('''
+    CREATE TABLE script_files (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT
+    )
+  ''');
 }
 
 Future<_V8Fixture> _createV8Fixture() async {

@@ -253,6 +253,14 @@ core.storage.media-path.legacy-resolves
 | `core.database.user.device-binding.upsert-orders-and-deactivates` | 设备绑定按绑定时间倒序读取；同一绑定保存时更新，批量停用后不存在活动绑定且其他字段保留 | DAO + 内存 Drift | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.completes-compatible-partial-v9-schema` | 旧安装已正确存在部分 v9 列时不重复 add column，只补缺失列和唯一索引；既有 v9 字段值、波形关联数据保持，重开幂等 | Migration + 真实 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.database.migration.v8-to-v9.schema-failure-rolls-back-before-retry` | v8→v9 结构升级遇到不兼容的同名唯一索引时，新增列必须整体回滚，schema 和波形关联数据保持 v8；修复旧索引后可重新升级 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
+| `core.database.migration.v1-to-v12.initializes-controller-cards` | 按 v1 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v2-to-v12.initializes-controller-cards` | 按 v2 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v3-to-v12.initializes-controller-cards` | 按 v3 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v4-to-v12.initializes-controller-cards` | 按 v4 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v5-to-v12.initializes-controller-cards` | 按 v5 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v6-to-v12.initializes-controller-cards` | 按 v6 迁移边界构造的历史 schema 直升v12版本后，既有控制器波形和常用槽位关联可读取，并完成当前官方目录初始化；摇摆、震动两个频道均可展示 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v7-to-v12.initializes-controller-cards` | 按 v7 迁移边界构造的历史 schema 直升v12版本后，既有控制器波形和常用槽位关联可读取，并完成当前官方目录初始化；摇摆、震动两个频道均可展示 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v12.initializes-controller-cards` | 线上 v8 真实 schema 升级至当前版本后，官方波形目录可补齐缺失预设；当前因历史 `waveforms.created_at` 无默认值，补预设插入失败并阻塞双通道卡片加载 | Migration + 真实 SQLite + Repository | ❌ | 同上 |
 
 
 ### 2.3.2.1 数据库 - 官方预设波形更新
@@ -1295,6 +1303,7 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | 类型 | 源码逻辑测试 ID / 模板 | 清单 ID 或覆盖性质 | 测试文件 | 说明 |
 |---|---|---|---|
 | 参数化测试 | `controller.favorite-slot.save-persists-config-changes.${channel.name}` | `controller.favorite-slot.save-persists-config-changes.swing`、`controller.favorite-slot.save-persists-config-changes.vibration` | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` | `channel.name` 分别展开为 `swing` 与 `vibration`；每个展开用例独立对应清单合同。 |
+| 参数化测试 | `core.database.migration.v${version}-to-v12.initializes-controller-cards` | `core.database.migration.v1-to-v12.initializes-controller-cards` 至 `core.database.migration.v7-to-v12.initializes-controller-cards` | `test/core/database/app_database_migration_test.dart` | `version` 依次为 1～7；每个历史迁移边界均在独立真实 SQLite 文件中升级并验证控制器双通道可读性。 |
 | 测试基础设施 | `support.resources.releases-owned-resources-in-reverse-order` | 不计入业务覆盖 | `test/support/test_support_test.dart` | 验证 `TestResources` 的释放顺序和幂等性。 |
 | 测试基础设施 | `support.fake-storage.isolates-user-directories` | 不计入业务覆盖 | 同上 | 验证 FakeUserStorage 为不同用户创建隔离的临时根目录与数据库。 |
 | 测试基础设施 | `support.app-harness.mounts-and-unmounts-a-widget` | 不计入业务覆盖 | 同上 | 验证 TestAppHarness 可挂载 widget，并在释放时卸载 widget、释放测试资源。 |
