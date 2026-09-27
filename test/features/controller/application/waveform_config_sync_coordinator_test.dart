@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_editing_session.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_sync_coordinator.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
@@ -342,6 +343,44 @@ void main() {
         await repository.getPendingLocalUpload(WaveformChannel.swing),
         isNull,
       );
+    },
+  );
+
+  test(
+    'controller.config.network-wait-does-not-hold-database-write-lock',
+    () async {
+      final writeCoordinator = UserDatabaseWriteCoordinator();
+      final coordinatedRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        writeCoordinator: writeCoordinator,
+      );
+      final api = _DeferredPostApiClient();
+      final syncCoordinator = WaveformConfigSyncCoordinator(
+        repository: coordinatedRepository,
+        apiClient: api,
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+      );
+
+      final upload = syncCoordinator.keepLatestLocal([WaveformChannel.swing]);
+      await api.waitForPost();
+
+      final waveformId = await coordinatedRepository
+          .saveWaveform(
+            const Waveform(
+              id: 0,
+              name: 'saved while upload network is pending',
+              channel: WaveformChannel.swing,
+              kind: WaveformKind.custom,
+              isBuiltIn: false,
+            ),
+          )
+          .timeout(const Duration(seconds: 1));
+      expect(waveformId, greaterThan(0));
+
+      api.completeNext();
+      await upload;
     },
   );
 

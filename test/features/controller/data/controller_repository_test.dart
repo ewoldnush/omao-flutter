@@ -1065,6 +1065,33 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
     expect(slots.where((slot) => slot.waveformId == id), isEmpty);
   });
 
+  test('controller.waveform.custom.delete-failure-rolls-back-slots', () async {
+    final id = await repository.saveWaveform(_customWaveform(name: '不可部分删除'));
+    final slot = FavoriteSlot(
+      channel: WaveformChannel.vibration,
+      page: 1,
+      index: 2,
+      waveformId: id,
+    );
+    await repository.setFavoriteSlot(slot);
+    await database.db.customStatement('''
+      CREATE TRIGGER abort_waveform_delete
+      BEFORE DELETE ON waveforms
+      WHEN OLD.id = $id
+      BEGIN
+        SELECT RAISE(ABORT, 'injected waveform delete failure');
+      END
+    ''');
+
+    await expectLater(repository.deleteWaveform(id), throwsA(anything));
+
+    expect(await repository.getWaveformById(id), isNotNull);
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+      [slot],
+    );
+  });
+
   test(
     'controller.config.remote-custom-response-persists-slots-and-waveform',
     () async {
@@ -1103,6 +1130,40 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
             waveformId: waveform.id,
           ),
         ],
+      );
+    },
+  );
+
+  test(
+    'controller.config.remote-custom-response-failure-rolls-back-waveform-and-slots',
+    () async {
+      await database.db.customStatement('''
+        CREATE TRIGGER abort_remote_slot_insert
+        BEFORE INSERT ON favorite_slots
+        WHEN NEW.channel = 'swing'
+        BEGIN
+          SELECT RAISE(ABORT, 'injected remote slot failure');
+        END
+      ''');
+
+      await expectLater(
+        repository.syncChannelConfigFromRemoteResponse(
+          WaveformChannel.swing,
+          _remoteResponse(
+            name: '不会部分保存的远端波形',
+            values: const [20, 30, 40, 50, 60, 70, 80, 90],
+          ),
+        ),
+        throwsA(anything),
+      );
+
+      expect(
+        await repository.getWaveformsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isEmpty,
       );
     },
   );
@@ -1552,6 +1613,53 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
       );
     },
   );
+
+  test('controller.favorite-slot.remove-failure-rolls-back-page', () async {
+    final firstId = await repository.saveWaveform(_customWaveform(name: '回滚甲'));
+    final secondId = await repository.saveWaveform(
+      _customWaveform(name: '回滚乙'),
+    );
+    final originalSlots = [
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: firstId,
+      ),
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 1,
+        waveformId: secondId,
+      ),
+    ];
+    await repository.replaceFavoriteSlotsForChannel(
+      WaveformChannel.vibration,
+      originalSlots,
+    );
+    await database.db.customStatement('''
+      CREATE TRIGGER abort_slot_compaction
+      BEFORE INSERT ON favorite_slots
+      WHEN NEW.channel = 'vibration' AND NEW.page = 0
+      BEGIN
+        SELECT RAISE(ABORT, 'injected slot compaction failure');
+      END
+    ''');
+
+    await expectLater(
+      repository.removeFavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+      ),
+      throwsA(anything),
+    );
+
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+      originalSlots,
+    );
+  });
 
   test('controller.favorite-slot.reorder-persists-page-order', () async {
     final firstId = await repository.saveWaveform(_customWaveform(name: '甲'));

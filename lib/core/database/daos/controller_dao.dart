@@ -287,12 +287,21 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     List<FavoriteSlotsCompanion> slots,
   ) async {
     await transaction(() async {
-      await (delete(favoriteSlots)
-        ..where((t) => t.channel.equals(channel) & t.page.equals(page))).go();
-      if (slots.isEmpty) return;
-      await batch((b) {
-        b.insertAll(favoriteSlots, slots);
-      });
+      await updateSlotsOnPageInTransaction(channel, page, slots);
+    });
+  }
+
+  /// Replaces one page's slots while the caller owns the transaction.
+  Future<void> updateSlotsOnPageInTransaction(
+    String channel,
+    int page,
+    List<FavoriteSlotsCompanion> slots,
+  ) async {
+    await (delete(favoriteSlots)
+      ..where((t) => t.channel.equals(channel) & t.page.equals(page))).go();
+    if (slots.isEmpty) return;
+    await batch((b) {
+      b.insertAll(favoriteSlots, slots);
     });
   }
 

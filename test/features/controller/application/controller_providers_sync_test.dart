@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
+import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_editing_session.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_sync_coordinator.dart';
@@ -12,11 +16,15 @@ import 'package:omao_app/features/controller/data/controller_repository_impl.dar
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/test_database.dart';
+import '../../../support/fake_user_storage.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late TestResources resources;
   late TestDatabase database;
   late ControllerRepositoryImpl repository;
@@ -317,6 +325,68 @@ void main() {
       await successObservations.settle(successContainer);
       expect(successContainer.read(waveformConfigDataVersionProvider), 1);
       successObservations.expectAllRecomputedAfter(beforeSuccess);
+    },
+  );
+
+  test(
+    'controller.write-coordinator.production-provider-prevents-old-controller-write-after-account-switch',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final storageFixture = resources.own(
+        await FakeUserStorage.create(),
+        (value) => value.dispose(),
+      );
+      final productionContainer = resources.providerContainer(
+        overrides: [storageFixture.providerOverride],
+      );
+      final storageNotifier = productionContainer.read(
+        userStorageNotifierProvider.notifier,
+      );
+      await storageNotifier.switchUser('first');
+      final firstStorage =
+          productionContainer.read(userStorageNotifierProvider).requireValue;
+      final firstRepository = productionContainer.read(
+        controllerRepositoryProvider,
+      );
+      final runningStarted = Completer<void>();
+      final releaseRunning = Completer<void>();
+      final running = firstStorage.runDatabaseWrite(
+        'test.blocking-write',
+        () async {
+          runningStarted.complete();
+          await releaseRunning.future;
+        },
+      );
+      await runningStarted.future;
+      final queued = firstRepository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'old-account queued waveform',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+
+      final queuedExpectation = expectLater(
+        queued,
+        throwsA(isA<UserDatabaseWriteLeaseExpiredException>()),
+      );
+      final switching = storageNotifier.switchUser('second');
+      releaseRunning.complete();
+
+      await running;
+      await queuedExpectation;
+      await switching;
+      final secondStorage =
+          productionContainer.read(userStorageNotifierProvider).requireValue;
+      expect(secondStorage.userId, 'second');
+      expect(
+        (await secondStorage.db.controllerDao.getWaveformsByChannel(
+          'swing',
+        )).where((row) => row.waveform.name == 'old-account queued waveform'),
+        isEmpty,
+      );
     },
   );
 }

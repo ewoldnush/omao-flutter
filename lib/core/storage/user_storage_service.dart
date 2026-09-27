@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:riverpod/riverpod.dart';
@@ -13,6 +17,7 @@ import '../session/session_lifecycle.dart';
 import 'media_path_migration.dart';
 import 'media_path_resolver.dart';
 import 'token_storage.dart';
+import 'user_database_write_coordinator.dart';
 
 part 'user_storage_service.g.dart';
 
@@ -72,19 +77,34 @@ AppDatabase _openProductionDatabase(File databaseFile) {
   );
 }
 
-/// 创建用户存储的入口；测试可 override 为使用临时目录和内存数据库的工厂。
+/// Creates the user storage used by [UserStorageNotifier].
+///
+/// Production feature code must obtain the opened storage from
+/// [userStorageNotifierProvider], rather than opening a second connection to
+/// the same account database.
 final userStorageFactoryProvider = Provider<UserStorageFactory>((ref) {
-  return (userId) => UserStorageService.create(userId);
+  return _createProductionUserStorage;
 });
+
+Future<UserStorageService> _createProductionUserStorage(String userId) {
+  return UserStorageService._create(userId);
+}
 
 /// 管理用户隔离的存储路径和数据库生命周期。
 class UserStorageService {
-  UserStorageService._(this.userId, this._userRoot, this._openDatabase);
+  UserStorageService._(this.userId, this._userRoot, this._openDatabase)
+    : writeCoordinator = UserDatabaseWriteCoordinator(
+        accountHash: _accountHash(userId),
+      );
+
+  static final Set<String> _leasedDatabasePaths = <String>{};
 
   final String userId;
   final String _userRoot;
   final UserStorageDatabaseFactory _openDatabase;
   AppDatabase? _db;
+  bool _holdsDatabaseLease = false;
+  final UserDatabaseWriteCoordinator writeCoordinator;
 
   String get userRoot => _userRoot;
   String get importDirectory => p.join(_userRoot, 'imports');
@@ -99,8 +119,25 @@ class UserStorageService {
     return _db!;
   }
 
+  /// Runs a short database write section in this user's serial write lane.
+  /// Network, Bluetooth and file operations must remain outside [action].
+  Future<T> runDatabaseWrite<T>(
+    String operation,
+    Future<T> Function() action,
+  ) => writeCoordinator.run(operation, action);
+
+  /// Test-only factory for an isolated user-storage environment.
+  ///
+  /// Production feature code must get the current storage through
+  /// [userStorageNotifierProvider].
+  @visibleForTesting
+  static Future<UserStorageService> createForTesting(
+    String userId, {
+    UserStorageDependencies? dependencies,
+  }) => _create(userId, dependencies: dependencies);
+
   /// 创建用户目录结构 + 打开数据库。
-  static Future<UserStorageService> create(
+  static Future<UserStorageService> _create(
     String userId, {
     UserStorageDependencies? dependencies,
   }) async {
@@ -131,8 +168,9 @@ class UserStorageService {
     AppLogger().info(
       '[UserStorage] initialized: dbExists=${await dbFile.exists()}',
     );
-    _db = _openDatabase(dbFile);
+    _acquireDatabaseLease();
     try {
+      _db = _openDatabase(dbFile);
       final pathResolver = MediaPathResolver(
         importDirectory: importDirectory,
         userRoot: _userRoot,
@@ -144,8 +182,17 @@ class UserStorageService {
       );
       await WaveformStartupRepair(_db!.controllerDao).run();
     } catch (_) {
-      await _db?.close();
+      try {
+        await _db?.close();
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '[UserStorage] failed to close database after initialization error',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
       _db = null;
+      _releaseDatabaseLease();
       rethrow;
     }
 
@@ -156,10 +203,40 @@ class UserStorageService {
   }
 
   Future<void> dispose() async {
-    await _db?.close();
-    _db = null;
+    await writeCoordinator.invalidateAndWaitForIdle();
+    try {
+      await _db?.close();
+    } finally {
+      _db = null;
+      _releaseDatabaseLease();
+    }
+  }
+
+  void _acquireDatabaseLease() {
+    final path = p.normalize(databasePath);
+    if (!_leasedDatabasePaths.add(path)) {
+      throw StateError('同一用户数据库已被当前 Dart isolate 打开: $path');
+    }
+    _holdsDatabaseLease = true;
+  }
+
+  void _releaseDatabaseLease() {
+    if (!_holdsDatabaseLease) return;
+    _leasedDatabasePaths.remove(p.normalize(databasePath));
+    _holdsDatabaseLease = false;
+  }
+
+  /// Rejects writes that are still queued for this storage.
+  ///
+  /// Account transitions call this before they enter their lifecycle queue so
+  /// no old-account write can start while the transition is waiting its turn.
+  void _invalidatePendingDatabaseWrites() {
+    unawaited(writeCoordinator.invalidateAndWaitForIdle());
   }
 }
+
+String _accountHash(String userId) =>
+    sha256.convert(utf8.encode(userId)).toString().substring(0, 16);
 
 @Riverpod(keepAlive: true)
 class UserStorageNotifier extends _$UserStorageNotifier {
@@ -215,6 +292,11 @@ class UserStorageNotifier extends _$UserStorageNotifier {
       return;
     }
 
+    final current = _current;
+    if (current != null && (force || current.userId != normalizedUserId)) {
+      current._invalidatePendingDatabaseWrites();
+    }
+
     await _enqueueOperation(() async {
       // 相同用户则跳过，避免重复 dispose/create
       if (!force && _current != null && _current!.userId == normalizedUserId) {
@@ -241,6 +323,14 @@ class UserStorageNotifier extends _$UserStorageNotifier {
     bool deleteCurrentUserData = false,
     UserStorageClearTarget? target,
   }) async {
+    final current = _current;
+    if (current != null &&
+        (target == null ||
+            (current.userId == target.userId &&
+                current._userRoot == target.userRoot &&
+                ref.read(userStorageEpochProvider) == target.storageEpoch))) {
+      current._invalidatePendingDatabaseWrites();
+    }
     await _enqueueOperation(() async {
       if (target != null &&
           (_current?.userId != target.userId ||
@@ -287,6 +377,13 @@ class UserStorageNotifier extends _$UserStorageNotifier {
     bool deleteCurrentUserData = false,
   }) async {
     var result = UserStorageClearResult.scopeMismatch;
+    final current = _current;
+    if (current != null &&
+        current.userId == target.userId &&
+        current._userRoot == target.userRoot &&
+        ref.read(userStorageEpochProvider) == target.storageEpoch) {
+      current._invalidatePendingDatabaseWrites();
+    }
     await _enqueueOperation(() async {
       if (_current?.userId != target.userId ||
           _current?._userRoot != target.userRoot ||

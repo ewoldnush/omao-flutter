@@ -25,6 +25,7 @@ dependencies:
 
   # Local Database
   drift: ^2.23.1
+  sqlite3: ^2.9.4
   sqlite3_flutter_libs: ^0.5.28
 
   # Audio
@@ -88,8 +89,6 @@ dev_dependencies:
   freezed: ^2.5.7
   json_serializable: ^6.9.3
   drift_dev: ^2.23.1
-  # 内存 Drift 测试需要在 Linux CI 中显式配置 SQLite 动态库加载。
-  sqlite3: ^2.9.4
   patrol: ^4.4.0
   flutter_blue_plus_platform_interface: ^7.0.0
 

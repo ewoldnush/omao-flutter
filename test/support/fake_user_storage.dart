@@ -18,12 +18,14 @@ class FakeUserStorage {
   final Directory root;
   final List<UserStorageService> _services = [];
 
-  static Future<FakeUserStorage> create({String prefix = 'omao_test_user_'}) async {
+  static Future<FakeUserStorage> create({
+    String prefix = 'omao_test_user_',
+  }) async {
     return FakeUserStorage._(await Directory.systemTemp.createTemp(prefix));
   }
 
   Future<UserStorageService> open(String userId) async {
-    final service = await UserStorageService.create(
+    final service = await UserStorageService.createForTesting(
       userId,
       dependencies: UserStorageDependencies(
         getDocumentsDirectory: () async => root,
@@ -39,9 +41,8 @@ class FakeUserStorage {
 
   UserStorageFactory get factory => open;
 
-  Override get providerOverride => userStorageFactoryProvider.overrideWith(
-    (ref) => factory,
-  );
+  Override get providerOverride =>
+      userStorageFactoryProvider.overrideWith((ref) => factory);
 
   Future<void> dispose() async {
     for (final service in _services.reversed) {

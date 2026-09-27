@@ -1,10 +1,14 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:riverpod/riverpod.dart';
@@ -38,7 +42,10 @@ void main() {
     test('user-root.switches', () async {
       final dependencies = _backgroundFileDependencies(root);
       Future<UserStorageService> factory(String userId) {
-        return UserStorageService.create(userId, dependencies: dependencies);
+        return UserStorageService.createForTesting(
+          userId,
+          dependencies: dependencies,
+        );
       }
 
       final container = resources.providerContainer(
@@ -65,11 +72,11 @@ void main() {
 
     test('user.isolates-records', () async {
       final dependencies = _backgroundFileDependencies(root);
-      final first = await UserStorageService.create(
+      final first = await UserStorageService.createForTesting(
         'first',
         dependencies: dependencies,
       );
-      final second = await UserStorageService.create(
+      final second = await UserStorageService.createForTesting(
         'second',
         dependencies: dependencies,
       );
@@ -85,11 +92,11 @@ void main() {
       await first.dispose();
       await second.dispose();
 
-      final reopenedFirst = await UserStorageService.create(
+      final reopenedFirst = await UserStorageService.createForTesting(
         'first',
         dependencies: dependencies,
       );
-      final reopenedSecond = await UserStorageService.create(
+      final reopenedSecond = await UserStorageService.createForTesting(
         'second',
         dependencies: dependencies,
       );
@@ -117,7 +124,7 @@ void main() {
         getDocumentsDirectory: () async => root,
         openDatabase: (file) => AppDatabase(NativeDatabase(file)),
       );
-      final first = await UserStorageService.create(
+      final first = await UserStorageService.createForTesting(
         'persisted',
         dependencies: dependencies,
       );
@@ -126,7 +133,7 @@ void main() {
           .insert(UserPreferencesCompanion.insert(key: 'volume', value: '66'));
       await first.dispose();
 
-      final reopened = await UserStorageService.create(
+      final reopened = await UserStorageService.createForTesting(
         'persisted',
         dependencies: dependencies,
       );
@@ -137,6 +144,162 @@ void main() {
       expect(stored.single.value, '66');
       expect(await File(reopened.databasePath).exists(), isTrue);
     });
+
+    test('writes-use-a-stable-redacted-account-hash-for-diagnostics', () async {
+      const userId = 'sensitive-user-id';
+      final storage = await UserStorageService.createForTesting(
+        userId,
+        dependencies: _memoryDependencies(root),
+      );
+      addTearDown(storage.dispose);
+
+      expect(storage.writeCoordinator.accountHash, isNot(userId));
+      expect(
+        storage.writeCoordinator.accountHash,
+        sha256.convert(utf8.encode(userId)).toString().substring(0, 16),
+      );
+    });
+
+    test('same-user-second-open-is-rejected-until-first-is-disposed', () async {
+      final dependencies = _memoryDependencies(root);
+      final first = await UserStorageService.createForTesting(
+        'single-instance',
+        dependencies: dependencies,
+      );
+
+      await expectLater(
+        UserStorageService.createForTesting(
+          'single-instance',
+          dependencies: dependencies,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('已被当前 Dart isolate 打开'),
+          ),
+        ),
+      );
+
+      await first.dispose();
+
+      final reopened = await UserStorageService.createForTesting(
+        'single-instance',
+        dependencies: dependencies,
+      );
+      addTearDown(reopened.dispose);
+      expect(reopened.databasePath, first.databasePath);
+    });
+
+    test(
+      'switch-rejects-old-account-queued-writes-before-opening-new-user',
+      () async {
+        final dependencies = _memoryDependencies(root);
+        Future<UserStorageService> factory(String userId) {
+          return UserStorageService.createForTesting(
+            userId,
+            dependencies: dependencies,
+          );
+        }
+
+        final container = resources.providerContainer(
+          overrides: [
+            userStorageFactoryProvider.overrideWith((ref) => factory),
+          ],
+        );
+        addTearDown(container.dispose);
+        final notifier = container.read(userStorageNotifierProvider.notifier);
+        await notifier.switchUser('first');
+        final first = container.read(userStorageNotifierProvider).requireValue;
+        final firstStarted = Completer<void>();
+        final releaseFirst = Completer<void>();
+        var oldQueuedWriteRan = false;
+
+        final running = first.runDatabaseWrite('first.running', () async {
+          firstStarted.complete();
+          await releaseFirst.future;
+        });
+        await firstStarted.future;
+        final queued = first.runDatabaseWrite('first.queued', () async {
+          oldQueuedWriteRan = true;
+        });
+        final queuedExpectation = expectLater(
+          queued,
+          throwsA(isA<UserDatabaseWriteLeaseExpiredException>()),
+        );
+
+        final switching = notifier.switchUser('second');
+        releaseFirst.complete();
+
+        await running;
+        await queuedExpectation;
+        await switching;
+        expect(oldQueuedWriteRan, isFalse);
+        expect(
+          container.read(userStorageNotifierProvider).requireValue.userId,
+          'second',
+        );
+
+        await notifier.clear();
+      },
+    );
+
+    test(
+      'logout-clear-session-scope-rejects-old-account-queued-writes-before-closing-storage',
+      () async {
+        final dependencies = _memoryDependencies(root);
+        Future<UserStorageService> factory(String userId) {
+          return UserStorageService.createForTesting(
+            userId,
+            dependencies: dependencies,
+          );
+        }
+
+        final container = resources.providerContainer(
+          overrides: [
+            userStorageFactoryProvider.overrideWith((ref) => factory),
+          ],
+        );
+        addTearDown(container.dispose);
+        final notifier = container.read(userStorageNotifierProvider.notifier);
+        await notifier.switchUser('first');
+        final storage =
+            container.read(userStorageNotifierProvider).requireValue;
+        final target = notifier.captureClearTarget(
+          SessionResourceContext(
+            userId: 'first',
+            generation: 1,
+            storageEpoch: container.read(userStorageEpochProvider),
+          ),
+        );
+        expect(target, isNotNull);
+        final firstStarted = Completer<void>();
+        final releaseFirst = Completer<void>();
+        var oldQueuedWriteRan = false;
+
+        final running = storage.runDatabaseWrite('first.running', () async {
+          firstStarted.complete();
+          await releaseFirst.future;
+        });
+        await firstStarted.future;
+        final queued = storage.runDatabaseWrite('first.queued', () async {
+          oldQueuedWriteRan = true;
+        });
+        final queuedExpectation = expectLater(
+          queued,
+          throwsA(isA<UserDatabaseWriteLeaseExpiredException>()),
+        );
+
+        final clearing = notifier.clearSessionScope(target!);
+        releaseFirst.complete();
+
+        await running;
+        await queuedExpectation;
+        expect(await clearing, UserStorageClearResult.cleared);
+        expect(oldQueuedWriteRan, isFalse);
+        expect(container.read(userStorageNotifierProvider).isLoading, isTrue);
+      },
+    );
 
     test('repair-failure-does-not-block-ready-storage', () async {
       final databaseFile = File(
@@ -164,7 +327,7 @@ void main() {
       ''');
       await seeded.close();
 
-      final storage = await UserStorageService.create(
+      final storage = await UserStorageService.createForTesting(
         'repair-user',
         dependencies: UserStorageDependencies(
           getDocumentsDirectory: () async => root,
@@ -191,7 +354,10 @@ void main() {
     test('user-purge.deletes-root', () async {
       final dependencies = _backgroundFileDependencies(root);
       Future<UserStorageService> factory(String userId) {
-        return UserStorageService.create(userId, dependencies: dependencies);
+        return UserStorageService.createForTesting(
+          userId,
+          dependencies: dependencies,
+        );
       }
 
       final container = resources.providerContainer(
@@ -234,7 +400,7 @@ void main() {
         isTrue,
       );
 
-      final reopenedFirst = await UserStorageService.create(
+      final reopenedFirst = await UserStorageService.createForTesting(
         'first',
         dependencies: dependencies,
       );
@@ -248,7 +414,10 @@ void main() {
     test('stale-clear-target-cannot-clear-a-new-users-storage', () async {
       final dependencies = _memoryDependencies(root);
       Future<UserStorageService> factory(String userId) {
-        return UserStorageService.create(userId, dependencies: dependencies);
+        return UserStorageService.createForTesting(
+          userId,
+          dependencies: dependencies,
+        );
       }
 
       final container = resources.providerContainer(
@@ -284,7 +453,10 @@ void main() {
     test('strict-scope-clear-refuses-an-absent-or-stale-target', () async {
       final dependencies = _memoryDependencies(root);
       Future<UserStorageService> factory(String userId) {
-        return UserStorageService.create(userId, dependencies: dependencies);
+        return UserStorageService.createForTesting(
+          userId,
+          dependencies: dependencies,
+        );
       }
 
       final container = resources.providerContainer(

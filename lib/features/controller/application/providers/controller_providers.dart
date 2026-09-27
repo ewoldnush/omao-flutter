@@ -24,15 +24,17 @@ import '../services/waveform_usage_log_service.dart';
 import '../services/waveform_config_editing_session.dart';
 import '../services/waveform_config_sync_coordinator.dart';
 import '../services/controller_sync_presentation_gate.dart';
-import '../../../../core/database/app_database.dart'
-    hide Waveform, DeviceBinding, FavoriteSlot;
-
 part 'controller_providers.g.dart';
 
 @riverpod
 ControllerRepository controllerRepository(Ref ref) {
-  final db = ref.watch(appDatabaseProvider);
-  return controller_data.ControllerRepositoryImpl(db.controllerDao, db.userDao);
+  final storage = ref.watch(userStorageNotifierProvider).requireValue;
+  final db = storage.db;
+  return controller_data.ControllerRepositoryImpl(
+    db.controllerDao,
+    db.userDao,
+    writeCoordinator: storage.writeCoordinator,
+  );
 }
 
 final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((

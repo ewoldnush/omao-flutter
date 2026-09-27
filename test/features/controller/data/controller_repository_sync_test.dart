@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/device_binding.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
@@ -40,6 +42,184 @@ void main() {
       expect(state?.lastSuccessfulCheckAt, isNotNull);
       expect(state?.pendingRemoteHash, isNull);
       expect(state?.pendingRemoteSnapshot, isNull);
+    },
+  );
+
+  test(
+    'controller.config.write-coordinator-serializes-shared-outbox-writes',
+    () async {
+      final coordinator = UserDatabaseWriteCoordinator();
+      final firstRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        writeCoordinator: coordinator,
+      );
+      final secondRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        writeCoordinator: coordinator,
+      );
+
+      final uploads = await Future.wait([
+        firstRepository.enqueueLatestLocalUpload(WaveformChannel.swing),
+        secondRepository.enqueueLatestLocalUpload(WaveformChannel.swing),
+      ]);
+
+      expect(
+        uploads.map((upload) => upload.revision).toList()..sort(),
+        [1, 2],
+        reason: '同一用户库的并发待上传写入必须串行递增，不能丢失 revision',
+      );
+    },
+  );
+
+  test(
+    'controller.config.write-coordinator.serializes-catalog-initialization-and-remote-apply',
+    () async {
+      final coordinator = UserDatabaseWriteCoordinator();
+      final coordinatedRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        writeCoordinator: coordinator,
+      );
+      await coordinatedRepository.initializeOfficialCatalog();
+      final remote = _completeSnapshot('remote while catalog initializes');
+      final guard = await coordinatedRepository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+
+      final initializing = coordinatedRepository.initializeOfficialCatalog();
+      final applying = coordinatedRepository.applyLatestRemoteChannelConfig(
+        snapshot: remote,
+        expectedLocal: guard,
+      );
+      await initializing;
+
+      expect(await applying, WaveformConfigCloudApplyOutcome.applied);
+      expect(
+        (await coordinatedRepository.getLocalChannelConfigSnapshot(
+          WaveformChannel.swing,
+        )).hash,
+        remote.hash,
+      );
+      expect(
+        (await coordinatedRepository.getWaveformsByChannel(
+          WaveformChannel.swing,
+        )).where((waveform) => waveform.name == remote.slots.first.name),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'controller.config.write-coordinator.serializes-catalog-initialization-and-outbox-write',
+    () async {
+      final coordinator = UserDatabaseWriteCoordinator();
+      final coordinatedRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        writeCoordinator: coordinator,
+      );
+
+      final results = await Future.wait([
+        coordinatedRepository.initializeOfficialCatalog(),
+        coordinatedRepository.enqueueLatestLocalUpload(WaveformChannel.swing),
+      ]);
+      final upload = results.last as PendingWaveformConfigUpload;
+
+      expect(upload.revision, 1);
+      expect(upload.snapshot.slots, hasLength(12));
+      expect(
+        upload.snapshot.slots.where((slot) => slot.officialKey != null),
+        isNotEmpty,
+      );
+      expect(
+        (await coordinatedRepository.getPendingLocalUpload(
+          WaveformChannel.swing,
+        ))?.snapshot.hash,
+        upload.snapshot.hash,
+      );
+    },
+  );
+
+  test(
+    'controller.write-coordinator-rejects-local-config-and-device-binding-writes-after-lease-expiry',
+    () async {
+      final coordinator = UserDatabaseWriteCoordinator();
+      final coordinatedRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        writeCoordinator: coordinator,
+      );
+      await coordinator.invalidateAndWaitForIdle();
+
+      await expectLater(
+        coordinatedRepository.ensureLocalChannelConfig(WaveformChannel.swing),
+        throwsA(isA<UserDatabaseWriteLeaseExpiredException>()),
+      );
+      await expectLater(
+        coordinatedRepository.syncChannelConfigFromRemoteResponse(
+          WaveformChannel.swing,
+          const {
+            'code': 200,
+            'data': {
+              'optionalWaveformsData': [
+                {'waveformName': 'queued remote waveform'},
+              ],
+            },
+          },
+        ),
+        throwsA(isA<UserDatabaseWriteLeaseExpiredException>()),
+      );
+      await expectLater(
+        coordinatedRepository.saveDeviceBinding(
+          DeviceBinding(
+            deviceId: 'device-1',
+            deviceName: 'Test device',
+            boundAt: DateTime(2026),
+          ),
+        ),
+        throwsA(isA<UserDatabaseWriteLeaseExpiredException>()),
+      );
+
+      expect(await database.db.userDao.getAllDeviceBindings(), isEmpty);
+      expect(
+        await database.db.controllerDao.getWaveformsByChannel('swing'),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.device-binding.save-rolls-back-deactivation-on-failure',
+    () async {
+      await database.db.customStatement('''
+      INSERT INTO device_bindings (device_id, device_name, is_active)
+      VALUES ('old-device', 'Old device', 1)
+    ''');
+      await database.db.customStatement('''
+      CREATE TRIGGER abort_blocked_device_binding
+      BEFORE INSERT ON device_bindings
+      WHEN NEW.device_id = 'blocked-device'
+      BEGIN
+        SELECT RAISE(ABORT, 'injected binding failure');
+      END
+    ''');
+
+      await expectLater(
+        repository.saveDeviceBinding(
+          DeviceBinding(
+            deviceId: 'blocked-device',
+            deviceName: 'Blocked device',
+            boundAt: DateTime(2026),
+          ),
+        ),
+        throwsA(anything),
+      );
+
+      final active = await repository.getActiveDeviceBinding();
+      expect(active?.deviceId, 'old-device');
+      expect(active?.isActive, isTrue);
     },
   );
 

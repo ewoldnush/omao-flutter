@@ -8,6 +8,9 @@ part 'user_dao.g.dart';
 class UserDao extends DatabaseAccessor<AppDatabase> with _$UserDaoMixin {
   UserDao(super.db);
 
+  Future<T> runInTransaction<T>(Future<T> Function() action) =>
+      transaction(action);
+
   // --- 设备绑定 ---
 
   Future<DeviceBinding?> getActiveDeviceBinding() =>

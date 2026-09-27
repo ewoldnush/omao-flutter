@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart' hide StoryCheckpoint;
@@ -27,7 +25,7 @@ void main() {
       configureSqliteForTests();
       final resources = TestResources();
       final root = await resources.temporaryDirectory('omao_story_sync_');
-      final storage = await UserStorageService.create(
+      final storage = await UserStorageService.createForTesting(
         _user.id,
         dependencies: UserStorageDependencies(
           getDocumentsDirectory: () async => root,
