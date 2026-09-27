@@ -129,6 +129,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
         ).map((waveform) => waveform.name).toList(growable: false),
       );
     });
+    await _dao.deduplicateCustomWaveformsAndEnsureNameIndex();
   }
 
   /// Rebuilds the complete official subset when it no longer exactly matches

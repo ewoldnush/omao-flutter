@@ -263,6 +263,149 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v8-to-v12.initializes-controller-cards` | 线上 v8 真实 schema 升级后，无 bundled 对应项的旧官方槽位清除；`isBuiltIn=false` 的明确自定义波形及其槽位保留，并在原页内向前补齐；持久化层兼容历史 `waveforms.created_at` 无默认值结构 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v12.cloud-apply-new-custom-writes-timestamps` | 线上 v8 真实 schema 升级后，用户选择使用远端自定义配置且本地不存在该波形时，必须显式写入创建/更新时间；波形、关键帧与槽位原子落库，不依赖历史表默认值 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 
+• 有一个非常像现场症状、且会只阻塞下方摇摆/震动卡片的直接问题：
+
+  v8 历史库的 waveforms.created_at、updated_at 是 NOT NULL，但没有数据库默认值；升级到当前版本时，v8→v9 只补 kind / official_key / content_revision，并不会修复这两个时间列。test/core/database/app_database_migration_test.dart:537 lib/
+  core/database/app_database.dart:138
+
+  进入控制器页后会执行官方波形目录初始化。只要旧库缺少任意当前官方波形，初始化就要插入新波形；插入代码没有显式提供这两个时间字段，而是依赖新 schema 的默认值。lib/features/controller/data/controller_repository_impl.dart:121 lib/features/
+  controller/data/controller_repository_impl.dart:198
+
+  结果会是类似：
+
+  SqliteException: NOT NULL constraint failed: waveforms.created_at
+
+  这个异常不是 OfficialCatalogDataConflictException，不会被目录初始化的降级逻辑接住；waveformsProvider 和 favoriteSlotsProvider 会一起进入 error。页面对两者的 error 分支都是空 Center()，所以只剩正常的背景和上方连接卡，下方摇摆、震动卡片
+  完全不显示。lib/features/controller/application/providers/controller_providers.dart:137 lib/features/controller/presentation/screens/controller_screen.dart:358
+
+  这与“连接正常、背景正常、只有双卡片不加载”高度一致。之前我在构造一个同样缺少时间默认值的旧库时，已经得到过这个精确的 SQLite 异常。
+
+  另外两个也会造成同样空白、但概率较低的仅卡片问题：
+
+  - waveforms.channel、waveforms.kind 或 favorite_slots.channel 有历史异常值；读取时严格 byName() 会抛 StateError。lib/features/controller/data/controller_repository_impl.dart:38 lib/features/controller/data/
+    controller_repository_impl.dart:1240
+
+  - 任意其他目录初始化写入异常（重复约束、残缺索引等）也同样被 UI 空白吞掉。
+
+
+
+• 当前控制器主页的下方卡片，异常处理分三类：
+
+   情况                                                                    当前处理
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   历史 v8 表 created_at/updated_at 无默认值，补官方预设时触发 NOT NULL    新增波形时显式写入当前时间，避免该异常。
+  ──────────────────────────────────────────────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   waveforms.channel/kind、favorite_slots.channel 是非法枚举值             非法自定义波形、非法槽位跳过，不进入 UI；带稳定 officialKey 的非法官方波形会用内置官方数据修复覆盖。
+  ──────────────────────────────────────────────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   已知官方目录内容冲突（如官方波形频道不一致）                            捕获为 OfficialCatalogDataConflictException，保留可读的本地配置继续显示，按退避策略后续重试。
+  ──────────────────────────────────────────────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   其他目录初始化异常：重复约束、残缺索引、SQLite 写入/读取异常等          不再降级伪装成功：记录 error 日志、Provider 保持 error；主页下方显示“控制器配置加载失败 + 重试”，不再是空白。重试会重跑目录初始化、波形和常用槽位读取，不影响连
+                                                                           接卡/蓝牙连接。
+
+  对应实现见：
+
+  - lib/features/controller/application/providers/controller_providers.dart:140
+  - lib/features/controller/presentation/screens/controller_screen.dart:356
+
+  仍未“自动修复”、但现在不会再静默空白的情况：
+
+  - 数据库损坏、数据库锁、磁盘 I/O、表/列缺失、索引损坏、其他未知约束失败。它们会显示失败提示并可重试；若底层状态没恢复，重试仍失败，需要修复/重建该用户数据库。
+  - 数据库在页面进入前就打不开或迁移失败。这通常会阻止用户存储/Repository 建立，影响范围不止卡片区。
+  - 波形与槽位的“语义残缺”不会抛异常：例如 favorite_slots.waveform_id 指向已删除或被过滤的波形、page 不在 0–2、index 不在 0–3、波形名称为空。当前会渲染为空槽位，而非显示加载失败；重试也不会修复数据。
+  - 重复槽位位置不会报错，当前按映射结果保留其中一条，可能表现为某个槽位内容不符合预期。
+  - 波形 keyframe 内容即使异常，通常不阻塞卡片名称加载；但可能在实际播放时才暴露问题。
+
+  另外，编辑波形页原本已有“加载失败”文字，但没有主页这次新增的重试入口；本次修复范围是用户反馈的控制器主页卡片区。
+
+
+
+最可疑的是“该账号在该手机上遗留的用户专属本地数据库”，而不是控制器硬件、通用机型兼容性或纯云端账号数据。
+
+  用户库路径按账号隔离：
+
+  应用文档目录/users/<userId>/omao.db
+
+  同账号换手机会生成/使用另一份本地库；同手机换账号则打开另一个 <userId> 目录。这个机制与现场现象完全吻合。lib/core/storage/user_storage_service.dart:104
+
+  可以排除或明显降低优先级的方向：
+
+  - 纯手机型号、Android 版本、蓝牙、渲染资源问题：同手机换账号正常。
+  - 纯账号服务端配置问题：同账号换手机正常。
+  - 当前安装包的通用控制器逻辑错误：不会只命中特定“账号 × 旧手机”组合。
+
+  高优先级应查该用户库中的控制器部分：
+
+   优先级    范围                                                      可能表现
+  ━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   高        waveforms、waveform_keyframes、favorite_slots 的历史行    旧字段、重复/残缺记录、错误约束、错误频道/分类、外键悬挂等，使目录初始化或读取失败。
+  ────────  ────────────────────────────────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────
+   高        这几个表的 schema、唯一索引、触发器                       旧版本升级留下的缺列、错误索引、重复 official_key、残留 trigger。
+  ────────  ────────────────────────────────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────
+   中        该库及 omao.db-wal / omao.db-shm 的损坏或未完成事务       特定本地库才会报 SQLite I/O、损坏、锁或事务错误。
+  ────────  ────────────────────────────────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────
+   中        同一账号本地待同步状态触发的并发写入                      可能与目录初始化竞争同一个用户库，造成 busy/locked。
+  ────────  ────────────────────────────────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────
+   低        用户目录内其他文件                                        主页卡片直接依赖的是上述数据库表；媒体、背景资源等不符合“连接和背景都正常”的现象。
+
+  还有一个重要结论：用户能进入控制器主页并看到“控制器配置加载失败”，说明数据库至少已成功打开到能建立 Repository 的程度。因此“整个数据库无法打开”或“全局迁移彻底失败”的优先级较低；更像是控制器目录初始化中的一次局部读写失败。
+
+  但仅凭这个通用错误提示，还不能区分是 UNIQUE、NOT NULL、锁、表结构、索引还是损坏。要确定根因，下一步应让失败上报带上最小诊断信息：
+
+  - 账号 hash、旧版本号、数据库 PRAGMA user_version
+  - 当前阶段：读波形 / 修复官方项 / 写关键帧 / 迁移槽位 / 补默认槽位
+  - SQLite 错误码与错误文本
+  - PRAGMA integrity_check、foreign_key_check
+  - waveforms / favorite_slots 的表结构、索引和触发器摘要
+
+1.历史行：
+
+  因此，若现场用户运行的是包含这次修复的版本，officialKey 已知但内容/频道错误、旧官方内容落后等，已经不是首要怀疑对象。
+
+  但“有约束”和“能强制覆盖”不能保证处理所有旧库异常，原因是：
+
+  1. 约束只能拒绝错误，不能修复错误。
+     例如唯一索引发现重复 official_key 时会抛异常；它不会自动判断保留哪条、删除哪条。
+
+  2. 覆盖前必须先读到数据。
+     waveforms 表/列/索引损坏、数据库锁住、文件 I/O 异常时，读取就失败，程序甚至无法取得 officialKey 来决定覆盖什么。
+
+  3. 覆盖本身也是数据库写事务。
+     覆盖会更新波形、删除/插入关键帧、迁移常用槽位。任何一步遇到只读、外键、唯一约束、残留 trigger、损坏索引或事务锁，都会回滚并显示当前失败提示。
+
+  4. 历史库可能“版本号已升级、实际结构却不完整”。
+     迁移通常只在 user_version 较低时执行；若某次历史升级已把版本号写高，但中途留下错误/缺失索引，后续版本未必再次重跑那段迁移进行修复。
+
+  5. 不能对所有行强制覆盖。
+     无 officialKey、且无法通过旧 isBuiltIn + 名称 + 频道 唯一确认的记录，可能是自定义数据；直接覆盖会误删用户波形。
+
+  所以现在可将范围进一步收缩为：不是“普通官方波形内容旧”，而是“该账号在该手机遗留的 SQLite 文件结构/事务状态异常”，尤其是表、索引、trigger、重复数据、WAL 文件、锁或损坏。
+
+
+有可能，但要区分“正常历史遗留”与“数据库已损坏/结构异常”。
+
+  正常历史自定义数据在新版里最可能出现的是语义冲突，不是 SQLite 约束冲突：
+
+  - isBuiltIn=false、但 kind=official：已在启动时规范为 custom。
+  - 带错误或未知 officialKey：已清空 key/版本并保留为 custom。
+  - 与官方同频道同名：数据库允许共存；远端同步时按现有规则处理，不会因名称触发 SQLite 唯一约束。
+  - 两条同频道同名自定义：数据库也允许，因为没有 (channel, name) 唯一索引；但会造成按名称查找时的歧义，属于配置语义问题。
+
+  真正可能导致数据库异常的情况主要是：
+
+  1. 自定义行历史上带了重复的非空 officialKey
+     official_key 有唯一索引。正常 v8→v9 升级时就会在创建索引阶段失败；已成功到 v12 的正常库不应存在这种重复。若索引残缺/曾被绕过，则仍可能出错。
+
+  2. 自定义关键帧存在同一波形、相同 time_ms 的重复行
+     waveform_keyframes 有 (waveform_id, time_ms) 唯一约束。正常写入已去重；只会在历史库损坏、手工写库或残留异常数据时出现。
+
+  3. 常用槽位同频道、同页、同 index 重复，或引用不存在的波形
+     受唯一约束和外键约束保护。正常 Repository 路径会替换/校验；历史损坏数据或错误 trigger 才可能导致异常。
+
+  4. 当前表结构/索引不完整、数据库锁定、只读、损坏、残留 trigger
+     这是最现实的“已升级用户仍报数据库异常”来源，和自定义内容无关。
+
+  所以：当前已知的“正常历史自定义因新版字段变化造成写入失败”是时间字段问题，已经修复。其余自定义问题更多是“误识别、重名歧义、UI 不显示”，而不是必然的数据库约束异常。
+
 
 
 
@@ -694,6 +837,7 @@ core.storage.media-path.legacy-resolves
 |---|---|---|---|---|
 | `controller.waveform.custom.save-persists` | 自定义波形保存后名称、频道、时长、`kind=custom`、`isBuiltIn=false` 及归一化后的关键帧可从数据库完整读回 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 | `controller.waveform.custom.name-duplicate.rejects` | Repository 层拒绝同频道同名称的新建波形，不能只依赖编辑页的临时 UI 校验 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.custom.startup-deduplicates-and-enforces-name-index` | 历史同频道同名自定义波形保留更新时间最新的一条，重复项槽位合并至保留项并删除其关键帧/主记录；随后数据库部分唯一索引拒绝新的重复自定义，但允许同名官方 | Repository + 真实 SQLite | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 | `controller.waveform.custom.update-missing-id.rejects` | 编辑不存在的非零 id 必须失败，不能返回传入 id 作为成功结果 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.save-failure.rolls-back` | 主记录更新或关键帧替换任一步失败时，原波形和原关键帧完整保留 | Repository + SQLite failure trigger | ✅ | 同上 |
 | `controller.waveform.custom.save-success.completes-before-return` | `saveWaveform` 成功返回时，主记录和全部关键帧已可立即从数据库读回 | Repository + 内存 Drift | ✅ | 同上 |

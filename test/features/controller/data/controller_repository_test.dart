@@ -4,6 +4,7 @@ import 'package:omao_app/features/controller/data/controller_repository_impl.dar
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -262,6 +263,57 @@ void main() {
       );
     },
   );
+
+  test('controller.waveform.custom.startup-deduplicates-and-enforces-name-index', () async {
+    await database.db.customStatement(
+      "INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at) "
+      "VALUES (101, '重复自定义', 'swing', 'custom', 0, 1, 1)",
+    );
+    await database.db.customStatement(
+      "INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at) "
+      "VALUES (102, '重复自定义', 'swing', 'custom', 0, 2, 2)",
+    );
+    await database.db.customStatement(
+      'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) VALUES (101, 1, 11)',
+    );
+    await database.db.customStatement(
+      'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) VALUES (102, 1, 22)',
+    );
+    await database.db.customStatement(
+      "INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) VALUES ('swing', 0, 0, 101)",
+    );
+    await database.db.customStatement(
+      "INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) VALUES ('swing', 0, 1, 102)",
+    );
+
+    await repository.initializeOfficialCatalog();
+
+    expect(await repository.getWaveformById(101), isNull);
+    expect(await repository.getWaveformById(102), isNotNull);
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+      containsAll([
+        const FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: 102,
+        ),
+        const FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 1,
+          waveformId: 102,
+        ),
+      ]),
+    );
+    await expectLater(
+      database.db.customStatement(
+        "INSERT INTO waveforms (name, channel, kind, is_built_in) VALUES ('重复自定义', 'swing', 'custom', 0)",
+      ),
+      throwsA(isA<SqliteException>()),
+    );
+  });
 
   test('controller.favorite-slot.read-skips-invalid-channel', () async {
     await repository.initializeOfficialCatalog();
