@@ -265,6 +265,10 @@ core.storage.media-path.legacy-resolves
 
 
 
+
+
+
+
 ### 2.3.2.1 数据库 - 官方预设波形更新
 
 - 已有 officialKey 官方预设更新
@@ -308,7 +312,9 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v13-to-v14.removes-child-table-triggers-before-rebuild` | `waveform_keyframes` 或 `favorite_slots` 残留写入 trigger 时，升级在结构重建前清除 trigger，后续保留数据与官方目录初始化可写入 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.recreates-multiple-missing-controller-tables` | `waveform_keyframes`、`favorite_slots` 同时缺失或与 `waveforms` 一同缺失时，升级创建完整三表及索引；官方目录可正常初始化 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.keeps-compatible-controller-schema` | 完整正确的 v13 schema 升级到 v14 不重建；自定义 id、关键帧、槽位及官方 key 索引保持 | Migration + 真实 SQLite | ✅ | 同上 |
-| `core.database.migration.v12-to-v14.cleans-invalid-favorite-slots-and-compacts-pages` | v12 控制器 schema 已兼容、但外部写库关闭外键后留下孤儿槽位或槽位频道与波形频道不一致时，升级无需重建也必须清除非法槽位；受影响页的后续合法槽位按原顺序前移补位，其他页保持原位置，随后官方目录可正常补齐卡片 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v12-to-v14.cleans-invalid-favorite-slots-and-compacts-pages` | v12 控制器 schema 已兼容、但外部写库关闭外键后留下孤儿/跨频道槽位，或 `page` 不在 0–2、`slot_index` 不在 0–3 时，升级无需重建也必须清除非法槽位；每个频道每页的后续合法槽位按原顺序前移至从 0 连续的位置，不跨页、不跨频道，随后官方目录可正常补齐卡片 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v12-to-v14.removes-unsupported-channel-waveforms-and-dependent-rows` | v12 控制器 schema 已兼容但外部写入了非 `swing` / `vibration` 的波形时，升级必须先删除引用该波形的槽位和关键帧，再删除该波形；其余同页合法槽位按顺序前移，不留下未知频道或悬空引用 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v12-to-v14.compacts-sparse-favorite-slot-pages` | v12 控制器 schema 已兼容且所有槽位记录均合法、但同页位置存在空洞时，升级无需依赖非法记录删除，也必须让每个频道每页的合法槽位按原顺序压缩为从 0 连续的位置；不跨页、不跨频道 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v12-to-v14.rebuild-failure-rolls-back-and-retries` | 线上 v12 库在 v14 控制器表重建已删旧表、重建和恢复数据的中途失败时，`user_version` 保持 v12 且旧表/数据完整；移除故障后可重试直升 v14 | Migration + 真实 SQLite + 故障数据 | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.rebuild-failure-rolls-back-and-retries` | v14 控制器表重建失败时版本和原数据整体回滚；移除故障后可重试成功 | Migration + 真实 SQLite + 故障注入 | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.rebuild-preserves-valid-custom-and-discards-orphans` | 重建保留多条有效自定义及同页槽位顺序，丢弃孤儿/非法关联而不阻塞目录加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |

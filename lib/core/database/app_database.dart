@@ -221,10 +221,11 @@ class AppDatabase extends _$AppDatabase {
     }
 
     // Foreign keys can be disabled by an external SQLite writer, so an
-    // otherwise compatible schema may still contain orphaned slots. A slot
-    // also has to point to a waveform in its own channel; SQLite cannot
-    // express that cross-table business rule as a foreign key.
-    await _removeInvalidFavoriteSlotsAndCompactPages();
+    // otherwise compatible schema may still contain orphaned child rows. Only
+    // swing and vibration are supported waveform channels. A slot also has to
+    // point to a waveform in its own channel and use a supported page/index;
+    // SQLite cannot express these business rules as constraints.
+    await _removeUnsupportedWaveformsAndNormalizeFavoriteSlots();
 
     // The application owns no controller-table triggers or explicit indexes
     // other than the official-key index below. Any such legacy object can
@@ -459,38 +460,40 @@ class AppDatabase extends _$AppDatabase {
   int _intOrDefault(Object? value, int fallback) =>
       value is int ? value : fallback;
 
-  Future<void> _removeInvalidFavoriteSlotsAndCompactPages() async {
-    final invalidSlots =
-        await customSelect('''
-      SELECT channel, page
-      FROM favorite_slots
-      WHERE NOT EXISTS (
-        SELECT 1 FROM waveforms
-        WHERE waveforms.id = favorite_slots.waveform_id
-          AND waveforms.channel = favorite_slots.channel
-      )
-    ''').get();
+  Future<void> _removeUnsupportedWaveformsAndNormalizeFavoriteSlots() async {
+    // The current foreign keys use NO ACTION, so remove dependent rows before
+    // deleting an externally-written waveform with an unsupported channel.
+    // This also works for older/corrupt databases where foreign-key checks
+    // were disabled when the rows were written.
     await customStatement('''
       DELETE FROM favorite_slots
-      WHERE NOT EXISTS (
-        SELECT 1 FROM waveforms
-        WHERE waveforms.id = favorite_slots.waveform_id
-          AND waveforms.channel = favorite_slots.channel
+      WHERE waveform_id IN (
+        SELECT id FROM waveforms
+        WHERE channel IS NULL OR channel NOT IN ('swing', 'vibration')
       )
     ''');
+    await customStatement('''
+      DELETE FROM waveform_keyframes
+      WHERE waveform_id IN (
+        SELECT id FROM waveforms
+        WHERE channel IS NULL OR channel NOT IN ('swing', 'vibration')
+      )
+    ''');
+    await customStatement('''
+      DELETE FROM waveforms
+      WHERE channel IS NULL OR channel NOT IN ('swing', 'vibration')
+    ''');
 
-    final affectedPages = <(String, int)>{};
-    for (final slot in invalidSlots) {
-      final channel = slot.readNullable<String>('channel');
-      final page = slot.readNullable<int>('page');
-      if ((channel == 'swing' || channel == 'vibration') &&
-          page != null &&
-          page >= 0 &&
-          page < 3) {
-        affectedPages.add((channel!, page));
-      }
-    }
-    if (affectedPages.isEmpty) return;
+    await customStatement('''
+      DELETE FROM favorite_slots
+      WHERE page < 0 OR page >= 3
+         OR slot_index < 0 OR slot_index >= 4
+         OR NOT EXISTS (
+           SELECT 1 FROM waveforms
+           WHERE waveforms.id = favorite_slots.waveform_id
+             AND waveforms.channel = favorite_slots.channel
+         )
+    ''');
 
     final slots =
         await customSelect('''
@@ -501,8 +504,14 @@ class AppDatabase extends _$AppDatabase {
         AND slot_index >= 0 AND slot_index < 4
       ORDER BY channel, page, slot_index, id
     ''').get();
+    if (slots.isEmpty) return;
 
-    for (final (channel, page) in affectedPages) {
+    final pages = <(String, int)>{
+      for (final slot in slots)
+        (slot.read<String>('channel'), slot.read<int>('page')),
+    };
+
+    for (final (channel, page) in pages) {
       await customStatement(
         'DELETE FROM favorite_slots '
         'WHERE channel = ? AND page = ? AND slot_index >= 0 AND slot_index < 4',
@@ -515,7 +524,6 @@ class AppDatabase extends _$AppDatabase {
       final channel = slot.read<String>('channel');
       final page = slot.read<int>('page');
       final key = (channel, page);
-      if (!affectedPages.contains(key)) continue;
       final slotIndex = nextSlotIndexByPage[key] ?? 0;
       nextSlotIndexByPage[key] = slotIndex + 1;
       await customStatement(

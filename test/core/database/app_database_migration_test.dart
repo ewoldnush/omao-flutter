@@ -239,7 +239,7 @@ void main() {
         contains(
           isA<dynamic>()
               .having((slot) => slot.page, 'page', 1)
-              .having((slot) => slot.index, 'index', 2)
+              .having((slot) => slot.index, 'index', 0)
               .having(
                 (slot) => slot.waveformId,
                 'waveformId',
@@ -691,7 +691,7 @@ void main() {
         ''');
         legacy.execute('''
           INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
-          VALUES ('swing', 3, 0, 88)
+          VALUES ('swing', 0, 0, 88)
         ''');
       });
 
@@ -706,7 +706,7 @@ void main() {
       expect(
         await fixture.database
             .customSelect(
-              'SELECT waveform_id FROM favorite_slots WHERE page = 3',
+              'SELECT waveform_id FROM favorite_slots WHERE page = 0',
             )
             .getSingle(),
         isA<QueryRow>().having((row) => row.read<int>('waveform_id'), 'id', 88),
@@ -1087,6 +1087,114 @@ void main() {
   });
 
   group('core.database.migration.v12-to-v14', () {
+    test('removes-unsupported-channel-waveforms-and-dependent-rows', () async {
+      final fixture = await _createV12ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy);
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (151, '保留摇摆', 'swing', 'custom', 0, 1, 2),
+                 (152, '未知频道', 'unknown', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (151, 100, 10), (152, 100, 20)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 1, 151), ('unknown', 0, 0, 152),
+                 ('swing', 0, 2, 152)
+        ''');
+      });
+
+      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(
+        await fixture.database
+            .customSelect('SELECT id FROM waveforms ORDER BY id')
+            .get(),
+        [isA<QueryRow>().having((row) => row.read<int>('id'), 'id', 151)],
+      );
+      expect(
+        await fixture.database
+            .customSelect('SELECT waveform_id FROM waveform_keyframes')
+            .get(),
+        [
+          isA<QueryRow>().having(
+            (row) => row.read<int>('waveform_id'),
+            'waveform id',
+            151,
+          ),
+        ],
+      );
+      expect(
+        await fixture.database
+            .customSelect(
+              'SELECT channel, page, slot_index, waveform_id '
+              'FROM favorite_slots ORDER BY channel, page, slot_index',
+            )
+            .get(),
+        [
+          isA<QueryRow>()
+              .having((row) => row.read<String>('channel'), 'channel', 'swing')
+              .having((row) => row.read<int>('page'), 'page', 0)
+              .having((row) => row.read<int>('slot_index'), 'slot index', 0)
+              .having(
+                (row) => row.read<int>('waveform_id'),
+                'waveform id',
+                151,
+              ),
+        ],
+      );
+    });
+
+    test('compacts-sparse-favorite-slot-pages', () async {
+      final fixture = await _createV12ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy);
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (141, '摇摆一', 'swing', 'custom', 0, 1, 2),
+                 (142, '摇摆二', 'swing', 'custom', 0, 1, 2),
+                 (143, '摇摆三', 'swing', 'custom', 0, 1, 2),
+                 (144, '震动一', 'vibration', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 0, 141), ('swing', 0, 2, 142),
+                 ('swing', 0, 3, 143), ('vibration', 2, 3, 144)
+        ''');
+      });
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 0)
+              .having((slot) => slot.index, 'index', 0)
+              .having((slot) => slot.waveformId, 'waveform id', 141),
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 0)
+              .having((slot) => slot.index, 'index', 1)
+              .having((slot) => slot.waveformId, 'waveform id', 142),
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 0)
+              .having((slot) => slot.index, 'index', 2)
+              .having((slot) => slot.waveformId, 'waveform id', 143),
+        ],
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        [
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 2)
+              .having((slot) => slot.index, 'index', 0)
+              .having((slot) => slot.waveformId, 'waveform id', 144),
+        ],
+      );
+    });
+
     test('cleans-invalid-favorite-slots-and-compacts-pages', () async {
       final fixture = await _createV12ControllerFixture((legacy) {
         legacy.execute('PRAGMA foreign_keys = OFF');
@@ -1095,13 +1203,15 @@ void main() {
           INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
           VALUES (131, '摇摆自定义一', 'swing', 'custom', 0, 1, 2),
                  (132, '摇摆自定义二', 'swing', 'custom', 0, 1, 2),
-                 (133, '另一页自定义', 'swing', 'custom', 0, 1, 2)
+                 (133, '另一页自定义', 'swing', 'custom', 0, 1, 2),
+                 (134, '越界槽位自定义', 'swing', 'custom', 0, 1, 2)
         ''');
         legacy.execute('''
           INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
           VALUES ('vibration', 0, 0, 131), ('swing', 0, 1, 131),
                  ('swing', 0, 2, 999), ('swing', 0, 3, 132),
-                 ('swing', 1, 2, 133)
+                 ('swing', 1, 2, 133), ('swing', 0, 4, 134),
+                 ('swing', 3, 0, 134)
         ''');
         legacy.execute('PRAGMA foreign_keys = ON');
       });
@@ -1124,12 +1234,21 @@ void main() {
               .having((slot) => slot.waveformId, 'waveform id', 132),
           isA<dynamic>()
               .having((slot) => slot.page, 'page', 1)
-              .having((slot) => slot.index, 'index', 2)
+              .having((slot) => slot.index, 'index', 0)
               .having((slot) => slot.waveformId, 'waveform id', 133),
         ],
       );
       expect(
         await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isEmpty,
+      );
+      expect(
+        await fixture.database
+            .customSelect(
+              'SELECT 1 FROM favorite_slots '
+              'WHERE page < 0 OR page >= 3 OR slot_index < 0 OR slot_index >= 4',
+            )
+            .get(),
         isEmpty,
       );
       await repository.initializeOfficialCatalog();
