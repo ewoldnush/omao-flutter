@@ -17,7 +17,7 @@ import '../../support/test_resources.dart';
 void main() {
   group('core.database.migration', () {
     for (final version in Iterable<int>.generate(7, (index) => index + 1)) {
-      test('v$version-to-v13.initializes-controller-cards', () async {
+      test('v$version-to-v14.initializes-controller-cards', () async {
         final fixture = await _createLegacyV1ToV7Fixture(version);
         final repository = ControllerRepositoryImpl(
           fixture.database.controllerDao,
@@ -85,12 +85,12 @@ void main() {
             reason: '无匹配槽位移除后，只保留并前移同页后方的可恢复槽位',
           );
         }
-        expect(await _schemaVersion(fixture.databaseFile), 13);
+        expect(await _schemaVersion(fixture.databaseFile), 14);
       });
     }
   });
 
-  group('core.database.migration.v8-to-v13', () {
+  group('core.database.migration.v8-to-v14', () {
     test('removes-residual-controller-trigger-before-migration', () async {
       final fixture = await _createV8Fixture(residualControllerTrigger: true);
       final database = fixture.database;
@@ -99,7 +99,7 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
       expect(
         await database
             .customSelect(
@@ -284,7 +284,7 @@ void main() {
         (await reopenedRepository.getWaveformById(_customWaveformId))!.name,
         'v8 用户自定义',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
     });
 
     test('enforces-official-key-uniqueness', () async {
@@ -374,7 +374,7 @@ void main() {
     });
   });
 
-  group('core.database.migration.v8-to-v13-compatibility', () {
+  group('core.database.migration.v8-to-v14-compatibility', () {
     test('deduplicates-official-key-before-index', () async {
       final fixture = await _createV8PartialV9Fixture(
         duplicateOfficialKey: true,
@@ -448,14 +448,14 @@ void main() {
         ))!.waveform.officialKey,
         'legacy.partial.official',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
       _expectCompletedV9Schema(fixture.databaseFile);
       expect(await _waveformIds(database, 'waveform_keyframes'), hasLength(8));
       expect(await _waveformIds(database, 'favorite_slots'), hasLength(7));
 
       await fixture.closeDatabase();
       final reopened = fixture.openCurrentDatabase();
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
       _expectCompletedV9Schema(fixture.databaseFile);
       expect(
         (await reopened.controllerDao.getWaveformById(
@@ -479,7 +479,7 @@ void main() {
         END
       ''');
 
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
       expect(
         await WaveformStartupRepair(database.controllerDao).run(),
         isFalse,
@@ -523,11 +523,11 @@ void main() {
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
 
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
     });
   });
 
-  group('core.database.migration.v12-to-v13', () {
+  group('core.database.migration.v13-to-v14', () {
     test('repairs-controller-schema', () async {
       final fixture = await _createBrokenV12ControllerSchemaFixture();
       final database = fixture.database;
@@ -536,7 +536,7 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
       final waveformColumns =
           await database.customSelect('PRAGMA table_info(waveforms)').get();
       expect(
@@ -573,7 +573,7 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
       expect(await database.controllerDao.getWaveformById(51), isNull);
       final survivor = await database.controllerDao.getWaveformById(52);
       expect(survivor, isNotNull);
@@ -609,7 +609,7 @@ void main() {
       final fixture = await _createIncompatibleV12WaveformSchemaFixture();
       final database = fixture.database;
 
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
       final custom = await database.controllerDao.getWaveformById(61);
       expect(custom, isNotNull);
       expect(custom!.waveform.kind, 'custom');
@@ -629,6 +629,542 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('rebuilds-nonprimary-waveform-id-foreign-key', () async {
+      final fixture = await _createNonPrimaryWaveformIdV12Fixture();
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      await repository.initializeOfficialCatalog();
+      expect(
+        await repository.getWaveformsByChannel(WaveformChannel.swing),
+        isNotEmpty,
+      );
+    });
+
+    test('normalizes-controller-foreign-key-actions', () async {
+      final fixture = await _createCascadeForeignKeyV12Fixture();
+      for (final table in ['waveform_keyframes', 'favorite_slots']) {
+        final foreignKeys =
+            await fixture.database
+                .customSelect('PRAGMA foreign_key_list($table)')
+                .get();
+        expect(foreignKeys.single.read<String>('on_update'), 'NO ACTION');
+        expect(
+          foreignKeys.single.read<String>('on_delete'),
+          'NO ACTION',
+          reason: '控制器关联清理由显式事务负责，不能遗留隐式 CASCADE 语义',
+        );
+      }
+    });
+
+    test('normalizes-favorite-slot-foreign-key-actions', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          favoriteSlotsOnDelete: 'CASCADE',
+        );
+      });
+
+      final foreignKey =
+          (await fixture.database
+                  .customSelect('PRAGMA foreign_key_list(favorite_slots)')
+                  .get())
+              .single;
+      expect(foreignKey.read<String>('on_update'), 'NO ACTION');
+      expect(foreignKey.read<String>('on_delete'), 'NO ACTION');
+    });
+
+    test('adds-missing-v9-identity-columns-without-rebuilding', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createPreV9CompatibleControllerTables(legacy);
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, is_built_in, created_at, updated_at)
+          VALUES (88, '仅补列自定义', 'swing', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (88, 1000, 50)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 3, 0, 88)
+        ''');
+      });
+
+      final columns =
+          await fixture.database
+              .customSelect('PRAGMA table_info(waveforms)')
+              .get();
+      expect(
+        columns.map((column) => column.read<String>('name')),
+        containsAll(['kind', 'official_key', 'content_revision']),
+      );
+      expect(
+        await fixture.database
+            .customSelect(
+              'SELECT waveform_id FROM favorite_slots WHERE page = 3',
+            )
+            .getSingle(),
+        isA<QueryRow>().having((row) => row.read<int>('waveform_id'), 'id', 88),
+      );
+    });
+
+    test('normalizes-controller-foreign-key-update-actions', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy, onUpdate: 'CASCADE');
+      });
+
+      for (final table in ['waveform_keyframes', 'favorite_slots']) {
+        final foreignKey =
+            (await fixture.database
+                    .customSelect('PRAGMA foreign_key_list($table)')
+                    .get())
+                .single;
+        expect(foreignKey.read<String>('on_update'), 'NO ACTION');
+        expect(foreignKey.read<String>('on_delete'), 'NO ACTION');
+      }
+    });
+
+    test('rebuilds-wrong-or-missing-controller-foreign-key', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy, includeChildForeignKeys: false);
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (91, '缺失外键自定义', 'swing', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (91, 1000, 50)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 0, 91)
+        ''');
+      });
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      for (final table in ['waveform_keyframes', 'favorite_slots']) {
+        final foreignKeys =
+            await fixture.database
+                .customSelect('PRAGMA foreign_key_list($table)')
+                .get();
+        expect(
+          foreignKeys,
+          contains(
+            isA<QueryRow>()
+                .having(
+                  (row) => row.read<String>('table'),
+                  'table',
+                  'waveforms',
+                )
+                .having(
+                  (row) => row.read<String>('from'),
+                  'from',
+                  'waveform_id',
+                )
+                .having((row) => row.read<String>('to'), 'to', 'id'),
+          ),
+        );
+      }
+      expect((await repository.getWaveformById(91))!.keyframes, hasLength(1));
+      await repository.initializeOfficialCatalog();
+      expect(await repository.getAllWaveforms(), isNotEmpty);
+    });
+
+    test('rebuilds-wrong-controller-foreign-key-target', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        legacy.execute('PRAGMA foreign_keys = OFF');
+        _createCurrentControllerTables(
+          legacy,
+          waveformKeyframesForeignKeyTarget: 'waveforms(name)',
+        );
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (92, '错误外键自定义', 'swing', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (92, 1000, 50)
+        ''');
+        legacy.execute('PRAGMA foreign_keys = ON');
+      });
+
+      final foreignKey =
+          (await fixture.database
+                  .customSelect('PRAGMA foreign_key_list(waveform_keyframes)')
+                  .get())
+              .single;
+      expect(foreignKey.read<String>('table'), 'waveforms');
+      expect(foreignKey.read<String>('from'), 'waveform_id');
+      expect(foreignKey.read<String>('to'), 'id');
+      expect(
+        await fixture.database.controllerDao.getWaveformById(92),
+        isNotNull,
+      );
+    });
+
+    test('rebuilds-missing-or-wrong-controller-unique-indexes', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeChildUniqueIndexes: false,
+        );
+      });
+
+      for (final entry
+          in {
+            'waveform_keyframes': ['waveform_id', 'time_ms'],
+            'favorite_slots': ['channel', 'page', 'slot_index'],
+          }.entries) {
+        final indexes =
+            await fixture.database
+                .customSelect('PRAGMA index_list(${entry.key})')
+                .get();
+        final indexedColumnSets = <List<String>>[];
+        for (final index in indexes.where(
+          (index) => index.read<int>('unique') == 1,
+        )) {
+          final columns =
+              await fixture.database
+                  .customSelect(
+                    'PRAGMA index_info(${index.read<String>('name')})',
+                  )
+                  .get();
+          indexedColumnSets.add(
+            columns.map((column) => column.read<String>('name')).toList(),
+          );
+        }
+        expect(indexedColumnSets, anyElement(orderedEquals(entry.value)));
+      }
+    });
+
+    test('rebuilds-wrong-controller-unique-indexes', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeChildUniqueIndexes: false,
+        );
+        legacy.execute(
+          'CREATE UNIQUE INDEX legacy_keyframe_index '
+          'ON waveform_keyframes(time_ms, waveform_id)',
+        );
+        legacy.execute(
+          'CREATE UNIQUE INDEX legacy_slot_index '
+          'ON favorite_slots(channel, page, slot_index, waveform_id)',
+        );
+      });
+
+      for (final entry
+          in {
+            'waveform_keyframes': ['waveform_id', 'time_ms'],
+            'favorite_slots': ['channel', 'page', 'slot_index'],
+          }.entries) {
+        final indexes =
+            await fixture.database
+                .customSelect('PRAGMA index_list(${entry.key})')
+                .get();
+        final indexedColumnSets = <List<String>>[];
+        for (final index in indexes.where(
+          (index) => index.read<int>('unique') == 1,
+        )) {
+          final columns =
+              await fixture.database
+                  .customSelect(
+                    'PRAGMA index_info(${index.read<String>('name')})',
+                  )
+                  .get();
+          indexedColumnSets.add(
+            columns.map((column) => column.read<String>('name')).toList(),
+          );
+        }
+        expect(indexedColumnSets, anyElement(orderedEquals(entry.value)));
+      }
+    });
+
+    test('removes-child-table-triggers-before-rebuild', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy);
+        legacy.execute('''
+          CREATE TRIGGER reject_favorite_slot_insert
+          BEFORE INSERT ON favorite_slots
+          BEGIN
+            SELECT RAISE(ABORT, 'legacy favorite slot trigger');
+          END
+        ''');
+      });
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      expect(
+        await fixture.database
+            .customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'trigger'",
+            )
+            .get(),
+        isEmpty,
+      );
+      await repository.initializeOfficialCatalog();
+      expect(await repository.getAllFavoriteSlots(), isNotEmpty);
+    });
+
+    test('recreates-multiple-missing-controller-tables', () async {
+      final fixture = await _createV13ControllerFixture((_) {});
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      for (final table in [
+        'waveforms',
+        'waveform_keyframes',
+        'favorite_slots',
+      ]) {
+        expect(
+          await fixture.database
+              .customSelect(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '$table'",
+              )
+              .get(),
+          isNotEmpty,
+        );
+      }
+      await repository.initializeOfficialCatalog();
+      expect(await repository.getAllWaveforms(), isNotEmpty);
+    });
+
+    test('rebuild-failure-rolls-back-and-retries', () async {
+      final fixture = await _createDuplicateCustomIdV13Fixture();
+      final failedUpgrade = AppDatabase(NativeDatabase(fixture.databaseFile));
+      try {
+        await expectLater(
+          failedUpgrade.customSelect('SELECT 1').get(),
+          throwsA(isA<SqliteException>()),
+        );
+      } finally {
+        await failedUpgrade.close();
+      }
+
+      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(_rawRowCount(fixture.databaseFile, 'waveforms'), 2);
+
+      final legacy = sqlite3.open(fixture.databaseFile.path);
+      try {
+        legacy.execute("DELETE FROM waveforms WHERE name = '重复自定义二'");
+      } finally {
+        legacy.dispose();
+      }
+
+      final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
+      addTearDown(recovered.close);
+      await recovered.customSelect('SELECT 1').get();
+      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await recovered.controllerDao.getWaveformById(101), isNotNull);
+    });
+
+    test('rebuild-preserves-valid-custom-and-discards-orphans', () async {
+      final fixture = await _createRecoverableCustomDataV13Fixture();
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      final first = await repository.getWaveformById(111);
+      final second = await repository.getWaveformById(112);
+      expect(first!.effectiveKind, WaveformKind.custom);
+      expect(first.keyframes, const [
+        WaveformKeyframe(timeMs: 1000, value: 20),
+      ]);
+      expect(second!.effectiveKind, WaveformKind.custom);
+      expect(second.keyframes, const [
+        WaveformKeyframe(timeMs: 2000, value: 40),
+      ]);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        containsAllInOrder([
+          isA<dynamic>().having((slot) => slot.waveformId, 'waveform id', 111),
+          isA<dynamic>().having((slot) => slot.waveformId, 'waveform id', 112),
+        ]),
+      );
+      expect(await repository.getWaveformById(113), isNull);
+      await repository.initializeOfficialCatalog();
+      expect(await repository.getAllWaveforms(), isNotEmpty);
+    });
+
+    test('rebuild-preserves-legacy-is-built-in-custom', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy, includeChildForeignKeys: false);
+        legacy.execute('''
+          INSERT INTO waveforms (
+            id, name, channel, kind, official_key, is_built_in, created_at, updated_at
+          ) VALUES (121, '旧式自定义', 'swing', 'official', 'legacy.key', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (121, 1000, 50)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 0, 121)
+        ''');
+      });
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      final custom = await repository.getWaveformById(121);
+      expect(custom, isNotNull);
+      expect(custom!.effectiveKind, WaveformKind.custom);
+      expect(custom.officialKey, isNull);
+      expect(custom.keyframes, hasLength(1));
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        contains(
+          isA<dynamic>().having((slot) => slot.waveformId, 'waveform id', 121),
+        ),
+      );
+    });
+
+    test('rebuild-discards-cross-channel-favorite-slot', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy, includeChildForeignKeys: false);
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (122, '摇摆自定义', 'swing', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('vibration', 0, 0, 122)
+        ''');
+      });
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isEmpty,
+        reason: '跨频道槽位会让震动卡片引用摇摆波形，迁移必须丢弃它',
+      );
+    });
+
+    test('keeps-compatible-controller-schema', () async {
+      final fixture = await _createV12ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy);
+        legacy.execute(
+          "INSERT INTO waveforms (id,name,channel,kind,is_built_in,created_at,updated_at) VALUES (81,'保留自定义','swing','custom',0,1,2)",
+        );
+        legacy.execute(
+          'INSERT INTO waveform_keyframes (waveform_id,time_ms,value) VALUES (81,1000,50)',
+        );
+        legacy.execute(
+          "INSERT INTO favorite_slots (channel,page,slot_index,waveform_id) VALUES ('swing',0,0,81)",
+        );
+        legacy.execute(
+          "CREATE UNIQUE INDEX waveforms_official_key_unique ON waveforms(official_key)",
+        );
+      }, schemaVersion: 13);
+      final custom = await fixture.database.controllerDao.getWaveformById(81);
+      expect(custom!.waveform.name, '保留自定义');
+      expect(custom.keyframes, hasLength(1));
+      expect(
+        (await fixture.database.controllerDao.getFavoriteSlotsByChannel(
+          'swing',
+        )).single.waveformId,
+        81,
+      );
+    });
+  });
+
+  group('core.database.migration.v12-to-v14', () {
+    test('cleans-invalid-favorite-slots-and-compacts-pages', () async {
+      final fixture = await _createV12ControllerFixture((legacy) {
+        legacy.execute('PRAGMA foreign_keys = OFF');
+        _createCurrentControllerTables(legacy);
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (131, '摇摆自定义一', 'swing', 'custom', 0, 1, 2),
+                 (132, '摇摆自定义二', 'swing', 'custom', 0, 1, 2),
+                 (133, '另一页自定义', 'swing', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('vibration', 0, 0, 131), ('swing', 0, 1, 131),
+                 ('swing', 0, 2, 999), ('swing', 0, 3, 132),
+                 ('swing', 1, 2, 133)
+        ''');
+        legacy.execute('PRAGMA foreign_keys = ON');
+      });
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+
+      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 0)
+              .having((slot) => slot.index, 'index', 0)
+              .having((slot) => slot.waveformId, 'waveform id', 131),
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 0)
+              .having((slot) => slot.index, 'index', 1)
+              .having((slot) => slot.waveformId, 'waveform id', 132),
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 1)
+              .having((slot) => slot.index, 'index', 2)
+              .having((slot) => slot.waveformId, 'waveform id', 133),
+        ],
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isEmpty,
+      );
+      await repository.initializeOfficialCatalog();
+      expect(await repository.getAllFavoriteSlots(), isNotEmpty);
+    });
+
+    test('rebuild-failure-rolls-back-and-retries', () async {
+      final fixture = await _createDuplicateCustomIdV13Fixture(
+        schemaVersion: 12,
+      );
+      final failedUpgrade = AppDatabase(NativeDatabase(fixture.databaseFile));
+      try {
+        await expectLater(
+          failedUpgrade.customSelect('SELECT 1').get(),
+          throwsA(isA<SqliteException>()),
+        );
+      } finally {
+        await failedUpgrade.close();
+      }
+
+      expect(await _schemaVersion(fixture.databaseFile), 12);
+      expect(_rawRowCount(fixture.databaseFile, 'waveforms'), 2);
+
+      final legacy = sqlite3.open(fixture.databaseFile.path);
+      try {
+        legacy.execute("DELETE FROM waveforms WHERE name = '重复自定义二'");
+      } finally {
+        legacy.dispose();
+      }
+
+      final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
+      addTearDown(recovered.close);
+      await recovered.customSelect('SELECT 1').get();
+      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await recovered.controllerDao.getWaveformById(101), isNotNull);
     });
   });
 }
@@ -985,9 +1521,133 @@ Future<_V8Fixture> _createIncompatibleV12WaveformSchemaFixture() async {
   });
 }
 
-Future<_V8Fixture> _createV12ControllerFixture(
+Future<_V8Fixture> _createNonPrimaryWaveformIdV12Fixture() async {
+  return _createV12ControllerFixture((legacy) {
+    legacy.execute('PRAGMA foreign_keys = OFF');
+    legacy.execute('''
+      CREATE TABLE waveforms (
+        id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 8000,
+        signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+        signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL DEFAULT 'official',
+        official_key TEXT,
+        content_revision INTEGER,
+        is_built_in INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    _createControllerChildTables(legacy);
+    legacy.execute('''
+      INSERT INTO waveforms (
+        id, name, channel, kind, is_built_in, created_at, updated_at
+      ) VALUES (71, '外键边界自定义', 'swing', 'custom', 0, 1, 2)
+    ''');
+    legacy.execute('''
+      INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+      VALUES (71, 1000, 50)
+    ''');
+    legacy.execute('PRAGMA foreign_keys = ON');
+  }, schemaVersion: 13);
+}
+
+Future<_V8Fixture> _createCascadeForeignKeyV12Fixture() async {
+  return _createV12ControllerFixture((legacy) {
+    _createCurrentControllerTables(legacy, onDelete: 'CASCADE');
+  }, schemaVersion: 13);
+}
+
+Future<_V8FailureFixture> _createDuplicateCustomIdV13Fixture({
+  int schemaVersion = 13,
+}) async {
+  return _createRawV13ControllerFixture((legacy) {
+    legacy.execute('PRAGMA foreign_keys = OFF');
+    legacy.execute('''
+      CREATE TABLE waveforms (
+        id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'official',
+        is_built_in INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    legacy.execute("""
+      INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+      VALUES (101, '重复自定义一', 'swing', 'custom', 0, 1, 2),
+             (101, '重复自定义二', 'swing', 'custom', 0, 1, 2)
+    """);
+    legacy.execute('PRAGMA foreign_keys = ON');
+  }, schemaVersion: schemaVersion);
+}
+
+Future<_V8Fixture> _createRecoverableCustomDataV13Fixture() async {
+  return _createV13ControllerFixture((legacy) {
+    legacy.execute('PRAGMA foreign_keys = OFF');
+    _createCurrentControllerTables(legacy, includeChildForeignKeys: false);
+    legacy.execute("""
+      INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+      VALUES (111, '有效自定义一', 'swing', 'custom', 0, 1, 2),
+             (112, '有效自定义二', 'swing', 'custom', 0, 3, 4),
+             (113, '非法频道自定义', 'unknown', 'custom', 0, 5, 6)
+    """);
+    legacy.execute('''
+      INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+      VALUES (111, 1000, 20), (112, 2000, 40), (999, 3000, 60)
+    ''');
+    legacy.execute('''
+      INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+      VALUES ('swing', 0, 0, 111), ('swing', 0, 1, 112),
+             ('swing', 3, 0, 111), ('vibration', 0, 0, 999)
+    ''');
+    legacy.execute('PRAGMA foreign_keys = ON');
+  });
+}
+
+Future<_V8Fixture> _createV13ControllerFixture(
   void Function(Database database) createSchema,
-) async {
+) => _createV12ControllerFixture(createSchema, schemaVersion: 13);
+
+Future<_V8FailureFixture> _createRawV13ControllerFixture(
+  void Function(Database database) createSchema, {
+  int schemaVersion = 13,
+}) async {
+  configureSqliteForTests();
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  final directory = await resources.temporaryDirectory('omao-v13-controller-');
+  final databaseFile = File('${directory.path}/app.db');
+  final legacy = sqlite3.open(databaseFile.path);
+  try {
+    legacy.execute('PRAGMA foreign_keys = ON');
+    legacy.execute('PRAGMA user_version = $schemaVersion');
+    createSchema(legacy);
+  } finally {
+    legacy.dispose();
+  }
+  return _V8FailureFixture(resources, databaseFile);
+}
+
+int _rawRowCount(File databaseFile, String table) {
+  final database = sqlite3.open(databaseFile.path);
+  try {
+    return database
+            .select('SELECT COUNT(*) AS count FROM $table')
+            .single['count']
+        as int;
+  } finally {
+    database.dispose();
+  }
+}
+
+Future<_V8Fixture> _createV12ControllerFixture(
+  void Function(Database database) createSchema, {
+  int schemaVersion = 12,
+}) async {
   configureSqliteForTests();
   final resources = TestResources();
   addTearDown(resources.dispose);
@@ -996,7 +1656,7 @@ Future<_V8Fixture> _createV12ControllerFixture(
   final legacy = sqlite3.open(databaseFile.path);
   try {
     legacy.execute('PRAGMA foreign_keys = ON');
-    legacy.execute('PRAGMA user_version = 12');
+    legacy.execute('PRAGMA user_version = $schemaVersion');
     createSchema(legacy);
   } finally {
     legacy.dispose();
@@ -1013,7 +1673,16 @@ Future<_V8Fixture> _createV12ControllerFixture(
   return fixture;
 }
 
-void _createCurrentControllerTables(Database database) {
+void _createCurrentControllerTables(
+  Database database, {
+  String onDelete = 'NO ACTION',
+  String onUpdate = 'NO ACTION',
+  String? favoriteSlotsOnDelete,
+  bool includeChildForeignKeys = true,
+  bool includeChildUniqueIndexes = true,
+  String waveformKeyframesForeignKeyTarget = 'waveforms(id)',
+  String favoriteSlotsForeignKeyTarget = 'waveforms(id)',
+}) {
   database.execute('''
     CREATE TABLE waveforms (
       id INTEGER NOT NULL PRIMARY KEY,
@@ -1030,13 +1699,46 @@ void _createCurrentControllerTables(Database database) {
       updated_at INTEGER NOT NULL
     )
   ''');
+  _createControllerChildTables(
+    database,
+    onDelete: onDelete,
+    onUpdate: onUpdate,
+    favoriteSlotsOnDelete: favoriteSlotsOnDelete,
+    includeForeignKeys: includeChildForeignKeys,
+    includeUniqueIndexes: includeChildUniqueIndexes,
+    waveformKeyframesForeignKeyTarget: waveformKeyframesForeignKeyTarget,
+    favoriteSlotsForeignKeyTarget: favoriteSlotsForeignKeyTarget,
+  );
+}
+
+void _createControllerChildTables(
+  Database database, {
+  String onDelete = 'NO ACTION',
+  String onUpdate = 'NO ACTION',
+  String? favoriteSlotsOnDelete,
+  bool includeForeignKeys = true,
+  bool includeUniqueIndexes = true,
+  String waveformKeyframesForeignKeyTarget = 'waveforms(id)',
+  String favoriteSlotsForeignKeyTarget = 'waveforms(id)',
+}) {
+  final waveformKeyframeForeignKey =
+      includeForeignKeys
+          ? ' REFERENCES $waveformKeyframesForeignKeyTarget ON UPDATE $onUpdate ON DELETE $onDelete'
+          : '';
+  final favoriteSlotForeignKey =
+      includeForeignKeys
+          ? ' REFERENCES $favoriteSlotsForeignKeyTarget ON UPDATE $onUpdate ON DELETE ${favoriteSlotsOnDelete ?? onDelete}'
+          : '';
+  final waveformKeyframeUnique =
+      includeUniqueIndexes ? ', UNIQUE (waveform_id, time_ms)' : '';
+  final favoriteSlotUnique =
+      includeUniqueIndexes ? ', UNIQUE (channel, page, slot_index)' : '';
   database.execute('''
     CREATE TABLE waveform_keyframes (
       id INTEGER NOT NULL PRIMARY KEY,
-      waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+      waveform_id INTEGER NOT NULL$waveformKeyframeForeignKey,
       time_ms INTEGER NOT NULL,
-      value INTEGER NOT NULL,
-      UNIQUE (waveform_id, time_ms)
+      value INTEGER NOT NULL$waveformKeyframeUnique
     )
   ''');
   database.execute('''
@@ -1045,10 +1747,26 @@ void _createCurrentControllerTables(Database database) {
       channel TEXT NOT NULL,
       page INTEGER NOT NULL,
       slot_index INTEGER NOT NULL,
-      waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
-      UNIQUE (channel, page, slot_index)
+      waveform_id INTEGER NOT NULL$favoriteSlotForeignKey$favoriteSlotUnique
     )
   ''');
+}
+
+void _createPreV9CompatibleControllerTables(Database database) {
+  database.execute('''
+    CREATE TABLE waveforms (
+      id INTEGER NOT NULL PRIMARY KEY,
+      name TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 8000,
+      signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+      signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+      is_built_in INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  ''');
+  _createControllerChildTables(database);
 }
 
 Future<_V8FailureFixture> _createV8CleanupFailureFixture() async {

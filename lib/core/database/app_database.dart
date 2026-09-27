@@ -50,7 +50,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration {
@@ -137,11 +137,11 @@ class AppDatabase extends _$AppDatabase {
               waveformConfigSyncStates.pendingLocalUploadRevision,
             );
           }
-          // v12 → v13: Some interrupted legacy upgrades reported the latest
+          // v12 → v14: Some interrupted legacy upgrades reported the latest
           // version while leaving the controller tables or their explicit
           // indexes behind. Repair the controller-owned schema before the
           // catalog provider starts its read/write initialization.
-          if (from < 13) {
+          if (from < 14) {
             await _repairControllerSchemaAtV13(m);
           }
         });
@@ -163,6 +163,7 @@ class AppDatabase extends _$AppDatabase {
           'created_at': 'INTEGER',
           'updated_at': 'INTEGER',
         }) ||
+        !_hasWaveformsPrimaryKey(waveformColumns) ||
         _hasIncompatibleV9WaveformColumns(waveformColumns) ||
         await _hasUnexpectedWaveformTableUniqueIndex() ||
         !await _hasCompatibleControllerTable(
@@ -219,6 +220,12 @@ class AppDatabase extends _$AppDatabase {
       );
     }
 
+    // Foreign keys can be disabled by an external SQLite writer, so an
+    // otherwise compatible schema may still contain orphaned slots. A slot
+    // also has to point to a waveform in its own channel; SQLite cannot
+    // express that cross-table business rule as a foreign key.
+    await _removeInvalidFavoriteSlotsAndCompactPages();
+
     // The application owns no controller-table triggers or explicit indexes
     // other than the official-key index below. Any such legacy object can
     // reject the catalog's delete/insert/slot-replacement transaction.
@@ -228,6 +235,11 @@ class AppDatabase extends _$AppDatabase {
       'CREATE UNIQUE INDEX waveforms_official_key_unique '
       'ON waveforms(official_key)',
     );
+  }
+
+  bool _hasWaveformsPrimaryKey(Map<String, QueryRow> columns) {
+    final id = columns['id'];
+    return id != null && id.read<int>('pk') == 1;
   }
 
   bool _hasIncompatibleV9WaveformColumns(Map<String, QueryRow> columns) {
@@ -295,7 +307,10 @@ class AppDatabase extends _$AppDatabase {
         (key) =>
             key.read<String>('table') == 'waveforms' &&
             key.read<String>('from') == 'waveform_id' &&
-            key.read<String>('to') == 'id',
+            key.read<String>('to') == 'id' &&
+            key.read<String>('on_update') == 'NO ACTION' &&
+            key.read<String>('on_delete') == 'NO ACTION' &&
+            key.read<String>('match') == 'NONE',
       );
       if (!hasWaveformForeignKey) return false;
     }
@@ -327,6 +342,7 @@ class AppDatabase extends _$AppDatabase {
     final waveformRows = await _readControllerTableIfPresent('waveforms');
     final customRows = <Map<String, Object?>>[];
     final customIds = <int>{};
+    final customChannelsById = <int, String>{};
     for (final row in waveformRows) {
       final id = row['id'];
       final name = row['name'];
@@ -338,6 +354,7 @@ class AppDatabase extends _$AppDatabase {
       if (channel != 'swing' && channel != 'vibration') continue;
       customRows.add(row);
       customIds.add(id);
+      customChannelsById[id] = channel;
     }
 
     final keyframesByPosition = <(int, int), Map<String, Object?>>{};
@@ -370,7 +387,8 @@ class AppDatabase extends _$AppDatabase {
           slotIndex >= 0 &&
           slotIndex < 4 &&
           waveformId is int &&
-          customIds.contains(waveformId)) {
+          customIds.contains(waveformId) &&
+          customChannelsById[waveformId] == channel) {
         slotsByPosition[(channel, page, slotIndex)] = row;
       }
     }
@@ -440,6 +458,73 @@ class AppDatabase extends _$AppDatabase {
 
   int _intOrDefault(Object? value, int fallback) =>
       value is int ? value : fallback;
+
+  Future<void> _removeInvalidFavoriteSlotsAndCompactPages() async {
+    final invalidSlots =
+        await customSelect('''
+      SELECT channel, page
+      FROM favorite_slots
+      WHERE NOT EXISTS (
+        SELECT 1 FROM waveforms
+        WHERE waveforms.id = favorite_slots.waveform_id
+          AND waveforms.channel = favorite_slots.channel
+      )
+    ''').get();
+    await customStatement('''
+      DELETE FROM favorite_slots
+      WHERE NOT EXISTS (
+        SELECT 1 FROM waveforms
+        WHERE waveforms.id = favorite_slots.waveform_id
+          AND waveforms.channel = favorite_slots.channel
+      )
+    ''');
+
+    final affectedPages = <(String, int)>{};
+    for (final slot in invalidSlots) {
+      final channel = slot.readNullable<String>('channel');
+      final page = slot.readNullable<int>('page');
+      if ((channel == 'swing' || channel == 'vibration') &&
+          page != null &&
+          page >= 0 &&
+          page < 3) {
+        affectedPages.add((channel!, page));
+      }
+    }
+    if (affectedPages.isEmpty) return;
+
+    final slots =
+        await customSelect('''
+      SELECT channel, page, waveform_id
+      FROM favorite_slots
+      WHERE channel IN ('swing', 'vibration')
+        AND page >= 0 AND page < 3
+        AND slot_index >= 0 AND slot_index < 4
+      ORDER BY channel, page, slot_index, id
+    ''').get();
+
+    for (final (channel, page) in affectedPages) {
+      await customStatement(
+        'DELETE FROM favorite_slots '
+        'WHERE channel = ? AND page = ? AND slot_index >= 0 AND slot_index < 4',
+        [channel, page],
+      );
+    }
+
+    final nextSlotIndexByPage = <(String, int), int>{};
+    for (final slot in slots) {
+      final channel = slot.read<String>('channel');
+      final page = slot.read<int>('page');
+      final key = (channel, page);
+      if (!affectedPages.contains(key)) continue;
+      final slotIndex = nextSlotIndexByPage[key] ?? 0;
+      nextSlotIndexByPage[key] = slotIndex + 1;
+      await customStatement(
+        'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
+        'VALUES (?, ?, ?, ?)',
+        [channel, page, slotIndex, slot.read<int>('waveform_id')],
+      );
+    }
+  }
 
   Future<void> _dropUnexpectedControllerTriggers() async {
     const tables = "'waveforms', 'waveform_keyframes', 'favorite_slots'";
