@@ -22,7 +22,8 @@ class WaveformKeyframes extends Table {
   IntColumn get id => integer().autoIncrement()();
   IntColumn get waveformId => integer().references(Waveforms, #id)();
   IntColumn get timeMs => integer()();
-  IntColumn get value => integer()();
+  IntColumn get value =>
+      integer().customConstraint('NOT NULL CHECK (value BETWEEN 0 AND 100)')();
 
   @override
   List<Set<Column>> get uniqueKeys => [

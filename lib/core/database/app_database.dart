@@ -195,7 +195,11 @@ class AppDatabase extends _$AppDatabase {
         hasCompatibleFavoriteSlots;
     final hasSupportedChannelChecks =
         await _hasSupportedChannelCheckConstraints();
-    final mustRebuild = !hasCompatibleStructure || !hasSupportedChannelChecks;
+    final hasSupportedKeyframeValueCheck =
+        await _hasSupportedKeyframeValueCheckConstraint();
+    final hasSupportedChecks =
+        hasSupportedChannelChecks && hasSupportedKeyframeValueCheck;
+    final mustRebuild = !hasCompatibleStructure || !hasSupportedChecks;
 
     if (mustRebuild) {
       // Adding a SQLite CHECK constraint requires a table rebuild. When that
@@ -204,7 +208,7 @@ class AppDatabase extends _$AppDatabase {
       // or remove through its existing reconciliation path.
       final snapshot = await _captureRecoverableCustomControllerData(
         preserveAllSupportedWaveforms:
-            hasCompatibleStructure && !hasSupportedChannelChecks,
+            hasCompatibleStructure && !hasSupportedChecks,
       );
       await customStatement('DROP TABLE IF EXISTS favorite_slots');
       await customStatement('DROP TABLE IF EXISTS waveform_keyframes');
@@ -311,6 +315,24 @@ class AppDatabase extends _$AppDatabase {
       }
     }
     return true;
+  }
+
+  Future<bool> _hasSupportedKeyframeValueCheckConstraint() async {
+    const expectedConstraint = 'CHECK(VALUEBETWEEN0AND100)';
+    final row =
+        await customSelect(
+          "SELECT sql FROM sqlite_master "
+          "WHERE type = 'table' AND name = 'waveform_keyframes'",
+        ).getSingleOrNull();
+    final sql = row?.readNullable<String>('sql');
+    if (sql == null) return false;
+    final valueConstraints =
+        _extractCheckConstraints(sql)
+            .map(_normalizeCheckConstraint)
+            .where((constraint) => constraint.contains('VALUE'))
+            .toList();
+    return valueConstraints.length == 1 &&
+        valueConstraints.single == expectedConstraint;
   }
 
   List<String> _extractCheckConstraints(String sql) {
@@ -531,6 +553,8 @@ class AppDatabase extends _$AppDatabase {
       if (waveformId is int &&
           timeMs is int &&
           value is int &&
+          value >= 0 &&
+          value <= 100 &&
           customIds.contains(waveformId)) {
         keyframesByPosition[(waveformId, timeMs)] = row;
       }
@@ -653,6 +677,14 @@ class AppDatabase extends _$AppDatabase {
       value is int ? value : fallback;
 
   Future<void> _removeUnsupportedWaveformsAndNormalizeFavoriteSlots() async {
+    // `value` is an absolute hardware level. Older/external writers can
+    // bypass a CHECK constraint, so remove corrupt frames even when the
+    // table definition itself is otherwise compatible.
+    await customStatement('''
+      DELETE FROM waveform_keyframes
+      WHERE value < 0 OR value > 100
+    ''');
+
     // The current foreign keys use NO ACTION, so remove dependent rows before
     // deleting an externally-written waveform with an unsupported channel.
     // This also works for older/corrupt databases where foreign-key checks

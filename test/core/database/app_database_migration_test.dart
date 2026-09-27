@@ -39,6 +39,24 @@ void main() {
         '''),
         throwsA(isA<SqliteException>()),
       );
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (1, 1000, -1)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+      await database.db.customStatement('''
+        INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+        VALUES (1, 1000, 0), (1, 2000, 100)
+      ''');
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (1, 1000, 101)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
     });
   });
 
@@ -1358,6 +1376,39 @@ void main() {
       ''');
     });
 
+    test(
+      'rebuilds-missing-keyframe-value-check-and-discards-invalid-frames',
+      () async {
+        final fixture = await _createV13ControllerFixture((legacy) {
+          _createCurrentControllerTables(
+            legacy,
+            includeWaveformChannelCheck: true,
+            includeFavoriteSlotsChannelCheck: true,
+          );
+          legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (90, '保留波形', 'swing', 'custom', 0, 1, 2)
+        ''');
+          legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (90, 100, 50), (90, 200, -1), (90, 300, 101)
+        ''');
+        });
+
+        final rows =
+            await fixture.database
+                .customSelect(
+                  'SELECT time_ms, value FROM waveform_keyframes WHERE waveform_id = 90',
+                )
+                .get();
+        expect(rows, [
+          isA<QueryRow>()
+              .having((row) => row.read<int>('time_ms'), 'time', 100)
+              .having((row) => row.read<int>('value'), 'value', 50),
+        ]);
+      },
+    );
+
     test('rebuilds-extra-restrictive-favorite-slot-channel-check', () async {
       final fixture = await _createV13ControllerFixture((legacy) {
         _createCurrentControllerTables(
@@ -1403,10 +1454,69 @@ void main() {
       );
     });
 
+    test(
+      'cleans-invalid-keyframe-values-with-compatible-check-constraint',
+      () async {
+        final fixture = await _createV13ControllerFixture((legacy) {
+          _createCurrentControllerTables(
+            legacy,
+            includeWaveformChannelCheck: true,
+            includeFavoriteSlotsChannelCheck: true,
+            includeKeyframeValueCheck: true,
+          );
+          legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (91, '保留波形', 'swing', 'custom', 0, 1, 2)
+        ''');
+          legacy.execute('PRAGMA ignore_check_constraints = ON');
+          legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (91, 100, 0), (91, 200, -1), (91, 300, 100), (91, 400, 101)
+        ''');
+          legacy.execute('PRAGMA ignore_check_constraints = OFF');
+        });
+
+        final rows =
+            await fixture.database
+                .customSelect(
+                  'SELECT time_ms, value FROM waveform_keyframes '
+                  'WHERE waveform_id = 91 ORDER BY time_ms',
+                )
+                .get();
+        expect(
+          rows.map((row) => (row.read<int>('time_ms'), row.read<int>('value'))),
+          [(100, 0), (300, 100)],
+          reason: '结构兼容时也必须清除通过外部写库绕过的硬件越界强度',
+        );
+      },
+    );
+
+    test('rebuilds-extra-restrictive-keyframe-value-check', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeWaveformChannelCheck: true,
+          includeFavoriteSlotsChannelCheck: true,
+          includeKeyframeValueCheck: true,
+          additionalKeyframeValueConstraint: ' CHECK (value <= 80)',
+        );
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (92, '保留波形', 'swing', 'custom', 0, 1, 2)
+        ''');
+      });
+
+      await fixture.database.customStatement('''
+        INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+        VALUES (92, 100, 100)
+      ''');
+    });
+
     test('accepts-quoted-equivalent-channel-check-constraints', () async {
       final fixture = await _createV13ControllerFixture((legacy) {
         _createCurrentControllerTables(
           legacy,
+          includeKeyframeValueCheck: true,
           additionalWaveformChannelConstraint:
               " CHECK ([channel] IN ('swing', 'vibration'))",
           additionalFavoriteSlotsChannelConstraint:
@@ -2149,6 +2259,8 @@ void _createCurrentControllerTables(
   String favoriteSlotsForeignKeyTarget = 'waveforms(id)',
   bool includeWaveformChannelCheck = false,
   bool includeFavoriteSlotsChannelCheck = false,
+  bool includeKeyframeValueCheck = false,
+  String additionalKeyframeValueConstraint = '',
   String additionalWaveformChannelConstraint = '',
   String additionalFavoriteSlotsChannelConstraint = '',
 }) {
@@ -2182,6 +2294,8 @@ void _createCurrentControllerTables(
     waveformKeyframesForeignKeyTarget: waveformKeyframesForeignKeyTarget,
     favoriteSlotsForeignKeyTarget: favoriteSlotsForeignKeyTarget,
     includeFavoriteSlotsChannelCheck: includeFavoriteSlotsChannelCheck,
+    includeKeyframeValueCheck: includeKeyframeValueCheck,
+    additionalKeyframeValueConstraint: additionalKeyframeValueConstraint,
     additionalFavoriteSlotsChannelConstraint:
         additionalFavoriteSlotsChannelConstraint,
   );
@@ -2197,6 +2311,8 @@ void _createControllerChildTables(
   String waveformKeyframesForeignKeyTarget = 'waveforms(id)',
   String favoriteSlotsForeignKeyTarget = 'waveforms(id)',
   bool includeFavoriteSlotsChannelCheck = false,
+  bool includeKeyframeValueCheck = false,
+  String additionalKeyframeValueConstraint = '',
   String additionalFavoriteSlotsChannelConstraint = '',
 }) {
   final waveformKeyframeForeignKey =
@@ -2215,12 +2331,14 @@ void _createControllerChildTables(
       includeFavoriteSlotsChannelCheck
           ? " CHECK (channel IN ('swing', 'vibration'))"
           : '';
+  final keyframeValueCheck =
+      includeKeyframeValueCheck ? ' CHECK (value BETWEEN 0 AND 100)' : '';
   database.execute('''
     CREATE TABLE waveform_keyframes (
       id INTEGER NOT NULL PRIMARY KEY,
       waveform_id INTEGER NOT NULL$waveformKeyframeForeignKey,
       time_ms INTEGER NOT NULL,
-      value INTEGER NOT NULL$waveformKeyframeUnique
+      value INTEGER NOT NULL$keyframeValueCheck$additionalKeyframeValueConstraint$waveformKeyframeUnique
     )
   ''');
   database.execute('''
