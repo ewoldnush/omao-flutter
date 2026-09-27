@@ -111,12 +111,19 @@ void main() {
           BundledOfficialWaveformCatalog.buildForChannel(
             WaveformChannel.swing,
           ).first;
-      await database.db.customStatement(
-        "INSERT INTO waveforms "
-        "(name, channel, kind, official_key, is_built_in) VALUES "
-        "('损坏官方预设', 'invalid-channel', 'invalid-kind', "
-        "'${bundled.officialKey}', 1)",
-      );
+      await database.db.customStatement('PRAGMA ignore_check_constraints = ON');
+      try {
+        await database.db.customStatement(
+          "INSERT INTO waveforms "
+          "(name, channel, kind, official_key, is_built_in) VALUES "
+          "('损坏官方预设', 'invalid-channel', 'invalid-kind', "
+          "'${bundled.officialKey}', 1)",
+        );
+      } finally {
+        await database.db.customStatement(
+          'PRAGMA ignore_check_constraints = OFF',
+        );
+      }
       final row =
           await database.db
               .customSelect(
@@ -141,11 +148,18 @@ void main() {
   );
 
   test('controller.waveform.catalog.initialize-skips-invalid-custom', () async {
-    await database.db.customStatement(
-      "INSERT INTO waveforms "
-      "(name, channel, kind, is_built_in) VALUES "
-      "('损坏自定义波形', 'invalid-channel', 'invalid-kind', 0)",
-    );
+    await database.db.customStatement('PRAGMA ignore_check_constraints = ON');
+    try {
+      await database.db.customStatement(
+        "INSERT INTO waveforms "
+        "(name, channel, kind, is_built_in) VALUES "
+        "('损坏自定义波形', 'invalid-channel', 'invalid-kind', 0)",
+      );
+    } finally {
+      await database.db.customStatement(
+        'PRAGMA ignore_check_constraints = OFF',
+      );
+    }
     final row =
         await database.db
             .customSelect("SELECT id FROM waveforms WHERE name = '损坏自定义波形'")
@@ -319,10 +333,17 @@ void main() {
     await repository.initializeOfficialCatalog();
     final waveform =
         (await repository.getWaveformsByChannel(WaveformChannel.swing)).first;
-    await database.db.customStatement(
-      "INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) "
-      "VALUES ('invalid-channel', 0, 0, ${waveform.id})",
-    );
+    await database.db.customStatement('PRAGMA ignore_check_constraints = ON');
+    try {
+      await database.db.customStatement(
+        "INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) "
+        "VALUES ('invalid-channel', 0, 0, ${waveform.id})",
+      );
+    } finally {
+      await database.db.customStatement(
+        'PRAGMA ignore_check_constraints = OFF',
+      );
+    }
 
     final slots = await repository.getAllFavoriteSlots();
 

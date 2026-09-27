@@ -3,7 +3,8 @@ import 'package:drift/drift.dart';
 class Waveforms extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get name => text()();
-  TextColumn get channel => text()(); // 'swing' / 'vibration'
+  TextColumn get channel =>
+      text().customConstraint("CHECK (channel IN ('swing', 'vibration'))")();
   IntColumn get durationMs => integer().withDefault(const Constant(8000))();
   IntColumn get signalIntervalMs =>
       integer().withDefault(const Constant(200))();
@@ -31,7 +32,8 @@ class WaveformKeyframes extends Table {
 
 class FavoriteSlots extends Table {
   IntColumn get id => integer().autoIncrement()();
-  TextColumn get channel => text()(); // 'swing' / 'vibration'
+  TextColumn get channel =>
+      text().customConstraint("CHECK (channel IN ('swing', 'vibration'))")();
   IntColumn get page => integer()(); // 0-2
   IntColumn get slotIndex => integer()(); // 0-3
   IntColumn get waveformId => integer().references(Waveforms, #id)();

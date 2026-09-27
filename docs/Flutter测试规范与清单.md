@@ -268,7 +268,6 @@ core.storage.media-path.legacy-resolves
 
 
 
-
 ### 2.3.2.1 数据库 - 官方预设波形更新
 
 - 已有 officialKey 官方预设更新
@@ -311,7 +310,17 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v13-to-v14.rebuilds-wrong-controller-unique-indexes` | 关键帧或槽位仅存在字段顺序错误、字段数不匹配的唯一索引时，升级必须识别为不兼容并重建为标准唯一约束 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.removes-child-table-triggers-before-rebuild` | `waveform_keyframes` 或 `favorite_slots` 残留写入 trigger 时，升级在结构重建前清除 trigger，后续保留数据与官方目录初始化可写入 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.recreates-multiple-missing-controller-tables` | `waveform_keyframes`、`favorite_slots` 同时缺失或与 `waveforms` 一同缺失时，升级创建完整三表及索引；官方目录可正常初始化 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v13-to-v14.keeps-compatible-controller-schema` | 完整正确的 v13 schema 升级到 v14 不重建；自定义 id、关键帧、槽位及官方 key 索引保持 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.rebuilds-controller-schema-missing-channel-check-constraints` | v13 控制器表缺少 `channel IN ('swing', 'vibration')` 的 `CHECK` 约束时，升级必须重建三张控制器表以补齐约束，并保留有效自定义波形、关键帧与槽位 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.rebuilds-when-only-favorite-slot-channel-check-is-missing` | 即使仅 `favorite_slots.channel` 缺少频道 `CHECK`，升级也必须识别为不兼容、完整重建控制器表并保留有效槽位，不能误判为兼容而遗漏约束 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.rebuilds-when-only-waveform-channel-check-is-missing` | 即使仅 `waveforms.channel` 缺少频道 `CHECK`，升级也必须识别为不兼容、完整重建控制器表并保留有效槽位，不能误判为兼容而遗漏约束 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.cleans-unsupported-channel-data-with-compatible-check-constraints` | 即使 v13 两张表已带频道 `CHECK`，但外部写库曾临时忽略该约束而留下未知频道波形、关键帧和槽位，升级无需重建也必须清理未知波形及引用，并让保留槽位前移 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.cleans-unsupported-slot-channel-pointing-to-supported-waveform` | 即使未知频道槽位引用的是合法 `swing` / `vibration` 波形，升级无需重建也必须删除该槽位，并将同页合法槽位前移；不能仅依赖删除未知波形的连带效果 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.rebuilds-check-only-schema-rolls-back-and-retries` | 控制器结构仅缺频道 `CHECK`、因此需按“保留全部合法波形”路径重建时，若历史 `is_built_in` 脏值在恢复到 v14 布尔约束时失败，升级必须整体回滚到 v13；修正故障后可重试并保留波形与槽位 | Migration + 真实 SQLite + 故障数据 | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.rebuilds-extra-restrictive-channel-check` | 控制器表虽包含标准频道 `CHECK`、但另有 `channel = 'swing'` 等额外限制时，升级重建为精确的 v14 约束并允许 `vibration` 写入 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.rebuilds-extra-restrictive-favorite-slot-channel-check` | `favorite_slots.channel` 在标准频道 `CHECK` 外再叠加 `channel = 'swing'` 时，升级必须识别为不兼容并重建，随后允许写入 `vibration` 槽位 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.rebuilds-when-channel-check-only-appears-in-comment` | 建表 SQL 注释中的伪频道 `CHECK` 不能被误判为实际约束；若 `favorite_slots` 缺少真实约束，升级必须重建并拒绝未知频道写入 | Migration + 真实 SQLite | ✅ | 解析器跳过行/块注释后判定真实约束 |
+| `core.database.migration.v13-to-v14.accepts-quoted-equivalent-channel-check-constraints` | 两表使用 `[channel]`、`"channel"` 等带引号标识符表示的等价频道约束时，应判定为兼容，不应无谓重建表 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.schema.v14.fresh-database-rejects-unsupported-controller-channels` | 全新 v14 用户库创建后，`waveforms.channel` 和 `favorite_slots.channel` 均必须在 SQLite 层拒绝非 `swing` / `vibration` 写入 | Schema + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v12-to-v14.cleans-invalid-favorite-slots-and-compacts-pages` | v12 控制器 schema 已兼容、但外部写库关闭外键后留下孤儿/跨频道槽位，或 `page` 不在 0–2、`slot_index` 不在 0–3 时，升级无需重建也必须清除非法槽位；每个频道每页的后续合法槽位按原顺序前移至从 0 连续的位置，不跨页、不跨频道，随后官方目录可正常补齐卡片 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v12-to-v14.removes-unsupported-channel-waveforms-and-dependent-rows` | v12 控制器 schema 已兼容但外部写入了非 `swing` / `vibration` 的波形时，升级必须先删除引用该波形的槽位和关键帧，再删除该波形；其余同页合法槽位按顺序前移，不留下未知频道或悬空引用 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v12-to-v14.compacts-sparse-favorite-slot-pages` | v12 控制器 schema 已兼容且所有槽位记录均合法、但同页位置存在空洞时，升级无需依赖非法记录删除，也必须让每个频道每页的合法槽位按原顺序压缩为从 0 连续的位置；不跨页、不跨频道 | Migration + 真实 SQLite + Repository | ✅ | 同上 |

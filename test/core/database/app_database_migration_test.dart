@@ -15,6 +15,33 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
+  group('core.database.schema.v14', () {
+    test('fresh-database-rejects-unsupported-controller-channels', () async {
+      final database = TestDatabase();
+      addTearDown(database.close);
+      await database.db.customSelect('SELECT 1').get();
+
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('不支持频道', 'unknown', 'custom', 0, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+      await database.db.customStatement('''
+        INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+        VALUES (1, '有效摇摆', 'swing', 'custom', 0, 1, 2)
+      ''');
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('unknown', 0, 0, 1)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+    });
+  });
+
   group('core.database.migration', () {
     for (final version in Iterable<int>.generate(7, (index) => index + 1)) {
       test('v$version-to-v14.initializes-controller-cards', () async {
@@ -1058,7 +1085,7 @@ void main() {
       );
     });
 
-    test('keeps-compatible-controller-schema', () async {
+    test('rebuilds-controller-schema-missing-channel-check-constraints', () async {
       final fixture = await _createV12ControllerFixture((legacy) {
         _createCurrentControllerTables(legacy);
         legacy.execute(
@@ -1082,6 +1109,325 @@ void main() {
           'swing',
         )).single.waveformId,
         81,
+      );
+      for (final table in ['waveforms', 'favorite_slots']) {
+        final sql = (await fixture.database
+                .customSelect(
+                  "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                  variables: [Variable.withString(table)],
+                )
+                .getSingle())
+            .read<String>('sql')
+            .toUpperCase()
+            .replaceAll(RegExp(r'\s+'), '');
+        expect(sql, contains("CHECK(CHANNELIN('SWING','VIBRATION'))"));
+      }
+      await expectLater(
+        fixture.database.customStatement('''
+          INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('不支持频道', 'unknown', 'custom', 0, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+      await expectLater(
+        fixture.database.customStatement('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('unknown', 0, 0, 81)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+    });
+
+    test('rebuilds-when-only-favorite-slot-channel-check-is-missing', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeWaveformChannelCheck: true,
+        );
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (82, '保留摇摆', 'swing', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 0, 82)
+        ''');
+      });
+
+      expect(
+        (await fixture.database.controllerDao.getFavoriteSlotsByChannel(
+          'swing',
+        )).single.waveformId,
+        82,
+      );
+      final favoriteSlotsSql = (await fixture.database
+              .customSelect(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'favorite_slots'",
+              )
+              .getSingle())
+          .read<String>('sql')
+          .toUpperCase()
+          .replaceAll(RegExp(r'\s+'), '');
+      expect(
+        favoriteSlotsSql,
+        contains("CHECK(CHANNELIN('SWING','VIBRATION'))"),
+      );
+    });
+
+    test('rebuilds-when-only-waveform-channel-check-is-missing', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeFavoriteSlotsChannelCheck: true,
+        );
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (83, '保留震动', 'vibration', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('vibration', 0, 0, 83)
+        ''');
+      });
+
+      expect(
+        (await fixture.database.controllerDao.getFavoriteSlotsByChannel(
+          'vibration',
+        )).single.waveformId,
+        83,
+      );
+      final waveformsSql = (await fixture.database
+              .customSelect(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'waveforms'",
+              )
+              .getSingle())
+          .read<String>('sql')
+          .toUpperCase()
+          .replaceAll(RegExp(r'\s+'), '');
+      expect(waveformsSql, contains("CHECK(CHANNELIN('SWING','VIBRATION'))"));
+    });
+
+    test(
+      'cleans-unsupported-channel-data-with-compatible-check-constraints',
+      () async {
+        final fixture = await _createV13ControllerFixture((legacy) {
+          _createCurrentControllerTables(
+            legacy,
+            includeWaveformChannelCheck: true,
+            includeFavoriteSlotsChannelCheck: true,
+          );
+          legacy.execute('PRAGMA ignore_check_constraints = ON');
+          legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (84, '保留摇摆', 'swing', 'custom', 0, 1, 2),
+                 (85, '绕过约束的未知频道', 'unknown', 'custom', 0, 1, 2)
+        ''');
+          legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (85, 100, 20)
+        ''');
+          legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 1, 84), ('unknown', 0, 0, 85)
+        ''');
+          legacy.execute('PRAGMA ignore_check_constraints = OFF');
+        });
+
+        expect(
+          await fixture.database.controllerDao.getWaveformById(85),
+          isNull,
+        );
+        expect(
+          await fixture.database
+              .customSelect(
+                'SELECT 1 FROM waveform_keyframes WHERE waveform_id = 85',
+              )
+              .get(),
+          isEmpty,
+        );
+        expect(
+          await fixture.database.controllerDao.getFavoriteSlotsByChannel(
+            'swing',
+          ),
+          [
+            isA<dynamic>()
+                .having((slot) => slot.page, 'page', 0)
+                .having((slot) => slot.slotIndex, 'slot index', 0)
+                .having((slot) => slot.waveformId, 'waveform id', 84),
+          ],
+        );
+      },
+    );
+
+    test(
+      'cleans-unsupported-slot-channel-pointing-to-supported-waveform',
+      () async {
+        final fixture = await _createV13ControllerFixture((legacy) {
+          _createCurrentControllerTables(
+            legacy,
+            includeWaveformChannelCheck: true,
+            includeFavoriteSlotsChannelCheck: true,
+          );
+          legacy.execute('''
+            INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+            VALUES (86, '保留摇摆', 'swing', 'custom', 0, 1, 2)
+          ''');
+          legacy.execute('PRAGMA ignore_check_constraints = ON');
+          legacy.execute('''
+            INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+            VALUES ('unknown', 0, 0, 86), ('swing', 0, 1, 86)
+          ''');
+          legacy.execute('PRAGMA ignore_check_constraints = OFF');
+        });
+
+        expect(
+          await fixture.database.controllerDao.getFavoriteSlotsByChannel(
+            'swing',
+          ),
+          [
+            isA<dynamic>()
+                .having((slot) => slot.page, 'page', 0)
+                .having((slot) => slot.slotIndex, 'slot index', 0)
+                .having((slot) => slot.waveformId, 'waveform id', 86),
+          ],
+        );
+        expect(
+          await fixture.database
+              .customSelect(
+                "SELECT 1 FROM favorite_slots WHERE channel = 'unknown'",
+              )
+              .get(),
+          isEmpty,
+        );
+      },
+    );
+
+    test('rebuilds-check-only-schema-rolls-back-and-retries', () async {
+      final fixture = await _createRawV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy);
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (87, '回滚摇摆', 'swing', 'custom', 2, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 0, 87)
+        ''');
+      });
+      final failedUpgrade = AppDatabase(NativeDatabase(fixture.databaseFile));
+      try {
+        await expectLater(
+          failedUpgrade.customSelect('SELECT 1').get(),
+          throwsA(isA<SqliteException>()),
+        );
+      } finally {
+        await failedUpgrade.close();
+      }
+
+      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(_rawRowCount(fixture.databaseFile, 'waveforms'), 1);
+      expect(_rawRowCount(fixture.databaseFile, 'favorite_slots'), 1);
+
+      final legacy = sqlite3.open(fixture.databaseFile.path);
+      try {
+        legacy.execute('UPDATE waveforms SET is_built_in = 0 WHERE id = 87');
+      } finally {
+        legacy.dispose();
+      }
+
+      final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
+      addTearDown(recovered.close);
+      await recovered.customSelect('SELECT 1').get();
+      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await recovered.controllerDao.getWaveformById(87), isNotNull);
+    });
+
+    test('rebuilds-extra-restrictive-channel-check', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeWaveformChannelCheck: true,
+          includeFavoriteSlotsChannelCheck: true,
+          additionalWaveformChannelConstraint: " CHECK (channel = 'swing')",
+        );
+      });
+
+      await fixture.database.customStatement('''
+        INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
+        VALUES ('应可写入震动', 'vibration', 'custom', 0, 1, 2)
+      ''');
+    });
+
+    test('rebuilds-extra-restrictive-favorite-slot-channel-check', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeWaveformChannelCheck: true,
+          includeFavoriteSlotsChannelCheck: true,
+          additionalFavoriteSlotsChannelConstraint:
+              " CHECK (channel = 'swing')",
+        );
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (88, '震动波形', 'vibration', 'custom', 0, 1, 2)
+        ''');
+      });
+
+      await fixture.database.customStatement('''
+        INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+        VALUES ('vibration', 0, 0, 88)
+      ''');
+    });
+
+    test('rebuilds-when-channel-check-only-appears-in-comment', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeWaveformChannelCheck: true,
+          additionalFavoriteSlotsChannelConstraint:
+              " /* CHECK (channel IN ('swing', 'vibration')) */",
+        );
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (89, '摇摆波形', 'swing', 'custom', 0, 1, 2)
+        ''');
+      });
+
+      await expectLater(
+        fixture.database.customStatement('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('unknown', 0, 0, 89)
+        '''),
+        throwsA(isA<SqliteException>()),
+        reason: 'SQL 注释中的 CHECK 不是实际约束，迁移必须重建 favorite_slots',
+      );
+    });
+
+    test('accepts-quoted-equivalent-channel-check-constraints', () async {
+      final fixture = await _createV13ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          additionalWaveformChannelConstraint:
+              " CHECK ([channel] IN ('swing', 'vibration'))",
+          additionalFavoriteSlotsChannelConstraint:
+              ' CHECK ("channel" IN (\'swing\', \'vibration\'))',
+        );
+      });
+
+      final sqlRows =
+          await fixture.database
+              .customSelect(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'table' "
+                "AND name IN ('waveforms', 'favorite_slots') ORDER BY name",
+              )
+              .get();
+      expect(
+        sqlRows.map((row) => row.read<String>('sql')),
+        containsAll([
+          contains('CHECK ([channel] IN'),
+          contains('CHECK ("channel" IN'),
+        ]),
+        reason: '等价的带引号标识符约束不应触发无谓重建',
       );
     });
   });
@@ -1801,12 +2147,20 @@ void _createCurrentControllerTables(
   bool includeChildUniqueIndexes = true,
   String waveformKeyframesForeignKeyTarget = 'waveforms(id)',
   String favoriteSlotsForeignKeyTarget = 'waveforms(id)',
+  bool includeWaveformChannelCheck = false,
+  bool includeFavoriteSlotsChannelCheck = false,
+  String additionalWaveformChannelConstraint = '',
+  String additionalFavoriteSlotsChannelConstraint = '',
 }) {
+  final waveformChannelCheck =
+      includeWaveformChannelCheck
+          ? " CHECK (channel IN ('swing', 'vibration'))"
+          : '';
   database.execute('''
     CREATE TABLE waveforms (
       id INTEGER NOT NULL PRIMARY KEY,
       name TEXT NOT NULL,
-      channel TEXT NOT NULL,
+      channel TEXT NOT NULL$waveformChannelCheck$additionalWaveformChannelConstraint,
       duration_ms INTEGER NOT NULL DEFAULT 8000,
       signal_interval_ms INTEGER NOT NULL DEFAULT 200,
       signal_delay_ms INTEGER NOT NULL DEFAULT 0,
@@ -1827,6 +2181,9 @@ void _createCurrentControllerTables(
     includeUniqueIndexes: includeChildUniqueIndexes,
     waveformKeyframesForeignKeyTarget: waveformKeyframesForeignKeyTarget,
     favoriteSlotsForeignKeyTarget: favoriteSlotsForeignKeyTarget,
+    includeFavoriteSlotsChannelCheck: includeFavoriteSlotsChannelCheck,
+    additionalFavoriteSlotsChannelConstraint:
+        additionalFavoriteSlotsChannelConstraint,
   );
 }
 
@@ -1839,6 +2196,8 @@ void _createControllerChildTables(
   bool includeUniqueIndexes = true,
   String waveformKeyframesForeignKeyTarget = 'waveforms(id)',
   String favoriteSlotsForeignKeyTarget = 'waveforms(id)',
+  bool includeFavoriteSlotsChannelCheck = false,
+  String additionalFavoriteSlotsChannelConstraint = '',
 }) {
   final waveformKeyframeForeignKey =
       includeForeignKeys
@@ -1852,6 +2211,10 @@ void _createControllerChildTables(
       includeUniqueIndexes ? ', UNIQUE (waveform_id, time_ms)' : '';
   final favoriteSlotUnique =
       includeUniqueIndexes ? ', UNIQUE (channel, page, slot_index)' : '';
+  final favoriteSlotsChannelCheck =
+      includeFavoriteSlotsChannelCheck
+          ? " CHECK (channel IN ('swing', 'vibration'))"
+          : '';
   database.execute('''
     CREATE TABLE waveform_keyframes (
       id INTEGER NOT NULL PRIMARY KEY,
@@ -1863,7 +2226,7 @@ void _createControllerChildTables(
   database.execute('''
     CREATE TABLE favorite_slots (
       id INTEGER NOT NULL PRIMARY KEY,
-      channel TEXT NOT NULL,
+      channel TEXT NOT NULL$favoriteSlotsChannelCheck$additionalFavoriteSlotsChannelConstraint,
       page INTEGER NOT NULL,
       slot_index INTEGER NOT NULL,
       waveform_id INTEGER NOT NULL$favoriteSlotForeignKey$favoriteSlotUnique

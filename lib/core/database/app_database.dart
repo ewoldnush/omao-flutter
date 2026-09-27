@@ -151,8 +151,8 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> _repairControllerSchemaAtV13(Migrator migrator) async {
     final waveformColumns = await _waveformColumns();
-    final mustRebuild =
-        !await _hasCompatibleControllerTable('waveforms', const {
+    final hasCompatibleWaveforms =
+        await _hasCompatibleControllerTable('waveforms', const {
           'id': 'INTEGER',
           'name': 'TEXT',
           'channel': 'TEXT',
@@ -162,36 +162,50 @@ class AppDatabase extends _$AppDatabase {
           'is_built_in': 'INTEGER',
           'created_at': 'INTEGER',
           'updated_at': 'INTEGER',
-        }) ||
-        !_hasWaveformsPrimaryKey(waveformColumns) ||
-        _hasIncompatibleV9WaveformColumns(waveformColumns) ||
-        await _hasUnexpectedWaveformTableUniqueIndex() ||
-        !await _hasCompatibleControllerTable(
-          'waveform_keyframes',
-          const {
-            'id': 'INTEGER',
-            'waveform_id': 'INTEGER',
-            'time_ms': 'INTEGER',
-            'value': 'INTEGER',
-          },
-          requiresWaveformForeignKey: true,
-          uniqueColumns: const ['waveform_id', 'time_ms'],
-        ) ||
-        !await _hasCompatibleControllerTable(
-          'favorite_slots',
-          const {
-            'id': 'INTEGER',
-            'channel': 'TEXT',
-            'page': 'INTEGER',
-            'slot_index': 'INTEGER',
-            'waveform_id': 'INTEGER',
-          },
-          requiresWaveformForeignKey: true,
-          uniqueColumns: const ['channel', 'page', 'slot_index'],
-        );
+        });
+    final hasCompatibleKeyframes = await _hasCompatibleControllerTable(
+      'waveform_keyframes',
+      const {
+        'id': 'INTEGER',
+        'waveform_id': 'INTEGER',
+        'time_ms': 'INTEGER',
+        'value': 'INTEGER',
+      },
+      requiresWaveformForeignKey: true,
+      uniqueColumns: const ['waveform_id', 'time_ms'],
+    );
+    final hasCompatibleFavoriteSlots = await _hasCompatibleControllerTable(
+      'favorite_slots',
+      const {
+        'id': 'INTEGER',
+        'channel': 'TEXT',
+        'page': 'INTEGER',
+        'slot_index': 'INTEGER',
+        'waveform_id': 'INTEGER',
+      },
+      requiresWaveformForeignKey: true,
+      uniqueColumns: const ['channel', 'page', 'slot_index'],
+    );
+    final hasCompatibleStructure =
+        hasCompatibleWaveforms &&
+        _hasWaveformsPrimaryKey(waveformColumns) &&
+        !_hasIncompatibleV9WaveformColumns(waveformColumns) &&
+        !await _hasUnexpectedWaveformTableUniqueIndex() &&
+        hasCompatibleKeyframes &&
+        hasCompatibleFavoriteSlots;
+    final hasSupportedChannelChecks =
+        await _hasSupportedChannelCheckConstraints();
+    final mustRebuild = !hasCompatibleStructure || !hasSupportedChannelChecks;
 
     if (mustRebuild) {
-      final snapshot = await _captureRecoverableCustomControllerData();
+      // Adding a SQLite CHECK constraint requires a table rebuild. When that
+      // is the only incompatibility, retain every valid supported waveform,
+      // including the historical official rows that the catalog will update
+      // or remove through its existing reconciliation path.
+      final snapshot = await _captureRecoverableCustomControllerData(
+        preserveAllSupportedWaveforms:
+            hasCompatibleStructure && !hasSupportedChannelChecks,
+      );
       await customStatement('DROP TABLE IF EXISTS favorite_slots');
       await customStatement('DROP TABLE IF EXISTS waveform_keyframes');
       await customStatement('DROP TABLE IF EXISTS waveforms');
@@ -276,6 +290,150 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  Future<bool> _hasSupportedChannelCheckConstraints() async {
+    const expectedConstraint = "CHECK(CHANNELIN('SWING','VIBRATION'))";
+    for (final table in ['waveforms', 'favorite_slots']) {
+      final row =
+          await customSelect(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            variables: [Variable.withString(table)],
+          ).getSingleOrNull();
+      final sql = row?.readNullable<String>('sql');
+      if (sql == null) return false;
+      final channelConstraints =
+          _extractCheckConstraints(sql)
+              .map(_normalizeCheckConstraint)
+              .where((constraint) => constraint.contains('CHANNEL'))
+              .toList();
+      if (channelConstraints.length != 1 ||
+          channelConstraints.single != expectedConstraint) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  List<String> _extractCheckConstraints(String sql) {
+    final constraints = <String>[];
+    var index = 0;
+    while (index < sql.length) {
+      if (_isSqlCommentStart(sql, index)) {
+        index = _skipSqlComment(sql, index);
+        continue;
+      }
+      if (_isSqlQuoteStart(sql[index])) {
+        index = _skipSqlQuotedValue(sql, index);
+        continue;
+      }
+      if (!_isCheckKeywordAt(sql, index)) {
+        index++;
+        continue;
+      }
+
+      var openingParenthesis = index + 5;
+      while (openingParenthesis < sql.length &&
+          sql[openingParenthesis].trim().isEmpty) {
+        openingParenthesis++;
+      }
+      if (openingParenthesis == sql.length || sql[openingParenthesis] != '(') {
+        index++;
+        continue;
+      }
+
+      var depth = 0;
+      var cursor = openingParenthesis;
+      for (; cursor < sql.length; cursor++) {
+        if (_isSqlCommentStart(sql, cursor)) {
+          cursor = _skipSqlComment(sql, cursor) - 1;
+          continue;
+        }
+        if (_isSqlQuoteStart(sql[cursor])) {
+          cursor = _skipSqlQuotedValue(sql, cursor) - 1;
+          continue;
+        }
+        if (sql[cursor] == '(') depth++;
+        if (sql[cursor] == ')') {
+          depth--;
+          if (depth == 0) break;
+        }
+      }
+      if (depth != 0) return const [];
+      constraints.add(sql.substring(index, cursor + 1));
+      index = cursor + 1;
+    }
+    return constraints;
+  }
+
+  bool _isCheckKeywordAt(String sql, int index) {
+    const keyword = 'CHECK';
+    final end = index + keyword.length;
+    if (end > sql.length ||
+        sql.substring(index, end).toUpperCase() != keyword ||
+        (index > 0 && _isSqlIdentifierCharacter(sql[index - 1])) ||
+        (end < sql.length && _isSqlIdentifierCharacter(sql[end]))) {
+      return false;
+    }
+    return true;
+  }
+
+  bool _isSqlIdentifierCharacter(String character) =>
+      RegExp(r'[A-Za-z0-9_$]').hasMatch(character);
+
+  bool _isSqlQuoteStart(String character) =>
+      character == "'" ||
+      character == '"' ||
+      character == '`' ||
+      character == '[';
+
+  bool _isSqlCommentStart(String sql, int index) =>
+      index + 1 < sql.length &&
+      ((sql[index] == '-' && sql[index + 1] == '-') ||
+          (sql[index] == '/' && sql[index + 1] == '*'));
+
+  int _skipSqlComment(String sql, int index) {
+    final isLineComment = sql[index] == '-';
+    index += 2;
+    while (index < sql.length) {
+      if (isLineComment) {
+        if (sql[index] == '\n' || sql[index] == '\r') return index + 1;
+      } else if (sql[index] == '*' &&
+          index + 1 < sql.length &&
+          sql[index + 1] == '/') {
+        return index + 2;
+      }
+      index++;
+    }
+    return index;
+  }
+
+  int _skipSqlQuotedValue(String sql, int index) {
+    final opening = sql[index];
+    final closing = opening == '[' ? ']' : opening;
+    index++;
+    while (index < sql.length) {
+      if (sql[index] != closing) {
+        index++;
+        continue;
+      }
+      if (opening != '[' &&
+          index + 1 < sql.length &&
+          sql[index + 1] == closing) {
+        index += 2;
+        continue;
+      }
+      return index + 1;
+    }
+    return index;
+  }
+
+  String _normalizeCheckConstraint(String constraint) => constraint
+      .toUpperCase()
+      .replaceAll(RegExp(r'\s+'), '')
+      .replaceAll('"', '')
+      .replaceAll('`', '')
+      .replaceAll('[', '')
+      .replaceAll(']', '');
+
   Future<bool> _hasCompatibleControllerTable(
     String table,
     Map<String, String> requiredColumns, {
@@ -339,7 +497,9 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<_RecoverableCustomControllerData>
-  _captureRecoverableCustomControllerData() async {
+  _captureRecoverableCustomControllerData({
+    bool preserveAllSupportedWaveforms = false,
+  }) async {
     final waveformRows = await _readControllerTableIfPresent('waveforms');
     final customRows = <Map<String, Object?>>[];
     final customIds = <int>{};
@@ -349,7 +509,10 @@ class AppDatabase extends _$AppDatabase {
       final name = row['name'];
       final channel = row['channel'];
       final isCustom = row['kind'] == 'custom' || row['is_built_in'] == 0;
-      if (id is! int || name is! String || channel is! String || !isCustom) {
+      if (id is! int ||
+          name is! String ||
+          channel is! String ||
+          (!preserveAllSupportedWaveforms && !isCustom)) {
         continue;
       }
       if (channel != 'swing' && channel != 'vibration') continue;
@@ -397,6 +560,11 @@ class AppDatabase extends _$AppDatabase {
       customRows,
       keyframesByPosition.values.toList(),
       slotsByPosition.values.toList(),
+      maxWaveformId: waveformRows
+          .map((row) => row['id'])
+          .whereType<int>()
+          .fold(0, (maximum, id) => id > maximum ? id : maximum),
+      preservesAllSupportedWaveforms: preserveAllSupportedWaveforms,
     );
   }
 
@@ -432,10 +600,20 @@ class AppDatabase extends _$AppDatabase {
           _intOrDefault(row['duration_ms'], 8000),
           _intOrDefault(row['signal_interval_ms'], 200),
           _intOrDefault(row['signal_delay_ms'], 0),
-          'custom',
-          null,
-          null,
-          0,
+          snapshot.preservesAllSupportedWaveforms && row['kind'] is String
+              ? row['kind']
+              : 'custom',
+          snapshot.preservesAllSupportedWaveforms &&
+                  row['official_key'] is String
+              ? row['official_key']
+              : null,
+          snapshot.preservesAllSupportedWaveforms &&
+                  row['content_revision'] is int
+              ? row['content_revision']
+              : null,
+          snapshot.preservesAllSupportedWaveforms
+              ? _intOrDefault(row['is_built_in'], 1)
+              : 0,
           _intOrDefault(row['created_at'], now),
           _intOrDefault(row['updated_at'], now),
         ],
@@ -453,6 +631,20 @@ class AppDatabase extends _$AppDatabase {
         'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
         'VALUES (?, ?, ?, ?)',
         [row['channel'], row['page'], row['slot_index'], row['waveform_id']],
+      );
+    }
+    if (snapshot.maxWaveformId > 0) {
+      await customStatement(
+        '''UPDATE sqlite_sequence SET seq = ? WHERE name = 'waveforms' ''',
+        [snapshot.maxWaveformId],
+      );
+      await customStatement(
+        '''INSERT INTO sqlite_sequence (name, seq)
+           SELECT 'waveforms', ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM sqlite_sequence WHERE name = 'waveforms'
+           )''',
+        [snapshot.maxWaveformId],
       );
     }
   }
@@ -681,12 +873,16 @@ class _RecoverableCustomControllerData {
   const _RecoverableCustomControllerData(
     this.waveforms,
     this.keyframes,
-    this.slots,
-  );
+    this.slots, {
+    required this.maxWaveformId,
+    required this.preservesAllSupportedWaveforms,
+  });
 
   final List<Map<String, Object?>> waveforms;
   final List<Map<String, Object?>> keyframes;
   final List<Map<String, Object?>> slots;
+  final int maxWaveformId;
+  final bool preservesAllSupportedWaveforms;
 }
 
 /// 从 UserStorageService 获取用户专属数据库实例。
