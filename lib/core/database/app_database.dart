@@ -203,6 +203,7 @@ class AppDatabase extends _$AppDatabase {
       }
     }
     if (existing == null) {
+      await _deduplicateOfficialKeysBeforeIndex();
       await customStatement(
         'CREATE UNIQUE INDEX $indexName ON waveforms(official_key)',
       );
@@ -216,6 +217,34 @@ class AppDatabase extends _$AppDatabase {
         columns.single.read<String>('name') == 'official_key';
     if (!isCompatible) {
       throw StateError('Existing $indexName is incompatible with v9');
+    }
+  }
+
+  Future<void> _deduplicateOfficialKeysBeforeIndex() async {
+    final rows =
+        await customSelect(
+          'SELECT id, official_key FROM waveforms '
+          'WHERE official_key IS NOT NULL '
+          'ORDER BY official_key, updated_at DESC, id DESC',
+        ).get();
+    final survivorByKey = <String, int>{};
+    for (final row in rows) {
+      final key = row.read<String>('official_key');
+      final id = row.read<int>('id');
+      final survivor = survivorByKey[key];
+      if (survivor == null) {
+        survivorByKey[key] = id;
+        continue;
+      }
+      await customStatement(
+        'UPDATE favorite_slots SET waveform_id = ? WHERE waveform_id = ?',
+        [survivor, id],
+      );
+      await customStatement(
+        'DELETE FROM waveform_keyframes WHERE waveform_id = ?',
+        [id],
+      );
+      await customStatement('DELETE FROM waveforms WHERE id = ?', [id]);
     }
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart'
@@ -348,6 +349,65 @@ void main() {
   });
 
   group('core.database.migration.v8-to-v12-compatibility', () {
+    test('deduplicates-official-key-before-index', () async {
+      final fixture = await _createV8PartialV9Fixture(
+        duplicateOfficialKey: true,
+      );
+      final database = fixture.database;
+
+      expect(
+        await database.controllerDao.getWaveformById(_legacyOfficialId),
+        isNull,
+        reason: '更新时间较旧的重复 officialKey 行必须在建唯一索引前删除',
+      );
+      final survivor = await database.controllerDao.getWaveformById(
+        _correctSwingDeepSeaId,
+      );
+      expect(survivor, isNotNull);
+      expect(survivor!.waveform.officialKey, 'legacy.duplicate.official');
+
+      final redirectedSlots =
+          await database
+              .customSelect(
+                'SELECT waveform_id FROM favorite_slots '
+                'WHERE waveform_id = ? ORDER BY id',
+                variables: [Variable.withInt(_correctSwingDeepSeaId)],
+              )
+              .get();
+      expect(redirectedSlots, hasLength(2), reason: '被删除波形引用的常用槽位必须重定向至保留行');
+      expect(
+        await database
+            .customSelect(
+              'SELECT 1 FROM favorite_slots WHERE waveform_id = ?',
+              variables: [Variable.withInt(_legacyOfficialId)],
+            )
+            .get(),
+        isEmpty,
+      );
+      expect(
+        await database
+            .customSelect(
+              'SELECT 1 FROM waveform_keyframes WHERE waveform_id = ?',
+              variables: [Variable.withInt(_legacyOfficialId)],
+            )
+            .get(),
+        isEmpty,
+        reason: '被删除行的关键帧必须一并清理',
+      );
+
+      _expectCompletedV9Schema(fixture.databaseFile);
+      await expectLater(
+        database.customStatement(
+          "INSERT INTO waveforms ("
+          'name, channel, kind, official_key, is_built_in, created_at, updated_at'
+          ") VALUES ('重复官方键', 'swing', 'official', "
+          "'legacy.duplicate.official', 1, 0, 0)",
+        ),
+        throwsA(isA<SqliteException>()),
+        reason: '清理后必须能够建立且实际执行 officialKey 唯一约束',
+      );
+    });
+
     test('completes-compatible-partial-v9-schema', () async {
       final fixture = await _createV8PartialV9Fixture();
       final database = fixture.database;
@@ -651,13 +711,19 @@ Future<_V8FailureFixture> _createV8CleanupFailureFixture() async {
   return _V8FailureFixture(resources, databaseFile);
 }
 
-Future<_V8Fixture> _createV8PartialV9Fixture() async {
+Future<_V8Fixture> _createV8PartialV9Fixture({
+  bool duplicateOfficialKey = false,
+}) async {
   configureSqliteForTests();
   final resources = TestResources();
   addTearDown(resources.dispose);
   final directory = await resources.temporaryDirectory('omao-v8-partial-v9-');
   final databaseFile = File('${directory.path}/app.db');
-  _createV8SchemaAndRecords(databaseFile, partialV9Schema: true);
+  _createV8SchemaAndRecords(
+    databaseFile,
+    partialV9Schema: true,
+    duplicatePartialOfficialKey: duplicateOfficialKey,
+  );
   final fixture = _V8Fixture(
     resources,
     databaseFile,
@@ -685,6 +751,7 @@ void _createV8SchemaAndRecords(
   bool abortV10Cleanup = false,
   bool invalidV9Index = false,
   bool partialV9Schema = false,
+  bool duplicatePartialOfficialKey = false,
 }) {
   final legacy = sqlite3.open(databaseFile.path);
   try {
@@ -786,6 +853,16 @@ void _createV8SchemaAndRecords(
         "UPDATE waveforms SET official_key = 'legacy.partial.official' "
         'WHERE id = $_legacyOfficialId',
       );
+      if (duplicatePartialOfficialKey) {
+        legacy.execute(
+          "UPDATE waveforms SET official_key = 'legacy.duplicate.official', "
+          'updated_at = 10 WHERE id = $_legacyOfficialId',
+        );
+        legacy.execute(
+          "UPDATE waveforms SET official_key = 'legacy.duplicate.official', "
+          'updated_at = 20 WHERE id = $_correctSwingDeepSeaId',
+        );
+      }
     }
     if (abortV10Cleanup) {
       legacy.execute('''
