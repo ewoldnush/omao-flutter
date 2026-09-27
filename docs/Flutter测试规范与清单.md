@@ -253,15 +253,17 @@ core.storage.media-path.legacy-resolves
 | `core.database.user.device-binding.upsert-orders-and-deactivates` | 设备绑定按绑定时间倒序读取；同一绑定保存时更新，批量停用后不存在活动绑定且其他字段保留 | DAO + 内存 Drift | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.completes-compatible-partial-v9-schema` | 旧安装已正确存在部分 v9 列时不重复 add column，只补缺失列和唯一索引；既有 v9 字段值、波形关联数据保持，重开幂等 | Migration + 真实 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.database.migration.v8-to-v9.schema-failure-rolls-back-before-retry` | v8→v9 结构升级遇到不兼容的同名唯一索引时，新增列必须整体回滚，schema 和波形关联数据保持 v8；修复旧索引后可重新升级 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
-| `core.database.migration.v1-to-v12.initializes-controller-cards` | 按 v1 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v2-to-v12.initializes-controller-cards` | 按 v2 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v3-to-v12.initializes-controller-cards` | 按 v3 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v4-to-v12.initializes-controller-cards` | 按 v4 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v5-to-v12.initializes-controller-cards` | 按 v5 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v6-to-v12.initializes-controller-cards` | v6 历史官方行无同频道同名 bundled 项时删除；同页后方可匹配的历史官方槽位应映射到重建后的 bundled 官方 id 并前移补位；摇摆、震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v7-to-v12.initializes-controller-cards` | v7 历史官方行无同频道同名 bundled 项时删除；同页后方可匹配的历史官方槽位应映射到重建后的 bundled 官方 id 并前移补位；摇摆、震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v8-to-v12.initializes-controller-cards` | 线上 v8 真实 schema 升级后，无 bundled 对应项的旧官方槽位清除；`isBuiltIn=false` 的明确自定义波形及其槽位保留，并在原页内向前补齐；持久化层兼容历史 `waveforms.created_at` 无默认值结构 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v8-to-v12.cloud-apply-new-custom-writes-timestamps` | 线上 v8 真实 schema 升级后，用户选择使用远端自定义配置且本地不存在该波形时，必须显式写入创建/更新时间；波形、关键帧与槽位原子落库，不依赖历史表默认值 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v1-to-v13.initializes-controller-cards` | 按 v1 迁移边界构造的历史 schema 直升 v13 后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v2-to-v13.initializes-controller-cards` | 按 v2 迁移边界构造的历史 schema 直升 v13 后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v3-to-v13.initializes-controller-cards` | 按 v3 迁移边界构造的历史 schema 直升 v13 后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v4-to-v13.initializes-controller-cards` | 按 v4 迁移边界构造的历史 schema 直升 v13 后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v5-to-v13.initializes-controller-cards` | 按 v5 迁移边界构造的历史 schema 直升 v13 后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v6-to-v13.initializes-controller-cards` | v6 历史官方行无同频道同名 bundled 项时删除；同页后方可匹配的历史官方槽位应映射到重建后的 bundled 官方 id 并前移补位；摇摆、震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v7-to-v13.initializes-controller-cards` | v7 历史官方行无同频道同名 bundled 项时删除；同页后方可匹配的历史官方槽位应映射到重建后的 bundled 官方 id 并前移补位；摇摆、震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v13.initializes-controller-cards` | 线上 v8 真实 schema 升级后，无 bundled 对应项的旧官方槽位清除；`isBuiltIn=false` 的明确自定义波形及其槽位保留，并在原页内向前补齐；持久化层兼容历史 `waveforms.created_at` 无默认值结构 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v13.cloud-apply-new-custom-writes-timestamps` | 线上 v8 真实 schema 升级后，用户选择使用远端自定义配置且本地不存在该波形时，必须显式写入创建/更新时间；波形、关键帧与槽位原子落库，不依赖历史表默认值 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+
+
 
 
 
@@ -294,6 +296,9 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v8-to-v10.preserves-legacy-records` | 以 `fcb2db1d33ff2ed5808b5f1b507cf8f5b9056f10` 对应的线上 v8 真实 schema 升级至当前 v10 后，既有波形、关键帧与常用槽位可完整读回；历史行的 `kind` 默认 `official`，`officialKey` 与 `contentRevision` 保持 `null`；历史自定义行保留 `isBuiltIn: false` 并经兼容语义识别为 custom；关闭再打开数据库后数据和 schema 保持稳定 | Migration + 真实 SQLite + Repository | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.database.migration.v8-to-v10.enforces-official-key-uniqueness` | 线上 v8 真实 schema 升级至当前 v10 后，`officialKey` 唯一索引存在且拒绝重复的非空值；多个历史 `null` 值仍可保留 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v8-to-v12.deduplicates-official-key-before-index` | 升级前已存在重复非空 `officialKey` 的异常部分 v9 schema，创建唯一索引前按更新时间、id 保留最新行，重定向槽位并删除其余关键帧/主记录 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v12-to-v13.repairs-controller-schema` | 数据库已标记 v12 但控制器表缺少 v9 身份列、`favorite_slots` 表缺失、官方 key 索引错误且存在写入阻断 trigger 时，升级须修复结构、清理残留 trigger、保留可验证自定义数据，并允许官方目录与卡片恢复加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v12-to-v13.repairs-controller-index-and-trigger` | 数据库已标记 v12 且三表存在，但 `officialKey` 索引错误、存在重复 key 及残留 waveform trigger 时，升级须删除异常 schema 对象、按时间/id 去重并重定向槽位，之后官方目录可写入 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v12-to-v13.rebuilds-incompatible-waveform-schema` | 数据库已标记 v12、三表均存在，但 `kind` 列定义错误或 `waveforms` 带异常表级唯一约束时，升级须重建三表并仅保留可验证自定义波形、关键帧与槽位 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.cleans-known-invalid-waveforms` | 线上 v8 真实 schema 升级至当前 v10 时，仅清理三类指定错误官方预设及其关键帧/常用槽位；同名但正确的摇摆“深海潜流”、自定义波形及其他关联数据保持不变 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.repair-failure-keeps-database-usable-and-retries` | v8 结构升级完成后，v10 错误预设清理失败不得阻塞数据库使用；新列与既有数据完整可读，移除故障后同一 repair 可重试成功且不留关联孤儿记录 | Migration + 真实 SQLite + 故障触发器 | ✅ | 同上 |
 | `core.database.startup-repair.failure-does-not-block-ready-storage` | 用户存储打开时错误预设 repair 失败，只记录并延后重试；数据库仍可读写新旧字段相关数据 | Storage service + 真实 SQLite + 故障触发器 | ✅ | `test/core/storage/user_storage_service_test.dart` |
@@ -1315,7 +1320,7 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | 类型 | 源码逻辑测试 ID / 模板 | 清单 ID 或覆盖性质 | 测试文件 | 说明 |
 |---|---|---|---|
 | 参数化测试 | `controller.favorite-slot.save-persists-config-changes.${channel.name}` | `controller.favorite-slot.save-persists-config-changes.swing`、`controller.favorite-slot.save-persists-config-changes.vibration` | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` | `channel.name` 分别展开为 `swing` 与 `vibration`；每个展开用例独立对应清单合同。 |
-| 参数化测试 | `core.database.migration.v${version}-to-v12.initializes-controller-cards` | `core.database.migration.v1-to-v12.initializes-controller-cards` 至 `core.database.migration.v7-to-v12.initializes-controller-cards` | `test/core/database/app_database_migration_test.dart` | `version` 依次为 1～7；每个历史迁移边界均在独立真实 SQLite 文件中升级并验证控制器双通道可读性。 |
+| 参数化测试 | `core.database.migration.v${version}-to-v13.initializes-controller-cards` | `core.database.migration.v1-to-v13.initializes-controller-cards` 至 `core.database.migration.v7-to-v13.initializes-controller-cards` | `test/core/database/app_database_migration_test.dart` | `version` 依次为 1～7；每个历史迁移边界均在独立真实 SQLite 文件中升级并验证控制器双通道可读性。 |
 | 测试基础设施 | `support.resources.releases-owned-resources-in-reverse-order` | 不计入业务覆盖 | `test/support/test_support_test.dart` | 验证 `TestResources` 的释放顺序和幂等性。 |
 | 测试基础设施 | `support.fake-storage.isolates-user-directories` | 不计入业务覆盖 | 同上 | 验证 FakeUserStorage 为不同用户创建隔离的临时根目录与数据库。 |
 | 测试基础设施 | `support.app-harness.mounts-and-unmounts-a-widget` | 不计入业务覆盖 | 同上 | 验证 TestAppHarness 可挂载 widget，并在释放时卸载 widget、释放测试资源。 |

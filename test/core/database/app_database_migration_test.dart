@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart'
@@ -17,7 +17,7 @@ import '../../support/test_resources.dart';
 void main() {
   group('core.database.migration', () {
     for (final version in Iterable<int>.generate(7, (index) => index + 1)) {
-      test('v$version-to-v12.initializes-controller-cards', () async {
+      test('v$version-to-v13.initializes-controller-cards', () async {
         final fixture = await _createLegacyV1ToV7Fixture(version);
         final repository = ControllerRepositoryImpl(
           fixture.database.controllerDao,
@@ -85,12 +85,12 @@ void main() {
             reason: '无匹配槽位移除后，只保留并前移同页后方的可恢复槽位',
           );
         }
-        expect(await _schemaVersion(fixture.databaseFile), 12);
+        expect(await _schemaVersion(fixture.databaseFile), 13);
       });
     }
   });
 
-  group('core.database.migration.v8-to-v12', () {
+  group('core.database.migration.v8-to-v13', () {
     test('initializes-controller-cards', () async {
       final fixture = await _createV8Fixture();
       final repository = ControllerRepositoryImpl(
@@ -258,7 +258,7 @@ void main() {
         (await reopenedRepository.getWaveformById(_customWaveformId))!.name,
         'v8 用户自定义',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 12);
+      expect(await _schemaVersion(fixture.databaseFile), 13);
     });
 
     test('enforces-official-key-uniqueness', () async {
@@ -348,7 +348,7 @@ void main() {
     });
   });
 
-  group('core.database.migration.v8-to-v12-compatibility', () {
+  group('core.database.migration.v8-to-v13-compatibility', () {
     test('deduplicates-official-key-before-index', () async {
       final fixture = await _createV8PartialV9Fixture(
         duplicateOfficialKey: true,
@@ -398,7 +398,7 @@ void main() {
       _expectCompletedV9Schema(fixture.databaseFile);
       await expectLater(
         database.customStatement(
-          "INSERT INTO waveforms ("
+          'INSERT INTO waveforms ('
           'name, channel, kind, official_key, is_built_in, created_at, updated_at'
           ") VALUES ('重复官方键', 'swing', 'official', "
           "'legacy.duplicate.official', 1, 0, 0)",
@@ -422,14 +422,14 @@ void main() {
         ))!.waveform.officialKey,
         'legacy.partial.official',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 12);
+      expect(await _schemaVersion(fixture.databaseFile), 13);
       _expectCompletedV9Schema(fixture.databaseFile);
       expect(await _waveformIds(database, 'waveform_keyframes'), hasLength(8));
       expect(await _waveformIds(database, 'favorite_slots'), hasLength(7));
 
       await fixture.closeDatabase();
       final reopened = fixture.openCurrentDatabase();
-      expect(await _schemaVersion(fixture.databaseFile), 12);
+      expect(await _schemaVersion(fixture.databaseFile), 13);
       _expectCompletedV9Schema(fixture.databaseFile);
       expect(
         (await reopened.controllerDao.getWaveformById(
@@ -444,8 +444,16 @@ void main() {
       final database = AppDatabase(NativeDatabase(fixture.databaseFile));
       addTearDown(database.close);
       await database.customSelect('SELECT 1').get();
+      await database.customStatement('''
+        CREATE TRIGGER abort_v10_cleanup
+        BEFORE DELETE ON waveforms
+        WHEN OLD.id = 5
+        BEGIN
+          SELECT RAISE(ABORT, 'injected v10 cleanup failure');
+        END
+      ''');
 
-      expect(await _schemaVersion(fixture.databaseFile), 12);
+      expect(await _schemaVersion(fixture.databaseFile), 13);
       expect(
         await WaveformStartupRepair(database.controllerDao).run(),
         isFalse,
@@ -489,7 +497,112 @@ void main() {
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
 
-      expect(await _schemaVersion(fixture.databaseFile), 12);
+      expect(await _schemaVersion(fixture.databaseFile), 13);
+    });
+  });
+
+  group('core.database.migration.v12-to-v13', () {
+    test('repairs-controller-schema', () async {
+      final fixture = await _createBrokenV12ControllerSchemaFixture();
+      final database = fixture.database;
+      final repository = ControllerRepositoryImpl(
+        database.controllerDao,
+        database.userDao,
+      );
+
+      expect(await _schemaVersion(fixture.databaseFile), 13);
+      final waveformColumns =
+          await database.customSelect('PRAGMA table_info(waveforms)').get();
+      expect(
+        waveformColumns.map((column) => column.read<String>('name')),
+        containsAll(['kind', 'official_key', 'content_revision']),
+      );
+      expect(
+        await database
+            .customSelect(
+              'SELECT 1 FROM sqlite_master '
+              "WHERE type = 'table' AND name = 'favorite_slots'",
+            )
+            .get(),
+        isNotEmpty,
+      );
+      final custom = await database.controllerDao.getWaveformById(41);
+      expect(custom, isNotNull);
+      expect(custom!.waveform.kind, 'custom');
+      expect(custom.waveform.officialKey, isNull);
+      expect(custom.keyframes, hasLength(1));
+
+      await repository.initializeOfficialCatalog();
+      for (final channel in WaveformChannel.values) {
+        expect(await repository.getWaveformsByChannel(channel), isNotEmpty);
+        expect(await repository.getFavoriteSlotsByChannel(channel), isNotEmpty);
+      }
+    });
+
+    test('repairs-controller-index-and-trigger', () async {
+      final fixture = await _createBrokenV12ControllerIndexFixture();
+      final database = fixture.database;
+      final repository = ControllerRepositoryImpl(
+        database.controllerDao,
+        database.userDao,
+      );
+
+      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await database.controllerDao.getWaveformById(51), isNull);
+      final survivor = await database.controllerDao.getWaveformById(52);
+      expect(survivor, isNotNull);
+      expect(survivor!.waveform.officialKey, 'legacy.duplicate.official');
+      expect(
+        await database
+            .customSelect('SELECT waveform_id FROM favorite_slots')
+            .get(),
+        everyElement(
+          isA<QueryRow>().having(
+            (row) => row.read<int>('waveform_id'),
+            'waveform id',
+            52,
+          ),
+        ),
+      );
+      expect(
+        await database
+            .customSelect(
+              'SELECT 1 FROM sqlite_master '
+              "WHERE type = 'trigger' AND tbl_name = 'waveforms'",
+            )
+            .get(),
+        isEmpty,
+      );
+      _expectCompletedV9Schema(fixture.databaseFile);
+
+      await repository.initializeOfficialCatalog();
+      expect(await repository.getAllWaveforms(), isNotEmpty);
+    });
+
+    test('rebuilds-incompatible-waveform-schema', () async {
+      final fixture = await _createIncompatibleV12WaveformSchemaFixture();
+      final database = fixture.database;
+
+      expect(await _schemaVersion(fixture.databaseFile), 13);
+      final custom = await database.controllerDao.getWaveformById(61);
+      expect(custom, isNotNull);
+      expect(custom!.waveform.kind, 'custom');
+      expect(custom.waveform.officialKey, isNull);
+      expect(custom.keyframes, hasLength(1));
+      expect(
+        await database
+            .customSelect(
+              'SELECT waveform_id FROM favorite_slots WHERE channel = \'swing\'',
+            )
+            .get(),
+        everyElement(
+          isA<QueryRow>().having(
+            (row) => row.read<int>('waveform_id'),
+            'waveform id',
+            61,
+          ),
+        ),
+      );
     });
   });
 }
@@ -701,13 +814,219 @@ Future<_V8Fixture> _createV8Fixture() async {
   return fixture;
 }
 
+Future<_V8Fixture> _createBrokenV12ControllerSchemaFixture() async {
+  return _createV12ControllerFixture((legacy) {
+    legacy.execute('''
+      CREATE TABLE waveforms (
+        id INTEGER NOT NULL PRIMARY KEY,
+        name TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 8000,
+        signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+        signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+        is_built_in INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    legacy.execute('''
+      CREATE TABLE waveform_keyframes (
+        id INTEGER NOT NULL PRIMARY KEY,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+        time_ms INTEGER NOT NULL,
+        value INTEGER NOT NULL,
+        UNIQUE (waveform_id, time_ms)
+      )
+    ''');
+    legacy.execute('''
+      INSERT INTO waveforms (
+        id, name, channel, is_built_in, created_at, updated_at
+      ) VALUES (41, '羽毛轻扫', 'swing', 0, 1, 2)
+    ''');
+    legacy.execute('''
+      INSERT INTO waveform_keyframes (id, waveform_id, time_ms, value)
+      VALUES (1, 41, 1000, 50)
+    ''');
+    legacy.execute(
+      'CREATE UNIQUE INDEX legacy_global_waveform_name '
+      'ON waveforms(channel, name)',
+    );
+    legacy.execute('''
+      CREATE TRIGGER legacy_reject_waveform_insert
+      BEFORE INSERT ON waveforms
+      BEGIN
+        SELECT RAISE(ABORT, 'legacy trigger');
+      END
+    ''');
+  });
+}
+
+Future<_V8Fixture> _createBrokenV12ControllerIndexFixture() async {
+  return _createV12ControllerFixture((legacy) {
+    _createCurrentControllerTables(legacy);
+    legacy.execute('''
+      INSERT INTO waveforms (
+        id, name, channel, kind, official_key, is_built_in, created_at, updated_at
+      ) VALUES (51, '旧官方一', 'swing', 'official',
+        'legacy.duplicate.official', 1, 1, 10)
+    ''');
+    legacy.execute('''
+      INSERT INTO waveforms (
+        id, name, channel, kind, official_key, is_built_in, created_at, updated_at
+      ) VALUES (52, '旧官方二', 'swing', 'official',
+        'legacy.duplicate.official', 1, 1, 20)
+    ''');
+    for (final id in [51, 52]) {
+      legacy.execute(
+        'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) '
+        'VALUES (?, 1000, 20)',
+        [id],
+      );
+    }
+    legacy.execute('''
+      INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+      VALUES ('swing', 0, 0, 51), ('swing', 0, 1, 52)
+    ''');
+    legacy.execute(
+      'CREATE INDEX waveforms_official_key_unique ON waveforms(name)',
+    );
+    legacy.execute('''
+      CREATE TRIGGER legacy_reject_waveform_insert
+      BEFORE INSERT ON waveforms
+      BEGIN
+        SELECT RAISE(ABORT, 'legacy trigger');
+      END
+    ''');
+  });
+}
+
+Future<_V8Fixture> _createIncompatibleV12WaveformSchemaFixture() async {
+  return _createV12ControllerFixture((legacy) {
+    legacy.execute('''
+      CREATE TABLE waveforms (
+        id INTEGER NOT NULL PRIMARY KEY,
+        name TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 8000,
+        signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+        signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+        kind INTEGER NOT NULL DEFAULT 0,
+        official_key TEXT,
+        content_revision INTEGER,
+        is_built_in INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (channel, name)
+      )
+    ''');
+    legacy.execute('''
+      CREATE TABLE waveform_keyframes (
+        id INTEGER NOT NULL PRIMARY KEY,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+        time_ms INTEGER NOT NULL,
+        value INTEGER NOT NULL,
+        UNIQUE (waveform_id, time_ms)
+      )
+    ''');
+    legacy.execute('''
+      CREATE TABLE favorite_slots (
+        id INTEGER NOT NULL PRIMARY KEY,
+        channel TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        slot_index INTEGER NOT NULL,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+        UNIQUE (channel, page, slot_index)
+      )
+    ''');
+    legacy.execute('''
+      INSERT INTO waveforms (
+        id, name, channel, kind, is_built_in, created_at, updated_at
+      ) VALUES (61, '异常结构自定义', 'swing', 0, 0, 1, 2)
+    ''');
+    legacy.execute('''
+      INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+      VALUES (61, 1000, 50)
+    ''');
+    legacy.execute('''
+      INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+      VALUES ('swing', 0, 0, 61)
+    ''');
+  });
+}
+
+Future<_V8Fixture> _createV12ControllerFixture(
+  void Function(Database database) createSchema,
+) async {
+  configureSqliteForTests();
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  final directory = await resources.temporaryDirectory('omao-v12-controller-');
+  final databaseFile = File('${directory.path}/app.db');
+  final legacy = sqlite3.open(databaseFile.path);
+  try {
+    legacy.execute('PRAGMA foreign_keys = ON');
+    legacy.execute('PRAGMA user_version = 12');
+    createSchema(legacy);
+  } finally {
+    legacy.dispose();
+  }
+  final fixture = _V8Fixture(
+    resources,
+    databaseFile,
+    resources.own(
+      AppDatabase(NativeDatabase(databaseFile)),
+      (database) => database.close(),
+    ),
+  );
+  await fixture.database.customSelect('SELECT 1').get();
+  return fixture;
+}
+
+void _createCurrentControllerTables(Database database) {
+  database.execute('''
+    CREATE TABLE waveforms (
+      id INTEGER NOT NULL PRIMARY KEY,
+      name TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 8000,
+      signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+      signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+      kind TEXT NOT NULL DEFAULT 'official',
+      official_key TEXT,
+      content_revision INTEGER,
+      is_built_in INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  ''');
+  database.execute('''
+    CREATE TABLE waveform_keyframes (
+      id INTEGER NOT NULL PRIMARY KEY,
+      waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+      time_ms INTEGER NOT NULL,
+      value INTEGER NOT NULL,
+      UNIQUE (waveform_id, time_ms)
+    )
+  ''');
+  database.execute('''
+    CREATE TABLE favorite_slots (
+      id INTEGER NOT NULL PRIMARY KEY,
+      channel TEXT NOT NULL,
+      page INTEGER NOT NULL,
+      slot_index INTEGER NOT NULL,
+      waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+      UNIQUE (channel, page, slot_index)
+    )
+  ''');
+}
+
 Future<_V8FailureFixture> _createV8CleanupFailureFixture() async {
   configureSqliteForTests();
   final resources = TestResources();
   addTearDown(resources.dispose);
   final directory = await resources.temporaryDirectory('omao-v8-failure-');
   final databaseFile = File('${directory.path}/app.db');
-  _createV8SchemaAndRecords(databaseFile, abortV10Cleanup: true);
+  _createV8SchemaAndRecords(databaseFile);
   return _V8FailureFixture(resources, databaseFile);
 }
 
@@ -748,7 +1067,6 @@ Future<_V8FailureFixture> _createV8SchemaFailureFixture() async {
 
 void _createV8SchemaAndRecords(
   File databaseFile, {
-  bool abortV10Cleanup = false,
   bool invalidV9Index = false,
   bool partialV9Schema = false,
   bool duplicatePartialOfficialKey = false,
@@ -863,16 +1181,6 @@ void _createV8SchemaAndRecords(
           'updated_at = 20 WHERE id = $_correctSwingDeepSeaId',
         );
       }
-    }
-    if (abortV10Cleanup) {
-      legacy.execute('''
-        CREATE TRIGGER abort_v10_cleanup
-        BEFORE DELETE ON waveforms
-        WHEN OLD.id = 5
-        BEGIN
-          SELECT RAISE(ABORT, 'injected v10 cleanup failure');
-        END
-      ''');
     }
     if (invalidV9Index) {
       legacy.execute(

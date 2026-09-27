@@ -49,7 +49,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration {
@@ -135,10 +135,336 @@ class AppDatabase extends _$AppDatabase {
               waveformConfigSyncStates.pendingLocalUploadRevision,
             );
           }
+          // v12 → v13: Some interrupted legacy upgrades reported the latest
+          // version while leaving the controller tables or their explicit
+          // indexes behind. Repair the controller-owned schema before the
+          // catalog provider starts its read/write initialization.
+          if (from < 13) {
+            await _repairControllerSchemaAtV13(m);
+          }
         });
       },
     );
   }
+
+  Future<void> _repairControllerSchemaAtV13(Migrator migrator) async {
+    final waveformColumns = await _waveformColumns();
+    final mustRebuild =
+        !await _hasCompatibleControllerTable('waveforms', const {
+          'id': 'INTEGER',
+          'name': 'TEXT',
+          'channel': 'TEXT',
+          'duration_ms': 'INTEGER',
+          'signal_interval_ms': 'INTEGER',
+          'signal_delay_ms': 'INTEGER',
+          'is_built_in': 'INTEGER',
+          'created_at': 'INTEGER',
+          'updated_at': 'INTEGER',
+        }) ||
+        _hasIncompatibleV9WaveformColumns(waveformColumns) ||
+        await _hasUnexpectedWaveformTableUniqueIndex() ||
+        !await _hasCompatibleControllerTable(
+          'waveform_keyframes',
+          const {
+            'id': 'INTEGER',
+            'waveform_id': 'INTEGER',
+            'time_ms': 'INTEGER',
+            'value': 'INTEGER',
+          },
+          requiresWaveformForeignKey: true,
+          uniqueColumns: const ['waveform_id', 'time_ms'],
+        ) ||
+        !await _hasCompatibleControllerTable(
+          'favorite_slots',
+          const {
+            'id': 'INTEGER',
+            'channel': 'TEXT',
+            'page': 'INTEGER',
+            'slot_index': 'INTEGER',
+            'waveform_id': 'INTEGER',
+          },
+          requiresWaveformForeignKey: true,
+          uniqueColumns: const ['channel', 'page', 'slot_index'],
+        );
+
+    if (mustRebuild) {
+      final snapshot = await _captureRecoverableCustomControllerData();
+      await customStatement('DROP TABLE IF EXISTS favorite_slots');
+      await customStatement('DROP TABLE IF EXISTS waveform_keyframes');
+      await customStatement('DROP TABLE IF EXISTS waveforms');
+      await migrator.createTable(waveforms);
+      await migrator.createTable(waveformKeyframes);
+      await migrator.createTable(favoriteSlots);
+      await _restoreRecoverableCustomControllerData(snapshot);
+    } else {
+      await _addColumnIfMissing(
+        migrator,
+        waveformColumns,
+        'kind',
+        waveforms.kind,
+      );
+      await _addColumnIfMissing(
+        migrator,
+        waveformColumns,
+        'official_key',
+        waveforms.officialKey,
+      );
+      await _addColumnIfMissing(
+        migrator,
+        waveformColumns,
+        'content_revision',
+        waveforms.contentRevision,
+      );
+    }
+
+    // The application owns no controller-table triggers or explicit indexes
+    // other than the official-key index below. Any such legacy object can
+    // reject the catalog's delete/insert/slot-replacement transaction.
+    await _dropUnexpectedControllerSchemaObjects();
+    await _deduplicateOfficialKeysBeforeIndex();
+    await customStatement(
+      'CREATE UNIQUE INDEX waveforms_official_key_unique '
+      'ON waveforms(official_key)',
+    );
+  }
+
+  bool _hasIncompatibleV9WaveformColumns(Map<String, QueryRow> columns) {
+    final kind = columns['kind'];
+    if (kind != null &&
+        (kind.read<String>('type').toUpperCase() != 'TEXT' ||
+            kind.read<int>('notnull') != 1 ||
+            kind
+                    .readNullable<String>('dflt_value')
+                    ?.replaceAll("'", '')
+                    .toLowerCase() !=
+                'official')) {
+      return true;
+    }
+    final officialKey = columns['official_key'];
+    if (officialKey != null &&
+        (officialKey.read<String>('type').toUpperCase() != 'TEXT' ||
+            officialKey.read<int>('notnull') == 1)) {
+      return true;
+    }
+    final contentRevision = columns['content_revision'];
+    return contentRevision != null &&
+        (contentRevision.read<String>('type').toUpperCase() != 'INTEGER' ||
+            contentRevision.read<int>('notnull') == 1);
+  }
+
+  Future<bool> _hasUnexpectedWaveformTableUniqueIndex() async {
+    final indexes = await customSelect('PRAGMA index_list(waveforms)').get();
+    return indexes.any(
+      (index) =>
+          index.read<int>('unique') == 1 &&
+          index.readNullable<String>('origin') == 'u',
+    );
+  }
+
+  Future<bool> _hasCompatibleControllerTable(
+    String table,
+    Map<String, String> requiredColumns, {
+    bool requiresWaveformForeignKey = false,
+    List<String>? uniqueColumns,
+  }) async {
+    final exists =
+        await customSelect(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+          variables: [Variable.withString(table)],
+        ).getSingleOrNull();
+    if (exists == null) return false;
+
+    final columns = await customSelect('PRAGMA table_info($table)').get();
+    final byName = {
+      for (final column in columns) column.read<String>('name'): column,
+    };
+    for (final entry in requiredColumns.entries) {
+      final column = byName[entry.key];
+      if (column == null ||
+          column.read<String>('type').toUpperCase() != entry.value) {
+        return false;
+      }
+    }
+
+    if (requiresWaveformForeignKey) {
+      final foreignKeys =
+          await customSelect('PRAGMA foreign_key_list($table)').get();
+      final hasWaveformForeignKey = foreignKeys.any(
+        (key) =>
+            key.read<String>('table') == 'waveforms' &&
+            key.read<String>('from') == 'waveform_id' &&
+            key.read<String>('to') == 'id',
+      );
+      if (!hasWaveformForeignKey) return false;
+    }
+
+    return uniqueColumns == null || await _hasUniqueIndex(table, uniqueColumns);
+  }
+
+  Future<bool> _hasUniqueIndex(String table, List<String> columns) async {
+    final indexes = await customSelect('PRAGMA index_list($table)').get();
+    for (final index in indexes) {
+      if (index.read<int>('unique') != 1) continue;
+      final name = index.read<String>('name');
+      final indexedColumns =
+          await customSelect('PRAGMA index_info($name)').get();
+      final names =
+          indexedColumns.map((column) => column.read<String>('name')).toList();
+      if (names.length == columns.length &&
+          names.asMap().entries.every(
+            (entry) => entry.value == columns[entry.key],
+          )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<_RecoverableCustomControllerData>
+  _captureRecoverableCustomControllerData() async {
+    final waveformRows = await _readControllerTableIfPresent('waveforms');
+    final customRows = <Map<String, Object?>>[];
+    final customIds = <int>{};
+    for (final row in waveformRows) {
+      final id = row['id'];
+      final name = row['name'];
+      final channel = row['channel'];
+      final isCustom = row['kind'] == 'custom' || row['is_built_in'] == 0;
+      if (id is! int || name is! String || channel is! String || !isCustom) {
+        continue;
+      }
+      if (channel != 'swing' && channel != 'vibration') continue;
+      customRows.add(row);
+      customIds.add(id);
+    }
+
+    final keyframesByPosition = <(int, int), Map<String, Object?>>{};
+    for (final row in await _readControllerTableIfPresent(
+      'waveform_keyframes',
+    )) {
+      final waveformId = row['waveform_id'];
+      final timeMs = row['time_ms'];
+      final value = row['value'];
+      if (waveformId is int &&
+          timeMs is int &&
+          value is int &&
+          customIds.contains(waveformId)) {
+        keyframesByPosition[(waveformId, timeMs)] = row;
+      }
+    }
+
+    final slotsByPosition = <(String, int, int), Map<String, Object?>>{};
+    for (final row in await _readControllerTableIfPresent('favorite_slots')) {
+      final channel = row['channel'];
+      final page = row['page'];
+      final slotIndex = row['slot_index'];
+      final waveformId = row['waveform_id'];
+      if (channel is String &&
+          (channel == 'swing' || channel == 'vibration') &&
+          page is int &&
+          page >= 0 &&
+          page < 3 &&
+          slotIndex is int &&
+          slotIndex >= 0 &&
+          slotIndex < 4 &&
+          waveformId is int &&
+          customIds.contains(waveformId)) {
+        slotsByPosition[(channel, page, slotIndex)] = row;
+      }
+    }
+    return _RecoverableCustomControllerData(
+      customRows,
+      keyframesByPosition.values.toList(),
+      slotsByPosition.values.toList(),
+    );
+  }
+
+  Future<List<Map<String, Object?>>> _readControllerTableIfPresent(
+    String table,
+  ) async {
+    final exists =
+        await customSelect(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+          variables: [Variable.withString(table)],
+        ).getSingleOrNull();
+    if (exists == null) return const [];
+    return (await customSelect('SELECT * FROM $table').get())
+        .map((row) => row.data)
+        .toList();
+  }
+
+  Future<void> _restoreRecoverableCustomControllerData(
+    _RecoverableCustomControllerData snapshot,
+  ) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final row in snapshot.waveforms) {
+      final id = row['id'] as int;
+      await customStatement(
+        'INSERT INTO waveforms '
+        '(id, name, channel, duration_ms, signal_interval_ms, '
+        'signal_delay_ms, kind, official_key, content_revision, is_built_in, '
+        'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          id,
+          row['name'],
+          row['channel'],
+          _intOrDefault(row['duration_ms'], 8000),
+          _intOrDefault(row['signal_interval_ms'], 200),
+          _intOrDefault(row['signal_delay_ms'], 0),
+          'custom',
+          null,
+          null,
+          0,
+          _intOrDefault(row['created_at'], now),
+          _intOrDefault(row['updated_at'], now),
+        ],
+      );
+    }
+    for (final row in snapshot.keyframes) {
+      await customStatement(
+        'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) '
+        'VALUES (?, ?, ?)',
+        [row['waveform_id'], row['time_ms'], row['value']],
+      );
+    }
+    for (final row in snapshot.slots) {
+      await customStatement(
+        'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
+        'VALUES (?, ?, ?, ?)',
+        [row['channel'], row['page'], row['slot_index'], row['waveform_id']],
+      );
+    }
+  }
+
+  int _intOrDefault(Object? value, int fallback) =>
+      value is int ? value : fallback;
+
+  Future<void> _dropUnexpectedControllerSchemaObjects() async {
+    const tables = "'waveforms', 'waveform_keyframes', 'favorite_slots'";
+    final triggers =
+        await customSelect(
+          'SELECT name FROM sqlite_master WHERE type = \'trigger\' '
+          'AND tbl_name IN ($tables)',
+        ).get();
+    for (final trigger in triggers) {
+      await customStatement(
+        'DROP TRIGGER IF EXISTS ${_quoteIdentifier(trigger.read<String>('name'))}',
+      );
+    }
+    final indexes =
+        await customSelect(
+          'SELECT name FROM sqlite_master WHERE type = \'index\' '
+          'AND sql IS NOT NULL AND tbl_name IN ($tables)',
+        ).get();
+    for (final index in indexes) {
+      await customStatement(
+        'DROP INDEX IF EXISTS ${_quoteIdentifier(index.read<String>('name'))}',
+      );
+    }
+  }
+
+  String _quoteIdentifier(String identifier) =>
+      '"${identifier.replaceAll('"', '""')}"';
 
   Future<void> _ensureV9WaveformSchema(Migrator migrator) async {
     final columns = await _waveformColumns();
@@ -247,6 +573,18 @@ class AppDatabase extends _$AppDatabase {
       await customStatement('DELETE FROM waveforms WHERE id = ?', [id]);
     }
   }
+}
+
+class _RecoverableCustomControllerData {
+  const _RecoverableCustomControllerData(
+    this.waveforms,
+    this.keyframes,
+    this.slots,
+  );
+
+  final List<Map<String, Object?>> waveforms;
+  final List<Map<String, Object?>> keyframes;
+  final List<Map<String, Object?>> slots;
 }
 
 /// 从 UserStorageService 获取用户专属数据库实例。
