@@ -299,6 +299,7 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v12-to-v13.repairs-controller-schema` | 数据库已标记 v12 但控制器表缺少 v9 身份列、`favorite_slots` 表缺失、官方 key 索引错误且存在写入阻断 trigger 时，升级须修复结构、清理残留 trigger、保留可验证自定义数据，并允许官方目录与卡片恢复加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v12-to-v13.repairs-controller-index-and-trigger` | 数据库已标记 v12 且三表存在，但 `officialKey` 索引错误、存在重复 key 及残留 waveform trigger 时，升级须删除异常 schema 对象、按时间/id 去重并重定向槽位，之后官方目录可写入 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v12-to-v13.rebuilds-incompatible-waveform-schema` | 数据库已标记 v12、三表均存在，但 `kind` 列定义错误或 `waveforms` 带异常表级唯一约束时，升级须重建三表并仅保留可验证自定义波形、关键帧与槽位 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v8-to-v13.removes-residual-controller-trigger-before-migration` | 初始 v8 库带有会拒绝波形写入的残留 trigger 时，任何 v9 前迁移写入前须仅清理三张控制器表的 trigger；升级完成后官方目录和双通道卡片可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.cleans-known-invalid-waveforms` | 线上 v8 真实 schema 升级至当前 v10 时，仅清理三类指定错误官方预设及其关键帧/常用槽位；同名但正确的摇摆“深海潜流”、自定义波形及其他关联数据保持不变 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.repair-failure-keeps-database-usable-and-retries` | v8 结构升级完成后，v10 错误预设清理失败不得阻塞数据库使用；新列与既有数据完整可读，移除故障后同一 repair 可重试成功且不留关联孤儿记录 | Migration + 真实 SQLite + 故障触发器 | ✅ | 同上 |
 | `core.database.startup-repair.failure-does-not-block-ready-storage` | 用户存储打开时错误预设 repair 失败，只记录并延后重试；数据库仍可读写新旧字段相关数据 | Storage service + 真实 SQLite + 故障触发器 | ✅ | `test/core/storage/user_storage_service_test.dart` |

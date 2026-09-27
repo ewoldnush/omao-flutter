@@ -91,6 +91,32 @@ void main() {
   });
 
   group('core.database.migration.v8-to-v13', () {
+    test('removes-residual-controller-trigger-before-migration', () async {
+      final fixture = await _createV8Fixture(residualControllerTrigger: true);
+      final database = fixture.database;
+      final repository = ControllerRepositoryImpl(
+        database.controllerDao,
+        database.userDao,
+      );
+
+      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(
+        await database
+            .customSelect(
+              'SELECT 1 FROM sqlite_master '
+              "WHERE type = 'trigger' AND tbl_name IN "
+              "('waveforms', 'waveform_keyframes', 'favorite_slots')",
+            )
+            .get(),
+        isEmpty,
+      );
+      await repository.initializeOfficialCatalog();
+      for (final channel in WaveformChannel.values) {
+        expect(await repository.getWaveformsByChannel(channel), isNotEmpty);
+        expect(await repository.getFavoriteSlotsByChannel(channel), isNotEmpty);
+      }
+    });
+
     test('initializes-controller-cards', () async {
       final fixture = await _createV8Fixture();
       final repository = ControllerRepositoryImpl(
@@ -795,13 +821,18 @@ void _createLegacyScriptFilesSchema(Database database) {
   ''');
 }
 
-Future<_V8Fixture> _createV8Fixture() async {
+Future<_V8Fixture> _createV8Fixture({
+  bool residualControllerTrigger = false,
+}) async {
   configureSqliteForTests();
   final resources = TestResources();
   addTearDown(resources.dispose);
   final directory = await resources.temporaryDirectory('omao-v8-');
   final databaseFile = File('${directory.path}/app.db');
-  _createV8SchemaAndRecords(databaseFile);
+  _createV8SchemaAndRecords(
+    databaseFile,
+    residualControllerTrigger: residualControllerTrigger,
+  );
   final fixture = _V8Fixture(
     resources,
     databaseFile,
@@ -1070,6 +1101,7 @@ void _createV8SchemaAndRecords(
   bool invalidV9Index = false,
   bool partialV9Schema = false,
   bool duplicatePartialOfficialKey = false,
+  bool residualControllerTrigger = false,
 }) {
   final legacy = sqlite3.open(databaseFile.path);
   try {
@@ -1186,6 +1218,15 @@ void _createV8SchemaAndRecords(
       legacy.execute(
         'CREATE INDEX waveforms_official_key_unique ON waveforms(name)',
       );
+    }
+    if (residualControllerTrigger) {
+      legacy.execute('''
+        CREATE TRIGGER legacy_reject_waveform_insert
+        BEFORE INSERT ON waveforms
+        BEGIN
+          SELECT RAISE(ABORT, 'legacy controller trigger');
+        END
+      ''');
     }
   } finally {
     legacy.dispose();

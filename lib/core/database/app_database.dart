@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../logging/app_logger.dart';
 import '../storage/user_storage_service.dart';
 import 'tables/resonance_tables.dart';
 import 'tables/controller_tables.dart';
@@ -63,6 +64,7 @@ class AppDatabase extends _$AppDatabase {
         // left behind. Schema preflight makes retries safe if an older build
         // had already left a compatible subset of the v9 columns in place.
         await transaction(() async {
+          await _dropUnexpectedControllerTriggers();
           // v1 → v2: 统一波形表，新增常用槽位和使用日志
           if (from < 2) {
             await m.createTable(favoriteSlots);
@@ -220,7 +222,7 @@ class AppDatabase extends _$AppDatabase {
     // The application owns no controller-table triggers or explicit indexes
     // other than the official-key index below. Any such legacy object can
     // reject the catalog's delete/insert/slot-replacement transaction.
-    await _dropUnexpectedControllerSchemaObjects();
+    await _dropUnexpectedControllerIndexes();
     await _deduplicateOfficialKeysBeforeIndex();
     await customStatement(
       'CREATE UNIQUE INDEX waveforms_official_key_unique '
@@ -439,18 +441,25 @@ class AppDatabase extends _$AppDatabase {
   int _intOrDefault(Object? value, int fallback) =>
       value is int ? value : fallback;
 
-  Future<void> _dropUnexpectedControllerSchemaObjects() async {
+  Future<void> _dropUnexpectedControllerTriggers() async {
     const tables = "'waveforms', 'waveform_keyframes', 'favorite_slots'";
     final triggers =
         await customSelect(
-          'SELECT name FROM sqlite_master WHERE type = \'trigger\' '
+          'SELECT name, tbl_name FROM sqlite_master WHERE type = \'trigger\' '
           'AND tbl_name IN ($tables)',
         ).get();
     for (final trigger in triggers) {
-      await customStatement(
-        'DROP TRIGGER IF EXISTS ${_quoteIdentifier(trigger.read<String>('name'))}',
+      final name = trigger.read<String>('name');
+      await customStatement('DROP TRIGGER IF EXISTS ${_quoteIdentifier(name)}');
+      AppLogger().warning(
+        '[DatabaseMigration] removed unexpected controller trigger '
+        'table=${trigger.read<String>('tbl_name')}, name=$name',
       );
     }
+  }
+
+  Future<void> _dropUnexpectedControllerIndexes() async {
+    const tables = "'waveforms', 'waveform_keyframes', 'favorite_slots'";
     final indexes =
         await customSelect(
           'SELECT name FROM sqlite_master WHERE type = \'index\' '
