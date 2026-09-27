@@ -68,10 +68,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     final bundledByKey = {
       for (final waveform in bundled) waveform.officialKey!: waveform,
     };
-    await _repairConfirmedOfficialRows(
-      await _dao.getAllWaveforms(),
-      bundledByKey,
-    );
+    await _rebuildOfficialCatalogIfNeeded(bundled, bundledByKey);
     final existing = _mapValidWaveforms(await _dao.getAllWaveforms());
     final keyedOfficial = {
       for (final waveform in existing)
@@ -134,169 +131,279 @@ class ControllerRepositoryImpl implements ControllerRepository {
     });
   }
 
-  /// A bundled [officialKey] is a stable identity. Once it is recognised,
-  /// catalog content is authoritative even when historical rows have a valid
-  /// but wrong channel (or stale content / enum fields). Keep the row id so
-  /// references survive, and migrate its favorite slots in the same
-  /// transaction.
-  Future<void> _repairConfirmedOfficialRows(
-    List<WaveformWithKeyframes> rows,
+  /// Rebuilds the complete official subset when it no longer exactly matches
+  /// bundled content. Custom waveforms survive; restorable slots are compacted
+  /// only within their original page.
+  Future<void> _rebuildOfficialCatalogIfNeeded(
+    List<Waveform> bundled,
     Map<String, Waveform> bundledByKey,
   ) async {
-    final repairs = <(WaveformWithKeyframes, Waveform)>[];
-    for (final row in rows) {
-      final officialKey = row.waveform.officialKey;
-      final bundled = officialKey == null ? null : bundledByKey[officialKey];
-      if (bundled != null && _requiresBundledRepair(row, bundled)) {
-        repairs.add((row, bundled));
+    final rows = await _dao.getAllWaveforms();
+    final bundledByLegacyIdentity = <(WaveformChannel, String), Waveform>{};
+    final ambiguousLegacyIdentities = <(WaveformChannel, String)>{};
+    for (final waveform in bundled) {
+      final identity = (waveform.channel, waveform.name);
+      if (bundledByLegacyIdentity.containsKey(identity)) {
+        ambiguousLegacyIdentities.add(identity);
+      } else {
+        bundledByLegacyIdentity[identity] = waveform;
       }
     }
-    if (repairs.isEmpty) return;
+    if (!_requiresOfficialCatalogRebuild(
+      rows,
+      bundledByKey,
+      bundledByLegacyIdentity,
+      ambiguousLegacyIdentities,
+    )) {
+      return;
+    }
+
+    final slots = await _dao.getAllFavoriteSlots();
+    final rowsById = {for (final row in rows) row.waveform.id: row};
+    final restorableByChannel =
+        <
+          WaveformChannel,
+          List<
+            (int page, int index, int order, int? customId, String? officialKey)
+          >
+        >{};
+    final channelsWithHistoricalSlots = <WaveformChannel>{};
+    for (final slot in slots) {
+      final sourceChannel = _parseChannel(slot.channel);
+      if (sourceChannel == null ||
+          slot.page < 0 ||
+          slot.page >= ControllerWaveformConfigCodec.totalPages ||
+          slot.slotIndex < 0 ||
+          slot.slotIndex >= ControllerWaveformConfigCodec.slotsPerPage) {
+        continue;
+      }
+      channelsWithHistoricalSlots.add(sourceChannel);
+      final row = rowsById[slot.waveformId];
+      if (row == null) continue;
+      final bundledWaveform = _bundledOfficialForRow(
+        row,
+        bundledByKey,
+        bundledByLegacyIdentity,
+        ambiguousLegacyIdentities,
+      );
+      if (bundledWaveform != null) {
+        restorableByChannel.putIfAbsent(bundledWaveform.channel, () => []).add((
+          slot.page,
+          slot.slotIndex,
+          slot.id,
+          null,
+          bundledWaveform.officialKey,
+        ));
+        continue;
+      }
+      final waveform = _toWaveformDomainIfValid(row);
+      if (row.waveform.isBuiltIn) {
+        // An identifiable historical official row without a current bundled
+        // counterpart is intentionally not restored. Its page is compacted
+        // from later restorable slots below.
+        continue;
+      }
+      if (waveform != null) {
+        restorableByChannel.putIfAbsent(waveform.channel, () => []).add((
+          slot.page,
+          slot.slotIndex,
+          slot.id,
+          waveform.id,
+          null,
+        ));
+      }
+    }
 
     await _dao.runInTransaction(() async {
-      final correctedChannels = <int, WaveformChannel>{};
-      for (final (row, bundled) in repairs) {
-        final waveformId = row.waveform.id;
-        if (row.waveform.channel != bundled.channel.name) {
-          correctedChannels[waveformId] = bundled.channel;
+      for (final row in rows) {
+        final bundledWaveform = _bundledOfficialForRow(
+          row,
+          bundledByKey,
+          bundledByLegacyIdentity,
+          ambiguousLegacyIdentities,
+        );
+        if (bundledWaveform != null || row.waveform.isBuiltIn) {
+          await _dao.deleteWaveformInTransaction(row.waveform.id);
+        } else if (_needsLegacyCustomNormalization(row)) {
+          await _dao.normalizeLegacyCustomWaveformInTransaction(
+            row.waveform.id,
+          );
         }
-        await _overwriteWithBundledOfficialInTransaction(waveformId, bundled);
       }
-      await _migrateFavoriteSlotsForCorrectedChannels(correctedChannels);
+
+      final rebuiltIdsByKey = <String, int>{};
+      for (final waveform in bundled) {
+        final id = await _saveWaveformUncheckedInTransaction(waveform);
+        rebuiltIdsByKey[waveform.officialKey!] = id;
+      }
+
+      for (final channel in WaveformChannel.values) {
+        final List<
+          (int page, int index, int order, int? customId, String? officialKey)
+        >
+        candidates =
+            restorableByChannel[channel] ??
+            const <
+              (
+                int page,
+                int index,
+                int order,
+                int? customId,
+                String? officialKey,
+              )
+            >[];
+        final replacements = <FavoriteSlotsCompanion>[];
+        for (
+          var page = 0;
+          page < ControllerWaveformConfigCodec.totalPages;
+          page++
+        ) {
+          final pageCandidates =
+              candidates.where((candidate) => candidate.$1 == page).toList()
+                ..sort((a, b) {
+                  final indexComparison = a.$2.compareTo(b.$2);
+                  return indexComparison != 0
+                      ? indexComparison
+                      : a.$3.compareTo(b.$3);
+                });
+          for (
+            var index = 0;
+            index < pageCandidates.length &&
+                index < ControllerWaveformConfigCodec.slotsPerPage;
+            index++
+          ) {
+            final candidate = pageCandidates[index];
+            final waveformId = candidate.$4 ?? rebuiltIdsByKey[candidate.$5!];
+            if (waveformId == null) continue;
+            replacements.add(
+              FavoriteSlotsCompanion.insert(
+                channel: channel.name,
+                page: page,
+                slotIndex: index,
+                waveformId: waveformId,
+              ),
+            );
+          }
+        }
+        await _dao.replaceFavoriteSlotsForChannelInTransaction(
+          channel.name,
+          replacements,
+        );
+        if (channelsWithHistoricalSlots.contains(channel) &&
+            replacements.isEmpty) {
+          await _ensureBlankConfigMarkerInTransaction(channel);
+        }
+      }
     });
   }
 
-  bool _requiresBundledRepair(WaveformWithKeyframes row, Waveform bundled) {
+  bool _requiresOfficialCatalogRebuild(
+    List<WaveformWithKeyframes> rows,
+    Map<String, Waveform> bundledByKey,
+    Map<(WaveformChannel, String), Waveform> bundledByLegacyIdentity,
+    Set<(WaveformChannel, String)> ambiguousLegacyIdentities,
+  ) {
+    final rowsByKey = <String, List<WaveformWithKeyframes>>{};
+    var requiresRebuild = false;
+    for (final row in rows) {
+      final bundledWaveform = _bundledOfficialForRow(
+        row,
+        bundledByKey,
+        bundledByLegacyIdentity,
+        ambiguousLegacyIdentities,
+      );
+      if (bundledWaveform == null) {
+        if (row.waveform.isBuiltIn || _needsLegacyCustomNormalization(row)) {
+          requiresRebuild = true;
+        }
+        continue;
+      }
+      final key = bundledWaveform.officialKey!;
+      rowsByKey.putIfAbsent(key, () => []).add(row);
+      if (!_matchesBundledOfficial(row, bundledWaveform)) {
+        requiresRebuild = true;
+      }
+    }
+    for (final entry in bundledByKey.entries) {
+      final matchingRows = rowsByKey[entry.key];
+      // Missing bundled entries are a normal catalog upgrade: add them
+      // without rebuilding otherwise healthy official rows.
+      if (matchingRows == null) continue;
+      if (matchingRows.length != 1) requiresRebuild = true;
+    }
+    return requiresRebuild;
+  }
+
+  Waveform? _bundledOfficialForRow(
+    WaveformWithKeyframes row,
+    Map<String, Waveform> bundledByKey,
+    Map<(WaveformChannel, String), Waveform> bundledByLegacyIdentity,
+    Set<(WaveformChannel, String)> ambiguousLegacyIdentities,
+  ) {
+    final officialKey = row.waveform.officialKey;
+    if (officialKey != null) return bundledByKey[officialKey];
+    if (!row.waveform.isBuiltIn) return null;
+    final waveform = _toWaveformDomainIfValid(row);
+    if (waveform == null) return null;
+    final identity = (waveform.channel, waveform.name);
+    if (ambiguousLegacyIdentities.contains(identity)) return null;
+    return bundledByLegacyIdentity[identity];
+  }
+
+  bool _needsLegacyCustomNormalization(WaveformWithKeyframes row) =>
+      !row.waveform.isBuiltIn &&
+      (row.waveform.kind != WaveformKind.custom.name ||
+          row.waveform.officialKey != null ||
+          row.waveform.contentRevision != null);
+
+  bool _matchesBundledOfficial(WaveformWithKeyframes row, Waveform bundled) {
     final waveform = row.waveform;
-    if (waveform.channel != bundled.channel.name ||
-        waveform.kind != WaveformKind.official.name ||
-        !waveform.isBuiltIn) {
-      return true;
-    }
-
-    // A synchronised server catalog may legitimately be newer than the
-    // bundled fallback. Preserve it unless the stable identity's channel or
-    // ownership fields are corrupted.
-    final persistedRevision = waveform.contentRevision ?? 0;
-    final bundledRevision = bundled.contentRevision ?? 0;
-    if (persistedRevision > bundledRevision) {
-      return false;
-    }
-
     if (waveform.name != bundled.name ||
+        waveform.channel != bundled.channel.name ||
         waveform.durationMs != bundled.durationMs ||
         waveform.signalIntervalMs != bundled.signalIntervalMs ||
         waveform.signalDelayMs != bundled.signalDelayMs ||
+        waveform.kind != WaveformKind.official.name ||
         waveform.officialKey != bundled.officialKey ||
         waveform.contentRevision != bundled.contentRevision ||
+        !waveform.isBuiltIn ||
         row.keyframes.length != bundled.keyframes.length) {
-      return true;
+      return false;
     }
     for (var index = 0; index < row.keyframes.length; index++) {
       final persisted = row.keyframes[index];
       final expected = bundled.keyframes[index];
       if (persisted.timeMs != expected.timeMs ||
           persisted.value != expected.value) {
-        return true;
+        return false;
       }
     }
-    return false;
+    return true;
   }
 
-  Future<void> _overwriteWithBundledOfficialInTransaction(
-    int waveformId,
-    Waveform bundled,
+  Future<void> _ensureBlankConfigMarkerInTransaction(
+    WaveformChannel channel,
   ) async {
-    await _dao.updateWaveform(
-      WaveformsCompanion(
-        id: Value(waveformId),
-        name: Value(bundled.name),
-        channel: Value(bundled.channel.name),
-        durationMs: Value(bundled.durationMs),
-        signalIntervalMs: Value(bundled.signalIntervalMs),
-        signalDelayMs: Value(bundled.signalDelayMs),
-        kind: Value(WaveformKind.official.name),
-        officialKey: Value(bundled.officialKey),
-        contentRevision: Value(bundled.contentRevision),
-        isBuiltIn: const Value(true),
+    final waveforms = _mapValidWaveforms(
+      await _dao.getWaveformsByChannel(channel.name),
+    );
+    if (_hasBlankConfigMarker(channel, waveforms)) return;
+    final now = DateTime.now();
+    await _dao.insertWaveform(
+      WaveformsCompanion.insert(
+        name: '',
+        channel: channel.name,
+        durationMs: const Value(0),
+        signalIntervalMs: const Value(200),
+        signalDelayMs: const Value(0),
+        kind: const Value('custom'),
+        officialKey: const Value(null),
+        contentRevision: const Value(null),
+        isBuiltIn: const Value(false),
+        createdAt: Value(now),
+        updatedAt: Value(now),
       ),
     );
-    await _dao.deleteKeyframesForWaveform(waveformId);
-    await _dao.insertKeyframes(
-      bundled.keyframes
-          .map(
-            (keyframe) => WaveformKeyframesCompanion.insert(
-              waveformId: waveformId,
-              timeMs: keyframe.timeMs,
-              value: keyframe.value,
-            ),
-          )
-          .toList(),
-    );
-  }
-
-  /// Moves slots that only became invalid because a confirmed official row was
-  /// corrected to its bundled channel. A user slot already occupying the
-  /// destination wins; the stale source reference is removed instead.
-  Future<void> _migrateFavoriteSlotsForCorrectedChannels(
-    Map<int, WaveformChannel> correctedChannels,
-  ) async {
-    if (correctedChannels.isEmpty) return;
-
-    final slots = await _dao.getAllFavoriteSlots();
-    final movingSlots =
-        slots
-            .where(
-              (slot) =>
-                  correctedChannels[slot.waveformId] != null &&
-                  slot.channel != correctedChannels[slot.waveformId]!.name,
-            )
-            .toList();
-    if (movingSlots.isEmpty) return;
-
-    final movingSlotIds = movingSlots.map((slot) => slot.id).toSet();
-    final occupiedPositions = <(String, int, int)>{
-      for (final slot in slots)
-        if (!movingSlotIds.contains(slot.id))
-          (slot.channel, slot.page, slot.slotIndex),
-    };
-    final migratedSlots = <(db.FavoriteSlot, String)>[];
-    for (final slot in movingSlots) {
-      final channel = correctedChannels[slot.waveformId]!.name;
-      final target = (channel, slot.page, slot.slotIndex);
-      if (occupiedPositions.add(target)) {
-        migratedSlots.add((slot, channel));
-      }
-    }
-
-    final affectedChannels = <String>{
-      for (final slot in movingSlots) slot.channel,
-      for (final (_, channel) in migratedSlots) channel,
-    };
-    for (final channel in affectedChannels) {
-      final replacements = <FavoriteSlotsCompanion>[
-        for (final slot in slots)
-          if (!movingSlotIds.contains(slot.id) && slot.channel == channel)
-            FavoriteSlotsCompanion.insert(
-              channel: slot.channel,
-              page: slot.page,
-              slotIndex: slot.slotIndex,
-              waveformId: slot.waveformId,
-            ),
-        for (final (slot, targetChannel) in migratedSlots)
-          if (targetChannel == channel)
-            FavoriteSlotsCompanion.insert(
-              channel: targetChannel,
-              page: slot.page,
-              slotIndex: slot.slotIndex,
-              waveformId: slot.waveformId,
-            ),
-      ];
-      await _dao.replaceFavoriteSlotsForChannelInTransaction(
-        channel,
-        replacements,
-      );
-    }
   }
 
   // --- 波形 CRUD ---

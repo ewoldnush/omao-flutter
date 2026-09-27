@@ -126,7 +126,7 @@ final controllerCatalogRetryGateProvider = Provider<ControllerCatalogRetryGate>(
 /// [userStorageEpochProvider] is a hard dependency: a login, account switch,
 /// or reopened user storage always gets a fresh attempt. Historical per-user
 /// data can violate a catalog invariant. Rows with a bundled [officialKey]
-/// are repaired in place, including a wrong stored channel. Other recognised
+/// are reconstructed from bundled data, including a wrong stored channel. Other recognised
 /// catalog content conflicts may still safely serve readable local rows, so
 /// those failures return [ControllerCatalogInitializationResult.failed]
 /// instead of escaping through the card providers. Database-schema

@@ -40,13 +40,24 @@ void main() {
           );
         }
         if (version >= 6) {
+          final rebuiltSwingOfficial = waveforms.singleWhere(
+            (waveform) => waveform.officialKey == 'official.swing.1',
+          );
           expect(
-            waveforms,
-            contains(
-              isA<Waveform>()
-                  .having((waveform) => waveform.id, 'id', 1)
-                  .having((waveform) => waveform.name, 'name', '历史摇摆'),
-            ),
+            await repository.getWaveformById(1),
+            isNull,
+            reason: '无同名 bundled 项的历史官方波形必须被清除',
+          );
+          expect(
+            await repository.getWaveformById(2),
+            isNull,
+            reason: '按名称恢复的历史官方行会被 bundled 行替换',
+          );
+          expect(rebuiltSwingOfficial.name, '羽毛轻扫');
+          expect(rebuiltSwingOfficial.isBuiltIn, isTrue);
+          expect(
+            rebuiltSwingOfficial.keyframes.first,
+            const WaveformKeyframe(timeMs: 1000, value: 26),
           );
           expect(
             slots,
@@ -57,8 +68,19 @@ void main() {
                     'channel',
                     WaveformChannel.swing,
                   )
-                  .having((slot) => slot.waveformId, 'waveformId', 1),
+                  .having((slot) => slot.page, 'page', 0)
+                  .having((slot) => slot.index, 'index', 0)
+                  .having(
+                    (slot) => slot.waveformId,
+                    'waveformId',
+                    rebuiltSwingOfficial.id,
+                  ),
             ),
+          );
+          expect(
+            slots.where((slot) => slot.channel == WaveformChannel.swing),
+            hasLength(1),
+            reason: '无匹配槽位移除后，只保留并前移同页后方的可恢复槽位',
           );
         }
         expect(await _schemaVersion(fixture.databaseFile), 12);
@@ -84,12 +106,26 @@ void main() {
           isNotEmpty,
           reason: 'v8 upgrade must initialize ${channel.name} waveforms',
         );
-        expect(
-          slots.where((slot) => slot.channel == channel),
-          isNotEmpty,
-          reason: 'v8 upgrade must initialize ${channel.name} slots',
-        );
       }
+      final custom = waveforms.singleWhere(
+        (waveform) => waveform.id == _customWaveformId,
+      );
+      expect(custom.name, 'v8 用户自定义');
+      expect(custom.effectiveKind, WaveformKind.custom);
+      expect(
+        slots.where((slot) => slot.channel == WaveformChannel.vibration),
+        [
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 0)
+              .having((slot) => slot.index, 'index', 0)
+              .having(
+                (slot) => slot.waveformId,
+                'waveformId',
+                _customWaveformId,
+              ),
+        ],
+        reason: '被清除的旧官方槽位前方空位只能由同页后方自定义槽位补齐',
+      );
     });
 
     test('preserves-legacy-records', () async {
@@ -457,7 +493,7 @@ void _createLegacyControllerSchema(Database database, int version) {
     INSERT INTO waveforms (
       id, name, channel, duration_ms, signal_interval_ms, signal_delay_ms,
       is_built_in, created_at, updated_at
-    ) VALUES (1, '历史摇摆', 'swing', 2000, 200, 0, 0, 0, 0)
+    ) VALUES (1, '历史摇摆', 'swing', 2000, 200, 0, 1, 0, 0)
   ''');
   database.execute('''
     INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
@@ -466,6 +502,20 @@ void _createLegacyControllerSchema(Database database, int version) {
   database.execute('''
     INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
     VALUES ('swing', 0, 0, 1)
+  ''');
+  database.execute('''
+    INSERT INTO waveforms (
+      id, name, channel, duration_ms, signal_interval_ms, signal_delay_ms,
+      is_built_in, created_at, updated_at
+    ) VALUES (2, '羽毛轻扫', 'swing', 2000, 200, 0, 1, 0, 0)
+  ''');
+  database.execute('''
+    INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+    VALUES (2, 0, 99)
+  ''');
+  database.execute('''
+    INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+    VALUES ('swing', 0, 2, 2)
   ''');
 }
 

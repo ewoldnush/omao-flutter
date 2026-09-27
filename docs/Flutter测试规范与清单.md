@@ -258,11 +258,9 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v3-to-v12.initializes-controller-cards` | 按 v3 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v4-to-v12.initializes-controller-cards` | 按 v4 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v5-to-v12.initializes-controller-cards` | 按 v5 迁移边界构造的历史 schema 直升v12版本后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v6-to-v12.initializes-controller-cards` | 按 v6 迁移边界构造的历史 schema 直升v12版本后，既有控制器波形和常用槽位关联可读取，并完成当前官方目录初始化；摇摆、震动两个频道均可展示 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v7-to-v12.initializes-controller-cards` | 按 v7 迁移边界构造的历史 schema 直升v12版本后，既有控制器波形和常用槽位关联可读取，并完成当前官方目录初始化；摇摆、震动两个频道均可展示 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v8-to-v12.initializes-controller-cards` | 线上 v8 真实 schema 升级至当前版本后，官方波形目录可补齐缺失预设；持久化层显式写入创建和更新时间，兼容历史 `waveforms.created_at` 无默认值的表结构，摇摆与震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-
-
+| `core.database.migration.v6-to-v12.initializes-controller-cards` | v6 历史官方行无同频道同名 bundled 项时删除；同页后方可匹配的历史官方槽位应映射到重建后的 bundled 官方 id 并前移补位；摇摆、震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v7-to-v12.initializes-controller-cards` | v7 历史官方行无同频道同名 bundled 项时删除；同页后方可匹配的历史官方槽位应映射到重建后的 bundled 官方 id 并前移补位；摇摆、震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v12.initializes-controller-cards` | 线上 v8 真实 schema 升级后，无 bundled 对应项的旧官方槽位清除；`isBuiltIn=false` 的明确自定义波形及其槽位保留，并在原页内向前补齐；持久化层兼容历史 `waveforms.created_at` 无默认值结构 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 
 
 
@@ -302,17 +300,18 @@ core.storage.media-path.legacy-resolves
 | `controller.waves.consistency.02` | 每条预设以 fixture 的 33/66/100 强度直接经过播放器、仲裁器、发送器和协议编码；断言从首包至周期结束后一个发送间隔的逻辑时间/payload 序列，并且停止包只写一次 | 输出契约 | ✅ | 同上 |
 | `controller.waves.consistency.03` | 固定摇摆/震动预设的 33/66、66/33、100/100 三组组合，断言合成后的完整逻辑时间/payload 序列 | 输出契约 | ✅ | 同上 |
 | `controller.waves.consistency.04` | 固定第一条摇摆预设：399ms 前无写入，400ms 时出现基线首包 | 输出契约 | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-upgrades-stale-content-preserving-slots` | 已安装版本的官方预设 `contentRevision` 低于 bundled 时，按 `officialKey` 覆盖名称、时长、间隔、延迟、关键帧和版本，但保留数据库 ID 和常用槽位关联；本地版本更高时不得降级 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
-| `controller.waveform.catalog.initialize-upgrades-all-stale-officials` | 模拟完整旧版官方目录：全部 24 条预设的 `contentRevision` 均低于 bundled；初始化后应逐条更新至 bundled 内容和版本，且不重复创建记录 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-rebuilds-stale-official-and-remaps-slots` | 官方预设内容落后 bundled 时，删除旧官方集合并写入 bundled；可确认 `officialKey` 的常用槽位映射到新 id，自定义波形与槽位保留 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.waveform.catalog.initialize-rebuilds-all-stale-officials` | 模拟完整旧版官方目录：全部 24 条预设的 `contentRevision` 均低于 bundled；初始化后应重建为 bundled 内容和版本，且不产生重复官方记录 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-adds-missing-official-with-existing-catalog` | 数据库已存在部分官方预设时，bundled 新增的 `officialKey` 必须补入；既有预设的 ID、内容和常用槽位关联保持正确 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-upgrades-legacy-and-preserves-slot` | 无 `officialKey` 的旧版官方记录按兼容规则映射到 bundled 后，必须完成内容升级，并保留原数据库 ID 与常用槽位关联 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-leaves-unmatched-legacy-and-custom-untouched` | 无 `officialKey` 的改名官方、同名但跨频道官方，以及同名自定义波形均不得被错误认领或覆盖；新版对应官方预设应独立补入 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-repairs-keyed-channel-mismatch-and-migrates-slot` | 已有 `officialKey` 与 bundled 频道不一致时，初始化以最新内置官方内容原位覆盖并保留波形 id；关联常用槽位迁移至正确频道 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-drops-migrated-slot-on-target-conflict` | 纠正官方波形频道时，目标频道同页同位置已有槽位不得被覆盖；旧频道的失效引用删除，随后由目录默认槽位逻辑补齐空频道 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-rebuilds-legacy-official-and-remaps-slot` | 无 `officialKey` 但同频道同名的历史内置波形属于旧官方集合，重建时删除并写入 bundled；其槽位映射到新 id 并在原页内补位 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-removes-unmatched-legacy-and-keeps-custom` | 无 `officialKey` 的改名/跨频道历史内置波形必须删除；`isBuiltIn=false` 的无确认历史行归类为自定义并清除官方身份字段；同名自定义波形保持不变 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-rebuilds-keyed-channel-mismatch-and-remaps-slot` | 已有 `officialKey` 与 bundled 频道不一致时，初始化删除旧官方集合并写入 bundled；关联槽位按 key 映射到新 id | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-compacts-recovered-slots-within-page` | 官方重建后，每个频道每页仅在四个槽位内按原相对顺序前移有效自定义/可确认官方项；不跨页移动，尾部保持为空 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-is-idempotent` | 重复调用初始化（含并发调用）后，官方预设数量、`officialKey`、内容版本、数据库 ID 和常用槽位均保持稳定，不得重复写入或产生重复记录 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-keeps-remote-newer-content` | 已由远端目录写入更高 `contentRevision` 的官方预设后，再执行当前 bundled 初始化不得降级或覆盖其内容；后续更高版本目录仍可升级 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-migrates-legacy-official` | 初始化官方目录时，为历史内置波形补稳定 `officialKey` 与内容版本，保留原本地 id 和关联常用槽位，且不产生重复波形 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.catalog.initialize-repairs-keyed-invalid-official` | 已有稳定 `officialKey` 的官方行其频道或分类值损坏时，按内置目录原地恢复频道、分类、内容和关键帧，保留本地 id | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-rebuilds-higher-local-official-content` | 本地官方预设即使带有更高 `contentRevision`，只要其内容与 bundled 不一致，仍删除并重建为 bundled；远端同步不承载官方预设内容版本 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-rebuilds-keyed-invalid-official` | 已有稳定 `officialKey` 的官方行其频道或分类值损坏时，删除旧官方集合并写入 bundled；旧 id 不得继续存在 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-key-wins-over-legacy-name` | 同一历史行的已知 `officialKey` 与同频道同名规则指向不同 bundled 官方项时，必须以 `officialKey` 为准重建并映射槽位 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.catalog.initialize-normalizes-unknown-key-custom` | `isBuiltIn=false` 且携带未知非空 `officialKey` 的历史行不得删除；应归为自定义并清除官方 key/版本，同时保留槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.initialize-skips-invalid-custom` | 频道或分类值损坏、且不具备可靠官方身份的自定义行保留在库中但不得出现在控制器读取结果或阻塞目录初始化 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.read-skips-invalid-channel` | 常用槽位频道值损坏时跳过该行，其他有效槽位仍可正常读取，不得阻塞控制器卡片 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.catalog.type-round-trips` | 官方波形经目录 `upsert`、自定义波形经普通保存后，读回的分类身份保持不变 | Repository + 内存 Drift | ✅ | 同上 |

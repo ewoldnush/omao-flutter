@@ -139,12 +139,32 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     ).replace(waveform.copyWith(updatedAt: Value(DateTime.now())));
   }
 
+  /// Repairs v8-era rows whose added v9 ownership fields contradict the
+  /// legacy explicit custom marker. The caller already owns the transaction.
+  Future<void> normalizeLegacyCustomWaveformInTransaction(int id) async {
+    await (update(waveforms)..where((table) => table.id.equals(id))).write(
+      WaveformsCompanion(
+        kind: const Value('custom'),
+        officialKey: const Value(null),
+        contentRevision: const Value(null),
+        isBuiltIn: const Value(false),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
   Future<void> deleteWaveform(int id) async {
     await transaction(() async {
-      await deleteKeyframesForWaveform(id);
-      await deleteFavoriteSlotsForWaveform(id);
-      await (delete(waveforms)..where((t) => t.id.equals(id))).go();
+      await deleteWaveformInTransaction(id);
     });
+  }
+
+  /// Low-level deletion primitive for callers that already own the
+  /// surrounding transaction.
+  Future<void> deleteWaveformInTransaction(int id) async {
+    await deleteKeyframesForWaveform(id);
+    await deleteFavoriteSlotsForWaveform(id);
+    await (delete(waveforms)..where((t) => t.id.equals(id))).go();
   }
 
   /// Best-effort startup repair for obsolete remote presets. The caller may

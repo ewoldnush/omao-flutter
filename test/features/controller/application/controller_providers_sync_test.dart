@@ -100,13 +100,19 @@ void main() {
     final waveforms = results[0] as List<Waveform>;
     final slots = results[1] as List<FavoriteSlot>;
 
+    expect(waveforms.where((waveform) => waveform.id == malformed.id), isEmpty);
     final repaired = waveforms.singleWhere(
-      (waveform) => waveform.id == malformed.id,
+      (waveform) => waveform.officialKey == bundled.officialKey,
     );
     expect(repaired.channel, WaveformChannel.swing);
     expect(repaired.officialKey, bundled.officialKey);
     expect(repaired.contentRevision, bundled.contentRevision);
-    expect(slots, contains(slot.copyWith(channel: WaveformChannel.swing)));
+    expect(
+      slots,
+      contains(
+        slot.copyWith(channel: WaveformChannel.swing, waveformId: repaired.id),
+      ),
+    );
     expect(
       fallbackContainer
           .read(controllerCatalogInitializationProvider)
