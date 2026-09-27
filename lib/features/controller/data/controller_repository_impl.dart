@@ -1275,6 +1275,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
             ? 0
             : sliderValues.length *
                 ControllerWaveformConfigCodec.sliderRowDurationMs;
+    final now = DateTime.now();
     final waveformId =
         existing?.id ??
         await _dao.insertWaveform(
@@ -1288,6 +1289,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
             officialKey: const Value(null),
             contentRevision: const Value(null),
             isBuiltIn: const Value(false),
+            createdAt: Value(now),
+            updatedAt: Value(now),
           ),
         );
     if (existing != null) {

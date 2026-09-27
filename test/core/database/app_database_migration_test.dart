@@ -7,6 +7,7 @@ import 'package:omao_app/core/database/app_database.dart'
 import 'package:omao_app/core/database/waveform_startup_repair.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../support/test_database.dart';
@@ -126,6 +127,64 @@ void main() {
         ],
         reason: '被清除的旧官方槽位前方空位只能由同页后方自定义槽位补齐',
       );
+    });
+
+    test('cloud-apply-new-custom-writes-timestamps', () async {
+      final fixture = await _createV8Fixture();
+      final repository = ControllerRepositoryImpl(
+        fixture.database.controllerDao,
+        fixture.database.userDao,
+      );
+      await repository.initializeOfficialCatalog();
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.vibration,
+      );
+      final snapshot = WaveformConfigSnapshot(
+        channel: WaveformChannel.vibration,
+        slots: List.generate(
+          12,
+          (flatIndex) =>
+              flatIndex == 0
+                  ? const WaveformConfigSlotSnapshot.custom(0, 0, '远端新自定义', [
+                    [10, 20, 30, 40, 0, 0, 0, 0],
+                  ])
+                  : WaveformConfigSlotSnapshot.empty(
+                    flatIndex ~/ 4,
+                    flatIndex % 4,
+                  ),
+        ),
+      );
+
+      expect(
+        await repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot,
+          expectedLocal: guard,
+        ),
+        WaveformConfigCloudApplyOutcome.applied,
+      );
+
+      final waveform = (await repository.getWaveformsByChannel(
+        WaveformChannel.vibration,
+      )).singleWhere((item) => item.name == '远端新自定义');
+      expect(waveform.effectiveKind, WaveformKind.custom);
+      expect(waveform.keyframes, isNotEmpty);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        contains(
+          isA<dynamic>()
+              .having((slot) => slot.page, 'page', 0)
+              .having((slot) => slot.index, 'index', 0)
+              .having((slot) => slot.waveformId, 'waveformId', waveform.id),
+        ),
+      );
+      final timestamps =
+          await fixture.database
+              .customSelect(
+                'SELECT created_at, updated_at FROM waveforms WHERE id = ${waveform.id}',
+              )
+              .getSingle();
+      expect(timestamps.read<int>('created_at'), greaterThan(0));
+      expect(timestamps.read<int>('updated_at'), greaterThan(0));
     });
 
     test('preserves-legacy-records', () async {

@@ -261,6 +261,7 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v6-to-v12.initializes-controller-cards` | v6 历史官方行无同频道同名 bundled 项时删除；同页后方可匹配的历史官方槽位应映射到重建后的 bundled 官方 id 并前移补位；摇摆、震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v7-to-v12.initializes-controller-cards` | v7 历史官方行无同频道同名 bundled 项时删除；同页后方可匹配的历史官方槽位应映射到重建后的 bundled 官方 id 并前移补位；摇摆、震动卡片均可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v12.initializes-controller-cards` | 线上 v8 真实 schema 升级后，无 bundled 对应项的旧官方槽位清除；`isBuiltIn=false` 的明确自定义波形及其槽位保留，并在原页内向前补齐；持久化层兼容历史 `waveforms.created_at` 无默认值结构 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v12.cloud-apply-new-custom-writes-timestamps` | 线上 v8 真实 schema 升级后，用户选择使用远端自定义配置且本地不存在该波形时，必须显式写入创建/更新时间；波形、关键帧与槽位原子落库，不依赖历史表默认值 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 
 
 
