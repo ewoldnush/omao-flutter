@@ -3,6 +3,7 @@ import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/device_binding.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
+import 'package:omao_app/features/controller/domain/models/usage_log.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
 
@@ -24,6 +25,120 @@ void main() {
   });
 
   tearDown(() => resources.dispose());
+
+  test(
+    'controller.config.reset-to-official-defaults.clears-only-waveform-configuration',
+    () async {
+      await repository.initializeOfficialCatalog();
+      final customId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'will be removed by reset',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 75)],
+        ),
+      );
+      await repository.setFavoriteSlot(
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: customId,
+        ),
+      );
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+      await repository.insertUsageLog(
+        UsageLog(
+          id: 0,
+          startTime: DateTime(2026),
+          signalMode: 'swing',
+          waveformId: '$customId',
+          intensityLevel: 50,
+          durationMs: 1000,
+        ),
+      );
+
+      await repository.resetWaveformConfigurationToOfficialDefaults();
+
+      expect(
+        (await repository.getAllWaveforms()).where(
+          (waveform) => waveform.name == 'will be removed by reset',
+        ),
+        isEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isNotEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isNotEmpty,
+      );
+      expect(
+        await repository.getPendingLocalUpload(WaveformChannel.swing),
+        isNull,
+      );
+      expect((await repository.getUnsynced()).map((log) => log.waveformId), [
+        '$customId',
+      ]);
+    },
+  );
+
+  test(
+    'controller.config.reset-to-official-defaults.rolls-back-on-local-restore-failure',
+    () async {
+      final customId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'must survive failed reset',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 1000, value: 80)],
+        ),
+      );
+      await repository.setFavoriteSlot(
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: customId,
+        ),
+      );
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+      await database.db.customStatement('''
+        CREATE TRIGGER abort_official_reset
+        BEFORE INSERT ON waveforms
+        WHEN NEW.official_key IS NOT NULL
+        BEGIN
+          SELECT RAISE(ABORT, 'injected official reset failure');
+        END
+      ''');
+
+      await expectLater(
+        repository.resetWaveformConfigurationToOfficialDefaults(),
+        throwsA(anything),
+      );
+
+      final custom = await repository.getWaveformById(customId);
+      expect(custom?.name, 'must survive failed reset');
+      expect(custom?.keyframes, [
+        const WaveformKeyframe(timeMs: 1000, value: 80),
+      ]);
+      expect(
+        (await repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        )).map((slot) => slot.waveformId),
+        contains(customId),
+      );
+      expect(
+        await repository.getPendingLocalUpload(WaveformChannel.swing),
+        isNotNull,
+      );
+    },
+  );
 
   test(
     'controller.config.check.same-hash-records-success-without-pending',

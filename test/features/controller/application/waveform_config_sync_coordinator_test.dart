@@ -97,6 +97,260 @@ void main() {
   });
 
   test(
+    'controller.config.factory-reset.transport-failure-retains-official-defaults',
+    () async {
+      final customId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'local custom before reset',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      await repository.setFavoriteSlot(
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: customId,
+        ),
+      );
+
+      final result =
+          await coordinatorFor(
+            _RecordingConfigApiClient(failGets: true),
+          ).restoreFactoryDefaultsAndFetchRemote();
+
+      expect(result, WaveformConfigFactoryResetResult.officialDefaultsRetained);
+      expect(
+        (await repository.getAllWaveforms()).where(
+          (waveform) => waveform.name == 'local custom before reset',
+        ),
+        isEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isNotEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.config.factory-reset.applies-valid-remote-configuration',
+    () async {
+      final result =
+          await coordinatorFor(
+            _RecordingConfigApiClient(
+              getResponses: {
+                ApiEndpoints.querySwing: _response('restored remote swing'),
+                ApiEndpoints.queryVibration: _response(
+                  'restored remote vibration',
+                ),
+              },
+            ),
+          ).restoreFactoryDefaultsAndFetchRemote();
+
+      expect(
+        result,
+        WaveformConfigFactoryResetResult.remoteConfigurationApplied,
+      );
+      final swingSlots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+      expect(swingSlots, isNotEmpty);
+      expect(
+        (await repository.getWaveformById(swingSlots.first.waveformId))?.name,
+        'restored remote swing',
+      );
+    },
+  );
+
+  test(
+    'controller.config.factory-reset.invalid-remote-restores-official-defaults',
+    () async {
+      final result =
+          await coordinatorFor(
+            _RecordingConfigApiClient(
+              getResponses: {
+                ApiEndpoints.querySwing: _response('temporary remote swing'),
+                ApiEndpoints.queryVibration: const {'code': 200, 'data': {}},
+              },
+            ),
+          ).restoreFactoryDefaultsAndFetchRemote();
+
+      expect(
+        result,
+        WaveformConfigFactoryResetResult.officialDefaultsAfterRemoteFailure,
+      );
+      expect(
+        (await repository.getWaveformsByChannel(
+          WaveformChannel.swing,
+        )).where((waveform) => waveform.name == 'temporary remote swing'),
+        isEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isNotEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isNotEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.config.factory-reset.remote-apply-database-failure-restores-official-defaults',
+    () async {
+      await database.db.customStatement('''
+        CREATE TRIGGER abort_remote_vibration_waveform
+        BEFORE INSERT ON waveforms
+        WHEN NEW.name = 'remote vibration that fails to save'
+        BEGIN
+          SELECT RAISE(ABORT, 'injected remote apply failure');
+        END
+      ''');
+
+      final result =
+          await coordinatorFor(
+            _RecordingConfigApiClient(
+              getResponses: {
+                ApiEndpoints.querySwing: _response('temporary remote swing'),
+                ApiEndpoints.queryVibration: _response(
+                  'remote vibration that fails to save',
+                ),
+              },
+            ),
+          ).restoreFactoryDefaultsAndFetchRemote();
+
+      expect(
+        result,
+        WaveformConfigFactoryResetResult.officialDefaultsAfterRemoteFailure,
+      );
+      expect(
+        (await repository.getWaveformsByChannel(
+          WaveformChannel.swing,
+        )).where((waveform) => waveform.name == 'temporary remote swing'),
+        isEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isNotEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isNotEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.config.factory-reset.mixed-remote-result-keeps-default-for-unavailable-channel',
+    () async {
+      final result =
+          await coordinatorFor(
+            _RecordingConfigApiClient(
+              failGetPaths: {ApiEndpoints.queryVibration},
+              getResponses: {
+                ApiEndpoints.querySwing: _response('available remote swing'),
+              },
+            ),
+          ).restoreFactoryDefaultsAndFetchRemote();
+
+      expect(
+        result,
+        WaveformConfigFactoryResetResult.remoteConfigurationApplied,
+      );
+      final swingSlots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+      expect(
+        (await repository.getWaveformById(swingSlots.first.waveformId))?.name,
+        'available remote swing',
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isNotEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.config.factory-reset.network-wait-does-not-hold-database-write-lock',
+    () async {
+      final writeCoordinator = UserDatabaseWriteCoordinator();
+      final coordinatedRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        writeCoordinator: writeCoordinator,
+      );
+      final api = _RecordingConfigApiClient(delayedGets: true);
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: coordinatedRepository,
+        apiClient: api,
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+      );
+
+      final reset = coordinator.restoreFactoryDefaultsAndFetchRemote();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        api.getPaths,
+        containsAll([ApiEndpoints.querySwing, ApiEndpoints.queryVibration]),
+      );
+
+      final savedId = await coordinatedRepository
+          .saveWaveform(
+            const Waveform(
+              id: 0,
+              name: 'saved while reset fetch is pending',
+              channel: WaveformChannel.swing,
+              kind: WaveformKind.custom,
+              isBuiltIn: false,
+            ),
+          )
+          .timeout(const Duration(seconds: 1));
+      expect(savedId, greaterThan(0));
+
+      api.completeGet(ApiEndpoints.querySwing, _response('remote swing'));
+      api.completeGet(
+        ApiEndpoints.queryVibration,
+        _response('remote vibration'),
+      );
+      await reset;
+    },
+  );
+
+  test(
+    'controller.config.factory-reset.discards-response-after-account-switch',
+    () async {
+      final api = _RecordingConfigApiClient(delayedGets: true);
+      final reset = coordinatorFor(api).restoreFactoryDefaultsAndFetchRemote();
+      await Future<void>.delayed(Duration.zero);
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+      api.completeGet(ApiEndpoints.querySwing, _response('old account swing'));
+      api.completeGet(
+        ApiEndpoints.queryVibration,
+        _response('old account vibration'),
+      );
+
+      expect(await reset, WaveformConfigFactoryResetResult.cancelled);
+      expect(
+        (await repository.getAllWaveforms()).where(
+          (waveform) => waveform.name == 'old account swing',
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'controller.config.pending.local-catch-up-clears-stale-snapshot',
     () async {
       final swingPayload = await repository.buildLocalChannelConfigSavePayload(
@@ -492,11 +746,15 @@ Map<String, dynamic> _response(String name) => {
 class _RecordingConfigApiClient extends ApiClient {
   _RecordingConfigApiClient({
     this.delayedGets = false,
+    this.failGets = false,
+    this.failGetPaths = const {},
     this.failPosts = false,
     this.getResponses = const {},
   }) : super(Dio());
 
   final bool delayedGets;
+  final bool failGets;
+  final Set<String> failGetPaths;
   final bool failPosts;
   final Map<String, Map<String, dynamic>> getResponses;
   final getPaths = <String>[];
@@ -511,6 +769,9 @@ class _RecordingConfigApiClient extends ApiClient {
     Options? options,
   }) {
     getPaths.add(path);
+    if (failGets || failGetPaths.contains(path)) {
+      return Future.error(StateError('network unavailable'));
+    }
     if (!delayedGets) {
       final configured = getResponses[path];
       if (configured != null) return Future.value(configured);

@@ -75,6 +75,29 @@ class ControllerRepositoryImpl implements ControllerRepository {
     return trackedFuture;
   }
 
+  @override
+  Future<void> resetWaveformConfigurationToOfficialDefaults() => _runWrite(
+    'controller.config.reset-to-official-defaults',
+    () => _dao.runInTransaction(() async {
+      await _dao.clearWaveformConfigurationInTransaction();
+      final bundled = BundledOfficialWaveformCatalog.buildAll();
+      for (final waveform in bundled) {
+        await _saveWaveformUncheckedInTransaction(waveform);
+      }
+      final waveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
+      for (final channel in WaveformChannel.values) {
+        await _ensureDefaultFavoriteSlots(
+          channel: channel,
+          waveforms: waveforms,
+          existingSlots: const [],
+          orderedNames: BundledOfficialWaveformCatalog.buildForChannel(
+            channel,
+          ).map((waveform) => waveform.name).toList(growable: false),
+        );
+      }
+    }),
+  );
+
   Future<void> _initializeOfficialCatalogInternal() async {
     final bundled = BundledOfficialWaveformCatalog.buildAll();
     final bundledByKey = {

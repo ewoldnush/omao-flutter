@@ -266,7 +266,6 @@ core.storage.media-path.legacy-resolves
 
 
 
-
 ### 2.3.2.1 数据库 - 官方预设波形更新
 
 - 已有 officialKey 官方预设更新
@@ -328,6 +327,15 @@ core.storage.media-path.legacy-resolves
 | `controller.config.write-coordinator-serializes-shared-outbox-writes` | 两个控制器 Repository 共享同一用户库写入协调器并发创建同频道待上传状态时，`local_revision` 必须连续递增，不丢失后提交的状态 | Repository + 真实 SQLite | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.write-coordinator.serializes-catalog-initialization-and-remote-apply` | 官方目录初始化与同一用户库的远端配置应用并发开始时，两者必须经同一写队列串行完成；最终官方目录、远端波形、关键帧、槽位及同步状态均完整且无覆盖或约束异常 | Repository + 真实 SQLite + 共享协调器 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.write-coordinator.serializes-catalog-initialization-and-outbox-write` | 官方目录初始化与本地待上传状态写入并发开始时，待上传快照必须基于完整且一致的目录数据生成，`local_revision` 正确递增且不发生 busy/locked 或部分落库 | Repository + 真实 SQLite + 共享协调器 | ✅ | 同上 |
+| `controller.config.reset-to-official-defaults.clears-only-waveform-configuration` | 在一个用户库事务内仅清空 `waveforms`、`waveform_keyframes`、`favorite_slots` 和控制器配置同步状态，再写入最新官方目录与默认槽位；自定义波形消失，使用日志及其他用户数据不得受影响 | Repository + 真实 SQLite | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.factory-reset.transport-failure-retains-official-defaults` | 用户确认重新初始化后，远端请求超时/离线时不得把失败当作数据库错误；本地自定义配置已清除，官方默认卡片保持可用 | Service + fake API + 真实 SQLite | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.factory-reset.applies-valid-remote-configuration` | 重新初始化先恢复官方默认，再在不持有数据库写锁期间拉取双频道；完整合法的远端配置必须在短事务中覆盖对应默认槽位 | Service + fake API + 真实 SQLite | ✅ | 同上 |
+| `controller.config.factory-reset.invalid-remote-restores-official-defaults` | 双频道远端结果任一份缺字段、解析失败或无法应用时，不得留下另一频道的部分远端写入；必须再次整体恢复官方默认 | Service + fake API + 真实 SQLite | ✅ | 同上 |
+| `controller.config.factory-reset.discards-response-after-account-switch` | 重新初始化的远端请求返回前切换账号时，旧会话 lease 失效；旧响应不得写入当前会话的控制器配置，也不得触发二次兜底清理 | Service + controllable fake API + 真实 SQLite | ✅ | 同上 |
+| `controller.config.reset-to-official-defaults.rolls-back-on-local-restore-failure` | 重置事务清空旧控制器配置后，若写入官方预设或默认槽位发生 SQLite 失败，整个事务必须回滚，原有自定义波形、关键帧、槽位及同步状态均不得丢失 | Repository + 真实 SQLite + 故障触发器 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.factory-reset.remote-apply-database-failure-restores-official-defaults` | 远端配置通过解析、但在某频道落库时发生 SQLite 失败时，不得遗留另一频道已应用的远端数据；移除一次性故障后必须二次清理并恢复完整官方默认 | Service + fake API + 真实 SQLite + 故障触发器 | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.factory-reset.mixed-remote-result-keeps-default-for-unavailable-channel` | 一个频道远端配置成功、另一个频道无响应/超时时，成功频道应用远端配置；不可用频道必须保留官方默认，而非清空、报整体失败或覆盖成功频道 | Service + controllable fake API + 真实 SQLite | ✅ | 同上 |
+| `controller.config.factory-reset.network-wait-does-not-hold-database-write-lock` | 重置在双频道 GET 网络等待期间，另一项控制器数据库写入必须能通过同一用户库写队列完成；网络请求不得持有 SQLite 写锁 | Service + controllable fake API + 真实 SQLite + 共享协调器 | ✅ | 同上 |
 | `controller.config.network-wait-does-not-hold-database-write-lock` | 待上传 POST/GET 网络请求悬挂期间，另一项控制器数据库写入应可立即进入并完成；网络等待不得被包入用户库写队列 | Sync service + 真实 SQLite + 可控网络 Future | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.write-coordinator.production-provider-prevents-old-controller-write-after-account-switch` | 通过真实 `UserStorageNotifier → controllerRepositoryProvider` 取得 A 的 Repository 后，在其写队列中排队一个控制器写入并切换至 B；该旧写入必须因 A 的 lease 失效而不执行，B 库不得出现 A 的写入 | Provider + UserStorageService + 真实/内存 Drift + 可控异步任务 | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
 | `controller.write-coordinator.rejects-local-config-legacy-remote-and-device-binding-after-lease-expiry` | 本地配置补齐、旧远端响应配置应用与设备绑定写入必须同样经过用户库写队列；账号切换/登出令 lease 失效后，三者均不得落库 | Repository + 真实 SQLite + 失效协调器 | ✅ | 同上 |
@@ -789,7 +797,8 @@ core.storage.media-path.legacy-resolves
 | `controller.favorite-slot.defaults-select-one-waveform-per-channel` | 常用配置加载后，摇摆与震动各自默认选中第一个有效槽位波形；每个频道状态只保留一个当前选中项 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.catalog-init.recovers-keyed-channel-mismatch` | `officialKey` 可确认但频道错误的历史官方行必须由目录初始化修复；波形和常用槽位 Provider 返回修复后的正确频道数据，不能进入失败降级态 | Provider + 内存 Drift | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
 | `controller.catalog-init.unexpected-database-error-is-not-downgraded` | SQLite 写入异常不得被误认为历史目录冲突；目录 Provider 必须维持 error，而非读取可能不可靠的旧数据 | Provider + SQLite trigger | ✅ | 同上 |
-| `controller.screen.waveform-load-failure.shows-retry` | 波形或常用槽位加载发生未降级的异常时，控制器页保留连接卡并显示可访问的失败提示与重试入口；重试后重新读取卡片数据 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.waveform-load-failure.shows-retry` | 波形或常用槽位加载发生未降级的异常时，控制器页保留连接卡并显示可访问的失败提示、重试入口和“重置控制器配置”入口；确认弹窗必须说明自定义波形、关键帧和常用槽位可能被删除且操作不可撤销，取消不得修改数据 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.waveform-load-failure.confirm-reset-executes-and-refreshes-cards` | 用户确认重置后显示不可取消进度态，完成后按结果刷新波形/槽位卡片 | Widget + Provider override + fake API | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.catalog-init.retry-gate-backs-off-per-storage-epoch` | 同一用户存储 epoch 的已知目录冲突在 30 秒退避内不重复重试；epoch 改变或退避到期后允许新尝试 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |

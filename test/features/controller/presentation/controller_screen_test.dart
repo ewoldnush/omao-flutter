@@ -254,6 +254,10 @@ void main() {
       ],
     );
     addTearDown(resources.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -271,6 +275,10 @@ void main() {
     expect(find.text('控制器配置加载失败'), findsOneWidget);
     final retry = find.bySemanticsIdentifier('controller.waveform-load.retry');
     expect(retry, findsOneWidget);
+    final reinitialize = find.bySemanticsIdentifier(
+      'controller.waveform-load.reinitialize',
+    );
+    expect(reinitialize, findsOneWidget);
     final retryButtonFinder = find.ancestor(
       of: retry,
       matching: find.byType(FilledButton),
@@ -286,6 +294,37 @@ void main() {
             as RoundedRectangleBorder;
     expect(retryShape.borderRadius.resolve(TextDirection.ltr).topLeft.x, 999);
 
+    final reinitializeButtonFinder = find.ancestor(
+      of: reinitialize,
+      matching: find.byType(FilledButton),
+    );
+    expect(reinitializeButtonFinder, findsOneWidget);
+    final reinitializeButton = tester.widget<FilledButton>(
+      reinitializeButtonFinder,
+    );
+    expect(
+      reinitializeButton.style!.backgroundColor!.resolve(const <WidgetState>{}),
+      ControllerAssets.accent,
+    );
+    final reinitializeShape =
+        reinitializeButton.style!.shape!.resolve(const <WidgetState>{})!
+            as RoundedRectangleBorder;
+    expect(
+      reinitializeShape.borderRadius.resolve(TextDirection.ltr).topLeft.x,
+      999,
+    );
+
+    await tester.tap(reinitialize);
+    await tester.pumpAndSettle();
+    expect(find.text('重置控制器配置'), findsNWidgets(2));
+    expect(find.textContaining('所有自定义波形、关键帧和常用槽位'), findsOneWidget);
+    expect(find.textContaining('此操作不可撤销'), findsOneWidget);
+    await tester.tap(
+      find.bySemanticsIdentifier('controller.waveform-reset.cancel'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('控制器配置加载失败'), findsOneWidget);
+
     await tester.tap(retry);
     await tester.pumpAndSettle();
 
@@ -293,6 +332,129 @@ void main() {
     expect(find.text('控制器配置加载失败'), findsNothing);
     expect(find.text(waveform.name), findsOneWidget);
   });
+
+  testWidgets(
+    'controller.screen.waveform-load-failure.confirm-reset-executes-and-refreshes-cards',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final lifecycle = resources.own(
+        SessionLifecycle(),
+        (lifecycle) => lifecycle.dispose(),
+      );
+      lifecycle.beginSession('reset-user');
+      final manager = resources.own(_TestBleConnectionManager(), (manager) {
+        manager.dispose();
+      });
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (arbitrator) => arbitrator.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (player) => player.dispose(),
+      );
+      final apiClient = _DeferredConfigApiClient();
+      addTearDown(() {
+        apiClient.completeOutstanding();
+        resources.dispose();
+      });
+      var waveformReads = 0;
+      const resetWaveform = Waveform(
+        id: 902,
+        name: '重置后可显示的摇摆波形',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.official,
+        isBuiltIn: true,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          sessionLifecycleProvider.overrideWithValue(lifecycle),
+          controllerConnectionFlowProvider.overrideWith(
+            () => _MutableControllerConnectionFlow(
+              const ControllerConnectionFlowState(
+                deviceName: '重置测试设备',
+                batteryLevel: 80,
+                connectionStatus: DeviceConnectionStatus.connected,
+              ),
+            ),
+          ),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async {
+            waveformReads++;
+            if (waveformReads == 1) {
+              throw StateError('simulated waveform storage failure');
+            }
+            return const [resetWaveform];
+          }),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const [
+              FavoriteSlot(
+                channel: WaveformChannel.swing,
+                page: 0,
+                index: 0,
+                waveformId: 902,
+              ),
+            ],
+          ),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          apiClientProvider.overrideWithValue(apiClient),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: apiClient,
+              bleConnectionManager: manager,
+              sessionLifecycle: lifecycle,
+            ),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ControllerScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('控制器配置加载失败'), findsOneWidget);
+
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-reset.confirm'),
+      );
+      await tester.pump();
+      expect(find.text('正在重置控制器，请稍候'), findsOneWidget);
+
+      await apiClient.waitForGet(ApiEndpoints.querySwing);
+      await apiClient.waitForGet(ApiEndpoints.queryVibration);
+      apiClient.complete(ApiEndpoints.querySwing, const {});
+      apiClient.complete(ApiEndpoints.queryVibration, const {});
+      await tester.pumpAndSettle();
+
+      expect(waveformReads, greaterThanOrEqualTo(2));
+      expect(find.text('控制器配置加载失败'), findsNothing);
+      expect(find.text(resetWaveform.name), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 
   testWidgets(
     'controller.screen.selected-waveforms-resolve-to-their-slot-pages',
@@ -807,6 +969,12 @@ class _DeferredConfigApiClient extends ApiClient {
 
   void complete(String path, Map<String, dynamic> response) {
     _responses[path]!.complete(response);
+  }
+
+  Future<void> waitForGet(String path) async {
+    while (!_responses.containsKey(path)) {
+      await Future<void>.delayed(Duration.zero);
+    }
   }
 
   @override

@@ -385,6 +385,58 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       ..invalidate(favoriteSlotsProvider);
   }
 
+  Future<void> _restoreWaveformConfiguration() async {
+    final confirmed = await showOmaoConfirmDialog(
+      context,
+      title: '重置控制器配置',
+      message: '此操作可能删除本机所有自定义波形、关键帧和常用槽位，并恢复默认设置，此操作不可撤销。',
+      cancelLabel: '取消',
+      confirmLabel: '重置',
+      barrierDismissible: false,
+      cancelSemanticsIdentifier: 'controller.waveform-reset.cancel',
+      confirmSemanticsIdentifier: 'controller.waveform-reset.confirm',
+    );
+    if (!mounted || confirmed != true) return;
+
+    final progress = showOmaoTaskProgressDialog(
+      context,
+      title: '重置控制器配置',
+      statusLabel: '正在重置控制器，请稍候',
+      canCancel: false,
+      blockBackNavigation: true,
+    );
+    WaveformConfigFactoryResetResult? result;
+    try {
+      result =
+          await ref
+              .read(waveformConfigSyncCoordinatorProvider)
+              .restoreFactoryDefaultsAndFetchRemote();
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        '[Controller] waveform configuration reset failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    } finally {
+      progress.close();
+    }
+    if (!mounted) return;
+    if (result == null) {
+      TopBannerToast.show(context, message: '重置失败，请稍后重试');
+      return;
+    }
+    _retryWaveformLoad();
+    final message = switch (result) {
+      WaveformConfigFactoryResetResult.remoteConfigurationApplied =>
+        '已恢复控制器配置并同步远端配置',
+      WaveformConfigFactoryResetResult.officialDefaultsRetained => '已恢复官方默认预设',
+      WaveformConfigFactoryResetResult.officialDefaultsAfterRemoteFailure =>
+        '远端配置无效，已恢复官方默认预设',
+      WaveformConfigFactoryResetResult.cancelled => '账号已切换，未修改当前配置',
+    };
+    TopBannerToast.show(context, message: message, isError: false);
+  }
+
   Widget _buildWaveformLoadFailure() {
     return Center(
       child: Semantics(
@@ -408,6 +460,22 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                 identifier: 'controller.waveform-load.retry',
                 button: true,
                 child: const Text('重试'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: _restoreWaveformConfiguration,
+              style: FilledButton.styleFrom(
+                backgroundColor: ControllerAssets.accent,
+                foregroundColor: Colors.white,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(999)),
+                ),
+              ),
+              child: Semantics(
+                identifier: 'controller.waveform-load.reinitialize',
+                button: true,
+                child: const Text('重置控制器配置'),
               ),
             ),
           ],

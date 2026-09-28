@@ -327,6 +327,16 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
+  /// Clears only controller waveform configuration while the caller owns the
+  /// surrounding transaction. Usage logs and all non-controller tables are
+  /// intentionally left untouched.
+  Future<void> clearWaveformConfigurationInTransaction() async {
+    await delete(favoriteSlots).go();
+    await delete(waveformKeyframes).go();
+    await delete(waveforms).go();
+    await delete(waveformConfigSyncStates).go();
+  }
+
   Future<WaveformConfigSyncState?> getWaveformConfigSyncState(String channel) =>
       (select(waveformConfigSyncStates)
         ..where((t) => t.channel.equals(channel))).getSingleOrNull();

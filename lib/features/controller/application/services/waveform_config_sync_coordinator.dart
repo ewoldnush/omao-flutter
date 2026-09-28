@@ -38,6 +38,90 @@ class WaveformConfigSyncCoordinator {
   final Map<WaveformChannel, Future<void>> _localUploadInFlight = {};
   Future<void>? _pendingUploadRetryInFlight;
 
+  /// Restores the local controller configuration to bundled defaults, then
+  /// fetches the current cloud configuration without holding the database
+  /// write queue. Transport failures retain the defaults; malformed or
+  /// unapplicable cloud data resets the whole controller configuration back to
+  /// defaults so a partial cloud write can never remain visible.
+  Future<WaveformConfigFactoryResetResult>
+  restoreFactoryDefaultsAndFetchRemote() async {
+    final lease = _lifecycle.activeLease;
+    if (lease == null) {
+      throw StateError(
+        'Cannot reset controller configuration without a session',
+      );
+    }
+
+    await _repository.resetWaveformConfigurationToOfficialDefaults();
+    if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+    onConfigDataChanged?.call();
+
+    final guards = <WaveformChannel, WaveformConfigLocalGuard>{
+      for (final channel in WaveformChannel.values)
+        channel: await _repository.getLocalChannelConfigGuard(channel),
+    };
+    if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+
+    final responses = await Future.wait(
+      WaveformChannel.values
+          .map(
+            (channel) => _fetch(
+              channel,
+              channel == WaveformChannel.swing
+                  ? ApiEndpoints.querySwing
+                  : ApiEndpoints.queryVibration,
+            ),
+          )
+          .toList(growable: false),
+    );
+    if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+
+    var appliedRemoteConfig = false;
+    try {
+      for (final result in responses) {
+        if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+        // A timeout, offline state, or a missing response preserves the
+        // official defaults. Only an actual response that fails validation or
+        // application is considered corrupt remote configuration.
+        final response = result.response;
+        if (response == null) continue;
+        final snapshot = await _repository.decodeRemoteChannelConfigSnapshot(
+          result.channel,
+          response,
+        );
+        if (snapshot == null) {
+          throw StateError('Invalid remote waveform configuration');
+        }
+        final outcome = await _repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot,
+          expectedLocal: guards[result.channel]!,
+        );
+        if (outcome != WaveformConfigCloudApplyOutcome.applied &&
+            outcome != WaveformConfigCloudApplyOutcome.alreadyMatched) {
+          throw StateError('Unable to apply remote waveform configuration');
+        }
+        appliedRemoteConfig = true;
+      }
+    } catch (error, stackTrace) {
+      if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+      AppLogger().warning(
+        '[WaveformConfigSync] remote configuration rejected after factory reset: $error',
+      );
+      AppLogger().debug('$stackTrace');
+      await _repository.resetWaveformConfigurationToOfficialDefaults();
+      if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+      onConfigDataChanged?.call();
+      return WaveformConfigFactoryResetResult
+          .officialDefaultsAfterRemoteFailure;
+    }
+
+    if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+    if (appliedRemoteConfig) onConfigDataChanged?.call();
+    return appliedRemoteConfig
+        ? WaveformConfigFactoryResetResult.remoteConfigurationApplied
+        : WaveformConfigFactoryResetResult.officialDefaultsRetained;
+  }
+
   Future<void> startForActiveSession() {
     final lease = _lifecycle.activeLease;
     if (lease == null) return Future<void>.value();
@@ -431,6 +515,13 @@ class WaveformConfigSyncCoordinator {
       return _ChannelResponse(channel, error: error);
     }
   }
+}
+
+enum WaveformConfigFactoryResetResult {
+  remoteConfigurationApplied,
+  officialDefaultsRetained,
+  officialDefaultsAfterRemoteFailure,
+  cancelled,
 }
 
 /// Bridges the independent session and storage lifecycles without coupling
