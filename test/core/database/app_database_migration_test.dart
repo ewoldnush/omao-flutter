@@ -28,6 +28,13 @@ void main() {
         '''),
         throwsA(isA<SqliteException>()),
       );
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('不支持分类', 'swing', 'unknown', 0, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
       await database.db.customStatement('''
         INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
         VALUES (1, '有效摇摆', 'swing', 'custom', 0, 1, 2)
@@ -1517,6 +1524,7 @@ void main() {
         _createCurrentControllerTables(
           legacy,
           includeKeyframeValueCheck: true,
+          includeWaveformKindCheck: true,
           additionalWaveformChannelConstraint:
               " CHECK ([channel] IN ('swing', 'vibration'))",
           additionalFavoriteSlotsChannelConstraint:
@@ -1543,6 +1551,73 @@ void main() {
   });
 
   group('core.database.migration.v12-to-v14', () {
+    test('normalizes-unsupported-waveform-kind-to-custom', () async {
+      final fixture = await _createV12ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          includeWaveformChannelCheck: true,
+          includeWaveformKindCheck: true,
+          includeFavoriteSlotsChannelCheck: true,
+          includeKeyframeValueCheck: true,
+        );
+        legacy.execute('PRAGMA ignore_check_constraints = ON');
+        legacy.execute('''
+          INSERT INTO waveforms (
+            id, name, channel, kind, official_key, content_revision,
+            is_built_in, created_at, updated_at
+          ) VALUES (161, '异常分类波形', 'swing', 'legacy-kind', 'occupied.key', 7, 1, 1, 2)
+        ''');
+        legacy.execute('PRAGMA ignore_check_constraints = OFF');
+      });
+
+      final row =
+          await fixture.database.customSelect('''
+                SELECT kind, official_key, content_revision, is_built_in
+                FROM waveforms WHERE id = 161
+              ''').getSingle();
+      expect(row.read<String>('kind'), 'custom');
+      expect(row.readNullable<String>('official_key'), isNull);
+      expect(row.readNullable<int>('content_revision'), isNull);
+      expect(row.read<int>('is_built_in'), 0);
+      await expectLater(
+        fixture.database.customStatement('''
+          INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('仍然不支持的分类', 'swing', 'legacy-kind', 0, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+    });
+
+    test(
+      'rebuilds-missing-kind-check-and-normalizes-unsupported-kind',
+      () async {
+        final fixture = await _createV12ControllerFixture((legacy) {
+          _createCurrentControllerTables(
+            legacy,
+            includeWaveformChannelCheck: true,
+            includeFavoriteSlotsChannelCheck: true,
+            includeKeyframeValueCheck: true,
+          );
+          legacy.execute('''
+          INSERT INTO waveforms (
+            id, name, channel, kind, official_key, content_revision,
+            is_built_in, created_at, updated_at
+          ) VALUES (162, '缺少约束的异常分类', 'vibration', 'legacy-kind', 'occupied.key', 8, 1, 1, 2)
+        ''');
+        });
+
+        final row =
+            await fixture.database.customSelect('''
+                SELECT kind, official_key, content_revision, is_built_in
+                FROM waveforms WHERE id = 162
+              ''').getSingle();
+        expect(row.read<String>('kind'), 'custom');
+        expect(row.readNullable<String>('official_key'), isNull);
+        expect(row.readNullable<int>('content_revision'), isNull);
+        expect(row.read<int>('is_built_in'), 0);
+      },
+    );
+
     test('removes-unsupported-channel-waveforms-and-dependent-rows', () async {
       final fixture = await _createV12ControllerFixture((legacy) {
         _createCurrentControllerTables(legacy);
@@ -2258,6 +2333,7 @@ void _createCurrentControllerTables(
   String waveformKeyframesForeignKeyTarget = 'waveforms(id)',
   String favoriteSlotsForeignKeyTarget = 'waveforms(id)',
   bool includeWaveformChannelCheck = false,
+  bool includeWaveformKindCheck = false,
   bool includeFavoriteSlotsChannelCheck = false,
   bool includeKeyframeValueCheck = false,
   String additionalKeyframeValueConstraint = '',
@@ -2268,6 +2344,8 @@ void _createCurrentControllerTables(
       includeWaveformChannelCheck
           ? " CHECK (channel IN ('swing', 'vibration'))"
           : '';
+  final waveformKindCheck =
+      includeWaveformKindCheck ? " CHECK (kind IN ('official', 'custom'))" : '';
   database.execute('''
     CREATE TABLE waveforms (
       id INTEGER NOT NULL PRIMARY KEY,
@@ -2276,7 +2354,7 @@ void _createCurrentControllerTables(
       duration_ms INTEGER NOT NULL DEFAULT 8000,
       signal_interval_ms INTEGER NOT NULL DEFAULT 200,
       signal_delay_ms INTEGER NOT NULL DEFAULT 0,
-      kind TEXT NOT NULL DEFAULT 'official',
+      kind TEXT NOT NULL DEFAULT 'official'$waveformKindCheck,
       official_key TEXT,
       content_revision INTEGER,
       is_built_in INTEGER NOT NULL DEFAULT 1,

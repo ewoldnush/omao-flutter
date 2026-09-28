@@ -113,7 +113,7 @@ class AppDatabase extends _$AppDatabase {
             await customStatement('DROP TABLE usage_logs_old');
           }
           // v8 → v9: 官方目录稳定身份与内容版本。
-          if (from < 9) {
+          if (from >= 6 && from < 9) {
             await _ensureV9WaveformSchema(m);
           }
           if (from < 11) {
@@ -195,10 +195,13 @@ class AppDatabase extends _$AppDatabase {
         hasCompatibleFavoriteSlots;
     final hasSupportedChannelChecks =
         await _hasSupportedChannelCheckConstraints();
+    final hasSupportedKindCheck = await _hasSupportedKindCheckConstraint();
     final hasSupportedKeyframeValueCheck =
         await _hasSupportedKeyframeValueCheckConstraint();
     final hasSupportedChecks =
-        hasSupportedChannelChecks && hasSupportedKeyframeValueCheck;
+        hasSupportedChannelChecks &&
+        hasSupportedKindCheck &&
+        hasSupportedKeyframeValueCheck;
     final mustRebuild = !hasCompatibleStructure || !hasSupportedChecks;
 
     if (mustRebuild) {
@@ -244,6 +247,7 @@ class AppDatabase extends _$AppDatabase {
     // point to a waveform in its own channel and use a supported page/index;
     // SQLite cannot express these business rules as constraints.
     await _removeUnsupportedWaveformsAndNormalizeFavoriteSlots();
+    await _normalizeUnsupportedWaveformKinds();
 
     // The application owns no controller-table triggers or explicit indexes
     // other than the official-key index below. Any such legacy object can
@@ -333,6 +337,23 @@ class AppDatabase extends _$AppDatabase {
             .toList();
     return valueConstraints.length == 1 &&
         valueConstraints.single == expectedConstraint;
+  }
+
+  Future<bool> _hasSupportedKindCheckConstraint() async {
+    const expectedConstraint = "CHECK(KINDIN('OFFICIAL','CUSTOM'))";
+    final row =
+        await customSelect(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'waveforms'",
+        ).getSingleOrNull();
+    final sql = row?.readNullable<String>('sql');
+    if (sql == null) return false;
+    final kindConstraints =
+        _extractCheckConstraints(sql)
+            .map(_normalizeCheckConstraint)
+            .where((constraint) => constraint.contains('KIND'))
+            .toList();
+    return kindConstraints.length == 1 &&
+        kindConstraints.single == expectedConstraint;
   }
 
   List<String> _extractCheckConstraints(String sql) {
@@ -612,6 +633,12 @@ class AppDatabase extends _$AppDatabase {
     final now = DateTime.now().millisecondsSinceEpoch;
     for (final row in snapshot.waveforms) {
       final id = row['id'] as int;
+      final originalKind = row['kind'];
+      final hasSupportedKind =
+          originalKind == 'official' || originalKind == 'custom';
+      final kind = hasSupportedKind ? originalKind : 'custom';
+      final preserveOfficialIdentity =
+          snapshot.preservesAllSupportedWaveforms && hasSupportedKind;
       await customStatement(
         'INSERT INTO waveforms '
         '(id, name, channel, duration_ms, signal_interval_ms, '
@@ -624,20 +651,14 @@ class AppDatabase extends _$AppDatabase {
           _intOrDefault(row['duration_ms'], 8000),
           _intOrDefault(row['signal_interval_ms'], 200),
           _intOrDefault(row['signal_delay_ms'], 0),
-          snapshot.preservesAllSupportedWaveforms && row['kind'] is String
-              ? row['kind']
-              : 'custom',
-          snapshot.preservesAllSupportedWaveforms &&
-                  row['official_key'] is String
+          kind,
+          preserveOfficialIdentity && row['official_key'] is String
               ? row['official_key']
               : null,
-          snapshot.preservesAllSupportedWaveforms &&
-                  row['content_revision'] is int
+          preserveOfficialIdentity && row['content_revision'] is int
               ? row['content_revision']
               : null,
-          snapshot.preservesAllSupportedWaveforms
-              ? _intOrDefault(row['is_built_in'], 1)
-              : 0,
+          preserveOfficialIdentity ? _intOrDefault(row['is_built_in'], 1) : 0,
           _intOrDefault(row['created_at'], now),
           _intOrDefault(row['updated_at'], now),
         ],
@@ -758,6 +779,20 @@ class AppDatabase extends _$AppDatabase {
     }
   }
 
+  Future<void> _normalizeUnsupportedWaveformKinds() async {
+    // `kind` became a closed enum in v14. An external writer can still have
+    // bypassed SQLite checks before this migration, so turn such rows into
+    // self-contained custom waveforms before the official-key index is used.
+    await customStatement('''
+      UPDATE waveforms
+      SET kind = 'custom',
+          official_key = NULL,
+          content_revision = NULL,
+          is_built_in = 0
+      WHERE kind IS NULL OR kind NOT IN ('official', 'custom')
+    ''');
+  }
+
   Future<void> _dropUnexpectedControllerTriggers() async {
     const tables = "'waveforms', 'waveform_keyframes', 'favorite_slots'";
     final triggers =
@@ -794,7 +829,16 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> _ensureV9WaveformSchema(Migrator migrator) async {
     final columns = await _waveformColumns();
-    await _addColumnIfMissing(migrator, columns, 'kind', waveforms.kind);
+    if (columns['kind'] == null) {
+      // v9 predates the v14 closed-enum CHECK. SQLite cannot reliably add the
+      // newer constrained column to arbitrary historical tables, so add the
+      // original v9 shape here and let the v14 repair rebuild it atomically.
+      await customStatement(
+        "ALTER TABLE waveforms ADD COLUMN kind TEXT NOT NULL DEFAULT 'official'",
+      );
+    } else {
+      await _addColumnIfMissing(migrator, columns, 'kind', waveforms.kind);
+    }
     await _addColumnIfMissing(
       migrator,
       columns,

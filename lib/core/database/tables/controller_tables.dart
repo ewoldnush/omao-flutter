@@ -9,7 +9,12 @@ class Waveforms extends Table {
   IntColumn get signalIntervalMs =>
       integer().withDefault(const Constant(200))();
   IntColumn get signalDelayMs => integer().withDefault(const Constant(0))();
-  TextColumn get kind => text().withDefault(const Constant('official'))();
+  TextColumn get kind =>
+      text()
+          .withDefault(const Constant('official'))
+          .customConstraint(
+            "NOT NULL DEFAULT 'official' CHECK (kind IN ('official', 'custom'))",
+          )();
   TextColumn get officialKey => text().nullable()();
   IntColumn get contentRevision => integer().nullable()();
   // Kept temporarily so existing on-device rows can migrate safely.
