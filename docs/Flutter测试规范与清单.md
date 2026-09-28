@@ -267,7 +267,6 @@ core.storage.media-path.legacy-resolves
 
 
 
-
 ### 2.3.2.1 数据库 - 官方预设波形更新
 
 - 已有 officialKey 官方预设更新
@@ -453,6 +452,8 @@ core.storage.media-path.legacy-resolves
 | `core.storage.user-database-write-coordinator.does-not-retry-non-retryable-sqlite-error` | action 抛出 `SQLITE_CONSTRAINT` 等非 busy/locked SQLite 错误时，协调器必须在首次尝试立即原样抛出，不进入退避；后续队列任务仍可执行 | Unit + 可控重试间隔 | ✅ | `test/core/storage/user_database_write_coordinator_test.dart` |
 | `core.storage.user-database-write-coordinator.invalidation-during-backoff-aborts-retry` | 首次 busy/locked 后正处于退避时 lease 失效，协调器不得发起下一次 action 尝试，必须以 `UserDatabaseWriteLeaseExpiredException` 结束 | Unit + 可控退避 Future | ✅ | 同上 |
 | `core.storage.user-database-write-coordinator.retry-exhaustion-includes-operation-diagnostics` | busy/locked 重试耗尽时，向调用方提供操作名、脱敏账号 hash、实际重试次数及原始 SQLite 错误；不得仅原样抛出缺少上下文的 SQLite 异常；用户存储层传入的 hash 必须稳定且不得为原始 userId | Unit + UserStorageService diagnostics | ✅ | `test/core/storage/user_database_write_coordinator_test.dart`、`test/core/storage/user_storage_service_test.dart` |
+| `core.storage.user-database-write-coordinator.real-sqlite-lock.retries-after-release` | 同一真实临时 SQLite 文件的独立连接持有 `BEGIN IMMEDIATE` 写锁时，协调器写入首次收到 busy/locked；锁释放后必须按退避重试并成功写入 | Storage integration + 临时文件 + 两个真实 SQLite 连接 | ✅ | `test/core/storage/user_database_write_coordinator_integration_test.dart` |
+| `core.storage.user-database-write-coordinator.real-sqlite-lock.exhaustion-reports-diagnostics` | 独立连接持续持有真实 SQLite 写锁超过重试上限时，协调器必须返回带操作名、账号 hash、重试次数及原始 busy/locked 错误的诊断异常，不得写入部分数据 | Storage integration + 临时文件 + 两个真实 SQLite 连接 | ✅ | 同上 |
 | `core.storage.user-purge.deletes-root` | 账号注销时 `UserStorageNotifier.clear(deleteCurrentUserData: true)` 删除对应用户根目录 | Service + 临时目录 | ✅ | 同上 |
 | `core.storage.user-root.stale-clear-target-cannot-delete-new-account` | A 捕获清理目标后切至 B，A 的延迟清理不得删除或卸载 B 的用户存储 | Service + 临时目录 | ✅ | 同上 |
 | `core.storage.user-root.clear-target-requires-session-resource-context` | 清理目标必须绑定冻结的 userId、generation、storage epoch 与 root；跨账号切换后拒绝执行 | Service + 临时目录 | ✅ | 同上 |
