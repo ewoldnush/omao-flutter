@@ -63,6 +63,9 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
   bool get isSessionPlaybackEnabled => _hasActiveSessionLease;
 
+  /// 对外暴露当前是否播放，避免跨 feature 直接读取 Notifier 的受保护 state。
+  bool get isPlaying => state.isPlaying;
+
   bool get _hasActiveSessionLease {
     final lease = _sessionLease;
     return _sessionPlaybackEnabled && lease != null && lease.isCurrent;
@@ -201,20 +204,14 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     await setRepeatMode(mode, persist: false);
   }
 
-  Future<void> playEntry(
-    AudioEntry entry, {
-    List<AudioEntry>? context,
-  }) async {
+  Future<void> playEntry(AudioEntry entry, {List<AudioEntry>? context}) async {
     if (_activeSessionLease == null) return;
     if (context != null) {
       await playCollectionEntry(entry, context: context, playlistTitle: '合集播放');
       return;
     }
 
-    await playAllEntry(
-      entry,
-      playlistTitle: '全部音频',
-    );
+    await playAllEntry(entry, playlistTitle: '全部音频');
   }
 
   Future<void> playAllEntry(

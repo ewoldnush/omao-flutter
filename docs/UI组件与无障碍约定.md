@@ -465,6 +465,12 @@ Semantics(
 
 ### 命名规范
 
+主页入口按信息架构分层命名：一级入口使用 `home.menu.<feature>`，二级页使用
+`exploration.menu.<feature>`。例如首页“设备控制”为
+`home.menu.controller`，首页“体感探索”为 `home.menu.exploration`；体感探索页内
+“沉浸播放”和“联动音声功能演示”分别为 `exploration.menu.resonance` 与
+`exploration.menu.linked-audio-demo`。不要继续为二级入口使用 `home.menu.*`。
+
 格式：**`feature.screen.control`**，全小写，`.` 分段，多词段用 kebab：
 
 ```

@@ -36,7 +36,7 @@ void main() {
       );
       final entryIds = await ResonanceSeed.seedEntries(container, count: 3);
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabAll);
 
       for (final id in entryIds) {
@@ -58,7 +58,7 @@ void main() {
         entryCount: 3,
       );
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.tapById(
         SemanticsIds.resonanceCollectionItemFor('${seeded.collectionId}'),
@@ -86,7 +86,7 @@ void main() {
         entryCount: 2,
       );
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
 
       await $.tapById(
@@ -114,7 +114,7 @@ void main() {
       // 不预置任何合集：这条要断言的是「从无到有」，留着旧数据反而看不出是新建的。
       await ResonanceSeed.clear(container);
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
 
       await $.tapById(SemanticsIds.resonanceCollectionCreate);
@@ -153,7 +153,7 @@ void main() {
         '${seeded.collectionId}',
       );
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.waitForSemanticsId(card);
 
@@ -210,7 +210,7 @@ void main() {
       final uids = await PlaylistSeed.seed(container, count: 3);
       expect(uids, hasLength(3));
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
 
       // 播放列表里有内容后 mini player 才从 idle 变为可交互
       await ResonanceActions.waitForMiniPlayerReady($, container);
@@ -258,7 +258,7 @@ void main() {
       );
       await PlaylistSeed.seed(container, count: 3);
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
 
       // 只要播放列表有当前项，封面就可点；不需要真的在播放。
       await ResonanceActions.waitForMiniPlayerReady($, container);
@@ -283,7 +283,7 @@ void main() {
       );
       await PlaylistSeed.seed(container, count: 3);
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await ResonanceActions.waitForMiniPlayerReady($, container);
       await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
       await $.waitForSemanticsId(SemanticsIds.resonancePlaylistRepeatMode);
@@ -349,7 +349,7 @@ void main() {
       final bravo = SemanticsIds.resonanceCollectionItemFor(ids[2]);
       final collections = [charlie, alpha, bravo];
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.waitForSemanticsId(charlie);
       await $.waitForSemanticsId(alpha);
@@ -391,7 +391,7 @@ void main() {
       final bravo = SemanticsIds.resonanceAudioItemFor(ids[2]);
       final all = [charlie, alpha, bravo];
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabAll);
       await $.waitForSemanticsId(charlie);
 
@@ -437,7 +437,7 @@ void main() {
       final bravo = SemanticsIds.resonanceAudioItemFor(seeded.entryIds[2]);
       final all = [charlie, alpha, bravo];
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.tapById(
         SemanticsIds.resonanceCollectionItemFor('${seeded.collectionId}'),
@@ -472,7 +472,7 @@ void main() {
     final bravo = SemanticsIds.resonanceAudioItemFor(ids[2]);
     final all = [charlie, alpha, bravo];
 
-    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.openResonanceFromHome();
     await $.tapById(SemanticsIds.resonanceTabAll);
     await $.waitForSemanticsId(charlie);
 
@@ -529,7 +529,7 @@ void main() {
       final bravo = SemanticsIds.resonanceAudioItemFor(seeded.entryIds[2]);
       final all = [charlie, alpha, bravo];
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.tapById(
         SemanticsIds.resonanceCollectionItemFor('${seeded.collectionId}'),
@@ -574,7 +574,7 @@ void main() {
         entryCount: 1,
       );
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.tapById(
         SemanticsIds.resonanceCollectionItemFor('${seeded.collectionId}'),
@@ -607,7 +607,7 @@ void main() {
       await _setRepeatModeForTest($, container, RepeatMode.single);
       await _startPlaylistItem($, container, solePlayingUid);
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerPlaylist);
       await $.tapById(SemanticsIds.resonanceMiniPlayerPlaylist);
       await $.tapById(SemanticsIds.resonancePlaylistRemoveFor(soleOtherUid));
@@ -724,7 +724,7 @@ void main() {
         await _startPlaylistItem($, container, currentUid);
 
         if (!playerScreenOpen) {
-          await $.tapById(SemanticsIds.homeMenuResonance);
+          await $.openResonanceFromHome();
           await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
           await $.waitForSemanticsId(SemanticsIds.resonancePlayerNext);
           playerScreenOpen = true;
@@ -760,7 +760,7 @@ void main() {
         await _startPlaylistItem($, container, lastUid);
 
         if (!playerScreenOpen) {
-          await $.tapById(SemanticsIds.homeMenuResonance);
+          await $.openResonanceFromHome();
           await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
           await $.waitForSemanticsId(SemanticsIds.resonancePlayerNext);
           playerScreenOpen = true;
@@ -849,7 +849,7 @@ void main() {
       final first = SemanticsIds.resonanceAudioItemFor(ids[0]);
       final second = SemanticsIds.resonanceAudioItemFor(ids[1]);
 
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabAll);
       await $.waitForSemanticsId(first);
 

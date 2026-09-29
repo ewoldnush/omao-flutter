@@ -35,9 +35,11 @@ abstract final class SemanticsIds {
 
   // --- home ---
   static const homeAvatar = 'home.avatar';
-  static const homeMenuResonance = 'home.menu.resonance';
   static const homeMenuController = 'home.menu.controller';
-  static const homeMenuStory = 'home.menu.story';
+  static const homeMenuExploration = 'home.menu.exploration';
+  static const explorationMenuResonance = 'exploration.menu.resonance';
+  static const explorationMenuLinkedAudioDemo =
+      'exploration.menu.linked-audio-demo';
 
   // --- profile ---
   static const profileAccountSecurity = 'profile.account-security';
@@ -268,8 +270,10 @@ abstract final class SemanticsIds {
     tabHome,
     tabMessage,
     tabProfile,
-    homeMenuResonance,
     homeMenuController,
+    homeMenuExploration,
+    explorationMenuResonance,
+    explorationMenuLinkedAudioDemo,
     profileAccountSecurity,
     profileFeedback,
     profileFeedbackInput,

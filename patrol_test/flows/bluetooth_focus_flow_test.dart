@@ -500,7 +500,7 @@ Future<void> _returnToHomeFromController(
     SemanticsIds.controllerScreenBack,
   );
   await $.tapById(SemanticsIds.controllerScreenBack);
-  await $.waitForSemanticsId(SemanticsIds.homeMenuResonance);
+  await $.waitForSemanticsId(SemanticsIds.homeMenuExploration);
 }
 
 Future<void> _openPlayablePlayer(
@@ -537,14 +537,14 @@ Future<void> _openPlayablePlayer(
     reason: '测试前置：用于进入设备控制面板的音频未开始播放',
   );
 
-  await $.tapById(SemanticsIds.homeMenuResonance);
+  await $.openResonanceFromHome();
   await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerOpen);
   await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
   await $.waitForSemanticsId(SemanticsIds.resonancePlayerDevicePanelToggle);
 }
 
 Future<void> _openExistingPlayer(PatrolIntegrationTester $) async {
-  await $.tapById(SemanticsIds.homeMenuResonance);
+  await $.openResonanceFromHome();
   await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerOpen);
   await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
   await $.waitForSemanticsId(SemanticsIds.resonancePlayerDevicePanelToggle);

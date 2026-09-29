@@ -38,6 +38,24 @@ void main() {
     await harness.dispose(tester);
   });
 
+  testWidgets('core.router.exploration.opens-for-authenticated-user', (
+    tester,
+  ) async {
+    final harness = _RouterHarness(
+      user: const User(id: '7', phone: '13800138000'),
+    );
+    await tester.pumpWidget(harness.widget);
+
+    harness.router.go('/exploration');
+    await tester.pump();
+
+    expect(
+      harness.router.routerDelegate.currentConfiguration.uri.path,
+      '/exploration',
+    );
+    await harness.dispose(tester);
+  });
+
   testWidgets('core.router.auth-exception.allows-register-and-legal-pages', (
     tester,
   ) async {
@@ -84,9 +102,11 @@ void main() {
 
 class _RouterHarness {
   _RouterHarness({required User? user}) {
-    app = TestAppHarness(overrides: [
-      authNotifierProvider.overrideWith(() => _FixedAuthNotifier(user)),
-    ]);
+    app = TestAppHarness(
+      overrides: [
+        authNotifierProvider.overrideWith(() => _FixedAuthNotifier(user)),
+      ],
+    );
     container = app.container;
     container.listen<GoRouter>(appRouterProvider, (_, __) {});
     router = container.read(appRouterProvider);

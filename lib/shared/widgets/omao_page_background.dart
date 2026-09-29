@@ -9,7 +9,7 @@ class OmaoPageBackground extends StatelessWidget {
   const OmaoPageBackground({super.key, required this.child});
 
   static const _designWidth = 393.0;
-  static const _backgroundAsset = 'assets/figma/home/home_bg.png';
+  static const _backgroundAsset = 'assets/figma/background/home_bg.png';
 
   final Widget child;
 
@@ -64,7 +64,6 @@ class _OmaoBackdrop extends StatelessWidget {
                         OmaoPageBackground._backgroundAsset,
                         fit: BoxFit.cover,
                         alignment: Alignment.topCenter,
-                        filterQuality: FilterQuality.high,
                       ),
                     ),
                     Positioned(

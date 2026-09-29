@@ -148,7 +148,7 @@ class AuthBackground extends StatelessWidget {
   final bool heroMode;
   final bool showWatermark;
 
-  static const _backgroundAsset = 'assets/figma/home/home_bg.png';
+  static const _backgroundAsset = 'assets/figma/background/home_bg.png';
 
   @override
   Widget build(BuildContext context) {
@@ -182,12 +182,11 @@ class AuthBackground extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          const Positioned.fill(
-            child: Image(
-              image: AssetImage(_backgroundAsset),
+          Positioned.fill(
+            child: Image.asset(
+              _backgroundAsset,
               fit: BoxFit.cover,
               alignment: Alignment.topCenter,
-              filterQuality: FilterQuality.high,
             ),
           ),
           Positioned(
@@ -537,9 +536,7 @@ class AuthPrimaryButton extends StatelessWidget {
                   canTap
                       ? [
                         BoxShadow(
-                          color: const Color(
-                            0xFF7B5EDB,
-                          ).withValues(alpha: 0.3),
+                          color: const Color(0xFF7B5EDB).withValues(alpha: 0.3),
                           blurRadius: 24,
                           offset: const Offset(0, 10),
                         ),
@@ -601,7 +598,11 @@ class AuthClearButton extends StatelessWidget {
               color: const Color(0xFF9893A6).withValues(alpha: 0.9),
               shape: BoxShape.circle,
             ),
-            child: AppIcons.icon(AppIcons.close2, size: 12, color: Colors.white),
+            child: AppIcons.icon(
+              AppIcons.close2,
+              size: 12,
+              color: Colors.white,
+            ),
           ),
         ),
       ),

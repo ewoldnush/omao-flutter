@@ -204,7 +204,7 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
 | 底部 Tab 切换 | 断言 `tab.home` / `tab.message` / `tab.profile` 存在；依次点击消息、我的，再切回主页 | `homepage.tab.01` | ✅ | 无 | 初始 `tab.home.selected=true`；点击后消息/我的的 `selected` 正确流转；最后主页 Tab 恢复选中 | `semantics/home_tab_semantics_test.dart` |
-| 主页菜单入口 | 断言主页「共振」和「控制器」两个入口存在 | `homepage.tab.02` | ✅ | 无 | `home.menu.resonance`、`home.menu.controller` 均可见 | 同上 |
+| 主页与体感探索菜单入口 | 断言主页“设备控制”和“体感探索”两个一级入口存在；进入体感探索后断言其两个二级入口 | `homepage.tab.02` | ✅ | 无 | `home.menu.controller`、`home.menu.exploration`、`exploration.menu.resonance`、`exploration.menu.linked-audio-demo` 均可见 | 同上 |
 
 ---
 
@@ -298,7 +298,7 @@ identifier 查找，以及真实 App 的主页/登录页两个关键入口。注
 
 | <div style="min-width: 140px;">页面/组件</div> | 操作内容 | 用例 | 状态 | 所需数据 | 通过条件 | 文件 |
 |---|---|---|---|---|---|---|
-| 主页 → 共振页 | 点主页「共振」菜单 → 等排序按钮出现 | `resonance.basic.01` | ✅ | 无 | `resonance.sort` 出现，以此确认已落在共振页 | `semantics/resonance_semantics_test.dart` |
+| 主页 → 体感探索 → 共振页 | 点主页“体感探索”后点“沉浸播放” → 等排序按钮出现 | `resonance.basic.01` | ✅ | 无 | `resonance.sort` 出现，以此确认已落在共振页 | `semantics/resonance_semantics_test.dart` |
 | 排序面板开合 | 点排序按钮 → 等「完成」出现 → 点「完成」 | `resonance.basic.02` | ✅ | 无 | 排序按钮回来、「完成」**消失**。一开一合都验，只验开则关不掉也发现不了 | 同上 |
 | 返回主页 | 进共振页 → 点头栏 `common.back` | `resonance.basic.03` | ✅ | 无 | 主页菜单入口回来、`resonance.sort` 消失。判据取**主页专有**的菜单入口而非底部 Tab——Tab 在共振页也在，拿它判断的话「压根没返回」也会通过 | 同上 |
 | 收起排序面板 | 开排序面板 → 点屏幕左上角空白处 | `resonance.basic.04` | ✅ | 无 | 面板关闭、排序按钮回来。与「点完成」是两条独立路径：barrier 关闭走 Navigator pop，不经过面板自己的按钮回调 | 同上 |

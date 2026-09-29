@@ -18,7 +18,7 @@ void main() {
     'resonance.basic.01: resonance screen reachable from home menu',
     ($) async {
       await PatrolAppLauncher.launchHome($);
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
 
       await $.waitForSemanticsId(SemanticsIds.resonanceSort);
     },
@@ -27,7 +27,7 @@ void main() {
 
   patrolTest('resonance.basic.02: sort sheet opens and closes', ($) async {
     await PatrolAppLauncher.launchHome($);
-    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.openResonanceFromHome();
 
     await $.tapById(SemanticsIds.resonanceSort);
     await $.waitForSemanticsId(SemanticsIds.resonanceSortDone);
@@ -39,14 +39,14 @@ void main() {
 
   patrolTest('resonance.basic.03: back button returns to home', ($) async {
     await PatrolAppLauncher.launchHome($);
-    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.openResonanceFromHome();
     await $.waitForSemanticsId(SemanticsIds.resonanceSort);
 
     await $.tapById(SemanticsIds.commonBack);
 
     // 回到主页的判据取主页专有的菜单入口，而不是底部 Tab——Tab 在共振页也在，
     // 拿它判断的话「压根没返回」也会通过。
-    await $.waitForSemanticsId(SemanticsIds.homeMenuResonance);
+    await $.waitForSemanticsId(SemanticsIds.homeMenuExploration);
     $.expectSemanticsIdAbsent(SemanticsIds.resonanceSort);
   }, skip: skipUnlessHome);
 
@@ -58,7 +58,7 @@ void main() {
     'resonance.basic.04: tapping outside dismisses the sort sheet',
     ($) async {
       await PatrolAppLauncher.launchHome($);
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
 
       await $.tapById(SemanticsIds.resonanceSort);
       await $.waitForSemanticsId(SemanticsIds.resonanceSortDone);
@@ -78,7 +78,7 @@ void main() {
     'resonance.basic.05: collection tab swaps the tab-specific controls',
     ($) async {
       await PatrolTestContext.startHome($, caseId: 'resonance.basic.05');
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.waitForSemanticsId(SemanticsIds.resonanceImportEntry);
 
       await $.tapById(SemanticsIds.resonanceTabCollection);
@@ -104,7 +104,7 @@ void main() {
     'resonance.basic.06: sort sheet works on the collection tab',
     ($) async {
       await PatrolTestContext.startHome($, caseId: 'resonance.basic.06');
-      await $.tapById(SemanticsIds.homeMenuResonance);
+      await $.openResonanceFromHome();
       await $.tapById(SemanticsIds.resonanceTabCollection);
       await $.waitForSemanticsId(SemanticsIds.resonanceCollectionCreate);
 

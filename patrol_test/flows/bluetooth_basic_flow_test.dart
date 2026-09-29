@@ -266,7 +266,7 @@ Future<({Waveform swing, Waveform vibration})> _seedPresetCandidates(
 }
 
 Future<void> _openExpandedDevicePanel(PatrolIntegrationTester $) async {
-  await $.tapById(SemanticsIds.homeMenuResonance);
+  await $.openResonanceFromHome();
   await $.waitForSemanticsId(SemanticsIds.resonanceMiniPlayerOpen);
   await $.tapById(SemanticsIds.resonanceMiniPlayerOpen);
   await $.waitForSemanticsId(SemanticsIds.resonancePlayerDevicePanelToggle);

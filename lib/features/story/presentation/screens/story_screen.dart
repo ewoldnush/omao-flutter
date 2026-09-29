@@ -164,62 +164,72 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     // 所有业务由 Unity 渲染；此页面只在启动期/失败态显示覆盖层
     return Scaffold(
       backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Center(
-          child: _checkingGate || _launching
-              ? const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(color: Colors.white),
-                    SizedBox(height: 16),
-                    Text(
-                      '正在加载剧情…',
-                      style: TextStyle(color: Colors.white, fontSize: 14),
-                    ),
-                  ],
-                )
-              : _errorText != null
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Column(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            'assets/figma/background/story_entrance_bg.png',
+            fit: BoxFit.cover,
+          ),
+          SafeArea(
+            child: Center(
+              child:
+                  _checkingGate || _launching
+                      ? const Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          CircularProgressIndicator(color: Colors.white),
+                          SizedBox(height: 16),
                           Text(
-                            _errorText!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              height: 1.5,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              TextButton(
-                                onPressed: () {
-                                  if (context.mounted && context.canPop()) {
-                                    context.pop();
-                                  }
-                                },
-                                child: const Text(
-                                  '返回',
-                                  style: TextStyle(color: Colors.white70),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              ElevatedButton(
-                                onPressed: () => unawaited(_launch()),
-                                child: const Text('重试'),
-                              ),
-                            ],
+                            '正在加载剧情…',
+                            style: TextStyle(color: Colors.white, fontSize: 14),
                           ),
                         ],
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-        ),
+                      )
+                      : _errorText != null
+                      ? Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _errorText!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                height: 1.5,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                TextButton(
+                                  onPressed: () {
+                                    if (context.mounted && context.canPop()) {
+                                      context.pop();
+                                    }
+                                  },
+                                  child: const Text(
+                                    '返回',
+                                    style: TextStyle(color: Colors.white70),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                ElevatedButton(
+                                  onPressed: () => unawaited(_launch()),
+                                  child: const Text('重试'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      )
+                      : const SizedBox.shrink(),
+            ),
+          ),
+        ],
       ),
     );
   }

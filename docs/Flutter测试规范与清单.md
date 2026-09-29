@@ -154,6 +154,7 @@ core.storage.media-path.legacy-resolves
 | `core.diagnostics.error-log.disabled-does-not-install-reporting` | 未设置 `OMAO_ENABLE_CLIENT_ERROR_LOGS=true` 时不安装全局上报 handler、不创建错误日志网络请求；开启后才注册 handler | Service + feature-gate seam | ✅ | `test/core/error/client_error_reporter_test.dart` |
 | `core.diagnostics.error-log.uncaught-errors-report-without-blocking-ui` | Flutter 框架异常、平台未捕获异常和 Zone 未捕获异常均交由上报器处理，同时保持原有错误呈现；上报 Future 不阻塞 UI | Service + fake reporter | ✅ | `test/core/error/client_error_reporter_test.dart` |
 | `core.router.startup.resolves-route` | 登录态变化后，受保护页、认证页和注册/协议/隐私例外进入预期 Flutter 路由 | Router/Widget + Riverpod harness | ✅ | `test/core/router/app_router_test.dart` |
+| `core.router.exploration.opens-for-authenticated-user` | 已登录用户访问 `/exploration` 时保持在体感探索路由，不被认证重定向拦截 | Router/Widget + Riverpod harness | ✅ | 同上 |
 | `core.router.unknown-in-app.retains-current-route` | App 内部导航到非法或不存在的路由时，保留当前有效页面，不进入默认错误页 | Router/Widget + Riverpod harness | ✅ | 同上 |
 | `core.startup.unity-prewarm.degrades-silently` | Unity 启动预热失败后静默降级，不阻断登录/主页流程，也不对未进入剧情的用户显示错误 | Widget + mock channel | ✅ | `test/core/startup/startup_failure_recovery_test.dart` |
 | `core.startup.failure.retries-do-not-repeat-unity-initialization` | 同一启动会话重复请求 Unity 预热时复用首次 Future；成功或失败后都不重复调用原生初始化 | Service | ✅ | `test/core/startup/startup_bootstrap_test.dart` |
@@ -679,6 +680,12 @@ core.storage.media-path.legacy-resolves
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `home.message-count.reflects-unread` | 首页未读角标与消息仓库的未读数量同步更新 | Provider/Widget | ✅ | `test/features/home/home_state_test.dart` |
+| `home.menu.renders-two-top-level-entries` | 首页仅暴露“设备控制”和“体感探索”两个一级入口的稳定语义锚点；旧三入口文案不再出现 | Widget + Provider override | ✅ | `test/features/home/presentation/home_navigation_test.dart` |
+| `home.controller.opens-controller` | 点击“设备控制”后进入控制器路由目标 | Widget + Router + Provider override | ✅ | 同上 |
+| `home.exploration.opens-exploration` | 点击“体感探索”后进入体感探索二级页 | Widget + Router + Provider override | ✅ | 同上 |
+| `exploration.menu.renders-two-child-entries` | 体感探索页展示“沉浸播放”和“联动音声功能演示”两个二级入口的稳定语义锚点 | Widget | ✅ | 同上 |
+| `exploration.resonance.opens-resonance` | 点击“沉浸播放”后进入共鸣路由目标 | Widget + Router | ✅ | 同上 |
+| `exploration.linked-audio-demo.opens-story` | 实名认证和设备历史均通过时，点击“联动音声功能演示”后进入剧情路由目标 | Widget + Router + fake Auth/Provider | ✅ | 同上 |
 | `message.list.empty-renders-empty-state` | 消息为空时展示空态，非空时不误展示空态 | Widget | ✅ | `test/features/message/message_list_test.dart` |
 | `message.mark-read.persists` | 单条消息标记已读后数据库记录和未读计数同步改变 | Repository + 内存 Drift | ✅ | `test/features/message/message_repository_test.dart` |
 | `message.mark-all.clears-unread-count` | 全部已读后所有行状态更新且未读计数归零，消息不被删除 | Repository + 内存 Drift | ✅ | 同上 |

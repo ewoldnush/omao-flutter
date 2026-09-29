@@ -487,7 +487,7 @@ class ProfileScreen extends ConsumerWidget {
 class _ProfileAssets {
   const _ProfileAssets._();
 
-  static const background = 'assets/figma/home/home_bg.png';
+  static const background = 'assets/figma/background/home_bg.png';
 }
 
 class _ProfileBackdrop extends StatelessWidget {
@@ -524,7 +524,6 @@ class _ProfileBackdrop extends StatelessWidget {
                     _ProfileAssets.background,
                     fit: BoxFit.cover,
                     alignment: Alignment.topCenter,
-                    filterQuality: FilterQuality.high,
                   ),
                 ),
                 Positioned(

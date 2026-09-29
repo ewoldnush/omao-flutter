@@ -4,6 +4,7 @@ class RouteNames {
 
   static const startup = 'startup';
   static const home = 'home';
+  static const sensoryExploration = 'sensory-exploration';
   static const login = 'login';
   static const passwordLogin = 'password-login';
   static const register = 'register';

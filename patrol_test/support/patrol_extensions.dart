@@ -4,6 +4,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
+import 'semantics_ids.dart';
+
 /// Patrol 测试常用扩展：`bySemanticsIdentifier` 等待与点击。
 extension PatrolSemanticsExtensions on PatrolIntegrationTester {
   Finder semanticsId(String identifier) =>
@@ -23,6 +25,17 @@ extension PatrolSemanticsExtensions on PatrolIntegrationTester {
     Duration timeout = const Duration(seconds: 30),
   }) async {
     await tap(semanticsId(identifier), visibleTimeout: timeout);
+  }
+
+  /// 按照当前信息架构从首页打开共鸣页。
+  ///
+  /// 共鸣已收纳到「体感探索」下，统一收口可避免各业务流程重新写两次
+  /// 页面跳转，也让入口层级变更只影响这一处测试操作。
+  Future<void> openResonanceFromHome({
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    await tapById(SemanticsIds.homeMenuExploration, timeout: timeout);
+    await tapById(SemanticsIds.explorationMenuResonance, timeout: timeout);
   }
 
   /// 等待并长按 [identifier]。
@@ -213,9 +226,7 @@ extension PatrolSemanticsExtensions on PatrolIntegrationTester {
     // 调用方若已经精确传入 Scrollable，必须直接使用它。此前先搜索后代会在
     // 控制器页的纵向 SingleChildScrollView 中误取到波形 PageView 的横向
     // Scrollable，导致「滚到目标」实际只在波形页内尝试滚动。
-    if (container
-        .evaluate()
-        .any((element) => element.widget is Scrollable)) {
+    if (container.evaluate().any((element) => element.widget is Scrollable)) {
       return container;
     }
 

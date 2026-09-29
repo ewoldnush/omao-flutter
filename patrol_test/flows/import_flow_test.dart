@@ -30,7 +30,7 @@ void main() {
   ///
   /// 导入入口先弹说明书，确认后才 push 导入页，这是真实的产品前置。
   Future<void> openImportSource(PatrolIntegrationTester $) async {
-    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.openResonanceFromHome();
     await $.tapById(SemanticsIds.resonanceImportEntry);
     await $.tapById(SemanticsIds.resonanceImportInstructionConfirm);
     await $.waitForSemanticsId(SemanticsIds.resonanceImportSourceFiles);

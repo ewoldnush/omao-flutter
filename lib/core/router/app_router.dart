@@ -20,6 +20,7 @@ import '../../features/controller/presentation/screens/controller_entry_screen.d
 import '../../features/controller/presentation/screens/new_waveform_screen.dart';
 // import '../../features/controller/presentation/screens/waveform_editor_screen.dart';
 import '../../features/home/presentation/screens/home_screen.dart';
+import '../../features/home/presentation/screens/sensory_exploration_screen.dart';
 import '../../features/message/presentation/screens/message_detail_screen.dart';
 import '../../features/profile/presentation/screens/account_security_screen.dart';
 import '../../features/profile/presentation/screens/app_info_screen.dart';
@@ -73,6 +74,11 @@ GoRouter appRouter(Ref ref) {
         path: '/',
         name: RouteNames.home,
         builder: (context, state) => const HomeScreen(),
+      ),
+      GoRoute(
+        path: '/exploration',
+        name: RouteNames.sensoryExploration,
+        builder: (context, state) => const SensoryExplorationScreen(),
       ),
       GoRoute(
         path: '/login',

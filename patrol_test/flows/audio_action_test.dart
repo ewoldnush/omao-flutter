@@ -46,7 +46,7 @@ void main() {
       titles: titles,
     );
 
-    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.openResonanceFromHome();
     await $.tapById(SemanticsIds.resonanceTabAll);
     await $.waitForSemanticsId(
       SemanticsIds.resonanceAudioItemFor(
@@ -87,7 +87,7 @@ void main() {
       await ResonanceSeed.addCollection(container, title: title);
     }
 
-    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.openResonanceFromHome();
     await $.tapById(SemanticsIds.resonanceTabCollection);
     await $.tapById(SemanticsIds.resonanceCollectionItemFor('$collectionId'));
     await $.waitForSemanticsId(

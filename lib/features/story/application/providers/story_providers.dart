@@ -53,6 +53,13 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final bleConnectionManager = ref.watch(bleConnectionManagerProvider);
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
+  // StoryBridgeService 会跨越 Unity 切换与认证/设备校验等异步边界存活。
+  // 这些边界可能使本 provider 的依赖失效；回调中再使用 [ref] 会触发
+  // Riverpod 的 `_didChangeDependency` 断言。因此在构建时捕获需要写入的
+  // notifier，后续长生命周期回调不得再读取本 provider 的 ref。
+  final unitySurfaceVisibility = ref.read(unitySurfaceVisibleProvider.notifier);
+  final playerStateNotifier = ref.read(playerStateNotifierProvider.notifier);
+  final signalModeNotifier = ref.read(signalModeNotifierProvider.notifier);
 
   late final StoryBridgeService service;
 
@@ -145,7 +152,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
         'ts=${DateTime.now().toIso8601String()}',
       );
       await pageSwitcher.showUnity();
-      ref.read(unitySurfaceVisibleProvider.notifier).state = true;
+      unitySurfaceVisibility.state = true;
       service.onUnitySurfaceShown();
       AppLogger().info(
         '[BT-Sync] showUnity switchToUnity done visit=${service.unityVisitCount} '
@@ -162,7 +169,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
         'ts=${DateTime.now().toIso8601String()}',
       );
       await pageSwitcher.showFlutter();
-      ref.read(unitySurfaceVisibleProvider.notifier).state = false;
+      unitySurfaceVisibility.state = false;
       AppLogger().info(
         '[BT-Sync] showFlutter done visit=${service.unityVisitCount} '
         'flutterBluetoothEnabled=${service.bluetoothEnabled} '
@@ -174,14 +181,11 @@ StoryBridgeService storyBridgeService(Ref ref) {
     storyRepository: storyRepository,
     signalArbitrator: signalArbitrator,
     pauseResonancePlayback: () async {
-      final playerState = ref.read(playerStateNotifierProvider);
-      if (!playerState.isPlaying) return;
-      await ref.read(playerStateNotifierProvider.notifier).pause();
+      if (!playerStateNotifier.isPlaying) return;
+      await playerStateNotifier.pause();
     },
-    enterStoryControl:
-        () => ref.read(signalModeNotifierProvider.notifier).enterStoryControl(),
-    exitStoryControl:
-        () => ref.read(signalModeNotifierProvider.notifier).exitStoryControl(),
+    enterStoryControl: () => signalModeNotifier.enterStoryControl(),
+    exitStoryControl: () => signalModeNotifier.exitStoryControl(),
     invalidateStoryProgress:
         (characterId, storyId) => ref.invalidate(
           storyProgressProvider(characterId: characterId, storyId: storyId),
@@ -191,8 +195,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
     onAfterUnityShown:
         () => prepareBluetoothForUnity(reason: 'onAfterUnityShown'),
     onUnitySurfaceVisibilityChanged:
-        (visible) =>
-            ref.read(unitySurfaceVisibleProvider.notifier).state = visible,
+        (visible) => unitySurfaceVisibility.state = visible,
   );
 
   Future<void> syncBluetoothState(BleConnectionState state) {

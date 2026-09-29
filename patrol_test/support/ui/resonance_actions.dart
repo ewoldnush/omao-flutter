@@ -20,7 +20,7 @@ abstract final class ResonanceActions {
     Iterable<ResolvedFixture> fixtures = const [],
   }) async {
     final container = context.container;
-    await $.tapById(SemanticsIds.homeMenuResonance);
+    await $.openResonanceFromHome();
     final entry = SemanticsIds.resonanceAudioItemFor(entryId);
     await $.waitForSemanticsId(entry);
     final before = FailureSnapshot.topVisibleTexts();

@@ -38,12 +38,19 @@ void main() {
   );
 
   patrolTest(
-    'homepage.tab.02: home menu entries are present',
+    'homepage.tab.02: home and exploration menu entries are present',
     ($) async {
       await PatrolAppLauncher.launchHome($);
 
-      $.expectSemanticsIdVisible(SemanticsIds.homeMenuResonance);
+      $.expectSemanticsIdVisible(SemanticsIds.homeMenuExploration);
       $.expectSemanticsIdVisible(SemanticsIds.homeMenuController);
+
+      await $.tapById(SemanticsIds.homeMenuExploration);
+      $.expectSemanticsIdVisible(SemanticsIds.explorationMenuResonance);
+      $.expectSemanticsIdVisible(SemanticsIds.explorationMenuLinkedAudioDemo);
+
+      await $.tapById(SemanticsIds.commonBack);
+      $.expectSemanticsIdVisible(SemanticsIds.homeMenuExploration);
     },
     skip: skipUnlessHome,
   );

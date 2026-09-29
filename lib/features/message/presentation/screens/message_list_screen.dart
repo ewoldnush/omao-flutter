@@ -286,7 +286,7 @@ class _MessageListScreenState extends ConsumerState<MessageListScreen> {
 class _MessageAssets {
   const _MessageAssets._();
 
-  static const background = 'assets/figma/home/home_bg.png';
+  static const background = 'assets/figma/background/home_bg.png';
 }
 
 class _MessageBackdrop extends StatelessWidget {
@@ -323,7 +323,6 @@ class _MessageBackdrop extends StatelessWidget {
                     _MessageAssets.background,
                     fit: BoxFit.cover,
                     alignment: Alignment.topCenter,
-                    filterQuality: FilterQuality.high,
                   ),
                 ),
                 Positioned(

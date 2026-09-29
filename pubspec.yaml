@@ -112,6 +112,7 @@ flutter:
     - assets/legal/
     - assets/avatars/
     - assets/figma/auth/
+    - assets/figma/background/
     - assets/figma/components/
     - assets/figma/components/home_menu/
     - assets/figma/components/tab_bar/
