@@ -5,6 +5,7 @@ import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/unity_message.dart';
+import '../../../../core/session/session_lifecycle.dart';
 import '../../domain/models/story_catalog.dart';
 import '../../domain/models/story_checkpoint.dart';
 import '../../domain/models/story_progress.dart';
@@ -27,6 +28,8 @@ class StoryBridgeService {
     required void Function(String storyId) invalidateStoryCheckpoints,
     Future<void> Function()? onAfterUnityShown,
     void Function(bool visible)? onUnitySurfaceVisibilityChanged,
+    SessionLifecycle? sessionLifecycle,
+    bool listenToUnityMessages = true,
   }) : _sendToUnity = sendToUnity,
        _showUnity = showUnity,
        _showFlutter = showFlutter,
@@ -39,17 +42,20 @@ class StoryBridgeService {
        _invalidateStoryProgress = invalidateStoryProgress,
        _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
        _onAfterUnityShown = onAfterUnityShown,
-       _onUnitySurfaceVisibilityChanged = onUnitySurfaceVisibilityChanged {
-    _unitySubscription = unityMessages.listen(
-      handleUnityMessage,
-      onError: (Object error, StackTrace stackTrace) {
-        AppLogger().error(
-          '[Story] unity message stream error',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      },
-    );
+       _onUnitySurfaceVisibilityChanged = onUnitySurfaceVisibilityChanged,
+       _sessionLifecycle = sessionLifecycle {
+    if (listenToUnityMessages) {
+      _unitySubscription = unityMessages.listen(
+        handleUnityMessage,
+        onError: (Object error, StackTrace stackTrace) {
+          AppLogger().error(
+            '[Story] unity message stream error',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        },
+      );
+    }
   }
 
   final Future<void> Function(UnityMessage message) _sendToUnity;
@@ -66,8 +72,9 @@ class StoryBridgeService {
   final void Function(String storyId) _invalidateStoryCheckpoints;
   final Future<void> Function()? _onAfterUnityShown;
   final void Function(bool visible)? _onUnitySurfaceVisibilityChanged;
+  final SessionLifecycle? _sessionLifecycle;
 
-  late final StreamSubscription<UnityMessage> _unitySubscription;
+  StreamSubscription<UnityMessage>? _unitySubscription;
 
   _StorySession? _activeSession;
   Future<void>? _exitInFlight;
@@ -108,6 +115,21 @@ class StoryBridgeService {
   }
 
   int _unityVisitCount = 0;
+  int? _configProgressPublishedVisit;
+  int _progressPublishEpoch = 0;
+
+  /// Invalidates all account-scoped progress publishing continuations.
+  ///
+  /// The account lifecycle invalidates its [SessionLease] independently. This
+  /// epoch also covers an in-flight Unity visit that must stop publishing
+  /// before its next asynchronous continuation.
+  void invalidateUserProgressPublishing({required String reason}) {
+    _progressPublishEpoch += 1;
+    AppLogger().info(
+      '[StorySync] invalidate progress publishing reason=$reason '
+      'visit=$_unityVisitCount epoch=$_progressPublishEpoch',
+    );
+  }
 
   Future<void> prepareEngine() => _initUnityEngine();
 
@@ -289,10 +311,14 @@ class StoryBridgeService {
     final targetStoryId = storyId ?? _activeSession?.storyId;
     if (targetStoryId == null) return;
 
+    final guard = _captureProgressPublishGuard();
+    if (guard == null) return;
     final checkpoints = await _storyRepository.getCheckpoints(targetStoryId);
+    if (!_isProgressPublishGuardCurrent(guard)) return;
     await _sendUserProgressPayload(
       storyId: targetStoryId,
       checkpoints: checkpoints,
+      guard: guard,
     );
   }
 
@@ -300,12 +326,15 @@ class StoryBridgeService {
   ///
   /// [storyId] 为空时遍历 [StoryCatalog.entries]；有活跃剧情会话时仅推当前章。
   Future<void> publishMenuUserProgressToUnity({String? storyId}) async {
+    final guard = _captureProgressPublishGuard();
+    if (guard == null) return;
     final sessionStoryId = _activeSession?.storyId;
     if (sessionStoryId != null && sessionStoryId.isNotEmpty) {
       await _publishStoryProgressToUnity(
         storyId: sessionStoryId,
         unityStoryId: _activeSession?.unityStoryId,
         characterId: _activeSession?.characterId,
+        guard: guard,
       );
       return;
     }
@@ -316,15 +345,18 @@ class StoryBridgeService {
         storyId: matched?.storyId ?? storyId,
         unityStoryId: matched?.unityStoryId,
         characterId: matched?.characterId,
+        guard: guard,
       );
       return;
     }
 
     for (final entry in StoryCatalog.entries) {
+      if (!_isProgressPublishGuardCurrent(guard)) return;
       await _publishStoryProgressToUnity(
         storyId: entry.storyId,
         unityStoryId: entry.unityStoryId,
         characterId: entry.characterId,
+        guard: guard,
       );
     }
   }
@@ -333,6 +365,7 @@ class StoryBridgeService {
     required String storyId,
     int? unityStoryId,
     String? characterId,
+    required _ProgressPublishGuard guard,
   }) async {
     try {
       await _storyRepository.syncStoryProgressFromServer(storyId);
@@ -344,13 +377,16 @@ class StoryBridgeService {
       );
       AppLogger().debug('[Story] userProgress sync stackTrace: $stackTrace');
     }
+    if (!_isProgressPublishGuardCurrent(guard)) return;
 
     final checkpoints = await _storyRepository.getCheckpoints(storyId);
+    if (!_isProgressPublishGuardCurrent(guard)) return;
     await _sendUserProgressPayload(
       storyId: storyId,
       unityStoryId: unityStoryId,
       characterId: characterId,
       checkpoints: checkpoints,
+      guard: guard,
     );
   }
 
@@ -390,6 +426,7 @@ class StoryBridgeService {
       storyId: storyId,
       unityStoryId: unityStoryId,
       checkpoints: checkpoints,
+      guard: _captureProgressPublishGuard(),
     );
     await _sendCachedBluetoothState();
   }
@@ -457,7 +494,13 @@ class StoryBridgeService {
     int? unityStoryId,
     String? characterId,
     required List<StoryCheckpoint> checkpoints,
+    _ProgressPublishGuard? guard,
   }) async {
+    final effectiveGuard = guard ?? _captureProgressPublishGuard();
+    if (effectiveGuard == null ||
+        !_isProgressPublishGuardCurrent(effectiveGuard)) {
+      return;
+    }
     final effectiveUnityStoryId = unityStoryId ?? _activeSession?.unityStoryId;
     final effectiveCharacterId =
         characterId ?? _activeSession?.characterId ?? '';
@@ -493,6 +536,7 @@ class StoryBridgeService {
     await _sendToUnity(
       UnityMessage(type: FlutterToUnityMessages.userProgress, data: payload),
     );
+    if (!_isProgressPublishGuardCurrent(effectiveGuard)) return;
     await _sendToUnity(
       UnityMessage(
         type: FlutterToUnityMessages.restoreUnlockProgress,
@@ -599,6 +643,13 @@ class StoryBridgeService {
           await _onAfterUnityShown?.call();
           break;
         case UnityToFlutterMessages.configReady:
+          if (_configProgressPublishedVisit == _unityVisitCount) {
+            AppLogger().info(
+              '[Story] ignore duplicate configReady visit=$_unityVisitCount',
+            );
+            break;
+          }
+          _configProgressPublishedVisit = _unityVisitCount;
           await publishMenuUserProgressToUnity();
           break;
         case UnityToFlutterMessages.requestUserProgress:
@@ -1092,9 +1143,36 @@ class StoryBridgeService {
   }
 
   void dispose() {
-    unawaited(_unitySubscription.cancel());
+    unawaited(_unitySubscription?.cancel() ?? Future<void>.value());
     _signalArbitrator.releaseSource(SignalSource.story);
   }
+
+  _ProgressPublishGuard? _captureProgressPublishGuard() {
+    final lifecycle = _sessionLifecycle;
+    if (lifecycle == null) {
+      return _ProgressPublishGuard(epoch: _progressPublishEpoch);
+    }
+    final lease = lifecycle.activeLease;
+    if (lease == null) {
+      AppLogger().warning(
+        '[StorySync] skip user progress publish: no active account session',
+      );
+      return null;
+    }
+    return _ProgressPublishGuard(epoch: _progressPublishEpoch, lease: lease);
+  }
+
+  bool _isProgressPublishGuardCurrent(_ProgressPublishGuard guard) {
+    return guard.epoch == _progressPublishEpoch &&
+        (guard.lease == null || guard.lease!.isCurrent);
+  }
+}
+
+class _ProgressPublishGuard {
+  const _ProgressPublishGuard({required this.epoch, this.lease});
+
+  final int epoch;
+  final SessionLease? lease;
 }
 
 class _StorySession {

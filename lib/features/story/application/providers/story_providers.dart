@@ -15,6 +15,7 @@ import '../../../../core/platform/native_bridge.dart';
 import '../../../../core/platform/page_switcher.dart';
 import '../../../../core/platform/unity_bridge.dart';
 import '../../../../core/platform/unity_surface_visibility.dart';
+import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../services/story_bridge_service.dart';
@@ -193,6 +194,10 @@ StoryBridgeService storyBridgeService(Ref ref) {
     onUnitySurfaceVisibilityChanged:
         (visible) =>
             ref.read(unitySurfaceVisibleProvider.notifier).state = visible,
+    sessionLifecycle: ref.watch(sessionLifecycleProvider),
+    // The app-lifetime coordinator is the only Unity message subscriber.
+    // Keeping this service passive prevents duplicate progress publishes.
+    listenToUnityMessages: false,
   );
 
   Future<void> syncBluetoothState(BleConnectionState state) {

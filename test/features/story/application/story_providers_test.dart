@@ -4,27 +4,125 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/story/application/providers/story_providers.dart';
+import 'package:omao_app/features/story/application/services/story_unity_sync_coordinator.dart';
 import 'package:omao_app/features/story/domain/models/story_checkpoint.dart';
 import 'package:omao_app/features/story/domain/models/story_progress.dart';
 import 'package:omao_app/features/story/domain/repositories/story_repository.dart';
 
 import '../../../support/test_resources.dart';
+import '../../../support/fake_user_storage.dart';
+
+const _unityChannel = MethodChannel('com.omao/unity');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const unityChannel = MethodChannel('com.omao/unity');
+  const unityChannel = _unityChannel;
 
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(unityChannel, null);
   });
+
+  test('story.bridge.startup.defers-user-storage-service', () {
+    SharedPreferences.setMockInitialValues(const {});
+    final bridge = UnityBridge();
+    final lifecycle = SessionLifecycle();
+    final container = ProviderContainer(
+      overrides: [
+        unityBridgeProvider.overrideWithValue(bridge),
+        sessionLifecycleProvider.overrideWithValue(lifecycle),
+      ],
+    );
+    addTearDown(() {
+      container.dispose();
+      bridge.dispose();
+      lifecycle.dispose();
+    });
+
+    expect(
+      () => container.read(storyUnitySyncCoordinatorProvider),
+      returnsNormally,
+    );
+  });
+
+  test(
+    'story.bridge.storage-transition.rebuilds-coordinator-without-ref-lifecycle-error',
+    () async {
+      final harness = await _StorageTransitionHarness.create();
+      addTearDown(harness.dispose);
+      harness.container.read(storyUnitySyncCoordinatorProvider);
+
+      harness.storageNotifier.markReady();
+      harness.container.read(storyUnitySyncCoordinatorProvider);
+      await _flush();
+      harness.lifecycle.beginSession('story-user');
+      await _emitUnityMessage(
+        harness.messenger,
+        const UnityMessage(type: UnityToFlutterMessages.configReady),
+      );
+
+      expect(harness.sentTypes, contains(FlutterToUnityMessages.userProgress));
+      expect(
+        harness.sentTypes,
+        contains(FlutterToUnityMessages.restoreUnlockProgress),
+      );
+    },
+  );
+
+  test(
+    'story.bridge.storage-transition.active-session-config-ready-is-not-lost',
+    () async {
+      final harness = await _StorageTransitionHarness.create();
+      addTearDown(harness.dispose);
+      harness.container.read(storyUnitySyncCoordinatorProvider);
+      harness.storageNotifier.markReady();
+      harness.container.read(storyUnitySyncCoordinatorProvider);
+      await _flush();
+      harness.lifecycle.beginSession('story-user');
+
+      await _emitUnityMessage(
+        harness.messenger,
+        const UnityMessage(type: UnityToFlutterMessages.configReady),
+      );
+
+      expect(
+        harness.sentTypes.where(
+          (type) => type == FlutterToUnityMessages.userProgress,
+        ),
+        hasLength(6),
+      );
+    },
+  );
+
+  test(
+    'story.bridge.app-root.keeps-coordinator-subscribed-before-story-route',
+    () async {
+      final harness = await _StorageTransitionHarness.create();
+      addTearDown(harness.dispose);
+      // This mirrors OmaoApp's root watch: no story route/service is read here.
+      harness.container.read(storyUnitySyncCoordinatorProvider);
+      harness.storageNotifier.markReady();
+      harness.container.read(storyUnitySyncCoordinatorProvider);
+      harness.lifecycle.beginSession('story-user');
+
+      await _emitUnityMessage(
+        harness.messenger,
+        const UnityMessage(type: UnityToFlutterMessages.requestUserProgress),
+      );
+
+      expect(harness.sentTypes, contains(FlutterToUnityMessages.userProgress));
+    },
+  );
 
   test('story.bridge.unity-ready-prepares-one-ble-session-per-visit', () async {
     final messenger =
@@ -42,6 +140,8 @@ void main() {
       arbitrator: arbitrator,
     );
 
+    container.read(sessionLifecycleProvider).beginSession('story-user');
+    container.read(storyUnitySyncCoordinatorProvider);
     final service = container.read(storyBridgeServiceProvider);
     service.onUnitySurfaceShown();
     await _emitUnityMessage(
@@ -72,6 +172,8 @@ void main() {
       arbitrator: arbitrator,
     );
 
+    container.read(sessionLifecycleProvider).beginSession('story-user');
+    container.read(storyUnitySyncCoordinatorProvider);
     final service = container.read(storyBridgeServiceProvider);
     service.onUnitySurfaceShown();
     await _emitUnityMessage(
@@ -85,12 +187,230 @@ void main() {
 
     expect(manager.ensureReadyCalls, 2);
   });
+
+  test('story.bridge.config-ready.publishes-account-progress', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final sentTypes = <String>[];
+    messenger.setMockMethodCallHandler(unityChannel, (call) async {
+      if (call.method == 'sendToUnity') {
+        sentTypes.add(
+          (call.arguments as Map<Object?, Object?>)['type']! as String,
+        );
+      }
+      return null;
+    });
+    final bridge = UnityBridge();
+    final manager = _CountingBleConnectionManager();
+    final arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    final container = _container(
+      bridge: bridge,
+      manager: manager,
+      arbitrator: arbitrator,
+    );
+
+    container.read(sessionLifecycleProvider).beginSession('story-user');
+    container.read(storyUnitySyncCoordinatorProvider);
+    await _emitUnityMessage(
+      messenger,
+      const UnityMessage(type: UnityToFlutterMessages.configReady),
+    );
+    await _flush();
+
+    expect(
+      sentTypes.where((type) => type == FlutterToUnityMessages.userProgress),
+      hasLength(6),
+    );
+    expect(
+      sentTypes.where(
+        (type) => type == FlutterToUnityMessages.restoreUnlockProgress,
+      ),
+      hasLength(6),
+    );
+  });
+
+  test(
+    'story.bridge.account-session.progress-request.suppresses-when-inactive',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final sentTypes = <String>[];
+      messenger.setMockMethodCallHandler(unityChannel, (call) async {
+        if (call.method == 'sendToUnity') {
+          sentTypes.add(
+            (call.arguments as Map<Object?, Object?>)['type']! as String,
+          );
+        }
+        return null;
+      });
+      final bridge = UnityBridge();
+      final manager = _CountingBleConnectionManager();
+      final arbitrator = BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      );
+      final container = _container(
+        bridge: bridge,
+        manager: manager,
+        arbitrator: arbitrator,
+      );
+
+      container.read(storyUnitySyncCoordinatorProvider);
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.requestUserProgress),
+      );
+      await _flush();
+
+      expect(sentTypes, isNot(contains(FlutterToUnityMessages.userProgress)));
+      expect(
+        sentTypes,
+        isNot(contains(FlutterToUnityMessages.restoreUnlockProgress)),
+      );
+    },
+  );
+
+  test(
+    'story.bridge.account-session.termination.blocks-inflight-publish',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final sentTypes = <String>[];
+      messenger.setMockMethodCallHandler(unityChannel, (call) async {
+        if (call.method == 'sendToUnity') {
+          sentTypes.add(
+            (call.arguments as Map<Object?, Object?>)['type']! as String,
+          );
+        }
+        return null;
+      });
+      final barrier = Completer<void>();
+      final repository = _FakeStoryRepository(syncBarrier: barrier);
+      final bridge = UnityBridge();
+      final manager = _CountingBleConnectionManager();
+      final arbitrator = BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      );
+      final container = _container(
+        bridge: bridge,
+        manager: manager,
+        arbitrator: arbitrator,
+        repository: repository,
+      );
+      final lifecycle = container.read(sessionLifecycleProvider);
+      lifecycle.beginSession('story-user');
+      container.read(storyUnitySyncCoordinatorProvider);
+
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.configReady),
+      );
+      await _flush();
+      lifecycle.beginTermination(SessionTerminationReason.accountSwitch);
+      barrier.complete();
+      await _flush();
+
+      expect(sentTypes, isNot(contains(FlutterToUnityMessages.userProgress)));
+      expect(
+        sentTypes,
+        isNot(contains(FlutterToUnityMessages.restoreUnlockProgress)),
+      );
+    },
+  );
+
+  test(
+    'story.bridge.account-switch.old-session-cannot-publish-into-new-session',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final sentTypes = <String>[];
+      messenger.setMockMethodCallHandler(unityChannel, (call) async {
+        if (call.method == 'sendToUnity') {
+          sentTypes.add(
+            (call.arguments as Map<Object?, Object?>)['type']! as String,
+          );
+        }
+        return null;
+      });
+      final barrier = Completer<void>();
+      final bridge = UnityBridge();
+      final manager = _CountingBleConnectionManager();
+      final arbitrator = BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      );
+      final container = _container(
+        bridge: bridge,
+        manager: manager,
+        arbitrator: arbitrator,
+        repository: _FakeStoryRepository(syncBarrier: barrier),
+      );
+      final lifecycle = container.read(sessionLifecycleProvider);
+      lifecycle.beginSession('account-a');
+      container.read(storyUnitySyncCoordinatorProvider);
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.configReady),
+      );
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('account-b');
+      barrier.complete();
+      await _flush();
+
+      expect(
+        sentTypes.where(
+          (type) =>
+              type == FlutterToUnityMessages.userProgress ||
+              type == FlutterToUnityMessages.restoreUnlockProgress,
+        ),
+        isEmpty,
+        reason: 'A continuation must be invalidated',
+      );
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.requestUserProgress),
+      );
+      await _flush();
+      expect(sentTypes, contains(FlutterToUnityMessages.userProgress));
+    },
+  );
+
+  test(
+    'story.bridge.service-recreation.does-not-double-subscribe-or-double-publish',
+    () async {
+      final harness = await _StorageTransitionHarness.create();
+      addTearDown(harness.dispose);
+      harness.container.read(storyUnitySyncCoordinatorProvider);
+      harness.storageNotifier.markReady();
+      harness.container.read(storyUnitySyncCoordinatorProvider);
+      harness.lifecycle.beginSession('story-user');
+      await _emitUnityMessage(
+        harness.messenger,
+        const UnityMessage(type: UnityToFlutterMessages.configReady),
+      );
+
+      expect(
+        harness.sentTypes.where(
+          (type) => type == FlutterToUnityMessages.userProgress,
+        ),
+        hasLength(6),
+      );
+    },
+  );
 }
 
 ProviderContainer _container({
   required UnityBridge bridge,
   required _CountingBleConnectionManager manager,
   required BleSignalArbitrator arbitrator,
+  StoryRepository? repository,
 }) {
   final resources = TestResources();
   // Preserve the previous disposal order: container → bridge → arbitrator →
@@ -98,13 +418,29 @@ ProviderContainer _container({
   resources.own(manager, (manager) => manager.dispose());
   resources.own(arbitrator, (arbitrator) => arbitrator.dispose());
   resources.own(bridge, (bridge) => bridge.dispose());
+  final lifecycle = resources.own(
+    SessionLifecycle(),
+    (value) => value.dispose(),
+  );
   addTearDown(resources.dispose);
   return resources.providerContainer(
     overrides: [
       unityBridgeProvider.overrideWithValue(bridge),
-      storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
+      storyRepositoryProvider.overrideWithValue(
+        repository ?? _FakeStoryRepository(),
+      ),
       bleConnectionManagerProvider.overrideWithValue(manager),
       bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+      sessionLifecycleProvider.overrideWithValue(lifecycle),
+      // This harness supplies a fake repository directly, so it can exercise
+      // the coordinator's business behavior without opening user storage.
+      storyUnitySyncCoordinatorProvider.overrideWith(
+        (ref) => StoryUnitySyncCoordinator(
+          unityBridge: ref.watch(unityBridgeProvider),
+          storyBridgeService: ref.watch(storyBridgeServiceProvider),
+          sessionLifecycle: ref.watch(sessionLifecycleProvider),
+        ),
+      ),
     ],
   );
 }
@@ -113,6 +449,7 @@ Future<void> _emitUnityMessage(
   BinaryMessenger messenger,
   UnityMessage message,
 ) async {
+  // ignore: deprecated_member_use
   await messenger.handlePlatformMessage(
     'com.omao/unity',
     const StandardMethodCodec().encodeMethodCall(
@@ -120,6 +457,12 @@ Future<void> _emitUnityMessage(
     ),
     (_) {},
   );
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
+
+Future<void> _flush() async {
+  await Future<void>.delayed(Duration.zero);
   await Future<void>.delayed(Duration.zero);
   await Future<void>.delayed(Duration.zero);
 }
@@ -144,7 +487,95 @@ class _CountingBleConnectionManager extends BleConnectionManager {
   }
 }
 
+class _ControlledUserStorageNotifier extends UserStorageNotifier {
+  _ControlledUserStorageNotifier(this.storage);
+
+  final UserStorageService storage;
+
+  @override
+  AsyncValue<UserStorageService> build() => const AsyncLoading();
+
+  void markReady() => state = AsyncData(storage);
+}
+
+class _StorageTransitionHarness {
+  _StorageTransitionHarness._({
+    required this.resources,
+    required this.container,
+    required this.storageNotifier,
+    required this.lifecycle,
+    required this.messenger,
+  });
+
+  final TestResources resources;
+  final ProviderContainer container;
+  final _ControlledUserStorageNotifier storageNotifier;
+  final SessionLifecycle lifecycle;
+  final BinaryMessenger messenger;
+  final sentTypes = <String>[];
+
+  static Future<_StorageTransitionHarness> create() async {
+    final resources = TestResources();
+    final fixture = resources.own(
+      await FakeUserStorage.create(),
+      (value) => value.dispose(),
+    );
+    final storage = await fixture.open('story-user');
+    final notifier = _ControlledUserStorageNotifier(storage);
+    final bridge = resources.own(UnityBridge(), (value) => value.dispose());
+    final manager = resources.own(
+      _CountingBleConnectionManager(),
+      (value) => value.dispose(),
+    );
+    final arbitrator = resources.own(
+      BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      ),
+      (value) => value.dispose(),
+    );
+    final lifecycle = resources.own(
+      SessionLifecycle(),
+      (value) => value.dispose(),
+    );
+    final container = resources.providerContainer(
+      overrides: [
+        userStorageNotifierProvider.overrideWith(() => notifier),
+        unityBridgeProvider.overrideWithValue(bridge),
+        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
+        bleConnectionManagerProvider.overrideWithValue(manager),
+        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+        sessionLifecycleProvider.overrideWithValue(lifecycle),
+      ],
+    );
+    final harness = _StorageTransitionHarness._(
+      resources: resources,
+      container: container,
+      storageNotifier: notifier,
+      lifecycle: lifecycle,
+      messenger:
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_unityChannel, (call) async {
+          if (call.method == 'sendToUnity') {
+            harness.sentTypes.add(
+              (call.arguments as Map<Object?, Object?>)['type']! as String,
+            );
+          }
+          return null;
+        });
+    return harness;
+  }
+
+  Future<void> dispose() => resources.dispose();
+}
+
 class _FakeStoryRepository implements StoryRepository {
+  _FakeStoryRepository({this.syncBarrier});
+
+  final Completer<void>? syncBarrier;
+
   @override
   Future<void> cancelPendingCheckpointUploads() async {}
 
@@ -173,7 +604,10 @@ class _FakeStoryRepository implements StoryRepository {
   @override
   Future<List<StoryCheckpoint>> syncStoryProgressFromServer(
     String storyId,
-  ) async => const [];
+  ) async {
+    await syncBarrier?.future;
+    return const [];
+  }
 
   @override
   Future<void> unlockCheckpoint(String storyId, String checkpointId) async {}

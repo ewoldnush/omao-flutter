@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -627,6 +628,146 @@ void main() {
     expect(harness.calls, isEmpty);
     expect(harness.arbitrator.exclusiveSource, SignalSource.story);
   });
+
+  test(
+    'story.bridge.inbound-message-contract.dispatches-every-supported-type',
+    () async {
+      final harness = _StoryHarness();
+      addTearDown(harness.dispose);
+      final supported = <UnityMessage>[
+        const UnityMessage(type: UnityToFlutterMessages.bluetoothSignal),
+        const UnityMessage(type: UnityToFlutterMessages.bluetoothToggle),
+        const UnityMessage(type: UnityToFlutterMessages.bluetoothSignalEnded),
+        const UnityMessage(type: UnityToFlutterMessages.sectionComplete),
+        const UnityMessage(type: UnityToFlutterMessages.checkpointReached),
+        const UnityMessage(type: UnityToFlutterMessages.animationState),
+        const UnityMessage(type: UnityToFlutterMessages.requestExit),
+        const UnityMessage(type: UnityToFlutterMessages.storyComplete),
+        const UnityMessage(type: UnityToFlutterMessages.storyStateChanged),
+        const UnityMessage(type: UnityToFlutterMessages.playCheckpoint),
+        const UnityMessage(type: UnityToFlutterMessages.stopCheckpoint),
+        const UnityMessage(type: UnityToFlutterMessages.playDialogue),
+        const UnityMessage(type: UnityToFlutterMessages.stopDialogue),
+        const UnityMessage(type: UnityToFlutterMessages.playMotionSubtitle),
+        const UnityMessage(type: UnityToFlutterMessages.checkpointProgress),
+        const UnityMessage(type: UnityToFlutterMessages.orientationRequest),
+        const UnityMessage(type: UnityToFlutterMessages.enterSceneAck),
+        const UnityMessage(type: UnityToFlutterMessages.storyEntered),
+        const UnityMessage(type: UnityToFlutterMessages.requestNextStory),
+        const UnityMessage(type: UnityToFlutterMessages.unityReady),
+        const UnityMessage(type: UnityToFlutterMessages.configReady),
+        const UnityMessage(type: UnityToFlutterMessages.requestUserProgress),
+      ];
+
+      for (final message in supported) {
+        await harness.service.handleUnityMessage(message);
+      }
+      final sentBeforeUnknown = harness.sentMessages.length;
+      await harness.service.handleUnityMessage(
+        const UnityMessage(type: 'unknown-contract-message'),
+      );
+
+      expect(harness.sentMessages.length, sentBeforeUnknown);
+    },
+  );
+
+  test('story.bridge.config-ready-is-idempotent-per-unity-visit', () async {
+    final harness = _StoryHarness();
+    addTearDown(harness.dispose);
+    harness.service.onUnitySurfaceShown();
+
+    await harness.service.handleUnityMessage(
+      const UnityMessage(type: UnityToFlutterMessages.configReady),
+    );
+    await harness.service.handleUnityMessage(
+      const UnityMessage(type: UnityToFlutterMessages.configReady),
+    );
+
+    expect(
+      harness.sentMessages.where(
+        (message) => message.type == FlutterToUnityMessages.userProgress,
+      ),
+      hasLength(StoryCatalog.entries.length),
+    );
+    expect(
+      harness.sentMessages.where(
+        (message) =>
+            message.type == FlutterToUnityMessages.restoreUnlockProgress,
+      ),
+      hasLength(StoryCatalog.entries.length),
+    );
+  });
+
+  test(
+    'story.bridge.progress-payload.contract-for-every-catalog-story',
+    () async {
+      final harness = _StoryHarness();
+      addTearDown(harness.dispose);
+      await harness.service.handleUnityMessage(
+        const UnityMessage(type: UnityToFlutterMessages.configReady),
+      );
+
+      final progress =
+          harness.sentMessages
+              .where(
+                (message) =>
+                    message.type == FlutterToUnityMessages.userProgress,
+              )
+              .toList();
+      final restore =
+          harness.sentMessages
+              .where(
+                (message) =>
+                    message.type ==
+                    FlutterToUnityMessages.restoreUnlockProgress,
+              )
+              .toList();
+      expect(
+        progress.map((message) => message.data['storyId']),
+        StoryCatalog.entries.map((entry) => entry.storyId),
+      );
+      expect(
+        restore.map((message) => message.data['storyId']),
+        StoryCatalog.entries.map((entry) => entry.storyId),
+      );
+      for (final message in progress) {
+        expect(message.data['checkpoints'], isA<List<dynamic>>());
+      }
+      for (final message in restore) {
+        final payload =
+            jsonDecode(message.data['payloadJson']! as String)
+                as Map<String, dynamic>;
+        expect(payload['checkpoints'], isA<List<dynamic>>());
+      }
+    },
+  );
+
+  test('story.bridge.send-failure-does-not-stop-later-progress-sync', () async {
+    var fails = true;
+    final harness = _StoryHarness(
+      sendToUnity: (message) async {
+        if (fails && message.type == FlutterToUnityMessages.userProgress) {
+          fails = false;
+          throw PlatformException(code: 'transient-send-failure');
+        }
+      },
+    );
+    addTearDown(harness.dispose);
+
+    await harness.service.handleUnityMessage(
+      const UnityMessage(type: UnityToFlutterMessages.requestUserProgress),
+    );
+    await harness.service.handleUnityMessage(
+      const UnityMessage(type: UnityToFlutterMessages.requestUserProgress),
+    );
+
+    expect(
+      harness.sentMessages.where(
+        (message) => message.type == FlutterToUnityMessages.userProgress,
+      ),
+      isNotEmpty,
+    );
+  });
 }
 
 Future<void> _flushUnityMessage() async {
@@ -643,6 +784,7 @@ class _StoryHarness {
     Object? showFlutterError,
     Future<void> Function()? showUnity,
     Future<void> Function()? showFlutter,
+    Future<void> Function(UnityMessage message)? sendToUnity,
     bool throwOnUpload = false,
   }) : repository = _FakeStoryRepository(
          checkpoints: checkpoints,
@@ -658,7 +800,10 @@ class _StoryHarness {
     arbitrator.activateSessionOutput();
     service = StoryBridgeService(
       unityMessages: messages.stream,
-      sendToUnity: (message) async => sentMessages.add(message),
+      sendToUnity: (message) async {
+        sentMessages.add(message);
+        await sendToUnity?.call(message);
+      },
       initUnityEngine: () async {
         calls.add('init');
         if (initError != null) throw initError;
