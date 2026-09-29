@@ -20,8 +20,10 @@ class StoryUnitySyncCoordinator {
     required UnityBridge unityBridge,
     required StoryBridgeService? storyBridgeService,
     required SessionLifecycle sessionLifecycle,
+    required StoryUnityPendingMessageBuffer pendingBuffer,
   }) : _storyBridgeService = storyBridgeService,
        _sessionLifecycle = sessionLifecycle,
+       _pendingBuffer = pendingBuffer,
        instanceId = ++_nextInstanceId {
     AppLogger().info('[StorySync] coordinator created instance=$instanceId');
     _unitySubscription = unityBridge.messages.listen(
@@ -37,6 +39,7 @@ class StoryUnitySyncCoordinator {
     _sessionSubscription = _sessionLifecycle.changes.listen(
       _handleSessionSnapshot,
     );
+    unawaited(_flushPendingMessages());
   }
 
   static var _nextInstanceId = 0;
@@ -44,6 +47,7 @@ class StoryUnitySyncCoordinator {
   final int instanceId;
   final StoryBridgeService? _storyBridgeService;
   final SessionLifecycle _sessionLifecycle;
+  final StoryUnityPendingMessageBuffer _pendingBuffer;
   late final StreamSubscription<UnityMessage> _unitySubscription;
   late final StreamSubscription<SessionSnapshot> _sessionSubscription;
   var _disposed = false;
@@ -56,9 +60,38 @@ class StoryUnitySyncCoordinator {
       'session=${snapshot.status.name} generation=${snapshot.generation}',
     );
 
+    if (message.type == UnityToFlutterMessages.unityReady) {
+      final service = _storyBridgeService;
+      if (service == null) {
+        _pendingBuffer.enqueueUnityReady();
+        return;
+      }
+      await service.handleUnityMessage(message);
+      return;
+    }
+
+    if (_isAccountProgressMessage(message)) {
+      if (!snapshot.isActive) {
+        if (snapshot.status == SessionStatus.anonymous &&
+            snapshot.generation == 0) {
+          _pendingBuffer.enqueueProgress(message);
+        } else {
+          AppLogger().warning(
+            '[StorySync] ignore stale account progress request '
+            'type=${message.type} instance=$instanceId '
+            'session=${snapshot.status.name}',
+          );
+        }
+        return;
+      }
+      _pendingBuffer.enqueueProgress(message);
+      await _flushPendingMessages();
+      return;
+    }
+
     if (!snapshot.isActive) {
       AppLogger().warning(
-        '[StorySync] ignore Unity message before account session '
+        '[StorySync] ignore account-scoped Unity message before session '
         'type=${message.type} instance=$instanceId '
         'session=${snapshot.status.name}',
       );
@@ -68,7 +101,7 @@ class StoryUnitySyncCoordinator {
     final service = _storyBridgeService;
     if (service == null) {
       AppLogger().warning(
-        '[StorySync] defer Unity message while user storage is unavailable '
+        '[StorySync] ignore Unity message while user storage is unavailable '
         'type=${message.type} instance=$instanceId',
       );
       return;
@@ -77,10 +110,44 @@ class StoryUnitySyncCoordinator {
   }
 
   void _handleSessionSnapshot(SessionSnapshot snapshot) {
-    if (_disposed || snapshot.status == SessionStatus.active) return;
+    if (_disposed) return;
+    if (snapshot.status == SessionStatus.active) {
+      unawaited(_flushPendingMessages());
+      return;
+    }
+    if (snapshot.status == SessionStatus.terminating) {
+      _pendingBuffer.clearAccountProgress();
+    }
     _storyBridgeService?.invalidateUserProgressPublishing(
       reason: 'session-${snapshot.status.name}-g${snapshot.generation}',
     );
+  }
+
+  bool _isAccountProgressMessage(UnityMessage message) {
+    return message.type == UnityToFlutterMessages.configReady ||
+        message.type == UnityToFlutterMessages.requestUserProgress;
+  }
+
+  Future<void> _flushPendingMessages() async {
+    if (_disposed || !_pendingBuffer.tryStartDraining()) return;
+    try {
+      while (!_disposed) {
+        final message = _pendingBuffer.peek();
+        if (message == null) return;
+        final service = _storyBridgeService;
+        final snapshot = _sessionLifecycle.snapshot;
+        final canHandle =
+            service != null &&
+            (message.type == UnityToFlutterMessages.unityReady ||
+                snapshot.isActive);
+        if (!canHandle) return;
+        final handled = await service.handleUnityMessage(message);
+        if (!handled) return;
+        _pendingBuffer.complete(message);
+      }
+    } finally {
+      _pendingBuffer.finishDraining();
+    }
   }
 
   Future<void> dispose() async {
@@ -110,9 +177,57 @@ final storyUnitySyncCoordinatorProvider = Provider<StoryUnitySyncCoordinator>((
     unityBridge: ref.watch(unityBridgeProvider),
     storyBridgeService: storyBridgeService,
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
+    pendingBuffer: ref.watch(storyUnityPendingMessageBufferProvider),
   );
   ref.onDispose(() {
     unawaited(coordinator.dispose());
   });
   return coordinator;
 });
+
+/// Survives coordinator recreation while user storage changes state.
+class StoryUnityPendingMessageBuffer {
+  UnityMessage? _unityReady;
+  UnityMessage? _configReady;
+  UnityMessage? _progressRequest;
+  var _draining = false;
+
+  void enqueueUnityReady() =>
+      _unityReady ??= const UnityMessage(
+        type: UnityToFlutterMessages.unityReady,
+      );
+
+  void enqueueProgress(UnityMessage message) {
+    if (message.type == UnityToFlutterMessages.configReady) {
+      _configReady ??= message;
+    } else if (message.type == UnityToFlutterMessages.requestUserProgress) {
+      _progressRequest = message;
+    }
+  }
+
+  UnityMessage? peek() => _unityReady ?? _configReady ?? _progressRequest;
+
+  void complete(UnityMessage message) {
+    if (identical(message, _unityReady)) _unityReady = null;
+    if (identical(message, _configReady)) _configReady = null;
+    if (identical(message, _progressRequest)) _progressRequest = null;
+  }
+
+  void clearAccountProgress() {
+    _configReady = null;
+    _progressRequest = null;
+  }
+
+  bool tryStartDraining() {
+    if (_draining) return false;
+    _draining = true;
+    return true;
+  }
+
+  void finishDraining() => _draining = false;
+}
+
+final storyUnityPendingMessageBufferProvider =
+    Provider<StoryUnityPendingMessageBuffer>(
+      (ref) => StoryUnityPendingMessageBuffer(),
+    );

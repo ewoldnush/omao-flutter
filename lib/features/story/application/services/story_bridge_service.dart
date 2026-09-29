@@ -116,6 +116,8 @@ class StoryBridgeService {
 
   int _unityVisitCount = 0;
   int? _configProgressPublishedVisit;
+  int? _configProgressSyncingVisit;
+  Future<bool>? _configProgressSyncInFlight;
   int _progressPublishEpoch = 0;
 
   /// Invalidates all account-scoped progress publishing continuations.
@@ -611,9 +613,9 @@ class StoryBridgeService {
     }, growable: false);
   }
 
-  Future<void> handleUnityMessage(UnityMessage message) async {
+  Future<bool> handleUnityMessage(UnityMessage message) async {
     if (message.type == UnityToFlutterMessages.enterSceneAck) {
-      return;
+      return true;
     }
     if (message.type == UnityToFlutterMessages.bluetoothSignal ||
         message.type == UnityToFlutterMessages.bluetoothSignalEnded ||
@@ -627,6 +629,7 @@ class StoryBridgeService {
       );
     }
     try {
+      var handled = true;
       switch (message.type) {
         case UnityToFlutterMessages.bluetoothSignal:
           _handleBluetoothSignal(message.data);
@@ -643,14 +646,7 @@ class StoryBridgeService {
           await _onAfterUnityShown?.call();
           break;
         case UnityToFlutterMessages.configReady:
-          if (_configProgressPublishedVisit == _unityVisitCount) {
-            AppLogger().info(
-              '[Story] ignore duplicate configReady visit=$_unityVisitCount',
-            );
-            break;
-          }
-          _configProgressPublishedVisit = _unityVisitCount;
-          await publishMenuUserProgressToUnity();
+          handled = await _handleConfigReady();
           break;
         case UnityToFlutterMessages.requestUserProgress:
           final storyCode = _readString(message.data, const [
@@ -691,12 +687,47 @@ class StoryBridgeService {
           await _handleRequestNextStory(message.data);
           break;
       }
+      return handled;
     } catch (error, stackTrace) {
       AppLogger().error(
         '[Story] handleUnityMessage FAILED type=${message.type}',
         error: error,
         stackTrace: stackTrace,
       );
+      return false;
+    }
+  }
+
+  Future<bool> _handleConfigReady() async {
+    final visit = _unityVisitCount;
+    if (_configProgressPublishedVisit == visit) {
+      AppLogger().info('[Story] ignore duplicate configReady visit=$visit');
+      return true;
+    }
+    if (_configProgressSyncingVisit == visit &&
+        _configProgressSyncInFlight != null) {
+      return _configProgressSyncInFlight!;
+    }
+    final sync = () async {
+      try {
+        await publishMenuUserProgressToUnity();
+        _configProgressPublishedVisit = visit;
+        return true;
+      } catch (error, stackTrace) {
+        AppLogger().warning('[Story] configReady progress sync failed: $error');
+        AppLogger().debug('[Story] configReady stackTrace: $stackTrace');
+        return false;
+      }
+    }();
+    _configProgressSyncingVisit = visit;
+    _configProgressSyncInFlight = sync;
+    try {
+      return await sync;
+    } finally {
+      if (_configProgressSyncingVisit == visit) {
+        _configProgressSyncingVisit = null;
+        _configProgressSyncInFlight = null;
+      }
     }
   }
 

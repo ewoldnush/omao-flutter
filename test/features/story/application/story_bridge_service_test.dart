@@ -768,6 +768,37 @@ void main() {
       isNotEmpty,
     );
   });
+
+  test('story.bridge.config-ready.failure-retries-within-visit', () async {
+    var fails = true;
+    final harness = _StoryHarness(
+      sendToUnity: (message) async {
+        if (fails && message.type == FlutterToUnityMessages.userProgress) {
+          fails = false;
+          throw PlatformException(code: 'transient-send-failure');
+        }
+      },
+    );
+    addTearDown(harness.dispose);
+    harness.service.onUnitySurfaceShown();
+
+    final first = await harness.service.handleUnityMessage(
+      const UnityMessage(type: UnityToFlutterMessages.configReady),
+    );
+    final second = await harness.service.handleUnityMessage(
+      const UnityMessage(type: UnityToFlutterMessages.configReady),
+    );
+
+    expect(first, isFalse);
+    expect(second, isTrue);
+    expect(
+      harness.sentMessages.where(
+        (message) =>
+            message.type == FlutterToUnityMessages.restoreUnlockProgress,
+      ),
+      hasLength(StoryCatalog.entries.length),
+    );
+  });
 }
 
 Future<void> _flushUnityMessage() async {

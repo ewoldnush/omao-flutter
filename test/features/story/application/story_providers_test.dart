@@ -1,16 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omao_app/app.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
+import 'package:omao_app/core/router/app_router.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/story/application/providers/story_providers.dart';
@@ -60,16 +64,19 @@ void main() {
     () async {
       final harness = await _StorageTransitionHarness.create();
       addTearDown(harness.dispose);
-      harness.container.read(storyUnitySyncCoordinatorProvider);
-
-      harness.storageNotifier.markReady();
-      harness.container.read(storyUnitySyncCoordinatorProvider);
-      await _flush();
-      harness.lifecycle.beginSession('story-user');
+      final subscription = harness.container.listen(
+        storyUnitySyncCoordinatorProvider,
+        (_, __) {},
+        fireImmediately: true,
+      );
+      addTearDown(subscription.close);
       await _emitUnityMessage(
         harness.messenger,
         const UnityMessage(type: UnityToFlutterMessages.configReady),
       );
+      harness.storageNotifier.markReady();
+      harness.lifecycle.beginSession('story-user');
+      await _flush();
 
       expect(harness.sentTypes, contains(FlutterToUnityMessages.userProgress));
       expect(
@@ -84,16 +91,19 @@ void main() {
     () async {
       final harness = await _StorageTransitionHarness.create();
       addTearDown(harness.dispose);
-      harness.container.read(storyUnitySyncCoordinatorProvider);
-      harness.storageNotifier.markReady();
-      harness.container.read(storyUnitySyncCoordinatorProvider);
-      await _flush();
-      harness.lifecycle.beginSession('story-user');
-
+      final subscription = harness.container.listen(
+        storyUnitySyncCoordinatorProvider,
+        (_, __) {},
+        fireImmediately: true,
+      );
+      addTearDown(subscription.close);
       await _emitUnityMessage(
         harness.messenger,
         const UnityMessage(type: UnityToFlutterMessages.configReady),
       );
+      harness.storageNotifier.markReady();
+      harness.lifecycle.beginSession('story-user');
+      await _flush();
 
       expect(
         harness.sentTypes.where(
@@ -104,23 +114,50 @@ void main() {
     },
   );
 
-  test(
+  testWidgets(
     'story.bridge.app-root.keeps-coordinator-subscribed-before-story-route',
-    () async {
-      final harness = await _StorageTransitionHarness.create();
-      addTearDown(harness.dispose);
-      // This mirrors OmaoApp's root watch: no story route/service is read here.
-      harness.container.read(storyUnitySyncCoordinatorProvider);
-      harness.storageNotifier.markReady();
-      harness.container.read(storyUnitySyncCoordinatorProvider);
-      harness.lifecycle.beginSession('story-user');
-
-      await _emitUnityMessage(
-        harness.messenger,
-        const UnityMessage(type: UnityToFlutterMessages.requestUserProgress),
+    (tester) async {
+      SharedPreferences.setMockInitialValues(const {});
+      final created = Completer<void>();
+      final bridge = UnityBridge();
+      final lifecycle = SessionLifecycle();
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/startup',
+            builder: (_, __) => const SizedBox.shrink(),
+          ),
+        ],
       );
+      final container = ProviderContainer(
+        overrides: [
+          appRouterProvider.overrideWithValue(router),
+          unityBridgeProvider.overrideWithValue(bridge),
+          sessionLifecycleProvider.overrideWithValue(lifecycle),
+          storyUnitySyncCoordinatorProvider.overrideWith((ref) {
+            created.complete();
+            return StoryUnitySyncCoordinator(
+              unityBridge: ref.watch(unityBridgeProvider),
+              storyBridgeService: null,
+              sessionLifecycle: ref.watch(sessionLifecycleProvider),
+              pendingBuffer: StoryUnityPendingMessageBuffer(),
+            );
+          }),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        router.dispose();
+        bridge.dispose();
+        lifecycle.dispose();
+      });
 
-      expect(harness.sentTypes, contains(FlutterToUnityMessages.userProgress));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(container: container, child: const OmaoApp()),
+      );
+      await tester.pump();
+
+      expect(created.isCompleted, isTrue);
     },
   );
 
@@ -148,6 +185,32 @@ void main() {
       messenger,
       const UnityMessage(type: UnityToFlutterMessages.unityReady),
     );
+    await _emitUnityMessage(
+      messenger,
+      const UnityMessage(type: UnityToFlutterMessages.unityReady),
+    );
+
+    expect(manager.ensureReadyCalls, 1);
+  });
+
+  test('story.bridge.unity-ready.processes-before-account-session', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
+    final bridge = UnityBridge();
+    final manager = _CountingBleConnectionManager();
+    final arbitrator = BleSignalArbitrator(
+      BleSignalSender(manager, BleDeviceProtocol()),
+      manager,
+    );
+    final container = _container(
+      bridge: bridge,
+      manager: manager,
+      arbitrator: arbitrator,
+    );
+
+    container.read(storyUnitySyncCoordinatorProvider);
+    container.read(storyBridgeServiceProvider).onUnitySurfaceShown();
     await _emitUnityMessage(
       messenger,
       const UnityMessage(type: UnityToFlutterMessages.unityReady),
@@ -439,6 +502,7 @@ ProviderContainer _container({
           unityBridge: ref.watch(unityBridgeProvider),
           storyBridgeService: ref.watch(storyBridgeServiceProvider),
           sessionLifecycle: ref.watch(sessionLifecycleProvider),
+          pendingBuffer: StoryUnityPendingMessageBuffer(),
         ),
       ),
     ],
