@@ -301,7 +301,7 @@ void main() {
       },
     );
 
-    test('repair-failure-does-not-block-ready-storage', () async {
+    test('opening-storage-keeps-same-named-custom-waveform', () async {
       final databaseFile = File(
         p.join(root.path, 'users', 'repair-user', 'omao.db'),
       );
@@ -323,14 +323,6 @@ void main() {
           value: 50,
         ),
       ]);
-      await seeded.customStatement('''
-        CREATE TRIGGER abort_v10_repair
-        BEFORE DELETE ON waveforms
-        WHEN OLD.id = $obsoleteId
-        BEGIN
-          SELECT RAISE(ABORT, 'injected repair failure');
-        END
-      ''');
       await seeded.close();
 
       final storage = await UserStorageService.createForTesting(

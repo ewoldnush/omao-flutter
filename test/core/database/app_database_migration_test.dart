@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart'
     hide Waveform, WaveformKeyframe;
-import 'package:omao_app/core/database/waveform_startup_repair.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
@@ -406,7 +405,6 @@ void main() {
     test('cleans-known-invalid-waveforms', () async {
       final fixture = await _createV8Fixture();
       final database = fixture.database;
-      expect(await WaveformStartupRepair(database.controllerDao).run(), isTrue);
       final repository = ControllerRepositoryImpl(
         database.controllerDao,
         database.userDao,
@@ -566,7 +564,6 @@ void main() {
       ''');
 
       expect(await _schemaVersion(fixture.databaseFile), 15);
-      expect(await WaveformStartupRepair(database.controllerDao).run(), isTrue);
       _expectCompletedV15Schema(fixture.databaseFile);
 
       final legacy = sqlite3.open(fixture.databaseFile.path);
@@ -576,7 +573,6 @@ void main() {
         legacy.dispose();
       }
 
-      expect(await WaveformStartupRepair(database.controllerDao).run(), isTrue);
       _expectCompletedV15Schema(fixture.databaseFile);
     });
 

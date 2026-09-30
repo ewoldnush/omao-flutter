@@ -268,6 +268,17 @@ core.storage.media-path.legacy-resolves
 
 ### 2.3.2.1 数据库 - 官方预设波形更新
 
+> **现行口径（v15）**：下方早期 v10–v14 条目是历史设计记录，不可用于判断当前自动化覆盖。当前代码将官方身份收敛、错误历史官方项清理和槽位修复统一放在 v15 升级事务；页面初始化不会重建既有官方目录，用户库打开也不会按名称清理波形。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.database.schema.v15.fresh-database-rejects-unsupported-controller-channels` | 新库拒绝未知频道，并验证 v15 最终控制器 schema 生效。 | Schema + 真实 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
+| `core.database.migration.v1-to-v14.initializes-controller-cards` 至 `v7-to-v14...` | 参数化构造 v1–v7 历史库并直升当前 v15；验证双频道目录和默认槽位可读。源码保留历史组名，实际断言版本为 15。 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v14.preserves-legacy-records`、`cleans-known-invalid-waveforms` | v8 直升 v15 时，不可映射历史官方项及已知错误官方预设被清除；custom 保留、获得 `custom:` key，槽位仍有效。 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v14-compatibility.*` | 覆盖部分 v9 schema、重复官方身份、异常索引及迁移失败后重试，最终满足 v15 key/约束契约。 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
+| `core.database.migration.v12-to-v14.*`、`v13-to-v14.*` | 覆盖直升 v15 时的错误 CHECK/外键/索引/触发器、脏频道、关键帧、孤儿和跨频道槽位，以及事务回滚与修复后重试。 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.storage.user-root.opening-storage-keeps-same-named-custom-waveform` | 重开用户库后，同频道同名 `custom` 波形仍存在；防止重新引入按名称的启动期删除。 | Storage service + 真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
+
 - 已有 officialKey 官方预设更新
   - 新版启动并执行 initializeOfficialCatalog() 时，写入并校验 bundledContentRevision 。
   - 已能识别到 officialKey 的旧官方预设，只要其 contentRevision < 2，就会按 officialKey 原地更新：波形名称、时长、间隔、关键帧等官方内容都会被新版内置目录覆盖。
@@ -357,7 +368,7 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v13-to-v14.rebuild-discards-cross-channel-favorite-slot` | 重建时槽位频道与所引用自定义波形频道不一致属于非法关联，必须丢弃，不能在错误频道展示或播放该波形 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.cleans-known-invalid-waveforms` | 线上 v8 真实 schema 升级至当前 v10 时，仅清理三类指定错误官方预设及其关键帧/常用槽位；同名但正确的摇摆“深海潜流”、自定义波形及其他关联数据保持不变 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.repair-failure-keeps-database-usable-and-retries` | v8 结构升级完成后，v10 错误预设清理失败不得阻塞数据库使用；新列与既有数据完整可读，移除故障后同一 repair 可重试成功且不留关联孤儿记录 | Migration + 真实 SQLite + 故障触发器 | ✅ | 同上 |
-| `core.database.startup-repair.failure-does-not-block-ready-storage` | 用户存储打开时错误预设 repair 失败，只记录并延后重试；数据库仍可读写新旧字段相关数据 | Storage service + 真实 SQLite + 故障触发器 | ✅ | `test/core/storage/user_storage_service_test.dart` |
+| `core.storage.user-root.opening-storage-keeps-same-named-custom-waveform` | 用户存储重开后不得按历史废弃官方名称删除同频道 custom 波形；该清理由 v15 迁移一次性负责，而非启动期 repair。 | Storage service + 真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
 | `controller.waves.consistency.01` | 直接读取 24 条内置预设，与写死基线逐项比对：摇摆/震动各 12 条的名称、频道、顺序、时长、发送间隔、发送延迟、内置标记和全部关键帧一致 | 输出契约 | ✅ | `test/features/controller/controller_waveform_output_consistency_test.dart` |
 | `controller.waves.consistency.02` | 每条预设以 fixture 的 33/66/100 强度直接经过播放器、仲裁器、发送器和协议编码；断言从首包至周期结束后一个发送间隔的逻辑时间/payload 序列，并且停止包只写一次 | 输出契约 | ✅ | 同上 |
 | `controller.waves.consistency.03` | 固定摇摆/震动预设的 33/66、66/33、100/100 三组组合，断言合成后的完整逻辑时间/payload 序列 | 输出契约 | ✅ | 同上 |
@@ -1388,7 +1399,7 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | 类型 | 源码逻辑测试 ID / 模板 | 清单 ID 或覆盖性质 | 测试文件 | 说明 |
 |---|---|---|---|
 | 参数化测试 | `controller.favorite-slot.save-persists-config-changes.${channel.name}` | `controller.favorite-slot.save-persists-config-changes.swing`、`controller.favorite-slot.save-persists-config-changes.vibration` | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` | `channel.name` 分别展开为 `swing` 与 `vibration`；每个展开用例独立对应清单合同。 |
-| 参数化测试 | `core.database.migration.v${version}-to-v13.initializes-controller-cards` | `core.database.migration.v1-to-v13.initializes-controller-cards` 至 `core.database.migration.v7-to-v13.initializes-controller-cards` | `test/core/database/app_database_migration_test.dart` | `version` 依次为 1～7；每个历史迁移边界均在独立真实 SQLite 文件中升级并验证控制器双通道可读性。 |
+| 参数化测试 | `core.database.migration.v${version}-to-v14.initializes-controller-cards` | `core.database.migration.v1-to-v14.initializes-controller-cards` 至 `core.database.migration.v7-to-v14.initializes-controller-cards` | `test/core/database/app_database_migration_test.dart` | `version` 依次为 1～7；每个历史迁移边界均在独立真实 SQLite 文件中直接升级并验证 v15 最终控制器目录和双通道可读性。 |
 | 测试基础设施 | `support.resources.releases-owned-resources-in-reverse-order` | 不计入业务覆盖 | `test/support/test_support_test.dart` | 验证 `TestResources` 的释放顺序和幂等性。 |
 | 测试基础设施 | `support.fake-storage.isolates-user-directories` | 不计入业务覆盖 | 同上 | 验证 FakeUserStorage 为不同用户创建隔离的临时根目录与数据库。 |
 | 测试基础设施 | `support.app-harness.mounts-and-unmounts-a-widget` | 不计入业务覆盖 | 同上 | 验证 TestAppHarness 可挂载 widget，并在释放时卸载 widget、释放测试资源。 |
