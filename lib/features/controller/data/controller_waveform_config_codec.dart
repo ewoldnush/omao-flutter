@@ -59,6 +59,36 @@ class ControllerWaveformConfigCodec {
       return null;
     }
 
+    var nonEmptyCount = 0;
+    var keyedCount = 0;
+    for (final raw in optionalWaveformsData.take(totalSlots)) {
+      final item = _asStringMap(raw);
+      if (item == null) return null;
+      final name = (item['waveformName'] as String? ?? '').trim();
+      final officialKey = (item['officialKey'] as String?)?.trim();
+      final waveformKey = (item['waveformKey'] as String?)?.trim();
+      final isNonEmpty =
+          name.isNotEmpty ||
+          (officialKey != null && officialKey.isNotEmpty) ||
+          (waveformKey != null && waveformKey.isNotEmpty);
+      if (!isNonEmpty) continue;
+      nonEmptyCount++;
+      if (waveformKey != null && waveformKey.isNotEmpty) keyedCount++;
+      final kind = item['kind'];
+      if (kind != null && kind != 'official' && kind != 'custom') return null;
+      if (kind == 'official' &&
+          (officialKey == null || officialKey.isEmpty) &&
+          (waveformKey == null || waveformKey.isEmpty)) {
+        return null;
+      }
+      if (kind == 'custom' && name.isEmpty) return null;
+      if (!_isValidTimestamp(item['createdAt']) ||
+          !_isValidTimestamp(item['updatedAt'])) {
+        return null;
+      }
+    }
+    if (keyedCount != 0 && keyedCount != nonEmptyCount) return null;
+
     return List.generate(totalSlots, (flatIndex) {
       final page = flatIndex ~/ slotsPerPage;
       final index = flatIndex % slotsPerPage;
@@ -67,6 +97,9 @@ class ControllerWaveformConfigCodec {
               ? _asStringMap(optionalWaveformsData[flatIndex])
               : null;
       final name = (rawItem?['waveformName'] as String? ?? '').trim();
+      final waveformKey = (rawItem?['waveformKey'] as String?)?.trim();
+      final createdAt = _decodeTimestamp(rawItem?['createdAt']);
+      final updatedAt = _decodeTimestamp(rawItem?['updatedAt']);
       final officialKey = (rawItem?['officialKey'] as String?)?.trim();
       final sliderValues = _decodeSliderValues(rawItem?['sliderValue']);
       final keyframes = _buildKeyframes(sliderValues);
@@ -75,10 +108,16 @@ class ControllerWaveformConfigCodec {
       return DecodedWaveformSlot(
         page: page,
         index: index,
+        kind: switch (rawItem?['kind']) {
+          'official' => WaveformKind.official,
+          'custom' => WaveformKind.custom,
+          _ => null,
+        },
         officialKey:
             officialKey == null || officialKey.isEmpty ? null : officialKey,
         waveform: Waveform(
           id: 0,
+          waveformKey: waveformKey ?? '',
           name: name,
           channel: channel,
           durationMs: durationMs,
@@ -86,6 +125,8 @@ class ControllerWaveformConfigCodec {
           signalDelayMs: 0,
           kind: WaveformKind.custom,
           isBuiltIn: false,
+          createdAt: createdAt,
+          updatedAt: updatedAt,
           keyframes: keyframes,
         ),
       );
@@ -95,16 +136,20 @@ class ControllerWaveformConfigCodec {
   static WaveformConfigSnapshot snapshotFromRemoteSlots(
     WaveformChannel channel,
     List<DecodedWaveformSlot> slots, {
+    required bool keyMode,
+    Map<String, String> officialKeysByWaveformKey = const {},
     Map<String, String> officialKeysByName = const {},
   }) => WaveformConfigSnapshot(
     channel: channel,
     slots: slots
         .map((slot) {
-          // Older server payloads identify official presets by name only.
-          // Normalize that legacy form back to the stable catalog key, or
-          // the same slot becomes custom remotely but official locally.
+          // A complete-key response is resolved only by its stable identity.
+          // Name matching is reserved for an entirely keyless legacy payload.
           final officialKey =
-              slot.officialKey ?? officialKeysByName[slot.waveform.name.trim()];
+              keyMode
+                  ? officialKeysByWaveformKey[slot.waveform.waveformKey]
+                  : slot.officialKey ??
+                      officialKeysByName[slot.waveform.name.trim()];
           return officialKey != null
               ? WaveformConfigSlotSnapshot.official(
                 slot.page,
@@ -118,6 +163,12 @@ class ControllerWaveformConfigCodec {
                 slot.index,
                 slot.waveform.name.trim(),
                 _sliderValues(slot.waveform),
+                waveformKey:
+                    slot.waveform.waveformKey.isEmpty
+                        ? null
+                        : slot.waveform.waveformKey,
+                createdAt: slot.waveform.createdAt,
+                updatedAt: slot.waveform.updatedAt,
               );
         })
         .toList(growable: false),
@@ -155,6 +206,9 @@ class ControllerWaveformConfigCodec {
           index,
           waveform.name.trim(),
           _sliderValues(waveform),
+          waveformKey: waveform.waveformKey,
+          createdAt: waveform.createdAt,
+          updatedAt: waveform.updatedAt,
         );
       }),
     );
@@ -187,9 +241,15 @@ class ControllerWaveformConfigCodec {
 
     return {
       'waveformName': name,
+      'kind': waveform.effectiveKind.name,
       if (waveform.effectiveKind == WaveformKind.official &&
           waveform.officialKey != null)
         'officialKey': waveform.officialKey,
+      if (waveform.waveformKey.isNotEmpty) 'waveformKey': waveform.waveformKey,
+      if (waveform.createdAt != null)
+        'createdAt': waveform.createdAt!.toIso8601String(),
+      if (waveform.updatedAt != null)
+        'updatedAt': waveform.updatedAt!.toIso8601String(),
       if (sliderValue.isNotEmpty) 'sliderValue': sliderValue,
     };
   }
@@ -288,20 +348,35 @@ class ControllerWaveformConfigCodec {
     }
     return null;
   }
+
+  static DateTime? _decodeTimestamp(Object? value) {
+    if (value == null) return null;
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  static bool _isValidTimestamp(Object? value) =>
+      value == null || _decodeTimestamp(value) != null;
 }
 
 class DecodedWaveformSlot {
   const DecodedWaveformSlot({
     required this.page,
     required this.index,
+    required this.kind,
     required this.officialKey,
     required this.waveform,
   });
 
   final int page;
   final int index;
+  final WaveformKind? kind;
   final String? officialKey;
   final Waveform waveform;
 
-  bool get isEmpty => officialKey == null && waveform.name.trim().isEmpty;
+  bool get isEmpty =>
+      officialKey == null &&
+      waveform.waveformKey.isEmpty &&
+      waveform.name.trim().isEmpty;
 }

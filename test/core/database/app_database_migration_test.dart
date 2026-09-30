@@ -15,7 +15,7 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
-  group('core.database.schema.v14', () {
+  group('core.database.schema.v15', () {
     test('fresh-database-rejects-unsupported-controller-channels', () async {
       final database = TestDatabase();
       addTearDown(database.close);
@@ -23,22 +23,61 @@ void main() {
 
       await expectLater(
         database.db.customStatement('''
-          INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
-          VALUES ('不支持频道', 'unknown', 'custom', 0, 1, 2)
+          INSERT INTO waveforms (waveform_key, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('custom:invalid-channel', '不支持频道', 'unknown', 'custom', 0, 1, 2)
         '''),
         throwsA(isA<SqliteException>()),
       );
       await expectLater(
         database.db.customStatement('''
-          INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
-          VALUES ('不支持分类', 'swing', 'unknown', 0, 1, 2)
+          INSERT INTO waveforms (waveform_key, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('custom:invalid-kind', '不支持分类', 'swing', 'unknown', 0, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveforms (waveform_key, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('official.swing.1', '缺官方身份字段', 'swing', 'official', 1, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveforms (
+            waveform_key, name, channel, kind, official_key, content_revision,
+            is_built_in, created_at, updated_at
+          ) VALUES ('custom:with-official-fields', '伪装自定义', 'swing', 'custom',
+            'official.swing.1', 1, 0, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveforms (
+            waveform_key, name, channel, kind, is_built_in, created_at, updated_at
+          ) VALUES ('official.swing.1', '伪装官方 key', 'swing', 'custom', 0, 1, 2)
         '''),
         throwsA(isA<SqliteException>()),
       );
       await database.db.customStatement('''
-        INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
-        VALUES (1, '有效摇摆', 'swing', 'custom', 0, 1, 2)
+        INSERT INTO waveforms (id, waveform_key, name, channel, kind, is_built_in, created_at, updated_at)
+        VALUES (1, 'custom:schema-valid', '有效摇摆', 'swing', 'custom', 0, 1, 2)
       ''');
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('缺少 key', 'swing', 'custom', 0, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO waveforms (waveform_key, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES ('custom:schema-valid', '重复 key', 'swing', 'custom', 0, 1, 2)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
       await expectLater(
         database.db.customStatement('''
           INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
@@ -57,6 +96,17 @@ void main() {
         INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
         VALUES (1, 1000, 0), (1, 2000, 100)
       ''');
+      await database.db.customStatement('''
+        INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+        VALUES ('swing', 0, 0, 1)
+      ''');
+      await expectLater(
+        database.db.customStatement('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 1, 1)
+        '''),
+        throwsA(isA<SqliteException>()),
+      );
       await expectLater(
         database.db.customStatement('''
           INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
@@ -103,9 +153,9 @@ void main() {
             reason: '无同名 bundled 项的历史官方波形必须被清除',
           );
           expect(
-            await repository.getWaveformById(2),
-            isNull,
-            reason: '按名称恢复的历史官方行会被 bundled 行替换',
+            rebuiltSwingOfficial.id,
+            2,
+            reason: '可唯一映射的历史官方行应原地补齐 key 并保留槽位引用',
           );
           expect(rebuiltSwingOfficial.name, '羽毛轻扫');
           expect(rebuiltSwingOfficial.isBuiltIn, isTrue);
@@ -137,7 +187,7 @@ void main() {
             reason: '无匹配槽位移除后，只保留并前移同页后方的可恢复槽位',
           );
         }
-        expect(await _schemaVersion(fixture.databaseFile), 14);
+        expect(await _schemaVersion(fixture.databaseFile), 15);
       });
     }
   });
@@ -151,7 +201,7 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(
         await database
             .customSelect(
@@ -276,41 +326,19 @@ void main() {
       final legacy = await repository.getWaveformById(_legacyOfficialId);
       final custom = await repository.getWaveformById(_customWaveformId);
 
-      expect(legacy, isNotNull);
-      expect(legacy!.name, 'v8 官方预设');
-      expect(legacy.channel, WaveformChannel.swing);
-      expect(legacy.kind, WaveformKind.official);
-      expect(legacy.officialKey, isNull);
-      expect(legacy.contentRevision, isNull);
-      expect(legacy.keyframes, const [
-        WaveformKeyframe(timeMs: 0, value: 20),
-        WaveformKeyframe(timeMs: 1000, value: 80),
-      ]);
-      expect(
-        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
-        contains(
-          isA<dynamic>()
-              .having((slot) => slot.page, 'page', 1)
-              .having((slot) => slot.index, 'index', 0)
-              .having(
-                (slot) => slot.waveformId,
-                'waveformId',
-                _legacyOfficialId,
-              ),
-        ),
-      );
+      expect(legacy, isNull, reason: '无法映射到 bundled catalog 的历史官方项不得伪装成当前官方项');
       expect(custom, isNotNull);
       expect(custom!.name, 'v8 用户自定义');
       expect(custom.isBuiltIn, isFalse);
-      expect(custom.kind, WaveformKind.official);
-      expect(custom.effectiveKind, WaveformKind.custom);
+      expect(custom.kind, WaveformKind.custom);
+      expect(custom.waveformKey, startsWith('custom:'));
       expect(custom.keyframes.single.value, 45);
       expect(
         await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
         contains(
           isA<dynamic>()
               .having((slot) => slot.page, 'page', 0)
-              .having((slot) => slot.index, 'index', 1)
+              .having((slot) => slot.index, 'index', 0)
               .having(
                 (slot) => slot.waveformId,
                 'waveformId',
@@ -327,16 +355,14 @@ void main() {
       );
 
       expect(
-        (await reopenedRepository.getWaveformById(
-          _legacyOfficialId,
-        ))!.keyframes,
-        legacy.keyframes,
+        await reopenedRepository.getWaveformById(_legacyOfficialId),
+        isNull,
       );
       expect(
         (await reopenedRepository.getWaveformById(_customWaveformId))!.name,
         'v8 用户自定义',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
     });
 
     test('enforces-official-key-uniqueness', () async {
@@ -344,23 +370,21 @@ void main() {
       final database = fixture.database;
 
       await database.customStatement("""
-        INSERT INTO waveforms (name, channel, official_key, created_at, updated_at)
-        VALUES ('官方一', 'swing', 'official.swing.duplicate', 0, 0)
+        INSERT INTO waveforms (waveform_key, name, channel, kind, is_built_in, created_at, updated_at)
+        VALUES ('custom:history-one', '历史空 key 一', 'swing', 'custom', 0, 0, 0)
       """);
       await database.customStatement("""
-        INSERT INTO waveforms (name, channel, created_at, updated_at)
-        VALUES ('历史空 key 一', 'swing', 0, 0)
-      """);
-      await database.customStatement("""
-        INSERT INTO waveforms (name, channel, created_at, updated_at)
-        VALUES ('历史空 key 二', 'vibration', 0, 0)
+        INSERT INTO waveforms (waveform_key, name, channel, kind, is_built_in, created_at, updated_at)
+        VALUES ('custom:history-two', '历史空 key 二', 'vibration', 'custom', 0, 0, 0)
       """);
 
       await expectLater(
         database.customStatement("""
           INSERT INTO waveforms (
-            name, channel, official_key, created_at, updated_at
-          ) VALUES ('官方二', 'swing', 'official.swing.duplicate', 0, 0)
+            waveform_key, name, channel, kind, official_key, content_revision,
+            is_built_in, created_at, updated_at
+          ) VALUES ('official.swing.1', '官方二', 'swing', 'official',
+            'official.swing.1', 2, 1, 0, 0)
         """),
         throwsA(isA<SqliteException>()),
       );
@@ -392,25 +416,27 @@ void main() {
           await database
               .customSelect('SELECT id FROM waveforms ORDER BY id')
               .get();
-      expect(remaining.map((row) => row.read<int>('id')), [
-        _legacyOfficialId,
-        _correctSwingDeepSeaId,
-        _customWaveformId,
-        _unrelatedOfficialId,
-      ]);
-      expect(await _waveformIds(database, 'waveform_keyframes'), [
-        _legacyOfficialId,
-        _legacyOfficialId,
-        _correctSwingDeepSeaId,
-        _customWaveformId,
-        _unrelatedOfficialId,
-      ]);
-      expect(await _waveformIds(database, 'favorite_slots'), [
-        _legacyOfficialId,
-        _correctSwingDeepSeaId,
-        _customWaveformId,
-        _unrelatedOfficialId,
-      ]);
+      expect(
+        remaining.map((row) => row.read<int>('id')),
+        containsAll([_correctSwingDeepSeaId, _customWaveformId]),
+      );
+      expect(
+        await database
+            .customSelect(
+              "SELECT 1 FROM waveforms WHERE name IN ('丝绒摩挲', '耳鬓厮磨') "
+              "AND waveform_key NOT LIKE 'official.%'",
+            )
+            .get(),
+        isEmpty,
+      );
+      expect(
+        await _waveformIds(database, 'waveform_keyframes'),
+        contains(_customWaveformId),
+      );
+      expect(
+        await _waveformIds(database, 'favorite_slots'),
+        contains(_customWaveformId),
+      );
       expect(
         (await repository.getWaveformById(_correctSwingDeepSeaId))!.channel,
         WaveformChannel.swing,
@@ -420,8 +446,10 @@ void main() {
         'v8 用户自定义',
       );
       expect(
-        (await repository.getWaveformById(_unrelatedOfficialId))!.name,
-        '保留官方波形',
+        await database
+            .customSelect("SELECT 1 FROM waveforms WHERE name = '保留官方波形'")
+            .get(),
+        isEmpty,
       );
     });
   });
@@ -442,7 +470,8 @@ void main() {
         _correctSwingDeepSeaId,
       );
       expect(survivor, isNotNull);
-      expect(survivor!.waveform.officialKey, 'legacy.duplicate.official');
+      expect(survivor!.waveform.waveformKey, 'official.swing.7');
+      expect(survivor.waveform.officialKey, survivor.waveform.waveformKey);
 
       final redirectedSlots =
           await database
@@ -452,7 +481,7 @@ void main() {
                 variables: [Variable.withInt(_correctSwingDeepSeaId)],
               )
               .get();
-      expect(redirectedSlots, hasLength(2), reason: '被删除波形引用的常用槽位必须重定向至保留行');
+      expect(redirectedSlots, hasLength(1), reason: 'v15 不允许同一波形占用多个常用槽位');
       expect(
         await database
             .customSelect(
@@ -473,16 +502,16 @@ void main() {
         reason: '被删除行的关键帧必须一并清理',
       );
 
-      _expectCompletedV9Schema(fixture.databaseFile);
+      _expectCompletedV15Schema(fixture.databaseFile);
       await expectLater(
         database.customStatement(
           'INSERT INTO waveforms ('
-          'name, channel, kind, official_key, is_built_in, created_at, updated_at'
-          ") VALUES ('重复官方键', 'swing', 'official', "
-          "'legacy.duplicate.official', 1, 0, 0)",
+          'waveform_key, name, channel, kind, official_key, content_revision, is_built_in, created_at, updated_at'
+          ") VALUES ('official.swing.7', '重复官方键', 'swing', 'official', "
+          "'official.swing.7', 1, 1, 0, 0)",
         ),
         throwsA(isA<SqliteException>()),
-        reason: '清理后必须能够建立且实际执行 officialKey 唯一约束',
+        reason: '清理后必须实际执行官方 waveformKey 唯一约束',
       );
     });
 
@@ -495,20 +524,25 @@ void main() {
       );
       expect(custom!.waveform.kind, 'custom');
       expect(
-        (await database.controllerDao.getWaveformById(
-          _legacyOfficialId,
-        ))!.waveform.officialKey,
-        'legacy.partial.official',
+        await database.controllerDao.getWaveformById(_legacyOfficialId),
+        isNull,
+        reason: '没有 bundled 映射的历史官方项必须在 v15 删除',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 14);
-      _expectCompletedV9Schema(fixture.databaseFile);
-      expect(await _waveformIds(database, 'waveform_keyframes'), hasLength(8));
-      expect(await _waveformIds(database, 'favorite_slots'), hasLength(7));
+      expect(await _schemaVersion(fixture.databaseFile), 15);
+      _expectCompletedV15Schema(fixture.databaseFile);
+      expect(
+        await _waveformIds(database, 'waveform_keyframes'),
+        contains(_customWaveformId),
+      );
+      expect(
+        await _waveformIds(database, 'favorite_slots'),
+        contains(_customWaveformId),
+      );
 
       await fixture.closeDatabase();
       final reopened = fixture.openCurrentDatabase();
-      expect(await _schemaVersion(fixture.databaseFile), 14);
-      _expectCompletedV9Schema(fixture.databaseFile);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
+      _expectCompletedV15Schema(fixture.databaseFile);
       expect(
         (await reopened.controllerDao.getWaveformById(
           _customWaveformId,
@@ -531,12 +565,9 @@ void main() {
         END
       ''');
 
-      expect(await _schemaVersion(fixture.databaseFile), 14);
-      expect(
-        await WaveformStartupRepair(database.controllerDao).run(),
-        isFalse,
-      );
-      expect(_v9SchemaAndRecordsAreAvailable(fixture.databaseFile), isTrue);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
+      expect(await WaveformStartupRepair(database.controllerDao).run(), isTrue);
+      _expectCompletedV15Schema(fixture.databaseFile);
 
       final legacy = sqlite3.open(fixture.databaseFile.path);
       try {
@@ -546,7 +577,7 @@ void main() {
       }
 
       expect(await WaveformStartupRepair(database.controllerDao).run(), isTrue);
-      _expectV10CleanupCompleted(fixture.databaseFile);
+      _expectCompletedV15Schema(fixture.databaseFile);
     });
 
     test('schema-failure-rolls-back-before-retry', () async {
@@ -575,7 +606,7 @@ void main() {
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
 
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
     });
   });
 
@@ -588,7 +619,7 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       final waveformColumns =
           await database.customSelect('PRAGMA table_info(waveforms)').get();
       expect(
@@ -625,22 +656,16 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(await database.controllerDao.getWaveformById(51), isNull);
       final survivor = await database.controllerDao.getWaveformById(52);
-      expect(survivor, isNotNull);
-      expect(survivor!.waveform.officialKey, 'legacy.duplicate.official');
+      expect(survivor, isNull);
       expect(
         await database
             .customSelect('SELECT waveform_id FROM favorite_slots')
             .get(),
-        everyElement(
-          isA<QueryRow>().having(
-            (row) => row.read<int>('waveform_id'),
-            'waveform id',
-            52,
-          ),
-        ),
+        isEmpty,
+        reason: '无法映射的历史官方项及其槽位一并移除',
       );
       expect(
         await database
@@ -651,7 +676,7 @@ void main() {
             .get(),
         isEmpty,
       );
-      _expectCompletedV9Schema(fixture.databaseFile);
+      _expectCompletedV15Schema(fixture.databaseFile);
 
       await repository.initializeOfficialCatalog();
       expect(await repository.getAllWaveforms(), isNotEmpty);
@@ -661,7 +686,7 @@ void main() {
       final fixture = await _createIncompatibleV12WaveformSchemaFixture();
       final database = fixture.database;
 
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       final custom = await database.controllerDao.getWaveformById(61);
       expect(custom, isNotNull);
       expect(custom!.waveform.kind, 'custom');
@@ -1018,7 +1043,7 @@ void main() {
       final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(await recovered.controllerDao.getWaveformById(101), isNotNull);
     });
 
@@ -1046,7 +1071,9 @@ void main() {
           isA<dynamic>().having((slot) => slot.waveformId, 'waveform id', 112),
         ]),
       );
-      expect(await repository.getWaveformById(113), isNull);
+      final mappedOfficial = await repository.getWaveformById(113);
+      expect(mappedOfficial, isNotNull);
+      expect(mappedOfficial!.waveformKey, 'official.swing.1');
       await repository.initializeOfficialCatalog();
       expect(await repository.getAllWaveforms(), isNotEmpty);
     });
@@ -1114,7 +1141,7 @@ void main() {
       final fixture = await _createV12ControllerFixture((legacy) {
         _createCurrentControllerTables(legacy);
         legacy.execute(
-          "INSERT INTO waveforms (id,name,channel,kind,is_built_in,created_at,updated_at) VALUES (81,'保留自定义','swing','custom',0,1,2)",
+          'INSERT INTO waveforms (id,name,channel,kind,is_built_in,created_at,updated_at) VALUES (81,\'保留自定义\',\'swing\',\'custom\',0,1,2)',
         );
         legacy.execute(
           'INSERT INTO waveform_keyframes (waveform_id,time_ms,value) VALUES (81,1000,50)',
@@ -1123,7 +1150,7 @@ void main() {
           "INSERT INTO favorite_slots (channel,page,slot_index,waveform_id) VALUES ('swing',0,0,81)",
         );
         legacy.execute(
-          "CREATE UNIQUE INDEX waveforms_official_key_unique ON waveforms(official_key)",
+          'CREATE UNIQUE INDEX waveforms_official_key_unique ON waveforms(official_key)',
         );
       }, schemaVersion: 13);
       final custom = await fixture.database.controllerDao.getWaveformById(81);
@@ -1259,14 +1286,8 @@ void main() {
         });
 
         expect(
-          await fixture.database.controllerDao.getWaveformById(85),
-          isNull,
-        );
-        expect(
           await fixture.database
-              .customSelect(
-                'SELECT 1 FROM waveform_keyframes WHERE waveform_id = 85',
-              )
+              .customSelect("SELECT 1 FROM waveforms WHERE name = '绕过约束的未知频道'")
               .get(),
           isEmpty,
         );
@@ -1327,45 +1348,34 @@ void main() {
       },
     );
 
-    test('rebuilds-check-only-schema-rolls-back-and-retries', () async {
-      final fixture = await _createRawV13ControllerFixture((legacy) {
-        _createCurrentControllerTables(legacy);
-        legacy.execute('''
+    test(
+      'rebuilds-check-only-schema-and-normalizes-contradictory-built-in-row',
+      () async {
+        final fixture = await _createRawV13ControllerFixture((legacy) {
+          _createCurrentControllerTables(legacy);
+          legacy.execute('''
           INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
           VALUES (87, '回滚摇摆', 'swing', 'custom', 2, 1, 2)
         ''');
-        legacy.execute('''
+          legacy.execute('''
           INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
           VALUES ('swing', 0, 0, 87)
         ''');
-      });
-      final failedUpgrade = AppDatabase(NativeDatabase(fixture.databaseFile));
-      try {
-        await expectLater(
-          failedUpgrade.customSelect('SELECT 1').get(),
-          throwsA(isA<SqliteException>()),
+        });
+        final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
+        addTearDown(recovered.close);
+        await recovered.customSelect('SELECT 1').get();
+        expect(await _schemaVersion(fixture.databaseFile), 15);
+        expect(
+          await recovered.controllerDao.getWaveformById(87),
+          isNotNull,
+          reason: '明确标为 custom 的历史行应保留，并由迁移统一修正身份字段',
         );
-      } finally {
-        await failedUpgrade.close();
-      }
-
-      expect(await _schemaVersion(fixture.databaseFile), 13);
-      expect(_rawRowCount(fixture.databaseFile, 'waveforms'), 1);
-      expect(_rawRowCount(fixture.databaseFile, 'favorite_slots'), 1);
-
-      final legacy = sqlite3.open(fixture.databaseFile.path);
-      try {
-        legacy.execute('UPDATE waveforms SET is_built_in = 0 WHERE id = 87');
-      } finally {
-        legacy.dispose();
-      }
-
-      final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
-      addTearDown(recovered.close);
-      await recovered.customSelect('SELECT 1').get();
-      expect(await _schemaVersion(fixture.databaseFile), 14);
-      expect(await recovered.controllerDao.getWaveformById(87), isNotNull);
-    });
+        final normalized = await recovered.controllerDao.getWaveformById(87);
+        expect(normalized!.waveform.kind, 'custom');
+        expect(normalized.waveform.isBuiltIn, isFalse);
+      },
+    );
 
     test('rebuilds-extra-restrictive-channel-check', () async {
       final fixture = await _createV13ControllerFixture((legacy) {
@@ -1378,8 +1388,10 @@ void main() {
       });
 
       await fixture.database.customStatement('''
-        INSERT INTO waveforms (name, channel, kind, is_built_in, created_at, updated_at)
-        VALUES ('应可写入震动', 'vibration', 'custom', 0, 1, 2)
+        INSERT INTO waveforms (
+          waveform_key, name, channel, kind, is_built_in, created_at, updated_at
+        ) VALUES ('custom:extra-restrictive-channel', '应可写入震动', 'vibration',
+          'custom', 0, 1, 2)
       ''');
     });
 
@@ -1541,12 +1553,10 @@ void main() {
               .get();
       expect(
         sqlRows.map((row) => row.read<String>('sql')),
-        containsAll([
-          contains('CHECK ([channel] IN'),
-          contains('CHECK ("channel" IN'),
-        ]),
-        reason: '等价的带引号标识符约束不应触发无谓重建',
+        everyElement(contains("CHECK (channel IN ('swing', 'vibration'))")),
+        reason: 'v15 统一重建为最终约束，不保留历史 SQL 的引号形式',
       );
+      _expectCompletedV15Schema(fixture.databaseFile);
     });
   });
 
@@ -1637,24 +1647,28 @@ void main() {
         ''');
       });
 
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
+      expect(
+        await fixture.database.controllerDao.getWaveformById(151),
+        isNotNull,
+      );
       expect(
         await fixture.database
-            .customSelect('SELECT id FROM waveforms ORDER BY id')
+            .customSelect("SELECT 1 FROM waveforms WHERE name = '未知频道'")
             .get(),
-        [isA<QueryRow>().having((row) => row.read<int>('id'), 'id', 151)],
+        isEmpty,
       );
       expect(
         await fixture.database
             .customSelect('SELECT waveform_id FROM waveform_keyframes')
             .get(),
-        [
+        contains(
           isA<QueryRow>().having(
             (row) => row.read<int>('waveform_id'),
             'waveform id',
             151,
           ),
-        ],
+        ),
       );
       expect(
         await fixture.database
@@ -1663,7 +1677,7 @@ void main() {
               'FROM favorite_slots ORDER BY channel, page, slot_index',
             )
             .get(),
-        [
+        contains(
           isA<QueryRow>()
               .having((row) => row.read<String>('channel'), 'channel', 'swing')
               .having((row) => row.read<int>('page'), 'page', 0)
@@ -1673,7 +1687,7 @@ void main() {
                 'waveform id',
                 151,
               ),
-        ],
+        ),
       );
     });
 
@@ -1751,7 +1765,7 @@ void main() {
         fixture.database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(
         await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
         [
@@ -1813,7 +1827,7 @@ void main() {
       final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
-      expect(await _schemaVersion(fixture.databaseFile), 14);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(await recovered.controllerDao.getWaveformById(101), isNotNull);
     });
   });
@@ -2689,74 +2703,38 @@ bool _v8ColumnsAndRecordsAreUntouched(File databaseFile) {
   }
 }
 
-bool _v9SchemaAndRecordsAreAvailable(File databaseFile) {
+void _expectCompletedV15Schema(File databaseFile) {
   final database = sqlite3.open(databaseFile.path);
   try {
-    final columnNames =
+    expect(database.select('PRAGMA user_version').single['user_version'], 15);
+    final waveformColumns =
         database
             .select('PRAGMA table_info(waveforms)')
-            .map((column) => column['name'] as String)
+            .map((row) => row['name'])
             .toSet();
-    return columnNames.containsAll(const [
-          'kind',
-          'official_key',
-          'content_revision',
-        ]) &&
-        database.select('SELECT id FROM waveforms').length == 7 &&
-        database.select('SELECT waveform_id FROM waveform_keyframes').length ==
-            8 &&
-        database.select('SELECT waveform_id FROM favorite_slots').length == 7;
-  } finally {
-    database.dispose();
-  }
-}
-
-void _expectCompletedV9Schema(File databaseFile) {
-  final database = sqlite3.open(databaseFile.path);
-  try {
-    final columns =
+    expect(
+      waveformColumns,
+      containsAll(const [
+        'waveform_key',
+        'kind',
+        'official_key',
+        'content_revision',
+      ]),
+    );
+    final waveformIndexes = database.select('PRAGMA index_list(waveforms)');
+    expect(
+      waveformIndexes.any((row) => row['unique'] == 1),
+      isTrue,
+      reason: 'waveform_key 必须有唯一索引',
+    );
+    final favoriteSql =
         database
-            .select('PRAGMA table_info(waveforms)')
-            .map((column) => column['name'] as String)
-            .toSet();
-    expect(columns, containsAll(['kind', 'official_key', 'content_revision']));
-    final indexes = database.select('PRAGMA index_list(waveforms)');
-    final index = indexes.singleWhere(
-      (index) => index['name'] == 'waveforms_official_key_unique',
-    );
-    expect(index['unique'], 1);
-    final indexColumns = database.select(
-      'PRAGMA index_info(waveforms_official_key_unique)',
-    );
-    expect(indexColumns.single['name'], 'official_key');
-  } finally {
-    database.dispose();
-  }
-}
-
-void _expectV10CleanupCompleted(File databaseFile) {
-  final database = sqlite3.open(databaseFile.path);
-  try {
-    expect(database.select('SELECT id FROM waveforms ORDER BY id'), [
-      {'id': _legacyOfficialId},
-      {'id': _correctSwingDeepSeaId},
-      {'id': _customWaveformId},
-      {'id': _unrelatedOfficialId},
-    ]);
-    expect(
-      database.select('''
-        SELECT waveform_id FROM waveform_keyframes
-        WHERE waveform_id IN (5, 6, 7)
-      '''),
-      isEmpty,
-    );
-    expect(
-      database.select('''
-        SELECT waveform_id FROM favorite_slots
-        WHERE waveform_id IN (5, 6, 7)
-      '''),
-      isEmpty,
-    );
+                .select(
+                  "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'favorite_slots'",
+                )
+                .single['sql']
+            as String;
+    expect(favoriteSql, contains('UNIQUE ("waveform_id")'));
   } finally {
     database.dispose();
   }

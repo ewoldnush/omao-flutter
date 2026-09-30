@@ -17,12 +17,41 @@ void main() {
   tearDown(() => resources.dispose());
 
   group('core.database.waveform', () {
+    test('official-catalog-state.is-a-single-updatable-cache-record', () async {
+      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+
+      await database.db.controllerDao.upsertOfficialCatalogState(
+        OfficialCatalogStateCompanion.insert(
+          source: const Value('bundled'),
+          catalogRevision: const Value(2),
+          catalogHash: const Value('hash-1'),
+          lastSuccessfulRefreshAt: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      await database.db.controllerDao.upsertOfficialCatalogState(
+        OfficialCatalogStateCompanion.insert(
+          source: const Value('remote'),
+          catalogRevision: const Value(3),
+          catalogHash: const Value('hash-2'),
+          lastSuccessfulRefreshAt: Value(DateTime(2026, 1, 2)),
+        ),
+      );
+
+      final state = await database.db.controllerDao.getOfficialCatalogState();
+      expect(state?.id, 1);
+      expect(state?.source, 'remote');
+      expect(state?.catalogRevision, 3);
+      expect(state?.catalogHash, 'hash-2');
+    });
+
     test('save.persists-keyframes', () async {
       final waveformId = await database.db.controllerDao.insertWaveform(
         WaveformsCompanion.insert(
+          waveformKey: 'custom:dao-keyframe-test',
           name: '测试摇摆',
           channel: 'swing',
           durationMs: const Value(3000),
+          kind: const Value('custom'),
           isBuiltIn: const Value(false),
         ),
       );
@@ -69,7 +98,7 @@ void main() {
           channel: 'swing',
           page: 0,
           slotIndex: 0,
-          waveformId: firstWaveformId,
+          waveformId: secondWaveformId,
         ),
       );
 
@@ -177,7 +206,13 @@ void main() {
 
 Future<int> _insertWaveform(TestDatabase database, String name) {
   return database.db.controllerDao.insertWaveform(
-    WaveformsCompanion.insert(name: name, channel: 'swing'),
+    WaveformsCompanion.insert(
+      waveformKey: 'custom:dao-$name',
+      name: name,
+      channel: 'swing',
+      kind: const Value('custom'),
+      isBuiltIn: const Value(false),
+    ),
   );
 }
 

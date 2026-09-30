@@ -308,7 +308,13 @@ void main() {
       await databaseFile.parent.create(recursive: true);
       final seeded = AppDatabase(NativeDatabase(databaseFile));
       final obsoleteId = await seeded.controllerDao.insertWaveform(
-        WaveformsCompanion.insert(name: '丝绒摩挲', channel: 'swing'),
+        WaveformsCompanion.insert(
+          waveformKey: 'custom:repair-failure-fixture',
+          name: '丝绒摩挲',
+          channel: 'swing',
+          kind: const Value('custom'),
+          isBuiltIn: const Value(false),
+        ),
       );
       await seeded.controllerDao.insertKeyframes([
         WaveformKeyframesCompanion.insert(

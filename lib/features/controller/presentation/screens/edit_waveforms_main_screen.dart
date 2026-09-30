@@ -495,6 +495,10 @@ class _EditWaveformsMainScreenState
     required Waveform waveform,
   }) async {
     final channelSlots = _draftFavoriteSlotsForChannel(channel);
+    if (channelSlots.any((slot) => slot.waveformId == waveform.id)) {
+      OmaoToast.show(context, '该波形已添加到常用位置', isSuccess: false);
+      return;
+    }
     final currentPageIndex = _selectedCommonPageIndices[_selectedChannelIndex];
     final totalCount = channelSlots.length;
     if (totalCount >= 12) {

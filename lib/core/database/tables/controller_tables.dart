@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 class Waveforms extends Table {
   IntColumn get id => integer().autoIncrement()();
+  TextColumn get waveformKey => text().unique()();
   TextColumn get name => text()();
   TextColumn get channel =>
       text().customConstraint("CHECK (channel IN ('swing', 'vibration'))")();
@@ -21,6 +22,50 @@ class Waveforms extends Table {
   BoolColumn get isBuiltIn => boolean().withDefault(const Constant(true))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  List<String> get customConstraints => [
+    '''
+      CHECK (
+        (
+          kind = 'official'
+          AND waveform_key GLOB 'official.?*'
+          AND official_key IS NOT NULL
+          AND official_key = waveform_key
+          AND content_revision IS NOT NULL
+          AND is_built_in = 1
+        )
+        OR
+        (
+          kind = 'custom'
+          AND waveform_key GLOB 'custom:?*'
+          AND official_key IS NULL
+          AND content_revision IS NULL
+          AND is_built_in = 0
+        )
+      )
+    ''',
+  ];
+}
+
+/// Per-user cached metadata for the official catalog. The catalog itself stays
+/// in [Waveforms]; this table only records which verified source is present.
+class OfficialCatalogState extends Table {
+  IntColumn get id => integer().withDefault(const Constant(1))();
+  TextColumn get source => text().nullable()();
+  IntColumn get catalogRevision => integer().nullable()();
+  TextColumn get catalogHash => text().nullable()();
+  DateTimeColumn get lastSuccessfulRefreshAt => dateTime().nullable()();
+  TextColumn get lastError => text().nullable()();
+
+  @override
+  String get tableName => 'official_catalog_state';
+
+  @override
+  Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => ['CHECK (id = 1)'];
 }
 
 class WaveformKeyframes extends Table {
@@ -47,6 +92,7 @@ class FavoriteSlots extends Table {
   @override
   List<Set<Column>> get uniqueKeys => [
     {channel, page, slotIndex},
+    {waveformId},
   ];
 }
 

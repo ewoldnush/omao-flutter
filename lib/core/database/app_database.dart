@@ -1,7 +1,9 @@
 import 'package:drift/drift.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../features/controller/data/bundled_official_waveform_catalog.dart';
 import '../logging/app_logger.dart';
 import '../storage/user_storage_service.dart';
 import 'tables/resonance_tables.dart';
@@ -34,6 +36,7 @@ part 'app_database.g.dart';
     FavoriteSlots,
     UsageLogs,
     WaveformConfigSyncStates,
+    OfficialCatalogState,
     // Story
     StoryProgresses,
     StoryCheckpoints,
@@ -50,7 +53,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 14;
+  int get schemaVersion => 15;
 
   @override
   MigrationStrategy get migration {
@@ -137,18 +140,319 @@ class AppDatabase extends _$AppDatabase {
               waveformConfigSyncStates.pendingLocalUploadRevision,
             );
           }
-          // v12 → v14: Some interrupted legacy upgrades reported the latest
-          // version while leaving the controller tables or their explicit
-          // indexes behind. Repair the controller-owned schema before the
-          // catalog provider starts its read/write initialization.
-          if (from < 14) {
-            await _repairControllerSchemaAtV13(m);
+          // v14 → v15: the complete controller-identity release. It creates
+          // the final key/identity/slot-uniqueness schema and performs all
+          // data cleanup in this one transaction. It deliberately replaces
+          // the former v13/v14 controller-table repair for every older
+          // source version: rebuilding that intermediate schema from the
+          // current table definitions would enforce v15 identity CHECKs
+          // before legacy rows have stable keys.
+          if (from < 15) {
+            await _migrateControllerIdentityToV15(m);
           }
         });
       },
     );
   }
 
+  Future<void> _migrateControllerIdentityToV15(Migrator migrator) async {
+    final waveformRows = await _readControllerTableIfPresent('waveforms');
+    final keyframeRows = await _readControllerTableIfPresent(
+      'waveform_keyframes',
+    );
+    final slotRows = await _readControllerTableIfPresent('favorite_slots');
+    // Drift stores SQLite DateTime values as Unix seconds. Raw migration SQL
+    // must use the same unit; milliseconds would decode thousands of years
+    // in the future when the database is reopened.
+    final now =
+        DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerSecond;
+    final bundled = BundledOfficialWaveformCatalog.buildAll();
+    final bundledByKey = {
+      for (final waveform in bundled) waveform.officialKey!: waveform,
+    };
+    final bundledKeyByLegacyName = {
+      for (final waveform in bundled)
+        (waveform.channel.name, waveform.name.trim()): waveform.officialKey!,
+    };
+
+    // A migrated v14 database can contain at most one official_key because
+    // of its unique index. Prefer the most recently updated row if an
+    // external writer bypassed that guarantee.
+    final orderedRows = [...waveformRows]..sort((left, right) {
+      final updatedComparison = _intOrDefault(
+        right['updated_at'],
+        0,
+      ).compareTo(_intOrDefault(left['updated_at'], 0));
+      if (updatedComparison != 0) return updatedComparison;
+      return _intOrDefault(
+        right['id'],
+        0,
+      ).compareTo(_intOrDefault(left['id'], 0));
+    });
+
+    final officialIdByKey = <String, int>{};
+    final customRows = <Map<String, Object?>>[];
+    final retainedOldIds = <int>{};
+    final oldIdToNewId = <int, int>{};
+    for (final row in orderedRows) {
+      final id = row['id'];
+      final name = row['name'];
+      final channel = row['channel'];
+      if (id is! int || name is! String || channel is! String) continue;
+      if (channel != 'swing' && channel != 'vibration') continue;
+
+      // Only an explicitly official row is eligible for bundled identity
+      // mapping. Older releases could contain arbitrary `kind` strings;
+      // preserve those user-authored rows as custom rather than discarding
+      // them merely because a historical CHECK constraint was absent.
+      final isCustom = row['kind'] != 'official' || row['is_built_in'] == 0;
+      if (isCustom) {
+        customRows.add(row);
+        retainedOldIds.add(id);
+        oldIdToNewId[id] = id;
+        continue;
+      }
+
+      final storedKey = row['official_key'];
+      final key =
+          storedKey is String && bundledByKey.containsKey(storedKey)
+              ? storedKey
+              : bundledKeyByLegacyName[(channel, name.trim())];
+      if (key == null || officialIdByKey.containsKey(key)) continue;
+      officialIdByKey[key] = id;
+      retainedOldIds.add(id);
+      oldIdToNewId[id] = id;
+    }
+
+    // Child tables must be dropped before their parent with foreign keys on.
+    await customStatement('DROP TABLE IF EXISTS favorite_slots');
+    await customStatement('DROP TABLE IF EXISTS waveform_keyframes');
+    await customStatement('DROP TABLE IF EXISTS waveforms');
+    await migrator.createTable(waveforms);
+    await migrator.createTable(waveformKeyframes);
+    await migrator.createTable(favoriteSlots);
+    await migrator.createTable(officialCatalogState);
+    await into(officialCatalogState).insert(
+      OfficialCatalogStateCompanion.insert(
+        source: const Value('bundled'),
+        catalogRevision: const Value(
+          BundledOfficialWaveformCatalog.bundledContentRevision,
+        ),
+        catalogHash: Value(BundledOfficialWaveformCatalog.catalogHash),
+        lastSuccessfulRefreshAt: Value(DateTime.now()),
+      ),
+    );
+
+    final usedKeys = <String>{
+      for (final waveform in bundled) waveform.officialKey!,
+    };
+    for (final waveform in bundled) {
+      final key = waveform.officialKey!;
+      final id = officialIdByKey[key];
+      if (id == null) continue;
+      await _insertV15Waveform(
+        waveform: waveform,
+        waveformKey: key,
+        id: id,
+        createdAt: _timestampForId(orderedRows, id, 'created_at', now),
+        updatedAt: now,
+      );
+    }
+
+    for (final row in customRows) {
+      final id = row['id']! as int;
+      var key = 'custom:${const Uuid().v4()}';
+      while (!usedKeys.add(key)) {
+        key = 'custom:${const Uuid().v4()}';
+      }
+      await customStatement(
+        'INSERT INTO waveforms '
+        '(id, waveform_key, name, channel, duration_ms, signal_interval_ms, '
+        'signal_delay_ms, kind, official_key, content_revision, is_built_in, '
+        'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '
+        '0, ?, ?)',
+        [
+          id,
+          key,
+          row['name'],
+          row['channel'],
+          _intOrDefault(row['duration_ms'], 8000),
+          _intOrDefault(row['signal_interval_ms'], 200),
+          _intOrDefault(row['signal_delay_ms'], 0),
+          'custom',
+          _intOrDefault(row['created_at'], now),
+          _intOrDefault(row['updated_at'], now),
+        ],
+      );
+    }
+
+    // Insert missing bundled rows only after every retained historical id has
+    // been restored. Otherwise SQLite could auto-allocate an id that belongs
+    // to an official/custom row still waiting to be restored.
+    for (final waveform in bundled) {
+      final key = waveform.officialKey!;
+      if (officialIdByKey.containsKey(key)) continue;
+      await _insertV15Waveform(
+        waveform: waveform,
+        waveformKey: key,
+        id: null,
+        createdAt: now,
+        updatedAt: now,
+      );
+    }
+
+    final retainedKeyframes = <(int, int), Map<String, Object?>>{};
+    for (final row in keyframeRows) {
+      final oldId = row['waveform_id'];
+      final timeMs = row['time_ms'];
+      final value = row['value'];
+      if (oldId is! int ||
+          timeMs is! int ||
+          value is! int ||
+          !retainedOldIds.contains(oldId) ||
+          value < 0 ||
+          value > 100) {
+        continue;
+      }
+      // Bundled official content has already been written above.
+      if (officialIdByKey.containsValue(oldId)) continue;
+      retainedKeyframes[(oldId, timeMs)] = row;
+    }
+    for (final row in retainedKeyframes.values) {
+      await customStatement(
+        'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) '
+        'VALUES (?, ?, ?)',
+        [row['waveform_id'], row['time_ms'], row['value']],
+      );
+    }
+
+    // A v14 database permitted the same waveform in multiple slots. Retain
+    // one deterministic position before creating the final unique index.
+    final orderedSlotRows = [...slotRows]..sort((left, right) {
+      final channelComparison = _stringOrEmpty(
+        left['channel'],
+      ).compareTo(_stringOrEmpty(right['channel']));
+      if (channelComparison != 0) return channelComparison;
+      final pageComparison = _intOrDefault(
+        left['page'],
+        -1,
+      ).compareTo(_intOrDefault(right['page'], -1));
+      if (pageComparison != 0) return pageComparison;
+      final slotComparison = _intOrDefault(
+        left['slot_index'],
+        -1,
+      ).compareTo(_intOrDefault(right['slot_index'], -1));
+      if (slotComparison != 0) return slotComparison;
+      return _intOrDefault(
+        left['id'],
+        -1,
+      ).compareTo(_intOrDefault(right['id'], -1));
+    });
+    final occupiedSlots = <(String, int, int)>{};
+    final occupiedWaveformIds = <int>{};
+    for (final row in orderedSlotRows) {
+      final channel = row['channel'];
+      final page = row['page'];
+      final slotIndex = row['slot_index'];
+      final oldId = row['waveform_id'];
+      if (channel is! String ||
+          page is! int ||
+          slotIndex is! int ||
+          oldId is! int ||
+          page < 0 ||
+          page >= 3 ||
+          slotIndex < 0 ||
+          slotIndex >= 4) {
+        continue;
+      }
+      final newId = oldIdToNewId[oldId];
+      if (newId == null) continue;
+      final waveform =
+          await customSelect(
+            'SELECT channel FROM waveforms WHERE id = ?',
+            variables: [Variable.withInt(newId)],
+          ).getSingleOrNull();
+      if (waveform?.readNullable<String>('channel') != channel) continue;
+      final position = (channel, page, slotIndex);
+      if (!occupiedSlots.add(position) || !occupiedWaveformIds.add(newId)) {
+        continue;
+      }
+      await customStatement(
+        'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
+        'VALUES (?, ?, ?, ?)',
+        [channel, page, slotIndex, newId],
+      );
+    }
+
+    // Removing unmappable legacy built-ins can leave holes in a page. Keep
+    // the existing v14 invariant: retained slots compact within their page.
+    await _removeUnsupportedWaveformsAndNormalizeFavoriteSlots();
+  }
+
+  String _stringOrEmpty(Object? value) => value is String ? value : '';
+
+  int _timestampForId(
+    List<Map<String, Object?>> rows,
+    int id,
+    String column,
+    int fallback,
+  ) => _intOrDefault(
+    rows.firstWhere((row) => row['id'] == id)[column],
+    fallback,
+  );
+
+  Future<void> _insertV15Waveform({
+    // Keeping this dynamically typed avoids importing the domain `Waveform`
+    // into this Drift database library, where it would shadow the generated
+    // database row class with the same name.
+    required dynamic waveform,
+    required String waveformKey,
+    required int? id,
+    required int createdAt,
+    required int updatedAt,
+  }) async {
+    await customStatement(
+      'INSERT INTO waveforms '
+      '(id, waveform_key, name, channel, duration_ms, signal_interval_ms, '
+      'signal_delay_ms, kind, official_key, content_revision, is_built_in, '
+      'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        id,
+        waveformKey,
+        waveform.name,
+        // [waveform] is deliberately dynamic to avoid the generated database
+        // row type collision; enum extension members are not dynamically
+        // dispatched, so derive the stable enum storage value explicitly.
+        waveform.channel.toString().split('.').last,
+        waveform.durationMs,
+        waveform.signalIntervalMs,
+        waveform.signalDelayMs,
+        'official',
+        waveformKey,
+        waveform.contentRevision,
+        1,
+        createdAt,
+        updatedAt,
+      ],
+    );
+    final inserted =
+        await customSelect(
+          'SELECT id FROM waveforms WHERE waveform_key = ?',
+          variables: [Variable.withString(waveformKey)],
+        ).getSingle();
+    final waveformId = inserted.read<int>('id');
+    for (final frame in waveform.keyframes) {
+      await customStatement(
+        'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) '
+        'VALUES (?, ?, ?)',
+        [waveformId, frame.timeMs, frame.value],
+      );
+    }
+  }
+
+  // Retained as the v9 preflight used by the historical migration fixtures.
+  // v15 itself deliberately bypasses this intermediate repair.
+  // ignore: unused_element
   Future<void> _repairControllerSchemaAtV13(Migrator migrator) async {
     final waveformColumns = await _waveformColumns();
     final hasCompatibleWaveforms =
@@ -325,7 +629,7 @@ class AppDatabase extends _$AppDatabase {
     const expectedConstraint = 'CHECK(VALUEBETWEEN0AND100)';
     final row =
         await customSelect(
-          "SELECT sql FROM sqlite_master "
+          'SELECT sql FROM sqlite_master '
           "WHERE type = 'table' AND name = 'waveform_keyframes'",
         ).getSingleOrNull();
     final sql = row?.readNullable<String>('sql');
@@ -630,7 +934,10 @@ class AppDatabase extends _$AppDatabase {
   Future<void> _restoreRecoverableCustomControllerData(
     _RecoverableCustomControllerData snapshot,
   ) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    // This is inserted through raw SQL into Drift DateTime columns, whose
+    // SQLite representation is Unix seconds rather than milliseconds.
+    final now =
+        DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerSecond;
     for (final row in snapshot.waveforms) {
       final id = row['id'] as int;
       final originalKind = row['kind'];
@@ -641,11 +948,12 @@ class AppDatabase extends _$AppDatabase {
           snapshot.preservesAllSupportedWaveforms && hasSupportedKind;
       await customStatement(
         'INSERT INTO waveforms '
-        '(id, name, channel, duration_ms, signal_interval_ms, '
+        '(id, waveform_key, name, channel, duration_ms, signal_interval_ms, '
         'signal_delay_ms, kind, official_key, content_revision, is_built_in, '
-        'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           id,
+          'legacy.repair.$id',
           row['name'],
           row['channel'],
           _intOrDefault(row['duration_ms'], 8000),

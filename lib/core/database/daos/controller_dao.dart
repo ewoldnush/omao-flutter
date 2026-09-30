@@ -19,6 +19,7 @@ class WaveformWithKeyframes {
     FavoriteSlots,
     UsageLogs,
     WaveformConfigSyncStates,
+    OfficialCatalogState,
   ],
 )
 class ControllerDao extends DatabaseAccessor<AppDatabase>
@@ -127,6 +128,19 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     return WaveformWithKeyframes(waveform: waveform, keyframes: keyframes);
   }
 
+  Future<WaveformWithKeyframes?> getWaveformByKey(String waveformKey) async {
+    final waveform =
+        await (select(waveforms)
+          ..where((t) => t.waveformKey.equals(waveformKey))).getSingleOrNull();
+    if (waveform == null) return null;
+    final keyframes =
+        await (select(waveformKeyframes)
+              ..where((t) => t.waveformId.equals(waveform.id))
+              ..orderBy([(t) => OrderingTerm.asc(t.timeMs)]))
+            .get();
+    return WaveformWithKeyframes(waveform: waveform, keyframes: keyframes);
+  }
+
   Future<T> runInTransaction<T>(Future<T> Function() action) =>
       transaction(action);
 
@@ -183,10 +197,10 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
         }
       }
       await customStatement(
-        "CREATE UNIQUE INDEX IF NOT EXISTS "
-        "waveforms_custom_channel_trimmed_name_unique "
-        "ON waveforms(channel, trim(name)) "
-        "WHERE kind = 'custom' AND is_built_in = 0",
+        'CREATE UNIQUE INDEX IF NOT EXISTS '
+        'waveforms_custom_channel_trimmed_name_unique '
+        'ON waveforms(channel, trim(name)) '
+        'WHERE kind = \'custom\' AND is_built_in = 0',
       );
     });
   }
@@ -260,7 +274,18 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
           .get();
 
   Future<void> upsertFavoriteSlot(FavoriteSlotsCompanion slot) async {
-    await into(favoriteSlots).insert(slot, mode: InsertMode.insertOrReplace);
+    await customStatement(
+      'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
+      'VALUES (?, ?, ?, ?) '
+      'ON CONFLICT(channel, page, slot_index) DO UPDATE SET '
+      'waveform_id = excluded.waveform_id',
+      [
+        slot.channel.value,
+        slot.page.value,
+        slot.slotIndex.value,
+        slot.waveformId.value,
+      ],
+    );
   }
 
   Future<void> deleteFavoriteSlot(
@@ -335,7 +360,27 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     await delete(waveformKeyframes).go();
     await delete(waveforms).go();
     await delete(waveformConfigSyncStates).go();
+    await delete(officialCatalogState).go();
   }
+
+  Future<OfficialCatalogStateData?> getOfficialCatalogState() =>
+      (select(officialCatalogState)
+        ..where((state) => state.id.equals(1))).getSingleOrNull();
+
+  Future<bool> hasOfficialWaveforms() async {
+    final row =
+        await (select(waveforms)
+              ..where((waveform) => waveform.kind.equals('official'))
+              ..limit(1))
+            .getSingleOrNull();
+    return row != null;
+  }
+
+  Future<void> upsertOfficialCatalogState(
+    OfficialCatalogStateCompanion state,
+  ) => into(
+    officialCatalogState,
+  ).insertOnConflictUpdate(state.copyWith(id: const Value(1)));
 
   Future<WaveformConfigSyncState?> getWaveformConfigSyncState(String channel) =>
       (select(waveformConfigSyncStates)

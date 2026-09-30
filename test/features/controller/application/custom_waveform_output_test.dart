@@ -40,9 +40,11 @@ void main() {
     final id = await repository.saveWaveform(
       Waveform(
         id: 0,
+        waveformKey: 'custom:output-baseline-fixture',
         name: definition['name'] as String,
         channel: WaveformChannel.values.byName(definition['channel'] as String),
         durationMs: definition['durationMs'] as int,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
         keyframes: [
           for (final raw in (definition['keyframes'] as List))

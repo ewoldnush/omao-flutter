@@ -13,6 +13,7 @@ enum WaveformKind { official, custom }
 class Waveform with _$Waveform {
   const factory Waveform({
     required int id,
+    @Default('') String waveformKey,
     required String name,
     required WaveformChannel channel,
     @Default(8000) int durationMs,
@@ -22,6 +23,8 @@ class Waveform with _$Waveform {
     String? officialKey,
     int? contentRevision,
     @Deprecated('Use kind instead.') @Default(true) bool isBuiltIn,
+    DateTime? createdAt,
+    DateTime? updatedAt,
     @Default([]) List<WaveformKeyframe> keyframes,
   }) = _Waveform;
 
@@ -29,13 +32,11 @@ class Waveform with _$Waveform {
       _$WaveformFromJson(json);
 }
 
-/// Compatibility bridge for rows and callers that still carry the legacy
-/// boolean. Persisted v9 rows always have an explicit [kind].
+/// Ownership is explicit after the v15 migration. The legacy [isBuiltIn]
+/// flag is retained only for database compatibility and must not drive
+/// runtime identity decisions.
 extension WaveformOwnership on Waveform {
-  WaveformKind get effectiveKind =>
-      kind == WaveformKind.custom || !isBuiltIn
-          ? WaveformKind.custom
-          : WaveformKind.official;
+  WaveformKind get effectiveKind => kind;
 }
 
 @freezed

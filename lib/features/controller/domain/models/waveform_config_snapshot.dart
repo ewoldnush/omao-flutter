@@ -6,40 +6,56 @@ import 'waveform.dart';
 
 class WaveformConfigSlotSnapshot {
   const WaveformConfigSlotSnapshot.empty(this.page, this.index)
-    : officialKey = null,
+    : waveformKey = null,
+      officialKey = null,
       name = null,
-      sliderValues = const [];
+      sliderValues = const [],
+      createdAt = null,
+      updatedAt = null;
 
   const WaveformConfigSlotSnapshot.official(
     this.page,
     this.index,
     this.officialKey,
-  ) : name = null,
-      sliderValues = const [];
+  ) : waveformKey = officialKey,
+      name = null,
+      sliderValues = const [],
+      createdAt = null,
+      updatedAt = null;
 
   const WaveformConfigSlotSnapshot.custom(
     this.page,
     this.index,
     this.name,
-    this.sliderValues,
-  ) : officialKey = null;
+    this.sliderValues, {
+    this.waveformKey,
+    this.createdAt,
+    this.updatedAt,
+  }) : officialKey = null;
 
   final int page;
   final int index;
+  final String? waveformKey;
   final String? officialKey;
   final String? name;
   final List<List<int>> sliderValues;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   Map<String, Object> toJson() => {
     'page': page,
     'index': index,
     if (officialKey != null) ...{
       'kind': 'official',
+      'waveformKey': waveformKey!,
       'officialKey': officialKey!,
     } else if (name != null) ...{
       'kind': 'custom',
+      if (waveformKey != null) 'waveformKey': waveformKey!,
       'name': name!,
       'sliderValue': sliderValues,
+      if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+      if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
     } else ...{
       'kind': 'empty',
     },
@@ -81,6 +97,9 @@ class WaveformConfigSnapshot {
               (slot['sliderValue'] as List<dynamic>)
                   .map((row) => (row as List<dynamic>).cast<int>())
                   .toList(),
+              waveformKey: slot['waveformKey'] as String?,
+              createdAt: _parseTimestamp(slot['createdAt']),
+              updatedAt: _parseTimestamp(slot['updatedAt']),
             ),
             _ => WaveformConfigSlotSnapshot.empty(page, index),
           };
@@ -89,19 +108,33 @@ class WaveformConfigSnapshot {
     return WaveformConfigSnapshot(channel: channel, slots: slots);
   }
 
+  static DateTime? _parseTimestamp(Object? value) {
+    if (value == null) return null;
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
+    if (value is String) return DateTime.tryParse(value);
+    throw const FormatException('Unsupported waveform timestamp');
+  }
+
   Map<String, dynamic> toRemoteResponse() => {
     'code': 200,
     'data': {
       'optionalWaveformsData':
           slots.map((slot) {
             if (slot.officialKey != null) {
-              return {'waveformName': '', 'officialKey': slot.officialKey};
+              return {
+                'waveformName': '',
+                'kind': 'official',
+                'waveformKey': slot.waveformKey,
+                'officialKey': slot.officialKey,
+              };
             }
             if (slot.name == null) {
               return {'waveformName': '', 'sliderValue': []};
             }
             return {
               'waveformName': slot.name,
+              'kind': 'custom',
+              if (slot.waveformKey != null) 'waveformKey': slot.waveformKey,
               'sliderValue':
                   slot.sliderValues
                       .map(
@@ -111,6 +144,10 @@ class WaveformConfigSnapshot {
                         },
                       )
                       .toList(),
+              if (slot.createdAt != null)
+                'createdAt': slot.createdAt!.toIso8601String(),
+              if (slot.updatedAt != null)
+                'updatedAt': slot.updatedAt!.toIso8601String(),
             };
           }).toList(),
     },

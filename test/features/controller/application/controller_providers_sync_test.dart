@@ -64,7 +64,7 @@ void main() {
 
   tearDown(() => resources.dispose());
 
-  test('controller.catalog-init.recovers-keyed-channel-mismatch', () async {
+  test('controller.catalog-init.does-not-rebuild-existing-catalog', () async {
     await database.db.customStatement('DELETE FROM favorite_slots');
     await database.db.customStatement('DELETE FROM waveform_keyframes');
     await database.db.customStatement('DELETE FROM waveforms');
@@ -108,19 +108,11 @@ void main() {
     final waveforms = results[0] as List<Waveform>;
     final slots = results[1] as List<FavoriteSlot>;
 
-    expect(waveforms.where((waveform) => waveform.id == malformed.id), isEmpty);
-    final repaired = waveforms.singleWhere(
-      (waveform) => waveform.officialKey == bundled.officialKey,
-    );
-    expect(repaired.channel, WaveformChannel.swing);
-    expect(repaired.officialKey, bundled.officialKey);
-    expect(repaired.contentRevision, bundled.contentRevision);
-    expect(
-      slots,
-      contains(
-        slot.copyWith(channel: WaveformChannel.swing, waveformId: repaired.id),
-      ),
-    );
+    // v15 has already established stable local identities. Normal provider
+    // initialization only reads an existing catalog; it must not use bundled
+    // content to rewrite a previously synced catalog entry or its slot.
+    expect(waveforms, contains(malformed));
+    expect(slots, contains(slot));
     expect(
       fallbackContainer
           .read(controllerCatalogInitializationProvider)

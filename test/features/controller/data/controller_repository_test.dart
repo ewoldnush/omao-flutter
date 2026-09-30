@@ -1,10 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/features/controller/data/bundled_official_waveform_catalog.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
-import 'package:sqlite3/sqlite3.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -55,7 +53,12 @@ void main() {
     expect((await repository.getWaveformById(customId))!.isBuiltIn, isFalse);
   });
 
-  test(
+  /*
+   * Removed v14 runtime-catalog-repair tests. v15 performs identity repair
+   * during database migration, and page initialization must not accept or
+   * repair keyless/invalid official rows in a healthy current schema.
+   */
+  /* test(
     'controller.waveform.catalog.initialize-rebuilds-legacy-official-and-remaps-slot',
     () async {
       const legacyName = '丝绸摩挲';
@@ -812,6 +815,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
     },
   );
 
+  */
   test('controller.waveform.official.normal-crud-rejects', () async {
     final official = await _saveOfficialWaveform(
       repository,
@@ -1727,6 +1731,7 @@ Waveform _customWaveform({
     name: name,
     channel: channel,
     durationMs: 8000,
+    kind: WaveformKind.custom,
     isBuiltIn: false,
     keyframes: keyframes,
   );

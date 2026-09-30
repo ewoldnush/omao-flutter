@@ -211,12 +211,11 @@ void main() {
       await initializing;
 
       expect(await applying, WaveformConfigCloudApplyOutcome.applied);
-      expect(
-        (await coordinatedRepository.getLocalChannelConfigSnapshot(
-          WaveformChannel.swing,
-        )).hash,
-        remote.hash,
+      final local = await coordinatedRepository.getLocalChannelConfigSnapshot(
+        WaveformChannel.swing,
       );
+      expect(local.slots.first.name, remote.slots.first.name);
+      expect(local.slots.first.waveformKey, startsWith('custom:'));
       expect(
         (await coordinatedRepository.getWaveformsByChannel(
           WaveformChannel.swing,
@@ -511,18 +510,74 @@ void main() {
     );
 
     expect(await repository.applyPendingRemoteChannelConfig(remote), isTrue);
-    expect(
-      (await repository.getLocalChannelConfigSnapshot(
-        WaveformChannel.swing,
-      )).hash,
-      remote.hash,
+    final local = await repository.getLocalChannelConfigSnapshot(
+      WaveformChannel.swing,
     );
+    expect(local.slots.first.name, remote.slots.first.name);
+    expect(local.slots.first.waveformKey, startsWith('custom:'));
     expect(await repository.getWaveformById(untouchedId), isNotNull);
     expect(
       await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
       isNull,
     );
   });
+
+  test(
+    'controller.config.cloud-apply.same-custom-key-updates-in-place',
+    () async {
+      final originalId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '同 key 自定义',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 1000, value: 10)],
+        ),
+      );
+      final original = (await repository.getWaveformById(originalId))!;
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      final snapshot = WaveformConfigSnapshot(
+        channel: WaveformChannel.swing,
+        slots: List.generate(
+          12,
+          (flatIndex) =>
+              flatIndex == 0
+                  ? WaveformConfigSlotSnapshot.custom(0, 0, '同 key 自定义', const [
+                    [80, 0, 0, 0, 0, 0, 0, 0],
+                  ], waveformKey: original.waveformKey)
+                  : WaveformConfigSlotSnapshot.empty(
+                    flatIndex ~/ 4,
+                    flatIndex % 4,
+                  ),
+        ),
+      );
+
+      expect(
+        await repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot,
+          expectedLocal: guard,
+        ),
+        WaveformConfigCloudApplyOutcome.applied,
+      );
+
+      final updated = await repository.getWaveformById(originalId);
+      expect(updated?.id, originalId);
+      expect(updated?.waveformKey, original.waveformKey);
+      expect(
+        updated?.keyframes,
+        List.generate(
+          8,
+          (index) => WaveformKeyframe(
+            timeMs: (index + 1) * 1000,
+            value: index == 0 ? 80 : 0,
+          ),
+        ),
+      );
+    },
+  );
 
   test(
     'controller.config.cloud-apply.rejects-invalid-snapshot-without-write',

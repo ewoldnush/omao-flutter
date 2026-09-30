@@ -8,6 +8,7 @@ void main() {
       const [
         Waveform(
           id: 1,
+          waveformKey: 'official.swing.remote-reference',
           name: '官方引用',
           channel: WaveformChannel.swing,
           kind: WaveformKind.official,
@@ -16,6 +17,7 @@ void main() {
         ),
         Waveform(
           id: 2,
+          waveformKey: 'custom:my-waveform',
           name: '我的自定义',
           channel: WaveformChannel.swing,
           kind: WaveformKind.custom,
@@ -28,6 +30,53 @@ void main() {
     final official = entries[0] as Map<String, dynamic>;
     final custom = entries[1] as Map<String, dynamic>;
     expect(official['officialKey'], 'official.swing.remote-reference');
+    expect(official['kind'], 'official');
+    expect(official['waveformKey'], 'official.swing.remote-reference');
     expect(custom.containsKey('officialKey'), isFalse);
+    expect(custom['kind'], 'custom');
+    expect(custom['waveformKey'], 'custom:my-waveform');
+  });
+
+  test('controller.config.remote-codec-rejects-mixed-waveform-keys', () {
+    expect(
+      ControllerWaveformConfigCodec.decodeRemoteSlots(
+        channel: WaveformChannel.swing,
+        response: {
+          'code': 200,
+          'data': {
+            'optionalWaveformsData': [
+              {
+                'waveformName': '有 key',
+                'kind': 'custom',
+                'waveformKey': 'custom:one',
+              },
+              {'waveformName': '无 key', 'kind': 'custom'},
+            ],
+          },
+        },
+      ),
+      isNull,
+    );
+  });
+
+  test('controller.config.remote-codec-rejects-invalid-timestamp', () {
+    expect(
+      ControllerWaveformConfigCodec.decodeRemoteSlots(
+        channel: WaveformChannel.swing,
+        response: {
+          'code': 200,
+          'data': {
+            'optionalWaveformsData': [
+              {
+                'waveformName': '时间非法',
+                'kind': 'custom',
+                'createdAt': 'not-a-timestamp',
+              },
+            ],
+          },
+        },
+      ),
+      isNull,
+    );
   });
 }
