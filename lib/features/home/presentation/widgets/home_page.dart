@@ -455,7 +455,7 @@ class _ExplorationEntryText extends StatelessWidget {
       children: [
         Positioned(
           left: textLeft,
-          bottom: 140 / 2 + 4,
+          bottom: 140 / 2,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -480,7 +480,7 @@ class _ExplorationEntryText extends StatelessWidget {
         ),
         const Positioned(
           left: textLeft,
-          top: 140 / 2 + 4,
+          top: 140 / 2 + 8,
           child: Text(
             '音声联动新玩法',
             style: TextStyle(

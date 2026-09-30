@@ -52,29 +52,27 @@ class ProfileScreen extends ConsumerWidget {
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(30),
                   ),
-                  child: BackdropFilter(
-                    filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(30),
-                        ),
-                        border: const Border(
-                          top: BorderSide(color: Color(0x19000000), width: 0.5),
-                        ),
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.white,
-                            const Color(0xFFCCCCF0).withValues(alpha: 0.2),
-                          ],
-                          stops: const [0.0, 1.0],
-                        ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(30),
                       ),
-                      child: ListView(
-                        padding: const EdgeInsets.only(top: 8, bottom: 100),
-                        children: [
+                      border: const Border(
+                        top: BorderSide(color: Color(0x19000000), width: 0.5),
+                      ),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.white,
+                          const Color(0xFFCCCCF0).withValues(alpha: 0.2),
+                        ],
+                        stops: const [0.0, 1.0],
+                      ),
+                    ),
+                    child: ListView(
+                      padding: const EdgeInsets.only(top: 8, bottom: 100),
+                      children: [
                           ProfileMenuItem(
                             icon: Icons.security_outlined,
                             svgPath: AppIcons.accountSecurity,
@@ -223,8 +221,7 @@ class ProfileScreen extends ConsumerWidget {
                                     ? null
                                     : () => _checkAppUpdate(context, ref),
                           ),
-                        ],
-                      ),
+                      ],
                     ),
                   ),
                 ),
@@ -499,10 +496,6 @@ class _ProfileBackdrop extends StatelessWidget {
       builder: (context, constraints) {
         final screenWidth = constraints.maxWidth;
         final scale = screenWidth / 393.0;
-        final backgroundHeight = math.max(
-          874 * scale,
-          constraints.maxHeight + 24 * scale,
-        );
         final overlayHeight = math.max(
           857 * scale,
           constraints.maxHeight + 2 * scale,
@@ -511,18 +504,13 @@ class _ProfileBackdrop extends StatelessWidget {
         return Stack(
           fit: StackFit.expand,
           children: [
-            const ColoredBox(color: AppColors.background),
             Stack(
               clipBehavior: Clip.none,
               children: [
-                Positioned(
-                  left: -48 * scale,
-                  top: -10 * scale,
-                  width: 490 * scale,
-                  height: backgroundHeight,
+                Positioned.fill(
                   child: Image.asset(
                     _ProfileAssets.background,
-                    fit: BoxFit.cover,
+                    fit: BoxFit.fill,
                     alignment: Alignment.topCenter,
                   ),
                 ),
@@ -550,22 +538,6 @@ class _ProfileBackdrop extends StatelessWidget {
                           ),
                         ),
                         child: const SizedBox.expand(),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.white.withValues(alpha: 0.18),
-                          Colors.white.withValues(alpha: 0.08),
-                          Colors.transparent,
-                        ],
-                        stops: const [0.0, 0.32, 1.0],
                       ),
                     ),
                   ),
