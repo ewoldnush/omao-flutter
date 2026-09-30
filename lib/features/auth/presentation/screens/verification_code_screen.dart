@@ -248,7 +248,7 @@ class _VerificationCodeScreenState
                 const SizedBox(height: 24),
                 SizedBox(
                   width: 116,
-                  child: AuthPrimaryButton(
+                  child: OmaoPrimaryButton(
                     label: '确定',
                     semanticsIdentifier: 'auth.verification.reset-success',
                     onTap: () {

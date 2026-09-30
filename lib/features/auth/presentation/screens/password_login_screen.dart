@@ -186,7 +186,7 @@ class _PasswordLoginScreenState extends ConsumerState<PasswordLoginScreen> {
                                 ],
                               ),
                               const SizedBox(height: 42),
-                              AuthPrimaryButton(
+                              OmaoPrimaryButton(
                                 label: '登录',
                                 enabled: _canLogin,
                                 loading: _isLoading,

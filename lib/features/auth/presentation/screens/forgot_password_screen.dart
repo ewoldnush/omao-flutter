@@ -193,7 +193,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                         onChanged: (_) => setState(() {}),
                       ),
                       const SizedBox(height: 42),
-                      AuthPrimaryButton(
+                      OmaoPrimaryButton(
                         label: '发送验证码',
                         loading: _isLoading,
                         semanticsIdentifier: 'auth.forgot-password.send-code',

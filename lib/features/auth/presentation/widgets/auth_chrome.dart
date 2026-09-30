@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
-import '../../../../shared/widgets/pressable_scale.dart';
+export '../../../../shared/widgets/omao_primary_button.dart';
 
 class AuthPalette {
   AuthPalette._();
@@ -18,10 +18,10 @@ class AuthPalette {
   static const link = Color(0xFF7761C8);
   static const action = link;
   static const actionDark = Color(0xFF5737B7);
-  static const buttonTop = Color(0xFF8B6ED6);
-  static const buttonBottom = Color(0xFF5D3ABC);
-  static const buttonDisabledTop = Color(0xFFD7CCEA);
-  static const buttonDisabledBottom = Color(0xFFC7BBDD);
+  static const buttonTop = Color(0xFF543A99);
+  static const buttonBottom = Color(0xFFEFECFD);
+  static const buttonDisabledTop = Color(0xFFE2E2F3);
+  static const buttonDisabledBottom = Color(0xFFDBDBE9);
   static const pageTop = Color(0xFFE2E0EE);
   static const pageBottom = Color(0xFFF2F0FA);
   static const heroTop = Color(0xFF7E7AA4);
@@ -482,92 +482,6 @@ class AuthUnderlineField extends StatelessWidget {
   }
 }
 
-class AuthPrimaryButton extends StatelessWidget {
-  const AuthPrimaryButton({
-    super.key,
-    required this.label,
-    required this.onTap,
-    this.enabled = true,
-    this.loading = false,
-    this.semanticLabel,
-    this.semanticsIdentifier,
-  });
-
-  final String label;
-  final VoidCallback? onTap;
-  final bool enabled;
-  final bool loading;
-  final String? semanticLabel;
-  final String? semanticsIdentifier;
-
-  @override
-  Widget build(BuildContext context) {
-    final canTap = enabled && !loading && onTap != null;
-    final effectiveLabel =
-        loading ? '${semanticLabel ?? label}，加载中' : (semanticLabel ?? label);
-
-    return Semantics(
-      button: true,
-      label: effectiveLabel,
-      identifier: semanticsIdentifier,
-      enabled: canTap,
-      onTap: canTap ? onTap : null,
-      child: ExcludeSemantics(
-        child: PressableScale(
-          onTap: canTap ? onTap : null,
-          enabled: canTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            height: 52,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: const Alignment(-0.05, -1.0),
-                end: const Alignment(0.05, 1.0),
-                colors:
-                    canTap
-                        ? const [Color(0xFF8B6ED6), Color(0xFF543A99)]
-                        : const [
-                          AuthPalette.buttonDisabledTop,
-                          AuthPalette.buttonDisabledBottom,
-                        ],
-              ),
-              borderRadius: BorderRadius.circular(35),
-              boxShadow:
-                  canTap
-                      ? [
-                        BoxShadow(
-                          color: const Color(0xFF7B5EDB).withValues(alpha: 0.3),
-                          blurRadius: 24,
-                          offset: const Offset(0, 10),
-                        ),
-                      ]
-                      : null,
-            ),
-            alignment: Alignment.center,
-            child:
-                loading
-                    ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.2,
-                        color: Colors.white,
-                      ),
-                    )
-                    : Text(
-                      label,
-                      style: AuthFonts.chineseTextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white,
-                      ),
-                    ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class AuthClearButton extends StatelessWidget {
   const AuthClearButton({

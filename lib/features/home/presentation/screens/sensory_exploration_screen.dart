@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_primary_button.dart';
 import '../../../story/application/services/story_entry_gate.dart';
 
 /// 体感功能的二级入口，承接首页原有的沉浸播放与剧情体验入口。
@@ -206,17 +207,13 @@ class _ResonanceCard extends StatelessWidget {
               right: 0,
               bottom: 24,
               child: Center(
-                child: Container(
+                child: SizedBox(
                   width: 118,
                   height: 42,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF7167C8),
-                    borderRadius: BorderRadius.circular(21),
-                  ),
-                  alignment: Alignment.center,
-                  child: const Text(
-                    '去体验',
-                    style: TextStyle(fontSize: 20, color: Colors.white),
+                  child: OmaoPrimaryButton(
+                    label: '去体验',
+                    height: 42,
+                    onTap: onTap,
                   ),
                 ),
               ),

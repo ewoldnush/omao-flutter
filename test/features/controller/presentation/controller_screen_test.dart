@@ -32,6 +32,7 @@ import 'package:omao_app/features/controller/presentation/screens/edit_waveforms
 import 'package:omao_app/features/controller/presentation/widgets/controller_setting_card.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
+import 'package:omao_app/shared/widgets/omao_primary_button.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -281,38 +282,25 @@ void main() {
     expect(reinitialize, findsOneWidget);
     final retryButtonFinder = find.ancestor(
       of: retry,
-      matching: find.byType(FilledButton),
+      matching: find.byType(OmaoPrimaryButton),
     );
     expect(retryButtonFinder, findsOneWidget);
-    final retryButton = tester.widget<FilledButton>(retryButtonFinder);
-    expect(
-      retryButton.style!.backgroundColor!.resolve(const <WidgetState>{}),
-      ControllerAssets.accent,
-    );
-    final retryShape =
-        retryButton.style!.shape!.resolve(const <WidgetState>{})!
-            as RoundedRectangleBorder;
-    expect(retryShape.borderRadius.resolve(TextDirection.ltr).topLeft.x, 999);
+    final retryButton = tester.widget<OmaoPrimaryButton>(retryButtonFinder);
+    expect(retryButton.label, '重试');
+    expect(retryButton.enabled, isTrue);
+    expect(retryButton.onTap, isNotNull);
 
     final reinitializeButtonFinder = find.ancestor(
       of: reinitialize,
-      matching: find.byType(FilledButton),
+      matching: find.byType(OmaoPrimaryButton),
     );
     expect(reinitializeButtonFinder, findsOneWidget);
-    final reinitializeButton = tester.widget<FilledButton>(
+    final reinitializeButton = tester.widget<OmaoPrimaryButton>(
       reinitializeButtonFinder,
     );
-    expect(
-      reinitializeButton.style!.backgroundColor!.resolve(const <WidgetState>{}),
-      ControllerAssets.accent,
-    );
-    final reinitializeShape =
-        reinitializeButton.style!.shape!.resolve(const <WidgetState>{})!
-            as RoundedRectangleBorder;
-    expect(
-      reinitializeShape.borderRadius.resolve(TextDirection.ltr).topLeft.x,
-      999,
-    );
+    expect(reinitializeButton.label, '重置控制器配置');
+    expect(reinitializeButton.enabled, isTrue);
+    expect(reinitializeButton.onTap, isNotNull);
 
     await tester.tap(reinitialize);
     await tester.pumpAndSettle();

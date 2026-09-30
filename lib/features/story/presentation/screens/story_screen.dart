@@ -5,12 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/logging/app_logger.dart';
-import '../../../../core/platform/unity_bridge.dart';
-import '../../../../core/platform/unity_message.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/story_providers.dart';
 import '../../application/services/story_bridge_service.dart';
 import '../../application/services/story_entry_gate.dart';
+import '../../application/services/story_unity_sync_coordinator.dart';
 import '../../domain/models/story_catalog.dart';
 
 /// 剧情入口：进入即启动 Unity 剧情模块（命运航线页面由 Unity 自己渲染）。
@@ -40,7 +39,6 @@ class StoryScreen extends ConsumerStatefulWidget {
 
 class _StoryScreenState extends ConsumerState<StoryScreen> {
   late final StoryBridgeService _bridge;
-  StreamSubscription<UnityMessage>? _unityMessageSubscription;
   bool _launching = true;
   bool _checkingGate = true;
   String? _errorText;
@@ -52,10 +50,6 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     super.initState();
 
     _bridge = ref.read(storyBridgeServiceProvider);
-    final unityBridge = ref.read(unityBridgeProvider);
-    _unityMessageSubscription = unityBridge.messages.listen(
-      _handleUnityMessage,
-    );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_enterWithGate());
@@ -64,7 +58,6 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
 
   @override
   void dispose() {
-    _unityMessageSubscription?.cancel();
     if (_unityVisible) {
       unawaited(_bridge.exitScene(notifyUnity: true));
     }
@@ -79,24 +72,6 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
       }
     }
     return null;
-  }
-
-  Future<void> _handleUnityMessage(UnityMessage message) async {
-    if (!mounted) return;
-    if (message.type != UnityToFlutterMessages.requestExit || _exitRequested) {
-      return;
-    }
-
-    _exitRequested = true;
-    // The native host has already made Flutter visible for a Unity-originated
-    // exit. Await the shared bridge transaction so story's BLE exclusivity is
-    // released before this route disappears.
-    await _bridge.exitScene(notifyUnity: false);
-    if (!mounted) return;
-    setState(() => _unityVisible = false);
-    if (context.mounted && context.canPop()) {
-      context.pop();
-    }
   }
 
   Future<void> _enterWithGate() async {
@@ -161,6 +136,18 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Keep the app-level Unity coordinator alive for this route. The route
+    // reacts only to its Flutter exit event and never subscribes to the raw
+    // Unity broadcast stream.
+    ref.watch(storyUnitySyncCoordinatorProvider);
+    ref.listen<int>(storyUnityExitRequestProvider, (previous, next) {
+      if (previous == next || _exitRequested || !mounted) return;
+      _exitRequested = true;
+      setState(() => _unityVisible = false);
+      if (context.mounted && context.canPop()) {
+        context.pop();
+      }
+    });
     // 所有业务由 Unity 渲染；此页面只在启动期/失败态显示覆盖层
     return Scaffold(
       backgroundColor: Colors.black,

@@ -149,7 +149,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 onChanged: (_) => setState(() {}),
                               ),
                               const SizedBox(height: 42),
-                              AuthPrimaryButton(
+                              OmaoPrimaryButton(
                                 label: '发送验证码',
                                 enabled: _canSubmit,
                                 loading: _isLoading,

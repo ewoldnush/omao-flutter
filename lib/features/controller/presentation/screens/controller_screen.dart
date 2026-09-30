@@ -11,6 +11,7 @@ import '../../../../core/storage/app_storage.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_task_progress_dialog.dart';
+import '../../../../shared/widgets/omao_primary_button.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
@@ -447,35 +448,21 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
           children: [
             const Text('控制器配置加载失败'),
             const SizedBox(height: 8),
-            FilledButton(
-              onPressed: _retryWaveformLoad,
-              style: FilledButton.styleFrom(
-                backgroundColor: ControllerAssets.accent,
-                foregroundColor: Colors.white,
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(999)),
-                ),
-              ),
-              child: Semantics(
-                identifier: 'controller.waveform-load.retry',
-                button: true,
-                child: const Text('重试'),
+            SizedBox(
+              width: 220,
+              child: OmaoPrimaryButton(
+                label: '重试',
+                semanticsIdentifier: 'controller.waveform-load.retry',
+                onTap: _retryWaveformLoad,
               ),
             ),
             const SizedBox(height: 12),
-            FilledButton(
-              onPressed: _restoreWaveformConfiguration,
-              style: FilledButton.styleFrom(
-                backgroundColor: ControllerAssets.accent,
-                foregroundColor: Colors.white,
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(999)),
-                ),
-              ),
-              child: Semantics(
-                identifier: 'controller.waveform-load.reinitialize',
-                button: true,
-                child: const Text('重置控制器配置'),
+            SizedBox(
+              width: 220,
+              child: OmaoPrimaryButton(
+                label: '重置控制器配置',
+                semanticsIdentifier: 'controller.waveform-load.reinitialize',
+                onTap: _restoreWaveformConfiguration,
               ),
             ),
           ],

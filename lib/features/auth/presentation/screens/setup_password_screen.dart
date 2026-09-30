@@ -195,7 +195,7 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
                         onChanged: (_) => setState(() {}),
                       ),
                       const SizedBox(height: 34),
-                      AuthPrimaryButton(
+                              OmaoPrimaryButton(
                         label: '完成',
                         loading: _isLoading,
                         semanticsIdentifier: 'auth.setup-password.submit',

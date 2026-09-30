@@ -10,12 +10,14 @@ import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:omao_app/features/auth/domain/models/verification_status.dart';
 import 'package:omao_app/features/device/application/providers/device_history_providers.dart';
 import 'package:omao_app/features/story/application/providers/story_providers.dart';
 import 'package:omao_app/features/story/application/services/story_bridge_service.dart';
+import 'package:omao_app/features/story/application/services/story_unity_sync_coordinator.dart';
 import 'package:omao_app/features/story/domain/models/story_checkpoint.dart';
 import 'package:omao_app/features/story/domain/models/story_progress.dart';
 import 'package:omao_app/features/story/domain/repositories/story_repository.dart';
@@ -85,7 +87,7 @@ void main() {
     },
   );
 
-  testWidgets('story.screen.request-exit-pops-once-and-disposes-subscription', (
+  testWidgets('story.screen.request-exit-pops-once-via-coordinator', (
     tester,
   ) async {
     final unityBridge = _FakeUnityBridge();
@@ -96,6 +98,8 @@ void main() {
     );
     var exitCalls = 0;
     final sentMessages = <UnityMessage>[];
+    final lifecycle = SessionLifecycle();
+    late ProviderContainer container;
     final service = StoryBridgeService(
       unityMessages: unityBridge.messages,
       sendToUnity: (message) async => sentMessages.add(message),
@@ -108,6 +112,15 @@ void main() {
       exitStoryControl: () => exitCalls += 1,
       invalidateStoryProgress: (_, _) {},
       invalidateStoryCheckpoints: (_) {},
+    );
+    final coordinator = StoryUnitySyncCoordinator(
+      unityBridge: unityBridge,
+      storyBridgeService: service,
+      sessionLifecycle: lifecycle,
+      pendingBuffer: StoryUnityPendingMessageBuffer(),
+      onRequestExit: () {
+        container.read(storyUnityExitRequestProvider.notifier).state++;
+      },
     );
     final router = GoRouter(
       initialLocation: '/',
@@ -132,20 +145,29 @@ void main() {
     );
     addTearDown(() async {
       router.dispose();
+      await coordinator.dispose();
+      lifecycle.dispose();
       service.dispose();
       unityBridge.dispose();
       arbitrator.dispose();
       manager.dispose();
+      container.dispose();
     });
 
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          unityBridgeProvider.overrideWithValue(unityBridge),
-          storyBridgeServiceProvider.overrideWithValue(service),
-          authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
-          hasEverConnectedDeviceProvider.overrideWith((_) async => true),
-        ],
+      UncontrolledProviderScope(
+        container:
+            container = ProviderContainer(
+              overrides: [
+                unityBridgeProvider.overrideWithValue(unityBridge),
+                storyBridgeServiceProvider.overrideWithValue(service),
+                storyUnitySyncCoordinatorProvider.overrideWithValue(
+                  coordinator,
+                ),
+                authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
+                hasEverConnectedDeviceProvider.overrideWith((_) async => true),
+              ],
+            ),
         child: MaterialApp.router(routerConfig: router),
       ),
     );

@@ -205,7 +205,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         onChanged: (_) => setState(() {}),
                                       ),
                                       const SizedBox(height: 36),
-                                      AuthPrimaryButton(
+                                      OmaoPrimaryButton(
                                         label: '发送验证码',
                                         enabled: _canSubmit,
                                         loading: _isLoading,
