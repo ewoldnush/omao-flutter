@@ -7,6 +7,7 @@ import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
+import '../../../../core/storage/user_storage_service.dart';
 import '../../../device/application/providers/device_history_providers.dart';
 import '../../domain/models/device_binding.dart';
 import '../../domain/models/device_connection_status.dart';
@@ -157,7 +158,6 @@ class ControllerConnectionFlowController
         unawaited(_stopForSessionTermination());
       }
     });
-
     ref.onDispose(() {
       _scanSub?.cancel();
       _connectionSub?.cancel();
@@ -499,6 +499,17 @@ class ControllerConnectionFlowController
   Future<void> _loadActiveBinding() async {
     final lease = _activeSessionLease;
     if (lease == null) return;
+    // The connection-flow provider is often created while the user storage
+    // service is still initializing (for example when storyBridgeService
+    // eagerly captures signalModeNotifier). Do not read controllerRepository
+    // until its required storage dependency has finished loading.
+    // Avoid creating UserStorageNotifier from this background task. Some
+    // controller-only contexts have no Flutter binding yet; instantiating the
+    // storage notifier there would start SharedPreferences restoration too
+    // early. It will be loaded by the owning session flow when needed.
+    if (!ref.exists(userStorageNotifierProvider)) return;
+    if (!ref.read(userStorageNotifierProvider).hasValue) return;
+    if (!lease.isCurrent) return;
     final binding =
         await ref.read(controllerRepositoryProvider).getActiveDeviceBinding();
     if (!lease.isCurrent) return;
