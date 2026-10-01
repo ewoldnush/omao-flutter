@@ -36,6 +36,9 @@ abstract class ControllerRepository {
     WaveformChannel channel,
     List<FavoriteSlot> slots,
   );
+  Future<void> replaceFavoriteSlotsForChannels(
+    Map<WaveformChannel, List<FavoriteSlot>> slotsByChannel,
+  );
   Future<bool> syncChannelConfigFromRemoteResponse(
     WaveformChannel channel,
     Map<String, dynamic> response,

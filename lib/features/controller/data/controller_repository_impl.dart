@@ -477,6 +477,20 @@ class ControllerRepositoryImpl implements ControllerRepository {
     ),
   );
 
+  @override
+  Future<void> replaceFavoriteSlotsForChannels(
+    Map<WaveformChannel, List<FavoriteSlot>> slotsByChannel,
+  ) => _runWrite(
+    'controller.slot.replace-channels',
+    () => _dao.runInTransaction(() async {
+      for (final channel in WaveformChannel.values) {
+        final slots = slotsByChannel[channel];
+        if (slots == null) continue;
+        await _replaceFavoriteSlotsForChannelInTransaction(channel, slots);
+      }
+    }),
+  );
+
   Future<void> _replaceFavoriteSlotsForChannelInTransaction(
     WaveformChannel channel,
     List<FavoriteSlot> slots,

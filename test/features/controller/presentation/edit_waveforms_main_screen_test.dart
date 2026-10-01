@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
@@ -496,6 +497,127 @@ void main() {
     expect(find.text('雨夜脉冲'), findsNWidgets(2));
     expect(find.text('官方波形'), findsOneWidget);
   });
+
+  testWidgets(
+    'controller.favorite-slot.save-both-channels.enqueues-and-uploads-each-latest-snapshot',
+    (tester) async {
+      final harness = await _createHarness();
+      final apiClient = _RecordingPartialFailureApiClient();
+      final swingOriginal = await harness.saveCustom(
+        '摇摆原常用',
+        WaveformChannel.swing,
+      );
+      final swingAdded = await harness.saveCustom(
+        '摇摆新增常用',
+        WaveformChannel.swing,
+      );
+      final vibrationOriginal = await harness.saveCustom(
+        '震动原常用',
+        WaveformChannel.vibration,
+      );
+      final vibrationAdded = await harness.saveCustom(
+        '震动新增常用',
+        WaveformChannel.vibration,
+      );
+      final swingInitial = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: swingOriginal.id,
+      );
+      final vibrationInitial = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: vibrationOriginal.id,
+      );
+      await harness.repository.replaceFavoriteSlotsForChannels({
+        WaveformChannel.swing: [swingInitial],
+        WaveformChannel.vibration: [vibrationInitial],
+      });
+
+      await _pumpConfiguration(
+        tester,
+        repository: harness.repository,
+        waveforms: [
+          swingOriginal,
+          swingAdded,
+          vibrationOriginal,
+          vibrationAdded,
+        ],
+        slots: [swingInitial, vibrationInitial],
+        apiClient: apiClient,
+        initialChannel: WaveformChannel.swing,
+      );
+      await tester.tap(find.bySemanticsLabel('常用波形第2页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('添加预设${swingAdded.name}'));
+      await tester.pump();
+
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform.channel.vibration'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('常用波形第2页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('添加预设${vibrationAdded.name}'));
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('保存'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        ),
+        [
+          swingInitial,
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 1,
+            index: 0,
+            waveformId: swingAdded.id,
+          ),
+        ],
+      );
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.vibration,
+        ),
+        [
+          vibrationInitial,
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 1,
+            index: 0,
+            waveformId: vibrationAdded.id,
+          ),
+        ],
+      );
+      expect(
+        apiClient.postPaths,
+        containsAll([ApiEndpoints.saveSwing, ApiEndpoints.saveVibration]),
+      );
+      expect(
+        apiClient.payloadFor(ApiEndpoints.saveSwing).toString(),
+        contains(swingAdded.name),
+      );
+      expect(
+        apiClient.payloadFor(ApiEndpoints.saveVibration).toString(),
+        contains(vibrationAdded.name),
+      );
+      expect(
+        await harness.repository.getPendingLocalUpload(WaveformChannel.swing),
+        isNull,
+      );
+      expect(
+        await harness.repository.getPendingLocalUpload(
+          WaveformChannel.vibration,
+        ),
+        isNotNull,
+      );
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
 }
 
 class _ConfigurationHarness {
@@ -613,6 +735,29 @@ class _SuccessfulApiClient extends ApiClient {
     Map<String, dynamic>? queryParameters,
     Options? options,
   }) async => const {'code': 200};
+}
+
+class _RecordingPartialFailureApiClient extends ApiClient {
+  _RecordingPartialFailureApiClient() : super(Dio());
+
+  final Map<String, dynamic> _payloads = {};
+  final List<String> postPaths = [];
+
+  dynamic payloadFor(String path) => _payloads[path];
+
+  @override
+  Future<Map<String, dynamic>> post(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) async {
+    postPaths.add(path);
+    _payloads[path] = data;
+    return path == ApiEndpoints.saveVibration
+        ? const {'code': 500}
+        : const {'code': 200};
+  }
 }
 
 class _FailingApiClient extends ApiClient {
