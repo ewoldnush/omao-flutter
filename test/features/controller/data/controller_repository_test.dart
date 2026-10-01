@@ -1104,6 +1104,84 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
     );
   });
 
+  test('controller.waveform.custom.update-preserves-waveform-key', () async {
+    final id = await repository.saveWaveform(
+      _customWaveform(
+        name: '编辑前身份稳定',
+        keyframes: const [WaveformKeyframe(timeMs: 0, value: 20)],
+      ),
+    );
+    final before = (await repository.getWaveformById(id))!;
+
+    await repository.saveWaveform(
+      before.copyWith(
+        name: '编辑后身份稳定',
+        keyframes: const [WaveformKeyframe(timeMs: 1000, value: 80)],
+      ),
+    );
+
+    final after = await repository.getWaveformById(id);
+    expect(after?.id, id);
+    expect(after?.waveformKey, before.waveformKey);
+    expect(after?.name, '编辑后身份稳定');
+    expect(after?.keyframes, const [WaveformKeyframe(timeMs: 1000, value: 80)]);
+  });
+
+  test('controller.waveform.custom.slot-move-preserves-waveform-key', () async {
+    final id = await repository.saveWaveform(_customWaveform(name: '移动身份稳定'));
+    final waveformKey = (await repository.getWaveformById(id))!.waveformKey;
+    await repository.replaceFavoriteSlotsForChannel(WaveformChannel.vibration, [
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: id,
+      ),
+    ]);
+
+    await repository.replaceFavoriteSlotsForChannel(WaveformChannel.vibration, [
+      FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 2,
+        index: 3,
+        waveformId: id,
+      ),
+    ]);
+
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+      [
+        FavoriteSlot(
+          channel: WaveformChannel.vibration,
+          page: 2,
+          index: 3,
+          waveformId: id,
+        ),
+      ],
+    );
+    expect((await repository.getWaveformById(id))?.waveformKey, waveformKey);
+  });
+
+  test(
+    'controller.waveform.custom.delete-recreate-same-name-generates-new-key',
+    () async {
+      final firstId = await repository.saveWaveform(
+        _customWaveform(name: '可重建同名'),
+      );
+      final firstKey = (await repository.getWaveformById(firstId))!.waveformKey;
+      await repository.deleteWaveform(firstId);
+
+      final recreatedId = await repository.saveWaveform(
+        _customWaveform(name: '可重建同名'),
+      );
+      final recreated = (await repository.getWaveformById(recreatedId))!;
+
+      expect(recreated.id, isNot(firstId));
+      expect(recreated.waveformKey, isNot(firstKey));
+      expect(recreated.waveformKey, startsWith('custom:'));
+    },
+  );
+
   test('controller.waveform.custom.delete-cleans-slots', () async {
     final id = await repository.saveWaveform(_customWaveform(name: '待删除'));
     await repository.setFavoriteSlot(

@@ -580,6 +580,297 @@ void main() {
   );
 
   test(
+    'controller.config.cloud-apply.keyed-same-name-different-key-replaces-local-custom',
+    () async {
+      final localId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '同名异 key',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 1000, value: 20)],
+        ),
+      );
+      await repository.setFavoriteSlot(
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: localId,
+        ),
+      );
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+
+      final outcome = await repository.applyLatestRemoteChannelConfig(
+        snapshot: _completeKeyedSnapshot(
+          '同名异 key',
+          'custom:remote-replacement',
+        ),
+        expectedLocal: guard,
+      );
+
+      expect(outcome, WaveformConfigCloudApplyOutcome.applied);
+      expect(await repository.getWaveformById(localId), isNull);
+      final replacement = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((waveform) => waveform.name == '同名异 key');
+      expect(replacement.waveformKey, 'custom:remote-replacement');
+      expect(replacement.id, isNot(localId));
+      expect(
+        (await repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        )).first.waveformId,
+        replacement.id,
+      );
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.legacy-same-name-custom-overwrites-content',
+    () async {
+      final localId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '历史同名 custom',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 1000, value: 20)],
+        ),
+      );
+      final before = (await repository.getWaveformById(localId))!;
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+
+      final outcome = await repository.applyLatestRemoteChannelConfig(
+        snapshot: _completeSnapshot('历史同名 custom'),
+        expectedLocal: guard,
+      );
+
+      final updated = await repository.getWaveformById(localId);
+      expect(outcome, WaveformConfigCloudApplyOutcome.applied);
+      expect(updated?.waveformKey, before.waveformKey);
+      expect(updated?.keyframes.first.value, 1);
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.legacy-new-custom-generates-local-key',
+    () async {
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+
+      final outcome = await repository.applyLatestRemoteChannelConfig(
+        snapshot: _completeSnapshot('历史新 custom'),
+        expectedLocal: guard,
+      );
+
+      final waveform = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((item) => item.name == '历史新 custom');
+      expect(outcome, WaveformConfigCloudApplyOutcome.applied);
+      expect(waveform.waveformKey, startsWith('custom:'));
+      expect(
+        (await repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        )).first.waveformId,
+        waveform.id,
+      );
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.legacy-official-wins-over-same-name-custom',
+    () async {
+      await repository.initializeOfficialCatalog();
+      final official = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).firstWhere(
+        (waveform) => waveform.effectiveKind == WaveformKind.official,
+      );
+      final customId = await repository.saveWaveform(
+        Waveform(
+          id: 0,
+          name: official.name,
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      final snapshot = await repository.decodeRemoteChannelConfigSnapshot(
+        WaveformChannel.swing,
+        _remoteCustomResponse(name: official.name),
+      );
+
+      final outcome = await repository.applyLatestRemoteChannelConfig(
+        snapshot: snapshot!,
+        expectedLocal: guard,
+      );
+
+      expect(outcome, WaveformConfigCloudApplyOutcome.applied);
+      expect(
+        (await repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        )).first.waveformId,
+        official.id,
+      );
+      expect(await repository.getWaveformById(customId), isNotNull);
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.accepts-complete-custom-metadata',
+    () async {
+      final createdAt = DateTime.utc(2024, 1, 2, 3, 4, 5);
+      final updatedAt = DateTime.utc(2025, 6, 7, 8, 9, 10);
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      final snapshot = await repository.decodeRemoteChannelConfigSnapshot(
+        WaveformChannel.swing,
+        _remoteCustomResponse(
+          name: '完整元数据',
+          kind: 'custom',
+          createdAt: createdAt,
+          updatedAt: updatedAt,
+        ),
+      );
+
+      expect(
+        await repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot!,
+          expectedLocal: guard,
+        ),
+        WaveformConfigCloudApplyOutcome.applied,
+      );
+      final waveform = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((item) => item.name == '完整元数据');
+      expect(waveform.createdAt, isNotNull);
+      expect(waveform.updatedAt, isNotNull);
+      expect(waveform.createdAt?.toUtc(), isNot(createdAt));
+      expect(waveform.updatedAt?.toUtc(), isNot(updatedAt));
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.accepts-custom-metadata-all-missing',
+    () async {
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      final snapshot = await repository.decodeRemoteChannelConfigSnapshot(
+        WaveformChannel.swing,
+        _remoteCustomResponse(name: '元数据全缺失'),
+      );
+
+      expect(
+        await repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot!,
+          expectedLocal: guard,
+        ),
+        WaveformConfigCloudApplyOutcome.applied,
+      );
+      final waveform = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((item) => item.name == '元数据全缺失');
+      expect(waveform.effectiveKind, WaveformKind.custom);
+      expect(waveform.createdAt, isNotNull);
+      expect(waveform.updatedAt, isNotNull);
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.accepts-partially-missing-custom-metadata',
+    () async {
+      final localId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '部分元数据',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final before = (await repository.getWaveformById(localId))!;
+      final remoteUpdatedAt = DateTime.utc(2025, 2, 3, 4, 5, 6);
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      final snapshot = await repository.decodeRemoteChannelConfigSnapshot(
+        WaveformChannel.swing,
+        _remoteCustomResponse(name: '部分元数据', updatedAt: remoteUpdatedAt),
+      );
+
+      expect(
+        await repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot!,
+          expectedLocal: guard,
+        ),
+        WaveformConfigCloudApplyOutcome.applied,
+      );
+      final updated = await repository.getWaveformById(localId);
+      expect(updated?.createdAt, before.createdAt);
+      expect(updated?.updatedAt, isNotNull);
+      expect(updated?.updatedAt?.toUtc(), isNot(remoteUpdatedAt));
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.local-duplicate-custom-rejects-and-retries-after-repair',
+    () async {
+      await database.db.customStatement('''
+        INSERT INTO waveforms (
+          waveform_key, name, channel, kind, is_built_in, created_at, updated_at
+        ) VALUES
+          ('custom:local-duplicate-a', '本地重复 custom', 'swing', 'custom', 0, 1, 1),
+          ('custom:local-duplicate-b', '本地重复 custom', 'swing', 'custom', 0, 2, 2)
+      ''');
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      final remote = _completeSnapshot('修复后远端 custom');
+
+      expect(
+        await repository.applyLatestRemoteChannelConfig(
+          snapshot: remote,
+          expectedLocal: guard,
+        ),
+        WaveformConfigCloudApplyOutcome.invalid,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+
+      await database.db.customStatement(
+        "DELETE FROM waveforms WHERE waveform_key = 'custom:local-duplicate-a'",
+      );
+      expect(
+        await repository.applyLatestRemoteChannelConfig(
+          snapshot: remote,
+          expectedLocal: guard,
+        ),
+        WaveformConfigCloudApplyOutcome.applied,
+      );
+      expect(
+        (await repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        )).single.waveformId,
+        isPositive,
+      );
+    },
+  );
+
+  test(
     'controller.config.cloud-apply.rejects-custom-key-from-another-channel-before-write',
     () async {
       final vibrationId = await repository.saveWaveform(
@@ -922,3 +1213,25 @@ WaveformConfigSnapshot _completeKeyedSnapshot(
             : WaveformConfigSlotSnapshot.empty(flatIndex ~/ 4, flatIndex % 4),
   ),
 );
+
+Map<String, dynamic> _remoteCustomResponse({
+  required String name,
+  String? kind,
+  DateTime? createdAt,
+  DateTime? updatedAt,
+}) => {
+  'code': 200,
+  'data': {
+    'optionalWaveformsData': [
+      {
+        'waveformName': name,
+        if (kind != null) 'kind': kind,
+        if (createdAt != null) 'createdAt': createdAt.toIso8601String(),
+        if (updatedAt != null) 'updatedAt': updatedAt.toIso8601String(),
+        'sliderValue': [
+          {'value1': 80},
+        ],
+      },
+    ],
+  },
+};

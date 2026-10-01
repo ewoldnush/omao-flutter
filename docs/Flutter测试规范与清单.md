@@ -794,6 +794,9 @@ core.storage.media-path.legacy-resolves
 | `controller.waveform.custom.save-failure.rolls-back` | 主记录更新或关键帧替换任一步失败时，原波形和原关键帧完整保留 | Repository + SQLite failure trigger | ✅ | 同上 |
 | `controller.waveform.custom.save-success.completes-before-return` | `saveWaveform` 成功返回时，主记录和全部关键帧已可立即从数据库读回 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.update-replaces-keyframes` | 编辑已有波形时保留原 id、替换旧关键帧且不产生重复记录 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.custom.update-preserves-waveform-key` | 自定义波形改名、替换关键帧后，数据库 `id` 和 `waveform_key` 均保持不变；不能因普通编辑生成新的跨端身份。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.waveform.custom.slot-move-preserves-waveform-key` | 自定义波形被移动、重排或替换到另一常用槽位后，槽位引用变化但被引用波形的 `waveform_key` 不得改变。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.custom.delete-recreate-same-name-generates-new-key` | 删除 custom 后重新新建同频道同规范化名称时，允许新建，但新行的 `waveform_key` 必须不同于已删除行。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.empty-name-does-not-save` | 编辑页名称仅为空白字符时，点击保存不得写入数据库且留在当前页面 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
 | `controller.waveform.custom.edit-restores-four-pages-and-preserves-timeline` | 编辑已有 32 秒波形时，四页关键帧均正确恢复；不修改直接保存后时长和完整时间轴保持不变 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.duplicate-name-save-shows-feedback-and-does-not-save` | 保存同频道重复名称时，显示错误提示、不写入且留在当前页 | Widget + 内存 Drift | ✅ | 同上 |
@@ -860,6 +863,15 @@ core.storage.media-path.legacy-resolves
 | `controller.config.cloud-apply.rejects-repeated-custom-key-before-write` | 同一频道远端快照中两个 custom 槽位声明同一 `waveformKey`（即使名称不同）时，应用前明确拒绝；不得等待槽位唯一约束失败或留下部分写入。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.cloud-apply.rejects-repeated-custom-name-before-write` | 同一频道远端快照中两个 custom 槽位使用同一规范化名称（即使 `waveformKey` 不同）时，应用前明确拒绝；不得任意保留其中一条或留下部分写入。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.resolution.records-specific-custom-key-rejection` | 用户选择云端后，如远端 custom key 属于另一频道，协调器保留本地、不应用远端，并把具体拒绝原因写入该频道同步错误状态。 | Coordinator + fake API + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.keep-local.does-not-mutate-waveforms` | 用户在整频道冲突弹窗选择保留当前配置时，只生成/上传当前本地快照；波形主记录、关键帧和槽位均不得被远端快照改写。 | Coordinator + fake API + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.cloud-apply.keyed-same-name-different-key-replaces-local-custom` | 完整 key 响应中，本地同名 custom 的 key 与远端不同：删除本地行及其旧引用，以远端 key 新建 custom，并使最终槽位引用新 ID。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.cloud-apply.legacy-same-name-custom-overwrites-content` | 无 key 历史响应中，同名 custom 原地保留本地 ID/key，但名称、时长、关键帧更新为远端内容。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.legacy-new-custom-generates-local-key` | 无 key 历史响应中无同名 custom 时，新增 custom 必须生成本地 `custom:` key，并由远端槽位引用。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.legacy-official-wins-over-same-name-custom` | 无 key 历史响应的名称同时命中本地官方与 custom 时，必须引用官方波形；不得把官方槽位当作 custom 覆盖。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.accepts-complete-custom-metadata` | 远端 custom 同时提供 `kind`、`createdAt`、`updatedAt` 时可被兼容解析并正确应用；本地记录的创建/更新时间仍按本地写入语义生成，不能复用远端时间。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.accepts-custom-metadata-all-missing` | 远端 custom 缺失 `kind`、`createdAt`、`updatedAt` 时按历史兼容规则解析为 custom；新建时间使用当前时间。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.accepts-partially-missing-custom-metadata` | 远端 custom 仅缺少部分 `kind` / `createdAt` / `updatedAt` 时，按字段级兼容规则应用；既有行保留本地创建时间，更新操作使用本地写入时间。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.local-duplicate-custom-rejects-and-retries-after-repair` | 本地同频道存在重复规范化名称 custom 时，云端应用必须不写入并记录失败；修复重复行后，用同一远端快照可再次成功应用。 | Repository + 内存 Drift + SQLite 脏数据 | ✅ | 同上 |
 | `controller.config.cloud-apply.protects-local-change-after-dialog-guard` | 弹窗基线后的本地 revision 变化（即使 hash 恰好相同）禁止云端覆盖；最新远端 pending 与本地 outbox 均保留 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.startup.deduplicates-current-session` | 同一 session/generation 的并发启动复用同一组请求，不重复 GET 或写同步状态 | Service + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.resolution.cloud-refetches-latest-snapshot` | 用户选择云端后重新 GET 对应频道，并应用该次请求返回的最新远端快照，而非弹窗打开时的旧快照 | Service + fake API + 内存 Drift | ✅ | 同上 |

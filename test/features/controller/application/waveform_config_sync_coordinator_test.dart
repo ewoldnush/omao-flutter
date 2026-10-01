@@ -457,6 +457,41 @@ void main() {
     );
   });
 
+  test('controller.config.keep-local.does-not-mutate-waveforms', () async {
+    final waveformId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: 'local waveform must remain intact',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 1000, value: 80)],
+      ),
+    );
+    final originalWaveform = (await repository.getWaveformById(waveformId))!;
+    final originalSlot = FavoriteSlot(
+      channel: WaveformChannel.swing,
+      page: 0,
+      index: 0,
+      waveformId: waveformId,
+    );
+    await repository.setFavoriteSlot(originalSlot);
+    final originalSlots = await repository.getFavoriteSlotsByChannel(
+      WaveformChannel.swing,
+    );
+
+    final result = await coordinatorFor(
+      _RecordingConfigApiClient(),
+    ).keepLatestLocal([WaveformChannel.swing]);
+
+    expect(result.failed, isEmpty);
+    expect(await repository.getWaveformById(waveformId), originalWaveform);
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+      originalSlots,
+    );
+  });
+
   test(
     'controller.config.resolution.cloud-refetches-latest-snapshot',
     () async {

@@ -1119,8 +1119,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
           name: customName.trim(),
           sliderValues: slot.sliderValues,
           waveformKey: remoteKey,
-          createdAt: slot.createdAt,
-          updatedAt: slot.updatedAt,
           existing: sameKey ?? (remoteKey == null ? sameName : null),
         );
         customByName[customName.trim()] = Waveform(
@@ -1198,8 +1196,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
     required String name,
     required List<List<int>> sliderValues,
     required String? waveformKey,
-    required DateTime? createdAt,
-    required DateTime? updatedAt,
     required Waveform? existing,
   }) async {
     final keyframes = <WaveformKeyframe>[];
@@ -1235,8 +1231,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
             officialKey: const Value(null),
             contentRevision: const Value(null),
             isBuiltIn: const Value(false),
-            createdAt: Value(createdAt ?? now),
-            updatedAt: Value(updatedAt ?? now),
+            createdAt: Value(now),
+            updatedAt: Value(now),
           ),
         );
     if (existing != null) {
@@ -1253,8 +1249,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
           officialKey: const Value(null),
           contentRevision: const Value(null),
           isBuiltIn: const Value(false),
-          createdAt: Value(createdAt ?? existing.createdAt ?? now),
-          updatedAt: Value(updatedAt ?? now),
+          createdAt: Value(existing.createdAt ?? now),
         ),
       );
       await _dao.deleteKeyframesForWaveform(waveformId);
