@@ -301,14 +301,20 @@ void main() {
       },
     );
 
-    test('repair-failure-does-not-block-ready-storage', () async {
+    test('opening-storage-keeps-same-named-custom-waveform', () async {
       final databaseFile = File(
         p.join(root.path, 'users', 'repair-user', 'omao.db'),
       );
       await databaseFile.parent.create(recursive: true);
       final seeded = AppDatabase(NativeDatabase(databaseFile));
       final obsoleteId = await seeded.controllerDao.insertWaveform(
-        WaveformsCompanion.insert(name: '丝绒摩挲', channel: 'swing'),
+        WaveformsCompanion.insert(
+          waveformKey: 'custom:repair-failure-fixture',
+          name: '丝绒摩挲',
+          channel: 'swing',
+          kind: const Value('custom'),
+          isBuiltIn: const Value(false),
+        ),
       );
       await seeded.controllerDao.insertKeyframes([
         WaveformKeyframesCompanion.insert(
@@ -317,14 +323,6 @@ void main() {
           value: 50,
         ),
       ]);
-      await seeded.customStatement('''
-        CREATE TRIGGER abort_v10_repair
-        BEFORE DELETE ON waveforms
-        WHEN OLD.id = $obsoleteId
-        BEGIN
-          SELECT RAISE(ABORT, 'injected repair failure');
-        END
-      ''');
       await seeded.close();
 
       final storage = await UserStorageService.createForTesting(

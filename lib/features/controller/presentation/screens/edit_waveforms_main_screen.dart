@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
@@ -280,10 +281,7 @@ class _EditWaveformsMainScreenState
                                       transform: GradientRotation(4.314),
                                     ),
                                     textColor: Colors.white,
-                                    onTap:
-                                        () => _saveCurrentChannelConfig(
-                                          currentChannel: currentChannel,
-                                        ),
+                                    onTap: _saveAllChannelConfigs,
                                   ),
                                 ),
                               ],
@@ -427,9 +425,7 @@ class _EditWaveformsMainScreenState
     return null;
   }
 
-  Future<void> _saveCurrentChannelConfig({
-    required WaveformChannel currentChannel,
-  }) async {
+  Future<void> _saveAllChannelConfigs() async {
     if (_isSaving) {
       return;
     }
@@ -440,25 +436,36 @@ class _EditWaveformsMainScreenState
 
     try {
       final repo = ref.read(controllerRepositoryProvider);
-      await repo.replaceFavoriteSlotsForChannel(
-        currentChannel,
-        _draftFavoriteSlotsForChannel(currentChannel),
-      );
+      final editLease = ref.read(sessionLifecycleProvider).activeLease;
+      final slotsByChannel = {
+        for (final channel in WaveformChannel.values)
+          channel: _draftFavoriteSlotsForChannel(channel),
+      };
+      await repo.replaceFavoriteSlotsForChannels(slotsByChannel);
       final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
-      coordinator.notifyLocalConfigDataChanged();
-      await repo.enqueueLatestLocalUpload(currentChannel);
+      coordinator.notifyLocalConfigDataChanged(editLease: editLease);
+      for (final channel in WaveformChannel.values) {
+        await repo.enqueueLatestLocalUpload(channel);
+      }
 
       if (!mounted) {
         return;
       }
 
       // Local persistence is the save boundary. Do not keep the editor open
-      // for a network request: the coordinator uploads the newest revision in
-      // the background and keeps the outbox entry if that request fails.
-      _editingSession.markLocalSave(_editingToken, currentChannel);
-      await coordinator.discardRemotePendingAfterLocalEdit(currentChannel);
+      // for network requests: each channel uploads the newest revision in the
+      // background and retains its outbox entry if that request fails.
+      for (final channel in WaveformChannel.values) {
+        _editingSession.markLocalSave(_editingToken, channel);
+        await coordinator.discardRemotePendingAfterLocalEdit(
+          channel,
+          editLease: editLease,
+        );
+      }
       if (!mounted) return;
-      unawaited(_flushLocalUploadInBackground(coordinator, currentChannel));
+      for (final channel in WaveformChannel.values) {
+        unawaited(_flushLocalUploadInBackground(coordinator, channel));
+      }
       OmaoToast.show(context, '已保存到本地，正在同步', isSuccess: true);
 
       Navigator.of(context).maybePop();
@@ -495,6 +502,10 @@ class _EditWaveformsMainScreenState
     required Waveform waveform,
   }) async {
     final channelSlots = _draftFavoriteSlotsForChannel(channel);
+    if (channelSlots.any((slot) => slot.waveformId == waveform.id)) {
+      OmaoToast.show(context, '该波形已添加到常用位置', isSuccess: false);
+      return;
+    }
     final currentPageIndex = _selectedCommonPageIndices[_selectedChannelIndex];
     final totalCount = channelSlots.length;
     if (totalCount >= 12) {

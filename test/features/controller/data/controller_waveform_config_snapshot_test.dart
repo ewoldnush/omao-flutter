@@ -86,6 +86,7 @@ void main() {
           DecodedWaveformSlot(
             page: 0,
             index: 0,
+            kind: null,
             officialKey: null,
             waveform: Waveform(
               id: 0,
@@ -96,6 +97,7 @@ void main() {
             ),
           ),
         ],
+        keyMode: false,
         officialKeysByName: const {'官方摇摆': 'official.swing.example'},
       );
       const localSlot = WaveformConfigSlotSnapshot.official(

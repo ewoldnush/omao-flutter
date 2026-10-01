@@ -269,6 +269,18 @@ core.storage.media-path.legacy-resolves
 
 ### 2.3.2.1 数据库 - 官方预设波形更新
 
+> **现行口径（v15）**：下方早期 v10–v14 条目是历史设计记录，不可用于判断当前自动化覆盖。当前代码将官方身份收敛、错误历史官方项清理和槽位修复统一放在 v15 升级事务；页面初始化不会重建既有官方目录，用户库打开也不会按名称清理波形。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.database.schema.v15.fresh-database-rejects-unsupported-controller-channels` | 新库拒绝未知频道，并验证 v15 最终控制器 schema 生效。 | Schema + 真实 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
+| `core.database.migration.v1-to-v14.initializes-controller-cards` 至 `v7-to-v14...` | 参数化构造 v1–v7 历史库并直升当前 v15；验证双频道目录和默认槽位可读。源码保留历史组名，实际断言版本为 15。 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v14.preserves-legacy-records`、`cleans-known-invalid-waveforms` | v8 直升 v15 时，不可映射历史官方项及已知错误官方预设被清除；custom 保留、获得 `custom:` key，槽位仍有效。 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
+| `core.database.migration.v8-to-v14-compatibility.*` | 覆盖部分 v9 schema、重复官方身份、异常索引及迁移失败后重试，最终满足 v15 key/约束契约。 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
+| `core.database.migration.v12-to-v14.*`、`v13-to-v14.*` | 覆盖直升 v15 时的错误 CHECK/外键/索引/触发器、脏频道、关键帧、孤儿和跨频道槽位，以及事务回滚与修复后重试。 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.v15-removes-empty-name-waveforms-and-their-child-references` | v13 直升 v15 时，名称为空或仅含空白的历史波形必须删除；其 `waveform_keyframes` 与 `favorite_slots` 引用均不得遗留。 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.storage.user-root.opening-storage-keeps-same-named-custom-waveform` | 重开用户库后，同频道同名 `custom` 波形仍存在；防止重新引入按名称的启动期删除。 | Storage service + 真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
+
 - 已有 officialKey 官方预设更新
   - 新版启动并执行 initializeOfficialCatalog() 时，写入并校验 bundledContentRevision 。
   - 已能识别到 officialKey 的旧官方预设，只要其 contentRevision < 2，就会按 officialKey 原地更新：波形名称、时长、间隔、关键帧等官方内容都会被新版内置目录覆盖。
@@ -333,6 +345,8 @@ core.storage.media-path.legacy-resolves
 | `controller.config.factory-reset.applies-valid-remote-configuration` | 重新初始化先恢复官方默认，再在不持有数据库写锁期间拉取双频道；完整合法的远端配置必须在短事务中覆盖对应默认槽位 | Service + fake API + 真实 SQLite | ✅ | 同上 |
 | `controller.config.factory-reset.invalid-remote-restores-official-defaults` | 双频道远端结果任一份缺字段、解析失败或无法应用时，不得留下另一频道的部分远端写入；必须再次整体恢复官方默认 | Service + fake API + 真实 SQLite | ✅ | 同上 |
 | `controller.config.factory-reset.discards-response-after-account-switch` | 重新初始化的远端请求返回前切换账号时，旧会话 lease 失效；旧响应不得写入当前会话的控制器配置，也不得触发二次兜底清理 | Service + controllable fake API + 真实 SQLite | ✅ | 同上 |
+| `controller.config.factory-reset.stale-invalid-response-skips-fallback-reset` | 恢复默认后的迟到响应在账号切换后返回非法数据时，旧 lease 必须直接取消；不得再执行第二次官方默认恢复或发布配置变更。 | Service + controllable fake API + `SessionLifecycle` | ✅ | 同上 |
+| `controller.config.factory-reset.account-switch-between-channels-restores-official-defaults` | 恢复默认时摇摆远端已写入、震动写入被阻塞；账号切换后不得留下半完成远端配置，必须仅通过旧 Repository 恢复两频道官方默认，且不发布旧 UI 状态。 | Service + 阻塞第二频道落库的 Repository + `SessionLifecycle` + 真实 SQLite | ✅ | 同上 |
 | `controller.config.reset-to-official-defaults.rolls-back-on-local-restore-failure` | 重置事务清空旧控制器配置后，若写入官方预设或默认槽位发生 SQLite 失败，整个事务必须回滚，原有自定义波形、关键帧、槽位及同步状态均不得丢失 | Repository + 真实 SQLite + 故障触发器 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.factory-reset.remote-apply-database-failure-restores-official-defaults` | 远端配置通过解析、但在某频道落库时发生 SQLite 失败时，不得遗留另一频道已应用的远端数据；移除一次性故障后必须二次清理并恢复完整官方默认 | Service + fake API + 真实 SQLite + 故障触发器 | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.factory-reset.mixed-remote-result-keeps-default-for-unavailable-channel` | 一个频道远端配置成功、另一个频道无响应/超时时，成功频道应用远端配置；不可用频道必须保留官方默认，而非清空、报整体失败或覆盖成功频道 | Service + controllable fake API + 真实 SQLite | ✅ | 同上 |
@@ -358,7 +372,7 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v13-to-v14.rebuild-discards-cross-channel-favorite-slot` | 重建时槽位频道与所引用自定义波形频道不一致属于非法关联，必须丢弃，不能在错误频道展示或播放该波形 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.cleans-known-invalid-waveforms` | 线上 v8 真实 schema 升级至当前 v10 时，仅清理三类指定错误官方预设及其关键帧/常用槽位；同名但正确的摇摆“深海潜流”、自定义波形及其他关联数据保持不变 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v10.repair-failure-keeps-database-usable-and-retries` | v8 结构升级完成后，v10 错误预设清理失败不得阻塞数据库使用；新列与既有数据完整可读，移除故障后同一 repair 可重试成功且不留关联孤儿记录 | Migration + 真实 SQLite + 故障触发器 | ✅ | 同上 |
-| `core.database.startup-repair.failure-does-not-block-ready-storage` | 用户存储打开时错误预设 repair 失败，只记录并延后重试；数据库仍可读写新旧字段相关数据 | Storage service + 真实 SQLite + 故障触发器 | ✅ | `test/core/storage/user_storage_service_test.dart` |
+| `core.storage.user-root.opening-storage-keeps-same-named-custom-waveform` | 用户存储重开后不得按历史废弃官方名称删除同频道 custom 波形；该清理由 v15 迁移一次性负责，而非启动期 repair。 | Storage service + 真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
 | `controller.waves.consistency.01` | 直接读取 24 条内置预设，与写死基线逐项比对：摇摆/震动各 12 条的名称、频道、顺序、时长、发送间隔、发送延迟、内置标记和全部关键帧一致 | 输出契约 | ✅ | `test/features/controller/controller_waveform_output_consistency_test.dart` |
 | `controller.waves.consistency.02` | 每条预设以 fixture 的 33/66/100 强度直接经过播放器、仲裁器、发送器和协议编码；断言从首包至周期结束后一个发送间隔的逻辑时间/payload 序列，并且停止包只写一次 | 输出契约 | ✅ | 同上 |
 | `controller.waves.consistency.03` | 固定摇摆/震动预设的 33/66、66/33、100/100 三组组合，断言合成后的完整逻辑时间/payload 序列 | 输出契约 | ✅ | 同上 |
@@ -727,9 +741,21 @@ core.storage.media-path.legacy-resolves
 | `controller.config.remote-custom-response-persists-slots-and-waveform` | 无本地同名项的有效远端自定义配置，写入自定义波形、关键帧和常用槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-existing-custom-keeps-local-content` | 远端自定义项与本地同名时复用本地行，不以远端关键帧覆盖本地内容 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-invalid-response-keeps-local-config` | 业务失败或结构无效的远程响应返回失败且不得改写原有本地波形、槽位 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-empty-response-creates-empty-marker` | 空远程配置应写入空标记，且后续本地兜底不得重新填入默认槽位 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-empty-response-is-rejected-with-local-config-kept` | 远端返回空频道响应时必须判为失败；不得创建空名称 marker 或清空本地槽位。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-codec-rejects-empty-channel-response` | 协议解码层拒绝没有任何非空槽位的远端频道响应，阻止其进入远端应用事务。 | Codec / Domain | ✅ | `test/features/controller/data/controller_waveform_config_codec_test.dart` |
+| `controller.config.remote-codec-rejects-overlong-channel-response` | 远端频道槽位数超过 12 时，协议解码层整体拒绝；不得静默截断第 13 项及之后的数据。 | Codec / Domain | ✅ | 同上 |
+| `controller.config.remote-codec-rejects-explicit-twelve-empty-slots` | 协议解码层拒绝显式提供完整 12 个空槽位的远端频道响应，语义与空数组相同。 | Codec / Domain | ✅ | 同上 |
+| `controller.config.remote-codec-rejects-mixed-waveform-keys` | 同一远端频道的非空槽位部分携带 `waveformKey`、部分缺失时，协议解码层整体拒绝，不进入名称兼容或写库流程。 | Codec / Domain | ✅ | 同上 |
+| `controller.config.remote-codec-rejects-invalid-timestamp` | `createdAt` 或 `updatedAt` 存在但不能解析为时间时，协议解码层整体拒绝该频道响应。 | Codec / Domain | ✅ | 同上 |
+| `controller.config.remote-codec-rejects-invalid-kind` | 非空远端槽位的 `kind` 既不是 `official` 也不是 `custom` 时，协议解码层整体拒绝该频道响应。 | Codec / Domain | ✅ | 同上 |
+| `controller.catalog-init.blank-custom-row-does-not-block-default-slots` | 已处于 v15 的历史库若仍残留空名称 custom 行、但频道没有槽位，初始化必须忽略该行并补齐该频道默认槽位。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.catalog-init.default-slots-are-isolated-per-channel` | 摇摆已有槽位、震动无槽位时，只初始化震动默认槽位；摇摆的槽位、顺序与引用不得重写，反向情形同理。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-explicit-twelve-empty-slots-is-rejected` | 远端显式返回完整 12 个空槽位时，与空数组同样判为无效；本地波形、槽位和待处理状态保持不变。 | Codec + Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_waveform_config_codec_test.dart`、`test/features/controller/data/controller_repository_test.dart` |
+| `controller.config.use-cloud.empty-channel-shows-sync-failure` | 用户在更新弹窗选择“使用自定义记录”后，若重新拉取到整频道全空响应，必须保留本地配置、记录失败，并展示现有“配置同步失败”提示。 | Widget + fake API + 内存 Drift | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.favorite-slot.save-persists-config-changes.swing` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.save-persists-config-changes.vibration` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | 同上 |
+| `controller.favorite-slot.replace-channels.rolls-back-on-second-channel-failure` | 双频道替换事务中，若震动频道写入失败，已开始替换的摇摆频道也必须回滚；两个频道原槽位均保持完整，不能留下半保存状态。 | Repository + 内存 Drift + SQLite failure trigger | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.favorite-slot.save-both-channels.enqueues-and-uploads-each-latest-snapshot` | 双标签页保存成功后，摇摆、震动都必须各自产生最新 revision/outbox，并分别向对应保存接口发送包含该频道最新槽位的 payload；任一 POST 失败仅保留该频道的 outbox。 | Widget + recording fake API + 内存 Drift | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.cancel-keeps-original-config.swing` | 摇摆与震动配置页取消后，数据库槽位保持修改前的波形、页码与位置 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-original-config.vibration` | 摇摆与震动配置页取消后，数据库槽位保持修改前的波形、页码与位置 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-custom-waveform-create-and-edit.swing` | 摇摆与震动配置页取消时只丢弃槽位草稿，不回滚其中完成的自定义波形新建或编辑 | Widget + 内存 Drift | ✅ | 同上 |
@@ -778,6 +804,9 @@ core.storage.media-path.legacy-resolves
 | `controller.waveform.custom.save-failure.rolls-back` | 主记录更新或关键帧替换任一步失败时，原波形和原关键帧完整保留 | Repository + SQLite failure trigger | ✅ | 同上 |
 | `controller.waveform.custom.save-success.completes-before-return` | `saveWaveform` 成功返回时，主记录和全部关键帧已可立即从数据库读回 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.update-replaces-keyframes` | 编辑已有波形时保留原 id、替换旧关键帧且不产生重复记录 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.custom.update-preserves-waveform-key` | 自定义波形改名、替换关键帧后，数据库 `id` 和 `waveform_key` 均保持不变；不能因普通编辑生成新的跨端身份。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.waveform.custom.slot-move-preserves-waveform-key` | 自定义波形被移动、重排或替换到另一常用槽位后，槽位引用变化但被引用波形的 `waveform_key` 不得改变。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.custom.delete-recreate-same-name-generates-new-key` | 删除 custom 后重新新建同频道同规范化名称时，允许新建，但新行的 `waveform_key` 必须不同于已删除行。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.empty-name-does-not-save` | 编辑页名称仅为空白字符时，点击保存不得写入数据库且留在当前页面 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
 | `controller.waveform.custom.edit-restores-four-pages-and-preserves-timeline` | 编辑已有 32 秒波形时，四页关键帧均正确恢复；不修改直接保存后时长和完整时间轴保持不变 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.duplicate-name-save-shows-feedback-and-does-not-save` | 保存同频道重复名称时，显示错误提示、不写入且留在当前页 | Widget + 内存 Drift | ✅ | 同上 |
@@ -839,24 +868,53 @@ core.storage.media-path.legacy-resolves
 | `controller.config.pending.local-catch-up-clears-stale-snapshot` | 消费待确认快照时若本地已追平同一 hash，自动清除 stale pending；仍不同则保留 | Service + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.cloud-apply.commits-channel-atomically` | 使用云端时，目标通道的自定义波形引用、常用槽位和同步状态在同一事务提交后才可见 | Repository + SQLite failure trigger | ✅ | 同上 |
 | `controller.config.cloud-apply.failure-rolls-back-channel` | 云端应用任一步写入失败时完整回滚；旧槽位、旧同步状态和未引用自定义波形保持不变 | Repository + SQLite failure trigger | ✅ | 同上 |
+| `controller.config.cloud-apply.rejects-custom-key-from-another-channel-before-write` | 远端 custom `waveformKey` 若已属于另一频道，应用前明确拒绝；不得依赖 SQLite 写入失败，两个频道的现有波形和槽位均保持不变。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.cloud-apply.rejects-custom-key-with-invalid-namespace-before-write` | 远端 custom `waveformKey` 不以 `custom:` 开头时，应用前明确拒绝；不得创建波形或改写槽位。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.rejects-repeated-custom-key-before-write` | 同一频道远端快照中两个 custom 槽位声明同一 `waveformKey`（即使名称不同）时，应用前明确拒绝；不得等待槽位唯一约束失败或留下部分写入。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.rejects-repeated-custom-name-before-write` | 同一频道远端快照中两个 custom 槽位使用同一规范化名称（即使 `waveformKey` 不同）时，应用前明确拒绝；不得任意保留其中一条或留下部分写入。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.resolution.records-specific-custom-key-rejection` | 用户选择云端后，如远端 custom key 属于另一频道，协调器保留本地、不应用远端，并把具体拒绝原因写入该频道同步错误状态。 | Coordinator + fake API + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.keep-local.does-not-mutate-waveforms` | 用户在整频道冲突弹窗选择保留当前配置时，只生成/上传当前本地快照；波形主记录、关键帧和槽位均不得被远端快照改写。 | Coordinator + fake API + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.cloud-apply.keyed-same-name-different-key-replaces-local-custom` | 完整 key 响应中，本地同名 custom 的 key 与远端不同：删除本地行及其旧引用，以远端 key 新建 custom，并使最终槽位引用新 ID。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.cloud-apply.keyed-rename-preserves-referenced-old-key` | 完整 key 响应同时声明“同名新 key”与“旧 key 改名”时，先按 key 保留并改名旧行，再新建新 key；不得因槽位处理顺序删掉仍被远端引用的旧 key。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.keyed-name-swap-is-atomic` | 两个既有 custom key 交换名称时，应用必须在一个事务内临时让出名称并完成交换，不能触发 custom 名称唯一索引的中间态失败。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.keyed-name-swap-rolls-back-on-slot-failure` | 已临时让名并完成 key 身份更新后，如最终槽位替换失败，整个事务必须回滚，两个本地名称均恢复到应用前状态。 | Repository + 内存 Drift + SQLite trigger | ✅ | 同上 |
+| `controller.config.cloud-apply.legacy-same-name-custom-overwrites-content` | 无 key 历史响应中，同名 custom 原地保留本地 ID/key，但名称、时长、关键帧更新为远端内容。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.legacy-new-custom-generates-local-key` | 无 key 历史响应中无同名 custom 时，新增 custom 必须生成本地 `custom:` key，并由远端槽位引用。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.legacy-official-wins-over-same-name-custom` | 无 key 历史响应的名称同时命中本地官方与 custom 时，必须引用官方波形；不得把官方槽位当作 custom 覆盖。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.accepts-complete-custom-metadata` | 远端 custom 同时提供 `kind`、`createdAt`、`updatedAt` 时可被兼容解析并正确应用；本地记录的创建/更新时间仍按本地写入语义生成，不能复用远端时间。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.accepts-custom-metadata-all-missing` | 远端 custom 缺失 `kind`、`createdAt`、`updatedAt` 时按历史兼容规则解析为 custom；新建时间使用当前时间。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.accepts-partially-missing-custom-metadata` | 远端 custom 仅缺少部分 `kind` / `createdAt` / `updatedAt` 时，按字段级兼容规则应用；既有行保留本地创建时间，更新操作使用本地写入时间。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.cloud-apply.local-duplicate-custom-auto-deduplicates-before-apply` | 本地同频道存在重复规范化名称 custom 时，云端应用在同一事务内按初始化规则保留最新项、删除旧项，再继续成功应用远端快照。 | Repository + 内存 Drift + SQLite 脏数据 | ✅ | 同上 |
 | `controller.config.cloud-apply.protects-local-change-after-dialog-guard` | 弹窗基线后的本地 revision 变化（即使 hash 恰好相同）禁止云端覆盖；最新远端 pending 与本地 outbox 均保留 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.startup.deduplicates-current-session` | 同一 session/generation 的并发启动复用同一组请求，不重复 GET 或写同步状态 | Service + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.resolution.cloud-refetches-latest-snapshot` | 用户选择云端后重新 GET 对应频道，并应用该次请求返回的最新远端快照，而非弹窗打开时的旧快照 | Service + fake API + 内存 Drift | ✅ | 同上 |
 | `controller.config.cloud-apply.preserves-local-save-during-refetch` | 受控 GET 返回前发生本地保存时，云端选择返回 `localChanged`，不覆盖本地槽位且保留最新本地上传队列 | Service + controllable future + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.use-cloud.discards-response-after-account-switch` | 用户选择使用云端后 GET 迟到，账号切换使 lease 失效；不得应用远端波形、写 pending 或记录同步失败，结果标记为取消。 | Service + controllable fake API + `SessionLifecycle` | ✅ | 同上 |
+| `controller.config.use-cloud.discards-completed-response-before-apply-after-account-switch` | GET 已完成、但协调器尚未解码/应用前账号切换时，必须仍以旧 lease 取消；不得写波形、槽位或同步失败状态。 | Service + controllable future + `SessionLifecycle` | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.startup.respects-thirty-minute-ttl` | 最近成功检查未过 30 分钟时不拉取；过期、无成功记录或上次失败时重新拉取 | Repository + 可控时间 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.startup.discards-stale-session-result` | A 的 GET 未完成即退出或切换 B 时，A 的迟到响应不得写入数据库；旧任务结束后 B 自动补启动一次 | Service + fake API + `SessionLifecycle` | ✅ | 同上 |
+| `controller.config.session.stale-cloud-response-cannot-write-new-user-storage` | 旧账号“使用云端”请求迟到；真实 `UserStorageNotifier` 已切换到第二账号库后才返回时，第二账号的波形、常用槽位、同步状态及本地上传队列均不得被旧响应写入。 | Provider + `UserStorageNotifier` + 可控 API + 两个隔离内存 Drift 用户库 | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
 | `controller.config.keep-local.retains-pending-after-upload-failure` | POST 失败、异常或非 `0`/`200` 时不清 pending/处理记录；成功后才清除对应通道 | Service + fake API + 内存 Drift | ✅ | 同上 |
+| `controller.config.keep-local.discards-post-completion-after-account-switch` | 用户选择保留本地后 POST 迟到，账号切换使 lease 失效；不得完成/清除旧 outbox，结果标记为取消。 | Service + controllable fake API + `SessionLifecycle` | ✅ | 同上 |
+| `controller.config.keep-local.cancelled-keeps-pending-remote-and-is-silent` | 保留本地 POST 等待期间账号切换时，除 outbox 外，原待确认远端快照也必须保留；不得触发状态回调或被页面展示为同步失败。 | Service + controllable fake API + `SessionLifecycle` + callback spy | ✅ | 同上 |
+| `controller.config.local-edit.does-not-clear-remote-pending-after-account-switch` | 编辑开始时捕获的 lease 在保存完成前失效后，不得清理旧账号的待确认远端快照，也不得发布同步状态变更。 | Service + `SessionLifecycle` + 内存 Drift + callback spy | ✅ | 同上 |
+| `controller.config.local-edit.does-not-refresh-data-after-account-switch` | 编辑开始时捕获的 lease 在保存完成前失效后，不得递增控制器数据版本或刷新旧页面 Provider。 | Service + `SessionLifecycle` + callback spy | ✅ | 同上 |
 | `controller.config.upload.coalesces-latest-local-revision` | 同频道连续修改只保留最终 revision；旧请求迟到返回不得清除最新待上传状态 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.upload.restores-pending-after-restart` | 重建 Repository/协调器后，持久化的本地出站快照与 revision 仍被读取，并在新会话启动时继续尝试上传 | Service + fake API + 两阶段内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.upload.retries-after-network-recovery` | 首次 POST 网络失败后保留队列；同一会话后续显式 flush 或下一会话启动在网络恢复后上传成功并清空队列 | Service + 可切换 fake API + 内存 Drift | ✅ | 同上 |
 | `controller.config.upload.coalesces-concurrent-retry-triggers` | 网络恢复与重复进页等并发重试触发复用同一轮上传；同一频道只发送一次 POST | Service + controllable futures + 内存 Drift | ✅ | 同上 |
 | `controller.config.upload.late-old-completion-keeps-newer-revision` | revision N 的 POST 未完成期间产生 N+1；N 迟到成功后不得清除 N+1，最终仅 N+1 可完成清队列 | Service + controllable futures + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.upload.discards-post-completion-after-account-switch` | 网络恢复重试的 POST 迟到，账号切换使 lease 失效；不得完成 outbox 或继续发送下一 revision。 | Service + controllable fake API + `SessionLifecycle` | ✅ | 同上 |
+| `controller.config.upload.cancelled-post-does-not-drain-newer-revision` | revision N 的 POST 等待期间产生 N+1 后账号切换；N 返回不得完成 N、不得递归发送 N+1，两个 pending 保护条件均保持。 | Service + controllable fake API + `SessionLifecycle` | ✅ | 同上 |
 | `controller.config.screen.renders-local-cards-during-remote-check` | pending/远端检查加载、失败或超时时，摇摆和震动卡片始终由本地 Provider 显示，不出现整页空白 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.config.screen.merges-channel-update-dialog` | 两通道均有差异时仅显示一个合并确认弹窗；单通道只显示对应更新文案 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.config.screen.defers-dialog-while-editing-or-blocked` | 非控制器页、后台、编辑/保存中或已有 Dialog 时不弹窗；条件恢复且 pending 仍有效后才提示 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.config.editing.remote-result-defers-then-cancel-reconciles` | 编辑期间远端 GET 返回只保存 deferred pending；取消编辑后按当前本地 hash 对账，仍不同才提示、已追平则清除 | Service + controllable futures + `WaveformConfigEditingSession` + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.editing.remote-result-save-discards-stale-pending` | 编辑期间远端 GET 返回后保存本地修改；保存标记本地优先并弃用旧远端 pending，旧响应不得再次创建确认冲突 | Service + controllable futures + `WaveformConfigEditingSession` + 内存 Drift | ✅ | 同上 |
 | `controller.config.screen.processing-locks-actions` | 用户确认本地选择后显示公共处理弹窗；遮罩和系统返回不能中断或重复触发处理，结束后才关闭 | Widget + controllable futures + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.config.screen.account-switch-dismisses-stale-confirmation` | 已显示远端配置确认框时账号切换：必须主动关闭旧账号弹窗；不得继续进入“使用云端”或“保留本地”流程，也不得刷新旧页面卡片或显示同步结果。 | Widget + controllable future + `SessionLifecycle` + Provider override | ✅ | 同上 |
+| `controller.config.screen.account-switch-during-confirmation-preparation-is-silent` | 待处理远端快照/本地 guard 尚在读取时账号切换：旧读取即使随后完成，也不得再显示确认框、刷新旧页面或显示同步结果。 | Widget + 可控 Repository future + `SessionLifecycle` + Provider override | ✅ | 同上 |
+| `controller.config.screen.keep-local-cancelled-by-account-switch-is-silent` | 用户已点击“保留本地”、首个 POST 尚未返回时切换账号；进度框必须关闭且页面保留，不得显示成功/失败、刷新旧页面或继续上传另一频道。 | Widget + 可控 POST + `SessionLifecycle` + Provider override | ✅ | 同上 |
 | `controller.config.screen.partial-result-refreshes-success-only` | 两频道处理时一成功一失败：处理弹窗关闭后仅成功频道的数据版本刷新，失败频道保留出站队列，并展示明确的部分失败提示 | Widget + fake API + 内存 Drift | ✅ | 同上 |
 | `controller.config.data-version.cloud-apply-refreshes-providers` | 云端事务成功提交后递增配置数据版本，`waveforms`、全量/按频道常用槽 Provider 自动重新读取；事务失败时版本和读取结果不变 | Provider + 内存 Drift + provider listener | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
 | `controller.config.data-version.local-edit-refreshes-providers` | 常用槽编辑或自定义波形保存成功后递增配置数据版本，相关 Provider 刷新；上传失败不改变已提交卡片数据 | Provider + 内存 Drift + provider listener | ✅ | 同上 |
@@ -1409,7 +1467,7 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | 类型 | 源码逻辑测试 ID / 模板 | 清单 ID 或覆盖性质 | 测试文件 | 说明 |
 |---|---|---|---|
 | 参数化测试 | `controller.favorite-slot.save-persists-config-changes.${channel.name}` | `controller.favorite-slot.save-persists-config-changes.swing`、`controller.favorite-slot.save-persists-config-changes.vibration` | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` | `channel.name` 分别展开为 `swing` 与 `vibration`；每个展开用例独立对应清单合同。 |
-| 参数化测试 | `core.database.migration.v${version}-to-v13.initializes-controller-cards` | `core.database.migration.v1-to-v13.initializes-controller-cards` 至 `core.database.migration.v7-to-v13.initializes-controller-cards` | `test/core/database/app_database_migration_test.dart` | `version` 依次为 1～7；每个历史迁移边界均在独立真实 SQLite 文件中升级并验证控制器双通道可读性。 |
+| 参数化测试 | `core.database.migration.v${version}-to-v14.initializes-controller-cards` | `core.database.migration.v1-to-v14.initializes-controller-cards` 至 `core.database.migration.v7-to-v14.initializes-controller-cards` | `test/core/database/app_database_migration_test.dart` | `version` 依次为 1～7；每个历史迁移边界均在独立真实 SQLite 文件中直接升级并验证 v15 最终控制器目录和双通道可读性。 |
 | 测试基础设施 | `support.resources.releases-owned-resources-in-reverse-order` | 不计入业务覆盖 | `test/support/test_support_test.dart` | 验证 `TestResources` 的释放顺序和幂等性。 |
 | 测试基础设施 | `support.fake-storage.isolates-user-directories` | 不计入业务覆盖 | 同上 | 验证 FakeUserStorage 为不同用户创建隔离的临时根目录与数据库。 |
 | 测试基础设施 | `support.app-harness.mounts-and-unmounts-a-widget` | 不计入业务覆盖 | 同上 | 验证 TestAppHarness 可挂载 widget，并在释放时卸载 widget、释放测试资源。 |

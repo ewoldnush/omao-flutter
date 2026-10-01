@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/features/controller/controller_assets.dart';
 import 'package:omao_app/shared/widgets/omao_toast.dart';
 
+import '../../../../core/session/session_lifecycle.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
@@ -399,9 +400,10 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     );
 
     final repo = ref.read(controllerRepositoryProvider);
+    final editLease = ref.read(sessionLifecycleProvider).activeLease;
     final waveformId = await repo.saveWaveform(waveform);
     final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
-    coordinator.notifyLocalConfigDataChanged();
+    coordinator.notifyLocalConfigDataChanged(editLease: editLease);
 
     final isUsedByFavoriteSlot = (await repo.getFavoriteSlotsByChannel(
       widget.channel,
@@ -409,7 +411,10 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     if (isUsedByFavoriteSlot) {
       _editingSession.markLocalSave(_editingToken, widget.channel);
       await repo.enqueueLatestLocalUpload(widget.channel);
-      await coordinator.discardRemotePendingAfterLocalEdit(widget.channel);
+      await coordinator.discardRemotePendingAfterLocalEdit(
+        widget.channel,
+        editLease: editLease,
+      );
       unawaited(_flushLocalUploadInBackground(coordinator, widget.channel));
     }
 
@@ -513,10 +518,11 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     final existing = widget.existingWaveform;
     if (existing != null) {
       final repo = ref.read(controllerRepositoryProvider);
+      final editLease = ref.read(sessionLifecycleProvider).activeLease;
       await repo.deleteWaveform(existing.id);
       ref
           .read(waveformConfigSyncCoordinatorProvider)
-          .notifyLocalConfigDataChanged();
+          .notifyLocalConfigDataChanged(editLease: editLease);
     }
 
     if (mounted) {

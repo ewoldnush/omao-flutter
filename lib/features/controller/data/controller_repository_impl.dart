@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/database/app_database.dart' as db;
 import '../../../core/database/app_database.dart'
@@ -84,6 +85,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       for (final waveform in bundled) {
         await _saveWaveformUncheckedInTransaction(waveform);
       }
+      await _writeBundledCatalogStateInTransaction();
       final waveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
       for (final channel in WaveformChannel.values) {
         await _ensureDefaultFavoriteSlots(
@@ -99,51 +101,25 @@ class ControllerRepositoryImpl implements ControllerRepository {
   );
 
   Future<void> _initializeOfficialCatalogInternal() async {
-    final bundled = BundledOfficialWaveformCatalog.buildAll();
-    final bundledByKey = {
-      for (final waveform in bundled) waveform.officialKey!: waveform,
-    };
-    await _rebuildOfficialCatalogIfNeeded(bundled, bundledByKey);
-    final existing = _mapValidWaveforms(await _dao.getAllWaveforms());
-    final keyedOfficial = {
-      for (final waveform in existing)
-        if (waveform.effectiveKind == WaveformKind.official &&
-            waveform.officialKey != null)
-          waveform.officialKey!: waveform,
-    };
-
-    final legacyBackfills = <Waveform>[];
-    for (final official in bundled) {
-      if (keyedOfficial.containsKey(official.officialKey)) continue;
-      final legacy = existing.where(
-        (waveform) =>
-            waveform.isBuiltIn &&
-            waveform.officialKey == null &&
-            waveform.channel == official.channel &&
-            waveform.name == official.name,
-      );
-      if (legacy.isEmpty) continue;
-      final waveform = legacy.first;
-      // Older rows only had isBuiltIn + name/channel as their identity. Once
-      // that combination uniquely matches bundled content, upgrade it
-      // in-place so favorite-slot references retain the same waveform id.
-      final backfill = official.copyWith(id: waveform.id);
-      legacyBackfills.add(backfill);
-      keyedOfficial[official.officialKey!] = backfill;
-    }
-
-    final upgrades = [
-      for (final official in bundled)
-        if (keyedOfficial[official.officialKey] == null ||
-            (keyedOfficial[official.officialKey]!.contentRevision ?? 0) <
-                (official.contentRevision ?? 0))
-          OfficialWaveformChange.upsert(official),
-    ];
+    final catalogState = await _dao.getOfficialCatalogState();
+    final hasOfficialWaveforms = await _dao.hasOfficialWaveforms();
     await _dao.runInTransaction(() async {
-      for (final backfill in legacyBackfills) {
-        await _saveWaveformUncheckedInTransaction(backfill);
+      // The state row is the cache authority. Bundled data is only used to
+      // seed an absent/empty cache and is never reconciled against an existing
+      // catalog during controller-page initialization.
+      if (!hasOfficialWaveforms) {
+        await _applyOfficialCatalogChangesInTransaction(
+          BundledOfficialWaveformCatalog.buildAll()
+              .map(OfficialWaveformChange.upsert)
+              .toList(growable: false),
+        );
+        await _writeBundledCatalogStateInTransaction();
+      } else if (catalogState == null) {
+        // Databases migrated before the state row existed already contain the
+        // v15 bundled catalog. Record its cache metadata without rewriting
+        // waveform rows.
+        await _writeBundledCatalogStateInTransaction();
       }
-      await _applyOfficialCatalogChangesInTransaction(upgrades);
 
       final allWaveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
       final allSlots = await _dao.getAllFavoriteSlots();
@@ -167,280 +143,17 @@ class ControllerRepositoryImpl implements ControllerRepository {
     await _dao.deduplicateCustomWaveformsAndEnsureNameIndex();
   }
 
-  /// Rebuilds the complete official subset when it no longer exactly matches
-  /// bundled content. Custom waveforms survive; restorable slots are compacted
-  /// only within their original page.
-  Future<void> _rebuildOfficialCatalogIfNeeded(
-    List<Waveform> bundled,
-    Map<String, Waveform> bundledByKey,
-  ) async {
-    final rows = await _dao.getAllWaveforms();
-    final bundledByLegacyIdentity = <(WaveformChannel, String), Waveform>{};
-    final ambiguousLegacyIdentities = <(WaveformChannel, String)>{};
-    for (final waveform in bundled) {
-      final identity = (waveform.channel, waveform.name);
-      if (bundledByLegacyIdentity.containsKey(identity)) {
-        ambiguousLegacyIdentities.add(identity);
-      } else {
-        bundledByLegacyIdentity[identity] = waveform;
-      }
-    }
-    if (!_requiresOfficialCatalogRebuild(
-      rows,
-      bundledByKey,
-      bundledByLegacyIdentity,
-      ambiguousLegacyIdentities,
-    )) {
-      return;
-    }
-
-    final slots = await _dao.getAllFavoriteSlots();
-    final rowsById = {for (final row in rows) row.waveform.id: row};
-    final restorableByChannel =
-        <
-          WaveformChannel,
-          List<
-            (int page, int index, int order, int? customId, String? officialKey)
-          >
-        >{};
-    final channelsWithHistoricalSlots = <WaveformChannel>{};
-    for (final slot in slots) {
-      final sourceChannel = _parseChannel(slot.channel);
-      if (sourceChannel == null ||
-          slot.page < 0 ||
-          slot.page >= ControllerWaveformConfigCodec.totalPages ||
-          slot.slotIndex < 0 ||
-          slot.slotIndex >= ControllerWaveformConfigCodec.slotsPerPage) {
-        continue;
-      }
-      channelsWithHistoricalSlots.add(sourceChannel);
-      final row = rowsById[slot.waveformId];
-      if (row == null) continue;
-      final bundledWaveform = _bundledOfficialForRow(
-        row,
-        bundledByKey,
-        bundledByLegacyIdentity,
-        ambiguousLegacyIdentities,
+  Future<void> _writeBundledCatalogStateInTransaction() =>
+      _dao.upsertOfficialCatalogState(
+        OfficialCatalogStateCompanion.insert(
+          source: const Value('bundled'),
+          catalogRevision: const Value(
+            BundledOfficialWaveformCatalog.bundledContentRevision,
+          ),
+          catalogHash: Value(BundledOfficialWaveformCatalog.catalogHash),
+          lastSuccessfulRefreshAt: Value(DateTime.now()),
+        ),
       );
-      if (bundledWaveform != null) {
-        restorableByChannel.putIfAbsent(bundledWaveform.channel, () => []).add((
-          slot.page,
-          slot.slotIndex,
-          slot.id,
-          null,
-          bundledWaveform.officialKey,
-        ));
-        continue;
-      }
-      final waveform = _toWaveformDomainIfValid(row);
-      if (row.waveform.isBuiltIn) {
-        // An identifiable historical official row without a current bundled
-        // counterpart is intentionally not restored. Its page is compacted
-        // from later restorable slots below.
-        continue;
-      }
-      if (waveform != null) {
-        restorableByChannel.putIfAbsent(waveform.channel, () => []).add((
-          slot.page,
-          slot.slotIndex,
-          slot.id,
-          waveform.id,
-          null,
-        ));
-      }
-    }
-
-    await _dao.runInTransaction(() async {
-      for (final row in rows) {
-        final bundledWaveform = _bundledOfficialForRow(
-          row,
-          bundledByKey,
-          bundledByLegacyIdentity,
-          ambiguousLegacyIdentities,
-        );
-        if (bundledWaveform != null || row.waveform.isBuiltIn) {
-          await _dao.deleteWaveformInTransaction(row.waveform.id);
-        } else if (_needsLegacyCustomNormalization(row)) {
-          await _dao.normalizeLegacyCustomWaveformInTransaction(
-            row.waveform.id,
-          );
-        }
-      }
-
-      final rebuiltIdsByKey = <String, int>{};
-      for (final waveform in bundled) {
-        final id = await _saveWaveformUncheckedInTransaction(waveform);
-        rebuiltIdsByKey[waveform.officialKey!] = id;
-      }
-
-      for (final channel in WaveformChannel.values) {
-        final List<
-          (int page, int index, int order, int? customId, String? officialKey)
-        >
-        candidates =
-            restorableByChannel[channel] ??
-            const <
-              (
-                int page,
-                int index,
-                int order,
-                int? customId,
-                String? officialKey,
-              )
-            >[];
-        final replacements = <FavoriteSlotsCompanion>[];
-        for (
-          var page = 0;
-          page < ControllerWaveformConfigCodec.totalPages;
-          page++
-        ) {
-          final pageCandidates =
-              candidates.where((candidate) => candidate.$1 == page).toList()
-                ..sort((a, b) {
-                  final indexComparison = a.$2.compareTo(b.$2);
-                  return indexComparison != 0
-                      ? indexComparison
-                      : a.$3.compareTo(b.$3);
-                });
-          for (
-            var index = 0;
-            index < pageCandidates.length &&
-                index < ControllerWaveformConfigCodec.slotsPerPage;
-            index++
-          ) {
-            final candidate = pageCandidates[index];
-            final waveformId = candidate.$4 ?? rebuiltIdsByKey[candidate.$5!];
-            if (waveformId == null) continue;
-            replacements.add(
-              FavoriteSlotsCompanion.insert(
-                channel: channel.name,
-                page: page,
-                slotIndex: index,
-                waveformId: waveformId,
-              ),
-            );
-          }
-        }
-        await _dao.replaceFavoriteSlotsForChannelInTransaction(
-          channel.name,
-          replacements,
-        );
-        if (channelsWithHistoricalSlots.contains(channel) &&
-            replacements.isEmpty) {
-          await _ensureBlankConfigMarkerInTransaction(channel);
-        }
-      }
-    });
-  }
-
-  bool _requiresOfficialCatalogRebuild(
-    List<WaveformWithKeyframes> rows,
-    Map<String, Waveform> bundledByKey,
-    Map<(WaveformChannel, String), Waveform> bundledByLegacyIdentity,
-    Set<(WaveformChannel, String)> ambiguousLegacyIdentities,
-  ) {
-    final rowsByKey = <String, List<WaveformWithKeyframes>>{};
-    var requiresRebuild = false;
-    for (final row in rows) {
-      final bundledWaveform = _bundledOfficialForRow(
-        row,
-        bundledByKey,
-        bundledByLegacyIdentity,
-        ambiguousLegacyIdentities,
-      );
-      if (bundledWaveform == null) {
-        if (row.waveform.isBuiltIn || _needsLegacyCustomNormalization(row)) {
-          requiresRebuild = true;
-        }
-        continue;
-      }
-      final key = bundledWaveform.officialKey!;
-      rowsByKey.putIfAbsent(key, () => []).add(row);
-      if (!_matchesBundledOfficial(row, bundledWaveform)) {
-        requiresRebuild = true;
-      }
-    }
-    for (final entry in bundledByKey.entries) {
-      final matchingRows = rowsByKey[entry.key];
-      // Missing bundled entries are a normal catalog upgrade: add them
-      // without rebuilding otherwise healthy official rows.
-      if (matchingRows == null) continue;
-      if (matchingRows.length != 1) requiresRebuild = true;
-    }
-    return requiresRebuild;
-  }
-
-  Waveform? _bundledOfficialForRow(
-    WaveformWithKeyframes row,
-    Map<String, Waveform> bundledByKey,
-    Map<(WaveformChannel, String), Waveform> bundledByLegacyIdentity,
-    Set<(WaveformChannel, String)> ambiguousLegacyIdentities,
-  ) {
-    final officialKey = row.waveform.officialKey;
-    if (officialKey != null) return bundledByKey[officialKey];
-    if (!row.waveform.isBuiltIn) return null;
-    final waveform = _toWaveformDomainIfValid(row);
-    if (waveform == null) return null;
-    final identity = (waveform.channel, waveform.name);
-    if (ambiguousLegacyIdentities.contains(identity)) return null;
-    return bundledByLegacyIdentity[identity];
-  }
-
-  bool _needsLegacyCustomNormalization(WaveformWithKeyframes row) =>
-      !row.waveform.isBuiltIn &&
-      (row.waveform.kind != WaveformKind.custom.name ||
-          row.waveform.officialKey != null ||
-          row.waveform.contentRevision != null);
-
-  bool _matchesBundledOfficial(WaveformWithKeyframes row, Waveform bundled) {
-    final waveform = row.waveform;
-    if (waveform.name != bundled.name ||
-        waveform.channel != bundled.channel.name ||
-        waveform.durationMs != bundled.durationMs ||
-        waveform.signalIntervalMs != bundled.signalIntervalMs ||
-        waveform.signalDelayMs != bundled.signalDelayMs ||
-        waveform.kind != WaveformKind.official.name ||
-        waveform.officialKey != bundled.officialKey ||
-        waveform.contentRevision != bundled.contentRevision ||
-        !waveform.isBuiltIn ||
-        row.keyframes.length != bundled.keyframes.length) {
-      return false;
-    }
-    for (var index = 0; index < row.keyframes.length; index++) {
-      final persisted = row.keyframes[index];
-      final expected = bundled.keyframes[index];
-      if (persisted.timeMs != expected.timeMs ||
-          persisted.value != expected.value) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  Future<void> _ensureBlankConfigMarkerInTransaction(
-    WaveformChannel channel,
-  ) async {
-    final waveforms = _mapValidWaveforms(
-      await _dao.getWaveformsByChannel(channel.name),
-    );
-    if (_hasBlankConfigMarker(channel, waveforms)) return;
-    final now = DateTime.now();
-    await _dao.insertWaveform(
-      WaveformsCompanion.insert(
-        name: '',
-        channel: channel.name,
-        durationMs: const Value(0),
-        signalIntervalMs: const Value(200),
-        signalDelayMs: const Value(0),
-        kind: const Value('custom'),
-        officialKey: const Value(null),
-        contentRevision: const Value(null),
-        isBuiltIn: const Value(false),
-        createdAt: Value(now),
-        updatedAt: Value(now),
-      ),
-    );
-  }
 
   // --- 波形 CRUD ---
 
@@ -482,6 +195,10 @@ class ControllerRepositoryImpl implements ControllerRepository {
   Future<int> _saveWaveformUncheckedInTransaction(Waveform waveform) async {
     final normalizedKeyframes = _normalizeKeyframes(waveform.keyframes);
     final persistedKind = waveform.effectiveKind;
+    final persistedContentRevision =
+        persistedKind == WaveformKind.official
+            ? (waveform.contentRevision ?? 0)
+            : null;
     final sameChannel = await _dao.getWaveformsByChannel(waveform.channel.name);
     final duplicate = sameChannel.any((row) {
       final existing = _toWaveformDomainIfValid(row);
@@ -498,6 +215,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       final now = DateTime.now();
       final waveformId = await _dao.insertWaveform(
         WaveformsCompanion.insert(
+          waveformKey: _newWaveformKey(waveform),
           name: waveform.name,
           channel: waveform.channel.name,
           durationMs: Value(waveform.durationMs),
@@ -505,7 +223,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
           signalDelayMs: Value(waveform.signalDelayMs),
           kind: Value(persistedKind.name),
           officialKey: Value(waveform.officialKey),
-          contentRevision: Value(waveform.contentRevision),
+          contentRevision: Value(persistedContentRevision),
           isBuiltIn: Value(persistedKind == WaveformKind.official),
           createdAt: Value(now),
           updatedAt: Value(now),
@@ -527,13 +245,15 @@ class ControllerRepositoryImpl implements ControllerRepository {
       return waveformId;
     }
 
-    if (await _dao.getWaveformById(waveform.id) == null) {
+    final existing = await _dao.getWaveformById(waveform.id);
+    if (existing == null) {
       throw StateError('Cannot update a waveform that does not exist');
     }
 
     await _dao.updateWaveform(
       WaveformsCompanion(
         id: Value(waveform.id),
+        waveformKey: Value(existing.waveform.waveformKey),
         name: Value(waveform.name),
         channel: Value(waveform.channel.name),
         durationMs: Value(waveform.durationMs),
@@ -541,7 +261,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
         signalDelayMs: Value(waveform.signalDelayMs),
         kind: Value(persistedKind.name),
         officialKey: Value(waveform.officialKey),
-        contentRevision: Value(waveform.contentRevision),
+        contentRevision: Value(persistedContentRevision),
         isBuiltIn: Value(persistedKind == WaveformKind.official),
       ),
     );
@@ -670,14 +390,27 @@ class ControllerRepositoryImpl implements ControllerRepository {
   @override
   Future<void> setFavoriteSlot(FavoriteSlot slot) => _runWrite(
     'controller.slot.set',
-    () => _dao.upsertFavoriteSlot(
-      FavoriteSlotsCompanion.insert(
-        channel: slot.channel.name,
-        page: slot.page,
-        slotIndex: slot.index,
-        waveformId: slot.waveformId,
-      ),
-    ),
+    () => _dao.runInTransaction(() async {
+      final existingSlots = await _dao.getAllFavoriteSlots();
+      final usedElsewhere = existingSlots.any(
+        (existing) =>
+            existing.waveformId == slot.waveformId &&
+            (existing.channel != slot.channel.name ||
+                existing.page != slot.page ||
+                existing.slotIndex != slot.index),
+      );
+      if (usedElsewhere) {
+        throw StateError('A waveform can only occupy one favorite slot');
+      }
+      await _dao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: slot.channel.name,
+          page: slot.page,
+          slotIndex: slot.index,
+          waveformId: slot.waveformId,
+        ),
+      );
+    }),
   );
 
   @override
@@ -715,9 +448,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
     WaveformChannel channel,
     int page,
     List<FavoriteSlot> slots,
-  ) => _runWrite(
-    'controller.slot.reorder-page',
-    () => _dao.updateSlotsOnPage(
+  ) => _runWrite('controller.slot.reorder-page', () async {
+    _requireDistinctFavoriteWaveforms(slots);
+    await _dao.updateSlotsOnPage(
       channel.name,
       page,
       slots
@@ -730,8 +463,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
             ),
           )
           .toList(),
-    ),
-  );
+    );
+  });
 
   @override
   Future<void> replaceFavoriteSlotsForChannel(
@@ -744,22 +477,46 @@ class ControllerRepositoryImpl implements ControllerRepository {
     ),
   );
 
+  @override
+  Future<void> replaceFavoriteSlotsForChannels(
+    Map<WaveformChannel, List<FavoriteSlot>> slotsByChannel,
+  ) => _runWrite(
+    'controller.slot.replace-channels',
+    () => _dao.runInTransaction(() async {
+      for (final channel in WaveformChannel.values) {
+        final slots = slotsByChannel[channel];
+        if (slots == null) continue;
+        await _replaceFavoriteSlotsForChannelInTransaction(channel, slots);
+      }
+    }),
+  );
+
   Future<void> _replaceFavoriteSlotsForChannelInTransaction(
     WaveformChannel channel,
     List<FavoriteSlot> slots,
-  ) => _dao.replaceFavoriteSlotsForChannelInTransaction(
-    channel.name,
-    slots
-        .map(
-          (slot) => FavoriteSlotsCompanion.insert(
-            channel: channel.name,
-            page: slot.page,
-            slotIndex: slot.index,
-            waveformId: slot.waveformId,
-          ),
-        )
-        .toList(),
-  );
+  ) async {
+    _requireDistinctFavoriteWaveforms(slots);
+    await _dao.replaceFavoriteSlotsForChannelInTransaction(
+      channel.name,
+      slots
+          .map(
+            (slot) => FavoriteSlotsCompanion.insert(
+              channel: channel.name,
+              page: slot.page,
+              slotIndex: slot.index,
+              waveformId: slot.waveformId,
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  void _requireDistinctFavoriteWaveforms(Iterable<FavoriteSlot> slots) {
+    final waveformIds = slots.map((slot) => slot.waveformId).toList();
+    if (waveformIds.toSet().length != waveformIds.length) {
+      throw ArgumentError('A waveform can only occupy one favorite slot');
+    }
+  }
 
   @override
   Future<bool> syncChannelConfigFromRemoteResponse(
@@ -857,23 +614,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
       );
     }
 
-    if (favoriteSlots.isEmpty) {
-      final blankMarker = existingByName[''];
-      await _saveWaveformUncheckedInTransaction(
-        Waveform(
-          id: blankMarker?.id ?? 0,
-          name: '',
-          channel: channel,
-          durationMs: 0,
-          signalIntervalMs: 200,
-          signalDelayMs: 0,
-          kind: WaveformKind.custom,
-          isBuiltIn: false,
-          keyframes: const [],
-        ),
-      );
-    }
-
     await _replaceFavoriteSlotsForChannelInTransaction(channel, favoriteSlots);
     return true;
   }
@@ -897,10 +637,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
     final channelWaveforms = _mapValidWaveforms(
       await _dao.getWaveformsByChannel(channel.name),
     );
-    if (_hasBlankConfigMarker(channel, channelWaveforms)) {
-      return;
-    }
-
     await _seedDebugFavoriteSlotsForChannel(channel, channelWaveforms);
   }
 
@@ -962,12 +698,22 @@ class ControllerRepositoryImpl implements ControllerRepository {
       response: response,
     );
     if (slots == null) return null;
+    final nonEmptySlots = slots.where((slot) => !slot.isEmpty).toList();
+    final slotsWithKeys =
+        nonEmptySlots
+            .where((slot) => slot.waveform.waveformKey.isNotEmpty)
+            .length;
+    if (slotsWithKeys != 0 && slotsWithKeys != nonEmptySlots.length) {
+      return null;
+    }
+    final keyMode =
+        slotsWithKeys == nonEmptySlots.length && nonEmptySlots.isNotEmpty;
     final waveforms = await getWaveformsByChannel(channel);
-    final officialKeys = {
+    final officialKeysByWaveformKey = {
       for (final waveform in waveforms)
         if (waveform.effectiveKind == WaveformKind.official &&
             waveform.officialKey != null)
-          waveform.officialKey!,
+          waveform.waveformKey: waveform.officialKey!,
     };
     final officialKeysByName = {
       for (final waveform in waveforms)
@@ -975,15 +721,34 @@ class ControllerRepositoryImpl implements ControllerRepository {
             waveform.officialKey != null)
           waveform.name.trim(): waveform.officialKey!,
     };
-    if (slots.any(
-      (slot) =>
-          slot.officialKey != null && !officialKeys.contains(slot.officialKey),
-    )) {
-      return null;
+    for (final slot in nonEmptySlots) {
+      if (keyMode) {
+        final localOfficialKey =
+            officialKeysByWaveformKey[slot.waveform.waveformKey];
+        if (slot.kind == WaveformKind.official && localOfficialKey == null) {
+          return null;
+        }
+        if (slot.kind == WaveformKind.custom && localOfficialKey != null) {
+          return null;
+        }
+        if (localOfficialKey != null &&
+            slot.officialKey != null &&
+            slot.officialKey != localOfficialKey) {
+          return null;
+        }
+        if (localOfficialKey == null && slot.waveform.name.trim().isEmpty) {
+          return null;
+        }
+      } else if (slot.officialKey != null &&
+          !officialKeysByWaveformKey.containsValue(slot.officialKey)) {
+        return null;
+      }
     }
     return ControllerWaveformConfigCodec.snapshotFromRemoteSlots(
       channel,
       slots,
+      keyMode: keyMode,
+      officialKeysByWaveformKey: officialKeysByWaveformKey,
       officialKeysByName: officialKeysByName,
     );
   }
@@ -1230,6 +995,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
         return WaveformConfigCloudApplyOutcome.localChanged;
       }
 
+      await _dao.deduplicateCustomWaveformsAndEnsureNameIndexInTransaction();
       final existing = _mapValidWaveforms(
         await _dao.getWaveformsByChannel(channel.name),
       );
@@ -1239,17 +1005,24 @@ class ControllerRepositoryImpl implements ControllerRepository {
               waveform.officialKey != null)
             waveform.officialKey!: waveform,
       };
+      final customWaveforms = existing
+          .where((waveform) => waveform.effectiveKind == WaveformKind.custom)
+          .toList(growable: false);
       final customByName = <String, Waveform>{
-        for (final waveform in existing)
-          if (waveform.effectiveKind == WaveformKind.custom)
-            waveform.name.trim(): waveform,
+        for (final waveform in customWaveforms) waveform.name.trim(): waveform,
+      };
+      final customByKey = <String, Waveform>{
+        for (final waveform in customWaveforms) waveform.waveformKey: waveform,
       };
       final existingByName = <String, Waveform>{
         for (final waveform in existing) waveform.name.trim(): waveform,
       };
 
       // Validate the complete snapshot before the first write. Unknown official
-      // identities and ambiguous custom names are invalid remote data.
+      // identities, ambiguous custom names, and invalid custom keys are
+      // invalid remote data.
+      final remoteCustomKeys = <String>{};
+      final remoteCustomNames = <String>{};
       for (final slot in snapshot.slots) {
         final officialKey = slot.officialKey;
         if (officialKey != null && !officialByKey.containsKey(officialKey)) {
@@ -1260,11 +1033,100 @@ class ControllerRepositoryImpl implements ControllerRepository {
           return WaveformConfigCloudApplyOutcome.invalid;
         }
         if (customName != null) {
-          final occupied = existingByName[customName.trim()];
+          final normalizedCustomName = customName.trim();
+          if (!remoteCustomNames.add(normalizedCustomName)) {
+            throw StateError(
+              'Remote custom waveform name is repeated in one channel: '
+              '$normalizedCustomName',
+            );
+          }
+          if (slot.waveformKey != null && slot.waveformKey!.isEmpty) {
+            return WaveformConfigCloudApplyOutcome.invalid;
+          }
+          final occupied = existingByName[normalizedCustomName];
           if (occupied != null &&
               occupied.effectiveKind != WaveformKind.custom) {
             return WaveformConfigCloudApplyOutcome.invalid;
           }
+          final waveformKey = slot.waveformKey;
+          if (waveformKey != null) {
+            if (!waveformKey.startsWith('custom:')) {
+              throw StateError(
+                'Remote custom waveform key has invalid namespace: $waveformKey',
+              );
+            }
+            if (!remoteCustomKeys.add(waveformKey)) {
+              throw StateError(
+                'Remote custom waveform key is repeated in one channel: $waveformKey',
+              );
+            }
+            final keyedWaveform = await _dao.getWaveformByKey(waveformKey);
+            if (keyedWaveform != null &&
+                keyedWaveform.waveform.channel != channel.name) {
+              throw StateError(
+                'Remote custom waveform key belongs to another channel: $waveformKey',
+              );
+            }
+            if (keyedWaveform != null &&
+                keyedWaveform.waveform.kind != WaveformKind.custom.name) {
+              throw StateError(
+                'Remote custom waveform key belongs to a non-custom waveform: $waveformKey',
+              );
+            }
+          }
+        }
+      }
+
+      if (remoteCustomKeys.isNotEmpty) {
+        // In key mode, identity wins over the current name. First discard a
+        // same-name local custom only when its key is absent from the whole
+        // remote snapshot. A key that reappears elsewhere is a rename/move,
+        // not an obsolete waveform.
+        final obsoleteById = <int, Waveform>{};
+        for (final slot in snapshot.slots) {
+          final remoteKey = slot.waveformKey;
+          final remoteName = slot.name?.trim();
+          if (remoteKey == null || remoteName == null) continue;
+          final sameName = customByName[remoteName];
+          if (sameName != null &&
+              sameName.waveformKey != remoteKey &&
+              !remoteCustomKeys.contains(sameName.waveformKey)) {
+            obsoleteById[sameName.id] = sameName;
+          }
+        }
+        for (final waveform in obsoleteById.values) {
+          await _dao.deleteWaveformInTransaction(waveform.id);
+          customByKey.remove(waveform.waveformKey);
+          customByName.remove(waveform.name.trim());
+        }
+
+        // All existing identities that occur in the remote response may be
+        // renamed, including a name swap. Give them unique temporary names
+        // first so the partial unique custom-name index never observes an
+        // invalid intermediate state. The final names are written below.
+        final occupiedNames = <String>{
+          ...customByName.keys,
+          for (final slot in snapshot.slots)
+            if (slot.name != null) slot.name!.trim(),
+        };
+        var temporaryNameIndex = 0;
+        String nextTemporaryName() {
+          while (true) {
+            final candidate = '\u0000omao-remote-sync-${temporaryNameIndex++}';
+            if (occupiedNames.add(candidate)) return candidate;
+          }
+        }
+
+        for (final waveform in customByKey.values
+            .where(
+              (waveform) => remoteCustomKeys.contains(waveform.waveformKey),
+            )
+            .toList(growable: false)) {
+          customByName.remove(waveform.name.trim());
+          await _renameCustomWaveformInTransaction(
+            waveform,
+            nextTemporaryName(),
+          );
         }
       }
 
@@ -1285,14 +1147,26 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
         final customName = slot.name;
         if (customName == null) continue;
+        final remoteKey = slot.waveformKey;
+        final sameKey = remoteKey == null ? null : customByKey[remoteKey];
+        final sameName = customByName[customName.trim()];
+        if (remoteKey != null &&
+            sameKey == null &&
+            sameName != null &&
+            sameName.waveformKey != remoteKey) {
+          await _dao.deleteWaveformInTransaction(sameName.id);
+          customByName.remove(customName.trim());
+        }
         final waveformId = await _upsertRemoteCustomWaveformInTransaction(
           channel: channel,
           name: customName.trim(),
           sliderValues: slot.sliderValues,
-          existing: customByName[customName.trim()],
+          waveformKey: remoteKey,
+          existing: sameKey ?? (remoteKey == null ? sameName : null),
         );
         customByName[customName.trim()] = Waveform(
           id: waveformId,
+          waveformKey: remoteKey ?? sameName?.waveformKey ?? '',
           name: customName.trim(),
           channel: channel,
           kind: WaveformKind.custom,
@@ -1364,6 +1238,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     required WaveformChannel channel,
     required String name,
     required List<List<int>> sliderValues,
+    required String? waveformKey,
     required Waveform? existing,
   }) async {
     final keyframes = <WaveformKeyframe>[];
@@ -1389,6 +1264,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
         existing?.id ??
         await _dao.insertWaveform(
           WaveformsCompanion.insert(
+            waveformKey: waveformKey ?? _newCustomWaveformKey(),
             name: name,
             channel: channel.name,
             durationMs: Value(durationMs),
@@ -1406,6 +1282,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       await _dao.updateWaveform(
         WaveformsCompanion(
           id: Value(waveformId),
+          waveformKey: Value(existing.waveformKey),
           name: Value(name),
           channel: Value(channel.name),
           durationMs: Value(durationMs),
@@ -1415,6 +1292,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
           officialKey: const Value(null),
           contentRevision: const Value(null),
           isBuiltIn: const Value(false),
+          createdAt: Value(existing.createdAt ?? now),
         ),
       );
       await _dao.deleteKeyframesForWaveform(waveformId);
@@ -1434,6 +1312,26 @@ class ControllerRepositoryImpl implements ControllerRepository {
     }
     return waveformId;
   }
+
+  Future<void> _renameCustomWaveformInTransaction(
+    Waveform waveform,
+    String name,
+  ) => _dao.updateWaveform(
+    WaveformsCompanion(
+      id: Value(waveform.id),
+      waveformKey: Value(waveform.waveformKey),
+      name: Value(name),
+      channel: Value(waveform.channel.name),
+      durationMs: Value(waveform.durationMs),
+      signalIntervalMs: Value(waveform.signalIntervalMs),
+      signalDelayMs: Value(waveform.signalDelayMs),
+      kind: Value(waveform.kind.name),
+      officialKey: Value(waveform.officialKey),
+      contentRevision: Value(waveform.contentRevision),
+      isBuiltIn: Value(waveform.isBuiltIn),
+      createdAt: Value(waveform.createdAt ?? DateTime.now()),
+    ),
+  );
 
   // --- 设备绑定 ---
 
@@ -1477,7 +1375,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }) async {
     final channelSlots =
         existingSlots.where((slot) => slot.channel == channel.name).toList();
-    if (channelSlots.isNotEmpty || _hasBlankConfigMarker(channel, waveforms)) {
+    if (channelSlots.isNotEmpty) {
       return;
     }
 
@@ -1492,7 +1390,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     final waveforms =
         allWaveforms ?? _mapValidWaveforms(await _dao.getAllWaveforms());
     final channelSlots = await _dao.getFavoriteSlotsByChannel(channel.name);
-    if (channelSlots.isNotEmpty || _hasBlankConfigMarker(channel, waveforms)) {
+    if (channelSlots.isNotEmpty) {
       return;
     }
 
@@ -1531,18 +1429,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
     }
 
     await _replaceFavoriteSlotsForChannelInTransaction(channel, favoriteSlots);
-  }
-
-  bool _hasBlankConfigMarker(
-    WaveformChannel channel,
-    List<Waveform> waveforms,
-  ) {
-    return waveforms.any(
-      (waveform) =>
-          waveform.channel == channel &&
-          waveform.effectiveKind == WaveformKind.custom &&
-          waveform.name.trim().isEmpty,
-    );
   }
 
   List<WaveformKeyframe> _normalizeKeyframes(List<WaveformKeyframe> keyframes) {
@@ -1620,6 +1506,19 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
   // --- 转换工具 ---
 
+  String _newCustomWaveformKey() => 'custom:${const Uuid().v4()}';
+
+  String _newWaveformKey(Waveform waveform) {
+    if (waveform.effectiveKind == WaveformKind.official) {
+      final key = waveform.officialKey;
+      if (key == null || key.isEmpty) {
+        throw ArgumentError('Official waveforms require an official key');
+      }
+      return key;
+    }
+    return _newCustomWaveformKey();
+  }
+
   List<Waveform> _mapValidWaveforms(Iterable<WaveformWithKeyframes> rows) =>
       rows.map(_toWaveformDomainIfValid).nonNulls.toList();
 
@@ -1629,6 +1528,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     if (channel == null || kind == null) return null;
     return Waveform(
       id: row.waveform.id,
+      waveformKey: row.waveform.waveformKey,
       name: row.waveform.name,
       channel: channel,
       durationMs: row.waveform.durationMs,
@@ -1638,6 +1538,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
       officialKey: row.waveform.officialKey,
       contentRevision: row.waveform.contentRevision,
       isBuiltIn: row.waveform.isBuiltIn,
+      createdAt: row.waveform.createdAt,
+      updatedAt: row.waveform.updatedAt,
       keyframes:
           row.keyframes
               .map((kf) => WaveformKeyframe(timeMs: kf.timeMs, value: kf.value))

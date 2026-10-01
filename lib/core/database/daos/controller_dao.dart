@@ -19,6 +19,7 @@ class WaveformWithKeyframes {
     FavoriteSlots,
     UsageLogs,
     WaveformConfigSyncStates,
+    OfficialCatalogState,
   ],
 )
 class ControllerDao extends DatabaseAccessor<AppDatabase>
@@ -127,6 +128,19 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     return WaveformWithKeyframes(waveform: waveform, keyframes: keyframes);
   }
 
+  Future<WaveformWithKeyframes?> getWaveformByKey(String waveformKey) async {
+    final waveform =
+        await (select(waveforms)
+          ..where((t) => t.waveformKey.equals(waveformKey))).getSingleOrNull();
+    if (waveform == null) return null;
+    final keyframes =
+        await (select(waveformKeyframes)
+              ..where((t) => t.waveformId.equals(waveform.id))
+              ..orderBy([(t) => OrderingTerm.asc(t.timeMs)]))
+            .get();
+    return WaveformWithKeyframes(waveform: waveform, keyframes: keyframes);
+  }
+
   Future<T> runInTransaction<T>(Future<T> Function() action) =>
       transaction(action);
 
@@ -157,38 +171,46 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   /// database-level custom-name constraint. The newest row survives; every
   /// favorite-slot reference is redirected before obsolete rows are deleted.
   Future<void> deduplicateCustomWaveformsAndEnsureNameIndex() async {
-    await transaction(() async {
-      final rows = await getAllWaveforms();
-      final groups = <(String, String), List<WaveformWithKeyframes>>{};
-      for (final row in rows) {
-        final waveform = row.waveform;
-        if (waveform.kind != 'custom' || waveform.isBuiltIn) continue;
-        groups
-            .putIfAbsent((waveform.channel, waveform.name.trim()), () => [])
-            .add(row);
+    await transaction(
+      deduplicateCustomWaveformsAndEnsureNameIndexInTransaction,
+    );
+  }
+
+  /// Transaction-owned variant used when a caller must repair historical
+  /// custom duplicates before performing further dependent writes.
+  Future<void>
+  deduplicateCustomWaveformsAndEnsureNameIndexInTransaction() async {
+    final rows = await getAllWaveforms();
+    final groups = <(String, String), List<WaveformWithKeyframes>>{};
+    for (final row in rows) {
+      final waveform = row.waveform;
+      // Runtime ownership is determined by `kind`. The legacy
+      // `is_built_in` column remains protected by the row-level identity
+      // CHECK, but must not influence normal business decisions.
+      if (waveform.kind != 'custom') continue;
+      groups
+          .putIfAbsent((waveform.channel, waveform.name.trim()), () => [])
+          .add(row);
+    }
+    for (final duplicates in groups.values.where((rows) => rows.length > 1)) {
+      duplicates.sort((a, b) {
+        final updated = b.waveform.updatedAt.compareTo(a.waveform.updatedAt);
+        return updated != 0 ? updated : b.waveform.id.compareTo(a.waveform.id);
+      });
+      final survivor = duplicates.first.waveform.id;
+      for (final duplicate in duplicates.skip(1)) {
+        await (update(favoriteSlots)..where(
+          (slot) => slot.waveformId.equals(duplicate.waveform.id),
+        )).write(FavoriteSlotsCompanion(waveformId: Value(survivor)));
+        await deleteWaveformInTransaction(duplicate.waveform.id);
       }
-      for (final duplicates in groups.values.where((rows) => rows.length > 1)) {
-        duplicates.sort((a, b) {
-          final updated = b.waveform.updatedAt.compareTo(a.waveform.updatedAt);
-          return updated != 0
-              ? updated
-              : b.waveform.id.compareTo(a.waveform.id);
-        });
-        final survivor = duplicates.first.waveform.id;
-        for (final duplicate in duplicates.skip(1)) {
-          await (update(favoriteSlots)..where(
-            (slot) => slot.waveformId.equals(duplicate.waveform.id),
-          )).write(FavoriteSlotsCompanion(waveformId: Value(survivor)));
-          await deleteWaveformInTransaction(duplicate.waveform.id);
-        }
-      }
-      await customStatement(
-        "CREATE UNIQUE INDEX IF NOT EXISTS "
-        "waveforms_custom_channel_trimmed_name_unique "
-        "ON waveforms(channel, trim(name)) "
-        "WHERE kind = 'custom' AND is_built_in = 0",
-      );
-    });
+    }
+    await customStatement(
+      'CREATE UNIQUE INDEX IF NOT EXISTS '
+      'waveforms_custom_channel_trimmed_name_unique '
+      'ON waveforms(channel, trim(name)) '
+      "WHERE kind = 'custom'",
+    );
   }
 
   Future<void> deleteWaveform(int id) async {
@@ -203,28 +225,6 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     await deleteKeyframesForWaveform(id);
     await deleteFavoriteSlotsForWaveform(id);
     await (delete(waveforms)..where((t) => t.id.equals(id))).go();
-  }
-
-  /// Best-effort startup repair for obsolete remote presets. The caller may
-  /// defer a failed repair without preventing the database from being used.
-  Future<void> deleteObsoleteOfficialWaveforms() async {
-    const obsoleteWaveformsWhere = """
-      (channel = 'swing' AND name IN ('丝绒摩挲', '耳鬓厮磨'))
-      OR (channel = 'vibration' AND name = '深海潜流')
-    """;
-    await transaction(() async {
-      await customStatement(
-        'DELETE FROM favorite_slots WHERE waveform_id IN '
-        '(SELECT id FROM waveforms WHERE $obsoleteWaveformsWhere)',
-      );
-      await customStatement(
-        'DELETE FROM waveform_keyframes WHERE waveform_id IN '
-        '(SELECT id FROM waveforms WHERE $obsoleteWaveformsWhere)',
-      );
-      await customStatement(
-        'DELETE FROM waveforms WHERE $obsoleteWaveformsWhere',
-      );
-    });
   }
 
   Future<void> insertKeyframes(
@@ -260,7 +260,18 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
           .get();
 
   Future<void> upsertFavoriteSlot(FavoriteSlotsCompanion slot) async {
-    await into(favoriteSlots).insert(slot, mode: InsertMode.insertOrReplace);
+    await customStatement(
+      'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
+      'VALUES (?, ?, ?, ?) '
+      'ON CONFLICT(channel, page, slot_index) DO UPDATE SET '
+      'waveform_id = excluded.waveform_id',
+      [
+        slot.channel.value,
+        slot.page.value,
+        slot.slotIndex.value,
+        slot.waveformId.value,
+      ],
+    );
   }
 
   Future<void> deleteFavoriteSlot(
@@ -335,7 +346,27 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     await delete(waveformKeyframes).go();
     await delete(waveforms).go();
     await delete(waveformConfigSyncStates).go();
+    await delete(officialCatalogState).go();
   }
+
+  Future<OfficialCatalogStateData?> getOfficialCatalogState() =>
+      (select(officialCatalogState)
+        ..where((state) => state.id.equals(1))).getSingleOrNull();
+
+  Future<bool> hasOfficialWaveforms() async {
+    final row =
+        await (select(waveforms)
+              ..where((waveform) => waveform.kind.equals('official'))
+              ..limit(1))
+            .getSingleOrNull();
+    return row != null;
+  }
+
+  Future<void> upsertOfficialCatalogState(
+    OfficialCatalogStateCompanion state,
+  ) => into(
+    officialCatalogState,
+  ).insertOnConflictUpdate(state.copyWith(id: const Value(1)));
 
   Future<WaveformConfigSyncState?> getWaveformConfigSyncState(String channel) =>
       (select(waveformConfigSyncStates)
