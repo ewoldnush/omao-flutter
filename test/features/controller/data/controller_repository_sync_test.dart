@@ -629,6 +629,181 @@ void main() {
   );
 
   test(
+    'controller.config.cloud-apply.keyed-rename-preserves-referenced-old-key',
+    () async {
+      final oldId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '原 A',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 1000, value: 20)],
+        ),
+      );
+      final old = (await repository.getWaveformById(oldId))!;
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      final snapshot = WaveformConfigSnapshot(
+        channel: WaveformChannel.swing,
+        slots: List.generate(
+          12,
+          (flatIndex) => switch (flatIndex) {
+            0 => const WaveformConfigSlotSnapshot.custom(0, 0, '原 A', [
+              [10, 0, 0, 0, 0, 0, 0, 0],
+            ], waveformKey: 'custom:new-a'),
+            1 => WaveformConfigSlotSnapshot.custom(0, 1, '改名后的 B', const [
+              [20, 0, 0, 0, 0, 0, 0, 0],
+            ], waveformKey: old.waveformKey),
+            _ => WaveformConfigSlotSnapshot.empty(
+              flatIndex ~/ 4,
+              flatIndex % 4,
+            ),
+          },
+        ),
+      );
+
+      expect(
+        await repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot,
+          expectedLocal: guard,
+        ),
+        WaveformConfigCloudApplyOutcome.applied,
+      );
+
+      final renamed = await repository.getWaveformById(oldId);
+      final newA = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((waveform) => waveform.waveformKey == 'custom:new-a');
+      expect(renamed?.waveformKey, old.waveformKey);
+      expect(renamed?.name, '改名后的 B');
+      expect(newA.name, '原 A');
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: newA.id,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 1,
+            waveformId: oldId,
+          ),
+        ],
+      );
+    },
+  );
+
+  test('controller.config.cloud-apply.keyed-name-swap-is-atomic', () async {
+    final firstId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: '交换 A',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      ),
+    );
+    final secondId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: '交换 B',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      ),
+    );
+    final first = (await repository.getWaveformById(firstId))!;
+    final second = (await repository.getWaveformById(secondId))!;
+    final guard = await repository.getLocalChannelConfigGuard(
+      WaveformChannel.swing,
+    );
+    final snapshot = WaveformConfigSnapshot(
+      channel: WaveformChannel.swing,
+      slots: List.generate(
+        12,
+        (flatIndex) => switch (flatIndex) {
+          0 => WaveformConfigSlotSnapshot.custom(0, 0, '交换 B', const [
+            [10, 0, 0, 0, 0, 0, 0, 0],
+          ], waveformKey: first.waveformKey),
+          1 => WaveformConfigSlotSnapshot.custom(0, 1, '交换 A', const [
+            [20, 0, 0, 0, 0, 0, 0, 0],
+          ], waveformKey: second.waveformKey),
+          _ => WaveformConfigSlotSnapshot.empty(flatIndex ~/ 4, flatIndex % 4),
+        },
+      ),
+    );
+
+    expect(
+      await repository.applyLatestRemoteChannelConfig(
+        snapshot: snapshot,
+        expectedLocal: guard,
+      ),
+      WaveformConfigCloudApplyOutcome.applied,
+    );
+    expect((await repository.getWaveformById(firstId))?.name, '交换 B');
+    expect((await repository.getWaveformById(secondId))?.name, '交换 A');
+  });
+
+  test(
+    'controller.config.cloud-apply.keyed-name-swap-rolls-back-on-slot-failure',
+    () async {
+      final firstId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '回滚交换 A',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final secondId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '回滚交换 B',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final first = (await repository.getWaveformById(firstId))!;
+      final second = (await repository.getWaveformById(secondId))!;
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      await database.db.customStatement('''
+        CREATE TRIGGER fail_keyed_rename_slot_replace
+        BEFORE INSERT ON favorite_slots
+        WHEN NEW.channel = 'swing'
+        BEGIN
+          SELECT RAISE(ABORT, 'injected favorite-slot failure');
+        END;
+      ''');
+
+      await expectLater(
+        repository.applyLatestRemoteChannelConfig(
+          snapshot: _keyedNameSwapSnapshot(
+            first.waveformKey,
+            second.waveformKey,
+            firstName: '回滚交换 A',
+            secondName: '回滚交换 B',
+          ),
+          expectedLocal: guard,
+        ),
+        throwsA(isA<Object>()),
+      );
+
+      expect((await repository.getWaveformById(firstId))?.name, '回滚交换 A');
+      expect((await repository.getWaveformById(secondId))?.name, '回滚交换 B');
+    },
+  );
+
+  test(
     'controller.config.cloud-apply.legacy-same-name-custom-overwrites-content',
     () async {
       final localId = await repository.saveWaveform(
@@ -825,7 +1000,7 @@ void main() {
   );
 
   test(
-    'controller.config.cloud-apply.local-duplicate-custom-rejects-and-retries-after-repair',
+    'controller.config.cloud-apply.local-duplicate-custom-auto-deduplicates-before-apply',
     () async {
       await database.db.customStatement('''
         INSERT INTO waveforms (
@@ -844,23 +1019,13 @@ void main() {
           snapshot: remote,
           expectedLocal: guard,
         ),
-        WaveformConfigCloudApplyOutcome.invalid,
-      );
-      expect(
-        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
-        isEmpty,
-      );
-
-      await database.db.customStatement(
-        "DELETE FROM waveforms WHERE waveform_key = 'custom:local-duplicate-a'",
-      );
-      expect(
-        await repository.applyLatestRemoteChannelConfig(
-          snapshot: remote,
-          expectedLocal: guard,
-        ),
         WaveformConfigCloudApplyOutcome.applied,
       );
+      expect(await repository.getWaveformById(1), isNull);
+      final retained = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).singleWhere((waveform) => waveform.name == '本地重复 custom');
+      expect(retained.waveformKey, 'custom:local-duplicate-b');
       expect(
         (await repository.getFavoriteSlotsByChannel(
           WaveformChannel.swing,
@@ -1211,6 +1376,27 @@ WaveformConfigSnapshot _completeKeyedSnapshot(
               [1, 0, 0, 0, 0, 0, 0, 0],
             ], waveformKey: waveformKey)
             : WaveformConfigSlotSnapshot.empty(flatIndex ~/ 4, flatIndex % 4),
+  ),
+);
+
+WaveformConfigSnapshot _keyedNameSwapSnapshot(
+  String firstKey,
+  String secondKey, {
+  required String firstName,
+  required String secondName,
+}) => WaveformConfigSnapshot(
+  channel: WaveformChannel.swing,
+  slots: List.generate(
+    12,
+    (flatIndex) => switch (flatIndex) {
+      0 => WaveformConfigSlotSnapshot.custom(0, 0, secondName, const [
+        [10, 0, 0, 0, 0, 0, 0, 0],
+      ], waveformKey: firstKey),
+      1 => WaveformConfigSlotSnapshot.custom(0, 1, firstName, const [
+        [20, 0, 0, 0, 0, 0, 0, 0],
+      ], waveformKey: secondKey),
+      _ => WaveformConfigSlotSnapshot.empty(flatIndex ~/ 4, flatIndex % 4),
+    },
   ),
 );
 

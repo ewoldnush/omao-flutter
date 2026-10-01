@@ -995,6 +995,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
         return WaveformConfigCloudApplyOutcome.localChanged;
       }
 
+      await _dao.deduplicateCustomWaveformsAndEnsureNameIndexInTransaction();
       final existing = _mapValidWaveforms(
         await _dao.getWaveformsByChannel(channel.name),
       );
@@ -1007,17 +1008,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
       final customWaveforms = existing
           .where((waveform) => waveform.effectiveKind == WaveformKind.custom)
           .toList(growable: false);
-      final customNameCounts = <String, int>{};
-      for (final waveform in customWaveforms) {
-        final name = waveform.name.trim();
-        customNameCounts[name] = (customNameCounts[name] ?? 0) + 1;
-      }
-      // Do not arbitrarily choose one historical duplicate during a remote
-      // apply. Returning `invalid` preserves the local configuration; the
-      // coordinator records the failure and offers a retry after repair.
-      if (customNameCounts.values.any((count) => count > 1)) {
-        return WaveformConfigCloudApplyOutcome.invalid;
-      }
       final customByName = <String, Waveform>{
         for (final waveform in customWaveforms) waveform.name.trim(): waveform,
       };
@@ -1084,6 +1074,59 @@ class ControllerRepositoryImpl implements ControllerRepository {
               );
             }
           }
+        }
+      }
+
+      if (remoteCustomKeys.isNotEmpty) {
+        // In key mode, identity wins over the current name. First discard a
+        // same-name local custom only when its key is absent from the whole
+        // remote snapshot. A key that reappears elsewhere is a rename/move,
+        // not an obsolete waveform.
+        final obsoleteById = <int, Waveform>{};
+        for (final slot in snapshot.slots) {
+          final remoteKey = slot.waveformKey;
+          final remoteName = slot.name?.trim();
+          if (remoteKey == null || remoteName == null) continue;
+          final sameName = customByName[remoteName];
+          if (sameName != null &&
+              sameName.waveformKey != remoteKey &&
+              !remoteCustomKeys.contains(sameName.waveformKey)) {
+            obsoleteById[sameName.id] = sameName;
+          }
+        }
+        for (final waveform in obsoleteById.values) {
+          await _dao.deleteWaveformInTransaction(waveform.id);
+          customByKey.remove(waveform.waveformKey);
+          customByName.remove(waveform.name.trim());
+        }
+
+        // All existing identities that occur in the remote response may be
+        // renamed, including a name swap. Give them unique temporary names
+        // first so the partial unique custom-name index never observes an
+        // invalid intermediate state. The final names are written below.
+        final occupiedNames = <String>{
+          ...customByName.keys,
+          for (final slot in snapshot.slots)
+            if (slot.name != null) slot.name!.trim(),
+        };
+        var temporaryNameIndex = 0;
+        String nextTemporaryName() {
+          while (true) {
+            final candidate = '\u0000omao-remote-sync-${temporaryNameIndex++}';
+            if (occupiedNames.add(candidate)) return candidate;
+          }
+        }
+
+        for (final waveform in customByKey.values
+            .where(
+              (waveform) => remoteCustomKeys.contains(waveform.waveformKey),
+            )
+            .toList(growable: false)) {
+          customByName.remove(waveform.name.trim());
+          await _renameCustomWaveformInTransaction(
+            waveform,
+            nextTemporaryName(),
+          );
         }
       }
 
@@ -1269,6 +1312,26 @@ class ControllerRepositoryImpl implements ControllerRepository {
     }
     return waveformId;
   }
+
+  Future<void> _renameCustomWaveformInTransaction(
+    Waveform waveform,
+    String name,
+  ) => _dao.updateWaveform(
+    WaveformsCompanion(
+      id: Value(waveform.id),
+      waveformKey: Value(waveform.waveformKey),
+      name: Value(name),
+      channel: Value(waveform.channel.name),
+      durationMs: Value(waveform.durationMs),
+      signalIntervalMs: Value(waveform.signalIntervalMs),
+      signalDelayMs: Value(waveform.signalDelayMs),
+      kind: Value(waveform.kind.name),
+      officialKey: Value(waveform.officialKey),
+      contentRevision: Value(waveform.contentRevision),
+      isBuiltIn: Value(waveform.isBuiltIn),
+      createdAt: Value(waveform.createdAt ?? DateTime.now()),
+    ),
+  );
 
   // --- 设备绑定 ---
 

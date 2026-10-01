@@ -171,41 +171,46 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   /// database-level custom-name constraint. The newest row survives; every
   /// favorite-slot reference is redirected before obsolete rows are deleted.
   Future<void> deduplicateCustomWaveformsAndEnsureNameIndex() async {
-    await transaction(() async {
-      final rows = await getAllWaveforms();
-      final groups = <(String, String), List<WaveformWithKeyframes>>{};
-      for (final row in rows) {
-        final waveform = row.waveform;
-        // Runtime ownership is determined by `kind`. The legacy
-        // `is_built_in` column remains protected by the row-level identity
-        // CHECK, but must not influence normal business decisions.
-        if (waveform.kind != 'custom') continue;
-        groups
-            .putIfAbsent((waveform.channel, waveform.name.trim()), () => [])
-            .add(row);
+    await transaction(
+      deduplicateCustomWaveformsAndEnsureNameIndexInTransaction,
+    );
+  }
+
+  /// Transaction-owned variant used when a caller must repair historical
+  /// custom duplicates before performing further dependent writes.
+  Future<void>
+  deduplicateCustomWaveformsAndEnsureNameIndexInTransaction() async {
+    final rows = await getAllWaveforms();
+    final groups = <(String, String), List<WaveformWithKeyframes>>{};
+    for (final row in rows) {
+      final waveform = row.waveform;
+      // Runtime ownership is determined by `kind`. The legacy
+      // `is_built_in` column remains protected by the row-level identity
+      // CHECK, but must not influence normal business decisions.
+      if (waveform.kind != 'custom') continue;
+      groups
+          .putIfAbsent((waveform.channel, waveform.name.trim()), () => [])
+          .add(row);
+    }
+    for (final duplicates in groups.values.where((rows) => rows.length > 1)) {
+      duplicates.sort((a, b) {
+        final updated = b.waveform.updatedAt.compareTo(a.waveform.updatedAt);
+        return updated != 0 ? updated : b.waveform.id.compareTo(a.waveform.id);
+      });
+      final survivor = duplicates.first.waveform.id;
+      for (final duplicate in duplicates.skip(1)) {
+        await (update(favoriteSlots)..where(
+          (slot) => slot.waveformId.equals(duplicate.waveform.id),
+        )).write(FavoriteSlotsCompanion(waveformId: Value(survivor)));
+        await deleteWaveformInTransaction(duplicate.waveform.id);
       }
-      for (final duplicates in groups.values.where((rows) => rows.length > 1)) {
-        duplicates.sort((a, b) {
-          final updated = b.waveform.updatedAt.compareTo(a.waveform.updatedAt);
-          return updated != 0
-              ? updated
-              : b.waveform.id.compareTo(a.waveform.id);
-        });
-        final survivor = duplicates.first.waveform.id;
-        for (final duplicate in duplicates.skip(1)) {
-          await (update(favoriteSlots)..where(
-            (slot) => slot.waveformId.equals(duplicate.waveform.id),
-          )).write(FavoriteSlotsCompanion(waveformId: Value(survivor)));
-          await deleteWaveformInTransaction(duplicate.waveform.id);
-        }
-      }
-      await customStatement(
-        'CREATE UNIQUE INDEX IF NOT EXISTS '
-        'waveforms_custom_channel_trimmed_name_unique '
-        'ON waveforms(channel, trim(name)) '
-        "WHERE kind = 'custom'",
-      );
-    });
+    }
+    await customStatement(
+      'CREATE UNIQUE INDEX IF NOT EXISTS '
+      'waveforms_custom_channel_trimmed_name_unique '
+      'ON waveforms(channel, trim(name)) '
+      "WHERE kind = 'custom'",
+    );
   }
 
   Future<void> deleteWaveform(int id) async {
