@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
@@ -663,6 +664,13 @@ Future<void> _pumpConfiguration(
   required WaveformChannel initialChannel,
   ControllerUiState? controllerState,
 }) async {
+  // Saving common waveforms schedules an authenticated configuration upload.
+  // Keep the widget harness aligned with the production session precondition;
+  // an anonymous lifecycle deliberately cancels the upload before it reaches
+  // the API client.
+  final lifecycle = SessionLifecycle()..beginSession('edit-waveforms-user');
+  addTearDown(lifecycle.dispose);
+
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -670,6 +678,7 @@ Future<void> _pumpConfiguration(
         waveformsProvider.overrideWith((ref) async => waveforms),
         favoriteSlotsProvider.overrideWith((ref) async => slots),
         apiClientProvider.overrideWithValue(apiClient),
+        sessionLifecycleProvider.overrideWithValue(lifecycle),
         if (controllerState != null)
           controllerStateNotifierProvider.overrideWith(
             () => _FixedControllerStateNotifier(controllerState),

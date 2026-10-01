@@ -27,6 +27,7 @@ import 'package:omao_app/features/controller/data/controller_repository_impl.dar
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/controller/presentation/widgets/controller_setting_card.dart';
@@ -895,6 +896,326 @@ void main() {
     },
   );
 
+  testWidgets(
+    'controller.config.screen.account-switch-dismisses-stale-confirmation',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final manager = resources.own(_TestBleConnectionManager(), (value) {
+        value.dispose();
+      });
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (value) => value.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (value) => value.dispose(),
+      );
+      final api = resources.own(
+        _DeferredConfigApiClient(),
+        (value) => value.completeOutstanding(),
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const <FavoriteSlot>[],
+          ),
+          apiClientProvider.overrideWithValue(api),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: api,
+              bleConnectionManager: manager,
+            ),
+          ),
+          backgroundDeviceControlBridgeProvider.overrideWithValue(
+            _RecordingBackgroundDeviceControlBridge(),
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+      final dataVersions = <int>[];
+      container.listen<int>(
+        waveformConfigDataVersionProvider,
+        (_, next) => dataVersions.add(next),
+        fireImmediately: true,
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: _ControllerScreenRouteHost()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final lifecycle = container.read(sessionLifecycleProvider);
+      lifecycle.beginSession('screen-user');
+      final sync = container.read(waveformConfigSyncCoordinatorProvider);
+      final started = sync.startForActiveSession();
+      await tester.pump();
+      final editing = container.read(waveformConfigEditingSessionProvider);
+      final editingToken = editing.begin();
+      api.complete(
+        ApiEndpoints.querySwing,
+        _remoteConfigResponse('cloud swing'),
+      );
+      api.complete(
+        ApiEndpoints.queryVibration,
+        _remoteConfigResponse('cloud vibration'),
+      );
+      await started;
+      editing.end(editingToken);
+      expect(await sync.pendingForController(), isNotEmpty);
+      container.read(waveformConfigSyncVersionProvider.notifier).state++;
+      await tester.pumpAndSettle();
+
+      expect(find.text('常用配置更新'), findsOneWidget);
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('other-user');
+      await tester.pumpAndSettle();
+
+      expect(find.text('常用配置更新'), findsNothing);
+      expect(find.byType(ControllerScreen), findsOneWidget);
+      expect(find.text('配置同步完成'), findsNothing);
+      expect(find.textContaining('配置同步失败'), findsNothing);
+      expect(dataVersions, [0]);
+    },
+  );
+
+  testWidgets(
+    'controller.config.screen.account-switch-during-confirmation-preparation-is-silent',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final repository = _DeferredPendingControllerRepository(
+        database.db.controllerDao,
+        database.db.userDao,
+      )..blockPendingReads = true;
+      final manager = resources.own(_TestBleConnectionManager(), (value) {
+        value.dispose();
+      });
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (value) => value.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (value) => value.dispose(),
+      );
+      final api = resources.own(
+        _DeferredConfigApiClient(),
+        (value) => value.completeOutstanding(),
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const <FavoriteSlot>[],
+          ),
+          apiClientProvider.overrideWithValue(api),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: api,
+              bleConnectionManager: manager,
+            ),
+          ),
+          backgroundDeviceControlBridgeProvider.overrideWithValue(
+            _RecordingBackgroundDeviceControlBridge(),
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+      final dataVersions = <int>[];
+      container.listen<int>(
+        waveformConfigDataVersionProvider,
+        (_, next) => dataVersions.add(next),
+        fireImmediately: true,
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ControllerScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final lifecycle = container.read(sessionLifecycleProvider);
+      lifecycle.beginSession('screen-user');
+      final started =
+          container
+              .read(waveformConfigSyncCoordinatorProvider)
+              .startForActiveSession();
+      await tester.pump();
+      api.complete(
+        ApiEndpoints.querySwing,
+        _remoteConfigResponse('cloud swing'),
+      );
+      api.complete(
+        ApiEndpoints.queryVibration,
+        _remoteConfigResponse('cloud vibration'),
+      );
+      await repository.waitForPendingRead();
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('other-user');
+      repository.releasePendingReads();
+      await started;
+      await tester.pumpAndSettle();
+
+      expect(find.text('常用配置更新'), findsNothing);
+      expect(find.text('配置同步完成'), findsNothing);
+      expect(find.textContaining('配置同步失败'), findsNothing);
+      expect(dataVersions, [0]);
+    },
+  );
+
+  testWidgets(
+    'controller.config.screen.keep-local-cancelled-by-account-switch-is-silent',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final manager = resources.own(_TestBleConnectionManager(), (value) {
+        value.dispose();
+      });
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (value) => value.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (value) => value.dispose(),
+      );
+      final api = resources.own(
+        _DeferredConfigApiClient(),
+        (value) => value.completeOutstanding(),
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const <FavoriteSlot>[],
+          ),
+          apiClientProvider.overrideWithValue(api),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: api,
+              bleConnectionManager: manager,
+            ),
+          ),
+          backgroundDeviceControlBridgeProvider.overrideWithValue(
+            _RecordingBackgroundDeviceControlBridge(),
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+      final dataVersions = <int>[];
+      container.listen<int>(
+        waveformConfigDataVersionProvider,
+        (_, next) => dataVersions.add(next),
+        fireImmediately: true,
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: _ControllerScreenRouteHost()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final lifecycle = container.read(sessionLifecycleProvider);
+      lifecycle.beginSession('screen-user');
+      final sync = container.read(waveformConfigSyncCoordinatorProvider);
+      final started = sync.startForActiveSession();
+      await tester.pump();
+      final editing = container.read(waveformConfigEditingSessionProvider);
+      final editingToken = editing.begin();
+      api.complete(
+        ApiEndpoints.querySwing,
+        _remoteConfigResponse('cloud swing'),
+      );
+      api.complete(
+        ApiEndpoints.queryVibration,
+        _remoteConfigResponse('cloud vibration'),
+      );
+      await started;
+      editing.end(editingToken);
+      expect(await sync.pendingForController(), isNotEmpty);
+      container.read(waveformConfigSyncVersionProvider.notifier).state++;
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.remote-config.keep-local'),
+      );
+      await tester.pump();
+      expect(find.text('正在保存本地配置'), findsOneWidget);
+      expect(api.postCount, 1);
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('other-user');
+      api.completeNextPost();
+      await tester.pumpAndSettle();
+
+      expect(find.text('正在保存本地配置'), findsNothing);
+      expect(find.byType(ControllerScreen), findsOneWidget);
+      expect(find.text('配置同步完成'), findsNothing);
+      expect(find.textContaining('配置同步失败'), findsNothing);
+      expect(dataVersions, [0]);
+      expect(api.postCount, 1, reason: '取消后不得继续上传另一频道');
+    },
+  );
+
   testWidgets('controller.config.use-cloud.empty-channel-shows-sync-failure', (
     tester,
   ) async {
@@ -1131,6 +1452,56 @@ class _DeferredConfigApiClient extends ApiClient {
       if (!completer.isCompleted) completer.complete(const {'code': 200});
     }
   }
+}
+
+class _DeferredPendingControllerRepository extends ControllerRepositoryImpl {
+  _DeferredPendingControllerRepository(super.dao, super.userDao);
+
+  var blockPendingReads = false;
+  final _pendingReadStarted = Completer<void>();
+  final _releasePendingReads = Completer<void>();
+
+  Future<void> waitForPendingRead() => _pendingReadStarted.future;
+
+  void releasePendingReads() {
+    if (!_releasePendingReads.isCompleted) _releasePendingReads.complete();
+  }
+
+  @override
+  Future<WaveformConfigSnapshot?> getPendingRemoteChannelConfig(
+    WaveformChannel channel,
+  ) async {
+    if (blockPendingReads) {
+      if (!_pendingReadStarted.isCompleted) _pendingReadStarted.complete();
+      await _releasePendingReads.future;
+    }
+    return super.getPendingRemoteChannelConfig(channel);
+  }
+}
+
+class _ControllerScreenRouteHost extends StatefulWidget {
+  const _ControllerScreenRouteHost();
+
+  @override
+  State<_ControllerScreenRouteHost> createState() =>
+      _ControllerScreenRouteHostState();
+}
+
+class _ControllerScreenRouteHostState
+    extends State<_ControllerScreenRouteHost> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => const ControllerScreen()));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(body: SizedBox.expand());
 }
 
 class _SequencedConfigApiClient extends ApiClient {

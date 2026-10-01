@@ -77,9 +77,35 @@ class WaveformConfigSyncCoordinator {
     if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
 
     var appliedRemoteConfig = false;
+    // Applying a channel is its own database transaction. If the session
+    // changes between channels (or while a transaction is finishing), a
+    // previous channel may already have committed. Factory reset promises an
+    // all-or-default result, so that old repository must be restored before
+    // returning cancellation. Do not publish a state change: its UI/session
+    // no longer owns this operation.
+    var remoteApplicationMayHaveMutated = false;
+    Future<WaveformConfigFactoryResetResult>
+    cancelWithOfficialDefaults() async {
+      if (!remoteApplicationMayHaveMutated) {
+        return WaveformConfigFactoryResetResult.cancelled;
+      }
+      try {
+        await _repository.resetWaveformConfigurationToOfficialDefaults();
+      } catch (error, stackTrace) {
+        // The old user storage can legitimately be closed while an account
+        // switch is in progress. Never redirect this cleanup to the new
+        // session, and never turn cancellation into UI-visible failure.
+        AppLogger().warning(
+          '[WaveformConfigSync] unable to restore old factory-reset storage after session change: $error',
+        );
+        AppLogger().debug('$stackTrace');
+      }
+      return WaveformConfigFactoryResetResult.cancelled;
+    }
+
     try {
       for (final result in responses) {
-        if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+        if (!lease.isCurrent) return cancelWithOfficialDefaults();
         // A timeout, offline state, or a missing response preserves the
         // official defaults. Only an actual response that fails validation or
         // application is considered corrupt remote configuration.
@@ -89,13 +115,20 @@ class WaveformConfigSyncCoordinator {
           result.channel,
           response,
         );
+        if (!lease.isCurrent) {
+          return cancelWithOfficialDefaults();
+        }
         if (snapshot == null) {
           throw StateError('Invalid remote waveform configuration');
         }
+        remoteApplicationMayHaveMutated = true;
         final outcome = await _repository.applyLatestRemoteChannelConfig(
           snapshot: snapshot,
           expectedLocal: guards[result.channel]!,
         );
+        if (!lease.isCurrent) {
+          return cancelWithOfficialDefaults();
+        }
         if (outcome != WaveformConfigCloudApplyOutcome.applied &&
             outcome != WaveformConfigCloudApplyOutcome.alreadyMatched) {
           throw StateError('Unable to apply remote waveform configuration');
@@ -103,7 +136,7 @@ class WaveformConfigSyncCoordinator {
         appliedRemoteConfig = true;
       }
     } catch (error, stackTrace) {
-      if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+      if (!lease.isCurrent) return cancelWithOfficialDefaults();
       AppLogger().warning(
         '[WaveformConfigSync] remote configuration rejected after factory reset: $error',
       );
@@ -115,7 +148,7 @@ class WaveformConfigSyncCoordinator {
           .officialDefaultsAfterRemoteFailure;
     }
 
-    if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
+    if (!lease.isCurrent) return cancelWithOfficialDefaults();
     if (appliedRemoteConfig) onConfigDataChanged?.call();
     return appliedRemoteConfig
         ? WaveformConfigFactoryResetResult.remoteConfigurationApplied
@@ -213,16 +246,24 @@ class WaveformConfigSyncCoordinator {
     Map<WaveformChannel, WaveformConfigLocalGuard> expectedLocalGuards =
         const {},
   }) async {
+    final lease = _lifecycle.activeLease;
+    if (lease == null) return const WaveformConfigResolutionResult.cancelled();
     if (_editingSession.isEditing) {
       throw StateError('Cannot apply remote config while editing');
     }
     final requested = channels.toSet().toList(growable: false);
-    final guards = <WaveformChannel, WaveformConfigLocalGuard>{
-      for (final channel in requested)
-        channel:
-            expectedLocalGuards[channel] ??
-            await _repository.getLocalChannelConfigGuard(channel),
-    };
+    final guards = <WaveformChannel, WaveformConfigLocalGuard>{};
+    for (final channel in requested) {
+      if (!lease.isCurrent) {
+        return const WaveformConfigResolutionResult.cancelled();
+      }
+      guards[channel] =
+          expectedLocalGuards[channel] ??
+          await _repository.getLocalChannelConfigGuard(channel);
+      if (!lease.isCurrent) {
+        return const WaveformConfigResolutionResult.cancelled();
+      }
+    }
     final responses = await Future.wait(
       requested
           .map(
@@ -235,11 +276,17 @@ class WaveformConfigSyncCoordinator {
           )
           .toList(growable: false),
     );
+    if (!lease.isCurrent) {
+      return const WaveformConfigResolutionResult.cancelled();
+    }
     final succeeded = <WaveformChannel>[];
     final applied = <WaveformChannel>[];
     final localChanged = <WaveformChannel>[];
     final failed = <WaveformChannel, Object>{};
     for (final result in responses) {
+      if (!lease.isCurrent) {
+        return const WaveformConfigResolutionResult.cancelled();
+      }
       final channel = result.channel;
       try {
         if (_editingSession.isEditing) {
@@ -250,6 +297,9 @@ class WaveformConfigSyncCoordinator {
           channel,
           result.response!,
         );
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
         if (latest == null) {
           throw StateError('Invalid cloud configuration');
         }
@@ -257,6 +307,9 @@ class WaveformConfigSyncCoordinator {
           snapshot: latest,
           expectedLocal: guards[channel]!,
         );
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
         switch (outcome) {
           case WaveformConfigCloudApplyOutcome.applied:
             succeeded.add(channel);
@@ -272,11 +325,17 @@ class WaveformConfigSyncCoordinator {
             throw StateError('Invalid cloud configuration');
         }
       } catch (error) {
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
         failed[channel] = error;
         AppLogger().warning(
           '[WaveformConfigSync] ${channel.name} cloud apply rejected: $error',
         );
         await _repository.recordRemoteChannelCheckFailure(channel, error);
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
       }
     }
     return WaveformConfigResolutionResult(
@@ -292,6 +351,8 @@ class WaveformConfigSyncCoordinator {
   Future<WaveformConfigResolutionResult> keepLatestLocal(
     Iterable<WaveformChannel> channels,
   ) async {
+    final lease = _lifecycle.activeLease;
+    if (lease == null) return const WaveformConfigResolutionResult.cancelled();
     if (_editingSession.isEditing) {
       throw StateError('Cannot resolve remote config while editing');
     }
@@ -299,15 +360,30 @@ class WaveformConfigSyncCoordinator {
     final failed = <WaveformChannel, Object>{};
     for (final channel in channels.toSet()) {
       try {
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
         if (_editingSession.isEditing) {
           throw StateError('Cannot resolve remote config while editing');
         }
         await _repository.enqueueLatestLocalUpload(channel);
-        await flushPendingLocalUpload(channel);
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
+        await _flushPendingLocalUpload(channel, lease);
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
         await _repository.clearPendingRemoteChannelConfig(channel);
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
         succeeded.add(channel);
         onStateChanged?.call();
       } catch (error) {
+        if (!lease.isCurrent) {
+          return const WaveformConfigResolutionResult.cancelled();
+        }
         failed[channel] = error;
       }
     }
@@ -318,37 +394,64 @@ class WaveformConfigSyncCoordinator {
   /// snapshot collected before or during that edit is no longer safe to
   /// present; the newest local revision is uploaded by the caller instead.
   Future<void> discardRemotePendingAfterLocalEdit(
-    WaveformChannel channel,
-  ) async {
-    await _repository.clearPendingRemoteChannelConfig(channel);
+    WaveformChannel channel, {
+    required SessionLease? editLease,
+  }) async {
+    if (editLease == null || !editLease.isCurrent) return;
+    try {
+      await _repository.clearPendingRemoteChannelConfig(channel);
+    } catch (_) {
+      // A user-storage transition can reject a write that was queued after
+      // the edit started but before this short transaction began. The old
+      // editor must then finish silently rather than report an error in the
+      // new account's UI.
+      if (!editLease.isCurrent) return;
+      rethrow;
+    }
+    if (!editLease.isCurrent) return;
     onStateChanged?.call();
   }
 
   /// Announces a committed local waveform/slot edit. The provider layer owns
   /// reloading card data; screens must not invalidate individual providers.
-  void notifyLocalConfigDataChanged() => onConfigDataChanged?.call();
+  void notifyLocalConfigDataChanged({required SessionLease? editLease}) {
+    if (editLease == null || !editLease.isCurrent) return;
+    onConfigDataChanged?.call();
+  }
 
   /// Publishes a batch of remote transaction commits after the caller has
   /// finished its processing UI. Resolution methods intentionally do not call
   /// this per channel: cards must not redraw behind an active progress dialog.
   void notifyResolvedConfigDataChanged() => onConfigDataChanged?.call();
 
-  Future<void> _flushLocalUpload(WaveformChannel channel) async {
+  Future<void> _flushLocalUpload(
+    WaveformChannel channel,
+    SessionLease lease,
+  ) async {
+    if (!lease.isCurrent) return;
     final pending = await _repository.getPendingLocalUpload(channel);
+    if (!lease.isCurrent) return;
     if (pending == null) return;
     final current = await _repository.getLocalChannelConfigSnapshot(channel);
+    if (!lease.isCurrent) return;
     if (current.hash != pending.snapshot.hash) {
       // A local change happened after this entry was queued. Replace it before
       // sending so a stale request cannot win.
       await _repository.enqueueLatestLocalUpload(channel);
-      return _flushLocalUpload(channel);
+      if (!lease.isCurrent) return;
+      return _flushLocalUpload(channel, lease);
     }
+    final payload = await _repository.buildLocalChannelConfigSavePayload(
+      channel,
+    );
+    if (!lease.isCurrent) return;
     final response = await _apiClient.post(
       channel == WaveformChannel.swing
           ? ApiEndpoints.saveSwing
           : ApiEndpoints.saveVibration,
-      data: await _repository.buildLocalChannelConfigSavePayload(channel),
+      data: payload,
     );
+    if (!lease.isCurrent) return;
     final code = response['code'] as int?;
     if (code != 200 && code != 0) throw StateError('Remote save failed');
     await _repository.completePendingLocalUpload(
@@ -356,17 +459,22 @@ class WaveformConfigSyncCoordinator {
       revision: pending.revision,
       hash: pending.snapshot.hash,
     );
+    if (!lease.isCurrent) return;
     // A newer editor save may have replaced the queue while this request was
     // in flight. The guarded completion above leaves that newer revision in
     // place; drain it before releasing the per-channel upload lock.
     if (await _repository.getPendingLocalUpload(channel) != null) {
-      await _flushLocalUpload(channel);
+      if (!lease.isCurrent) return;
+      await _flushLocalUpload(channel, lease);
     }
   }
 
   Future<void> flushPendingLocalUploads() async {
+    final lease = _lifecycle.activeLease;
+    if (lease == null) return;
     for (final channel in WaveformChannel.values) {
-      await flushPendingLocalUpload(channel);
+      if (!lease.isCurrent) return;
+      await _flushPendingLocalUpload(channel, lease);
     }
   }
 
@@ -393,7 +501,7 @@ class WaveformConfigSyncCoordinator {
     for (final channel in WaveformChannel.values) {
       if (!lease.isCurrent) return;
       try {
-        await flushPendingLocalUpload(channel);
+        await _flushPendingLocalUpload(channel, lease);
       } catch (error, stackTrace) {
         if (lease.isCurrent) {
           AppLogger().warning(
@@ -408,15 +516,25 @@ class WaveformConfigSyncCoordinator {
   /// Attempts the newest queued local revision for one channel. A failed
   /// request deliberately leaves its outbox entry intact for a later session.
   Future<void> flushPendingLocalUpload(WaveformChannel channel) async {
+    final lease = _lifecycle.activeLease;
+    if (lease == null) return;
+    await _flushPendingLocalUpload(channel, lease);
+  }
+
+  Future<void> _flushPendingLocalUpload(
+    WaveformChannel channel,
+    SessionLease lease,
+  ) async {
+    if (!lease.isCurrent) return;
     final existing = _localUploadInFlight[channel];
     if (existing != null) return existing;
 
     late final Future<void> operation;
-    operation = _flushLocalUpload(channel).whenComplete(() {
+    operation = _flushLocalUpload(channel, lease).whenComplete(() {
       if (identical(_localUploadInFlight[channel], operation)) {
         _localUploadInFlight.remove(channel);
       }
-      onStateChanged?.call();
+      if (lease.isCurrent) onStateChanged?.call();
     });
     _localUploadInFlight[channel] = operation;
     return operation;
@@ -434,7 +552,7 @@ class WaveformConfigSyncCoordinator {
     await _repository.initializeOfficialCatalog();
     if (!lease.isCurrent) return;
     try {
-      await retryPendingLocalUploads();
+      await _retryPendingLocalUploads(lease);
     } catch (error, stackTrace) {
       AppLogger().warning('[WaveformConfigSync] pending upload failed: $error');
       AppLogger().debug('$stackTrace');
@@ -484,6 +602,7 @@ class WaveformConfigSyncCoordinator {
             channel: channel,
             remoteSnapshot: remote,
           );
+          if (!lease.isCurrent) return;
           onStateChanged?.call();
           continue;
         }
@@ -492,6 +611,7 @@ class WaveformConfigSyncCoordinator {
           remoteSnapshot: remote,
           localHash: local.hash,
         );
+        if (!lease.isCurrent) return;
         onStateChanged?.call();
       } catch (error, stackTrace) {
         if (!lease.isCurrent) return;
@@ -500,6 +620,7 @@ class WaveformConfigSyncCoordinator {
         );
         AppLogger().debug('$stackTrace');
         await _repository.recordRemoteChannelCheckFailure(channel, error);
+        if (!lease.isCurrent) return;
         onStateChanged?.call();
       }
     }
@@ -621,12 +742,18 @@ class WaveformConfigResolutionResult {
     this.failed, {
     this.applied = const [],
     this.localChanged = const [],
+    this.cancelled = false,
   });
+
+  const WaveformConfigResolutionResult.cancelled()
+    : this(const [], const {}, cancelled: true);
 
   final List<WaveformChannel> succeeded;
   final Map<WaveformChannel, Object> failed;
   final List<WaveformChannel> applied;
   final List<WaveformChannel> localChanged;
+  final bool cancelled;
 
-  bool get isCompleteSuccess => failed.isEmpty && localChanged.isEmpty;
+  bool get isCompleteSuccess =>
+      !cancelled && failed.isEmpty && localChanged.isEmpty;
 }

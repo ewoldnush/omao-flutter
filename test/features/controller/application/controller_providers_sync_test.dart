@@ -254,7 +254,9 @@ void main() {
           waveformId: waveformId,
         ),
       );
-      coordinatorFor(_ConfigApiClient()).notifyLocalConfigDataChanged();
+      coordinatorFor(
+        _ConfigApiClient(),
+      ).notifyLocalConfigDataChanged(editLease: lifecycle.activeLease);
 
       await observations.settle(container);
       expect(container.read(waveformConfigDataVersionProvider), 1);
@@ -381,6 +383,63 @@ void main() {
       );
     },
   );
+
+  test(
+    'controller.config.session.stale-cloud-response-cannot-write-new-user-storage',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final storageFixture = resources.own(
+        await FakeUserStorage.create(),
+        (value) => value.dispose(),
+      );
+      final api = _DeferredConfigApiClient();
+      final productionContainer = resources.providerContainer(
+        overrides: [
+          storageFixture.providerOverride,
+          apiClientProvider.overrideWithValue(api),
+        ],
+      );
+      final storageNotifier = productionContainer.read(
+        userStorageNotifierProvider.notifier,
+      );
+      await storageNotifier.switchUser('first');
+      final lifecycle = productionContainer.read(sessionLifecycleProvider);
+      lifecycle.beginSession('first');
+      final coordinator = productionContainer.read(
+        waveformConfigSyncCoordinatorProvider,
+      );
+
+      final resolving = coordinator.useLatestCloud([WaveformChannel.swing]);
+      await api.waitForGet(ApiEndpoints.querySwing);
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      await storageNotifier.switchUser('second');
+      lifecycle.beginSession('second');
+      api.complete(ApiEndpoints.querySwing, _response('old account cloud'));
+
+      expect((await resolving).cancelled, isTrue);
+      final secondStorage =
+          productionContainer.read(userStorageNotifierProvider).requireValue;
+      expect(secondStorage.userId, 'second');
+      expect(
+        await secondStorage.db.controllerDao.getWaveformsByChannel('swing'),
+        isEmpty,
+      );
+      expect(
+        await secondStorage.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        isEmpty,
+      );
+      expect(
+        await secondStorage.db.controllerDao.getWaveformConfigSyncState(
+          'swing',
+        ),
+        isNull,
+      );
+    },
+  );
 }
 
 final _legacySyncProvider = Provider<Future<bool>>(
@@ -499,6 +558,29 @@ class _ConfigApiClient extends ApiClient {
       return Future<Map<String, dynamic>>.error(StateError('upload failed'));
     }
     return Future.value(const {'code': 200});
+  }
+}
+
+class _DeferredConfigApiClient extends ApiClient {
+  _DeferredConfigApiClient() : super(Dio());
+
+  final _gets = <String, Completer<Map<String, dynamic>>>{};
+
+  @override
+  Future<Map<String, dynamic>> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) => (_gets[path] ??= Completer<Map<String, dynamic>>()).future;
+
+  Future<void> waitForGet(String path) async {
+    while (!_gets.containsKey(path)) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  void complete(String path, Map<String, dynamic> response) {
+    _gets[path]!.complete(response);
   }
 }
 

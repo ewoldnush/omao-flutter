@@ -352,6 +352,51 @@
 <br>
 <br>
 
+
+## 1.8 账号租约
+
+账号登出、账号切换或用户库重开后，旧会话发出的 GET/POST 请求即使稍后返回，也不得继续读取、写入、清理或更新新会话的控制器数据。远端响应只属于发起请求时捕获的 `SessionLease`。
+
+```text
+捕获当前 SessionLease
+        │
+        ▼
+发起 GET / POST
+        │
+        ▼
+网络请求返回
+        │
+        ├─ lease 已失效 ──→ 立即取消；不解码、不写库、不记失败、不触发 UI 回调
+        │
+        └─ lease 仍有效 ──→ 继续解码 / 更新本地配置 / 更新同步状态
+                                      │
+                                      ▼
+                              每个后续 await 返回后再次校验 lease
+```
+
+
+**租约覆盖范围**
+
+- 启动后台 GET（`startForActiveSession` / `_run`：已在请求返回、解码及写同步状态前检查 lease。
+- 恢复默认后的 GET（`restoreFactoryDefaultsAndFetchRemote`）：已在请求返回、解码及每个频道写入前后检查 lease。若远端应用尚未开始，失效时直接取消；若已有频道可能写入，则仅通过旧 Repository 再次整体恢复官方默认、且不发布 UI 状态，避免旧库留下半完成的远端配置，也绝不写入新账号库。
+- 弹窗选择“使用自定义记录”（`useLatestCloud`）：捕获 lease；GET 返回、解码后、应用远端前及记录失败前检查。失效即返回取消，不写波形、槽位、pending 或错误状态。
+- 弹窗选择“保留当前配置”（`keepLatestLocal`）：捕获 lease；入队前、POST 返回、完成 outbox 前检查。失效时不清除旧 outbox、不触发状态回调。
+- 网络恢复/启动重试 outbox（`flushPendingLocalUpload`）：将同一 lease 递传至内部上传方法；POST 返回后、完成/递归发送下一 revision 前检查。
+- 页面反馈 `mounted` 只保护 Widget 生命周期，不代表账号仍有效：取消结果关闭进度框后静默结束；不显示“同步完成”或“同步失败”。
+
+<br>
+
+**不受租约影响范围**
+
+- 普通波形编辑、常用槽位保存、播放器和蓝牙控制不需要感知 `SessionLease`；
+- 服务端接口和 payload 不变；
+- 新账号仍按新的 lease generation 重新执行初始化与后台同步；
+- 网络恢复时，旧账号迟到 POST 不会清理新会话的 outbox。
+
+
+<br>
+<br>
+
 ## 2. 数据存储
 
 控制器数据采用 **账号隔离的本地 SQLite（Drift）** 存储；每个已登录账号对应独立应用文档目录`/users/<userId>/omao.db`，数据库由 `UserStorageService` 打开并持有。控制器模块不直接在界面层访问表：界面通过 Riverpod 获取 `ControllerRepository`，Repository 负责领域模型与数据表互转、事务边界和业务校验，`ControllerDao` 负责具体 SQL/Drift 查询。

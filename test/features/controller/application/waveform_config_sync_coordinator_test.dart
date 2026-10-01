@@ -11,6 +11,7 @@ import 'package:omao_app/features/controller/application/services/waveform_confi
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -351,6 +352,94 @@ void main() {
   );
 
   test(
+    'controller.config.factory-reset.account-switch-between-channels-restores-official-defaults',
+    () async {
+      var configDataChangedCount = 0;
+      final blockingRepository = _BlockingVibrationApplyControllerRepository(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: blockingRepository,
+        apiClient: _RecordingConfigApiClient(
+          getResponses: {
+            ApiEndpoints.querySwing: _response('old account remote swing'),
+            ApiEndpoints.queryVibration: _response(
+              'old account remote vibration',
+            ),
+          },
+        ),
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        onConfigDataChanged: () => configDataChangedCount++,
+      );
+
+      final reset = coordinator.restoreFactoryDefaultsAndFetchRemote();
+      await blockingRepository.waitForVibrationApply();
+      expect(
+        (await repository.getWaveformsByChannel(
+          WaveformChannel.swing,
+        )).where((waveform) => waveform.name == 'old account remote swing'),
+        isNotEmpty,
+        reason: '切换前第一频道已经写入，才能覆盖半完成回滚分支',
+      );
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+      blockingRepository.releaseVibrationApply();
+
+      expect(await reset, WaveformConfigFactoryResetResult.cancelled);
+      expect(configDataChangedCount, 1, reason: '旧会话的二次默认重置不得刷新新会话 UI');
+      for (final channel in WaveformChannel.values) {
+        final waveforms = await repository.getWaveformsByChannel(channel);
+        expect(
+          waveforms.where(
+            (waveform) => waveform.name.startsWith('old account remote'),
+          ),
+          isEmpty,
+        );
+        expect(await repository.getFavoriteSlotsByChannel(channel), isNotEmpty);
+      }
+    },
+  );
+
+  test(
+    'controller.config.factory-reset.stale-invalid-response-skips-fallback-reset',
+    () async {
+      var configDataChangedCount = 0;
+      final api = _RecordingConfigApiClient(delayedGets: true);
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: repository,
+        apiClient: api,
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        onConfigDataChanged: () => configDataChangedCount++,
+      );
+      final reset = coordinator.restoreFactoryDefaultsAndFetchRemote();
+      await Future<void>.delayed(Duration.zero);
+      expect(configDataChangedCount, 1);
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+      const invalid = {
+        'code': 200,
+        'data': {'optionalWaveformsData': <Map<String, dynamic>>[]},
+      };
+      api.completeGet(ApiEndpoints.querySwing, invalid);
+      api.completeGet(ApiEndpoints.queryVibration, invalid);
+
+      expect(await reset, WaveformConfigFactoryResetResult.cancelled);
+      expect(configDataChangedCount, 1);
+    },
+  );
+
+  test(
     'controller.config.pending.local-catch-up-clears-stale-snapshot',
     () async {
       final swingPayload = await repository.buildLocalChannelConfigSavePayload(
@@ -519,6 +608,73 @@ void main() {
   );
 
   test(
+    'controller.config.use-cloud.discards-response-after-account-switch',
+    () async {
+      final api = _RecordingConfigApiClient(delayedGets: true);
+      final resolving = coordinatorFor(
+        api,
+      ).useLatestCloud([WaveformChannel.swing]);
+      await Future<void>.delayed(Duration.zero);
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+      api.completeGet(ApiEndpoints.querySwing, _response('old account cloud'));
+
+      final result = await resolving;
+      expect(result.cancelled, isTrue);
+      expect(result.succeeded, isEmpty);
+      expect(result.failed, isEmpty);
+      expect(
+        (await repository.getWaveformsByChannel(
+          WaveformChannel.swing,
+        )).where((waveform) => waveform.name == 'old account cloud'),
+        isEmpty,
+      );
+      expect(
+        await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'controller.config.use-cloud.discards-completed-response-before-apply-after-account-switch',
+    () async {
+      final api = _RecordingConfigApiClient(delayedGets: true);
+      final resolving = coordinatorFor(
+        api,
+      ).useLatestCloud([WaveformChannel.swing]);
+      await Future<void>.delayed(Duration.zero);
+
+      api.completeGet(
+        ApiEndpoints.querySwing,
+        _response('completed old cloud'),
+      );
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+
+      final result = await resolving;
+      expect(result.cancelled, isTrue);
+      expect(
+        (await repository.getWaveformsByChannel(
+          WaveformChannel.swing,
+        )).where((waveform) => waveform.name == 'completed old cloud'),
+        isEmpty,
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState('swing'),
+        isNull,
+      );
+    },
+  );
+
+  test(
     'controller.config.resolution.records-specific-custom-key-rejection',
     () async {
       final vibrationId = await repository.saveWaveform(
@@ -638,6 +794,142 @@ void main() {
     },
   );
 
+  test(
+    'controller.config.keep-local.discards-post-completion-after-account-switch',
+    () async {
+      final api = _DeferredPostApiClient();
+      final remote =
+          (await repository.decodeRemoteChannelConfigSnapshot(
+            WaveformChannel.swing,
+            _response('待确认远端配置'),
+          ))!;
+      await repository.recordRemoteChannelCheck(
+        channel: WaveformChannel.swing,
+        remoteSnapshot: remote,
+        localHash: 'different',
+      );
+      var stateChanged = 0;
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: repository,
+        apiClient: api,
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        onStateChanged: () => stateChanged++,
+      );
+      final resultFuture = coordinator.keepLatestLocal([WaveformChannel.swing]);
+      await api.waitForPost();
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+      api.completeNext();
+
+      final result = await resultFuture;
+      expect(result.cancelled, isTrue);
+      expect(stateChanged, 0);
+      expect(
+        await repository.getPendingLocalUpload(WaveformChannel.swing),
+        isNotNull,
+      );
+      expect(
+        await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
+        isNotNull,
+      );
+    },
+  );
+
+  test(
+    'controller.config.local-edit.does-not-clear-remote-pending-after-account-switch',
+    () async {
+      final writeCoordinator = UserDatabaseWriteCoordinator();
+      final guardedRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        writeCoordinator: writeCoordinator,
+      );
+      final remote =
+          (await guardedRepository.decodeRemoteChannelConfigSnapshot(
+            WaveformChannel.swing,
+            _response('待确认远端配置'),
+          ))!;
+      await guardedRepository.recordRemoteChannelCheck(
+        channel: WaveformChannel.swing,
+        remoteSnapshot: remote,
+        localHash: 'different',
+      );
+      final editLease = lifecycle.activeLease!;
+      var stateChanged = 0;
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: guardedRepository,
+        apiClient: _RecordingConfigApiClient(),
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        onStateChanged: () => stateChanged++,
+      );
+      final writeStarted = Completer<void>();
+      final releaseWrite = Completer<void>();
+      final runningWrite = writeCoordinator.run<void>(
+        'test.blocking-write',
+        () async {
+          writeStarted.complete();
+          await releaseWrite.future;
+        },
+      );
+      await writeStarted.future;
+
+      final discarding = coordinator.discardRemotePendingAfterLocalEdit(
+        WaveformChannel.swing,
+        editLease: editLease,
+      );
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+      final invalidation = writeCoordinator.invalidateAndWaitForIdle();
+      releaseWrite.complete();
+      await runningWrite;
+      await invalidation;
+      await discarding;
+
+      expect(stateChanged, 0);
+      expect(
+        await guardedRepository.getPendingRemoteChannelConfig(
+          WaveformChannel.swing,
+        ),
+        isNotNull,
+      );
+    },
+  );
+
+  test(
+    'controller.config.local-edit.does-not-refresh-data-after-account-switch',
+    () async {
+      final editLease = lifecycle.activeLease!;
+      var dataChanged = 0;
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: repository,
+        apiClient: _RecordingConfigApiClient(),
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        onConfigDataChanged: () => dataChanged++,
+      );
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+
+      coordinator.notifyLocalConfigDataChanged(editLease: editLease);
+
+      expect(dataChanged, 0);
+    },
+  );
+
   test('controller.config.upload.retries-after-network-recovery', () async {
     await coordinatorFor(
       _RecordingConfigApiClient(failPosts: true),
@@ -655,6 +947,34 @@ void main() {
       isNull,
     );
   });
+
+  test(
+    'controller.config.upload.discards-post-completion-after-account-switch',
+    () async {
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+      final api = _DeferredPostApiClient();
+      final retrying = coordinatorFor(api).retryPendingLocalUploads();
+      await api.waitForPost();
+      await repository.enqueueLatestLocalUpload(WaveformChannel.swing);
+      final newest = await repository.getPendingLocalUpload(
+        WaveformChannel.swing,
+      );
+
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      lifecycle.completeTermination(termination);
+      lifecycle.beginSession('user-2');
+      api.completeNext();
+      await retrying;
+
+      final remaining = await repository.getPendingLocalUpload(
+        WaveformChannel.swing,
+      );
+      expect(remaining?.revision, newest?.revision);
+      expect(api.postPaths, hasLength(1));
+    },
+  );
 
   test(
     'controller.config.upload.coalesces-concurrent-retry-triggers',
@@ -834,6 +1154,36 @@ Map<String, dynamic> _keyedCustomResponse(String name, String waveformKey) => {
     ],
   },
 };
+
+class _BlockingVibrationApplyControllerRepository
+    extends ControllerRepositoryImpl {
+  _BlockingVibrationApplyControllerRepository(
+    super.controllerDao,
+    super.userDao,
+  );
+
+  final _vibrationApplyStarted = Completer<void>();
+  final _releaseVibrationApply = Completer<void>();
+
+  @override
+  Future<WaveformConfigCloudApplyOutcome> applyLatestRemoteChannelConfig({
+    required WaveformConfigSnapshot snapshot,
+    required WaveformConfigLocalGuard expectedLocal,
+  }) async {
+    if (snapshot.channel == WaveformChannel.vibration) {
+      _vibrationApplyStarted.complete();
+      await _releaseVibrationApply.future;
+    }
+    return super.applyLatestRemoteChannelConfig(
+      snapshot: snapshot,
+      expectedLocal: expectedLocal,
+    );
+  }
+
+  Future<void> waitForVibrationApply() => _vibrationApplyStarted.future;
+
+  void releaseVibrationApply() => _releaseVibrationApply.complete();
+}
 
 class _RecordingConfigApiClient extends ApiClient {
   _RecordingConfigApiClient({

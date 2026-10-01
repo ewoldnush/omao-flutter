@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
@@ -435,13 +436,14 @@ class _EditWaveformsMainScreenState
 
     try {
       final repo = ref.read(controllerRepositoryProvider);
+      final editLease = ref.read(sessionLifecycleProvider).activeLease;
       final slotsByChannel = {
         for (final channel in WaveformChannel.values)
           channel: _draftFavoriteSlotsForChannel(channel),
       };
       await repo.replaceFavoriteSlotsForChannels(slotsByChannel);
       final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
-      coordinator.notifyLocalConfigDataChanged();
+      coordinator.notifyLocalConfigDataChanged(editLease: editLease);
       for (final channel in WaveformChannel.values) {
         await repo.enqueueLatestLocalUpload(channel);
       }
@@ -455,7 +457,10 @@ class _EditWaveformsMainScreenState
       // background and retains its outbox entry if that request fails.
       for (final channel in WaveformChannel.values) {
         _editingSession.markLocalSave(_editingToken, channel);
-        await coordinator.discardRemotePendingAfterLocalEdit(channel);
+        await coordinator.discardRemotePendingAfterLocalEdit(
+          channel,
+          editLease: editLease,
+        );
       }
       if (!mounted) return;
       for (final channel in WaveformChannel.values) {

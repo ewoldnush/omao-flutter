@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/app_storage.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
@@ -52,8 +53,11 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   bool _isConnectRequiredToastVisible = false;
   bool _isRemoteConfigDialogOpen = false;
   bool _isRemoteConfigProcessing = false;
+  SessionLease? _remoteConfigConfirmationLease;
   late final WaveformConfigEditingSession _editingSession;
   late final ControllerSyncPresentationGate _syncPresentationGate;
+  late final SessionLifecycle _sessionLifecycle;
+  late final StreamSubscription<SessionSnapshot> _sessionSubscription;
   Timer? _connectRequiredToastTimer;
   late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
 
@@ -63,6 +67,10 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     WidgetsBinding.instance.addObserver(this);
     _editingSession = ref.read(waveformConfigEditingSessionProvider);
     _syncPresentationGate = ref.read(controllerSyncPresentationGateProvider);
+    _sessionLifecycle = ref.read(sessionLifecycleProvider);
+    _sessionSubscription = _sessionLifecycle.changes.listen((_) {
+      _dismissStaleRemoteConfigConfirmation();
+    });
     _editingSession.addListener(_onEditingSessionChanged);
     _backgroundControlNotifier = ref.read(
       backgroundDeviceControlProvider.notifier,
@@ -121,6 +129,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     if (_isRemoteConfigDialogOpen || !_canPresentRemoteConfig()) {
       return;
     }
+    final lease = _sessionLifecycle.activeLease;
+    if (lease == null) return;
     // Claim the dialog slot before awaiting the pending-state reconciliation.
     // The post-frame callback and sync-version listener can both arrive while
     // that reconciliation is in flight; claiming afterwards would stack one
@@ -132,7 +142,10 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       // A device picker, permission prompt, or another route can be opened
       // while the database reconciliation above is awaiting. Re-check every
       // presentation condition immediately before creating the dialog.
-      if (!mounted || !_canPresentRemoteConfig() || pending.isEmpty) {
+      if (!lease.isCurrent ||
+          !mounted ||
+          !_canPresentRemoteConfig() ||
+          pending.isEmpty) {
         return;
       }
       // Keep the exact local content/version shown by this dialog. The
@@ -140,24 +153,35 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       final localGuards = await coordinator.captureLocalGuards(
         pending.map((snapshot) => snapshot.channel),
       );
-      if (!mounted || !_canPresentRemoteConfig()) return;
+      if (!lease.isCurrent || !mounted || !_canPresentRemoteConfig()) return;
       final names = pending
           .map(
             (snapshot) =>
                 snapshot.channel == WaveformChannel.swing ? '摇摆' : '震动',
           )
           .join(' / ');
-      final useCloud = await showOmaoConfirmDialog(
-        context,
-        title: '常用配置更新',
-        message: '$names 检测到有自定义配置修改记录，是否同步自定义的配置？',
-        cancelLabel: '保留当前配置',
-        confirmLabel: '使用自定义记录',
-        barrierDismissible: false,
-        cancelSemanticsIdentifier: 'controller.remote-config.keep-local',
-        confirmSemanticsIdentifier: 'controller.remote-config.use-cloud',
-      );
-      if (!mounted || useCloud == null || _editingSession.isEditing) {
+      _remoteConfigConfirmationLease = lease;
+      final bool? useCloud;
+      try {
+        useCloud = await showOmaoConfirmDialog(
+          context,
+          title: '常用配置更新',
+          message: '$names 检测到有自定义配置修改记录，是否同步自定义的配置？',
+          cancelLabel: '保留当前配置',
+          confirmLabel: '使用自定义记录',
+          barrierDismissible: false,
+          cancelSemanticsIdentifier: 'controller.remote-config.keep-local',
+          confirmSemanticsIdentifier: 'controller.remote-config.use-cloud',
+        );
+      } finally {
+        if (identical(_remoteConfigConfirmationLease, lease)) {
+          _remoteConfigConfirmationLease = null;
+        }
+      }
+      if (!lease.isCurrent ||
+          !mounted ||
+          useCloud == null ||
+          _editingSession.isEditing) {
         return;
       }
       _isRemoteConfigProcessing = true;
@@ -184,6 +208,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
         progress.close();
       }
       if (!mounted) return;
+      if (result.cancelled) return;
       // Keep cards stable until every selected channel has completed and the
       // progress dialog has been dismissed. Keeping local only changes its
       // outbox, so it deliberately needs no card refresh.
@@ -234,6 +259,18 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     unawaited(_offerPendingRemoteConfig());
   }
 
+  void _dismissStaleRemoteConfigConfirmation() {
+    final lease = _remoteConfigConfirmationLease;
+    if (lease == null || lease.isCurrent || !mounted) return;
+    // The confirmation route may already have been popped by the user's tap
+    // while its Future has not resumed yet. In that short interval the lease
+    // is still retained, but the controller route is current again; popping
+    // now would dismiss the controller page itself.
+    if (ModalRoute.of(context)?.isCurrent != false) return;
+    _remoteConfigConfirmationLease = null;
+    unawaited(Navigator.of(context, rootNavigator: true).maybePop());
+  }
+
   bool _canPresentRemoteConfig() {
     final flow = ref.read(controllerConnectionFlowProvider);
     return _syncPresentationGate.canPresent(
@@ -257,6 +294,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _sessionSubscription.cancel();
     _editingSession.removeListener(_onEditingSessionChanged);
     _connectRequiredToastTimer?.cancel();
     unawaited(_backgroundControlNotifier.disableSwitch());
