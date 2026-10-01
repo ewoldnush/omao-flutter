@@ -1029,7 +1029,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
       };
 
       // Validate the complete snapshot before the first write. Unknown official
-      // identities and ambiguous custom names are invalid remote data.
+      // identities, ambiguous custom names, and invalid custom keys are
+      // invalid remote data.
+      final remoteCustomKeys = <String>{};
       for (final slot in snapshot.slots) {
         final officialKey = slot.officialKey;
         if (officialKey != null && !officialByKey.containsKey(officialKey)) {
@@ -1047,6 +1049,32 @@ class ControllerRepositoryImpl implements ControllerRepository {
           if (occupied != null &&
               occupied.effectiveKind != WaveformKind.custom) {
             return WaveformConfigCloudApplyOutcome.invalid;
+          }
+          final waveformKey = slot.waveformKey;
+          if (waveformKey != null) {
+            if (!waveformKey.startsWith('custom:')) {
+              throw StateError(
+                'Remote custom waveform key has invalid namespace: $waveformKey',
+              );
+            }
+            if (!remoteCustomKeys.add(waveformKey)) {
+              throw StateError(
+                'Remote custom waveform key is repeated in one channel: $waveformKey',
+              );
+            }
+            final keyedWaveform = await _dao.getWaveformByKey(waveformKey);
+            if (keyedWaveform != null &&
+                keyedWaveform.waveform.channel != channel.name) {
+              throw StateError(
+                'Remote custom waveform key belongs to another channel: $waveformKey',
+              );
+            }
+            if (keyedWaveform != null &&
+                keyedWaveform.waveform.kind != WaveformKind.custom.name) {
+              throw StateError(
+                'Remote custom waveform key belongs to a non-custom waveform: $waveformKey',
+              );
+            }
           }
         }
       }

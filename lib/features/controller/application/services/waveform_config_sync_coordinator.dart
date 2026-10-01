@@ -273,6 +273,9 @@ class WaveformConfigSyncCoordinator {
         }
       } catch (error) {
         failed[channel] = error;
+        AppLogger().warning(
+          '[WaveformConfigSync] ${channel.name} cloud apply rejected: $error',
+        );
         await _repository.recordRemoteChannelCheckFailure(channel, error);
       }
     }

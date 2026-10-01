@@ -580,6 +580,126 @@ void main() {
   );
 
   test(
+    'controller.config.cloud-apply.rejects-custom-key-from-another-channel-before-write',
+    () async {
+      final vibrationId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '震动已有自定义',
+          channel: WaveformChannel.vibration,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final vibration = (await repository.getWaveformById(vibrationId))!;
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+
+      await expectLater(
+        repository.applyLatestRemoteChannelConfig(
+          snapshot: _completeKeyedSnapshot('远端摇摆自定义', vibration.waveformKey),
+          expectedLocal: guard,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('belongs to another channel'),
+          ),
+        ),
+      );
+
+      expect(
+        await repository.getWaveformsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+      expect(
+        (await repository.getWaveformById(vibrationId))?.waveformKey,
+        vibration.waveformKey,
+      );
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.rejects-custom-key-with-invalid-namespace-before-write',
+    () async {
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+
+      await expectLater(
+        repository.applyLatestRemoteChannelConfig(
+          snapshot: _completeKeyedSnapshot('非法 key 自定义', 'official.swing.1'),
+          expectedLocal: guard,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('invalid namespace'),
+          ),
+        ),
+      );
+
+      expect(
+        await repository.getWaveformsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.config.cloud-apply.rejects-repeated-custom-key-before-write',
+    () async {
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      const repeatedKey = 'custom:repeated-remote-key';
+      final snapshot = WaveformConfigSnapshot(
+        channel: WaveformChannel.swing,
+        slots: List.generate(
+          12,
+          (flatIndex) =>
+              flatIndex == 0 || flatIndex == 1
+                  ? WaveformConfigSlotSnapshot.custom(
+                    0,
+                    flatIndex,
+                    '重复 key $flatIndex',
+                    const [
+                      [1, 0, 0, 0, 0, 0, 0, 0],
+                    ],
+                    waveformKey: repeatedKey,
+                  )
+                  : WaveformConfigSlotSnapshot.empty(
+                    flatIndex ~/ 4,
+                    flatIndex % 4,
+                  ),
+        ),
+      );
+
+      await expectLater(
+        repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot,
+          expectedLocal: guard,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('repeated in one channel'),
+          ),
+        ),
+      );
+
+      expect(
+        await repository.getWaveformsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'controller.config.cloud-apply.rejects-invalid-snapshot-without-write',
     () async {
       final localId = await repository.saveWaveform(
@@ -734,6 +854,22 @@ WaveformConfigSnapshot _completeSnapshot(String name) => WaveformConfigSnapshot(
             ? WaveformConfigSlotSnapshot.custom(0, 0, name, const [
               [1, 0, 0, 0, 0, 0, 0, 0],
             ])
+            : WaveformConfigSlotSnapshot.empty(flatIndex ~/ 4, flatIndex % 4),
+  ),
+);
+
+WaveformConfigSnapshot _completeKeyedSnapshot(
+  String name,
+  String waveformKey,
+) => WaveformConfigSnapshot(
+  channel: WaveformChannel.swing,
+  slots: List.generate(
+    12,
+    (flatIndex) =>
+        flatIndex == 0
+            ? WaveformConfigSlotSnapshot.custom(0, 0, name, const [
+              [1, 0, 0, 0, 0, 0, 0, 0],
+            ], waveformKey: waveformKey)
             : WaveformConfigSlotSnapshot.empty(flatIndex ~/ 4, flatIndex % 4),
   ),
 );

@@ -484,6 +484,49 @@ void main() {
   );
 
   test(
+    'controller.config.resolution.records-specific-custom-key-rejection',
+    () async {
+      final vibrationId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'vibration-owned-key',
+          channel: WaveformChannel.vibration,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final vibration = (await repository.getWaveformById(vibrationId))!;
+      final api = _RecordingConfigApiClient(
+        getResponses: {
+          ApiEndpoints.querySwing: _keyedCustomResponse(
+            'invalid cross-channel remote custom',
+            vibration.waveformKey,
+          ),
+        },
+      );
+
+      final result = await coordinatorFor(
+        api,
+      ).useLatestCloud([WaveformChannel.swing]);
+
+      expect(result.succeeded, isEmpty);
+      expect(result.failed.keys, [WaveformChannel.swing]);
+      expect(
+        (await database.db.controllerDao.getWaveformConfigSyncState(
+          'swing',
+        ))?.lastSyncError,
+        contains('belongs to another channel'),
+      );
+      expect(
+        (await repository.getWaveformsByChannel(WaveformChannel.swing)).where(
+          (waveform) => waveform.name == 'invalid cross-channel remote custom',
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'controller.config.cloud-apply.preserves-local-save-during-refetch',
     () async {
       final api = _RecordingConfigApiClient(delayedGets: true);
@@ -739,6 +782,20 @@ Map<String, dynamic> _response(String name) => {
   'data': {
     'optionalWaveformsData': [
       {'waveformName': name, 'sliderValue': []},
+    ],
+  },
+};
+
+Map<String, dynamic> _keyedCustomResponse(String name, String waveformKey) => {
+  'code': 200,
+  'data': {
+    'optionalWaveformsData': [
+      {
+        'waveformName': name,
+        'kind': 'custom',
+        'waveformKey': waveformKey,
+        'sliderValue': [],
+      },
     ],
   },
 };
