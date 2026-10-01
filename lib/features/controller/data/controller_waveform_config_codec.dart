@@ -58,6 +58,9 @@ class ControllerWaveformConfigCodec {
     if (optionalWaveformsData is! List) {
       return null;
     }
+    if (optionalWaveformsData.length > totalSlots) {
+      return null;
+    }
 
     var nonEmptyCount = 0;
     var keyedCount = 0;

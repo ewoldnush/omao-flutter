@@ -113,6 +113,27 @@ void main() {
     );
   });
 
+  test('controller.config.remote-codec-rejects-overlong-channel-response', () {
+    expect(
+      ControllerWaveformConfigCodec.decodeRemoteSlots(
+        channel: WaveformChannel.swing,
+        response: {
+          'code': 200,
+          'data': {
+            'optionalWaveformsData': List.generate(
+              ControllerWaveformConfigCodec.totalSlots + 1,
+              (index) =>
+                  index == 0
+                      ? {'waveformName': '第一个有效波形', 'kind': 'custom'}
+                      : <String, dynamic>{},
+            ),
+          },
+        },
+      ),
+      isNull,
+    );
+  });
+
   test(
     'controller.config.remote-codec-rejects-explicit-twelve-empty-slots',
     () {
