@@ -277,6 +277,7 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v8-to-v14.preserves-legacy-records`、`cleans-known-invalid-waveforms` | v8 直升 v15 时，不可映射历史官方项及已知错误官方预设被清除；custom 保留、获得 `custom:` key，槽位仍有效。 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v8-to-v14-compatibility.*` | 覆盖部分 v9 schema、重复官方身份、异常索引及迁移失败后重试，最终满足 v15 key/约束契约。 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
 | `core.database.migration.v12-to-v14.*`、`v13-to-v14.*` | 覆盖直升 v15 时的错误 CHECK/外键/索引/触发器、脏频道、关键帧、孤儿和跨频道槽位，以及事务回滚与修复后重试。 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v14.v15-removes-empty-name-waveforms-and-their-child-references` | v13 直升 v15 时，名称为空或仅含空白的历史波形必须删除；其 `waveform_keyframes` 与 `favorite_slots` 引用均不得遗留。 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.storage.user-root.opening-storage-keeps-same-named-custom-waveform` | 重开用户库后，同频道同名 `custom` 波形仍存在；防止重新引入按名称的启动期删除。 | Storage service + 真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
 
 - 已有 officialKey 官方预设更新
@@ -731,7 +732,12 @@ core.storage.media-path.legacy-resolves
 | `controller.config.remote-custom-response-persists-slots-and-waveform` | 无本地同名项的有效远端自定义配置，写入自定义波形、关键帧和常用槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-existing-custom-keeps-local-content` | 远端自定义项与本地同名时复用本地行，不以远端关键帧覆盖本地内容 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-invalid-response-keeps-local-config` | 业务失败或结构无效的远程响应返回失败且不得改写原有本地波形、槽位 | Repository + 内存 Drift | ✅ | 同上 |
-| `controller.config.remote-empty-response-creates-empty-marker` | 空远程配置应写入空标记，且后续本地兜底不得重新填入默认槽位 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-empty-response-is-rejected-with-local-config-kept` | 远端返回空频道响应时必须判为失败；不得创建空名称 marker 或清空本地槽位。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-codec-rejects-empty-channel-response` | 协议解码层拒绝没有任何非空槽位的远端频道响应，阻止其进入远端应用事务。 | Codec / Domain | ✅ | `test/features/controller/data/controller_waveform_config_codec_test.dart` |
+| `controller.catalog-init.blank-custom-row-does-not-block-default-slots` | 已处于 v15 的历史库若仍残留空名称 custom 行、但频道没有槽位，初始化必须忽略该行并补齐该频道默认槽位。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.catalog-init.default-slots-are-isolated-per-channel` | 摇摆已有槽位、震动无槽位时，只初始化震动默认槽位；摇摆的槽位、顺序与引用不得重写，反向情形同理。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.config.remote-explicit-twelve-empty-slots-is-rejected` | 远端显式返回完整 12 个空槽位时，与空数组同样判为无效；本地波形、槽位和待处理状态保持不变。 | Codec + Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_waveform_config_codec_test.dart`、`test/features/controller/data/controller_repository_test.dart` |
+| `controller.config.use-cloud.empty-channel-shows-sync-failure` | 用户在更新弹窗选择“使用自定义记录”后，若重新拉取到整频道全空响应，必须保留本地配置、记录失败，并展示现有“配置同步失败”提示。 | Widget + fake API + 内存 Drift | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.favorite-slot.save-persists-config-changes.swing` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.save-persists-config-changes.vibration` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-original-config.swing` | 摇摆与震动配置页取消后，数据库槽位保持修改前的波形、页码与位置 | Widget + 内存 Drift | ✅ | 同上 |

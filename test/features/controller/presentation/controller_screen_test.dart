@@ -894,6 +894,113 @@ void main() {
       );
     },
   );
+
+  testWidgets('controller.config.use-cloud.empty-channel-shows-sync-failure', (
+    tester,
+  ) async {
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    final repository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+    );
+    final manager = resources.own(_TestBleConnectionManager(), (value) {
+      value.dispose();
+    });
+    final arbitrator = resources.own(
+      BleSignalArbitrator(
+        BleSignalSender(manager, BleDeviceProtocol()),
+        manager,
+      ),
+      (value) => value.dispose(),
+    );
+    final player = resources.own(
+      WaveformPlayerService(arbitrator),
+      (value) => value.dispose(),
+    );
+    final api = _SequencedConfigApiClient({
+      ApiEndpoints.querySwing: [
+        _remoteConfigResponse('cloud swing'),
+        const {
+          'code': 200,
+          'data': {'optionalWaveformsData': []},
+        },
+      ],
+      ApiEndpoints.queryVibration: [
+        _remoteConfigResponse('cloud vibration'),
+        const {
+          'code': 200,
+          'data': {'optionalWaveformsData': []},
+        },
+      ],
+    });
+    final container = resources.providerContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+        favoriteSlotsProvider.overrideWith(
+          (ref) async => const <FavoriteSlot>[],
+        ),
+        apiClientProvider.overrideWithValue(api),
+        bleConnectionManagerProvider.overrideWithValue(manager),
+        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+        waveformPlayerServiceProvider.overrideWithValue(player),
+        waveformUsageLogServiceProvider.overrideWithValue(
+          WaveformUsageLogService(
+            repository: repository,
+            apiClient: api,
+            bleConnectionManager: manager,
+          ),
+        ),
+        backgroundDeviceControlBridgeProvider.overrideWithValue(
+          _RecordingBackgroundDeviceControlBridge(),
+        ),
+      ],
+    );
+    addTearDown(resources.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: ControllerScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    container.read(sessionLifecycleProvider).beginSession('screen-user');
+    await container
+        .read(waveformConfigSyncCoordinatorProvider)
+        .startForActiveSession();
+    final originalSwingSlots = await repository.getFavoriteSlotsByChannel(
+      WaveformChannel.swing,
+    );
+    final originalVibrationSlots = await repository.getFavoriteSlotsByChannel(
+      WaveformChannel.vibration,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('常用配置更新'), findsOneWidget);
+    await tester.tap(
+      find.bySemanticsIdentifier('controller.remote-config.use-cloud'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('正在同步自定义配置'), findsNothing);
+    expect(find.text('摇摆、震动 配置同步失败，已保留待重试'), findsOneWidget);
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+      originalSwingSlots,
+    );
+    expect(
+      await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+      originalVibrationSlots,
+    );
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+  });
 }
 
 Map<String, dynamic> _remoteConfigResponse(String name) => {
@@ -1023,6 +1130,29 @@ class _DeferredConfigApiClient extends ApiClient {
     for (final completer in _posts) {
       if (!completer.isCompleted) completer.complete(const {'code': 200});
     }
+  }
+}
+
+class _SequencedConfigApiClient extends ApiClient {
+  _SequencedConfigApiClient(Map<String, List<Map<String, dynamic>>> responses)
+    : _responses = {
+        for (final entry in responses.entries) entry.key: [...entry.value],
+      },
+      super(Dio());
+
+  final Map<String, List<Map<String, dynamic>>> _responses;
+
+  @override
+  Future<Map<String, dynamic>> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) async {
+    final responses = _responses[path];
+    if (responses == null || responses.isEmpty) {
+      throw StateError('No fake response left for $path');
+    }
+    return responses.removeAt(0);
   }
 }
 

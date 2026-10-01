@@ -600,23 +600,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
       );
     }
 
-    if (favoriteSlots.isEmpty) {
-      final blankMarker = existingByName[''];
-      await _saveWaveformUncheckedInTransaction(
-        Waveform(
-          id: blankMarker?.id ?? 0,
-          name: '',
-          channel: channel,
-          durationMs: 0,
-          signalIntervalMs: 200,
-          signalDelayMs: 0,
-          kind: WaveformKind.custom,
-          isBuiltIn: false,
-          keyframes: const [],
-        ),
-      );
-    }
-
     await _replaceFavoriteSlotsForChannelInTransaction(channel, favoriteSlots);
     return true;
   }
@@ -640,10 +623,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
     final channelWaveforms = _mapValidWaveforms(
       await _dao.getWaveformsByChannel(channel.name),
     );
-    if (_hasBlankConfigMarker(channel, channelWaveforms)) {
-      return;
-    }
-
     await _seedDebugFavoriteSlotsForChannel(channel, channelWaveforms);
   }
 
@@ -1288,7 +1267,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }) async {
     final channelSlots =
         existingSlots.where((slot) => slot.channel == channel.name).toList();
-    if (channelSlots.isNotEmpty || _hasBlankConfigMarker(channel, waveforms)) {
+    if (channelSlots.isNotEmpty) {
       return;
     }
 
@@ -1303,7 +1282,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     final waveforms =
         allWaveforms ?? _mapValidWaveforms(await _dao.getAllWaveforms());
     final channelSlots = await _dao.getFavoriteSlotsByChannel(channel.name);
-    if (channelSlots.isNotEmpty || _hasBlankConfigMarker(channel, waveforms)) {
+    if (channelSlots.isNotEmpty) {
       return;
     }
 
@@ -1342,18 +1321,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
     }
 
     await _replaceFavoriteSlotsForChannelInTransaction(channel, favoriteSlots);
-  }
-
-  bool _hasBlankConfigMarker(
-    WaveformChannel channel,
-    List<Waveform> waveforms,
-  ) {
-    return waveforms.any(
-      (waveform) =>
-          waveform.channel == channel &&
-          waveform.effectiveKind == WaveformKind.custom &&
-          waveform.name.trim().isEmpty,
-    );
   }
 
   List<WaveformKeyframe> _normalizeKeyframes(List<WaveformKeyframe> keyframes) {

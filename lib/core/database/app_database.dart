@@ -200,6 +200,10 @@ class AppDatabase extends _$AppDatabase {
       final channel = row['channel'];
       if (id is! int || name is! String || channel is! String) continue;
       if (channel != 'swing' && channel != 'vibration') continue;
+      // Empty names were formerly used by a removed remote-sync compatibility
+      // path. They are not valid user waveforms, so v15 drops both the row
+      // and any child references while rebuilding the controller tables.
+      if (name.trim().isEmpty) continue;
 
       // Only an explicitly official row is eligible for bundled identity
       // mapping. Older releases could contain arbitrary `kind` strings;

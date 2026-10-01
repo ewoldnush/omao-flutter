@@ -53,6 +53,61 @@ void main() {
     expect((await repository.getWaveformById(customId))!.isBuiltIn, isFalse);
   });
 
+  test(
+    'controller.catalog-init.blank-custom-row-does-not-block-default-slots',
+    () async {
+      await database.db.customStatement('''
+        INSERT INTO waveforms (
+          waveform_key, name, channel, kind, is_built_in, created_at, updated_at
+        ) VALUES ('custom:legacy-empty-name', '', 'swing', 'custom', 0, 1, 1)
+      ''');
+
+      await repository.initializeOfficialCatalog();
+
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isNotEmpty,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        isNotEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-init.default-slots-are-isolated-per-channel',
+    () async {
+      await repository.initializeOfficialCatalog();
+      final originalSwingSlots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+      await repository.replaceFavoriteSlotsForChannel(
+        WaveformChannel.vibration,
+        const [],
+      );
+
+      final reopenedRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      await reopenedRepository.initializeOfficialCatalog();
+
+      expect(
+        await reopenedRepository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        ),
+        originalSwingSlots,
+      );
+      expect(
+        await reopenedRepository.getFavoriteSlotsByChannel(
+          WaveformChannel.vibration,
+        ),
+        isNotEmpty,
+      );
+    },
+  );
+
   /*
    * Removed v14 runtime-catalog-repair tests. v15 performs identity repair
    * during database migration, and page initialization must not accept or
@@ -1470,7 +1525,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
   );
 
   test(
-    'controller.config.remote-empty-response-creates-empty-marker',
+    'controller.config.remote-empty-response-is-rejected-with-local-config-kept',
     () async {
       await repository.initializeOfficialCatalog();
       final synced = await repository.syncChannelConfigFromRemoteResponse(
@@ -1481,28 +1536,38 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         },
       );
 
-      expect(synced, isTrue);
+      expect(synced, isFalse);
       expect(
         await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
-        isEmpty,
+        isNotEmpty,
       );
-      final waveforms = await repository.getWaveformsByChannel(
+    },
+  );
+
+  test(
+    'controller.config.remote-explicit-twelve-empty-slots-is-rejected',
+    () async {
+      await repository.initializeOfficialCatalog();
+      final originalSlots = await repository.getFavoriteSlotsByChannel(
         WaveformChannel.vibration,
       );
-      expect(
-        waveforms,
-        contains(
-          isA<Waveform>()
-              .having((waveform) => waveform.name, 'name', '')
-              .having((waveform) => waveform.durationMs, 'durationMs', 0)
-              .having((waveform) => waveform.keyframes, 'keyframes', isEmpty),
-        ),
+      final synced = await repository.syncChannelConfigFromRemoteResponse(
+        WaveformChannel.vibration,
+        {
+          'code': 200,
+          'data': {
+            'optionalWaveformsData': List<Map<String, dynamic>>.generate(
+              12,
+              (_) => const {},
+            ),
+          },
+        },
       );
 
-      await repository.ensureLocalChannelConfig(WaveformChannel.vibration);
+      expect(synced, isFalse);
       expect(
         await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
-        isEmpty,
+        originalSlots,
       );
     },
   );

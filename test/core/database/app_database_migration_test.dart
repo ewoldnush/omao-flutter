@@ -786,6 +786,46 @@ void main() {
       );
     });
 
+    test(
+      'v15-removes-empty-name-waveforms-and-their-child-references',
+      () async {
+        final fixture = await _createV13ControllerFixture((legacy) {
+          _createCurrentControllerTables(legacy);
+          legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES
+            (89, '', 'swing', 'custom', 0, 1, 2),
+            (90, '   ', 'vibration', 'custom', 0, 1, 2)
+        ''');
+          legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (89, 1000, 50), (90, 1000, 60)
+        ''');
+          legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 0, 89), ('vibration', 0, 0, 90)
+        ''');
+        });
+
+        expect(
+          await fixture.database
+              .customSelect("SELECT id FROM waveforms WHERE trim(name) = ''")
+              .get(),
+          isEmpty,
+        );
+        for (final table in ['waveform_keyframes', 'favorite_slots']) {
+          expect(
+            await fixture.database
+                .customSelect(
+                  'SELECT waveform_id FROM $table WHERE waveform_id IN (89, 90)',
+                )
+                .get(),
+            isEmpty,
+          );
+        }
+      },
+    );
+
     test('normalizes-controller-foreign-key-update-actions', () async {
       final fixture = await _createV13ControllerFixture((legacy) {
         _createCurrentControllerTables(legacy, onUpdate: 'CASCADE');

@@ -176,7 +176,10 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
       final groups = <(String, String), List<WaveformWithKeyframes>>{};
       for (final row in rows) {
         final waveform = row.waveform;
-        if (waveform.kind != 'custom' || waveform.isBuiltIn) continue;
+        // Runtime ownership is determined by `kind`. The legacy
+        // `is_built_in` column remains protected by the row-level identity
+        // CHECK, but must not influence normal business decisions.
+        if (waveform.kind != 'custom') continue;
         groups
             .putIfAbsent((waveform.channel, waveform.name.trim()), () => [])
             .add(row);
@@ -200,7 +203,7 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
         'CREATE UNIQUE INDEX IF NOT EXISTS '
         'waveforms_custom_channel_trimmed_name_unique '
         'ON waveforms(channel, trim(name)) '
-        'WHERE kind = \'custom\' AND is_built_in = 0',
+        "WHERE kind = 'custom'",
       );
     });
   }

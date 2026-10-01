@@ -87,7 +87,9 @@ class ControllerWaveformConfigCodec {
         return null;
       }
     }
-    if (keyedCount != 0 && keyedCount != nonEmptyCount) return null;
+    if (nonEmptyCount == 0 || keyedCount != 0 && keyedCount != nonEmptyCount) {
+      return null;
+    }
 
     return List.generate(totalSlots, (flatIndex) {
       final page = flatIndex ~/ slotsPerPage;
