@@ -83,6 +83,23 @@ void main() {
     );
   });
 
+  test('controller.config.remote-codec-rejects-invalid-kind', () {
+    expect(
+      ControllerWaveformConfigCodec.decodeRemoteSlots(
+        channel: WaveformChannel.swing,
+        response: {
+          'code': 200,
+          'data': {
+            'optionalWaveformsData': [
+              {'waveformName': '类型非法', 'kind': 'remote-custom'},
+            ],
+          },
+        },
+      ),
+      isNull,
+    );
+  });
+
   test('controller.config.remote-codec-rejects-empty-channel-response', () {
     expect(
       ControllerWaveformConfigCodec.decodeRemoteSlots(

@@ -700,6 +700,55 @@ void main() {
   );
 
   test(
+    'controller.config.cloud-apply.rejects-repeated-custom-name-before-write',
+    () async {
+      final guard = await repository.getLocalChannelConfigGuard(
+        WaveformChannel.swing,
+      );
+      final snapshot = WaveformConfigSnapshot(
+        channel: WaveformChannel.swing,
+        slots: List.generate(
+          12,
+          (flatIndex) =>
+              flatIndex == 0 || flatIndex == 1
+                  ? WaveformConfigSlotSnapshot.custom(
+                    0,
+                    flatIndex,
+                    '同名远端 custom',
+                    const [
+                      [1, 0, 0, 0, 0, 0, 0, 0],
+                    ],
+                    waveformKey: 'custom:remote-$flatIndex',
+                  )
+                  : WaveformConfigSlotSnapshot.empty(
+                    flatIndex ~/ 4,
+                    flatIndex % 4,
+                  ),
+        ),
+      );
+
+      await expectLater(
+        repository.applyLatestRemoteChannelConfig(
+          snapshot: snapshot,
+          expectedLocal: guard,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('name is repeated in one channel'),
+          ),
+        ),
+      );
+
+      expect(
+        await repository.getWaveformsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'controller.config.cloud-apply.rejects-invalid-snapshot-without-write',
     () async {
       final localId = await repository.saveWaveform(

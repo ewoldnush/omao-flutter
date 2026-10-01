@@ -1032,6 +1032,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       // identities, ambiguous custom names, and invalid custom keys are
       // invalid remote data.
       final remoteCustomKeys = <String>{};
+      final remoteCustomNames = <String>{};
       for (final slot in snapshot.slots) {
         final officialKey = slot.officialKey;
         if (officialKey != null && !officialByKey.containsKey(officialKey)) {
@@ -1042,10 +1043,17 @@ class ControllerRepositoryImpl implements ControllerRepository {
           return WaveformConfigCloudApplyOutcome.invalid;
         }
         if (customName != null) {
+          final normalizedCustomName = customName.trim();
+          if (!remoteCustomNames.add(normalizedCustomName)) {
+            throw StateError(
+              'Remote custom waveform name is repeated in one channel: '
+              '$normalizedCustomName',
+            );
+          }
           if (slot.waveformKey != null && slot.waveformKey!.isEmpty) {
             return WaveformConfigCloudApplyOutcome.invalid;
           }
-          final occupied = existingByName[customName.trim()];
+          final occupied = existingByName[normalizedCustomName];
           if (occupied != null &&
               occupied.effectiveKind != WaveformKind.custom) {
             return WaveformConfigCloudApplyOutcome.invalid;
