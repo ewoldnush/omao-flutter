@@ -5,7 +5,7 @@
 # 用法：
 #   bash scripts/omao.sh                              # 默认 run（staging + debug）
 #   bash scripts/omao.sh run [-d <device>] [--clean] [--codegen] [--update-check-url <URL>] [--api-base-url <URL>]
-#   bash scripts/omao.sh build <android|ios|all> [staging|release]
+#   bash scripts/omao.sh build <android|ios|all> [staging|release|debug]
 #
 # 配置：scripts/build.config
 # 签名：.env.debug（macOS run / iOS 真机）/ .env.staging、.env.release（build，由 scripts/env.template 复制）
@@ -29,8 +29,8 @@ usage() {
 用法:
   bash scripts/omao.sh
   bash scripts/omao.sh run [-d <device_id>] [--clean] [--codegen] [--update-check-url <URL>] [--api-base-url <URL>] [flutter run 参数...]
-  bash scripts/omao.sh build <android|ios|all> [staging|release]
-  bash scripts/omao.sh build --platform <android|ios|all> --type <staging|release>
+  bash scripts/omao.sh build <android|ios|all> [staging|release|debug]
+  bash scripts/omao.sh build --platform <android|ios|all> --type <staging|release> [--debug]
 
 子命令:
   run    本地调试（固定 staging 包名/应用名，debug 模式；入口为 lib/main_debug.dart）
@@ -45,11 +45,12 @@ usage() {
                     仅覆盖 Debug App 的完整业务 API 根地址；Release/Profile 忽略。
                     例：http://127.0.0.1:8788/api
 
-  build  打 release 包（必须显式指定平台，默认 staging）
+  build  打包（必须显式指定平台，默认 staging）
          android / apk  → Android APK
          ios            → iOS IPA（需 .env.* 中 iOS 签名段）
          all            → 先 Android 后 iOS
          固定执行 clean → pub get → build_runner → flutter build
+         android debug  → 使用 staging 配置和 lib/main_debug.dart 打 Debug APK
 EOF
 }
 
@@ -68,7 +69,11 @@ expand_output_template() {
     local template="$1"
     local platform="$2"
     local ext="$3"
-    template="${template//\{appType\}/${BUILD_TYPE}}"
+    local output_type="${BUILD_TYPE}"
+    if [[ "${BUILD_MODE:-release}" == "debug" ]]; then
+        output_type="debug"
+    fi
+    template="${template//\{appType\}/${output_type}}"
     template="${template//\{version\}/${VERSION}}"
     template="${template//\{build_number\}/${BUILD_NUMBER}}"
     template="${template//\{timestamp\}/${TIMESTAMP}}"
@@ -263,6 +268,7 @@ parse_run_args() {
 parse_build_args() {
     BUILD_PLATFORM=""
     BUILD_TYPE="staging"
+    BUILD_MODE="release"
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -272,11 +278,27 @@ parse_build_args() {
                 ;;
             --platform)
                 shift
-                BUILD_PLATFORM="${1:-}"
+                case "${1:-}" in
+                    android|apk)
+                        BUILD_PLATFORM="apk"
+                        ;;
+                    ios)
+                        BUILD_PLATFORM="ios"
+                        ;;
+                    all)
+                        BUILD_PLATFORM="all"
+                        ;;
+                    *)
+                        BUILD_PLATFORM="${1:-}"
+                        ;;
+                esac
                 ;;
             --type)
                 shift
                 BUILD_TYPE="${1:-}"
+                ;;
+            --debug)
+                BUILD_MODE="debug"
                 ;;
             android|apk)
                 BUILD_PLATFORM="apk"
@@ -289,6 +311,10 @@ parse_build_args() {
                 ;;
             staging|release)
                 BUILD_TYPE="$1"
+                ;;
+            debug)
+                BUILD_TYPE="staging"
+                BUILD_MODE="debug"
                 ;;
             --clean|--codegen|-d)
                 echo "[ERR] build 不支持 ${1}，可选参数请用于 run 子命令" >&2
@@ -312,6 +338,16 @@ parse_build_args() {
 
     if [[ "${BUILD_TYPE}" != "staging" && "${BUILD_TYPE}" != "release" ]]; then
         echo "[ERR] build 类型必须是 staging 或 release，当前: ${BUILD_TYPE}" >&2
+        exit 1
+    fi
+
+    if [[ "${BUILD_MODE}" == "debug" && "${BUILD_PLATFORM}" != "apk" ]]; then
+        echo "[ERR] debug 构建目前只支持 Android APK" >&2
+        exit 1
+    fi
+
+    if [[ "${BUILD_MODE}" == "debug" && "${BUILD_TYPE}" != "staging" ]]; then
+        echo "[ERR] debug 构建固定使用 staging 配置，不能与 release 类型组合" >&2
         exit 1
     fi
 
@@ -421,14 +457,23 @@ cmd_run() {
 cmd_build_apk() {
     resolve_output_paths "apk" "apk"
 
-    if [[ "${BUILD_TYPE}" == "release" ]]; then
+    if [[ "${BUILD_MODE}" == "release" && "${BUILD_TYPE}" == "release" ]]; then
         validate_android_release_signing
     fi
 
-    print_build_banner "android"
-    flutter build apk --release
+    print_build_banner "android (${BUILD_MODE})"
+    if [[ "${BUILD_MODE}" == "debug" ]]; then
+        flutter build apk --debug -t "${RUN_ENTRYPOINT}"
+    else
+        flutter build apk --release
+    fi
 
-    local flutter_apk="${PROJECT_ROOT}/build/app/outputs/flutter-apk/app-release.apk"
+    local flutter_apk
+    if [[ "${BUILD_MODE}" == "debug" ]]; then
+        flutter_apk="${PROJECT_ROOT}/build/app/outputs/flutter-apk/app-debug.apk"
+    else
+        flutter_apk="${PROJECT_ROOT}/build/app/outputs/flutter-apk/app-release.apk"
+    fi
     if [[ ! -f "${flutter_apk}" ]]; then
         echo "[ERR] APK 未生成: ${flutter_apk}" >&2
         exit 1
@@ -442,7 +487,7 @@ cmd_build_apk() {
     echo
     echo "================================================================"
     echo " ✓ APK ready: ${OUTPUT_ARTIFACT}"
-    echo "   type:    ${BUILD_TYPE}"
+    echo "   type:    ${BUILD_TYPE} (${BUILD_MODE})"
     echo "   company: ${COMPANY}"
     echo "   size:    ${size}"
     echo "================================================================"
