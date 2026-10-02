@@ -73,12 +73,15 @@ class MainActivity : AudioServiceActivity() {
         TextTranslationHost.attach(messenger = messenger)
         AudioAnalysisHost.attach(messenger = messenger)
         MediaStoreHost.attach(messenger = messenger, activity = this)
+        NotificationPermissionHost.attach(messenger = messenger, activity = this)
         BackgroundControlHost.attach(messenger = messenger, activity = this)
         RiskDeviceMetadataHost.attach(messenger = messenger)
     }
 
     override fun onResume() {
         super.onResume()
+        NotificationPermissionHost.setActivity(this)
+        NotificationPermissionHost.onHostResume()
         BackgroundControlHost.setActivity(this)
         BackgroundControlHost.onHostResume()
     }

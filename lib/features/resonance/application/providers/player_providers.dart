@@ -4,12 +4,15 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/logging/app_logger.dart';
+import '../../../../core/platform/notification_permission_bridge.dart';
+import '../../../../core/router/app_router.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../domain/models/audio_entry.dart';
 import '../../domain/models/player_state.dart';
 import '../../domain/models/playlist.dart';
+import '../../presentation/widgets/android_notification_permission_sheet.dart';
 import '../services/audio_player_service.dart';
 import '../services/play_settings_storage.dart';
 import '../services/playlist_service.dart';
@@ -48,6 +51,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   final List<String> _playbackAdvanceTrace = [];
   bool _suppressAutoAdvanceOnNextCompletion = false;
   bool _sessionPlaybackEnabled = false;
+  bool _notificationPermissionPromptShown = false;
   SessionLease? _sessionLease;
 
   /// 串行化 setSource/play，避免快速切歌或后台 auto-next 与旧 play() 重叠。
@@ -122,6 +126,15 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
 
     final audioPlayer = ref.read(audioPlayerServiceProvider);
     unawaited(audioPlayer.stop());
+    audioPlayer.setPlaybackStartedHandler(() {
+      unawaited(_maybePromptNotificationPermission());
+    });
+    final notificationBridge = NotificationPermissionBridge();
+    notificationBridge.setOnSettingsReturned(() {
+      unawaited(
+        _confirmNotificationPermissionAndRebroadcast(notificationBridge),
+      );
+    });
     final playlistSvc = ref.read(playlistServiceProvider);
     audioPlayer.setSkipHandlers(
       onSkipToNext: () => next(),
@@ -182,6 +195,8 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     );
 
     ref.onDispose(() {
+      notificationBridge.setOnSettingsReturned(null);
+      audioPlayer.setPlaybackStartedHandler(null);
       _cancelSubscriptions();
     });
 
@@ -292,6 +307,39 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   Future<void> play() async {
     if (_activeSessionLease == null) return;
     await ref.read(audioPlayerServiceProvider).play();
+  }
+
+  Future<void> _maybePromptNotificationPermission() async {
+    if (_notificationPermissionPromptShown) return;
+
+    final status = await NotificationPermissionBridge().getStatus();
+    if (status.enabled) return;
+
+    final context = rootNavigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+
+    _notificationPermissionPromptShown = true;
+    final goToSettings = await AndroidNotificationPermissionSheet.show(context);
+    if (goToSettings == true) {
+      await NotificationPermissionBridge().openSettings();
+    }
+  }
+
+  Future<void> _confirmNotificationPermissionAndRebroadcast(
+    NotificationPermissionBridge bridge,
+  ) async {
+    final context = rootNavigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+
+    final confirmed = await AndroidNotificationPermissionSheet.show(
+      context,
+      afterSettings: true,
+    );
+    if (confirmed != true) return;
+
+    final status = await bridge.getStatus();
+    if (!status.enabled) return;
+    ref.read(audioPlayerServiceProvider).rebroadcast(forceForeground: true);
   }
 
   Future<void> pause() async {

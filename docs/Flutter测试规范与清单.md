@@ -1232,6 +1232,11 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.media-session.transition.keeps-session-alive-between-tracks` | 自动切歌的短暂间隙必须临时发布 `loading + playing`，防止会话被提前清空；新曲目加载完成或失败后必须结束保活并发布真实状态 | Service / 纯 Dart projection | ✅ | 同上 | 内存播放状态序列 |
 | `resonance.media-session.session-termination.revokes-late-commands` | 会话终止后，播放、暂停、切歌和 seek 的迟到系统命令均不得到达业务回调或恢复旧曲目 | Service / 纯 Dart command router | ✅ | 同上；`test/features/resonance/application/player_session_lease_test.dart` | 无 |
 | `resonance.media-session.android-notification-and-coloros-surface` | Android 前台媒体服务、系统下拉栏/锁屏卡片、封面/按钮展示、耳机媒体键、切 Unity 后后台存活及 ColorOS 通知/省电策略下的行为 | Android instrumentation / Patrol 辅助 + 人工真机回归 | ⏸️ | 不纳入普通 `flutter test` | Android/ColorOS 真机、真实可播放音频、已授予通知权限 |
+| `resonance.media-session.notification-permission.checks-disabled-state` | 播放开始前正确识别应用级通知、Android 13+ `POST_NOTIFICATIONS` 以及 `com.omao.audio` 通知频道状态；通知已开启、应用通知关闭、权限拒绝、频道关闭分别得到正确结果 | Android native / MethodChannel + 真机回归 | ⬜ | `test/features/resonance/application/notification_permission_bridge_test.dart`；Android instrumentation | Android 13+ 与 Vivo 真机；可切换应用通知和通知频道 |
+| `resonance.media-session.notification-permission.prompts-with-overlay-style` | 通知状态不可用时，首次播放触发与控制器悬浮窗权限弹窗同款的引导弹窗；标题、说明、“去系统设置”和“暂不开启”按钮及无障碍语义正确 | Widget / Provider | ⬜ | `test/features/resonance/presentation/android_notification_permission_sheet_test.dart` | Provider override；模拟通知权限关闭 |
+| `resonance.media-session.notification-permission.opens-app-settings` | 点击“去系统设置”关闭引导弹窗，并通过 Android 原生桥接跳转当前 OMAO 的通知设置页；不误跳转悬浮窗或应用详情页 | Android instrumentation / MethodChannel + 人工真机回归 | ⬜ | `test/features/resonance/application/notification_permission_bridge_test.dart`；Android instrumentation | Vivo/Android 真机；系统设置可用 |
+| `resonance.media-session.notification-permission.dismiss-keeps-playback` | 通知权限关闭时点击“暂不开启”仍继续当前播放；MediaSession active、播放状态、媒体元数据、系统媒体控制和 Android 原生媒体通道均不因弹窗结果改变 | Provider / Service + Android 真机回归 | ⬜ | `test/features/resonance/application/player_notification_permission_test.dart`；真机回归 | 内存播放事件；真实可播放音频；通知权限关闭 |
+| `resonance.media-session.notification-permission.prompts-once-per-session` | 同一播放会话内多次播放/暂停/系统播放命令不会重复弹出通知权限引导；用户从设置返回后重新检查状态 | Provider / Widget + 人工真机回归 | ⬜ | `test/features/resonance/application/player_notification_permission_test.dart`；真机回归 | 模拟多次播放命令；可切换通知权限 |
 
 
 ---
