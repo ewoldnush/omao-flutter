@@ -5,6 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 
+class NotificationPermissionPromptResult {
+  const NotificationPermissionPromptResult({
+    required this.openSettings,
+    required this.dontRemindAgain,
+  });
+
+  final bool openSettings;
+  final bool dontRemindAgain;
+}
+
 /// Android 通知权限引导弹框，视觉结构与控制器悬浮窗权限弹框保持一致。
 class AndroidNotificationPermissionSheet extends ConsumerStatefulWidget {
   const AndroidNotificationPermissionSheet({
@@ -17,14 +27,14 @@ class AndroidNotificationPermissionSheet extends ConsumerStatefulWidget {
 
   final bool afterSettings;
 
-  static Future<bool?> show(
+  static Future<NotificationPermissionPromptResult?> show(
     BuildContext context, {
     bool afterSettings = false,
   }) {
     final tokens = AppearanceTokenCatalog.player(
       ProviderScope.containerOf(context).read(appAppearanceProvider),
     );
-    return showModalBottomSheet<bool>(
+    return showModalBottomSheet<NotificationPermissionPromptResult>(
       context: context,
       isScrollControlled: true,
       backgroundColor: tokens.secondarySheetBackground,
@@ -41,6 +51,8 @@ class AndroidNotificationPermissionSheet extends ConsumerStatefulWidget {
 
 class _AndroidNotificationPermissionSheetState
     extends ConsumerState<AndroidNotificationPermissionSheet> {
+  bool _dontRemindAgain = false;
+
   String get _title =>
       widget.afterSettings
           ? AndroidNotificationPermissionSheet._confirmationTitle
@@ -128,6 +140,27 @@ class _AndroidNotificationPermissionSheetState
               subtitleColor: descriptionColor,
             ),
             const SizedBox(height: 32),
+            if (!widget.afterSettings) ...[
+              Semantics(
+                label: '不再提醒',
+                checked: _dontRemindAgain,
+                child: CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _dontRemindAgain,
+                  onChanged: (value) {
+                    setState(() => _dontRemindAgain = value ?? false);
+                  },
+                  title: const Text('不再提醒'),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  horizontalTitleGap: 4,
+                  minLeadingWidth: 24,
+                  activeColor: titleColor,
+                  checkColor: Colors.white,
+                  dense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Semantics(
               button: true,
               label: widget.afterSettings ? '已打开通知权限' : '去系统设置',
@@ -151,7 +184,14 @@ class _AndroidNotificationPermissionSheetState
                       ),
                     ),
                     child: ElevatedButton(
-                      onPressed: () => Navigator.of(context).pop(true),
+                      onPressed: () {
+                        Navigator.of(context).pop(
+                          NotificationPermissionPromptResult(
+                            openSettings: !widget.afterSettings,
+                            dontRemindAgain: _dontRemindAgain,
+                          ),
+                        );
+                      },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.transparent,
                         shadowColor: Colors.transparent,
@@ -182,7 +222,14 @@ class _AndroidNotificationPermissionSheetState
                   width: double.infinity,
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: () => Navigator.of(context).pop(false),
+                    onPressed: () {
+                      Navigator.of(context).pop(
+                        NotificationPermissionPromptResult(
+                          openSettings: false,
+                          dontRemindAgain: _dontRemindAgain,
+                        ),
+                      );
+                    },
                     style: ElevatedButton.styleFrom(
                       backgroundColor:
                           controllerTokens.waveformEditCancelButtonBackground,

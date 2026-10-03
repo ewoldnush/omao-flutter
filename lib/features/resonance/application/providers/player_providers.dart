@@ -14,6 +14,7 @@ import '../../domain/models/player_state.dart';
 import '../../domain/models/playlist.dart';
 import '../../presentation/widgets/android_notification_permission_sheet.dart';
 import '../services/audio_player_service.dart';
+import '../services/notification_permission_prompt_storage.dart';
 import '../services/play_settings_storage.dart';
 import '../services/playlist_service.dart';
 import 'resonance_providers.dart';
@@ -92,6 +93,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   Future<void> terminateSessionPlayback() async {
     _sessionPlaybackEnabled = false;
     _sessionLease = null;
+    _notificationPermissionPromptShown = false;
     _loadGeneration++;
     _suppressAutoAdvanceOnNextCompletion = true;
     ref.read(playlistServiceProvider).clear();
@@ -110,6 +112,7 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     }
     _sessionLease = lease;
     _sessionPlaybackEnabled = true;
+    _notificationPermissionPromptShown = false;
     state = const PlayerState();
     ref
         .read(audioPlayerServiceProvider)
@@ -310,18 +313,33 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
   }
 
   Future<void> _maybePromptNotificationPermission() async {
-    if (_notificationPermissionPromptShown) return;
+    final accountId = _sessionLease?.userId;
+    if (accountId == null || accountId.trim().isEmpty) return;
 
-    final status = await NotificationPermissionBridge().getStatus();
-    if (status.enabled) return;
+    final notificationBridge = NotificationPermissionBridge();
+    final status = await notificationBridge.getStatus();
+    final promptStorage = NotificationPermissionPromptStorage();
+    if (status.enabled) {
+      await promptStorage.clearForAccount(accountId);
+      return;
+    }
+
+    if (_notificationPermissionPromptShown ||
+        await promptStorage.isSuppressedForAccount(accountId)) {
+      return;
+    }
 
     final context = rootNavigatorKey.currentContext;
     if (context == null || !context.mounted) return;
 
     _notificationPermissionPromptShown = true;
-    final goToSettings = await AndroidNotificationPermissionSheet.show(context);
-    if (goToSettings == true) {
-      await NotificationPermissionBridge().openSettings();
+    final result = await AndroidNotificationPermissionSheet.show(context);
+    if (result == null) return;
+    if (result.dontRemindAgain) {
+      await promptStorage.suppressForAccount(accountId);
+    }
+    if (result.openSettings) {
+      await notificationBridge.openSettings();
     }
   }
 
@@ -331,14 +349,18 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     final context = rootNavigatorKey.currentContext;
     if (context == null || !context.mounted) return;
 
-    final confirmed = await AndroidNotificationPermissionSheet.show(
+    final result = await AndroidNotificationPermissionSheet.show(
       context,
       afterSettings: true,
     );
-    if (confirmed != true) return;
+    if (result == null) return;
 
     final status = await bridge.getStatus();
     if (!status.enabled) return;
+    final accountId = _sessionLease?.userId;
+    if (accountId != null && accountId.trim().isNotEmpty) {
+      await NotificationPermissionPromptStorage().clearForAccount(accountId);
+    }
     ref.read(audioPlayerServiceProvider).rebroadcast(forceForeground: true);
   }
 
