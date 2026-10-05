@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 
 /// Full-screen QR / barcode scanner.
 /// Returns the scanned string via `Navigator.pop(context, value)`.
@@ -27,22 +27,11 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
+      appBar: const OmaoAppBar(
+        title: '扫描设备码',
+        backStyle: OmaoBackStyle.white,
         foregroundColor: Colors.white,
-        centerTitle: true,
-        automaticallyImplyLeading: false,
-        title: const Text('扫描设备码'),
-        leading: const Padding(
-          padding: EdgeInsets.only(left: 16),
-          child: Center(
-            child: OmaoBackButton(
-              showBackground: false,
-              iconColor: Colors.white,
-            ),
-          ),
-        ),
-        leadingWidth: 56,
+        titleTextStyle: TextStyle(color: Colors.white),
       ),
       body: Stack(
         children: [

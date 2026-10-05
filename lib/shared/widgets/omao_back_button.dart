@@ -9,6 +9,7 @@ class OmaoBackButton extends StatelessWidget {
     this.onTap,
     this.size = 40,
     this.showBackground = true,
+    this.assetPath,
     this.iconColor = const Color(0xFF000000),
     this.semanticLabel = '返回',
     this.semanticsIdentifier = 'common.back',
@@ -19,6 +20,7 @@ class OmaoBackButton extends StatelessWidget {
   final VoidCallback? onTap;
   final double size;
   final bool showBackground;
+  final String? assetPath;
   final Color iconColor;
   final String semanticLabel;
   final String? semanticsIdentifier;
@@ -49,7 +51,13 @@ class OmaoBackButton extends StatelessWidget {
             width: size,
             height: size,
             child:
-                showBackground
+                assetPath != null
+                    ? AppIcons.asset(
+                      assetPath!,
+                      width: size,
+                      height: size,
+                    )
+                    : showBackground
                     ? Image.asset(
                       _backgroundAsset,
                       width: size,

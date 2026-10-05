@@ -25,6 +25,8 @@ class OmaoAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.backButtonSize = 40,
     this.titleHorizontalPadding = 8,
     this.backgroundColor = Colors.transparent,
+    this.foregroundColor,
+    this.titleTextStyle,
     this.elevation = 0,
     this.scrolledUnderElevation = 0,
     this.centerTitle = true,
@@ -49,6 +51,8 @@ class OmaoAppBar extends StatelessWidget implements PreferredSizeWidget {
   final double backButtonSize;
   final double titleHorizontalPadding;
   final Color backgroundColor;
+  final Color? foregroundColor;
+  final TextStyle? titleTextStyle;
   final double elevation;
   final double scrolledUnderElevation;
   final bool centerTitle;
@@ -103,6 +107,8 @@ class OmaoAppBar extends StatelessWidget implements PreferredSizeWidget {
     return AppBar(
       automaticallyImplyLeading: false,
       backgroundColor: backgroundColor,
+      foregroundColor: foregroundColor,
+      titleTextStyle: titleTextStyle,
       elevation: elevation,
       scrolledUnderElevation: scrolledUnderElevation,
       centerTitle: centerTitle,

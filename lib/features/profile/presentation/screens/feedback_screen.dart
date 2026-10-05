@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../../shared/widgets/purple_gradient_button.dart';
@@ -30,17 +30,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          title: const Text('建议反馈'),
-          leading: const Padding(
-            padding: EdgeInsets.only(left: 16),
-            child: Center(child: OmaoBackButton(showBackground: false)),
-          ),
-          leadingWidth: 56,
-        ),
+        appBar: const OmaoAppBar(title: '建议反馈'),
         body: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Column(

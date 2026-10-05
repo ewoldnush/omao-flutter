@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_icons.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../auth/application/providers/auth_providers.dart';
@@ -22,26 +22,7 @@ class AccountSecurityScreen extends ConsumerWidget {
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          title: const Text(
-            '账号与安全',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w400,
-              letterSpacing: 1.8,
-              color: Color(0xFF000000),
-            ),
-          ),
-          leading: const Padding(
-            padding: EdgeInsets.only(left: 16),
-            child: Center(child: OmaoBackButton(showBackground: false)),
-          ),
-          leadingWidth: 56,
-        ),
+        appBar: const OmaoAppBar(title: '账号与安全'),
         body: Column(
           children: [
             const SizedBox(height: 8),

@@ -9,6 +9,8 @@ class AppIcons {
 
   // Navigation
   static const arrowLeft = '$_base/arrow-left.svg';
+  static const backButtonDark = '$_base/back_button_dark.svg';
+  static const backButtonWhite = '$_base/back_button_white.svg';
   static const arrowRight = '$_base/arrow-right.svg';
 
   // Actions

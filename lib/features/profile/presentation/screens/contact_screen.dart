@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../../shared/widgets/omao_resource_image.dart';
 import '../../application/providers/profile_providers.dart';
@@ -21,16 +21,7 @@ class ContactScreen extends ConsumerWidget {
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          leading: const Padding(
-            padding: EdgeInsets.only(left: 16),
-            child: Center(child: OmaoBackButton(showBackground: false)),
-          ),
-          leadingWidth: 56,
-        ),
+        appBar: const OmaoAppBar(),
         body: contactQrAsync.when(
           data:
               (info) => ListView(

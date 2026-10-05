@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../shared/widgets/purple_gradient_button.dart';
@@ -44,26 +44,7 @@ class _ChangePasswordCodeScreenState
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          title: const Text(
-            '验证码修改',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w400,
-              letterSpacing: 1.8,
-              color: Color(0xFF000000),
-            ),
-          ),
-          leading: const Padding(
-            padding: EdgeInsets.only(left: 16),
-            child: Center(child: OmaoBackButton(showBackground: false)),
-          ),
-          leadingWidth: 56,
-        ),
+        appBar: const OmaoAppBar(title: '验证码修改'),
         body: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Column(

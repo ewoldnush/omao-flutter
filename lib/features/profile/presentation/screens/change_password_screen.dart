@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
@@ -19,26 +19,7 @@ class ChangePasswordScreen extends ConsumerWidget {
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          title: const Text(
-            '修改方式',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w400,
-              letterSpacing: 1.8,
-              color: Color(0xFF000000),
-            ),
-          ),
-          leading: const Padding(
-            padding: EdgeInsets.only(left: 16),
-            child: Center(child: OmaoBackButton(showBackground: false)),
-          ),
-          leadingWidth: 56,
-        ),
+        appBar: const OmaoAppBar(title: '修改方式'),
         body: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Column(
@@ -133,26 +114,7 @@ class _OriginalPasswordScreenState
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          title: const Text(
-            '原密码修改',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w400,
-              letterSpacing: 1.8,
-              color: Color(0xFF000000),
-            ),
-          ),
-          leading: const Padding(
-            padding: EdgeInsets.only(left: 16),
-            child: Center(child: OmaoBackButton(showBackground: false)),
-          ),
-          leadingWidth: 56,
-        ),
+        appBar: const OmaoAppBar(title: '原密码修改'),
         body: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Column(

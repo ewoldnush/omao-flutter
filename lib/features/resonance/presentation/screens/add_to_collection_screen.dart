@@ -1,21 +1,18 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/collection_providers.dart';
 import '../../application/providers/resonance_providers.dart';
 import '../../domain/models/audio_entry.dart';
 
 class AddToCollectionScreen extends ConsumerStatefulWidget {
-  const AddToCollectionScreen({
-    super.key,
-    required this.collectionId,
-  });
+  const AddToCollectionScreen({super.key, required this.collectionId});
 
   final int collectionId;
 
@@ -39,18 +36,11 @@ class _AddToCollectionScreenState extends ConsumerState<AddToCollectionScreen> {
       collectionEntriesProvider(widget.collectionId),
     );
 
-    final isReady =
-        entriesAsync.hasValue && collectionEntriesAsync.hasValue;
+    final isReady = entriesAsync.hasValue && collectionEntriesAsync.hasValue;
 
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        leadingWidth: 56,
-        leading: const Padding(
-          padding: EdgeInsets.only(left: 16),
-          child: Center(child: OmaoBackButton()),
-        ),
-        title: const Text('添加音频'),
+      appBar: OmaoAppBar(
+        title: '添加音频',
         actions: [
           TextButton(
             onPressed:
@@ -135,7 +125,8 @@ class _AddToCollectionScreenState extends ConsumerState<AddToCollectionScreen> {
                           borderSide: BorderSide.none,
                         ),
                       ),
-                      onChanged: (value) => setState(() => _searchQuery = value),
+                      onChanged:
+                          (value) => setState(() => _searchQuery = value),
                     ),
                   ),
                   Padding(

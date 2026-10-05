@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 
 /// 悬浮窗权限帮助页。
 class FloatingOverlayHelpScreen extends StatelessWidget {
@@ -9,19 +9,10 @@ class FloatingOverlayHelpScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        leading: OmaoBackButton(
-          onTap: () => Navigator.of(context).maybePop(),
-          semanticLabel: '返回',
-          semanticsIdentifier: 'controller.overlay-help.back',
-        ),
-        title: Semantics(
-          header: true,
-          label: '悬浮窗权限帮助',
-          child: ExcludeSemantics(
-            child: Text('悬浮窗权限帮助'),
-          ),
-        ),
+      appBar: OmaoAppBar(
+        title: '悬浮窗权限帮助',
+        onBack: () => Navigator.of(context).maybePop(),
+        semanticsIdentifier: 'controller.overlay-help.back',
       ),
       body: const Padding(
         padding: EdgeInsets.all(24),

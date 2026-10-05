@@ -7,8 +7,8 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_toast.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../application/providers/profile_providers.dart';
 import '../widgets/avatar_picker_sheet.dart';
@@ -65,14 +65,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          automaticallyImplyLeading: false,
-          leading: const Padding(
-            padding: EdgeInsets.only(left: 16),
-            child: Center(child: OmaoBackButton(showBackground: false)),
-          ),
-          leadingWidth: 56,
+        appBar: OmaoAppBar(
           actions: [
             TextButton(
               onPressed: _save,

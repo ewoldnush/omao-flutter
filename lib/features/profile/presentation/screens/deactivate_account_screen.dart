@@ -9,7 +9,7 @@ import '../../../../core/error/omao_exception.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_toast.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_page_background.dart';
 import '../../../auth/application/providers/auth_providers.dart';
 import '../../../resonance/application/providers/resonance_providers.dart';
@@ -78,28 +78,7 @@ class _DeactivateAccountScreenState
     return OmaoPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          title: const Text(
-            '注销账号',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF262333),
-            ),
-          ),
-          leadingWidth: 68,
-          leading: const Padding(
-            padding: EdgeInsets.only(left: 18, top: 6, bottom: 6),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: OmaoBackButton(size: 36, showBackground: false),
-            ),
-          ),
-        ),
+        appBar: const OmaoAppBar(title: '注销账号'),
         body: SafeArea(
           top: false,
           child: Padding(

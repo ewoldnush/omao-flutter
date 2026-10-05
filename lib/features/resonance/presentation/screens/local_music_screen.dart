@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_icons.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../application/providers/local_music_providers.dart';
 import '../../application/providers/player_providers.dart';
 import '../widgets/audio_entry_tile.dart';
@@ -16,14 +16,8 @@ class LocalMusicScreen extends ConsumerWidget {
     final musicListAsync = ref.watch(localMusicListProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        leadingWidth: 56,
-        leading: const Padding(
-          padding: EdgeInsets.only(left: 16),
-          child: Center(child: OmaoBackButton()),
-        ),
-        title: const Text('本地音乐'),
+      appBar: OmaoAppBar(
+        title: '本地音乐',
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
