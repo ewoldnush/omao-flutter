@@ -862,11 +862,12 @@ core.storage.media-path.legacy-resolves
 | `controller.config.sync-launcher.switches-user-after-storage-matches` | A 会话结束后 B 会话已 active 但存储仍属 A 时不启动；存储切为 B 后只为 B 启动一次 | Service + `SessionLifecycle` fake | ✅ | 同上 |
 | `controller.config.sync-launcher.retries-outbox-on-network-recovery` | 网络恢复事件仅在当前会话有效且对应用户存储已就绪时触发一次出站队列重试；无会话或存储不匹配时跳过 | Service + `SessionLifecycle` + controllable stream | ✅ | 同上 |
 | `controller.config.snapshot.distinguishes-slot-content` | 自定义名称、任一滑杆值、槽位位置、空槽或频道变化均产生不同 hash；缺失值补零与尾部零行裁剪保持稳定 | Domain | ✅ | `test/features/controller/data/controller_waveform_config_snapshot_test.dart` |
-| `controller.config.snapshot.round-trips-canonical-json` | 规范化快照经 canonical JSON 持久化和读回后 hash、通道和全部槽位内容保持不变 | Domain | ✅ | 同上 |
+| `controller.config.snapshot.ignores-waveform-identity-and-timestamps-in-hash` | 同一通道、槽位、名称和滑杆值仅改变 `waveformKey`、`createdAt` 或 `updatedAt` 时 hash 保持不变；这些本地/服务端元数据不得制造伪差异 | Domain | ✅ | 同上 |
+| `controller.config.snapshot.round-trips-canonical-json` | 规范化快照经 canonical JSON 持久化和读回后 hash、通道和全部槽位内容保持不变；waveform key 与创建/更新时间不参与一致性 hash | Domain | ✅ | 同上 |
 | `controller.config.check.same-hash-records-success-without-pending` | 远端与本地 hash 相同时，仅更新最近成功检查时间，不留下待确认快照 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.check.different-hash-persists-pending-snapshot` | hash 不同时按通道保存规范化远端快照、hash 与拉取时间，另一通道状态不受影响 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.pending.local-catch-up-clears-stale-snapshot` | 消费待确认快照时若本地已追平同一 hash，自动清除 stale pending；仍不同则保留 | Service + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
-| `controller.config.cloud-apply.commits-channel-atomically` | 使用云端时，目标通道的自定义波形引用、常用槽位和同步状态在同一事务提交后才可见 | Repository + SQLite failure trigger | ✅ | 同上 |
+| `controller.config.cloud-apply.commits-channel-atomically` | 使用云端时，目标通道的自定义波形引用、常用槽位和同步状态在同一事务提交后才可见；事务完成后本地规范化快照 hash 与远端 hash 收敛 | Repository + SQLite failure trigger | ✅ | 同上 |
 | `controller.config.cloud-apply.failure-rolls-back-channel` | 云端应用任一步写入失败时完整回滚；旧槽位、旧同步状态和未引用自定义波形保持不变 | Repository + SQLite failure trigger | ✅ | 同上 |
 | `controller.config.cloud-apply.rejects-custom-key-from-another-channel-before-write` | 远端 custom `waveformKey` 若已属于另一频道，应用前明确拒绝；不得依赖 SQLite 写入失败，两个频道的现有波形和槽位均保持不变。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.cloud-apply.rejects-custom-key-with-invalid-namespace-before-write` | 远端 custom `waveformKey` 不以 `custom:` 开头时，应用前明确拒绝；不得创建波形或改写槽位。 | Repository + 内存 Drift | ✅ | 同上 |
