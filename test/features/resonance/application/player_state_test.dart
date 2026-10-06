@@ -392,7 +392,38 @@ void main() {
     expect(playlist.currentPlaylist.currentItem!.entry, second);
     expect(audioPlayer.loadedEntries, [third, second]);
     expect(audioPlayer.playCalls, 1);
+    expect(audioPlayer.beginTransitionKeepAliveCalls, 1);
+    expect(audioPlayer.endTransitionKeepAliveCalls, 1);
   });
+
+  test(
+    'resonance.player.manual-next-keeps-session-alive-while-playing',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final audioPlayer = _FakeAudioPlayerService();
+      final playlist = PlaylistService();
+      final container = _container(
+        overrides: [
+          audioPlayerServiceProvider.overrideWithValue(audioPlayer),
+          playlistServiceProvider.overrideWithValue(playlist),
+        ],
+      );
+      final notifier = _activatePlayerSession(container);
+      final first = _entry(1);
+      final second = _entry(2);
+      playlist.playEntryFromCollection(first, [first, second]);
+      audioPlayer.emitPlaying(true);
+      await Future<void>.delayed(Duration.zero);
+      audioPlayer.resetCalls();
+
+      await notifier.next();
+
+      expect(audioPlayer.loadedEntries, [second]);
+      expect(audioPlayer.playCalls, 1);
+      expect(audioPlayer.beginTransitionKeepAliveCalls, 1);
+      expect(audioPlayer.endTransitionKeepAliveCalls, 1);
+    },
+  );
 
   test('resonance.player.clear-stops-and-resets', () async {
     SharedPreferences.setMockInitialValues({});
@@ -557,6 +588,8 @@ class _FakeAudioPlayerService extends AudioPlayerService {
   int playCalls = 0;
   int pauseCalls = 0;
   int stopCalls = 0;
+  int beginTransitionKeepAliveCalls = 0;
+  int endTransitionKeepAliveCalls = 0;
   final singleTrackLoopingValues = <bool>[];
 
   @override
@@ -611,6 +644,16 @@ class _FakeAudioPlayerService extends AudioPlayerService {
   }
 
   @override
+  Future<void> beginTransitionKeepAlive() async {
+    beginTransitionKeepAliveCalls++;
+  }
+
+  @override
+  void endTransitionKeepAlive() {
+    endTransitionKeepAliveCalls++;
+  }
+
+  @override
   Future<void> setSingleTrackLooping(bool enabled) async {
     singleTrackLoopingValues.add(enabled);
   }
@@ -633,6 +676,8 @@ class _FakeAudioPlayerService extends AudioPlayerService {
     playCalls = 0;
     pauseCalls = 0;
     stopCalls = 0;
+    beginTransitionKeepAliveCalls = 0;
+    endTransitionKeepAliveCalls = 0;
   }
 }
 

@@ -401,12 +401,22 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     if (advanced) {
       final entry = playlistSvc.currentPlaylist.currentItem?.entry;
       if (entry != null) {
-        await _loadEntry(
-          entry,
-          autoplay: shouldAutoplay,
-          skipValidation: fromAutoAdvance,
-          lease: lease,
-        );
+        if (fromAutoAdvance) {
+          // 曲终路径的调用方已经持有 keep-alive，避免嵌套结束时过早
+          // 清除保活标记。
+          await _loadEntry(
+            entry,
+            autoplay: true,
+            skipValidation: true,
+            lease: lease,
+          );
+        } else {
+          await _loadEntryWithTransitionKeepAlive(
+            entry,
+            autoplay: shouldAutoplay,
+            lease: lease,
+          );
+        }
       }
     }
   }
@@ -419,7 +429,11 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     if (playlistSvc.previous()) {
       final entry = playlistSvc.currentPlaylist.currentItem?.entry;
       if (entry != null) {
-        await _loadEntry(entry, autoplay: true, lease: lease);
+        await _loadEntryWithTransitionKeepAlive(
+          entry,
+          autoplay: true,
+          lease: lease,
+        );
       }
     }
   }
@@ -641,6 +655,39 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
       } finally {
         audioPlayer.endTransitionKeepAlive();
       }
+    }
+  }
+
+  /// Keeps Android's foreground media notification attached while a manually
+  /// requested track change replaces the underlying source. A paused manual
+  /// next does not need the temporary playing state.
+  Future<void> _loadEntryWithTransitionKeepAlive(
+    AudioEntry entry, {
+    required bool autoplay,
+    required SessionLease lease,
+    bool skipValidation = false,
+  }) async {
+    if (!autoplay) {
+      await _loadEntry(
+        entry,
+        autoplay: false,
+        lease: lease,
+        skipValidation: skipValidation,
+      );
+      return;
+    }
+
+    final audioPlayer = ref.read(audioPlayerServiceProvider);
+    await audioPlayer.beginTransitionKeepAlive();
+    try {
+      await _loadEntry(
+        entry,
+        autoplay: true,
+        lease: lease,
+        skipValidation: skipValidation,
+      );
+    } finally {
+      audioPlayer.endTransitionKeepAlive();
     }
   }
 
