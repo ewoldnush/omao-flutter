@@ -18,6 +18,7 @@ class LocalMusicScreen extends ConsumerWidget {
     return Scaffold(
       appBar: OmaoAppBar(
         title: '本地音乐',
+        backStyle: OmaoBackStyle.white,
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),

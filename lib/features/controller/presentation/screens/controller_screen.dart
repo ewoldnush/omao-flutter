@@ -10,6 +10,7 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/app_storage.dart';
 import '../../../../core/storage/user_storage_service.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_task_progress_dialog.dart';
 import '../../../../shared/widgets/omao_primary_button.dart';
@@ -362,13 +363,26 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       mode: appearanceMode,
       tokens: controllerTokens,
       child: Scaffold(
+        extendBodyBehindAppBar: true,
         body: Stack(
           children: [
             const ControllerPageBackground(),
             SafeArea(
               child: Column(
                 children: [
-                  _buildTopBar(context),
+                  OmaoAppBar(
+                    primary: false,
+                    title: '控制',
+                    backStyle: OmaoBackStyle.white,
+                    foregroundColor: Colors.white,
+                    titleTextStyle: TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    onBack: () => Navigator.of(context).maybePop(),
+                    semanticsIdentifier: 'controller.screen.back',
+                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
                     child: ControllerDeviceStatusCard(
@@ -679,58 +693,6 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
             ),
           ),
       ],
-    );
-  }
-
-  Widget _buildTopBar(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-      child: SizedBox(
-        height: 44,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Semantics(
-                button: true,
-                label: '返回',
-                identifier: 'controller.screen.back',
-                onTap: () => Navigator.of(context).maybePop(),
-                child: ExcludeSemantics(
-                  child: GestureDetector(
-                    onTap: () => Navigator.of(context).maybePop(),
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.24),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.chevron_left_rounded,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Semantics(
-              header: true,
-              child: const Text(
-                '控制',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 

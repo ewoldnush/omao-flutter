@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../application/providers/message_providers.dart';
 
 class MessageDetailScreen extends ConsumerWidget {
@@ -24,35 +24,25 @@ class MessageDetailScreen extends ConsumerWidget {
         const _MessageDetailBackdrop(),
         Scaffold(
           backgroundColor: Colors.transparent,
+          extendBodyBehindAppBar: true,
           body: SafeArea(
             bottom: false,
             child: Column(
               children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 2, 20, 14),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      SizedBox(
-                        height: 40,
-                        child: Center(
-                          child: Text(
-                            '消息',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w400,
-                              color: Colors.black,
-                              letterSpacing: 1.8,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: OmaoBackButton(),
-                      ),
-                    ],
+                OmaoAppBar(
+                  primary: false,
+                  titleWidget: Semantics(
+                    header: true,
+                    identifier: 'message.detail.title',
+                    child: const Text('消息'),
                   ),
+                  titleTextStyle: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w400,
+                    color: Colors.black,
+                    letterSpacing: 1.8,
+                  ),
+                  foregroundColor: Colors.black,
                 ),
                 Expanded(
                   child: messagesAsync.when(

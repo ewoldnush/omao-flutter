@@ -8,6 +8,15 @@ import 'omao_back_button.dart';
 /// The component owns the common AppBar geometry while allowing pages to
 /// provide a custom title widget (for example a marquee player title), a
 /// custom leading widget, and trailing actions.
+///
+/// Regular titles use [titleFontSize] (18px by default). A font size explicitly
+/// provided through [titleTextStyle] takes precedence over [titleFontSize].
+/// Titles default to black unless [titleTextStyle] or [foregroundColor]
+/// provides an explicit color.
+///
+/// Set [primary] to false when placing the bar inside a page layout instead of
+/// assigning it to [Scaffold.appBar]. The page can then reserve the system
+/// status-bar area with [SafeArea] and keep the bar and body in one Column.
 class OmaoAppBar extends StatelessWidget implements PreferredSizeWidget {
   const OmaoAppBar({
     super.key,
@@ -24,12 +33,14 @@ class OmaoAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.leadingWidth,
     this.backButtonSize = 40,
     this.titleHorizontalPadding = 8,
+    this.titleFontSize = 18,
     this.backgroundColor = Colors.transparent,
     this.foregroundColor,
     this.titleTextStyle,
     this.elevation = 0,
     this.scrolledUnderElevation = 0,
     this.centerTitle = true,
+    this.primary = true,
     this.semanticLabel,
     this.semanticsIdentifier,
   }) : assert(
@@ -50,12 +61,14 @@ class OmaoAppBar extends StatelessWidget implements PreferredSizeWidget {
   final double? leadingWidth;
   final double backButtonSize;
   final double titleHorizontalPadding;
+  final double titleFontSize;
   final Color backgroundColor;
   final Color? foregroundColor;
   final TextStyle? titleTextStyle;
   final double elevation;
   final double scrolledUnderElevation;
   final bool centerTitle;
+  final bool primary;
   final String? semanticLabel;
   final String? semanticsIdentifier;
 
@@ -86,15 +99,39 @@ class OmaoAppBar extends StatelessWidget implements PreferredSizeWidget {
     final content = titleWidget ?? (title == null ? null : Text(title!));
     if (content == null) return null;
 
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: titleHorizontalPadding),
-      child: content,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth =
+            constraints.hasBoundedWidth
+                ? constraints.maxWidth
+                : double.infinity;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: titleHorizontalPadding),
+            child: content,
+          ),
+        );
+      },
     );
   }
 
   Widget _withTopPadding(Widget child) {
     if (topPadding == 0) return child;
     return Padding(padding: EdgeInsets.only(top: topPadding), child: child);
+  }
+
+  TextStyle _resolvedTitleTextStyle(BuildContext context) {
+    final theme = Theme.of(context);
+    final themeTitleStyle =
+        theme.appBarTheme.titleTextStyle ?? theme.textTheme.titleLarge;
+    final mergedStyle = (themeTitleStyle ?? const TextStyle()).merge(
+      titleTextStyle,
+    );
+    return mergedStyle.copyWith(
+      fontSize: titleTextStyle?.fontSize ?? titleFontSize,
+      color: titleTextStyle?.color ?? foregroundColor ?? Colors.black,
+    );
   }
 
   @override
@@ -108,10 +145,11 @@ class OmaoAppBar extends StatelessWidget implements PreferredSizeWidget {
       automaticallyImplyLeading: false,
       backgroundColor: backgroundColor,
       foregroundColor: foregroundColor,
-      titleTextStyle: titleTextStyle,
+      titleTextStyle: _resolvedTitleTextStyle(context),
       elevation: elevation,
       scrolledUnderElevation: scrolledUnderElevation,
       centerTitle: centerTitle,
+      primary: primary,
       toolbarHeight: toolbarHeight + topPadding,
       titleSpacing: 0,
       leadingWidth: resolvedLeadingWidth,

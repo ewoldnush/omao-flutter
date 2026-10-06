@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_primary_button.dart';
 import '../../../story/application/services/story_entry_gate.dart';
 
@@ -17,17 +17,24 @@ class SensoryExplorationScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       backgroundColor: AppColors.background,
+      extendBodyBehindAppBar: true,
+      appBar: OmaoAppBar(
+        titleWidget: Semantics(
+          header: true,
+          identifier: 'exploration.title',
+          child: const Text('体感探索'),
+        ),
+        titleTextStyle: const TextStyle(
+          fontSize: 18,
+          height: 1.0,
+          color: Colors.black,
+        ),
+        foregroundColor: Colors.black,
+      ),
       body: Stack(
         fit: StackFit.expand,
         children: [
           const _ExplorationBackdrop(),
-          const Positioned(
-            top: 60,
-            left: 0,
-            right: 0,
-            height: 42,
-            child: _ExplorationHeader(),
-          ),
           Positioned.fill(
             child: _ExplorationCards(
               onResonanceTap: () => context.pushNamed(RouteNames.resonance),
@@ -44,35 +51,6 @@ class SensoryExplorationScreen extends ConsumerWidget {
     if (passed && context.mounted) {
       context.pushNamed(RouteNames.story);
     }
-  }
-}
-
-class _ExplorationHeader extends StatelessWidget {
-  const _ExplorationHeader();
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        const Positioned(
-          left: 20,
-          top: 1,
-          width: 40,
-          height: 40,
-          child: OmaoBackButton(),
-        ),
-        Center(
-          child: Semantics(
-            header: true,
-            identifier: 'exploration.title',
-            child: const Text(
-              '体感探索',
-              style: TextStyle(fontSize: 18, height: 1.0, color: Colors.black),
-            ),
-          ),
-        ),
-      ],
-    );
   }
 }
 

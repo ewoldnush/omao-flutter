@@ -10,12 +10,13 @@ import '../../../../core/error/omao_exception.dart';
 import '../../../../core/storage/app_storage.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/marquee_text.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../controller/application/providers/controller_connection_flow.dart';
@@ -23,6 +24,7 @@ import '../../application/providers/player_providers.dart';
 import '../../application/providers/signal_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
 import '../../domain/models/player_state.dart';
+import '../../domain/models/audio_entry.dart';
 import '../../domain/models/subtitle.dart';
 import '../widgets/play_setting_dialog.dart';
 import '../widgets/player_bottom_device_panel.dart';
@@ -158,69 +160,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       tokens: playerTokens,
       child: Scaffold(
         backgroundColor: playerTokens.scaffoldBackground,
+        extendBodyBehindAppBar: true,
+        appBar: _buildPlayerAppBar(
+          currentEntry: currentEntry,
+          playlistTitle: playlistTitle,
+          isDark: appearanceMode.isDark,
+        ),
         body: Stack(
           children: [
             _buildBackground(playerTokens),
             SafeArea(
               bottom: false,
               child: Padding(
-                padding: EdgeInsets.only(bottom: contentBottomPadding),
+                padding: EdgeInsets.only(
+                  top: kToolbarHeight,
+                  bottom: contentBottomPadding,
+                ),
                 child: Column(
                   children: [
-                    // Top bar — back button + title（与共鸣页顶栏间距一致）
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                      child: SizedBox(
-                        height: 40,
-                        child: Stack(
-                          children: [
-                            const Align(
-                              alignment: Alignment.centerLeft,
-                              child: OmaoBackButton(),
-                            ),
-                            if (_displayMode != 0)
-                              // 左右各留 48（40 返回键 + 8 间距），标题区屏幕居中且不压住返回键
-                              Positioned.fill(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 48,
-                                  ),
-                                  child: _buildStageTopMeta(
-                                    title: currentEntry?.title ?? '无播放',
-                                    artist:
-                                        (currentEntry?.artist
-                                                    ?.trim()
-                                                    .isNotEmpty ??
-                                                false)
-                                            ? currentEntry!.artist!
-                                            : 'Unknown Artist',
-                                  ),
-                                ),
-                              )
-                            else
-                              // Cover mode: collection name
-                              Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 48,
-                                  ),
-                                  child: Text(
-                                    playlistTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w400,
-                                      fontFamily: _collapsedTitleFontFamily,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
                     // Main content area — swipe left/right to switch modes
                     // Disable horizontal swipe in script mode (displayMode==2)
                     // to avoid conflicting with PDF scroll.
@@ -451,6 +408,42 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           ),
         ],
       ),
+    );
+  }
+
+  PreferredSizeWidget _buildPlayerAppBar({
+    required AudioEntry? currentEntry,
+    required String playlistTitle,
+    required bool isDark,
+  }) {
+    final title = currentEntry?.title ?? '无播放';
+    final artist =
+        (currentEntry?.artist?.trim().isNotEmpty ?? false)
+            ? currentEntry!.artist!
+            : 'Unknown Artist';
+
+    return OmaoAppBar(
+      titleWidget:
+          _displayMode == 0
+              ? Text(
+                playlistTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  fontFamily: _collapsedTitleFontFamily,
+                  color: Colors.white,
+                ),
+              )
+              : _buildStageTopMeta(
+                title: title,
+                artist: artist,
+                isDark: isDark,
+              ),
+      backStyle: OmaoBackStyle.white,
+      foregroundColor: isDark ? Colors.white : Colors.black,
+      backgroundColor: Colors.transparent,
     );
   }
 
@@ -727,16 +720,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return null;
   }
 
-  Widget _buildStageTopMeta({required String title, required String artist}) {
+  Widget _buildStageTopMeta({
+    required String title,
+    required String artist,
+    required bool isDark,
+  }) {
     var titleStyle = TextStyle(
       fontSize: 16,
       fontWeight: FontWeight.w500,
       height: 1.0,
       // color: Colors.black,
-      color:
-          AppStorage.isDarkOpen
-              ? Colors.white.withValues(alpha: 0.85)
-              : Colors.black,
+      color: isDark ? Colors.white.withValues(alpha: 0.85) : Colors.black,
     );
     final artistStyle = TextStyle(
       fontSize: 11,

@@ -170,6 +170,9 @@ core.storage.media-path.legacy-resolves
 | `shared.task-progress-dialog.non-cancellable` | `canCancel: false` 时不显示取消按键 | Widget | ✅ | `test/shared/widgets/omao_task_progress_dialog_test.dart` |
 | `shared.task-progress-dialog.cancellable` | 默认可取消模式保留取消入口并触发回调 | Widget | ✅ | 同上 |
 | `shared.task-progress-dialog.blocks-system-back-when-requested` | `blockBackNavigation: true` 时，系统返回键不得关闭处理中弹窗；仅任务句柄可关闭它 | Widget | ✅ | 同上 |
+| `shared.app-bar.primary-false.renders-internal-toolbar` | `OmaoAppBar(primary: false)` 放入页面 `Column` 时保留标题、返回键语义和 56px toolbar，不额外叠加系统状态栏 inset | Widget | ✅ | `test/shared/widgets/omao_app_bar_test.dart` |
+| `shared.app-bar.primary-true.keeps-scaffold-app-bar-contract` | 默认 `primary: true` 传给 `Scaffold.appBar` 时，返回键和标题仍正常渲染，并保留原有 `preferredSize` 与状态栏承载行为 | Widget | ✅ | 同上 |
+| `shared.app-bar.back-style.white-resolves-white-asset` | `OmaoBackStyle.white` 使用白色返回键资源，`OmaoBackStyle.dark` 使用深色返回键资源；两者均保留统一返回语义标识 | Widget/Asset | ✅ | 同上 |
 | `core.bluetooth.sender.idle-stops-timer` | `BleSignalSender` 收到 idle 信号后停止 200ms 定时发送；断连时 skip/stop 行为符合预期 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 | `core.network.session-heartbeat.starts-on-login` | 登录后启动 session 定时检查，登出后取消 timer，网络错误不触发强退 | Provider + fake API + 短间隔 override | ✅ | `test/core/network/session_heartbeat_test.dart` |
 --- 
@@ -703,6 +706,8 @@ core.storage.media-path.legacy-resolves
 | `message.list.empty-renders-empty-state` | 消息为空时展示空态，非空时不误展示空态 | Widget | ✅ | `test/features/message/message_list_test.dart` |
 | `message.mark-read.persists` | 单条消息标记已读后数据库记录和未读计数同步改变 | Repository + 内存 Drift | ✅ | `test/features/message/message_repository_test.dart` |
 | `message.mark-all.clears-unread-count` | 全部已读后所有行状态更新且未读计数归零，消息不被删除 | Repository + 内存 Drift | ✅ | 同上 |
+| `message.detail.internal-app-bar-keeps-background-fullscreen` | 消息详情背景从屏幕顶部铺满；页面内部 `OmaoAppBar` 位于正文上方，消息滚动区域紧贴其下方，不因重复 top padding 整体下移或溢出 | Widget | ✅ | `test/features/message/presentation/message_detail_screen_test.dart` |
+| `message.detail.back-and-title-keep-semantics` | 消息详情页迁移内部顶部栏后仍暴露 `message.detail.title` 和默认返回语义，正文滚动区域仍暴露 `message.detail.scroll` | Widget/Semantics | ✅ | 同上 |
 | `shared.top-banner-toast.replaces-active-banner` | 连续显示“旧提示”和“新提示”时，旧横幅立即消失，仅保留新横幅；随后消耗退场 timer，避免 widget 测试残留异步任务 | Widget | ✅ | `test/shared/widgets/top_banner_toast_test.dart` |
 | `loads-light-for-missing-or-invalid-stored-value` | 外观存储缺失或无效值时读取亮色模式 | Storage | ✅ | `test/core/theme/appearance/app_appearance_test.dart` |
 | `saves-and-loads-dark-mode` | 外观存储可写入并读回暗色模式 | Storage | ✅ | 同上 |
@@ -849,6 +854,8 @@ core.storage.media-path.legacy-resolves
 | `controller.waveform.no-config-disables-strength` | 页面没有任何配置波形时，传入禁用状态的强度控件为不可用语义，点击不得改变强度 | Widget | ✅ | 同上 |
 | `controller.connection.flow-disconnect-stops-output-and-keeps-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零、播放器停止；后台悬浮控制保持开启，并同步未连接状态 | Widget + Provider + fake BLE / 悬浮桥 | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.screen.selected-waveforms-resolve-to-their-slot-pages` | ControllerScreen 根据已选摇摆/震动波形及其常用槽位，分别自动展示第 3 页对应卡片，而非仅由卡片接收页码 | Widget + Provider | ✅ | 同上 |
+| `controller.screen.internal-app-bar-keeps-background-fullscreen` | 控制器主页背景从屏幕顶部铺满；内部白色 `OmaoAppBar` 位于业务卡片和波形内容上方，内容紧贴 toolbar 下方且不重复叠加顶部偏移 | Widget + Provider | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.first-connection.internal-app-bar-keeps-content-below-toolbar` | 首次连接页使用内部 `OmaoAppBar(primary: false)` 后，搜索/空设备内容位于顶部栏下方，返回语义和白色标题保持不变 | Widget + Provider | ✅ | `test/features/controller/presentation/first_connection_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.swing` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.vibration` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | 同上 |
 
@@ -1018,6 +1025,8 @@ core.storage.media-path.legacy-resolves
 | `resonance.collection.add-entry-idempotent` | 同一条目重复添加到同一合集不会产生重复关联 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.picker-membership-state` | 单条或批量选择添加时，已包含全部所选条目的合集 id 能被准确识别为不可选状态 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection-picker.all-entry-existing-membership-disabled` | 从“全部”条目的更多菜单进入“添加到合集”弹窗时，已包含该条目的合集显示“已添加”且语义为 disabled；未包含该条目的合集仍可选择并使“完成”可用。 | Widget + 内存 Drift | ✅ | `test/features/resonance/presentation/collection_picker_dialog_test.dart` |
+| `resonance.screen.tabs-stay-below-internal-app-bar` | 共鸣“全部/合集”标签页在内部 AppBar 下方正常排列；背景仍铺满屏幕，切换标签不产生重复顶部空白或布局溢出 | Widget + Provider | ✅ | `test/features/resonance/presentation/resonance_screen_layout_test.dart` |
+| `resonance.collection.detail-stays-below-internal-app-bar` | 合集内部详情页背景全屏，合集标题栏位于内容上方，合集头部和条目列表紧贴 toolbar 下方 | Widget + Provider | ✅ | 同上 |
 | `resonance.collection.batch-add-missing-only` | 从合集中批量添加时，已有条目与未添加条目状态正确，最终只补齐缺失条目 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.remove-preserves-entry-data` | 从合集移除条目不影响条目存储、全部列表及其他合集中的关联 | Repository + 内存 Drift | ✅ | 同上 |
 | `resonance.collection.delete-cleans-links` | 删除合集只删除合集及交叉关联，不误删音声实体 | Repository + 内存 Drift | ✅ | 同上 |
@@ -1122,6 +1131,8 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 | 所需数据 |
 |---|---|---|---|---|---|
 | `resonance.import.entry-only-in-all` | “全部”页显示导入入口，合集页不显示；系统文件选择与完整导入链路由 Patrol 覆盖 | Widget | ✅ | `test/features/resonance/presentation/import_entry_test.dart` | 无 |
+| `resonance.import.internal-app-bar-keeps-content-below-toolbar` | 资源导入页背景全屏，内部 AppBar 位于导入预览/错误提示上方，正文不再通过重复 top padding 被整体推下 | Widget + Provider | ✅ | `test/features/resonance/presentation/import_screen_test.dart` | 无 |
+| `resonance.import.top-bar.renders-white-title-and-help-action` | 资源导入页标题保持白色，右侧操作使用帮助按钮资源并保留可操作语义；搜索状态和取消操作不受影响 | Widget | ✅ | 同上 | 无 |
 | `resonance.import.title.deduplicates-sequentially` | 导入文件名去掉扩展名后作为条目名；已有同名、同名1、同名2 时，新条目按十进制连续命名为同名3 | Service + 内存 Drift | ✅ | `test/features/resonance/application/import_persistence_test.dart` | 无 |
 | `resonance.import.preview.rejects-duplicate-basename` | 同一次普通文件选择出现来自不同目录的同 basename 时，拒绝并给出稳定错误，避免资源自动匹配歧义 | Service + 临时文件 | ✅ | `test/features/resonance/application/import_service_test.dart` | 无 |
 | `resonance.import.preview.selection-count-displays` | 勾选、取消、全选和反选后，预览页“已选 x/y”始终正确；不支持文件不计入 | Widget + fake ImportState | ✅ | `test/features/resonance/presentation/import_preview_view_test.dart` | 无 |

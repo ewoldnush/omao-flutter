@@ -9,8 +9,8 @@ class AppIcons {
 
   // Navigation
   static const arrowLeft = '$_base/arrow-left.svg';
-  static const backButtonDark = '$_base/back_button_dark.svg';
-  static const backButtonWhite = '$_base/back_button_white.svg';
+  static const backButtonDark = '$_base/button_back_dark.svg';
+  static const backButtonWhite = '$_base/button_back_white.svg';
   static const arrowRight = '$_base/arrow-right.svg';
 
   // Actions
@@ -19,6 +19,7 @@ class AppIcons {
   static const close = '$_base/close.svg';
   static const close2 = '$_base/close2.svg';
   static const search01 = '$_base/search-01.svg';
+  static const buttonHelp = '$_base/button_help.svg';
   static const help = '$_base/help_2.svg';
   static const arrowRotateLeft01 = '$_base/arrow-rotate-left-01.svg';
 
@@ -32,6 +33,7 @@ class AppIcons {
   static const refresh1 = '$_base/refresh-1.svg';
   static const refresh2 = '$_base/refresh-2.svg';
   static const playlist = '$_base/Playlist.svg';
+
   /// 迷你播放栏播放列表按钮（含圆底，保留 SVG 原色）。
   static const playlistMini = '$_base/ButtonPlayList.svg';
   static const note = '$_base/note.svg';

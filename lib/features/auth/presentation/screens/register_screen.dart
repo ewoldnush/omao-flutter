@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/route_names.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/auth_providers.dart';
 import '../../domain/models/auth_exception.dart';
@@ -96,6 +97,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     return AuthBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
+        extendBodyBehindAppBar: true,
+        appBar: const OmaoAppBar(backgroundColor: Colors.transparent),
         body: LayoutBuilder(
           builder: (context, constraints) {
             return SingleChildScrollView(
@@ -103,12 +106,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
                 child: SafeArea(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
+                    padding: const EdgeInsets.fromLTRB(
+                      20,
+                      kToolbarHeight,
+                      20,
+                      22,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const AuthBackButton(),
-                        const SizedBox(height: 76),
+                        const SizedBox(height: 72),
                         const Padding(
                           padding: EdgeInsets.symmetric(horizontal: 10),
                           child: AuthTitleBlock(
@@ -126,7 +133,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 controller: _phoneController,
                                 hintText: '请输入手机号码',
                                 leadingText: '+86 |',
-                                semanticsIdentifier: 'auth.register.phone-field',
+                                semanticsIdentifier:
+                                    'auth.register.phone-field',
                                 textStyle: AuthFonts.chineseTextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w400,

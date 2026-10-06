@@ -8,7 +8,7 @@ import '../../../../core/error/omao_exception.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/collection_providers.dart';
 import '../../application/providers/player_providers.dart';
@@ -54,6 +54,7 @@ class CollectionDetailScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       resizeToAvoidBottomInset: false,
+      extendBodyBehindAppBar: true,
       body: Stack(
         children: [
           // Layered background (same as resonance_screen)
@@ -130,80 +131,81 @@ class CollectionDetailScreen extends ConsumerWidget {
           ),
           SafeArea(
             bottom: false,
-            child: MiniPlayerListChrome(
-              // 合集页无暗色：遮罩与空闲小播放器条保持亮色。
-              forceLightAppearance: true,
-              onPlayerTap: () => context.pushNamed(RouteNames.resonancePlayer),
-              onPlaylistTap: () => _showPlaylist(context),
-              child: Column(
-                children: [
-                  _buildAppBar(context, ref, collection),
-                  if (collection != null)
-                    _buildCollectionHeader(context, ref, collection),
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [
-                            const Color(0xFFEAEAEA).withValues(alpha: 0.3),
-                            const Color(0xFFE5DCE8).withValues(alpha: 0.3),
-                          ],
-                        ),
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(30),
-                        ),
-                      ),
-                      child: MiniPlayerListViewport(
-                        child: entriesAsync.when(
-                          data:
-                              (entries) => _buildEntryList(
-                                context,
-                                ref,
-                                entries,
-                                collection,
-                              ),
-                          loading:
-                              () => const Center(
-                                child: CircularProgressIndicator(),
-                              ),
-                          error: (e, _) => Center(child: Text('Error: $e')),
-                        ),
+            child: Column(
+              children: [
+                OmaoAppBar(
+                  primary: false,
+                  titleWidget: Semantics(
+                    header: true,
+                    child: Text(
+                      '合集',
+                      style: TextStyle(
+                        fontSize: _fs(context, 18),
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
                       ),
                     ),
                   ),
-                ],
-              ),
+                  backStyle: OmaoBackStyle.white,
+                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.transparent,
+                ),
+                Expanded(
+                  child: MiniPlayerListChrome(
+                    // 合集页无暗色：遮罩与空闲播放条保持亮色。
+                    forceLightAppearance: true,
+                    onPlayerTap:
+                        () => context.pushNamed(RouteNames.resonancePlayer),
+                    onPlaylistTap: () => _showPlaylist(context),
+                    child: Column(
+                      children: [
+                        if (collection != null)
+                          _buildCollectionHeader(context, ref, collection),
+                        Expanded(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.bottomCenter,
+                                end: Alignment.topCenter,
+                                colors: [
+                                  const Color(
+                                    0xFFEAEAEA,
+                                  ).withValues(alpha: 0.3),
+                                  const Color(
+                                    0xFFE5DCE8,
+                                  ).withValues(alpha: 0.3),
+                                ],
+                              ),
+                              borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(30),
+                              ),
+                            ),
+                            child: MiniPlayerListViewport(
+                              child: entriesAsync.when(
+                                data:
+                                    (entries) => _buildEntryList(
+                                      context,
+                                      ref,
+                                      entries,
+                                      collection,
+                                    ),
+                                loading:
+                                    () => const Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                error:
+                                    (e, _) => Center(child: Text('Error: $e')),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAppBar(
-    BuildContext context,
-    WidgetRef ref,
-    AudioCollection? collection,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: Row(
-        children: [
-          const OmaoBackButton(),
-          Expanded(
-            child: Text(
-              '合集',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: _fs(context, 18),
-                fontWeight: FontWeight.w600,
-                color: Colors.white,
-              ),
-            ),
-          ),
-          const SizedBox(width: 48), // Balance for the back button
         ],
       ),
     );

@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/router/route_names.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/auth_providers.dart';
 import '../../domain/models/auth_exception.dart';
@@ -70,8 +71,12 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
     setState(() => _isLoading = true);
     try {
       // Step 1: 注册并认证，但不更新 auth state（避免 GoRouter 跳转导致页面卸载）
-      AppLogger().info('[SetupPassword] calling registerOnly: phone=${widget.phone}, codeLen=${widget.code.length}');
-      final user = await ref.read(authNotifierProvider.notifier).registerOnly(
+      AppLogger().info(
+        '[SetupPassword] calling registerOnly: phone=${widget.phone}, codeLen=${widget.code.length}',
+      );
+      final user = await ref
+          .read(authNotifierProvider.notifier)
+          .registerOnly(
             phone: widget.phone,
             code: widget.code,
             password: _passwordController.text,
@@ -81,25 +86,35 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
       // Step 2: 设置用户名（非致命错误不阻断流程）
       AppLogger().info('[SetupPassword] calling updateNickname: $username');
       try {
-        await ref.read(profileNotifierProvider.notifier).updateNickname(username);
+        await ref
+            .read(profileNotifierProvider.notifier)
+            .updateNickname(username);
         AppLogger().info('[SetupPassword] updateNickname succeeded');
       } catch (e) {
-        AppLogger().warning('[SetupPassword] updateNickname failed (non-fatal): $e');
+        AppLogger().warning(
+          '[SetupPassword] updateNickname failed (non-fatal): $e',
+        );
       }
 
       // Step 3: 设置头像（非致命错误不阻断流程）
       if (_avatarPath != null) {
         AppLogger().info('[SetupPassword] calling updateAvatar: $_avatarPath');
         try {
-          await ref.read(profileNotifierProvider.notifier).updateAvatar(_avatarPath!);
+          await ref
+              .read(profileNotifierProvider.notifier)
+              .updateAvatar(_avatarPath!);
           AppLogger().info('[SetupPassword] updateAvatar succeeded');
         } catch (e) {
-          AppLogger().warning('[SetupPassword] updateAvatar failed (non-fatal): $e');
+          AppLogger().warning(
+            '[SetupPassword] updateAvatar failed (non-fatal): $e',
+          );
         }
       }
 
       // Step 4: 全部完成后，设置 auth state 触发 GoRouter 跳转首页
-      AppLogger().info('[SetupPassword] finalizing registration, navigating to home');
+      AppLogger().info(
+        '[SetupPassword] finalizing registration, navigating to home',
+      );
       final finalUser = user.copyWith(nickname: username);
       ref.read(authNotifierProvider.notifier).finalizeRegistration(finalUser);
 
@@ -107,12 +122,18 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
         context.goNamed(RouteNames.home);
       }
     } catch (e, stackTrace) {
-      AppLogger().error('[SetupPassword] submit failed', error: e, stackTrace: stackTrace);
+      AppLogger().error(
+        '[SetupPassword] submit failed',
+        error: e,
+        stackTrace: stackTrace,
+      );
       if (mounted) {
         TopBannerToast.show(
           context,
           message:
-              e is AuthException ? e.displayMessage : '注册失败：${e is Exception ? e.toString().replaceFirst('Exception: ', '') : '请重试'}',
+              e is AuthException
+                  ? e.displayMessage
+                  : '注册失败：${e is Exception ? e.toString().replaceFirst('Exception: ', '') : '请重试'}',
         );
       }
     } finally {
@@ -127,14 +148,15 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
     return AuthBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
+        extendBodyBehindAppBar: true,
+        appBar: const OmaoAppBar(backgroundColor: Colors.transparent),
         body: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            padding: const EdgeInsets.fromLTRB(20, kToolbarHeight, 20, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                AuthBackButton(onTap: () => Navigator.of(context).pop()),
-                const SizedBox(height: 88),
+                const SizedBox(height: 84),
                 Center(
                   child: _SetupAvatar(
                     avatarPath: _avatarPath,
@@ -195,7 +217,7 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
                         onChanged: (_) => setState(() {}),
                       ),
                       const SizedBox(height: 34),
-                              OmaoPrimaryButton(
+                      OmaoPrimaryButton(
                         label: '完成',
                         loading: _isLoading,
                         semanticsIdentifier: 'auth.setup-password.submit',

@@ -8,6 +8,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/network/interceptors/auth_interceptor.dart';
 import '../../../../core/router/route_names.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../domain/models/auth_exception.dart';
 import '../widgets/auth_chrome.dart';
@@ -107,14 +108,15 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     return AuthBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
+        extendBodyBehindAppBar: true,
+        appBar: const OmaoAppBar(backgroundColor: Colors.transparent),
         body: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            padding: const EdgeInsets.fromLTRB(20, kToolbarHeight, 20, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                AuthBackButton(onTap: () => Navigator.of(context).pop()),
-                const SizedBox(height: 76),
+                const SizedBox(height: 72),
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 10),
                   child: AuthPageTitle(title: '重置密码', subtitle: 'Password'),

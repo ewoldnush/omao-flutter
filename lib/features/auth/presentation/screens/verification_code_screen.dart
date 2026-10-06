@@ -10,6 +10,7 @@ import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/network/interceptors/auth_interceptor.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/pin_code_input.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/auth_providers.dart';
@@ -291,6 +292,8 @@ class _VerificationCodeScreenState
     return AuthBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
+        extendBodyBehindAppBar: true,
+        appBar: const OmaoAppBar(backgroundColor: Colors.transparent),
         body: LayoutBuilder(
           builder: (context, constraints) {
             return SingleChildScrollView(
@@ -299,12 +302,16 @@ class _VerificationCodeScreenState
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
                 child: SafeArea(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                    padding: const EdgeInsets.fromLTRB(
+                      20,
+                      kToolbarHeight,
+                      20,
+                      24,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const AuthBackButton(),
-                        const SizedBox(height: 76),
+                        const SizedBox(height: 72),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           child: AuthTitleBlock(

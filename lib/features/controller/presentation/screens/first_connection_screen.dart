@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
@@ -135,13 +136,26 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
       mode: appearanceMode,
       tokens: controllerTokens,
       child: Scaffold(
+        extendBodyBehindAppBar: true,
         body: Stack(
           children: [
             const ControllerPageBackground(),
             SafeArea(
               child: Column(
                 children: [
-                  _buildTopBar(context),
+                  OmaoAppBar(
+                    primary: false,
+                    title: '控制',
+                    backStyle: OmaoBackStyle.white,
+                    foregroundColor: Colors.white,
+                    titleTextStyle: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    onBack: _handleBackTap,
+                    semanticsIdentifier: 'controller.first-connection.back',
+                  ),
                   Expanded(
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 250),
@@ -156,58 +170,6 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
                     child: _buildShopEntry(),
                   ),
                 ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTopBar(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-      child: SizedBox(
-        height: 44,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Semantics(
-                button: true,
-                label: '返回',
-                identifier: 'controller.first-connection.back',
-                onTap: _handleBackTap,
-                child: ExcludeSemantics(
-                  child: GestureDetector(
-                    onTap: _handleBackTap,
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.24),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.chevron_left_rounded,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Semantics(
-              header: true,
-              child: const Text(
-                '控制',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w500,
-                ),
               ),
             ),
           ],

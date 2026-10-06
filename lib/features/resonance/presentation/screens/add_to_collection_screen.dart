@@ -41,6 +41,7 @@ class _AddToCollectionScreenState extends ConsumerState<AddToCollectionScreen> {
     return Scaffold(
       appBar: OmaoAppBar(
         title: '添加音频',
+        backStyle: OmaoBackStyle.white,
         actions: [
           TextButton(
             onPressed:

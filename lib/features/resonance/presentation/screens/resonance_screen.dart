@@ -10,7 +10,7 @@ import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../../../shared/widgets/pressable_scale.dart';
@@ -32,12 +32,6 @@ import '../widgets/mini_player_list_chrome.dart';
 import '../widgets/sort_bottom_sheet.dart';
 import 'playlist_screen.dart';
 
-/// MiniPlayer 距屏幕底部的间距：安全区域 + 至少 12px，防止在部分机型上完全贴底。
-double _miniPlayerBottomInset(BuildContext context) {
-  final safeBottom = MediaQuery.of(context).padding.bottom;
-  return safeBottom < 45 ? 45 : safeBottom;
-}
-
 /// 点击首页沉浸播放 进入该页面，共鸣页面，全部，合集及底部小播放器
 class ResonanceScreen extends ConsumerWidget {
   const ResonanceScreen({super.key});
@@ -55,217 +49,229 @@ class ResonanceScreen extends ConsumerWidget {
         child: Scaffold(
           backgroundColor: playerTokens.scaffoldBackground,
           resizeToAvoidBottomInset: false,
+          extendBodyBehindAppBar: true,
           body: Stack(
             children: [
-              _buildBackground(playerTokens),
-              // Main content
+              Positioned.fill(child: _buildBackground(playerTokens)),
               SafeArea(
                 bottom: false,
-                child: MiniPlayerListChrome(
-                  onPlayerTap:
-                      () => context.pushNamed(RouteNames.resonancePlayer),
-                  onPlaylistTap: () => _showPlaylist(context),
-                  child: Column(
-                    children: [
-                      _buildAppBar(context, ref),
-                      const SizedBox(height: 4),
-                      Expanded(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.bottomCenter,
-                              end: Alignment.topCenter,
-                              colors: [
-                                playerTokens.resonanceContentGradientBottom
-                                    .withValues(alpha: 0.2),
-                                playerTokens.resonanceContentGradientTop
-                                    .withValues(alpha: 0.2),
+                child: Column(
+                  children: [
+                    _buildAppBar(context, ref),
+                    Expanded(
+                      child: MiniPlayerListChrome(
+                        onPlayerTap:
+                            () => context.pushNamed(RouteNames.resonancePlayer),
+                        onPlaylistTap: () => _showPlaylist(context),
+                        child: Column(
+                          children: [
+                            const SizedBox(height: 4),
+                            Expanded(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.bottomCenter,
+                                    end: Alignment.topCenter,
+                                    colors: [
+                                      playerTokens
+                                          .resonanceContentGradientBottom
+                                          .withValues(alpha: 0.2),
+                                      playerTokens.resonanceContentGradientTop
+                                          .withValues(alpha: 0.2),
 
-                                // const Color(0xFFA695B4).withValues(alpha: 0.3),
-                                // const Color(0xFF181818).withValues(alpha: 0.3),
-                              ],
-                            ),
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(30),
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              _buildTabBar(),
-                              Expanded(
-                                child: Builder(
-                                  builder: (context) {
-                                    final tabController =
-                                        DefaultTabController.of(context);
-                                    return AnimatedBuilder(
-                                      animation: tabController,
-                                      builder: (context, _) {
-                                        final currentIndex =
-                                            tabController.index;
-                                        return MiniPlayerListViewport(
-                                          child: AnimatedSwitcher(
-                                            duration: const Duration(
-                                              milliseconds: 220,
-                                            ),
-                                            switchInCurve: Curves.easeOutCubic,
-                                            switchOutCurve: Curves.easeInCubic,
-                                            child:
-                                                currentIndex == 0
-                                                    ? const KeyedSubtree(
-                                                      key: ValueKey('all'),
-                                                      child: _AllEntriesTab(),
-                                                    )
-                                                    : const KeyedSubtree(
-                                                      key: ValueKey(
-                                                        'collections',
-                                                      ),
-                                                      child: _CollectionsTab(),
-                                                    ),
-                                          ),
-                                        );
-                                      },
-                                    );
-                                  },
+                                      // const Color(0xFFA695B4).withValues(alpha: 0.3),
+                                      // const Color(0xFF181818).withValues(alpha: 0.3),
+                                    ],
+                                  ),
+                                  borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(30),
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    _buildTabBar(),
+                                    Expanded(
+                                      child: Builder(
+                                        builder: (context) {
+                                          final tabController =
+                                              DefaultTabController.of(context);
+                                          return AnimatedBuilder(
+                                            animation: tabController,
+                                            builder: (context, _) {
+                                              final currentIndex =
+                                                  tabController.index;
+                                              return MiniPlayerListViewport(
+                                                child: AnimatedSwitcher(
+                                                  duration: const Duration(
+                                                    milliseconds: 220,
+                                                  ),
+                                                  switchInCurve:
+                                                      Curves.easeOutCubic,
+                                                  switchOutCurve:
+                                                      Curves.easeInCubic,
+                                                  child:
+                                                      currentIndex == 0
+                                                          ? const KeyedSubtree(
+                                                            key: ValueKey(
+                                                              'all',
+                                                            ),
+                                                            child:
+                                                                _AllEntriesTab(),
+                                                          )
+                                                          : const KeyedSubtree(
+                                                            key: ValueKey(
+                                                              'collections',
+                                                            ),
+                                                            child:
+                                                                _CollectionsTab(),
+                                                          ),
+                                                ),
+                                              );
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-
-                // TODO 这里需要处理合并后的冲突，暗色模式显示可能会有问题
-                // child: Stack(
-                //   children: [
-                //     Column(
-                //       children: [
-                //         _buildAppBar(context, ref),
-                //         const SizedBox(height: 4),
-                //         Expanded(
-                //           child: Container(
-                //             decoration: BoxDecoration(
-                //               gradient: LinearGradient(
-                //                 begin: Alignment.bottomCenter,
-                //                 end: Alignment.topCenter,
-                //                 colors: [
-                //                   playerTokens.resonanceContentGradientBottom.withValues(alpha: 0.2),//这里暗色模式背景为顶部 #A695B4、底部#181818
-                //                   playerTokens.resonanceContentGradientTop.withValues(alpha: 0.2),
-                //
-                //                   // const Color(0xFFA695B4).withValues(alpha: 0.3),
-                //                   // const Color(0xFF181818).withValues(alpha: 0.3),
-                //                 ],
-                //               ),
-                //               borderRadius: const BorderRadius.vertical(
-                //                 top: Radius.circular(30),
-                //               ),
-                //             ),
-                //             child: Column(
-                //               children: [
-                //                 _buildTabBar(),
-                //                 Expanded(
-                //                   child: Builder(
-                //                     builder: (context) {
-                //                       final tabController =
-                //                       DefaultTabController.of(context);
-                //                       return AnimatedBuilder(
-                //                         animation: tabController,
-                //                         builder: (context, _) {
-                //                           final currentIndex =
-                //                               tabController.index;
-                //                           return Padding(
-                //                             padding: EdgeInsets.only(
-                //                               // 列表底部要同时避开 MiniPlayer 与其上方渐隐遮罩，避免最后一项被压住。
-                //                               bottom:
-                //                               85 +
-                //                                   _miniPlayerBottomInset(
-                //                                     context,
-                //                                   ) +
-                //                                   44,
-                //                             ),
-                //                             child: AnimatedSwitcher(
-                //                               duration: const Duration(
-                //                                 milliseconds: 220,
-                //                               ),
-                //                               switchInCurve: Curves.easeOutCubic,
-                //                               switchOutCurve: Curves.easeInCubic,
-                //                               child:
-                //                               currentIndex == 0
-                //                                   ? const KeyedSubtree(
-                //                                 key: ValueKey('all'),
-                //                                 child: _AllEntriesTab(),
-                //                               )
-                //                                   : const KeyedSubtree(
-                //                                 key: ValueKey(
-                //                                   'collections',
-                //                                 ),
-                //                                 child: _CollectionsTab(),
-                //                               ),
-                //                             ),
-                //                           );
-                //                         },
-                //                       );
-                //                     },
-                //                   ),
-                //                 ),
-                //               ],
-                //             ),
-                //           ),
-                //         ),
-                //       ],
-                //     ),
-                //     // Fade mask above mini player — Figma: 79px, #EAEAEA 0→1 at 54%
-                //     Builder(// 这里需要适配暗色模式，底部小播放器上面的样色值 修改为44 同步上面EdgeInsets.only 44
-                //       builder: (context) {
-                //         final bottomInset = _miniPlayerBottomInset(context);
-                //         final fadeMaskColor =
-                //             context.playerAppearanceTokens.miniPlayerFadeMaskColor;
-                //         return Positioned(
-                //           left: 0,
-                //           right: 0,
-                //           bottom: 85 + bottomInset,
-                //           height: 44,
-                //           child: IgnorePointer(
-                //             child: DecoratedBox(
-                //               decoration: BoxDecoration(
-                //                 color: fadeMaskColor.withValues(alpha: 0.1),
-                //                 // gradient: LinearGradient(
-                //                 //   begin: Alignment.topCenter,
-                //                 //   end: Alignment.bottomCenter,
-                //                 //   colors: [// 这里需要适配暗色模式，色值为181818
-                //                 //     fadeMaskColor.withValues(alpha: 0),
-                //                 //     fadeMaskColor,
-                //                 //     fadeMaskColor,
-                //                 //     // const Color(0xFF181818),
-                //                 //   ],
-                //                 //   stops: const [0.0, 0.54, 1.0],
-                //                 // ),
-                //               ),
-                //             ),
-                //           ),
-                //         );
-                //       },
-                //     ),
-                //     // Mini player bar
-                //     Positioned(
-                //       left: 0,
-                //       right: 0,
-                //       bottom: 0,
-                //       child: Padding(
-                //         padding: EdgeInsets.only(
-                //           bottom: _miniPlayerBottomInset(context),
-                //         ),
-                //         child: MiniPlayerBar(
-                //           onTap:
-                //               () => context.pushNamed(RouteNames.resonancePlayer),
-                //           onPlaylistTap: () => _showPlaylist(context),
-                //         ),
-                //       ),
-                //     ),
-                //   ],
-                // ),
               ),
+              // TODO 这里需要处理合并后的冲突，暗色模式显示可能会有问题
+              // child: Stack(
+              //   children: [
+              //     Column(
+              //       children: [
+              //         _buildAppBar(context, ref),
+              //         const SizedBox(height: 4),
+              //         Expanded(
+              //           child: Container(
+              //             decoration: BoxDecoration(
+              //               gradient: LinearGradient(
+              //                 begin: Alignment.bottomCenter,
+              //                 end: Alignment.topCenter,
+              //                 colors: [
+              //                   playerTokens.resonanceContentGradientBottom.withValues(alpha: 0.2),//这里暗色模式背景为顶部 #A695B4、底部#181818
+              //                   playerTokens.resonanceContentGradientTop.withValues(alpha: 0.2),
+              //
+              //                   // const Color(0xFFA695B4).withValues(alpha: 0.3),
+              //                   // const Color(0xFF181818).withValues(alpha: 0.3),
+              //                 ],
+              //               ),
+              //               borderRadius: const BorderRadius.vertical(
+              //                 top: Radius.circular(30),
+              //               ),
+              //             ),
+              //             child: Column(
+              //               children: [
+              //                 _buildTabBar(),
+              //                 Expanded(
+              //                   child: Builder(
+              //                     builder: (context) {
+              //                       final tabController =
+              //                       DefaultTabController.of(context);
+              //                       return AnimatedBuilder(
+              //                         animation: tabController,
+              //                         builder: (context, _) {
+              //                           final currentIndex =
+              //                               tabController.index;
+              //                           return Padding(
+              //                             padding: EdgeInsets.only(
+              //                               // 列表底部要同时避开 MiniPlayer 与其上方渐隐遮罩，避免最后一项被压住。
+              //                               bottom:
+              //                               85 +
+              //                                   _miniPlayerBottomInset(
+              //                                     context,
+              //                                   ) +
+              //                                   44,
+              //                             ),
+              //                             child: AnimatedSwitcher(
+              //                               duration: const Duration(
+              //                                 milliseconds: 220,
+              //                               ),
+              //                               switchInCurve: Curves.easeOutCubic,
+              //                               switchOutCurve: Curves.easeInCubic,
+              //                               child:
+              //                               currentIndex == 0
+              //                                   ? const KeyedSubtree(
+              //                                 key: ValueKey('all'),
+              //                                 child: _AllEntriesTab(),
+              //                               )
+              //                                   : const KeyedSubtree(
+              //                                 key: ValueKey(
+              //                                   'collections',
+              //                                 ),
+              //                                 child: _CollectionsTab(),
+              //                               ),
+              //                             ),
+              //                           );
+              //                         },
+              //                       );
+              //                     },
+              //                   ),
+              //                 ),
+              //               ],
+              //             ),
+              //           ),
+              //         ),
+              //       ],
+              //     ),
+              //     // Fade mask above mini player — Figma: 79px, #EAEAEA 0→1 at 54%
+              //     Builder(// 这里需要适配暗色模式，底部小播放器上面的样色值 修改为44 同步上面EdgeInsets.only 44
+              //       builder: (context) {
+              //         final bottomInset = _miniPlayerBottomInset(context);
+              //         final fadeMaskColor =
+              //             context.playerAppearanceTokens.miniPlayerFadeMaskColor;
+              //         return Positioned(
+              //           left: 0,
+              //           right: 0,
+              //           bottom: 85 + bottomInset,
+              //           height: 44,
+              //           child: IgnorePointer(
+              //             child: DecoratedBox(
+              //               decoration: BoxDecoration(
+              //                 color: fadeMaskColor.withValues(alpha: 0.1),
+              //                 // gradient: LinearGradient(
+              //                 //   begin: Alignment.topCenter,
+              //                 //   end: Alignment.bottomCenter,
+              //                 //   colors: [// 这里需要适配暗色模式，色值为181818
+              //                 //     fadeMaskColor.withValues(alpha: 0),
+              //                 //     fadeMaskColor,
+              //                 //     fadeMaskColor,
+              //                 //     // const Color(0xFF181818),
+              //                 //   ],
+              //                 //   stops: const [0.0, 0.54, 1.0],
+              //                 // ),
+              //               ),
+              //             ),
+              //           ),
+              //         );
+              //       },
+              //     ),
+              //     // Mini player bar
+              //     Positioned(
+              //       left: 0,
+              //       right: 0,
+              //       bottom: 0,
+              //       child: Padding(
+              //         padding: EdgeInsets.only(
+              //           bottom: _miniPlayerBottomInset(context),
+              //         ),
+              //         child: MiniPlayerBar(
+              //           onTap:
+              //               () => context.pushNamed(RouteNames.resonancePlayer),
+              //           onPlaylistTap: () => _showPlaylist(context),
+              //         ),
+              //       ),
+              //     ),
+              //   ],
+              // ),
             ],
           ),
         ),
@@ -317,51 +323,50 @@ class ResonanceScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildAppBar(BuildContext context, WidgetRef ref) {
-    return Builder(
-      builder: (context) {
-        final tabController = DefaultTabController.of(context);
-        return AnimatedBuilder(
-          animation: tabController,
-          builder: (context, _) {
-            final showImport = tabController.index == 0;
-            return Padding(
-              // 顶部导航间距直接向控制页靠拢，避免返回按钮和状态栏贴得过近。
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-              child: Row(
-                children: [
-                  const OmaoBackButton(),
-                  const Expanded(
-                    child: Text(
-                      '共鸣',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w400,
-                        color: Colors.white,
-                        letterSpacing: 1.8,
-                      ),
-                    ),
-                  ),
-                  if (showImport)
-                    _CircleButton(
-                      onTap: () => _onImportTap(context, ref),
-                      semanticLabel: '导入',
-                      semanticsIdentifier: 'resonance.import.entry',
-                      child: AppIcons.icon(
-                        AppIcons.importIcon,
-                        size: 20,
-                        color: Colors.white,
-                      ),
-                    )
-                  else
-                    const SizedBox(width: 40),
-                ],
-              ),
-            );
-          },
-        );
-      },
+  PreferredSizeWidget _buildAppBar(BuildContext context, WidgetRef ref) {
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(kToolbarHeight),
+      child: Builder(
+        builder: (context) {
+          final tabController = DefaultTabController.of(context);
+          return AnimatedBuilder(
+            animation: tabController,
+            builder: (context, _) {
+              final showImport = tabController.index == 0;
+              return OmaoAppBar(
+                title: '共鸣',
+                primary: false,
+                backStyle: OmaoBackStyle.white,
+                foregroundColor: Colors.white,
+                titleTextStyle: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w400,
+                  color: Colors.white,
+                  letterSpacing: 1.8,
+                ),
+                actions:
+                    showImport
+                        ? [
+                          Padding(
+                            padding: const EdgeInsets.only(right: 20),
+                            child: _CircleButton(
+                              onTap: () => _onImportTap(context, ref),
+                              semanticLabel: '导入',
+                              semanticsIdentifier: 'resonance.import.entry',
+                              child: AppIcons.icon(
+                                AppIcons.importIcon,
+                                size: 20,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ]
+                        : const [],
+              );
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -844,10 +849,7 @@ Future<void> _playEntry(
   try {
     await ref
         .read(playerStateNotifierProvider.notifier)
-        .playAllEntry(
-          entry,
-          playlistTitle: playlistTitle,
-        );
+        .playAllEntry(entry, playlistTitle: playlistTitle);
   } catch (error) {
     if (!context.mounted) return;
     OmaoToast.show(context, error.errorDisplayMessage, isSuccess: false);

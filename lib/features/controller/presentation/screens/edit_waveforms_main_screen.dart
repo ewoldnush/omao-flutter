@@ -16,6 +16,7 @@ import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/services/waveform_policy.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../widgets/edit_waveforms_channel_tabs.dart';
 import '../widgets/edit_waveforms_common_waveforms_section.dart';
@@ -138,24 +139,11 @@ class _EditWaveformsMainScreenState
                       bottom: false,
                       child: Column(
                         children: [
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(20, 10, 20, 0),
-                            child: SizedBox(
-                              height: 44,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  Text(
-                                    '配置常用波形',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w400,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                          const OmaoAppBar(
+                            primary: false,
+                            showBackButton: false,
+                            title: '配置常用波形',
+                            foregroundColor: Colors.white,
                           ),
                           const SizedBox(height: 16),
                           Padding(

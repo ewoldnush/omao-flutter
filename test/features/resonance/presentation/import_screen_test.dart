@@ -7,6 +7,46 @@ import 'package:omao_app/features/resonance/presentation/screens/import_screen.d
 import 'package:omao_app/shared/widgets/omao_dialog.dart';
 
 void main() {
+  testWidgets('resonance.import.internal-app-bar-keeps-content-below-toolbar', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          importProgressNotifierProvider.overrideWith(_SlowImportNotifier.new),
+        ],
+        child: const MaterialApp(home: ImportScreen()),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.bySemanticsIdentifier('resonance.import.top-bar'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsIdentifier('common.back'), findsOneWidget);
+    expect(find.text('取消导入'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('resonance.import.top-bar.renders-white-title-and-help-action', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          importProgressNotifierProvider.overrideWith(_IdleImportNotifier.new),
+        ],
+        child: const MaterialApp(home: ImportScreen()),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('资源导入'), findsOneWidget);
+    expect(find.bySemanticsIdentifier('resonance.import.help'), findsOneWidget);
+    expect(find.bySemanticsIdentifier('common.back'), findsOneWidget);
+  });
+
   testWidgets('resonance.import.cancel-confirmation.actions', (tester) async {
     Future<bool>? response;
 
@@ -72,6 +112,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('开始导入'), findsOneWidget);
   });
+}
+
+class _IdleImportNotifier extends ImportProgressNotifier {
+  @override
+  ImportState build() => const ImportState(status: ImportStatus.idle);
 }
 
 class _SlowImportNotifier extends ImportProgressNotifier {

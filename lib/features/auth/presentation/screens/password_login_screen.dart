@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/route_names.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/auth_providers.dart';
 import '../../domain/models/auth_exception.dart';
@@ -90,6 +91,8 @@ class _PasswordLoginScreenState extends ConsumerState<PasswordLoginScreen> {
     return AuthBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
+        extendBodyBehindAppBar: true,
+        appBar: const OmaoAppBar(backgroundColor: Colors.transparent),
         body: LayoutBuilder(
           builder: (context, constraints) {
             return SingleChildScrollView(
@@ -98,12 +101,16 @@ class _PasswordLoginScreenState extends ConsumerState<PasswordLoginScreen> {
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
                 child: SafeArea(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 12, 28, 24),
+                    padding: const EdgeInsets.fromLTRB(
+                      28,
+                      kToolbarHeight,
+                      28,
+                      24,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const AuthBackButton(),
-                        const SizedBox(height: 78),
+                        const SizedBox(height: 60),
                         const _PasswordTitleArt(),
                         const SizedBox(height: 74),
                         Padding(

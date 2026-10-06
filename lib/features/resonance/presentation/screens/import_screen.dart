@@ -4,7 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
-import '../../../../shared/widgets/omao_back_button.dart';
+import '../../../../core/theme/appearance/app_appearance_mode.dart';
+import '../../../../core/theme/appearance/app_appearance_provider.dart';
+import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../application/providers/import_providers.dart';
 import '../widgets/import_instruction_sheet.dart';
@@ -84,19 +87,35 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   Widget build(BuildContext context) {
     final importState = ref.watch(importProgressNotifierProvider);
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final playerTokens = AppearanceTokenCatalog.player(appearanceMode);
+    final isDark = appearanceMode.isDark;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: playerTokens.scaffoldBackground,
+      extendBodyBehindAppBar: true,
       body: Stack(
         children: [
           Container(
             height: 300,
-            decoration: const BoxDecoration(gradient: AppColors.headerGradient),
+            decoration: BoxDecoration(
+              gradient:
+                  isDark
+                      ? LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          playerTokens.pageBackgroundGradientTop,
+                          playerTokens.pageBackgroundGradientBottom,
+                        ],
+                      )
+                      : AppColors.headerGradient,
+            ),
           ),
           SafeArea(
             child: Column(
               children: [
-                _buildHeader(context, importState),
+                _buildAppBar(context, importState, isDark: isDark),
                 Expanded(
                   child: Container(
                     width: double.infinity,
@@ -144,41 +163,10 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     );
   }
 
-  Widget _buildHeader(BuildContext context, ImportState importState) {
-    final isMediaSelect =
-        importState.status == ImportStatus.coverMatchMedia &&
-        importState.activeCoverMatchId != null;
-    final showSearch = isMediaSelect && _showMediaSearchBar;
-
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) {
-        return FadeTransition(
-          opacity: animation,
-          child: SizeTransition(
-            sizeFactor: animation,
-            axisAlignment: -1,
-            child: child,
-          ),
-        );
-      },
-      child:
-          showSearch
-              ? _buildSearchView(key: const ValueKey('media-search-bar'))
-              : _buildTopBar(
-                context,
-                importState,
-                key: const ValueKey('import-top-bar'),
-              ),
-    );
-  }
-
-  Widget _buildTopBar(
+  PreferredSizeWidget _buildAppBar(
     BuildContext context,
     ImportState importState, {
-    Key? key,
+    required bool isDark,
   }) {
     final isCoverPhase =
         importState.status == ImportStatus.coverMatching ||
@@ -187,6 +175,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
         importState.status == ImportStatus.coverMatchMedia &&
         importState.activeCoverMatchId != null;
     final title = isCoverPhase ? '封面匹配' : '资源导入';
+    const titleColor = Colors.white;
     final onBack =
         importState.status == ImportStatus.coverMatchMedia
             ? () {
@@ -197,99 +186,107 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
             }
             : null;
 
-    return Padding(
-      key: key,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 18),
+    if (_showMediaSearchBar && isMediaSelect) {
+      return OmaoAppBar(
+        primary: false,
+        titleWidget: _buildSearchField(),
+        backStyle: OmaoBackStyle.white,
+        onBack: _resetMediaSearch,
+        actions: [_buildSearchCancelAction()],
+      );
+    }
+
+    return OmaoAppBar(
+      primary: false,
+      titleWidget: Semantics(
+        header: true,
+        label: title,
+        identifier: 'resonance.import.top-bar',
+        child: Text(title),
+      ),
+      backStyle: OmaoBackStyle.white,
+      onBack: onBack,
+      titleTextStyle: const TextStyle(
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
+        color: titleColor,
+      ),
+      foregroundColor: titleColor,
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 20),
+          child: Semantics(
+            button: true,
+            label: '帮助',
+            identifier: 'resonance.import.help',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap:
+                  isMediaSelect
+                      ? _openMediaSearch
+                      : () => ImportInstructionSheet.show(context),
+              child: AppIcons.asset(AppIcons.buttonHelp, width: 40, height: 40),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSearchField() {
+    final hasQuery = _mediaSearchController.text.isNotEmpty;
+
+    return Container(
+      height: 44,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.28),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(
         children: [
-          OmaoBackButton(onTap: onBack),
+          AppIcons.icon(AppIcons.search01, size: 20, color: Colors.white),
+          const SizedBox(width: 8),
           Expanded(
-            child: Semantics(
-              header: true,
-              label: title,
-              identifier: 'resonance.import.top-bar',
-              child: Text(
-                title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
-                ),
+            child: TextField(
+              controller: _mediaSearchController,
+              autofocus: true,
+              style: const TextStyle(fontSize: 15, color: Colors.white),
+              cursorColor: Colors.white,
+              decoration: const InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                hintText: '搜索文件中的音频',
+                hintStyle: TextStyle(fontSize: 15, color: Color(0xCCFFFFFF)),
+                contentPadding: EdgeInsets.symmetric(vertical: 10),
               ),
             ),
           ),
-          _buildCircleButton(
-            iconWidget: AppIcons.icon(AppIcons.search01, size: 24),
-            onPressed:
-                isMediaSelect
-                    ? _openMediaSearch
-                    : () => ImportInstructionSheet.show(context),
-          ),
+          if (hasQuery)
+            GestureDetector(
+              onTap: _mediaSearchController.clear,
+              child: AppIcons.icon(
+                AppIcons.importSearchDelete,
+                size: 18,
+                color: Colors.white,
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildSearchView({Key? key}) {
-    final hasQuery = _mediaSearchController.text.isNotEmpty;
-
+  Widget _buildSearchCancelAction() {
     return Padding(
-      key: key,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 18),
-      child: Row(
-        children: [
-          Expanded(
-            child: Container(
-              height: 44,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.28),
-                borderRadius: BorderRadius.circular(22),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                children: [
-                  AppIcons.icon(
-                    AppIcons.search01,
-                    size: 20,
-                    color: Colors.white,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _mediaSearchController,
-                      autofocus: true,
-                      style: const TextStyle(fontSize: 15, color: Colors.white),
-                      cursorColor: Colors.white,
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        hintText: '搜索文件中的音频',
-                        hintStyle: TextStyle(
-                          fontSize: 15,
-                          color: Color(0xCCFFFFFF),
-                        ),
-                        contentPadding: EdgeInsets.symmetric(vertical: 10),
-                      ),
-                    ),
-                  ),
-                  if (hasQuery)
-                    GestureDetector(
-                      onTap: _mediaSearchController.clear,
-                      child: AppIcons.icon(
-                        AppIcons.importSearchDelete,
-                        size: 18,
-                        color: Colors.white,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          GestureDetector(
-            onTap: _resetMediaSearch,
-            child: const Text(
+      padding: const EdgeInsets.only(right: 20),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _resetMediaSearch,
+        child: const SizedBox(
+          width: 40,
+          height: 40,
+          child: Center(
+            child: Text(
               '取消',
               style: TextStyle(
                 fontSize: 15,
@@ -298,23 +295,8 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
               ),
             ),
           ),
-        ],
+        ),
       ),
-    );
-  }
-
-  Widget _buildCircleButton({
-    required Widget iconWidget,
-    required VoidCallback onPressed,
-  }) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.68),
-        shape: BoxShape.circle,
-      ),
-      child: IconButton(onPressed: onPressed, icon: iconWidget),
     );
   }
 

@@ -40,6 +40,88 @@ import '../../../support/test_resources.dart';
 
 void main() {
   testWidgets(
+    'controller.screen.internal-app-bar-keeps-background-fullscreen',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(_TestBleConnectionManager(), (manager) {
+        manager.dispose();
+      });
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (arbitrator) => arbitrator.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (player) => player.dispose(),
+      );
+      final apiClient = _NoRemoteConfigApiClient();
+      final bridge = _RecordingBackgroundDeviceControlBridge();
+      final container = resources.providerContainer(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () => _MutableControllerConnectionFlow(
+              const ControllerConnectionFlowState(
+                deviceName: '布局测试设备',
+                batteryLevel: 80,
+                connectionStatus: DeviceConnectionStatus.connected,
+              ),
+            ),
+          ),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const <FavoriteSlot>[],
+          ),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          apiClientProvider.overrideWithValue(apiClient),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: apiClient,
+              bleConnectionManager: manager,
+            ),
+          ),
+          backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
+          isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
+        ],
+      );
+      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ControllerScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('控制'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier('controller.screen.back'),
+        findsOneWidget,
+      );
+      expect(find.text('布局测试设备'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'controller.connection.flow-disconnect-stops-output-and-keeps-background-control',
     (tester) async {
       final resources = TestResources();

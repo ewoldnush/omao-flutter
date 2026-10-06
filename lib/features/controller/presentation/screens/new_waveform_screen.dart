@@ -13,6 +13,7 @@ import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../widgets/new_waveform_editor_card.dart';
 import '../widgets/waveform_editor_page_background.dart';
 
@@ -82,7 +83,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
           bottom: false,
           child: Column(
             children: [
-              _buildTopBar(context),
+              _buildTopBar(),
               const SizedBox(height: 10),
               _buildNameField(),
               if (duplicateName) ...[
@@ -170,52 +171,16 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     );
   }
 
-  Widget _buildTopBar(BuildContext context) {
+  Widget _buildTopBar() {
     final title = widget.existingWaveform != null ? '编辑波形' : '自定义波形';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-      child: SizedBox(
-        height: 44,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Semantics(
-                button: true,
-                label: '返回',
-                identifier: 'controller.waveform.editor.back',
-                onTap: _handleBackPressed,
-                child: ExcludeSemantics(
-                  child: GestureDetector(
-                    onTap: _handleBackPressed,
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.24),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.chevron_left_rounded,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Semantics(
-              header: true,
-              child: Text(
-                title,
-                style: const TextStyle(color: Colors.white, fontSize: 18),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return OmaoAppBar(
+      primary: false,
+      title: title,
+      backStyle: OmaoBackStyle.white,
+      onBack: _handleBackPressed,
+      foregroundColor: Colors.white,
+      semanticLabel: '返回',
+      semanticsIdentifier: 'controller.waveform.editor.back',
     );
   }
 

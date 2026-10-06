@@ -11,6 +11,7 @@ class FloatingOverlayHelpScreen extends StatelessWidget {
     return Scaffold(
       appBar: OmaoAppBar(
         title: '悬浮窗权限帮助',
+        backStyle: OmaoBackStyle.white,
         onBack: () => Navigator.of(context).maybePop(),
         semanticsIdentifier: 'controller.overlay-help.back',
       ),
