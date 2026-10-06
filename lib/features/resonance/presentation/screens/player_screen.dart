@@ -10,7 +10,6 @@ import '../../../../core/error/omao_exception.dart';
 import '../../../../core/storage/app_storage.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_icons.dart';
-import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
@@ -164,7 +163,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         appBar: _buildPlayerAppBar(
           currentEntry: currentEntry,
           playlistTitle: playlistTitle,
-          isDark: appearanceMode.isDark,
         ),
         body: Stack(
           children: [
@@ -414,7 +412,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   PreferredSizeWidget _buildPlayerAppBar({
     required AudioEntry? currentEntry,
     required String playlistTitle,
-    required bool isDark,
   }) {
     final title = currentEntry?.title ?? '无播放';
     final artist =
@@ -436,14 +433,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   color: Colors.white,
                 ),
               )
-              : _buildStageTopMeta(
-                title: title,
-                artist: artist,
-                isDark: isDark,
-              ),
+              : _buildStageTopMeta(title: title, artist: artist),
       backStyle: OmaoBackStyle.white,
-      foregroundColor: isDark ? Colors.white : Colors.black,
+      foregroundColor: Colors.white,
       backgroundColor: Colors.transparent,
+      actions: const [
+        Padding(
+          padding: EdgeInsets.only(right: 20),
+          child: SizedBox(width: 40, height: 40),
+        ),
+      ],
     );
   }
 
@@ -720,25 +719,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return null;
   }
 
-  Widget _buildStageTopMeta({
-    required String title,
-    required String artist,
-    required bool isDark,
-  }) {
+  Widget _buildStageTopMeta({required String title, required String artist}) {
     var titleStyle = TextStyle(
       fontSize: 16,
       fontWeight: FontWeight.w500,
       height: 1.0,
-      // color: Colors.black,
-      color: isDark ? Colors.white.withValues(alpha: 0.85) : Colors.black,
+      color: Colors.white.withValues(alpha: 0.85),
     );
     final artistStyle = TextStyle(
       fontSize: 11,
       height: 1.0,
       color: Colors.white.withValues(alpha: 0.9),
     );
-    final titleSlotHeight = MarqueeText.compactLineHeightFor(titleStyle);
-    final artistSlotHeight = MarqueeText.compactLineHeightFor(artistStyle);
+    final titleSlotHeight = MarqueeText.lineHeightFor(context, titleStyle);
+    final artistSlotHeight = MarqueeText.lineHeightFor(context, artistStyle);
 
     const fadeFraction = 0.15;
 
