@@ -1,7 +1,7 @@
 ﻿# 构建配置（非敏感信息）
 # output_dir / output_filename 占位符：
 #   {appType} {platform} {version} {build_number} {timestamp} {ext}
-# appType = staging | release（与 build 命令类型一致）
+# appType = debug | staging | release（debug APK 使用 debug，其余与 build 命令类型一致）
 # platform: apk（Android）| ios（iOS）
 # ext: apk | ipa
 

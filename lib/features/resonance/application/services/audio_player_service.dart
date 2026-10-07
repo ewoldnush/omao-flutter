@@ -24,6 +24,7 @@ class AudioPlayerService {
   Future<void>? _initializeFuture;
   VoidCallback? _onSkipToNext;
   VoidCallback? _onSkipToPrevious;
+  VoidCallback? _onPlaybackStarted;
   StreamSubscription<PlaybackEvent>? _playbackErrorSubscription;
   StreamSubscription<AudioInterruptionEvent>? _interruptionSubscription;
   StreamSubscription<void>? _becomingNoisySubscription;
@@ -210,6 +211,20 @@ class AudioPlayerService {
     }
   }
 
+  /// Called immediately before any playback request, including system/media
+  /// controls and automatic playback after loading a track.
+  void setPlaybackStartedHandler(VoidCallback? handler) {
+    _onPlaybackStarted = handler;
+  }
+
+  /// Re-publishes the current media state so Android can rebuild its media
+  /// notification after notification settings are changed outside the app.
+  void rebroadcast({bool forceForeground = false}) {
+    if (_initialized) {
+      _audioHandler.rebroadcast(forceForeground: forceForeground);
+    }
+  }
+
   /// [skipValidation]：自动切歌时跳过文件头校验，缩短后台静默窗。
   Future<Duration?> setSource(
     AudioEntry entry, {
@@ -295,6 +310,7 @@ class AudioPlayerService {
 
   Future<void> play() async {
     if (!_canUseSessionPlayback) return;
+    _onPlaybackStarted?.call();
     if (_player.processingState == ProcessingState.completed) {
       await _player.seek(Duration.zero);
     }
@@ -408,16 +424,24 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
   set onSeekRequested(FutureOr<void> Function(Duration position)? value) =>
       _commands.onSeek = value;
 
-  void rebroadcast() {
-    _broadcastState(_player.playbackEvent);
+  void rebroadcast({bool forceForeground = false}) {
+    final event = _player.playbackEvent;
+    if (forceForeground && _player.playing) {
+      // audio_service starts the Android foreground notification only on a
+      // non-playing -> playing transition. If notification permission was
+      // disabled during the original transition, replaying PLAYING alone is
+      // not enough to attach the notification after permission is restored.
+      _broadcastState(event, playingOverride: false);
+    }
+    _broadcastState(event);
   }
 
-  void _broadcastState(PlaybackEvent event) {
+  void _broadcastState(PlaybackEvent event, {bool? playingOverride}) {
     playbackState.add(
       MediaSessionProjection.playbackStateFor(
         previous: playbackState.value,
         processing: _player.processingState,
-        playing: _player.playing,
+        playing: playingOverride ?? _player.playing,
         keepAlive: keepAlive(),
         position: _player.position,
         bufferedPosition: _player.bufferedPosition,

@@ -21,16 +21,33 @@ bash scripts/omao.sh run --codegen
 bash scripts/omao.sh run -d <device-id> --verbose
 ```
 
-打包命令如下。`build` 固定执行 `flutter clean`、依赖获取、代码生成和 Flutter 构建；Android/iOS 的 release 签名由 `.env.staging` 或 `.env.release` 提供。
+打包命令如下。`build` 固定执行 `flutter clean`、依赖获取、代码生成和 Flutter 构建；Android/iOS 的 release 签名由 `.env.staging` 或 `.env.release` 提供。Debug APK 固定使用 `staging` 配置，不读取 release 签名。
 
 ```bash
 bash scripts/omao.sh build android staging
 bash scripts/omao.sh build ios release
 bash scripts/omao.sh build all staging
 
+# 使用与 run 相同的 staging 包名、version 和 build number 构建 Debug APK
+bash scripts/omao.sh build android debug
+
 # 等价的长参数形式
 bash scripts/omao.sh build --platform android --type staging
+# 长参数形式的 Debug APK
+bash scripts/omao.sh build --platform android --type staging --debug
 ```
+
+`build android debug` 会从 `scripts/build.config` 读取并应用：
+
+- `staging.application_id`：Android 包名；
+- `version`：Android `versionName` 和 iOS `CFBundleShortVersionString`；
+- `staging.build_number`：Android `versionCode` 和 iOS `CFBundleVersion`；
+- `staging.app_name`：应用显示名称。
+
+该命令使用 `lib/main_debug.dart`，并生成 Flutter 默认 Debug APK：
+`build/app/outputs/flutter-apk/app-debug.apk`。同时会把 APK 复制到 `build.config` 中 `output_dir` / `output_filename` 指定的统一输出路径。因此不要直接执行项目根目录的 `flutter build apk --debug` 来验证带统一版本参数的包。
+
+Debug 构建会将模板中的 `{appType}` 展开为 `debug`，例如：`build_output/debug/apk/1.1.18/OMAO-debug-1.1.18-202608281-20261002125819.apk`；staging/release 构建仍分别展开为 `staging`/`release`。
 
 ### 1.1 本地检查更新 mock
 

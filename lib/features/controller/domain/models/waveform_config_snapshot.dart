@@ -47,15 +47,11 @@ class WaveformConfigSlotSnapshot {
     'index': index,
     if (officialKey != null) ...{
       'kind': 'official',
-      'waveformKey': waveformKey!,
       'officialKey': officialKey!,
     } else if (name != null) ...{
       'kind': 'custom',
-      if (waveformKey != null) 'waveformKey': waveformKey!,
       'name': name!,
       'sliderValue': sliderValues,
-      if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
-      if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
     } else ...{
       'kind': 'empty',
     },

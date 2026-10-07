@@ -30,6 +30,43 @@ void main() {
       expect(local.hash, remote.hash);
     });
 
+    test('ignores-waveform-identity-and-timestamps-in-hash', () {
+      final first = WaveformConfigSnapshot(
+        channel: WaveformChannel.swing,
+        slots: [
+          WaveformConfigSlotSnapshot.custom(
+            0,
+            0,
+            'mine',
+            const [
+              [1, 2, 0, 0, 0, 0, 0, 0],
+            ],
+            waveformKey: 'custom:first',
+            createdAt: DateTime.utc(2024, 1, 1),
+            updatedAt: DateTime.utc(2024, 1, 2),
+          ),
+        ],
+      );
+      final second = WaveformConfigSnapshot(
+        channel: WaveformChannel.swing,
+        slots: [
+          WaveformConfigSlotSnapshot.custom(
+            0,
+            0,
+            'mine',
+            const [
+              [1, 2, 0, 0, 0, 0, 0, 0],
+            ],
+            waveformKey: 'custom:second',
+            createdAt: DateTime.utc(2025, 1, 1),
+            updatedAt: DateTime.utc(2025, 1, 2),
+          ),
+        ],
+      );
+
+      expect(first.hash, second.hash);
+    });
+
     test('distinguishes-slot-content', () {
       final baseline = WaveformConfigSnapshot(
         channel: WaveformChannel.swing,
