@@ -15,6 +15,7 @@ import 'package:omao_app/features/resonance/domain/models/playlist.dart';
 import 'package:omao_app/features/resonance/presentation/screens/player_screen.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_device_panel.dart';
 import 'package:omao_app/shared/widgets/marquee_text.dart';
+import 'package:omao_app/shared/widgets/omao_back_button.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/test_resources.dart';
@@ -50,6 +51,103 @@ void main() {
     expect(find.text('测试歌手'), findsOneWidget);
     expect(find.text('测试播放列表'), findsOneWidget);
     expect(find.byType(RotationTransition), findsWidgets);
+  });
+
+  testWidgets('resonance.player.top-title.preserves-toolbar-and-spacer', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(tester);
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    expect(tester.getSize(find.byType(AppBar)).height, 56);
+    expect(tester.getSize(find.byType(OmaoBackButton)), const Size(40, 40));
+    expect(
+      tester.getSize(find.byKey(const Key('player.app-bar.trailing-spacer'))),
+      const Size(40, 40),
+    );
+    expect(
+      tester
+          .getTopLeft(find.byKey(const Key('player.app-bar.trailing-spacer')))
+          .dx,
+      740,
+    );
+    expect(
+      tester.widget<AppBar>(find.byType(AppBar)).backgroundColor,
+      Colors.transparent,
+    );
+    expect(find.byKey(const Key('player.top-title')), findsOneWidget);
+    final backRect = tester.getRect(find.byType(OmaoBackButton));
+    final titleRect = tester.getRect(find.byKey(const Key('player.top-title')));
+    final spacerRect = tester.getRect(
+      find.byKey(const Key('player.app-bar.trailing-spacer')),
+    );
+    expect(titleRect.center.dx, 400);
+    expect(titleRect.left, greaterThanOrEqualTo(backRect.right));
+    expect(titleRect.right, lessThanOrEqualTo(spacerRect.left));
+  });
+
+  testWidgets('resonance.player.cover-title.displays-and-marquees', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(
+      tester,
+      surfaceSize: const Size(320, 1000),
+    );
+    addTearDown(harness.dispose);
+    await harness.startPlaying(playlistTitle: '这是一段足够长的合集标题用于验证封面模式滚动显示');
+    await tester.pump();
+
+    expect(find.byKey(const Key('player.top-title')), findsOneWidget);
+    expect(
+      tester.widget(find.byKey(const Key('player.top-title'))),
+      isA<MarqueeText>(),
+    );
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('player.top-title')),
+        matching: find.byType(Transform),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('resonance.player.top-title.marquee-keeps-metadata-visible', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(
+      tester,
+      surfaceSize: const Size(320, 1000),
+    );
+    addTearDown(harness.dispose);
+    await harness.startPlaying(
+      title: '这是一段足够长的歌曲名称用于验证顶部标题滚动',
+      artist: '这是一段足够长的艺术家名称用于验证顶部标题滚动',
+    );
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('切换到字幕'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('player.top-title')), findsOneWidget);
+    expect(find.byKey(const Key('player.top-artist')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('player.top-title')),
+        matching: find.byType(Transform),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('player.top-artist')),
+        matching: find.byType(Transform),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('resonance.player.fullscreen.cover-display', (tester) async {
@@ -340,8 +438,11 @@ String _fileImagePath(WidgetTester tester) {
   return (image.image as FileImage).file.path;
 }
 
-Future<_Harness> _pumpPlayer(WidgetTester tester) async {
-  await tester.binding.setSurfaceSize(const Size(800, 1000));
+Future<_Harness> _pumpPlayer(
+  WidgetTester tester, {
+  Size surfaceSize = const Size(800, 1000),
+}) async {
+  await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   SharedPreferences.setMockInitialValues({});
   final audio = _FakeAudioPlayerService();
@@ -374,11 +475,14 @@ class _Harness {
   Future<void> startPlaying({
     bool withTwoEntries = false,
     String? coverPath,
+    String playlistTitle = '测试播放列表',
+    String title = '测试条目',
+    String artist = '测试歌手',
   }) async {
     final entry = AudioEntry(
       id: 1,
-      title: '测试条目',
-      artist: '测试歌手',
+      title: title,
+      artist: artist,
       filePath: 'test.mp3',
       coverPath: coverPath,
     );
@@ -390,7 +494,7 @@ class _Harness {
     }
     await container
         .read(playerStateNotifierProvider.notifier)
-        .playAllEntry(entry, playlistTitle: '测试播放列表');
+        .playAllEntry(entry, playlistTitle: playlistTitle);
   }
 
   Future<void> dispose() => resources.dispose();

@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/message_providers.dart';
 import '../widgets/message_card.dart';
@@ -76,38 +77,41 @@ class _MessageListScreenState extends ConsumerState<MessageListScreen> {
           bottom: false,
           child: Column(
             children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-                  child: Semantics(
-                    button: true,
-                    label: '全部已读',
-                    identifier: 'message.mark-all-read',
-                    child: ExcludeSemantics(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          ref
-                              .read(messageNotifierProvider.notifier)
-                              .markAllAsRead();
-                        },
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 6),
-                          child: Text(
-                            '全部已读',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w400,
-                              color: Colors.white,
-                              letterSpacing: 0.8,
+              OmaoAppBar(
+                primary: false,
+                showBackButton: false,
+                actions: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 20),
+                    child: Semantics(
+                      button: true,
+                      label: '全部已读',
+                      identifier: 'message.mark-all-read',
+                      child: ExcludeSemantics(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            ref
+                                .read(messageNotifierProvider.notifier)
+                                .markAllAsRead();
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 6),
+                            child: Text(
+                              '全部已读',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w400,
+                                color: Colors.white,
+                                letterSpacing: 0.8,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
               Expanded(
                 child: RefreshIndicator(

@@ -422,17 +422,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return OmaoAppBar(
       titleWidget:
           _displayMode == 0
-              ? Text(
-                playlistTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
-                  fontFamily: _collapsedTitleFontFamily,
-                  color: Colors.white,
-                ),
-              )
+              ? _buildPlaylistTitle(playlistTitle)
               : _buildStageTopMeta(title: title, artist: artist),
       backStyle: OmaoBackStyle.white,
       foregroundColor: Colors.white,
@@ -440,9 +430,32 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       actions: const [
         Padding(
           padding: EdgeInsets.only(right: 20),
-          child: SizedBox(width: 40, height: 40),
+          child: SizedBox(
+            key: Key('player.app-bar.trailing-spacer'),
+            width: 40,
+            height: 40,
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPlaylistTitle(String playlistTitle) {
+    final style = TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w400,
+      fontFamily: _collapsedTitleFontFamily,
+      color: Colors.white,
+    );
+
+    return SizedBox(
+      height: MarqueeText.lineHeightFor(context, style),
+      child: MarqueeText(
+        key: const Key('player.top-title'),
+        text: playlistTitle,
+        style: style,
+        fadeInsetFraction: 0.15,
+      ),
     );
   }
 
@@ -761,6 +774,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               width: double.infinity,
               height: titleSlotHeight,
               child: MarqueeText(
+                key: const Key('player.top-title'),
                 text: title,
                 textAlign: TextAlign.center,
                 style: titleStyle,
@@ -772,6 +786,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               width: double.infinity,
               height: artistSlotHeight,
               child: MarqueeText(
+                key: const Key('player.top-artist'),
                 text: artist,
                 textAlign: TextAlign.center,
                 style: artistStyle,

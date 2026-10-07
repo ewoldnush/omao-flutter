@@ -5,6 +5,7 @@ import 'package:omao_app/features/message/application/providers/message_provider
 import 'package:omao_app/features/message/domain/models/message.dart';
 import 'package:omao_app/features/message/domain/repositories/message_repository.dart';
 import 'package:omao_app/features/message/presentation/screens/message_list_screen.dart';
+import 'package:omao_app/shared/widgets/omao_app_bar.dart';
 
 void main() {
   testWidgets('message.list.empty-renders-empty-state', (tester) async {
@@ -24,6 +25,28 @@ void main() {
     expect(find.text('暂无系统消息'), findsNothing);
     expect(find.text('欢迎使用'), findsOneWidget);
     expect(find.text('这是一条系统消息'), findsOneWidget);
+  });
+
+  testWidgets('message.list.app-bar.has-actions-without-title-or-back', (
+    tester,
+  ) async {
+    final repository = _MessageRepositoryFake(const []);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [messageRepositoryProvider.overrideWithValue(repository)],
+        child: const MaterialApp(
+          home: Scaffold(body: MessageListScreen(isActive: false)),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(OmaoAppBar), findsOneWidget);
+    expect(find.bySemanticsIdentifier('common.back'), findsNothing);
+    expect(find.bySemanticsIdentifier('message.mark-all-read'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsIdentifier('message.mark-all-read'));
+    expect(repository.markAllAsReadCalls, 1);
   });
 }
 
@@ -48,12 +71,15 @@ class _MessageRepositoryFake implements MessageRepository {
   _MessageRepositoryFake(this.messages);
 
   final List<Message> messages;
+  int markAllAsReadCalls = 0;
 
   @override
   Future<List<Message>> getMessages() async => messages;
 
   @override
-  Future<void> markAllAsRead() async {}
+  Future<void> markAllAsRead() async {
+    markAllAsReadCalls++;
+  }
 
   @override
   Future<void> markAsRead(int id) async {}

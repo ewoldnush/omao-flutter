@@ -33,6 +33,8 @@ import 'package:omao_app/features/controller/presentation/screens/edit_waveforms
 import 'package:omao_app/features/controller/presentation/widgets/controller_setting_card.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
+import 'package:omao_app/shared/widgets/omao_app_bar.dart';
+import 'package:omao_app/shared/widgets/omao_back_button.dart';
 import 'package:omao_app/shared/widgets/omao_primary_button.dart';
 
 import '../../../support/test_database.dart';
@@ -116,6 +118,14 @@ void main() {
         find.bySemanticsIdentifier('controller.screen.back'),
         findsOneWidget,
       );
+      expect(tester.getSize(find.byType(AppBar)).height, 56);
+      expect(tester.getSize(find.byType(OmaoBackButton)), const Size(40, 40));
+      expect(tester.getTopLeft(find.byType(OmaoBackButton)).dx, 20);
+      expect(
+        tester.widget<AppBar>(find.byType(AppBar)).backgroundColor,
+        Colors.transparent,
+      );
+      expect(find.byType(OmaoAppBar), findsOneWidget);
       expect(find.text('布局测试设备'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
