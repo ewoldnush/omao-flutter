@@ -11,6 +11,7 @@
 
 本节组件包含：
 - `OfficialIdentityClassifier`
+- `FavoriteSlotNormalizer`
 
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
@@ -32,6 +33,41 @@
 | `controller.official-identity.trims-non-empty-keys-before-match` | 带首尾空格的非空 `officialKey`、`waveformKey` 或历史别名 key 规范化后，仍按精确 Authority/别名匹配，避免存储格式差异导致误分类。 | Domain | ✅ | 同上 |
 | `controller.official-identity.official-key-alias-wins-over-waveform-key-alias` | 两个持久化 key 均通过别名映射到不同 Authority 项时，优先采用 `officialKey` 对应别名，保证别名遍历顺序成为受保护合同。 | Domain | ✅ | 同上 |
 | `controller.official-identity.exact-match-wins-over-alias` | 一侧 key 仅能通过别名匹配、另一侧 key 可精确命中 Authority 时，必须优先精确命中，防止别名覆盖当前稳定身份。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.configuration-requires-positive-page-and-slot-counts` | 槽位规整器拒绝非正页数或每页槽位数，避免配置导致所有槽位被静默判为无效。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_normalizer_test.dart` |
+| `controller.favorite-slot.plan.uses-configured-page-and-slot-bounds` | 自定义页数与每页容量同时控制候选清理和编辑满页判定，不能仍使用默认 3×4 边界。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-compacts-valid-slots` | 对账候选保留原页顺序并将每页位置压缩为从 0 连续。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_normalizer_test.dart` |
+| `controller.favorite-slot.plan.reconciliation-resolves-same-position-conflicts-deterministically` | 损坏数据中同页同位置引用不同波形时，按稳定波形 ID 顺序规整，避免修复结果依赖输入遍历顺序。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-drops-invalid-cross-channel-and-duplicate-references` | 对账清理跨频道、越界、失效及重复引用。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-adds-an-eligible-waveform-to-the-requested-page` | 编辑新增合格波形时写入指定页并生成计划。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-invalid-additions` | 编辑新增对非法页、不可用或已配置波形返回明确拒绝。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-adding-to-a-full-page` | 满页新增被拒绝且不改变现有槽位。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-removing-the-last-valid-slot` | 用户编辑不可删除最后一个有效槽位。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-removes-and-compacts-when-another-slot-remains` | 删除后仍有槽位时正常应用并压缩。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-replaces-an-existing-slot` | 指定位置替换为新的可用波形。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-replacing-with-the-current-waveform-is-idempotent` | 将槽位替换为其当前波形时视为合法幂等操作，不得误判为重复引用。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-invalid-replacement-target-or-waveform` | 不存在位置、不可用或重复替换目标均被拒绝。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-requires-minimum-slot-resolution-when-current-slots-are-invalid` | 当前槽位已全部失效时，编辑不会伪造状态而返回最小槽位未解决。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-restores-an-authority-fallback-for-an-empty-candidate` | 对账空候选按明确 Authority fallback 重建第 0 页第 0 位。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-restores-fallback-after-all-candidates-are-invalid` | 对账候选均被判为失效后，仍按明确 Authority fallback 重建频道。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-does-not-use-fallback-when-a-valid-candidate-remains` | 候选仍有效时不得覆写为 fallback。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-requires-minimum-slot-resolution-without-a-valid-fallback` | fallback 缺失、跨频道或 Authority 不可用时阻断写入。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.request-snapshots-input-and-returns-an-immutable-plan` | 构造请求后，调用方再修改候选槽位或可引用波形集合不得影响计划；索引、输出槽位与诊断集合均不可变。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-a-known-waveform-from-another-channel` | 编辑新增/替换时，即使波形 ID 存在，只要其频道不匹配当前频道也必须拒绝。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejection-retains-diagnostics-for-invalid-current-slots` | 编辑被拒绝时仍保留当前槽位规整阶段产生的清理诊断，不能因拒绝路径丢失修复证据。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-rejects-an-otherwise-known-cross-channel-waveform` | 可引用索引中存在、但频道属于另一通道的波形不得被当前频道槽位引用，并记录频道不匹配原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-reports-each-discarded-candidate-reason` | 槽位频道、页/位置、波形缺失、波形频道与重复引用等每种清理路径都输出稳定诊断原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.request-rejects-duplicate-eligible-waveform-ids` | 最终可引用波形索引拒绝重复 ID，避免同一 ID 的频道元数据被静默覆盖。 | Domain | ✅ | 同上 |
+| `controller.waveform-table.upsert-replaces-keyframes-atomically` | 在调用方事务内新增后更新同一波形时，关键帧集合整体替换；组件只处理波形主表与关键帧表。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/waveform_table_component_test.dart` |
+| `controller.waveform-table.duplicate-keyframes-roll-back-the-transaction` | 同一写入计划包含重复关键帧时间时拒绝写入；调用方事务回滚后不得残留波形主记录。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.delete-preserves-slot-boundary-and-rolls-back` | 存在常用槽位外键引用时，组件不得删除或清理槽位；删除失败后波形、关键帧与槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.rejects-blank-waveform-key-before-write` | 空白 `waveformKey` 在执行任何表写入前被拒绝，事务内不得残留波形或关键帧。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.inserts-keyframes-in-time-order-and-returns-id` | 新增乱序关键帧后按时间顺序读回，结果中以稳定 `waveformKey` 返回生成的数据库 ID。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.updates-missing-waveform-rolls-back` | 更新不存在的波形 ID 时必须失败，不能插入孤立关键帧或留下部分波形写入。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.delete-unreferenced-waveform-cleans-keyframes` | 无常用槽位引用的波形删除成功，且对应关键帧在同一事务内删除。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.multiple-upserts-return-all-key-mappings` | 同一计划新增多个不同稳定 key 的波形时，结果必须包含全部 `waveformKey → id` 映射。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.duplicate-waveform-key-rolls-back-the-plan` | 同一计划或数据库既有记录出现重复 `waveformKey` 时，整个调用方事务回滚，不留下先前已插入的波形。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.plan-and-result-are-immutable` | 写入计划输入集合与写入结果 ID 映射均不可被外部修改，防止 Coordinator 在事务中篡改计划。 | Data | ✅ | 同上 |
+| `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 
 
 ### 2.2 其他基础逻辑测试

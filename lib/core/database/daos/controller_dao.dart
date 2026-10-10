@@ -227,6 +227,14 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     await (delete(waveforms)..where((t) => t.id.equals(id))).go();
   }
 
+  /// Deletes only waveform-table rows. Favorite-slot references are
+  /// intentionally left untouched so a cross-table coordinator must resolve
+  /// them before this operation can succeed.
+  Future<void> deleteWaveformTablesInTransaction(int id) async {
+    await deleteKeyframesForWaveform(id);
+    await (delete(waveforms)..where((t) => t.id.equals(id))).go();
+  }
+
   Future<void> insertKeyframes(
     List<WaveformKeyframesCompanion> keyframes,
   ) async {

@@ -240,6 +240,10 @@ core.storage.media-path.legacy-resolves
 | `core.database.user.isolates-records` | 不同用户的数据库、存储路径和查询结果互不串数据 | Service + 独立真实 SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
 | `core.database.waveform.save.persists-keyframes` | 写入波形主记录和关键帧后可按 id/频道完整读回，关键帧按时间排序 | DAO + 内存 Drift | ✅ | `test/core/database/controller_dao_test.dart` |
 | `core.database.waveform.delete.cleans-dependents` | 删除波形后关键帧与常用槽位均不得残留，避免后续读到失效关联数据 | DAO/Repository + 内存 Drift | ✅ | 同上 |
+| `core.database.foreign-keys.enables-on-open` | 新建或重新打开 v15 用户库时，连接必须启用 `PRAGMA foreign_keys`；`favorite_slots` 对被引用波形的删除限制才能实际生效。 | Schema + 真实 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
+| `core.database.migration.v14-to-v15.favorite-slot-delete-is-restricted` | 已包含波形、关键帧和常用槽位的 v14 用户库升级到 v15 后，保留全部有效数据；删除被 `favorite_slots` 引用的波形必须受 `ON DELETE RESTRICT` 阻止，不能隐式级联删除槽位。 | Migration + 临时文件 SQLite | ✅ | 同上 |
+| `core.database.migration.v14-to-v15.normalizes-favorite-slot-delete-action` | v14 `favorite_slots` 外键被外部写库改为 `CASCADE`、`SET NULL` 等删除动作时，升级必须重建为 v15 的 `RESTRICT`，并保留有效槽位。 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v14-to-v15.foreign-key-rebuild-failure-rolls-back-and-retries` | v14→v15 控制器表重建中发生失败时，波形、关键帧、槽位及旧 schema 必须整体回滚；修正故障后可安全重试升级。 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
 | `core.database.usage-log.sync-state-and-empty-ids` | 使用日志按开始时间读取未同步记录；标记同步、批量删除仅影响指定 ID，空 ID 不产生写入或误删 | DAO + 内存 Drift | ✅ | `test/core/database/controller_dao_test.dart` |
 | `core.database.resonance.entry.write-read.persists` | 写入、更新、按 id/ids 查询及删除音频条目后，字段与返回结果一致；空 ids 查询或删除不产生记录或异常 | DAO + 内存 Drift | ✅ | `test/core/database/resonance_dao_test.dart` |
 | `core.database.resonance.entry.watch.emits-current-records` | 音频条目新增、更新和删除后，`watchAllEntries` 发出与当前记录一致的列表 | DAO + 内存 Drift | ✅ | 同上 |
@@ -311,10 +315,10 @@ core.storage.media-path.legacy-resolves
 | `core.database.migration.v12-to-v13.rebuilds-incompatible-waveform-schema` | 数据库已标记 v12、三表均存在，但 `kind` 列定义错误或 `waveforms` 带异常表级唯一约束时，升级须重建三表并仅保留可验证自定义波形、关键帧与槽位 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v8-to-v13.removes-residual-controller-trigger-before-migration` | 初始 v8 库带有会拒绝波形写入的残留 trigger 时，任何 v9 前迁移写入前须仅清理三张控制器表的 trigger；升级完成后官方目录和双通道卡片可加载 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.rebuilds-nonprimary-waveform-id-foreign-key` | 数据库已标记 v13、子表表面上引用 `waveforms(id)`，但 `waveforms.id` 不再是主键/唯一键时，升级须重建控制器表；官方目录写入关键帧不得发生 `foreign key mismatch` | Migration + 真实 SQLite + Repository | ✅ | 同上 |
-| `core.database.migration.v13-to-v14.normalizes-controller-foreign-key-actions` | 数据库已标记 v13 且控制器子表外键被改为 `ON DELETE CASCADE` 等非标准动作时，升级须恢复当前 `NO ACTION` 语义 | Migration + 真实 SQLite | ✅ | 同上 |
-| `core.database.migration.v13-to-v14.normalizes-favorite-slot-foreign-key-actions` | 已标记 v13 的 `favorite_slots` 外键带有非标准更新/删除动作时，升级恢复 `NO ACTION` 语义 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v15.normalizes-waveform-keyframe-foreign-key-actions` | 数据库已标记 v13 且 `waveform_keyframes` 外键被改为 `ON DELETE CASCADE` 等非标准动作时，升级恢复 v15 的标准 `NO ACTION` 语义。 | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v15.normalizes-favorite-slot-foreign-key-actions` | 已标记 v13 的 `favorite_slots` 外键带有 `CASCADE`、`SET NULL` 等非标准更新/删除动作时，升级重建为 v15 的 `ON DELETE RESTRICT`；已有有效槽位必须保留。 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.adds-missing-v9-identity-columns-without-rebuilding` | v13 的三张控制器表及关联均正确、但 `kind`、`official_key`、`content_revision` 缺失时，仅补齐身份列和官方 key 索引；既有自定义 id、关键帧与槽位不重建、不丢失 | Migration + 真实 SQLite | ✅ | 同上 |
-| `core.database.migration.v13-to-v14.normalizes-controller-foreign-key-update-actions` | `waveform_keyframes` 或 `favorite_slots` 外键为 `ON UPDATE CASCADE`、`SET NULL` 等非标准更新动作时，升级重建并恢复 `NO ACTION` | Migration + 真实 SQLite | ✅ | 同上 |
+| `core.database.migration.v13-to-v15.normalizes-controller-foreign-key-update-actions` | `waveform_keyframes` 或 `favorite_slots` 外键为 `ON UPDATE CASCADE`、`SET NULL` 等非标准更新动作时，升级重建；关键帧恢复 `NO ACTION`，常用槽位恢复 v15 规定的 `ON DELETE RESTRICT`。 | Migration + 真实 SQLite | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.rebuilds-missing-controller-foreign-key` | 任一控制器子表缺失 `waveforms(id)` 外键时，升级重建三表、保留有效自定义数据并恢复可用目录 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.rebuilds-wrong-controller-foreign-key-target` | 任一控制器子表的 `waveform_id` 外键指向错误表或列时，升级重建三表并恢复指向 `waveforms(id)` 的标准外键 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
 | `core.database.migration.v13-to-v14.rebuilds-missing-or-wrong-controller-unique-indexes` | 关键帧 `(waveform_id,time_ms)` 或槽位 `(channel,page,slot_index)` 唯一索引缺失、字段顺序错误或多出字段时，升级重建并恢复标准唯一约束 | Migration + 真实 SQLite | ✅ | 同上 |

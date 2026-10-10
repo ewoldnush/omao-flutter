@@ -15,6 +15,15 @@ import '../../support/test_resources.dart';
 
 void main() {
   group('core.database.schema.v15', () {
+    test('foreign-keys-enables-on-open', () async {
+      final database = TestDatabase();
+      addTearDown(database.close);
+      final foreignKeys =
+          await database.db.customSelect('PRAGMA foreign_keys').getSingle();
+
+      expect(foreignKeys.read<int>('foreign_keys'), 1);
+    });
+
     test('fresh-database-rejects-unsupported-controller-channels', () async {
       final database = TestDatabase();
       addTearDown(database.close);
@@ -718,7 +727,7 @@ void main() {
       );
     });
 
-    test('normalizes-controller-foreign-key-actions', () async {
+    test('v13-to-v15.normalizes-controller-foreign-key-actions', () async {
       final fixture = await _createCascadeForeignKeyV12Fixture();
       for (final table in ['waveform_keyframes', 'favorite_slots']) {
         final foreignKeys =
@@ -728,13 +737,13 @@ void main() {
         expect(foreignKeys.single.read<String>('on_update'), 'NO ACTION');
         expect(
           foreignKeys.single.read<String>('on_delete'),
-          'NO ACTION',
-          reason: '控制器关联清理由显式事务负责，不能遗留隐式 CASCADE 语义',
+          table == 'favorite_slots' ? 'RESTRICT' : 'NO ACTION',
+          reason: '常用槽位必须阻止波形表组件绕过 Coordinator 删除引用波形',
         );
       }
     });
 
-    test('normalizes-favorite-slot-foreign-key-actions', () async {
+    test('v13-to-v15.normalizes-favorite-slot-foreign-key-actions', () async {
       final fixture = await _createV13ControllerFixture((legacy) {
         _createCurrentControllerTables(
           legacy,
@@ -748,7 +757,75 @@ void main() {
                   .get())
               .single;
       expect(foreignKey.read<String>('on_update'), 'NO ACTION');
-      expect(foreignKey.read<String>('on_delete'), 'NO ACTION');
+      expect(foreignKey.read<String>('on_delete'), 'RESTRICT');
+    });
+
+    test('v14-favorite-slot-delete-is-restricted', () async {
+      final fixture = await _createV12ControllerFixture((legacy) {
+        _createCurrentControllerTables(legacy);
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (141, 'v14 保留自定义', 'swing', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO waveform_keyframes (waveform_id, time_ms, value)
+          VALUES (141, 1000, 50)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('swing', 0, 0, 141)
+        ''');
+      }, schemaVersion: 14);
+
+      expect(await _schemaVersion(fixture.databaseFile), 15);
+      expect(
+        await fixture.database.controllerDao.getWaveformById(141),
+        isNotNull,
+      );
+      expect(
+        await fixture.database.controllerDao.getFavoriteSlotsByChannel('swing'),
+        hasLength(1),
+      );
+      await expectLater(
+        fixture.database.customStatement(
+          'DELETE FROM waveforms WHERE id = 141',
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(
+        await fixture.database.controllerDao.getWaveformById(141),
+        isNotNull,
+      );
+    });
+
+    test('v14-normalizes-favorite-slot-delete-action-to-restrict', () async {
+      final fixture = await _createV12ControllerFixture((legacy) {
+        _createCurrentControllerTables(
+          legacy,
+          favoriteSlotsOnDelete: 'CASCADE',
+        );
+        legacy.execute('''
+          INSERT INTO waveforms (id, name, channel, kind, is_built_in, created_at, updated_at)
+          VALUES (142, 'v14 外键动作自定义', 'vibration', 'custom', 0, 1, 2)
+        ''');
+        legacy.execute('''
+          INSERT INTO favorite_slots (channel, page, slot_index, waveform_id)
+          VALUES ('vibration', 0, 0, 142)
+        ''');
+      }, schemaVersion: 14);
+
+      final foreignKey =
+          (await fixture.database
+                  .customSelect('PRAGMA foreign_key_list(favorite_slots)')
+                  .get())
+              .single;
+      expect(foreignKey.read<String>('on_delete'), 'RESTRICT');
+      expect(
+        await fixture.database.controllerDao.getFavoriteSlotsByChannel(
+          'vibration',
+        ),
+        hasLength(1),
+      );
     });
 
     test('adds-missing-v9-identity-columns-without-rebuilding', () async {
@@ -826,7 +903,9 @@ void main() {
       },
     );
 
-    test('normalizes-controller-foreign-key-update-actions', () async {
+    test(
+      'v13-to-v15.normalizes-controller-foreign-key-update-actions',
+      () async {
       final fixture = await _createV13ControllerFixture((legacy) {
         _createCurrentControllerTables(legacy, onUpdate: 'CASCADE');
       });
@@ -838,9 +917,13 @@ void main() {
                     .get())
                 .single;
         expect(foreignKey.read<String>('on_update'), 'NO ACTION');
-        expect(foreignKey.read<String>('on_delete'), 'NO ACTION');
+        expect(
+          foreignKey.read<String>('on_delete'),
+          table == 'favorite_slots' ? 'RESTRICT' : 'NO ACTION',
+        );
       }
-    });
+      },
+    );
 
     test('rebuilds-wrong-or-missing-controller-foreign-key', () async {
       final fixture = await _createV13ControllerFixture((legacy) {
@@ -1054,8 +1137,10 @@ void main() {
       expect(await repository.getAllWaveforms(), isNotEmpty);
     });
 
-    test('rebuild-failure-rolls-back-and-retries', () async {
-      final fixture = await _createDuplicateCustomIdV13Fixture();
+    test('v14-rebuild-failure-rolls-back-and-retries', () async {
+      final fixture = await _createDuplicateCustomIdV13Fixture(
+        schemaVersion: 14,
+      );
       final failedUpgrade = AppDatabase(NativeDatabase(fixture.databaseFile));
       try {
         await expectLater(
@@ -1066,7 +1151,7 @@ void main() {
         await failedUpgrade.close();
       }
 
-      expect(await _schemaVersion(fixture.databaseFile), 13);
+      expect(await _schemaVersion(fixture.databaseFile), 14);
       expect(_rawRowCount(fixture.databaseFile, 'waveforms'), 2);
 
       final legacy = sqlite3.open(fixture.databaseFile.path);

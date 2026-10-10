@@ -87,7 +87,8 @@ class FavoriteSlots extends Table {
       text().customConstraint("CHECK (channel IN ('swing', 'vibration'))")();
   IntColumn get page => integer()(); // 0-2
   IntColumn get slotIndex => integer()(); // 0-3
-  IntColumn get waveformId => integer().references(Waveforms, #id)();
+  IntColumn get waveformId =>
+      integer().references(Waveforms, #id, onDelete: KeyAction.restrict)();
 
   @override
   List<Set<Column>> get uniqueKeys => [
