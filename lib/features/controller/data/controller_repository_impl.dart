@@ -102,17 +102,38 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
   Future<void> _initializeOfficialCatalogInternal() async {
     final catalogState = await _dao.getOfficialCatalogState();
-    final hasOfficialWaveforms = await _dao.hasOfficialWaveforms();
     await _dao.runInTransaction(() async {
+      // A bundled official key has a fixed channel identity. Historical
+      // databases can contain a row with a valid key stored under the other
+      // channel; keeping it would make reseeding the missing channel collide
+      // with the unique key. Remove that corrupt official row and its slots
+      // before rebuilding the affected channels from the bundled catalog.
+      await _removeCrossChannelOfficialWaveformsInTransaction();
+
       // The state row is the cache authority. Bundled data is only used to
-      // seed an absent/empty cache and is never reconciled against an existing
-      // catalog during controller-page initialization.
-      if (!hasOfficialWaveforms) {
-        await _applyOfficialCatalogChangesInTransaction(
-          BundledOfficialWaveformCatalog.buildAll()
-              .map(OfficialWaveformChange.upsert)
-              .toList(growable: false),
-        );
+      // seed an absent channel cache. A non-empty channel is never reconciled
+      // against bundled data during controller-page initialization: it may be
+      // a valid user/server configuration. This keeps the two channels
+      // independent when only one of them was lost or cleared.
+      var allWaveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
+      final missingOfficialChannels = WaveformChannel.values
+          .where((channel) {
+            return !allWaveforms.any(
+              (waveform) =>
+                  waveform.channel == channel &&
+                  waveform.effectiveKind == WaveformKind.official,
+            );
+          })
+          .toList(growable: false);
+
+      if (missingOfficialChannels.isNotEmpty) {
+        for (final channel in missingOfficialChannels) {
+          await _applyOfficialCatalogChangesInTransaction(
+            BundledOfficialWaveformCatalog.buildForChannel(
+              channel,
+            ).map(OfficialWaveformChange.upsert).toList(growable: false),
+          );
+        }
         await _writeBundledCatalogStateInTransaction();
       } else if (catalogState == null) {
         // Databases migrated before the state row existed already contain the
@@ -121,7 +142,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
         await _writeBundledCatalogStateInTransaction();
       }
 
-      final allWaveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
+      allWaveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
       final allSlots = await _dao.getAllFavoriteSlots();
       await _ensureDefaultFavoriteSlots(
         channel: WaveformChannel.swing,
@@ -141,6 +162,23 @@ class ControllerRepositoryImpl implements ControllerRepository {
       );
     });
     await _dao.deduplicateCustomWaveformsAndEnsureNameIndex();
+  }
+
+  Future<void> _removeCrossChannelOfficialWaveformsInTransaction() async {
+    final expectedChannelByKey = <String, WaveformChannel>{
+      for (final waveform in BundledOfficialWaveformCatalog.buildAll())
+        waveform.officialKey!: waveform.channel,
+    };
+    final rows = await _dao.getAllWaveforms();
+    for (final row in rows) {
+      final waveform = row.waveform;
+      if (waveform.kind != WaveformKind.official.name) continue;
+      final expectedChannel = expectedChannelByKey[waveform.officialKey];
+      if (expectedChannel == null || waveform.channel == expectedChannel.name) {
+        continue;
+      }
+      await _dao.deleteWaveformInTransaction(waveform.id);
+    }
   }
 
   Future<void> _writeBundledCatalogStateInTransaction() =>

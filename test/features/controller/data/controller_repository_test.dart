@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/features/controller/data/bundled_official_waveform_catalog.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
@@ -98,6 +99,63 @@ void main() {
           WaveformChannel.swing,
         ),
         originalSwingSlots,
+      );
+      expect(
+        await reopenedRepository.getFavoriteSlotsByChannel(
+          WaveformChannel.vibration,
+        ),
+        isNotEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-init.reseeds-only-channel-without-official-waveforms',
+    () async {
+      await repository.initializeOfficialCatalog();
+      final originalSwingWaveforms = await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      );
+      final originalSwingSlots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+
+      await database.db.transaction(() async {
+        await database.db.customStatement(
+          "DELETE FROM favorite_slots WHERE channel = 'vibration'",
+        );
+        await database.db.customStatement(
+          "DELETE FROM waveform_keyframes WHERE waveform_id IN "
+          "(SELECT id FROM waveforms WHERE channel = 'vibration')",
+        );
+        await database.db.customStatement(
+          "DELETE FROM waveforms WHERE channel = 'vibration'",
+        );
+      });
+
+      final reopenedRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      await reopenedRepository.initializeOfficialCatalog();
+
+      expect(
+        await reopenedRepository.getWaveformsByChannel(WaveformChannel.swing),
+        originalSwingWaveforms,
+      );
+      expect(
+        await reopenedRepository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        ),
+        originalSwingSlots,
+      );
+      expect(
+        (await reopenedRepository.getWaveformsByChannel(
+          WaveformChannel.vibration,
+        )).map((waveform) => waveform.officialKey),
+        BundledOfficialWaveformCatalog.buildForChannel(
+          WaveformChannel.vibration,
+        ).map((waveform) => waveform.officialKey),
       );
       expect(
         await reopenedRepository.getFavoriteSlotsByChannel(

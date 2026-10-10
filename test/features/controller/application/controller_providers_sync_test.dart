@@ -64,62 +64,72 @@ void main() {
 
   tearDown(() => resources.dispose());
 
-  test('controller.catalog-init.does-not-rebuild-existing-catalog', () async {
-    await database.db.customStatement('DELETE FROM favorite_slots');
-    await database.db.customStatement('DELETE FROM waveform_keyframes');
-    await database.db.customStatement('DELETE FROM waveforms');
-    final fallbackRepository = ControllerRepositoryImpl(
-      database.db.controllerDao,
-      database.db.userDao,
-    );
-    final bundled =
-        BundledOfficialWaveformCatalog.buildForChannel(
-          WaveformChannel.swing,
-        ).first;
-    await fallbackRepository.applyOfficialCatalogChanges([
-      OfficialWaveformChange.upsert(
-        bundled.copyWith(
-          channel: WaveformChannel.vibration,
-          contentRevision: null,
+  test(
+    'controller.catalog-init.clears-cross-channel-official-history',
+    () async {
+      await database.db.customStatement('DELETE FROM favorite_slots');
+      await database.db.customStatement('DELETE FROM waveform_keyframes');
+      await database.db.customStatement('DELETE FROM waveforms');
+      final fallbackRepository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final bundled =
+          BundledOfficialWaveformCatalog.buildForChannel(
+            WaveformChannel.swing,
+          ).first;
+      await fallbackRepository.applyOfficialCatalogChanges([
+        OfficialWaveformChange.upsert(
+          bundled.copyWith(
+            channel: WaveformChannel.vibration,
+            contentRevision: null,
+          ),
         ),
-      ),
-    ]);
-    final malformed =
-        (await fallbackRepository.getWaveformsByChannel(
-          WaveformChannel.vibration,
-        )).single;
-    final slot = FavoriteSlot(
-      channel: WaveformChannel.vibration,
-      page: 0,
-      index: 0,
-      waveformId: malformed.id,
-    );
-    await fallbackRepository.setFavoriteSlot(slot);
-    final fallbackContainer = resources.providerContainer(
-      overrides: [
-        controllerRepositoryProvider.overrideWithValue(fallbackRepository),
-      ],
-    );
+      ]);
+      final malformed =
+          (await fallbackRepository.getWaveformsByChannel(
+            WaveformChannel.vibration,
+          )).single;
+      final slot = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: malformed.id,
+      );
+      await fallbackRepository.setFavoriteSlot(slot);
+      final fallbackContainer = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(fallbackRepository),
+        ],
+      );
 
-    final results = await Future.wait([
-      fallbackContainer.read(waveformsProvider.future),
-      fallbackContainer.read(favoriteSlotsProvider.future),
-    ]);
-    final waveforms = results[0] as List<Waveform>;
-    final slots = results[1] as List<FavoriteSlot>;
+      final results = await Future.wait([
+        fallbackContainer.read(waveformsProvider.future),
+        fallbackContainer.read(favoriteSlotsProvider.future),
+      ]);
+      final waveforms = results[0] as List<Waveform>;
+      final slots = results[1] as List<FavoriteSlot>;
 
-    // v15 has already established stable local identities. Normal provider
-    // initialization only reads an existing catalog; it must not use bundled
-    // content to rewrite a previously synced catalog entry or its slot.
-    expect(waveforms, contains(malformed));
-    expect(slots, contains(slot));
-    expect(
-      fallbackContainer
-          .read(controllerCatalogInitializationProvider)
-          .valueOrNull,
-      ControllerCatalogInitializationResult.initialized,
-    );
-  });
+      // A bundled official key has a fixed channel. A historical row with the
+      // key in the other channel is corrupt, so initialization removes it and
+      // rebuilds the affected channels from bundled data instead of downgrading
+      // the whole catalog load.
+      expect(waveforms, isNot(contains(malformed)));
+      expect(slots, isNot(contains(slot)));
+      expect(
+        waveforms.map((waveform) => waveform.officialKey).toSet(),
+        BundledOfficialWaveformCatalog.buildAll()
+            .map((waveform) => waveform.officialKey)
+            .toSet(),
+      );
+      expect(
+        fallbackContainer
+            .read(controllerCatalogInitializationProvider)
+            .valueOrNull,
+        ControllerCatalogInitializationResult.initialized,
+      );
+    },
+  );
 
   test(
     'controller.catalog-init.unexpected-database-error-is-not-downgraded',
