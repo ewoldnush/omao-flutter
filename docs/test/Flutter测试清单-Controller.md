@@ -5,9 +5,10 @@
 编写测试前，请先阅读测试规范文档，按照文档的规范与约定编写测试并填写表格。
 测试规范与约束文档 [Flutter测试规范与清单目录.md](docs/Flutter测试规范与清单目录.md)
 
-## 二、基础与组件测试清单
+<br>
+<br>
 
-### 2.1 控制器对账组件测试
+## 二、基础与组件测试清单
 
 本节组件包含：
 - `OfficialIdentityClassifier`
@@ -15,8 +16,9 @@
 - `FavoriteSlotNormalizer`
 - `WaveformTableComponent`
 
+<br>
 
-**A. `OfficialIdentityClassifier`**
+### 2.1 `OfficialIdentityClassifier`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -38,7 +40,9 @@
 | `controller.official-identity.official-key-alias-wins-over-waveform-key-alias` | 两个持久化 key 均通过别名映射到不同 Authority 项时，优先采用 `officialKey` 对应别名，保证别名遍历顺序成为受保护合同。 | Domain | ✅ | 同上 |
 | `controller.official-identity.exact-match-wins-over-alias` | 一侧 key 仅能通过别名匹配、另一侧 key 可精确命中 Authority 时，必须优先精确命中，防止别名覆盖当前稳定身份。 | Domain | ✅ | 同上 |
 
-**B. `OfficialCatalogDiffPlanner`**
+<br>
+
+### 2.2 `OfficialCatalogDiffPlanner`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -53,6 +57,8 @@
 | `controller.official-catalog-diff.replaces-wrong-channel-candidate-with-authority` | `officialKey` 命中但本地频道错误时删除该行和其槽位引用、插入 Authority 行，绝不跨频道 remap。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.remaps-same-channel-duplicate-slots-by-stable-key` | 同 key 同频道重复行被删除且有槽位引用时，输出 source ID 到保留/新增行稳定 `waveformKey` 的频道受限 remap 候选。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.never-remaps-a-wrong-channel-row` | 即使同 key 另有健康 survivor，错频道行及其槽位引用只能删除，不得输出跨频道 remap 候选。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.preserves-authority-channel-in-mixed-output` | 摇摆缺失、震动重复且内容损坏的混合输入中，新增行、原地更新目标和 remap 候选分别保留其对应 Authority 频道，不得串频道。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.never-remaps-wrong-row-with-forged-target-slot` | 错频道本地波形即使被伪造为目标频道槽位引用，也只能删除槽位，绝不据槽位频道产生跨频道 remap。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.deduplicates-slot-remap-candidates-and-binds-channel` | 一个删除波形被多个槽位引用时只输出一个 source ID/remap 候选；候选携带 Authority 频道。无槽位引用的删除行不产生槽位计划。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.excludes-custom-from-official-groups` | Classifier 标为 custom 的本地行不得进入官方分组、删除或槽位清理；缺失的 Authority 行仍独立补插。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.deletes-unrecognized-official-history-and-slots` | 未被 Authority 消费的历史官方候选删除其波形与关联槽位，且不转换为 custom。 | Domain | ✅ | 同上 |
@@ -63,7 +69,9 @@
 | `controller.official-catalog-diff.snapshots-input-and-returns-immutable-plan` | 输入列表之后被修改不得影响计划；所有输出集合不可变。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.reconciles-each-authority-key-independently` | 一个频道/key 已健康时，另一 Authority key 缺失只补自身，不重建已健康行。 | Domain | ✅ | 同上 |
 
-**C. `FavoriteSlotNormalizer`**
+<br>
+
+### 2.3 `FavoriteSlotNormalizer`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -93,7 +101,9 @@
 | `controller.favorite-slot.plan.request-rejects-duplicate-eligible-waveform-ids` | 最终可引用波形索引拒绝重复 ID，避免同一 ID 的频道元数据被静默覆盖。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.always-identifies-request-channel` | `applied`、编辑拒绝、最后槽位删除拒绝与最小槽位未解决等全部结果均携带请求频道；空 slots 时 Applier 也能确定唯一写入目标。 | Domain | ✅ | 同上 |
 
-**D. `WaveformTableComponent`**
+<br>
+
+### 2.4 `WaveformTableComponent`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -110,7 +120,7 @@
 | `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 
 
-### 2.2 其他基础逻辑测试
+### 2.5 其他基础逻辑测试
 
 自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
 

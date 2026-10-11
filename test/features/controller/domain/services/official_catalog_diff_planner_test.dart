@@ -236,6 +236,57 @@ void main() {
       expect(plan.remapFavoriteSlotByKeyNChannel, isEmpty);
     });
 
+    test(
+      'keeps Authority channels in mixed insert update and remap outputs',
+      () {
+        final newerVibration = vibration.copyWith(
+          id: 80,
+          name: 'damaged-newer',
+          updatedAt: DateTime(2026),
+        );
+        final olderVibration = vibration.copyWith(
+          id: 79,
+          name: 'damaged-older',
+          updatedAt: DateTime(2025),
+        );
+        final plan = planner.plan(
+          authority: [swing, vibration],
+          localRows: [_row(newerVibration), _row(olderVibration)],
+          favoriteSlots: [_slot(79, WaveformChannel.vibration)],
+        );
+
+        expect(plan.insertOfficial.single.officialKey, swing.officialKey);
+        expect(plan.insertOfficial.single.channel, WaveformChannel.swing);
+        expect(plan.updateInPlace.single.waveformId, 80);
+        expect(
+          plan.updateInPlace.single.authorityWaveform.channel,
+          WaveformChannel.vibration,
+        );
+        expect(plan.deleteWaveformIds, {79});
+        expect(
+          plan.remapFavoriteSlotByKeyNChannel.single.channel,
+          WaveformChannel.vibration,
+        );
+      },
+    );
+
+    test('does not remap a wrong-channel row with a forged target slot', () {
+      final wrongChannel = swing.copyWith(
+        id: 81,
+        channel: WaveformChannel.vibration,
+      );
+      final plan = planner.plan(
+        authority: [swing],
+        localRows: [_row(wrongChannel)],
+        favoriteSlots: [_slot(81, WaveformChannel.swing)],
+      );
+
+      expect(plan.insertOfficial.single.channel, WaveformChannel.swing);
+      expect(plan.deleteWaveformIds, {81});
+      expect(plan.deleteFavoriteSlotById, {81});
+      expect(plan.remapFavoriteSlotByKeyNChannel, isEmpty);
+    });
+
     test('emits one channel-bound remap for multiple slot references', () {
       final retained = swing.copyWith(id: 18);
       final duplicate = swing.copyWith(id: 19, name: 'damaged');
