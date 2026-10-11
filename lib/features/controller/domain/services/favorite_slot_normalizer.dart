@@ -139,6 +139,7 @@ class FavoriteSlotDiscardedCandidate {
 /// A pure plan for the common persistence layer to write in its transaction.
 class FavoriteSlotPlan {
   FavoriteSlotPlan({
+    required this.channel,
     required Iterable<FavoriteSlot> slots,
     required this.outcome,
     this.editRejection,
@@ -147,6 +148,8 @@ class FavoriteSlotPlan {
   }) : slots = List.unmodifiable(slots),
        discardedCandidates = List.unmodifiable(discardedCandidates);
 
+  /// The only channel this plan may replace, including when [slots] is empty.
+  final WaveformChannel channel;
   final List<FavoriteSlot> slots;
   final FavoriteSlotPlanOutcome outcome;
   final FavoriteSlotEditRejection? editRejection;
@@ -175,6 +178,7 @@ class FavoriteSlotNormalizer {
     final current = normalizedCurrent.slots;
     if (current.isEmpty) {
       return _minimumSlotUnresolved(
+        request.channel,
         discardedCandidates: normalizedCurrent.discardedCandidates,
       );
     }
@@ -183,6 +187,7 @@ class FavoriteSlotNormalizer {
     if (change is FavoriteSlotAddToPage) {
       if (!_isValidPage(change.page)) {
         return _editRejected(
+          request.channel,
           current,
           FavoriteSlotEditRejection.invalidPage,
           discardedCandidates: normalizedCurrent.discardedCandidates,
@@ -190,6 +195,7 @@ class FavoriteSlotNormalizer {
       }
       if (!_isEligibleForRequest(request, change.waveformId)) {
         return _editRejected(
+          request.channel,
           current,
           FavoriteSlotEditRejection.waveformUnavailable,
           discardedCandidates: normalizedCurrent.discardedCandidates,
@@ -197,6 +203,7 @@ class FavoriteSlotNormalizer {
       }
       if (current.any((slot) => slot.waveformId == change.waveformId)) {
         return _editRejected(
+          request.channel,
           current,
           FavoriteSlotEditRejection.waveformAlreadyConfigured,
           discardedCandidates: normalizedCurrent.discardedCandidates,
@@ -205,12 +212,14 @@ class FavoriteSlotNormalizer {
       final pageSlots = current.where((slot) => slot.page == change.page);
       if (pageSlots.length >= slotsPerPage) {
         return _editRejected(
+          request.channel,
           current,
           FavoriteSlotEditRejection.pageFull,
           discardedCandidates: normalizedCurrent.discardedCandidates,
         );
       }
       return _applied(
+        request.channel,
         _normalizeSlots(request, [
           ...current,
           FavoriteSlot(
@@ -236,6 +245,7 @@ class FavoriteSlotNormalizer {
     };
     if (!_isValidPage(page)) {
       return _editRejected(
+        request.channel,
         current,
         FavoriteSlotEditRejection.invalidPage,
         discardedCandidates: normalizedCurrent.discardedCandidates,
@@ -247,6 +257,7 @@ class FavoriteSlotNormalizer {
             .firstOrNull;
     if (target == null) {
       return _editRejected(
+        request.channel,
         current,
         FavoriteSlotEditRejection.slotNotFound,
         discardedCandidates: normalizedCurrent.discardedCandidates,
@@ -256,12 +267,14 @@ class FavoriteSlotNormalizer {
     if (change is FavoriteSlotRemoveAt) {
       if (current.length == 1) {
         return FavoriteSlotPlan(
+          channel: request.channel,
           slots: current,
           outcome: FavoriteSlotPlanOutcome.lastSlotRemovalRejected,
           discardedCandidates: normalizedCurrent.discardedCandidates,
         );
       }
       return _applied(
+        request.channel,
         _normalizeSlots(request, current.where((slot) => slot != target)).slots,
         discardedCandidates: normalizedCurrent.discardedCandidates,
       );
@@ -270,6 +283,7 @@ class FavoriteSlotNormalizer {
     final replacement = change as FavoriteSlotReplaceAt;
     if (!_isEligibleForRequest(request, replacement.waveformId)) {
       return _editRejected(
+        request.channel,
         current,
         FavoriteSlotEditRejection.waveformUnavailable,
         discardedCandidates: normalizedCurrent.discardedCandidates,
@@ -278,12 +292,14 @@ class FavoriteSlotNormalizer {
     if (replacement.waveformId != target.waveformId &&
         current.any((slot) => slot.waveformId == replacement.waveformId)) {
       return _editRejected(
+        request.channel,
         current,
         FavoriteSlotEditRejection.waveformAlreadyConfigured,
         discardedCandidates: normalizedCurrent.discardedCandidates,
       );
     }
     return _applied(
+      request.channel,
       _normalizeSlots(
         request,
         current.map(
@@ -308,6 +324,7 @@ class FavoriteSlotNormalizer {
     final normalized = _normalizeSlots(request, request.candidateSlots);
     if (normalized.slots.isNotEmpty) {
       return _applied(
+        request.channel,
         normalized.slots,
         discardedCandidates: normalized.discardedCandidates,
       );
@@ -317,6 +334,7 @@ class FavoriteSlotNormalizer {
       FavoriteSlotRestoreAuthorityFallback(:final waveformId)
           when _isEligibleForRequest(request, waveformId) =>
         _applied(
+          request.channel,
           [
             FavoriteSlot(
               channel: request.channel,
@@ -329,16 +347,19 @@ class FavoriteSlotNormalizer {
           discardedCandidates: normalized.discardedCandidates,
         ),
       _ => _minimumSlotUnresolved(
+        request.channel,
         discardedCandidates: normalized.discardedCandidates,
       ),
     };
   }
 
   FavoriteSlotPlan _applied(
+    WaveformChannel channel,
     Iterable<FavoriteSlot> slots, {
     bool usedAuthorityFallback = false,
     Iterable<FavoriteSlotDiscardedCandidate> discardedCandidates = const [],
   }) => FavoriteSlotPlan(
+    channel: channel,
     slots: slots,
     outcome: FavoriteSlotPlanOutcome.applied,
     usedAuthorityFallback: usedAuthorityFallback,
@@ -346,19 +367,23 @@ class FavoriteSlotNormalizer {
   );
 
   FavoriteSlotPlan _editRejected(
+    WaveformChannel channel,
     Iterable<FavoriteSlot> slots,
     FavoriteSlotEditRejection rejection, {
     Iterable<FavoriteSlotDiscardedCandidate> discardedCandidates = const [],
   }) => FavoriteSlotPlan(
+    channel: channel,
     slots: slots,
     outcome: FavoriteSlotPlanOutcome.editRejected,
     editRejection: rejection,
     discardedCandidates: discardedCandidates,
   );
 
-  FavoriteSlotPlan _minimumSlotUnresolved({
+  FavoriteSlotPlan _minimumSlotUnresolved(
+    WaveformChannel channel, {
     Iterable<FavoriteSlotDiscardedCandidate> discardedCandidates = const [],
   }) => FavoriteSlotPlan(
+    channel: channel,
     slots: const <FavoriteSlot>[],
     outcome: FavoriteSlotPlanOutcome.minimumSlotUnresolved,
     discardedCandidates: discardedCandidates,

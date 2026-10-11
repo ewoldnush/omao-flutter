@@ -446,6 +446,45 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test('plan-always-identifies-its-request-channel', () {
+      final applied = normalizer.plan(
+        FavoriteSlotReconciliationRequest(
+          channel: WaveformChannel.vibration,
+          eligibleWaveforms: [_eligibleWaveform(1, WaveformChannel.vibration)],
+          candidateSlots: [_slot(1, channel: WaveformChannel.vibration)],
+          emptyResolution: const FavoriteSlotFailWhenEmpty(),
+        ),
+      );
+      final rejected = normalizer.plan(
+        FavoriteSlotEditRequest(
+          channel: WaveformChannel.vibration,
+          eligibleWaveforms: [_eligibleWaveform(1, WaveformChannel.vibration)],
+          currentSlots: [_slot(1, channel: WaveformChannel.vibration)],
+          change: const FavoriteSlotAddToPage(waveformId: 1, page: 3),
+        ),
+      );
+      final lastRemoval = normalizer.plan(
+        FavoriteSlotEditRequest(
+          channel: WaveformChannel.vibration,
+          eligibleWaveforms: [_eligibleWaveform(1, WaveformChannel.vibration)],
+          currentSlots: [_slot(1, channel: WaveformChannel.vibration)],
+          change: const FavoriteSlotRemoveAt(page: 0, index: 0),
+        ),
+      );
+      final unresolved = normalizer.plan(
+        FavoriteSlotReconciliationRequest(
+          channel: WaveformChannel.vibration,
+          eligibleWaveforms: const [],
+          candidateSlots: const [],
+          emptyResolution: const FavoriteSlotFailWhenEmpty(),
+        ),
+      );
+
+      for (final plan in [applied, rejected, lastRemoval, unresolved]) {
+        expect(plan.channel, WaveformChannel.vibration);
+      }
+    });
   });
 }
 

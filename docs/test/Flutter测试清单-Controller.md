@@ -11,8 +11,12 @@
 
 本节组件包含：
 - `OfficialIdentityClassifier`
+- `OfficialCatalogDiffPlanner`
 - `FavoriteSlotNormalizer`
+- `WaveformTableComponent`
 
+
+**A. `OfficialIdentityClassifier`**
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -33,6 +37,36 @@
 | `controller.official-identity.trims-non-empty-keys-before-match` | 带首尾空格的非空 `officialKey`、`waveformKey` 或历史别名 key 规范化后，仍按精确 Authority/别名匹配，避免存储格式差异导致误分类。 | Domain | ✅ | 同上 |
 | `controller.official-identity.official-key-alias-wins-over-waveform-key-alias` | 两个持久化 key 均通过别名映射到不同 Authority 项时，优先采用 `officialKey` 对应别名，保证别名遍历顺序成为受保护合同。 | Domain | ✅ | 同上 |
 | `controller.official-identity.exact-match-wins-over-alias` | 一侧 key 仅能通过别名匹配、另一侧 key 可精确命中 Authority 时，必须优先精确命中，防止别名覆盖当前稳定身份。 | Domain | ✅ | 同上 |
+
+**B. `OfficialCatalogDiffPlanner`**
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.official-catalog-diff.retains-content-identical-row` | 唯一且内容完全一致的同频道官方候选保留原 ID，不产生写入、删除或槽位计划。 | Domain | ✅ | `test/features/controller/domain/services/official_catalog_diff_planner_test.dart` |
+| `controller.official-catalog-diff.inserts-missing-authority-row` | Authority key 没有本地候选时输出 `insertOfficial` 和缺失诊断。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.updates-damaged-content-in-place` | 同频道唯一候选内容损坏时输出 `updateInPlace`，保留既有数据库 ID。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.updates-each-authoritative-content-field` | 稳定 key、时长、间隔、延迟、身份字段、revision、内置标记或关键帧任一损坏均触发原地更新；关键帧仅重排不应误更新。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.prefers-exact-content-over-newer-duplicate` | 多行候选中，内容完全一致行优先于更新时间更晚的损坏行；其余行进入删除计划。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.chooses-newest-then-largest-id-survivor` | 没有内容完全一致行时，按 `updatedAt` 最新、再 ID 最大选择唯一原地更新 survivor。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.applies-survivor-tie-breakers-to-identical-rows` | 多个内容完全一致行仍按 `updatedAt` 最新、再 ID 最大保留唯一行，避免输入顺序决定结果。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.prefers-dated-survivor-over-null-timestamp` | 内容均不匹配时，非空且较新的 `updatedAt` 必须优先于空时间，避免 null 值意外成为 survivor。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.replaces-wrong-channel-candidate-with-authority` | `officialKey` 命中但本地频道错误时删除该行和其槽位引用、插入 Authority 行，绝不跨频道 remap。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.remaps-same-channel-duplicate-slots-by-stable-key` | 同 key 同频道重复行被删除且有槽位引用时，输出 source ID 到保留/新增行稳定 `waveformKey` 的频道受限 remap 候选。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.never-remaps-a-wrong-channel-row` | 即使同 key 另有健康 survivor，错频道行及其槽位引用只能删除，不得输出跨频道 remap 候选。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.deduplicates-slot-remap-candidates-and-binds-channel` | 一个删除波形被多个槽位引用时只输出一个 source ID/remap 候选；候选携带 Authority 频道。无槽位引用的删除行不产生槽位计划。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.excludes-custom-from-official-groups` | Classifier 标为 custom 的本地行不得进入官方分组、删除或槽位清理；缺失的 Authority 行仍独立补插。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.deletes-unrecognized-official-history-and-slots` | 未被 Authority 消费的历史官方候选删除其波形与关联槽位，且不转换为 custom。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.deletes-ambiguous-or-authority-unknown-classifications` | `ambiguous` 或 Classifier 给出不存在 Authority key 的官方结果均作为未消费候选删除，不能进入官方对账或转为 custom。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.accepts-classifier-alias-result` | Planner 仅消费 Classifier 给出的 Authority key；历史别名命中无需 Planner 重新推导身份即可原地修复。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.rejects-invalid-authority-input` | 空 key、空稳定 waveform key、原始或 trim 后重复的 Authority officialKey 在计划前明确拒绝。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.emits-diagnostics-for-every-repair-decision` | 保留、原地更新、重复删除、错频道删除和未识别删除均输出对应诊断及关键关联 ID。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.snapshots-input-and-returns-immutable-plan` | 输入列表之后被修改不得影响计划；所有输出集合不可变。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.reconciles-each-authority-key-independently` | 一个频道/key 已健康时，另一 Authority key 缺失只补自身，不重建已健康行。 | Domain | ✅ | 同上 |
+
+**C. `FavoriteSlotNormalizer`**
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
 | `controller.favorite-slot.plan.configuration-requires-positive-page-and-slot-counts` | 槽位规整器拒绝非正页数或每页槽位数，避免配置导致所有槽位被静默判为无效。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_normalizer_test.dart` |
 | `controller.favorite-slot.plan.uses-configured-page-and-slot-bounds` | 自定义页数与每页容量同时控制候选清理和编辑满页判定，不能仍使用默认 3×4 边界。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.reconciliation-compacts-valid-slots` | 对账候选保留原页顺序并将每页位置压缩为从 0 连续。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_normalizer_test.dart` |
@@ -57,6 +91,12 @@
 | `controller.favorite-slot.plan.reconciliation-rejects-an-otherwise-known-cross-channel-waveform` | 可引用索引中存在、但频道属于另一通道的波形不得被当前频道槽位引用，并记录频道不匹配原因。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.reconciliation-reports-each-discarded-candidate-reason` | 槽位频道、页/位置、波形缺失、波形频道与重复引用等每种清理路径都输出稳定诊断原因。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.request-rejects-duplicate-eligible-waveform-ids` | 最终可引用波形索引拒绝重复 ID，避免同一 ID 的频道元数据被静默覆盖。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.always-identifies-request-channel` | `applied`、编辑拒绝、最后槽位删除拒绝与最小槽位未解决等全部结果均携带请求频道；空 slots 时 Applier 也能确定唯一写入目标。 | Domain | ✅ | 同上 |
+
+**D. `WaveformTableComponent`**
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
 | `controller.waveform-table.upsert-replaces-keyframes-atomically` | 在调用方事务内新增后更新同一波形时，关键帧集合整体替换；组件只处理波形主表与关键帧表。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/waveform_table_component_test.dart` |
 | `controller.waveform-table.duplicate-keyframes-roll-back-the-transaction` | 同一写入计划包含重复关键帧时间时拒绝写入；调用方事务回滚后不得残留波形主记录。 | Data + 内存 Drift | ✅ | 同上 |
 | `controller.waveform-table.delete-preserves-slot-boundary-and-rolls-back` | 存在常用槽位外键引用时，组件不得删除或清理槽位；删除失败后波形、关键帧与槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
