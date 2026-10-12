@@ -18,10 +18,11 @@
 - `FavoriteSlotNormalizer`
 - `WaveformTableComponent`
 - `FavoriteSlotPlanApplier`
+- `WaveformConfigSnapshotComparator`
 
 <br>
 
-### 2.1 `OfficialIdentityClassifier`
+### 2.1 官方预设匹配判定 `OfficialIdentityClassifier`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -45,13 +46,13 @@
 
 <br>
 
-### 2.2 `OfficialCatalogSnapshotValidator`
+### 2.2 权威数据校验 `OfficialCatalogSnapshotValidator`
 
 完整、可索引的合同清单与覆盖状态见 **2.7**，不在此重复登记。
 
 <br>
 
-### 2.3 `OfficialCatalogDiffPlanner`
+### 2.3 对账处理生成器 `OfficialCatalogDiffPlanner`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -80,7 +81,7 @@
 
 <br>
 
-### 2.4 `FavoriteSlotNormalizer`
+### 2.4 槽位规则 `FavoriteSlotNormalizer`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -112,7 +113,7 @@
 
 <br>
 
-### 2.5 `WaveformTableComponent`
+### 2.5 波形编辑数据 `WaveformTableComponent`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -130,7 +131,7 @@
 
 <br>
 
-### 2.6 `FavoriteSlotPlanApplier`
+### 2.6 常用槽执行器 `FavoriteSlotPlanApplier`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -143,7 +144,7 @@
 
 <br>
 
-### 2.7 `OfficialCatalogSnapshotValidator`
+### 2.7 权威数据校验 `OfficialCatalogSnapshotValidator`
 
 以下合同均已由可索引的 Domain 测试直接验证；每个测试独立构造包含摇摆、震动的候选目录，除非该合同专门验证缺失频道。
 
@@ -177,7 +178,7 @@
 
 <br>
 
-### 2.8 `FavoriteSlotValidator`
+### 2.8 常用槽校验 `FavoriteSlotValidator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -195,7 +196,32 @@
 | `controller.favorite-slot-validation.flags-cross-channel-duplicate-waveform-globally` | 同一 `waveformId` 即使被不同频道槽位引用，也必须报告全局 `duplicateWaveform`；错频道参与者同时保留其频道不匹配原因。 | Domain | ✅ | 同上 |
 
 
-### 2.9 其他基础逻辑测试
+### 2.10 常用配置比较器 `WaveformConfigSnapshotComparator`
+
+以下用例覆盖纯比较器的等价语义、差异分类、规范化与防御性输入检查；均已由独立 Domain 测试覆盖。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-config-comparison.accepts-equivalent-semantic-snapshots-in-different-list-orders` | 同频道快照仅 slots 列表顺序不同但各位置语义相同时，按位置规范化后返回 `equivalent` 与稳定 canonical hash。 | Domain | ✅ | `test/features/controller/domain/services/waveform_config_snapshot_comparator_test.dart` |
+| `controller.waveform-config-comparison.preserves-input-channel-in-both-result-types` | 对摇摆、震动分别比较相等与不等快照时，`equivalent`、`different` 的 `channel` 均精确保留请求频道，不串频道。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.accepts-two-empty-configurations` | 两侧均为空配置时返回 `equivalent`，不会因空集合、缺少非空槽位或 hash 初始化差异制造冲突。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.ignores-local-storage-only-custom-metadata` | 自定义波形的 `waveformKey`、创建时间、更新时间等本地存储元数据不同，不得制造远程常用配置冲突。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.does-not-mutate-input-snapshots` | 比较过程中排序、索引或计算 hash 不得改写调用方提供的 slots 列表及其中对象；同一输入可重复比较并得到相同结果。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-empty-or-nonempty-and-stable-slot-moves-as-layout-changes` | 官方项在不同位置出现或槽位由空变非空时，输出 `slotLayoutChanged`，不误报官方引用或自定义内容变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-stable-move-as-layout-change` | 内容不变的自定义项移动到另一位置时标记 `slotLayoutChanged`；不能因使用自定义内容作为稳定身份而漏报位置变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-an-official-key-change-without-falsely-calling-it-layout` | 同一位置官方 `officialKey` 改变时，仅标记 `officialReferenceChanged`；位置仍被占用不应误判布局变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-official-custom-identity-switch-in-both-directions` | 官方→自定义、自定义→官方均标记 `officialReferenceChanged`，且都不当作空位布局变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-slot-swaps-as-layout-and-content-changes` | 两个自定义项互换位置时同时反映布局与当前位置内容变化，不能丢失任一差异维度。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-name-change-without-keyframe-change` | 同一位置仅自定义名称不同、关键帧相同时，准确标记 `customWaveformChanged`；防止实现只比较关键帧。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-keyframe-change-without-name-change` | 同一位置名称相同、关键帧值/长度不同，准确标记 `customWaveformChanged`；防止实现只比较名称。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-content-changes-without-falsely-calling-them-layout` | 同一位置自定义名称和关键帧均不同，仅标记 `customWaveformChanged`，不误报布局变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-independent-difference-categories-together` | 同一次比较中布局、官方引用和自定义内容均变化时，三个分类均为真，且两侧 canonical hash 不同。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.rejects-cross-channel-input-before-comparing` | 两个快照频道不同立即拒绝，不返回可能被同步协调器误当作可应用的比较结果。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.rejects-duplicate-position-in-each-input-side` | 本地、远程任一快照内存在重复 `(page, index)` 都明确拒绝；不得只校验本地侧或以最后一行覆盖前一行。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 2.11 其他基础逻辑测试
 
 自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
 
