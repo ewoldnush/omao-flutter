@@ -15,6 +15,7 @@
 - `OfficialCatalogDiffPlanner`
 - `FavoriteSlotNormalizer`
 - `WaveformTableComponent`
+- `FavoriteSlotPlanApplier`
 
 <br>
 
@@ -119,8 +120,19 @@
 | `controller.waveform-table.plan-and-result-are-immutable` | 写入计划输入集合与写入结果 ID 映射均不可被外部修改，防止 Coordinator 在事务中篡改计划。 | Data | ✅ | 同上 |
 | `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 
+### 2.5 `FavoriteSlotPlanApplier`
 
-### 2.5 其他基础逻辑测试
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.favorite-slot-applier.replaces-only-the-planned-channel` | 在调用方事务内 replace 一个 `applied` 计划时，只替换其 `plan.channel` 的槽位，另一频道保持不变。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/favorite_slot_plan_applier_test.dart` |
+| `controller.favorite-slot-applier.applies-empty-plan-to-its-channel` | `applied` 的空 slots 计划仍依靠 `plan.channel` 精确清空目标频道，不影响另一频道。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.applies-two-channels-in-one-batch` | 两频道均已有旧槽位时，批量计划在调用方同一事务内分别完整替换为新槽位；不得只追加或只替换其中一个频道。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.empty-batch-is-a-no-op` | 空批次不写入任何频道；调用前已有的摇摆、震动槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.rejects-invalid-plans-before-write` | 非 `applied` 计划、批次重复频道或计划内跨频道槽位在任何 replace 前被拒绝，已有槽位保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.database-failure-rolls-back-batch` | 后续频道因波形外键失败时，调用方事务回滚先前已替换频道，不暴露部分批量写入。 | Data + 内存 Drift | ✅ | 同上 |
+
+
+### 2.6 其他基础逻辑测试
 
 自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
 
