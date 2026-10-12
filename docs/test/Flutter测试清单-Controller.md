@@ -8,240 +8,10 @@
 <br>
 <br>
 
-## 二、基础与组件测试清单
 
-本节组件包含：
-- `OfficialIdentityClassifier`
-- `OfficialCatalogSnapshotValidator`
-- `OfficialCatalogDiffPlanner`
-- `FavoriteSlotValidator`
-- `FavoriteSlotNormalizer`
-- `WaveformTableComponent`
-- `FavoriteSlotPlanApplier`
-- `WaveformConfigSnapshotComparator`
+## 二、产品逻辑测试
 
-<br>
-
-### 2.1 官方预设匹配判定 `OfficialIdentityClassifier`
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.official-identity.exact-official-key-matches` | 本地行即使 `kind=custom`，其非空 `officialKey` 精确命中已校验 Authority 时仍输出 `official`、命中的 Authority key 与 `officialKeyMatched` 原因。 | Domain | ✅ | `test/features/controller/domain/services/official_identity_classifier_test.dart` |
-| `controller.official-identity.waveform-key-matches-legacy-row` | 历史行缺少 `officialKey`、但 `waveformKey` 精确命中 Authority 时输出 `official`，保证旧行可被稳定身份识别。 | Domain | ✅ | 同上 |
-| `controller.official-identity.official-key-wins-over-conflicting-waveform-key` | `officialKey` 与 `waveformKey` 同时精确命中不同 Authority 项时，必须优先使用 `officialKey`，避免旧 `waveformKey` 覆盖显式官方身份。 | Domain | ✅ | 同上 |
-| `controller.official-identity.accepts-validated-legacy-key-alias` | 旧持久化 key 在显式别名表中映射到当前存在的 Authority key 时，输出该官方身份与 `legacyKeyAliasMatched` 原因。 | Domain | ✅ | 同上 |
-| `controller.official-identity.accepts-legacy-alias-from-waveform-key` | 缺少 `officialKey` 的历史行可通过 `waveformKey` 查询显式别名并匹配当前 Authority，保证旧稳定身份的兼容路径。 | Domain | ✅ | 同上 |
-| `controller.official-identity.rejects-alias-to-missing-authority-key` | 别名目标不在当前 Authority 时不得视为官方匹配；保留为 `unrecognizedHistoricalOfficial`，避免失效别名制造错误映射。 | Domain | ✅ | 同上 |
-| `controller.official-identity.classifies-unknown-official-history` | `kind=official` 且 key 未命中 Authority 时输出 `unrecognizedHistoricalOfficial` 与官方历史证据原因，不伪造匹配 key。 | Domain | ✅ | 同上 |
-| `controller.official-identity.ignores-deprecated-is-built-in` | 单独的历史 `isBuiltIn=true` 不得作为官方证据；具备明确 custom 身份的行仍输出 `custom`。 | Domain | ✅ | 同上 |
-| `controller.official-identity.classifies-unknown-official-namespace-key-as-history` | `kind=custom` 但 `waveformKey` 使用未知 `official.` 命名空间时，输出 `unrecognizedHistoricalOfficial`；不得因 `kind` 误标而归为 custom。 | Domain | ✅ | 同上 |
-| `controller.official-identity.classifies-explicit-custom` | `kind=custom` 且不存在官方 key/命名空间证据时输出 `custom` 与 `explicitCustom` 原因。 | Domain | ✅ | 同上 |
-| `controller.official-identity.trims-blank-official-key` | 空白 `officialKey` 按缺失处理；带合法 custom key 的行仍输出 `custom`，不制造 ambiguous 身份。 | Domain | ✅ | 同上 |
-| `controller.official-identity.classifies-conflicting-identity-as-ambiguous` | `kind=custom` 却携带未知非 custom 的 `officialKey` 等冲突证据时输出 `ambiguous`，不得自动归为 custom 或官方。 | Domain | ✅ | 同上 |
-| `controller.official-identity.kind-official-alone-is-history-evidence` | 不携带 `officialKey` 或 `waveformKey` 的 `kind=official` 行仍输出 `unrecognizedHistoricalOfficial`，单独保护 `kind` 这一历史官方证据分支。 | Domain | ✅ | `test/features/controller/domain/services/official_identity_classifier_test.dart` |
-| `controller.official-identity.official-key-namespace-is-history-evidence` | `kind=custom` 但 `officialKey` 使用未知 `official.` 命名空间时输出 `unrecognizedHistoricalOfficial`，覆盖与 `waveformKey` 独立的官方命名空间分支。 | Domain | ✅ | 同上 |
-| `controller.official-identity.trims-non-empty-keys-before-match` | 带首尾空格的非空 `officialKey`、`waveformKey` 或历史别名 key 规范化后，仍按精确 Authority/别名匹配，避免存储格式差异导致误分类。 | Domain | ✅ | 同上 |
-| `controller.official-identity.official-key-alias-wins-over-waveform-key-alias` | 两个持久化 key 均通过别名映射到不同 Authority 项时，优先采用 `officialKey` 对应别名，保证别名遍历顺序成为受保护合同。 | Domain | ✅ | 同上 |
-| `controller.official-identity.exact-match-wins-over-alias` | 一侧 key 仅能通过别名匹配、另一侧 key 可精确命中 Authority 时，必须优先精确命中，防止别名覆盖当前稳定身份。 | Domain | ✅ | 同上 |
-
-<br>
-
-### 2.2 权威数据校验 `OfficialCatalogSnapshotValidator`
-
-完整、可索引的合同清单与覆盖状态见 **2.7**，不在此重复登记。
-
-<br>
-
-### 2.3 对账处理生成器 `OfficialCatalogDiffPlanner`
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.official-catalog-diff.retains-content-identical-row` | 唯一且内容完全一致的同频道官方候选保留原 ID，不产生写入、删除或槽位计划。 | Domain | ✅ | `test/features/controller/domain/services/official_catalog_diff_planner_test.dart` |
-| `controller.official-catalog-diff.inserts-missing-authority-row` | Authority key 没有本地候选时输出 `insertOfficial` 和缺失诊断。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.updates-damaged-content-in-place` | 同频道唯一候选内容损坏时输出 `updateInPlace`，保留既有数据库 ID。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.updates-each-authoritative-content-field` | 稳定 key、时长、间隔、延迟、身份字段、revision、内置标记或关键帧任一损坏均触发原地更新；关键帧仅重排不应误更新。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.prefers-exact-content-over-newer-duplicate` | 多行候选中，内容完全一致行优先于更新时间更晚的损坏行；其余行进入删除计划。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.chooses-newest-then-largest-id-survivor` | 没有内容完全一致行时，按 `updatedAt` 最新、再 ID 最大选择唯一原地更新 survivor。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.applies-survivor-tie-breakers-to-identical-rows` | 多个内容完全一致行仍按 `updatedAt` 最新、再 ID 最大保留唯一行，避免输入顺序决定结果。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.prefers-dated-survivor-over-null-timestamp` | 内容均不匹配时，非空且较新的 `updatedAt` 必须优先于空时间，避免 null 值意外成为 survivor。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.replaces-wrong-channel-candidate-with-authority` | `officialKey` 命中但本地频道错误时删除该行和其槽位引用、插入 Authority 行，绝不跨频道 remap。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.remaps-same-channel-duplicate-slots-by-stable-key` | 同 key 同频道重复行被删除且有槽位引用时，输出 source ID 到保留/新增行稳定 `waveformKey` 的频道受限 remap 候选。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.never-remaps-a-wrong-channel-row` | 即使同 key 另有健康 survivor，错频道行及其槽位引用只能删除，不得输出跨频道 remap 候选。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.preserves-authority-channel-in-mixed-output` | 摇摆缺失、震动重复且内容损坏的混合输入中，新增行、原地更新目标和 remap 候选分别保留其对应 Authority 频道，不得串频道。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.never-remaps-wrong-row-with-forged-target-slot` | 错频道本地波形即使被伪造为目标频道槽位引用，也只能删除槽位，绝不据槽位频道产生跨频道 remap。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.deduplicates-slot-remap-candidates-and-binds-channel` | 一个删除波形被多个槽位引用时只输出一个 source ID/remap 候选；候选携带 Authority 频道。无槽位引用的删除行不产生槽位计划。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.excludes-custom-from-official-groups` | Classifier 标为 custom 的本地行不得进入官方分组、删除或槽位清理；缺失的 Authority 行仍独立补插。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.deletes-unrecognized-official-history-and-slots` | 未被 Authority 消费的历史官方候选删除其波形与关联槽位，且不转换为 custom。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.deletes-ambiguous-or-authority-unknown-classifications` | `ambiguous` 或 Classifier 给出不存在 Authority key 的官方结果均作为未消费候选删除，不能进入官方对账或转为 custom。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.accepts-classifier-alias-result` | Planner 仅消费 Classifier 给出的 Authority key；历史别名命中无需 Planner 重新推导身份即可原地修复。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.rejects-invalid-authority-input` | 空 key、空稳定 waveform key、原始或 trim 后重复的 Authority officialKey 在计划前明确拒绝。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.emits-diagnostics-for-every-repair-decision` | 保留、原地更新、重复删除、错频道删除和未识别删除均输出对应诊断及关键关联 ID。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.snapshots-input-and-returns-immutable-plan` | 输入列表之后被修改不得影响计划；所有输出集合不可变。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-diff.reconciles-each-authority-key-independently` | 一个频道/key 已健康时，另一 Authority key 缺失只补自身，不重建已健康行。 | Domain | ✅ | 同上 |
-
-<br>
-
-### 2.4 槽位规则 `FavoriteSlotNormalizer`
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.favorite-slot.plan.configuration-requires-positive-page-and-slot-counts` | 槽位规整器拒绝非正页数或每页槽位数，避免配置导致所有槽位被静默判为无效。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_normalizer_test.dart` |
-| `controller.favorite-slot.plan.uses-configured-page-and-slot-bounds` | 自定义页数与每页容量同时控制候选清理和编辑满页判定，不能仍使用默认 3×4 边界。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.reconciliation-compacts-valid-slots` | 对账候选保留原页顺序并将每页位置压缩为从 0 连续。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_normalizer_test.dart` |
-| `controller.favorite-slot.plan.reconciliation-resolves-same-position-conflicts-deterministically` | 损坏数据中同页同位置引用不同波形时，按稳定波形 ID 顺序规整，避免修复结果依赖输入遍历顺序。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.reconciliation-drops-invalid-cross-channel-and-duplicate-references` | 对账清理跨频道、越界、失效及重复引用。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-adds-an-eligible-waveform-to-the-requested-page` | 编辑新增合格波形时写入指定页并生成计划。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-rejects-invalid-additions` | 编辑新增对非法页、不可用或已配置波形返回明确拒绝。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-rejects-adding-to-a-full-page` | 满页新增被拒绝且不改变现有槽位。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-rejects-removing-the-last-valid-slot` | 用户编辑不可删除最后一个有效槽位。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-removes-and-compacts-when-another-slot-remains` | 删除后仍有槽位时正常应用并压缩。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-replaces-an-existing-slot` | 指定位置替换为新的可用波形。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-replacing-with-the-current-waveform-is-idempotent` | 将槽位替换为其当前波形时视为合法幂等操作，不得误判为重复引用。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-rejects-invalid-replacement-target-or-waveform` | 不存在位置、不可用或重复替换目标均被拒绝。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-requires-minimum-slot-resolution-when-current-slots-are-invalid` | 当前槽位已全部失效时，编辑不会伪造状态而返回最小槽位未解决。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.reconciliation-restores-an-authority-fallback-for-an-empty-candidate` | 对账空候选按明确 Authority fallback 重建第 0 页第 0 位。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.reconciliation-restores-fallback-after-all-candidates-are-invalid` | 对账候选均被判为失效后，仍按明确 Authority fallback 重建频道。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.reconciliation-does-not-use-fallback-when-a-valid-candidate-remains` | 候选仍有效时不得覆写为 fallback。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.reconciliation-requires-minimum-slot-resolution-without-a-valid-fallback` | fallback 缺失、跨频道或 Authority 不可用时阻断写入。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.request-snapshots-input-and-returns-an-immutable-plan` | 构造请求后，调用方再修改候选槽位或可引用波形集合不得影响计划；索引、输出槽位与诊断集合均不可变。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-rejects-a-known-waveform-from-another-channel` | 编辑新增/替换时，即使波形 ID 存在，只要其频道不匹配当前频道也必须拒绝。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-rejection-retains-diagnostics-for-invalid-current-slots` | 编辑被拒绝时仍保留当前槽位规整阶段产生的清理诊断，不能因拒绝路径丢失修复证据。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.reconciliation-rejects-an-otherwise-known-cross-channel-waveform` | 可引用索引中存在、但频道属于另一通道的波形不得被当前频道槽位引用，并记录频道不匹配原因。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.reconciliation-reports-each-discarded-candidate-reason` | 槽位频道、页/位置、波形缺失、波形频道与重复引用等每种清理路径都输出稳定诊断原因。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.request-rejects-duplicate-eligible-waveform-ids` | 最终可引用波形索引拒绝重复 ID，避免同一 ID 的频道元数据被静默覆盖。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.always-identifies-request-channel` | `applied`、编辑拒绝、最后槽位删除拒绝与最小槽位未解决等全部结果均携带请求频道；空 slots 时 Applier 也能确定唯一写入目标。 | Domain | ✅ | 同上 |
-
-<br>
-
-### 2.5 波形编辑数据 `WaveformTableComponent`
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.waveform-table.upsert-replaces-keyframes-atomically` | 在调用方事务内新增后更新同一波形时，关键帧集合整体替换；组件只处理波形主表与关键帧表。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/waveform_table_component_test.dart` |
-| `controller.waveform-table.duplicate-keyframes-roll-back-the-transaction` | 同一写入计划包含重复关键帧时间时拒绝写入；调用方事务回滚后不得残留波形主记录。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.delete-preserves-slot-boundary-and-rolls-back` | 存在常用槽位外键引用时，组件不得删除或清理槽位；删除失败后波形、关键帧与槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.rejects-blank-waveform-key-before-write` | 空白 `waveformKey` 在执行任何表写入前被拒绝，事务内不得残留波形或关键帧。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.inserts-keyframes-in-time-order-and-returns-id` | 新增乱序关键帧后按时间顺序读回，结果中以稳定 `waveformKey` 返回生成的数据库 ID。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.updates-missing-waveform-rolls-back` | 更新不存在的波形 ID 时必须失败，不能插入孤立关键帧或留下部分波形写入。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.delete-unreferenced-waveform-cleans-keyframes` | 无常用槽位引用的波形删除成功，且对应关键帧在同一事务内删除。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.multiple-upserts-return-all-key-mappings` | 同一计划新增多个不同稳定 key 的波形时，结果必须包含全部 `waveformKey → id` 映射。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.duplicate-waveform-key-rolls-back-the-plan` | 同一计划或数据库既有记录出现重复 `waveformKey` 时，整个调用方事务回滚，不留下先前已插入的波形。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.plan-and-result-are-immutable` | 写入计划输入集合与写入结果 ID 映射均不可被外部修改，防止 Coordinator 在事务中篡改计划。 | Data | ✅ | 同上 |
-| `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
-
-<br>
-
-### 2.6 常用槽执行器 `FavoriteSlotPlanApplier`
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.favorite-slot-applier.replaces-only-the-planned-channel` | 在调用方事务内 replace 一个 `applied` 计划时，只替换其 `plan.channel` 的槽位，另一频道保持不变。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/favorite_slot_plan_applier_test.dart` |
-| `controller.favorite-slot-applier.applies-empty-plan-to-its-channel` | `applied` 的空 slots 计划仍依靠 `plan.channel` 精确清空目标频道，不影响另一频道。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.favorite-slot-applier.applies-two-channels-in-one-batch` | 两频道均已有旧槽位时，批量计划在调用方同一事务内分别完整替换为新槽位；不得只追加或只替换其中一个频道。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.favorite-slot-applier.empty-batch-is-a-no-op` | 空批次不写入任何频道；调用前已有的摇摆、震动槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.favorite-slot-applier.rejects-invalid-plans-before-write` | 非 `applied` 计划、批次重复频道或计划内跨频道槽位在任何 replace 前被拒绝，已有槽位保持不变。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.favorite-slot-applier.database-failure-rolls-back-batch` | 后续频道因波形外键失败时，调用方事务回滚先前已替换频道，不暴露部分批量写入。 | Data + 内存 Drift | ✅ | 同上 |
-
-<br>
-
-### 2.7 权威数据校验 `OfficialCatalogSnapshotValidator`
-
-以下合同均已由可索引的 Domain 测试直接验证；每个测试独立构造包含摇摆、震动的候选目录，除非该合同专门验证缺失频道。
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.official-catalog-snapshot.accepts-complete-authority` | 摇摆、震动均有合法官方项时返回 `ValidOfficialCatalogSnapshot`，`authorityByKey` 含完整目录且不遗漏任一项。 | Domain | ✅ | `test/features/controller/domain/services/official_catalog_snapshot_validator_test.dart` |
-| `controller.official-catalog-snapshot.canonicalizes-blank-waveform-key` | 原始空白 `waveformKey` 合法；成功快照将其规范为 trim 后的 `officialKey`。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.canonicalizes-trimmed-keys` | 带首尾空格但内容相同的 `officialKey` 与非空 `waveformKey` 通过校验；输出两者均为无空格的稳定 key。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.accepts-bundled-authority` | 当前 `BundledOfficialWaveformCatalog.buildAll()` 可直接成为有效 Authority，兼容 bundled 原始空 `waveformKey`。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.snapshots-input-and-returns-immutable-output` | 调用后修改输入列表不影响快照；`waveforms`、`authorityByKey` 与无效结果 `issues` 均不可写。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-empty-catalog` | 空目录仅返回 `emptyCatalog`，不得产生可用 Authority。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-missing-swing-channel` | 仅震动目录时报告 `missingChannel(swing)`，不得降级为单频道 Authority。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-missing-vibration-channel` | 仅摇摆目录时报告 `missingChannel(vibration)`，不得降级为单频道 Authority。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-blank-official-key` | `officialKey=null`、空串或全空白均报告 `officialKeyBlank`；不能由 `waveformKey` 补造官方身份。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-duplicate-normalized-official-key` | 不同原始格式 trim 后重复的 `officialKey` 必须报告 `officialKeyDuplicate`，不建立覆盖式索引。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-channel-mismatched-or-incomplete-official-key` | `officialKey` 的频道与行频道不一致，或仅为 `official.<channel>.` 无后缀时均报告频道 key 异常。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-conflicting-waveform-key` | 非空 `waveformKey` 与 trim 后 `officialKey` 不同必须报告 `officialKeyWaveformKeyMismatch`。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-blank-name` | 名称为空或全空白时报告 `nameBlank`。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-non-official-kind` | `kind=custom` 的候选不得成为 Authority，报告 `kindNotOfficial`。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-built-in-flag-false` | 兼容字段 `isBuiltIn=false` 时报告 `builtInFlagFalse`，防止非内置数据进入官方目录。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-missing-or-nonpositive-revision` | `contentRevision` 缺失、为 0 或负数时分别报告 revision 异常；负数边界必须有直接断言。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-nonpositive-timing` | `durationMs` 或 `signalIntervalMs` 为 0、负数时拒绝；`signalDelayMs` 为负数时拒绝。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.accepts-timing-boundaries` | 合法的最小正时长/间隔、0 延迟与正延迟均可通过，不误伤边界合法目录。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-empty-keyframes` | 空关键帧列表报告 `keyframesEmpty`。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-duplicate-keyframe-time` | 同一波形内两个或以上关键帧具有相同 `timeMs` 时报告重复时间。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-keyframe-time-outside-duration` | 关键帧 `timeMs < 0` 或 `timeMs > durationMs` 时拒绝；分别断言下界与上界越界。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.rejects-keyframe-value-outside-range` | 关键帧值 `< 0` 或 `> 100` 时拒绝；分别断言下界与上界越界。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.accepts-keyframe-boundaries` | `timeMs=0`、`timeMs=durationMs`、值 0 与 100 均是合法边界，能够生成 Authority。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.reports-row-diagnostic-location` | 行级问题包含原始行索引与 trim 后可用的 `officialKey`；避免修复日志无法定位损坏目录项。 | Domain | ✅ | 同上 |
-| `controller.official-catalog-snapshot.collects-all-issues-without-partial-authority` | 多行、多类型错误时返回全部可发现的精确问题集合，且结果只能是 `InvalidOfficialCatalogSnapshot`，绝不附带部分 Authority。 | Domain | ✅ | 同上 |
-
-<br>
-
-### 2.8 常用槽校验 `FavoriteSlotValidator`
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.favorite-slot-validation.accepts-valid-slots-and-returns-immutable-snapshots` | 位置、引用及频道均正确的槽位保留为有效项；请求快照和两个输出列表不可被外部修改。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_validator_test.dart` |
-| `controller.favorite-slot-validation.rejects-out-of-range-position-with-every-applicable-reason` | 页码、位置同时越界时排除该槽位，并同时保留两个失败原因。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.rejects-missing-and-cross-channel-waveform-references` | 无法解析的波形引用与可解析但频道不一致的引用分别报告准确原因。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.marks-every-slot-in-duplicate-position-and-waveform-groups` | 同一位置或同一波形的所有冲突参与者均标记无效，Validator 不根据输入顺序选保留项。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.rejects-invalid-request-configuration-and-duplicate-index-ids` | 非正布局容量和重复可引用波形 ID 在开始校验前被明确拒绝，避免产生不确定索引。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.accepts-empty-snapshot` | 空槽位快照是合法输入，返回两个空且不可变的输出集合，不伪造默认槽位或错误。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.accepts-layout-upper-boundaries` | `page=pageCount-1`、`index=slotsPerPage-1` 的合法槽位必须保留，防止把最后一页/位误判为越界。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.rejects-each-layout-boundary-direction` | 页码与位置的负数、恰好等于上限两侧分别报告对应原因；不以同时越界用例替代单边界断言。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.permits-position-reuse-across-channels` | swing、vibration 可各自在相同页码和位置放置槽位；位置唯一性只在同一频道内成立。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.retains-unaffected-valid-slots-in-input-order` | 混合有效、缺失引用、错频道及重复项时，仅无原因槽位进入 `validSlots`，并保持原始输入相对顺序。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.reports-all-independent-reasons-for-one-slot` | 单一槽位同时位置越界、引用缺失并参与重复组时，`reasons` 收集全部独立原因而非遇到首个错误即停止。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot-validation.flags-cross-channel-duplicate-waveform-globally` | 同一 `waveformId` 即使被不同频道槽位引用，也必须报告全局 `duplicateWaveform`；错频道参与者同时保留其频道不匹配原因。 | Domain | ✅ | 同上 |
-
-
-### 2.10 常用配置比较器 `WaveformConfigSnapshotComparator`
-
-以下用例覆盖纯比较器的等价语义、差异分类、规范化与防御性输入检查；均已由独立 Domain 测试覆盖。
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.waveform-config-comparison.accepts-equivalent-semantic-snapshots-in-different-list-orders` | 同频道快照仅 slots 列表顺序不同但各位置语义相同时，按位置规范化后返回 `equivalent` 与稳定 canonical hash。 | Domain | ✅ | `test/features/controller/domain/services/waveform_config_snapshot_comparator_test.dart` |
-| `controller.waveform-config-comparison.preserves-input-channel-in-both-result-types` | 对摇摆、震动分别比较相等与不等快照时，`equivalent`、`different` 的 `channel` 均精确保留请求频道，不串频道。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.accepts-two-empty-configurations` | 两侧均为空配置时返回 `equivalent`，不会因空集合、缺少非空槽位或 hash 初始化差异制造冲突。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.ignores-local-storage-only-custom-metadata` | 自定义波形的 `waveformKey`、创建时间、更新时间等本地存储元数据不同，不得制造远程常用配置冲突。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.does-not-mutate-input-snapshots` | 比较过程中排序、索引或计算 hash 不得改写调用方提供的 slots 列表及其中对象；同一输入可重复比较并得到相同结果。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-empty-or-nonempty-and-stable-slot-moves-as-layout-changes` | 官方项在不同位置出现或槽位由空变非空时，输出 `slotLayoutChanged`，不误报官方引用或自定义内容变化。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-custom-stable-move-as-layout-change` | 内容不变的自定义项移动到另一位置时标记 `slotLayoutChanged`；不能因使用自定义内容作为稳定身份而漏报位置变化。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-an-official-key-change-without-falsely-calling-it-layout` | 同一位置官方 `officialKey` 改变时，仅标记 `officialReferenceChanged`；位置仍被占用不应误判布局变化。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-official-custom-identity-switch-in-both-directions` | 官方→自定义、自定义→官方均标记 `officialReferenceChanged`，且都不当作空位布局变化。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-custom-slot-swaps-as-layout-and-content-changes` | 两个自定义项互换位置时同时反映布局与当前位置内容变化，不能丢失任一差异维度。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-custom-name-change-without-keyframe-change` | 同一位置仅自定义名称不同、关键帧相同时，准确标记 `customWaveformChanged`；防止实现只比较关键帧。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-custom-keyframe-change-without-name-change` | 同一位置名称相同、关键帧值/长度不同，准确标记 `customWaveformChanged`；防止实现只比较名称。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-custom-content-changes-without-falsely-calling-them-layout` | 同一位置自定义名称和关键帧均不同，仅标记 `customWaveformChanged`，不误报布局变化。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.reports-independent-difference-categories-together` | 同一次比较中布局、官方引用和自定义内容均变化时，三个分类均为真，且两侧 canonical hash 不同。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.rejects-cross-channel-input-before-comparing` | 两个快照频道不同立即拒绝，不返回可能被同步协调器误当作可应用的比较结果。 | Domain | ✅ | 同上 |
-| `controller.waveform-config-comparison.rejects-duplicate-position-in-each-input-side` | 本地、远程任一快照内存在重复 `(page, index)` 都明确拒绝；不得只校验本地侧或以最后一行覆盖前一行。 | Domain | ✅ | 同上 |
-
-<br>
-
-### 2.11 其他基础逻辑测试
-
-自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.waveform.json.round-trips-storage-fields` | 包含时长、发送间隔、延迟和 7 个关键帧的自定义波形 JSON 往返后与原对象相等，字段值和关键帧数量不变 | Golden/Domain | ✅ | `test/features/controller/waveform_golden_test.dart` |
-| `controller.waveform.strength.normalizes-designed-boundaries` | 固定断言设计值 0/1/2/3/7/8/14/15/16/33/66/100 的归一化结果保持兼容 | Golden/Domain | ✅ | 同上 |
-| `controller.waveform.strength.applies-modes-and-rounds` | 固定断言波形值 8/15/16/33/66/100 在 33%、66%、100% 三档强度下的输出与取整结果保持兼容 | Golden/Domain | ✅ | 同上 |
-| `controller.waveform.custom.mapping-preserves-input` | 编辑器中的名称、频道及首个滑块值保存后映射为自定义 Waveform；波形值按既定阈值归一化 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
-| `controller.favorite-slot.select-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.favorite-slot.select-swing-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | 同上 |
-| `controller.connection.disconnected-resets-intensity` | fake BLE 断开时两个强度归零、播放器停止且不再保留预设信号源 | Provider + fake BLE | ✅ | 同上 |
-| `controller.connection.initial-ready-keeps-output-off` | 刚连接且用户尚未操作时，可保留两个频道的默认常用波形选中，但摇摆、震动强度均为 0，预设播放器不得启动 | Provider + fake BLE | ✅ | 同上 |
-| `controller.waveform.custom.output-matches-baseline` | 数据库读回 fixture 中的自定义波形后，连续 1 个周期及回绕首包的 `逻辑时间:payload` 与 fixture 一致 | 输出契约 | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
-| `controller.waveform.custom.delete-cleans-slots` | 删除自定义波形后，数据库中的波形、关键帧及关联常用槽位均不再保留 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
-
-
-## 三、业务功能测试
-
-### 3.1 业务场景-常用配置
+### 2.1 业务场景-常用配置
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -303,7 +73,7 @@
 - 未知 key、频道不符、部分可解析部分不可解析时，整份配置不发生部分写入。
 - 有效/无效/空配置、双频道网络失败兜底均已测。
 
-### 3.2 业务场景-编辑波形
+### 2.2 业务场景-编辑波形
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -336,7 +106,7 @@
 | `controller.screen.settings-entry-opens-matching-channel` | 从控制页分别点击摇摆/震动设置入口后，路由进入常用配置页，并默认选中对应频道标签 | Widget + Router + Provider | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 
 
-### 3.3 控制器主页
+### 2.3 控制器主页
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -362,7 +132,7 @@
 | `controller.favorite-slot.remove-save-reopen-compacts-page.swing` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.vibration` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | 同上 |
 
-### 3.4 远程常用配置同步
+### 2.4 远程常用配置同步
 
 本节仅覆盖常用槽位的远程配置拉取、比较、确认和上传；未被常用槽引用的自定义波形库不在本期远程同步范围。所有 API 用例使用可录制 fake HTTP，断言 method、endpoint 与 payload；持久化用例使用独立内存 Drift 或临时用户存储，不访问真实网络或真实时间。
 
@@ -445,3 +215,269 @@
 
 - 上传远程时官方槽位携带 `officialKey`；拉取时带 `officialKey` 的槽位只按该稳定身份引用同频道本地官方行，远端名称和关键帧均不覆盖官方内容。旧后端尚未携带 key 时，客户端兼容地按同频道本地名称复用既有官方或自定义行，并始终以本地内容为准；本地完全没有同名项时才创建远端自定义波形。
 - 未知 key 或频道不匹配拒绝该频道的整份常用配置，并只对该失败频道执行本地兜底；另一个频道仍可独立同步成功。
+
+
+<br>
+<br>
+
+## 三、基础与组件测试清单
+
+本节组件包含：
+- `OfficialIdentityClassifier`
+- `OfficialCatalogSnapshotValidator`
+- `OfficialCatalogAuthorityResolver`
+- `OfficialCatalogDiffPlanner`
+- `FavoriteSlotValidator`
+- `FavoriteSlotNormalizer`
+- `WaveformTableComponent`
+- `FavoriteSlotPlanApplier`
+- `WaveformConfigSnapshotComparator`
+
+<br>
+
+### 3.1 官方预设匹配判定 `OfficialIdentityClassifier`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.official-identity.exact-official-key-matches` | 本地行即使 `kind=custom`，其非空 `officialKey` 精确命中已校验 Authority 时仍输出 `official`、命中的 Authority key 与 `officialKeyMatched` 原因。 | Domain | ✅ | `test/features/controller/domain/services/official_identity_classifier_test.dart` |
+| `controller.official-identity.waveform-key-matches-legacy-row` | 历史行缺少 `officialKey`、但 `waveformKey` 精确命中 Authority 时输出 `official`，保证旧行可被稳定身份识别。 | Domain | ✅ | 同上 |
+| `controller.official-identity.official-key-wins-over-conflicting-waveform-key` | `officialKey` 与 `waveformKey` 同时精确命中不同 Authority 项时，必须优先使用 `officialKey`，避免旧 `waveformKey` 覆盖显式官方身份。 | Domain | ✅ | 同上 |
+| `controller.official-identity.accepts-validated-legacy-key-alias` | 旧持久化 key 在显式别名表中映射到当前存在的 Authority key 时，输出该官方身份与 `legacyKeyAliasMatched` 原因。 | Domain | ✅ | 同上 |
+| `controller.official-identity.accepts-legacy-alias-from-waveform-key` | 缺少 `officialKey` 的历史行可通过 `waveformKey` 查询显式别名并匹配当前 Authority，保证旧稳定身份的兼容路径。 | Domain | ✅ | 同上 |
+| `controller.official-identity.rejects-alias-to-missing-authority-key` | 别名目标不在当前 Authority 时不得视为官方匹配；保留为 `unrecognizedHistoricalOfficial`，避免失效别名制造错误映射。 | Domain | ✅ | 同上 |
+| `controller.official-identity.classifies-unknown-official-history` | `kind=official` 且 key 未命中 Authority 时输出 `unrecognizedHistoricalOfficial` 与官方历史证据原因，不伪造匹配 key。 | Domain | ✅ | 同上 |
+| `controller.official-identity.ignores-deprecated-is-built-in` | 单独的历史 `isBuiltIn=true` 不得作为官方证据；具备明确 custom 身份的行仍输出 `custom`。 | Domain | ✅ | 同上 |
+| `controller.official-identity.classifies-unknown-official-namespace-key-as-history` | `kind=custom` 但 `waveformKey` 使用未知 `official.` 命名空间时，输出 `unrecognizedHistoricalOfficial`；不得因 `kind` 误标而归为 custom。 | Domain | ✅ | 同上 |
+| `controller.official-identity.classifies-explicit-custom` | `kind=custom` 且不存在官方 key/命名空间证据时输出 `custom` 与 `explicitCustom` 原因。 | Domain | ✅ | 同上 |
+| `controller.official-identity.trims-blank-official-key` | 空白 `officialKey` 按缺失处理；带合法 custom key 的行仍输出 `custom`，不制造 ambiguous 身份。 | Domain | ✅ | 同上 |
+| `controller.official-identity.classifies-conflicting-identity-as-ambiguous` | `kind=custom` 却携带未知非 custom 的 `officialKey` 等冲突证据时输出 `ambiguous`，不得自动归为 custom 或官方。 | Domain | ✅ | 同上 |
+| `controller.official-identity.kind-official-alone-is-history-evidence` | 不携带 `officialKey` 或 `waveformKey` 的 `kind=official` 行仍输出 `unrecognizedHistoricalOfficial`，单独保护 `kind` 这一历史官方证据分支。 | Domain | ✅ | `test/features/controller/domain/services/official_identity_classifier_test.dart` |
+| `controller.official-identity.official-key-namespace-is-history-evidence` | `kind=custom` 但 `officialKey` 使用未知 `official.` 命名空间时输出 `unrecognizedHistoricalOfficial`，覆盖与 `waveformKey` 独立的官方命名空间分支。 | Domain | ✅ | 同上 |
+| `controller.official-identity.trims-non-empty-keys-before-match` | 带首尾空格的非空 `officialKey`、`waveformKey` 或历史别名 key 规范化后，仍按精确 Authority/别名匹配，避免存储格式差异导致误分类。 | Domain | ✅ | 同上 |
+| `controller.official-identity.official-key-alias-wins-over-waveform-key-alias` | 两个持久化 key 均通过别名映射到不同 Authority 项时，优先采用 `officialKey` 对应别名，保证别名遍历顺序成为受保护合同。 | Domain | ✅ | 同上 |
+| `controller.official-identity.exact-match-wins-over-alias` | 一侧 key 仅能通过别名匹配、另一侧 key 可精确命中 Authority 时，必须优先精确命中，防止别名覆盖当前稳定身份。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.2 权威数据校验 `OfficialCatalogSnapshotValidator`
+
+完整、可索引的合同清单与覆盖状态见 **3.7**，不在此重复登记。
+
+<br>
+
+### 3.3 对账处理生成器 `OfficialCatalogDiffPlanner`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.official-catalog-diff.retains-content-identical-row` | 唯一且内容完全一致的同频道官方候选保留原 ID，不产生写入、删除或槽位计划。 | Domain | ✅ | `test/features/controller/domain/services/official_catalog_diff_planner_test.dart` |
+| `controller.official-catalog-diff.inserts-missing-authority-row` | Authority key 没有本地候选时输出 `insertOfficial` 和缺失诊断。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.updates-damaged-content-in-place` | 同频道唯一候选内容损坏时输出 `updateInPlace`，保留既有数据库 ID。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.updates-each-authoritative-content-field` | 稳定 key、时长、间隔、延迟、身份字段、revision、内置标记或关键帧任一损坏均触发原地更新；关键帧仅重排不应误更新。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.prefers-exact-content-over-newer-duplicate` | 多行候选中，内容完全一致行优先于更新时间更晚的损坏行；其余行进入删除计划。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.chooses-newest-then-largest-id-survivor` | 没有内容完全一致行时，按 `updatedAt` 最新、再 ID 最大选择唯一原地更新 survivor。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.applies-survivor-tie-breakers-to-identical-rows` | 多个内容完全一致行仍按 `updatedAt` 最新、再 ID 最大保留唯一行，避免输入顺序决定结果。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.prefers-dated-survivor-over-null-timestamp` | 内容均不匹配时，非空且较新的 `updatedAt` 必须优先于空时间，避免 null 值意外成为 survivor。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.replaces-wrong-channel-candidate-with-authority` | `officialKey` 命中但本地频道错误时删除该行和其槽位引用、插入 Authority 行，绝不跨频道 remap。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.remaps-same-channel-duplicate-slots-by-stable-key` | 同 key 同频道重复行被删除且有槽位引用时，输出 source ID 到保留/新增行稳定 `waveformKey` 的频道受限 remap 候选。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.never-remaps-a-wrong-channel-row` | 即使同 key 另有健康 survivor，错频道行及其槽位引用只能删除，不得输出跨频道 remap 候选。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.preserves-authority-channel-in-mixed-output` | 摇摆缺失、震动重复且内容损坏的混合输入中，新增行、原地更新目标和 remap 候选分别保留其对应 Authority 频道，不得串频道。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.never-remaps-wrong-row-with-forged-target-slot` | 错频道本地波形即使被伪造为目标频道槽位引用，也只能删除槽位，绝不据槽位频道产生跨频道 remap。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.deduplicates-slot-remap-candidates-and-binds-channel` | 一个删除波形被多个槽位引用时只输出一个 source ID/remap 候选；候选携带 Authority 频道。无槽位引用的删除行不产生槽位计划。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.excludes-custom-from-official-groups` | Classifier 标为 custom 的本地行不得进入官方分组、删除或槽位清理；缺失的 Authority 行仍独立补插。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.deletes-unrecognized-official-history-and-slots` | 未被 Authority 消费的历史官方候选删除其波形与关联槽位，且不转换为 custom。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.deletes-ambiguous-or-authority-unknown-classifications` | `ambiguous` 或 Classifier 给出不存在 Authority key 的官方结果均作为未消费候选删除，不能进入官方对账或转为 custom。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.accepts-classifier-alias-result` | Planner 仅消费 Classifier 给出的 Authority key；历史别名命中无需 Planner 重新推导身份即可原地修复。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.rejects-invalid-authority-input` | 空 key、空稳定 waveform key、原始或 trim 后重复的 Authority officialKey 在计划前明确拒绝。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.emits-diagnostics-for-every-repair-decision` | 保留、原地更新、重复删除、错频道删除和未识别删除均输出对应诊断及关键关联 ID。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.snapshots-input-and-returns-immutable-plan` | 输入列表之后被修改不得影响计划；所有输出集合不可变。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.reconciles-each-authority-key-independently` | 一个频道/key 已健康时，另一 Authority key 缺失只补自身，不重建已健康行。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.4 槽位规则 `FavoriteSlotNormalizer`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.favorite-slot.plan.configuration-requires-positive-page-and-slot-counts` | 槽位规整器拒绝非正页数或每页槽位数，避免配置导致所有槽位被静默判为无效。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_normalizer_test.dart` |
+| `controller.favorite-slot.plan.uses-configured-page-and-slot-bounds` | 自定义页数与每页容量同时控制候选清理和编辑满页判定，不能仍使用默认 3×4 边界。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-compacts-valid-slots` | 对账候选保留原页顺序并将每页位置压缩为从 0 连续。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_normalizer_test.dart` |
+| `controller.favorite-slot.plan.reconciliation-resolves-same-position-conflicts-deterministically` | 损坏数据中同页同位置引用不同波形时，按稳定波形 ID 顺序规整，避免修复结果依赖输入遍历顺序。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-drops-invalid-cross-channel-and-duplicate-references` | 对账清理跨频道、越界、失效及重复引用。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-adds-an-eligible-waveform-to-the-requested-page` | 编辑新增合格波形时写入指定页并生成计划。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-invalid-additions` | 编辑新增对非法页、不可用或已配置波形返回明确拒绝。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-adding-to-a-full-page` | 满页新增被拒绝且不改变现有槽位。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-removing-the-last-valid-slot` | 用户编辑不可删除最后一个有效槽位。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-removes-and-compacts-when-another-slot-remains` | 删除后仍有槽位时正常应用并压缩。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-replaces-an-existing-slot` | 指定位置替换为新的可用波形。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-replacing-with-the-current-waveform-is-idempotent` | 将槽位替换为其当前波形时视为合法幂等操作，不得误判为重复引用。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-invalid-replacement-target-or-waveform` | 不存在位置、不可用或重复替换目标均被拒绝。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-requires-minimum-slot-resolution-when-current-slots-are-invalid` | 当前槽位已全部失效时，编辑不会伪造状态而返回最小槽位未解决。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-restores-an-authority-fallback-for-an-empty-candidate` | 对账空候选按明确 Authority fallback 重建第 0 页第 0 位。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-restores-fallback-after-all-candidates-are-invalid` | 对账候选均被判为失效后，仍按明确 Authority fallback 重建频道。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-does-not-use-fallback-when-a-valid-candidate-remains` | 候选仍有效时不得覆写为 fallback。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-requires-minimum-slot-resolution-without-a-valid-fallback` | fallback 缺失、跨频道或 Authority 不可用时阻断写入。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.request-snapshots-input-and-returns-an-immutable-plan` | 构造请求后，调用方再修改候选槽位或可引用波形集合不得影响计划；索引、输出槽位与诊断集合均不可变。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejects-a-known-waveform-from-another-channel` | 编辑新增/替换时，即使波形 ID 存在，只要其频道不匹配当前频道也必须拒绝。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-rejection-retains-diagnostics-for-invalid-current-slots` | 编辑被拒绝时仍保留当前槽位规整阶段产生的清理诊断，不能因拒绝路径丢失修复证据。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-rejects-an-otherwise-known-cross-channel-waveform` | 可引用索引中存在、但频道属于另一通道的波形不得被当前频道槽位引用，并记录频道不匹配原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-reports-each-discarded-candidate-reason` | 槽位频道、页/位置、波形缺失、波形频道与重复引用等每种清理路径都输出稳定诊断原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.request-rejects-duplicate-eligible-waveform-ids` | 最终可引用波形索引拒绝重复 ID，避免同一 ID 的频道元数据被静默覆盖。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.always-identifies-request-channel` | `applied`、编辑拒绝、最后槽位删除拒绝与最小槽位未解决等全部结果均携带请求频道；空 slots 时 Applier 也能确定唯一写入目标。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.5 波形编辑数据 `WaveformTableComponent`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-table.upsert-replaces-keyframes-atomically` | 在调用方事务内新增后更新同一波形时，关键帧集合整体替换；组件只处理波形主表与关键帧表。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/waveform_table_component_test.dart` |
+| `controller.waveform-table.duplicate-keyframes-roll-back-the-transaction` | 同一写入计划包含重复关键帧时间时拒绝写入；调用方事务回滚后不得残留波形主记录。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.delete-preserves-slot-boundary-and-rolls-back` | 存在常用槽位外键引用时，组件不得删除或清理槽位；删除失败后波形、关键帧与槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.rejects-blank-waveform-key-before-write` | 空白 `waveformKey` 在执行任何表写入前被拒绝，事务内不得残留波形或关键帧。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.inserts-keyframes-in-time-order-and-returns-id` | 新增乱序关键帧后按时间顺序读回，结果中以稳定 `waveformKey` 返回生成的数据库 ID。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.updates-missing-waveform-rolls-back` | 更新不存在的波形 ID 时必须失败，不能插入孤立关键帧或留下部分波形写入。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.delete-unreferenced-waveform-cleans-keyframes` | 无常用槽位引用的波形删除成功，且对应关键帧在同一事务内删除。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.multiple-upserts-return-all-key-mappings` | 同一计划新增多个不同稳定 key 的波形时，结果必须包含全部 `waveformKey → id` 映射。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.duplicate-waveform-key-rolls-back-the-plan` | 同一计划或数据库既有记录出现重复 `waveformKey` 时，整个调用方事务回滚，不留下先前已插入的波形。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.plan-and-result-are-immutable` | 写入计划输入集合与写入结果 ID 映射均不可被外部修改，防止 Coordinator 在事务中篡改计划。 | Data | ✅ | 同上 |
+| `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
+
+<br>
+
+### 3.6 常用槽执行器 `FavoriteSlotPlanApplier`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.favorite-slot-applier.replaces-only-the-planned-channel` | 在调用方事务内 replace 一个 `applied` 计划时，只替换其 `plan.channel` 的槽位，另一频道保持不变。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/favorite_slot_plan_applier_test.dart` |
+| `controller.favorite-slot-applier.applies-empty-plan-to-its-channel` | `applied` 的空 slots 计划仍依靠 `plan.channel` 精确清空目标频道，不影响另一频道。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.applies-two-channels-in-one-batch` | 两频道均已有旧槽位时，批量计划在调用方同一事务内分别完整替换为新槽位；不得只追加或只替换其中一个频道。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.empty-batch-is-a-no-op` | 空批次不写入任何频道；调用前已有的摇摆、震动槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.rejects-invalid-plans-before-write` | 非 `applied` 计划、批次重复频道或计划内跨频道槽位在任何 replace 前被拒绝，已有槽位保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.database-failure-rolls-back-batch` | 后续频道因波形外键失败时，调用方事务回滚先前已替换频道，不暴露部分批量写入。 | Data + 内存 Drift | ✅ | 同上 |
+
+<br>
+
+### 3.7 权威数据校验 `OfficialCatalogSnapshotValidator`
+
+以下合同均已由可索引的 Domain 测试直接验证；每个测试独立构造包含摇摆、震动的候选目录，除非该合同专门验证缺失频道。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.official-catalog-snapshot.accepts-complete-authority` | 摇摆、震动均有合法官方项时返回 `ValidOfficialCatalogSnapshot`，`authorityByKey` 含完整目录且不遗漏任一项。 | Domain | ✅ | `test/features/controller/domain/services/official_catalog_snapshot_validator_test.dart` |
+| `controller.official-catalog-snapshot.canonicalizes-blank-waveform-key` | 原始空白 `waveformKey` 合法；成功快照将其规范为 trim 后的 `officialKey`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.canonicalizes-trimmed-keys` | 带首尾空格但内容相同的 `officialKey` 与非空 `waveformKey` 通过校验；输出两者均为无空格的稳定 key。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.accepts-bundled-authority` | 当前 `BundledOfficialWaveformCatalog.buildAll()` 可直接成为有效 Authority，兼容 bundled 原始空 `waveformKey`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.snapshots-input-and-returns-immutable-output` | 调用后修改输入列表不影响快照；`waveforms`、`authorityByKey` 与无效结果 `issues` 均不可写。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-empty-catalog` | 空目录仅返回 `emptyCatalog`，不得产生可用 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-missing-swing-channel` | 仅震动目录时报告 `missingChannel(swing)`，不得降级为单频道 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-missing-vibration-channel` | 仅摇摆目录时报告 `missingChannel(vibration)`，不得降级为单频道 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-blank-official-key` | `officialKey=null`、空串或全空白均报告 `officialKeyBlank`；不能由 `waveformKey` 补造官方身份。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-duplicate-normalized-official-key` | 不同原始格式 trim 后重复的 `officialKey` 必须报告 `officialKeyDuplicate`，不建立覆盖式索引。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-channel-mismatched-or-incomplete-official-key` | `officialKey` 的频道与行频道不一致，或仅为 `official.<channel>.` 无后缀时均报告频道 key 异常。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-conflicting-waveform-key` | 非空 `waveformKey` 与 trim 后 `officialKey` 不同必须报告 `officialKeyWaveformKeyMismatch`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-blank-name` | 名称为空或全空白时报告 `nameBlank`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-non-official-kind` | `kind=custom` 的候选不得成为 Authority，报告 `kindNotOfficial`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-built-in-flag-false` | 兼容字段 `isBuiltIn=false` 时报告 `builtInFlagFalse`，防止非内置数据进入官方目录。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-missing-or-nonpositive-revision` | `contentRevision` 缺失、为 0 或负数时分别报告 revision 异常；负数边界必须有直接断言。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-nonpositive-timing` | `durationMs` 或 `signalIntervalMs` 为 0、负数时拒绝；`signalDelayMs` 为负数时拒绝。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.accepts-timing-boundaries` | 合法的最小正时长/间隔、0 延迟与正延迟均可通过，不误伤边界合法目录。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-empty-keyframes` | 空关键帧列表报告 `keyframesEmpty`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-duplicate-keyframe-time` | 同一波形内两个或以上关键帧具有相同 `timeMs` 时报告重复时间。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-keyframe-time-outside-duration` | 关键帧 `timeMs < 0` 或 `timeMs > durationMs` 时拒绝；分别断言下界与上界越界。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-keyframe-value-outside-range` | 关键帧值 `< 0` 或 `> 100` 时拒绝；分别断言下界与上界越界。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.accepts-keyframe-boundaries` | `timeMs=0`、`timeMs=durationMs`、值 0 与 100 均是合法边界，能够生成 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.reports-row-diagnostic-location` | 行级问题包含原始行索引与 trim 后可用的 `officialKey`；避免修复日志无法定位损坏目录项。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.collects-all-issues-without-partial-authority` | 多行、多类型错误时返回全部可发现的精确问题集合，且结果只能是 `InvalidOfficialCatalogSnapshot`，绝不附带部分 Authority。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.8 常用槽校验 `FavoriteSlotValidator`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.favorite-slot-validation.accepts-valid-slots-and-returns-immutable-snapshots` | 位置、引用及频道均正确的槽位保留为有效项；请求快照和两个输出列表不可被外部修改。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_validator_test.dart` |
+| `controller.favorite-slot-validation.rejects-out-of-range-position-with-every-applicable-reason` | 页码、位置同时越界时排除该槽位，并同时保留两个失败原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.rejects-missing-and-cross-channel-waveform-references` | 无法解析的波形引用与可解析但频道不一致的引用分别报告准确原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.marks-every-slot-in-duplicate-position-and-waveform-groups` | 同一位置或同一波形的所有冲突参与者均标记无效，Validator 不根据输入顺序选保留项。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.rejects-invalid-request-configuration-and-duplicate-index-ids` | 非正布局容量和重复可引用波形 ID 在开始校验前被明确拒绝，避免产生不确定索引。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.accepts-empty-snapshot` | 空槽位快照是合法输入，返回两个空且不可变的输出集合，不伪造默认槽位或错误。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.accepts-layout-upper-boundaries` | `page=pageCount-1`、`index=slotsPerPage-1` 的合法槽位必须保留，防止把最后一页/位误判为越界。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.rejects-each-layout-boundary-direction` | 页码与位置的负数、恰好等于上限两侧分别报告对应原因；不以同时越界用例替代单边界断言。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.permits-position-reuse-across-channels` | swing、vibration 可各自在相同页码和位置放置槽位；位置唯一性只在同一频道内成立。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.retains-unaffected-valid-slots-in-input-order` | 混合有效、缺失引用、错频道及重复项时，仅无原因槽位进入 `validSlots`，并保持原始输入相对顺序。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.reports-all-independent-reasons-for-one-slot` | 单一槽位同时位置越界、引用缺失并参与重复组时，`reasons` 收集全部独立原因而非遇到首个错误即停止。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.flags-cross-channel-duplicate-waveform-globally` | 同一 `waveformId` 即使被不同频道槽位引用，也必须报告全局 `duplicateWaveform`；错频道参与者同时保留其频道不匹配原因。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.9 常用配置比较器 `WaveformConfigSnapshotComparator`
+
+以下用例覆盖纯比较器的等价语义、差异分类、规范化与防御性输入检查；均已由独立 Domain 测试覆盖。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-config-comparison.accepts-equivalent-semantic-snapshots-in-different-list-orders` | 同频道快照仅 slots 列表顺序不同但各位置语义相同时，按位置规范化后返回 `equivalent` 与稳定 canonical hash。 | Domain | ✅ | `test/features/controller/domain/services/waveform_config_snapshot_comparator_test.dart` |
+| `controller.waveform-config-comparison.preserves-input-channel-in-both-result-types` | 对摇摆、震动分别比较相等与不等快照时，`equivalent`、`different` 的 `channel` 均精确保留请求频道，不串频道。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.accepts-two-empty-configurations` | 两侧均为空配置时返回 `equivalent`，不会因空集合、缺少非空槽位或 hash 初始化差异制造冲突。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.ignores-local-storage-only-custom-metadata` | 自定义波形的 `waveformKey`、创建时间、更新时间等本地存储元数据不同，不得制造远程常用配置冲突。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.does-not-mutate-input-snapshots` | 比较过程中排序、索引或计算 hash 不得改写调用方提供的 slots 列表及其中对象；同一输入可重复比较并得到相同结果。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-empty-or-nonempty-and-stable-slot-moves-as-layout-changes` | 官方项在不同位置出现或槽位由空变非空时，输出 `slotLayoutChanged`，不误报官方引用或自定义内容变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-stable-move-as-layout-change` | 内容不变的自定义项移动到另一位置时标记 `slotLayoutChanged`；不能因使用自定义内容作为稳定身份而漏报位置变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-an-official-key-change-without-falsely-calling-it-layout` | 同一位置官方 `officialKey` 改变时，仅标记 `officialReferenceChanged`；位置仍被占用不应误判布局变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-official-custom-identity-switch-in-both-directions` | 官方→自定义、自定义→官方均标记 `officialReferenceChanged`，且都不当作空位布局变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-slot-swaps-as-layout-and-content-changes` | 两个自定义项互换位置时同时反映布局与当前位置内容变化，不能丢失任一差异维度。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-name-change-without-keyframe-change` | 同一位置仅自定义名称不同、关键帧相同时，准确标记 `customWaveformChanged`；防止实现只比较关键帧。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-keyframe-change-without-name-change` | 同一位置名称相同、关键帧值/长度不同，准确标记 `customWaveformChanged`；防止实现只比较名称。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-custom-content-changes-without-falsely-calling-them-layout` | 同一位置自定义名称和关键帧均不同，仅标记 `customWaveformChanged`，不误报布局变化。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.reports-independent-difference-categories-together` | 同一次比较中布局、官方引用和自定义内容均变化时，三个分类均为真，且两侧 canonical hash 不同。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.rejects-cross-channel-input-before-comparing` | 两个快照频道不同立即拒绝，不返回可能被同步协调器误当作可应用的比较结果。 | Domain | ✅ | 同上 |
+| `controller.waveform-config-comparison.rejects-duplicate-position-in-each-input-side` | 本地、远程任一快照内存在重复 `(page, index)` 都明确拒绝；不得只校验本地侧或以最后一行覆盖前一行。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.11 其他基础逻辑测试
+
+自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform.json.round-trips-storage-fields` | 包含时长、发送间隔、延迟和 7 个关键帧的自定义波形 JSON 往返后与原对象相等，字段值和关键帧数量不变 | Golden/Domain | ✅ | `test/features/controller/waveform_golden_test.dart` |
+| `controller.waveform.strength.normalizes-designed-boundaries` | 固定断言设计值 0/1/2/3/7/8/14/15/16/33/66/100 的归一化结果保持兼容 | Golden/Domain | ✅ | 同上 |
+| `controller.waveform.strength.applies-modes-and-rounds` | 固定断言波形值 8/15/16/33/66/100 在 33%、66%、100% 三档强度下的输出与取整结果保持兼容 | Golden/Domain | ✅ | 同上 |
+| `controller.waveform.custom.mapping-preserves-input` | 编辑器中的名称、频道及首个滑块值保存后映射为自定义 Waveform；波形值按既定阈值归一化 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
+| `controller.favorite-slot.select-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.favorite-slot.select-swing-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | 同上 |
+| `controller.connection.disconnected-resets-intensity` | fake BLE 断开时两个强度归零、播放器停止且不再保留预设信号源 | Provider + fake BLE | ✅ | 同上 |
+| `controller.connection.initial-ready-keeps-output-off` | 刚连接且用户尚未操作时，可保留两个频道的默认常用波形选中，但摇摆、震动强度均为 0，预设播放器不得启动 | Provider + fake BLE | ✅ | 同上 |
+| `controller.waveform.custom.output-matches-baseline` | 数据库读回 fixture 中的自定义波形后，连续 1 个周期及回绕首包的 `逻辑时间:payload` 与 fixture 一致 | 输出契约 | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
+| `controller.waveform.custom.delete-cleans-slots` | 删除自定义波形后，数据库中的波形、关键帧及关联常用槽位均不再保留 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+
+
+<br>
+<br>
+
+## 四、服务组件测试清单
+
+### 4.1 官方权威预设处理 `OfficialCatalogAuthorityResolver`
+
+以下清单覆盖来源优先级、缓存资格、降级、诊断、元数据与“只选择、不校验内容”的职责边界；均已由独立测试覆盖。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.official-catalog-authority.default-bundled-source-exposes-packaged-catalog-metadata` | 默认 bundled 适配器返回当前内置目录、目录 revision 与 hash；不依赖用户库或网络。 | Domain + Data adapter | ✅ | `test/features/controller/domain/services/official_catalog_authority_resolver_test.dart` |
+| `controller.official-catalog-authority.prefers-a-complete-verified-compatible-remote-cache` | 完整、已验证且 schema 兼容的远程目录缓存优先于 bundled；来源、revision、hash、抓取时间和目录内容均保持不变。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.uses-a-structurally-valid-stale-cache-without-network` | 远程缓存即使抓取时间很旧，只要完整、已验证且 schema 兼容仍优先使用；Resolver 不以 TTL、网络状态或刷新结果改变 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.falls-back-to-bundled-when-remote-cache-is-missing` | 无远程缓存时读取 bundled，结果携带 `remoteCacheMissing` 诊断。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.falls-back-for-each-unusable-remote-cache-state` | 缓存不完整、未验证或 schema 不兼容时均拒绝作为 Authority 并分别降级 bundled。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.rejects-cache-with-missing-or-invalid-required-metadata` | `catalogRevision` 非正、`catalogHash` 为空白等“负载存在但元数据不完整”的缓存不得作为 Authority，必须带准确诊断并降级 bundled。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.uses-deterministic-cache-rejection-diagnostic-precedence` | 同一缓存同时不完整、未验证或 schema 不兼容时，只按约定优先级产生稳定拒绝诊断，避免日志与测试依赖条件判断顺序。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.falls-back-when-reading-remote-cache-throws` | 读取远程缓存抛错时不冒泡，记录 `remoteCacheUnreadable` 后继续 bundled 兜底。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.returns-unavailable-when-no-remote-candidate-and-bundled-fails` | 缓存不可用且 bundled 构建失败时返回 `unavailable` 与完整诊断，不伪造 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.unavailable-retains-cache-rejection-diagnostic` | 已读取但不完整/未验证/schema 不兼容的缓存随后又遇 bundled 构建失败时，`unavailable` 同时保留缓存拒绝原因与 `bundledUnavailable`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.does-not-validate-or-replace-a-selected-remote-catalog` | Resolver 只选择完整、已验证的缓存候选；即使其波形内容需要后续 Validator 拒绝，也不得在此处替换为 bundled 或改写内容。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.does-not-validate-or-replace-a-selected-bundled-catalog` | 缓存不可用时，bundled 候选的波形内容仍原样交由后续 Validator；Resolver 不在来源切换时擅自判空、修复或伪造目录。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.snapshots-catalogs-and-diagnostics-as-immutable-output` | 输入缓存列表后续被修改不影响已解析结果；返回目录和诊断均不可外部写入。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.snapshots-bundled-catalog-and-clears-remote-only-metadata` | bundled 候选的目录同样必须快照且不可写；其 `fetchedAt` 必须为 `null`，不得遗留远程缓存时间。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-authority.reads-cache-once-per-resolution-and-does-not-read-bundled-on-remote-success` | 单次 `resolve()` 只读取一次缓存；远程缓存成功时不读取 bundled，避免隐式多次 I/O 或不必要构建。 | Domain | ✅ | 同上 |
+
+<br>
