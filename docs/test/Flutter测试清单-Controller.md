@@ -6,6 +6,7 @@
 测试规范与约束文档 [Flutter测试规范与清单目录.md](docs/Flutter测试规范与清单目录.md)
 
 <br>
+
 <br>
 
 
@@ -514,8 +515,31 @@
 
 <br>
 
+### 4.3 初始化协调器 `ControllerCatalogInitializationCoordinator`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.catalog-initialization.repairs-empty-database-and-publishes-after-commit` | 已验证 Authority 初始化空用户库后写入官方目录和双频道兜底槽位，并返回发布的数据版本。 | Application service + 内存 Drift | ✅ | `test/features/controller/application/services/controller_catalog_initialization_coordinator_test.dart` |
+| `controller.catalog-initialization.invalid-authority-does-not-open-repair-transaction` | Authority 快照校验失败时不进入 Repair Coordinator，用户库保持为空。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.invalid-lease-does-not-read-or-write` | Provider 捕获的 SessionLease 已失效时直接返回 `staleSession`，不读写控制器用户库。 | Application service + 内存 Drift + SessionLifecycle | ✅ | 同上 |
+| `controller.catalog-initialization.publication-failure-does-not-roll-back-committed-repair` | 数据版本发布在 DB 提交后失败时返回独立失败，已提交目录与槽位不得被宣称或尝试回滚。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.authority-unavailable-does-not-open-repair-or-publish` | 远程缓存不可用且 bundled 读取失败时返回 `authorityUnavailable`，保留 Resolver 诊断；不得开启用户库修复事务或发布数据版本。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.falls-back-to-bundled-and-persists-authority-metadata` | 缓存缺失、不可用或不兼容时使用合法 bundled 目录完成修复；成功结果和 `official_catalog_state` 均写入 bundled 的 source/revision/hash。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.remote-cache-persists-authority-metadata` | 合格远程缓存优先于 bundled；成功结果及 `official_catalog_state` 精确携带 remoteCache 的 revision/hash，不误用 bundled 元数据。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.success-exposes-committed-repair-summary` | 成功结果中的 `repairSummary` 与实际已提交的 CatalogRepairPlan、最终槽位计划和 catalog-state 写入结果一致；不得返回事务中间态或可被外部修改的集合。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.forwards-storage-epoch-to-authority-resolution` | 初始化请求中的 `storageEpoch` 原样传给 Authority Resolver；仅作本次解析的会话/诊断上下文，不作为用户库写入的替代身份。 | Application service + recording Authority cache port + SessionLifecycle | ✅ | 同上 |
+| `controller.catalog-initialization.invalid-authority-returns-validation-issues-and-does-not-publish` | 快照校验失败时返回 `invalidAuthority` 及不可变的具体校验问题；不进入 Repair Coordinator，也不发布数据版本。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.fallback-selects-first-authority-waveform-per-channel` | 每个频道存在多个 Authority 波形而本地槽位为空时，初始化按已校验目录顺序选择该频道首个波形为兜底，并由 Repair 生成连续默认槽位。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.healthy-local-catalog-accepts-no-change-repair-and-publishes` | 本地目录、槽位及 catalog state 已完全健康时仍可提交无变更 Repair；不得重复插入、重排或删除数据，并只发布一次新数据版本。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.storage-failure-rolls-back-and-does-not-publish` | Repair 事务任一写入阶段发生数据库错误时映射为 `storageFailure` 并携带异常诊断；所有目录、关键帧、槽位及 catalog state 回滚，且不发布版本。 | Application service + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
+| `controller.catalog-initialization.publishes-only-after-repair-commit` | 发布回调执行时已能从独立读取中观察到完整的目录、槽位和 catalog state；不得在 Repair 事务尚未提交时发布版本。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.lease-invalidated-after-authority-resolution-stops-before-repair` | Authority 异步解析完成后 SessionLease 失效时返回 `staleSession`；不得开始 Repair 或发布版本。 | Application service + controllable Authority port + 内存 Drift + SessionLifecycle | ✅ | 同上 |
+| `controller.catalog-initialization.lease-invalidated-during-repair-does-not-publish-stale-result` | Repair 异步完成前后 lease 已失效时不得把旧会话结果发布为成功或调用数据版本发布器；返回 `staleSession`。 | Application service + controllable SQLite/Repair boundary + SessionLifecycle | ✅ | 同上 |
+| `controller.catalog-initialization.lease-invalidated-during-publication-does-not-return-success` | 数据版本发布回调期间 lease 失效时，即使回调返回版本号也只能返回 `staleSession`，不得向新会话暴露旧初始化成功结果。 | Application service + controllable publisher + SessionLifecycle | ✅ | 同上 |
+
+<br>
+
 
 
 
 <br>
-

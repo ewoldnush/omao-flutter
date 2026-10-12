@@ -1,0 +1,179 @@
+import 'dart:async';
+
+import '../../../../core/session/session_lifecycle.dart';
+import '../../domain/models/waveform.dart';
+import '../../domain/services/official_catalog_authority_resolver.dart';
+import '../../domain/services/official_catalog_snapshot_validator.dart';
+import 'controller_configuration_repair_coordinator.dart';
+
+enum ControllerCatalogInitializationTrigger { firstRead, explicitRetry }
+
+class ControllerCatalogInitializationRequest {
+  const ControllerCatalogInitializationRequest({
+    required this.lease,
+    required this.storageEpoch,
+    required this.trigger,
+  });
+
+  final SessionLease lease;
+  final int storageEpoch;
+  final ControllerCatalogInitializationTrigger trigger;
+}
+
+enum ControllerCatalogInitializationFailureKind {
+  authorityUnavailable,
+  invalidAuthority,
+  storageFailure,
+  dataVersionPublicationFailure,
+  staleSession,
+}
+
+sealed class ControllerCatalogInitializationOutcome {
+  const ControllerCatalogInitializationOutcome();
+}
+
+class ControllerCatalogInitializationSuccess
+    extends ControllerCatalogInitializationOutcome {
+  const ControllerCatalogInitializationSuccess({
+    required this.authoritySource,
+    required this.authorityRevision,
+    required this.authorityHash,
+    required this.repairSummary,
+    required this.dataVersion,
+  });
+
+  final OfficialCatalogAuthoritySource authoritySource;
+  final int authorityRevision;
+  final String authorityHash;
+  final ControllerConfigurationRepairSummary repairSummary;
+  final int dataVersion;
+}
+
+class ControllerCatalogInitializationFailure
+    extends ControllerCatalogInitializationOutcome {
+  ControllerCatalogInitializationFailure({
+    required this.kind,
+    Iterable<Object> diagnostics = const [],
+  }) : diagnostics = List.unmodifiable(diagnostics);
+
+  final ControllerCatalogInitializationFailureKind kind;
+  final List<Object> diagnostics;
+}
+
+typedef ControllerCatalogDataVersionPublisher = FutureOr<int> Function();
+
+/// Session-scoped orchestration for the first safe controller-data read.
+///
+/// It has no in-flight cache: Provider owns coalescing and stale-result
+/// suppression. The lease is passed in by that Provider, never looked up here.
+class ControllerCatalogInitializationCoordinator {
+  const ControllerCatalogInitializationCoordinator({
+    required OfficialCatalogAuthorityResolver authorityResolver,
+    required OfficialCatalogSnapshotValidator snapshotValidator,
+    required ControllerConfigurationRepairCoordinator repairCoordinator,
+    required ControllerCatalogDataVersionPublisher publishDataVersion,
+  }) : _authorityResolver = authorityResolver,
+       _snapshotValidator = snapshotValidator,
+       _repairCoordinator = repairCoordinator,
+       _publishDataVersion = publishDataVersion;
+
+  final OfficialCatalogAuthorityResolver _authorityResolver;
+  final OfficialCatalogSnapshotValidator _snapshotValidator;
+  final ControllerConfigurationRepairCoordinator _repairCoordinator;
+  final ControllerCatalogDataVersionPublisher _publishDataVersion;
+
+  Future<ControllerCatalogInitializationOutcome> initialize(
+    ControllerCatalogInitializationRequest request,
+  ) async {
+    if (!request.lease.isCurrent) return _stale();
+    final resolution = await _authorityResolver.resolve(
+      OfficialCatalogAuthorityResolutionRequest(
+        storageEpoch: request.storageEpoch,
+      ),
+    );
+    if (!request.lease.isCurrent) return _stale();
+    if (resolution is OfficialCatalogAuthorityUnavailable) {
+      return ControllerCatalogInitializationFailure(
+        kind: ControllerCatalogInitializationFailureKind.authorityUnavailable,
+        diagnostics: resolution.diagnostics,
+      );
+    }
+    final resolved = resolution as ResolvedOfficialCatalogAuthority;
+    final validated = _snapshotValidator.validate(resolved.catalog);
+    if (!request.lease.isCurrent) return _stale();
+    if (validated is InvalidOfficialCatalogSnapshot) {
+      return ControllerCatalogInitializationFailure(
+        kind: ControllerCatalogInitializationFailureKind.invalidAuthority,
+        diagnostics: validated.issues,
+      );
+    }
+    final snapshot = (validated as ValidOfficialCatalogSnapshot).snapshot;
+    final fallback = _fallbackByChannel(snapshot);
+    if (fallback == null) {
+      return ControllerCatalogInitializationFailure(
+        kind: ControllerCatalogInitializationFailureKind.invalidAuthority,
+      );
+    }
+    late final ControllerConfigurationRepairSummary repairSummary;
+    try {
+      repairSummary = await _repairCoordinator.repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: validated,
+          slotPolicy: ControllerConfigurationSlotPolicy.ensureUsableSlots,
+          targetChannels: WaveformChannel.values.toSet(),
+          authorityFallbackWaveformKeysByChannel: fallback,
+          catalogState: OfficialCatalogStateWrite(
+            source: resolved.source.name,
+            catalogRevision: resolved.catalogRevision,
+            catalogHash: resolved.catalogHash,
+          ),
+        ),
+      );
+    } catch (error) {
+      return ControllerCatalogInitializationFailure(
+        kind: ControllerCatalogInitializationFailureKind.storageFailure,
+        diagnostics: [error],
+      );
+    }
+    if (!request.lease.isCurrent) return _stale();
+    try {
+      final dataVersion = await _publishDataVersion();
+      if (!request.lease.isCurrent) return _stale();
+      return ControllerCatalogInitializationSuccess(
+        authoritySource: resolved.source,
+        authorityRevision: resolved.catalogRevision,
+        authorityHash: resolved.catalogHash,
+        repairSummary: repairSummary,
+        dataVersion: dataVersion,
+      );
+    } catch (error) {
+      return ControllerCatalogInitializationFailure(
+        kind:
+            ControllerCatalogInitializationFailureKind
+                .dataVersionPublicationFailure,
+        diagnostics: [error],
+      );
+    }
+  }
+
+  Map<WaveformChannel, String>? _fallbackByChannel(
+    OfficialCatalogSnapshot snapshot,
+  ) {
+    final fallback = <WaveformChannel, String>{};
+    for (final channel in WaveformChannel.values) {
+      final waveform =
+          snapshot.waveforms
+              .where((item) => item.channel == channel)
+              .firstOrNull;
+      if (waveform == null) return null;
+      fallback[channel] = waveform.waveformKey;
+    }
+    return Map.unmodifiable(fallback);
+  }
+
+  ControllerCatalogInitializationFailure _stale() =>
+      ControllerCatalogInitializationFailure(
+        kind: ControllerCatalogInitializationFailureKind.staleSession,
+      );
+}

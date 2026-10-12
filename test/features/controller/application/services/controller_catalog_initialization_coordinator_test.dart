@@ -1,0 +1,580 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/features/controller/application/services/controller_catalog_initialization_coordinator.dart';
+import 'package:omao_app/features/controller/application/services/controller_configuration_repair_coordinator.dart';
+import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_snapshot_validator.dart';
+
+import '../../../../support/test_database.dart';
+import '../../../../support/test_resources.dart';
+
+void main() {
+  late TestDatabase database;
+  late TestResources resources;
+  late SessionLifecycle lifecycle;
+
+  setUp(() {
+    resources = TestResources();
+    database = resources.own(TestDatabase(), (item) => item.close());
+    lifecycle = SessionLifecycle()..beginSession('user', storageEpoch: 7);
+  });
+  tearDown(() => resources.dispose());
+
+  test(
+    'controller.catalog-initialization.repairs-empty-database-and-publishes-after-commit',
+    () async {
+      var publishCount = 0;
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+      ).initialize(_request(lifecycle));
+      expect(result, isA<ControllerCatalogInitializationSuccess>());
+      final success = result as ControllerCatalogInitializationSuccess;
+      expect(success.dataVersion, 1);
+      expect(
+        success.authoritySource,
+        OfficialCatalogAuthoritySource.remoteCache,
+      );
+      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(
+        await database.db.controllerDao.getAllFavoriteSlots(),
+        hasLength(2),
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.authority-unavailable-does-not-open-repair-or-publish',
+    () async {
+      var publishCount = 0;
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+        cacheStore: _ThrowingCache(),
+        bundledSource: _ThrowingBundled(),
+      ).initialize(_request(lifecycle));
+
+      final failure = result as ControllerCatalogInitializationFailure;
+      expect(
+        failure.kind,
+        ControllerCatalogInitializationFailureKind.authorityUnavailable,
+      );
+      expect(failure.diagnostics, hasLength(2));
+      expect(
+        () => failure.diagnostics.add(StateError('mutate')),
+        throwsUnsupportedError,
+      );
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.falls-back-to-bundled-and-persists-authority-metadata',
+    () async {
+      final catalog = _catalog();
+      final result = await _coordinator(
+        database,
+        catalog,
+        () => 11,
+        cacheStore: _NullCache(),
+        bundledSource: _Bundled(catalog, revision: 9, hash: 'bundled-hash'),
+      ).initialize(_request(lifecycle));
+
+      final success = result as ControllerCatalogInitializationSuccess;
+      final state = await database.db.controllerDao.getOfficialCatalogState();
+      expect(success.authoritySource, OfficialCatalogAuthoritySource.bundled);
+      expect(success.authorityRevision, 9);
+      expect(success.authorityHash, 'bundled-hash');
+      expect(state!.source, 'bundled');
+      expect(state.catalogRevision, 9);
+      expect(state.catalogHash, 'bundled-hash');
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.remote-cache-persists-authority-metadata',
+    () async {
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => 12,
+        cacheStore: _Cache(_catalog(), revision: 17, hash: 'remote-hash'),
+        bundledSource: _Bundled(_catalog(), revision: 3, hash: 'bundled-hash'),
+      ).initialize(_request(lifecycle));
+
+      final success = result as ControllerCatalogInitializationSuccess;
+      final state = await database.db.controllerDao.getOfficialCatalogState();
+      expect(
+        success.authoritySource,
+        OfficialCatalogAuthoritySource.remoteCache,
+      );
+      expect(success.authorityRevision, 17);
+      expect(success.authorityHash, 'remote-hash');
+      expect(state!.source, 'remoteCache');
+      expect(state.catalogRevision, 17);
+      expect(state.catalogHash, 'remote-hash');
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.success-exposes-committed-repair-summary',
+    () async {
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => 1,
+      ).initialize(_request(lifecycle));
+
+      final summary =
+          (result as ControllerCatalogInitializationSuccess).repairSummary;
+      expect(summary.catalogPlan!.insertOfficial, hasLength(2));
+      expect(summary.catalogStateWritten, isTrue);
+      expect(summary.slotPlansByChannel.keys, WaveformChannel.values.toSet());
+      expect(
+        () => summary.waveformIdsByKey['other'] = 1,
+        throwsUnsupportedError,
+      );
+      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.forwards-storage-epoch-to-authority-resolution',
+    () async {
+      final resolver = _RecordingAuthorityResolver(_catalog());
+      await _coordinator(
+        database,
+        _catalog(),
+        () => 1,
+        authorityResolver: resolver,
+      ).initialize(
+        ControllerCatalogInitializationRequest(
+          lease: lifecycle.requireActiveLease(),
+          storageEpoch: 42,
+          trigger: ControllerCatalogInitializationTrigger.explicitRetry,
+        ),
+      );
+
+      expect(resolver.storageEpoch, 42);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.invalid-authority-returns-validation-issues-and-does-not-publish',
+    () async {
+      var publishCount = 0;
+      final result = await _coordinator(database, [
+        const Waveform(id: 0, name: '', channel: WaveformChannel.swing),
+      ], () => ++publishCount).initialize(_request(lifecycle));
+
+      final failure = result as ControllerCatalogInitializationFailure;
+      expect(
+        failure.kind,
+        ControllerCatalogInitializationFailureKind.invalidAuthority,
+      );
+      expect(failure.diagnostics, isNotEmpty);
+      expect(() => failure.diagnostics.clear(), throwsUnsupportedError);
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.fallback-selects-first-authority-waveform-per-channel',
+    () async {
+      final catalog = [
+        _catalog().first,
+        _catalog().first.copyWith(
+          waveformKey: 'official.swing.two',
+          officialKey: 'official.swing.two',
+          name: 'swing two',
+        ),
+        _catalog().last,
+        _catalog().last.copyWith(
+          waveformKey: 'official.vibration.two',
+          officialKey: 'official.vibration.two',
+          name: 'vibration two',
+        ),
+      ];
+      await _coordinator(
+        database,
+        catalog,
+        () => 1,
+      ).initialize(_request(lifecycle));
+
+      for (final channel in WaveformChannel.values) {
+        final slot =
+            (await database.db.controllerDao.getFavoriteSlotsByChannel(
+              channel.name,
+            )).single;
+        final waveform = await database.db.controllerDao.getWaveformById(
+          slot.waveformId,
+        );
+        expect(waveform!.waveform.waveformKey, 'official.${channel.name}.one');
+      }
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.healthy-local-catalog-accepts-no-change-repair-and-publishes',
+    () async {
+      var publishCount = 0;
+      final coordinator = _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+      );
+      await coordinator.initialize(_request(lifecycle));
+      final before = await database.db.controllerDao.getAllWaveforms();
+
+      final result = await coordinator.initialize(_request(lifecycle));
+
+      final summary =
+          (result as ControllerCatalogInitializationSuccess).repairSummary;
+      expect(summary.catalogPlan!.insertOfficial, isEmpty);
+      expect(summary.catalogPlan!.updateInPlace, isEmpty);
+      expect(summary.catalogPlan!.deleteWaveformIds, isEmpty);
+      expect(
+        (await database.db.controllerDao.getAllWaveforms()).map(
+          (item) => item.waveform.id,
+        ),
+        before.map((item) => item.waveform.id),
+      );
+      expect(publishCount, 2);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.storage-failure-rolls-back-and-does-not-publish',
+    () async {
+      await database.db.customStatement(
+        "CREATE TRIGGER fail_initialization_slot BEFORE INSERT ON favorite_slots BEGIN SELECT RAISE(ABORT, 'fail'); END",
+      );
+      var publishCount = 0;
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+      ).initialize(_request(lifecycle));
+
+      final failure = result as ControllerCatalogInitializationFailure;
+      expect(
+        failure.kind,
+        ControllerCatalogInitializationFailureKind.storageFailure,
+      );
+      expect(failure.diagnostics.single, isA<Object>());
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.db.controllerDao.getAllFavoriteSlots(), isEmpty);
+      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.publishes-only-after-repair-commit',
+    () async {
+      var observedCommittedState = false;
+      final result = await _coordinator(database, _catalog(), () async {
+        observedCommittedState =
+            (await database.db.controllerDao.getAllWaveforms()).length == 2 &&
+            (await database.db.controllerDao.getAllFavoriteSlots()).length ==
+                2 &&
+            await database.db.controllerDao.getOfficialCatalogState() != null;
+        return 3;
+      }).initialize(_request(lifecycle));
+
+      expect(result, isA<ControllerCatalogInitializationSuccess>());
+      expect(observedCommittedState, isTrue);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.invalid-authority-does-not-open-repair-transaction',
+    () async {
+      final result = await _coordinator(database, [
+        const Waveform(id: 0, name: '', channel: WaveformChannel.swing),
+      ], () => 1).initialize(_request(lifecycle));
+      expect(
+        (result as ControllerCatalogInitializationFailure).kind,
+        ControllerCatalogInitializationFailureKind.invalidAuthority,
+      );
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.invalid-lease-does-not-read-or-write',
+    () async {
+      final lease = lifecycle.requireActiveLease();
+      lifecycle.beginTermination(SessionTerminationReason.userLogout);
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => 1,
+      ).initialize(
+        ControllerCatalogInitializationRequest(
+          lease: lease,
+          storageEpoch: 7,
+          trigger: ControllerCatalogInitializationTrigger.firstRead,
+        ),
+      );
+      expect(
+        (result as ControllerCatalogInitializationFailure).kind,
+        ControllerCatalogInitializationFailureKind.staleSession,
+      );
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.publication-failure-does-not-roll-back-committed-repair',
+    () async {
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => throw StateError('publish'),
+      ).initialize(_request(lifecycle));
+      expect(
+        (result as ControllerCatalogInitializationFailure).kind,
+        ControllerCatalogInitializationFailureKind
+            .dataVersionPublicationFailure,
+      );
+      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.lease-invalidated-after-authority-resolution-stops-before-repair',
+    () async {
+      final resolver = _BlockingAuthorityResolver(_catalog());
+      var publishCount = 0;
+      final future = _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+        authorityResolver: resolver,
+      ).initialize(_request(lifecycle));
+      await resolver.resolutionStarted.future;
+      lifecycle.beginTermination(SessionTerminationReason.userLogout);
+      resolver.allowResolution.complete();
+
+      final result = await future;
+      expect(
+        (result as ControllerCatalogInitializationFailure).kind,
+        ControllerCatalogInitializationFailureKind.staleSession,
+      );
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.lease-invalidated-during-repair-does-not-publish-stale-result',
+    () async {
+      final repair = _BlockingRepairCoordinator(database.db.controllerDao);
+      var publishCount = 0;
+      final future = _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+        repairCoordinator: repair,
+      ).initialize(_request(lifecycle));
+      await repair.repairStarted.future;
+      lifecycle.beginTermination(SessionTerminationReason.userLogout);
+      repair.allowRepair.complete();
+
+      final result = await future;
+      expect(
+        (result as ControllerCatalogInitializationFailure).kind,
+        ControllerCatalogInitializationFailureKind.staleSession,
+      );
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.lease-invalidated-during-publication-does-not-return-success',
+    () async {
+      final publicationStarted = Completer<void>();
+      final allowPublication = Completer<void>();
+      final future = _coordinator(database, _catalog(), () async {
+        publicationStarted.complete();
+        await allowPublication.future;
+        return 4;
+      }).initialize(_request(lifecycle));
+      await publicationStarted.future;
+      lifecycle.beginTermination(SessionTerminationReason.userLogout);
+      allowPublication.complete();
+
+      final result = await future;
+      expect(
+        (result as ControllerCatalogInitializationFailure).kind,
+        ControllerCatalogInitializationFailureKind.staleSession,
+      );
+      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+    },
+  );
+}
+
+ControllerCatalogInitializationCoordinator _coordinator(
+  TestDatabase database,
+  List<Waveform> catalog,
+  ControllerCatalogDataVersionPublisher publish, {
+  OfficialCatalogAuthorityResolver? authorityResolver,
+  ControllerConfigurationRepairCoordinator? repairCoordinator,
+  OfficialCatalogCacheStore? cacheStore,
+  BundledOfficialCatalogSource? bundledSource,
+}) => ControllerCatalogInitializationCoordinator(
+  authorityResolver:
+      authorityResolver ??
+      OfficialCatalogAuthorityResolver(
+        cacheStore: cacheStore ?? _Cache(catalog),
+        bundledSource: bundledSource ?? _Bundled(catalog),
+        supportedCacheSchemaVersion: 1,
+      ),
+  snapshotValidator: const OfficialCatalogSnapshotValidator(),
+  repairCoordinator:
+      repairCoordinator ??
+      ControllerConfigurationRepairCoordinator(database.db.controllerDao),
+  publishDataVersion: publish,
+);
+
+ControllerCatalogInitializationRequest _request(SessionLifecycle lifecycle) =>
+    ControllerCatalogInitializationRequest(
+      lease: lifecycle.requireActiveLease(),
+      storageEpoch: 7,
+      trigger: ControllerCatalogInitializationTrigger.firstRead,
+    );
+
+class _Cache implements OfficialCatalogCacheStore {
+  _Cache(this.catalog, {this.revision = 2, this.hash = 'h'});
+  final List<Waveform> catalog;
+  final int revision;
+  final String hash;
+  @override
+  Future<OfficialCatalogRemoteCacheRecord?> readLatest() async =>
+      OfficialCatalogRemoteCacheRecord(
+        catalog: catalog,
+        cacheSchemaVersion: 1,
+        catalogRevision: revision,
+        catalogHash: hash,
+        fetchedAt: DateTime.utc(2026),
+        isComplete: true,
+        isVerified: true,
+      );
+}
+
+class _Bundled implements BundledOfficialCatalogSource {
+  _Bundled(this.catalog, {this.revision = 1, this.hash = 'b'});
+  final List<Waveform> catalog;
+  final int revision;
+  final String hash;
+  @override
+  BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
+    catalog: catalog,
+    catalogRevision: revision,
+    catalogHash: hash,
+  );
+}
+
+class _NullCache implements OfficialCatalogCacheStore {
+  @override
+  Future<OfficialCatalogRemoteCacheRecord?> readLatest() async => null;
+}
+
+class _ThrowingCache implements OfficialCatalogCacheStore {
+  @override
+  Future<OfficialCatalogRemoteCacheRecord?> readLatest() =>
+      Future.error(StateError('cache'));
+}
+
+class _ThrowingBundled implements BundledOfficialCatalogSource {
+  @override
+  BundledOfficialCatalogSnapshot read() => throw StateError('bundled');
+}
+
+class _RecordingAuthorityResolver extends OfficialCatalogAuthorityResolver {
+  _RecordingAuthorityResolver(List<Waveform> catalog)
+    : super(
+        cacheStore: _Cache(catalog),
+        bundledSource: _Bundled(catalog),
+        supportedCacheSchemaVersion: 1,
+      );
+
+  int? storageEpoch;
+
+  @override
+  Future<OfficialCatalogAuthorityResolution> resolve(
+    OfficialCatalogAuthorityResolutionRequest request,
+  ) {
+    storageEpoch = request.storageEpoch;
+    return super.resolve(request);
+  }
+}
+
+class _BlockingAuthorityResolver extends OfficialCatalogAuthorityResolver {
+  _BlockingAuthorityResolver(List<Waveform> catalog)
+    : super(
+        cacheStore: _Cache(catalog),
+        bundledSource: _Bundled(catalog),
+        supportedCacheSchemaVersion: 1,
+      );
+
+  final resolutionStarted = Completer<void>();
+  final allowResolution = Completer<void>();
+
+  @override
+  Future<OfficialCatalogAuthorityResolution> resolve(
+    OfficialCatalogAuthorityResolutionRequest request,
+  ) async {
+    resolutionStarted.complete();
+    await allowResolution.future;
+    return super.resolve(request);
+  }
+}
+
+class _BlockingRepairCoordinator
+    extends ControllerConfigurationRepairCoordinator {
+  _BlockingRepairCoordinator(super.dao);
+
+  final repairStarted = Completer<void>();
+  final allowRepair = Completer<void>();
+
+  @override
+  Future<ControllerConfigurationRepairSummary> repairInTransaction(
+    ControllerConfigurationRepairRequest request,
+  ) async {
+    repairStarted.complete();
+    await allowRepair.future;
+    return super.repairInTransaction(request);
+  }
+}
+
+List<Waveform> _catalog() => const [
+  Waveform(
+    id: 0,
+    waveformKey: 'official.swing.one',
+    officialKey: 'official.swing.one',
+    name: 'swing',
+    channel: WaveformChannel.swing,
+    contentRevision: 1,
+    keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+  ),
+  Waveform(
+    id: 0,
+    waveformKey: 'official.vibration.one',
+    officialKey: 'official.vibration.one',
+    name: 'vibration',
+    channel: WaveformChannel.vibration,
+    contentRevision: 1,
+    keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+  ),
+];
