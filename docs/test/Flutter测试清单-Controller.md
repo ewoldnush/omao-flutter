@@ -12,6 +12,7 @@
 
 本节组件包含：
 - `OfficialIdentityClassifier`
+- `OfficialCatalogSnapshotValidator`
 - `OfficialCatalogDiffPlanner`
 - `FavoriteSlotNormalizer`
 - `WaveformTableComponent`
@@ -43,7 +44,13 @@
 
 <br>
 
-### 2.2 `OfficialCatalogDiffPlanner`
+### 2.2 `OfficialCatalogSnapshotValidator`
+
+完整、可索引的合同清单与覆盖状态见 **2.7**，不在此重复登记。
+
+<br>
+
+### 2.3 `OfficialCatalogDiffPlanner`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -72,7 +79,7 @@
 
 <br>
 
-### 2.3 `FavoriteSlotNormalizer`
+### 2.4 `FavoriteSlotNormalizer`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -104,7 +111,7 @@
 
 <br>
 
-### 2.4 `WaveformTableComponent`
+### 2.5 `WaveformTableComponent`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -120,7 +127,9 @@
 | `controller.waveform-table.plan-and-result-are-immutable` | 写入计划输入集合与写入结果 ID 映射均不可被外部修改，防止 Coordinator 在事务中篡改计划。 | Data | ✅ | 同上 |
 | `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 
-### 2.5 `FavoriteSlotPlanApplier`
+<br>
+
+### 2.6 `FavoriteSlotPlanApplier`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -131,8 +140,43 @@
 | `controller.favorite-slot-applier.rejects-invalid-plans-before-write` | 非 `applied` 计划、批次重复频道或计划内跨频道槽位在任何 replace 前被拒绝，已有槽位保持不变。 | Data + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot-applier.database-failure-rolls-back-batch` | 后续频道因波形外键失败时，调用方事务回滚先前已替换频道，不暴露部分批量写入。 | Data + 内存 Drift | ✅ | 同上 |
 
+<br>
 
-### 2.6 其他基础逻辑测试
+### 2.7 `OfficialCatalogSnapshotValidator`
+
+以下合同均已由可索引的 Domain 测试直接验证；每个测试独立构造包含摇摆、震动的候选目录，除非该合同专门验证缺失频道。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.official-catalog-snapshot.accepts-complete-authority` | 摇摆、震动均有合法官方项时返回 `ValidOfficialCatalogSnapshot`，`authorityByKey` 含完整目录且不遗漏任一项。 | Domain | ✅ | `test/features/controller/domain/services/official_catalog_snapshot_validator_test.dart` |
+| `controller.official-catalog-snapshot.canonicalizes-blank-waveform-key` | 原始空白 `waveformKey` 合法；成功快照将其规范为 trim 后的 `officialKey`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.canonicalizes-trimmed-keys` | 带首尾空格但内容相同的 `officialKey` 与非空 `waveformKey` 通过校验；输出两者均为无空格的稳定 key。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.accepts-bundled-authority` | 当前 `BundledOfficialWaveformCatalog.buildAll()` 可直接成为有效 Authority，兼容 bundled 原始空 `waveformKey`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.snapshots-input-and-returns-immutable-output` | 调用后修改输入列表不影响快照；`waveforms`、`authorityByKey` 与无效结果 `issues` 均不可写。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-empty-catalog` | 空目录仅返回 `emptyCatalog`，不得产生可用 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-missing-swing-channel` | 仅震动目录时报告 `missingChannel(swing)`，不得降级为单频道 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-missing-vibration-channel` | 仅摇摆目录时报告 `missingChannel(vibration)`，不得降级为单频道 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-blank-official-key` | `officialKey=null`、空串或全空白均报告 `officialKeyBlank`；不能由 `waveformKey` 补造官方身份。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-duplicate-normalized-official-key` | 不同原始格式 trim 后重复的 `officialKey` 必须报告 `officialKeyDuplicate`，不建立覆盖式索引。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-channel-mismatched-or-incomplete-official-key` | `officialKey` 的频道与行频道不一致，或仅为 `official.<channel>.` 无后缀时均报告频道 key 异常。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-conflicting-waveform-key` | 非空 `waveformKey` 与 trim 后 `officialKey` 不同必须报告 `officialKeyWaveformKeyMismatch`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-blank-name` | 名称为空或全空白时报告 `nameBlank`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-non-official-kind` | `kind=custom` 的候选不得成为 Authority，报告 `kindNotOfficial`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-built-in-flag-false` | 兼容字段 `isBuiltIn=false` 时报告 `builtInFlagFalse`，防止非内置数据进入官方目录。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-missing-or-nonpositive-revision` | `contentRevision` 缺失、为 0 或负数时分别报告 revision 异常；负数边界必须有直接断言。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-nonpositive-timing` | `durationMs` 或 `signalIntervalMs` 为 0、负数时拒绝；`signalDelayMs` 为负数时拒绝。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.accepts-timing-boundaries` | 合法的最小正时长/间隔、0 延迟与正延迟均可通过，不误伤边界合法目录。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-empty-keyframes` | 空关键帧列表报告 `keyframesEmpty`。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-duplicate-keyframe-time` | 同一波形内两个或以上关键帧具有相同 `timeMs` 时报告重复时间。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-keyframe-time-outside-duration` | 关键帧 `timeMs < 0` 或 `timeMs > durationMs` 时拒绝；分别断言下界与上界越界。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-keyframe-value-outside-range` | 关键帧值 `< 0` 或 `> 100` 时拒绝；分别断言下界与上界越界。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.accepts-keyframe-boundaries` | `timeMs=0`、`timeMs=durationMs`、值 0 与 100 均是合法边界，能够生成 Authority。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.reports-row-diagnostic-location` | 行级问题包含原始行索引与 trim 后可用的 `officialKey`；避免修复日志无法定位损坏目录项。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.collects-all-issues-without-partial-authority` | 多行、多类型错误时返回全部可发现的精确问题集合，且结果只能是 `InvalidOfficialCatalogSnapshot`，绝不附带部分 Authority。 | Domain | ✅ | 同上 |
+
+
+
+### 2.8 其他基础逻辑测试
 
 自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
 
