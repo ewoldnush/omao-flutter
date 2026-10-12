@@ -481,3 +481,41 @@
 | `controller.official-catalog-authority.reads-cache-once-per-resolution-and-does-not-read-bundled-on-remote-success` | 单次 `resolve()` 只读取一次缓存；远程缓存成功时不读取 bundled，避免隐式多次 I/O 或不必要构建。 | Domain | ✅ | 同上 |
 
 <br>
+
+### 4.2 配置修复与重置协调器 `ControllerConfigurationRepairCoordinator`
+
+以下用例覆盖协调器的单事务编排：Authority 对账、槽位规整、外键安全删除、空频道策略与显式重置授权。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.configuration-repair.reconciles-authority-removes-wrong-channel-row-and-restores-slots` | Authority 对账删除同 key 错频道历史官方行时，先清理其槽位以释放唯一 key/FK 约束，再插入正确官方行、按显式 fallback 补齐两频道槽位并写入目录 state。 | Application service + 内存 Drift | ✅ | `test/features/controller/application/services/controller_configuration_repair_coordinator_test.dart` |
+| `controller.configuration-repair.disabled-catalog-cleans-invalid-target-slots-without-touching-other-channel` | 禁用目录对账时只校验并替换目标频道槽位；跨频道引用被清理，另一频道数据与波形表不被隐式改写。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.repairs-deleted-waveform-references-in-a-channel-outside-the-request-target` | 目录计划删除的波形若被非目标频道槽位引用，该频道自动纳入槽位处理，保证删除不会被 FK 阻断或残留失效引用。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.updates-an-existing-official-row-in-place-and-keeps-its-slot-id` | 内容不一致但身份和频道正确的官方行原地更新，保留既有波形 ID 与常用槽引用。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.fails-when-empty-and-keeps-transaction-unchanged` | `failWhenEmpty` 遇到无有效槽位频道抛出失败，事务回滚且既有频道配置保持不变。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.explicit-reset-requires-authorization-before-opening-a-transaction` | `explicitResetToAuthorityDefaults` 未携带明确授权时在请求校验阶段拒绝，不能隐式重置用户配置。 | Application service | ✅ | 同上 |
+| `controller.configuration-repair.ensure-usable-slots-requires-an-authority` | `ensureUsableSlots` 未携带已验证 Authority 时在请求校验阶段拒绝，禁止把 custom 或任意本地波形误用作官方兜底。 | Application service | ✅ | 同上 |
+| `controller.configuration-repair.explicit-reset-rebuilds-only-target-channel-from-authority-default-order` | 已授权显式重置按 Authority 默认顺序连续重建目标频道槽位，不改写非目标频道槽位。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.request.rejects-incompatible-catalog-and-reset-combinations` | 空 `targetChannels`、启用目录对账却未提供 Authority、未启用对账却提供 Authority、`catalogState` 却未启用对账、已授权但无 Authority 的显式重置，均须在开启事务前明确拒绝。 | Application service | ✅ | 同上 |
+| `controller.configuration-repair.request-and-summary.snapshot-mutable-inputs` | 请求中的频道集合、fallback/alias 映射在构造后被调用方修改不得影响执行；成功结果中的 key→id、频道→槽位计划及频道集合均不可外部写入。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.catalog-reconciliation.inserts-all-missing-authority-rows` | 本地没有官方候选时按已校验 Authority 插入每个缺失 key，返回稳定 key→新 ID 索引；custom 波形保持不变，未目标频道槽位不被无故重写。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.catalog-reconciliation.applies-legacy-key-alias-before-diff` | 历史 key 经 `legacyOfficialKeyAliases` 匹配当前 Authority 后，必须进入同一官方行的原地更新/保留路径，而非删除后插入或误判 custom。 | Application service + 内存 Drift + 历史脏数据 | ✅ | 同上 |
+| `controller.configuration-repair.catalog-reconciliation.deletes-unrecognized-official-history-and-its-slots` | `OfficialIdentityClassifier` 标为未知历史官方或 ambiguous 的行必须按 Planner 删除；其引用槽位清理后才删波形，未关联 custom 行不得受影响。 | Application service + 内存 Drift + 历史脏数据 | ✅ | 同上 |
+| `controller.configuration-repair.catalog-reconciliation.remaps-same-channel-duplicate-slots-before-delete` | 同一 Authority key 的重复候选存在 survivor 时，删除行在同频道的槽位重定向到 survivor；错频道引用不跨频道迁移而被清理，随后旧行可被 `RESTRICT` 外键安全删除。 | Application service + 内存 Drift + 历史脏数据 | ✅ | 同上 |
+| `controller.configuration-repair.preserve-normalizes-valid-target-slots` | `preserveIfPossible` 对目标频道保留可引用槽位、清理越界/错频道/已删引用，并将每页位置压缩为从 0 连续；另一频道的合法布局保持原样。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.ensure-usable-slots.rejects-missing-or-unknown-fallback` | 空频道使用 `ensureUsableSlots` 时缺少 fallback、fallback key 不在最终索引，或 key 已在对账中删除，均失败并回滚此前的官方插入、更新和槽位写入。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.ensure-usable-slots.rejects-cross-channel-fallback` | fallback key 指向另一频道波形时不得跨频道补槽；事务回滚，不产生错误频道的 `favorite_slots` 引用。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.fail-when-empty.rolls-back-prior-catalog-writes` | `failWhenEmpty` 在目录计划已新增或原地更新官方波形后发现目标频道无有效槽位时，波形、关键帧、槽位和目录 state 全部恢复事务前状态。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.explicit-reset-compacts-authority-defaults-across-pages` | 显式重置的 Authority 默认项超过单页容量时按 Authority 顺序连续填入后续页；旧目标频道槽位完全替换，非目标频道不变。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.catalog-state.writes-only-valid-requested-metadata` | 仅携带合法 `catalogState` 的目录对账成功后更新 source/revision/hash/刷新时间；未携带 state 时不新增或覆盖既有 state，Summary 的 `catalogStateWritten` 与实际一致。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.catalog-state.invalid-metadata-rolls-back-all-writes` | 空 source/hash 或非正 revision 在 state 写入前被拒绝；即使此前已执行波形和槽位写入，整个事务仍回滚。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.transaction.rolls-back-on-mid-write-database-failure` | 波形更新、槽位整体替换或旧波形删除任一阶段发生 SQLite 故障时，所有频道的波形、关键帧、槽位及目录 state 都不得留下部分提交。 | Application service + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
+| `controller.configuration-repair.summary.reports-final-plans-and-fallback-channels` | 成功结果准确反映 CatalogRepairPlan、最终 key→id、实际受影响频道、各频道最终槽位计划与仅真正使用 Authority fallback 的频道；不把未改频道或失败路径报告为已修复。 | Application service + 内存 Drift | ✅ | 同上 |
+
+<br>
+
+
+
+
+<br>
+

@@ -1,0 +1,546 @@
+import 'package:drift/drift.dart';
+
+import '../../../../core/database/app_database.dart' as db;
+import '../../../../core/database/app_database.dart'
+    hide FavoriteSlot, Waveform, WaveformKeyframe;
+import '../../../../core/database/daos/controller_dao.dart';
+import '../../data/components/favorite_slot_plan_applier.dart';
+import '../../data/components/waveform_table_component.dart';
+import '../../domain/models/favorite_slot.dart';
+import '../../domain/models/waveform.dart';
+import '../../domain/services/favorite_slot_normalizer.dart';
+import '../../domain/services/favorite_slot_validator.dart';
+import '../../domain/services/official_catalog_diff_planner.dart';
+import '../../domain/services/official_catalog_snapshot_validator.dart';
+import '../../domain/services/official_identity_classifier.dart';
+
+/// How an empty channel is handled after invalid favorite slots are removed.
+enum ControllerConfigurationSlotPolicy {
+  preserveIfPossible,
+  ensureUsableSlots,
+  explicitResetToAuthorityDefaults,
+  failWhenEmpty,
+}
+
+/// Catalog-state metadata to persist after a successful Authority reconciliation.
+class OfficialCatalogStateWrite {
+  const OfficialCatalogStateWrite({
+    required this.source,
+    required this.catalogRevision,
+    required this.catalogHash,
+  });
+
+  final String source;
+  final int catalogRevision;
+  final String catalogHash;
+}
+
+/// Input for one atomic controller-configuration repair.
+///
+/// [authority] is deliberately a [ValidOfficialCatalogSnapshot], so this
+/// coordinator cannot accidentally reconcile against an unchecked catalog.
+class ControllerConfigurationRepairRequest {
+  ControllerConfigurationRepairRequest({
+    required this.catalogReconciliation,
+    required this.slotPolicy,
+    required Set<WaveformChannel> targetChannels,
+    this.authority,
+    Map<WaveformChannel, String> authorityFallbackWaveformKeysByChannel =
+        const {},
+    Map<String, String> legacyOfficialKeyAliases = const {},
+    this.catalogState,
+    this.resetAuthorized = false,
+  }) : targetChannels = Set.unmodifiable(targetChannels),
+       authorityFallbackWaveformKeysByChannel = Map.unmodifiable(
+         authorityFallbackWaveformKeysByChannel,
+       ),
+       legacyOfficialKeyAliases = Map.unmodifiable(legacyOfficialKeyAliases) {
+    if (targetChannels.isEmpty) {
+      throw ArgumentError.value(
+        targetChannels,
+        'targetChannels',
+        'must not be empty',
+      );
+    }
+    if (catalogReconciliation && authority == null) {
+      throw ArgumentError(
+        'authority is required when catalogReconciliation is enabled',
+      );
+    }
+    if (!catalogReconciliation && authority != null) {
+      throw ArgumentError(
+        'authority is only accepted for catalog reconciliation',
+      );
+    }
+    if (slotPolicy ==
+            ControllerConfigurationSlotPolicy
+                .explicitResetToAuthorityDefaults &&
+        !resetAuthorized) {
+      throw ArgumentError('explicit reset requires resetAuthorized');
+    }
+    if (slotPolicy ==
+            ControllerConfigurationSlotPolicy
+                .explicitResetToAuthorityDefaults &&
+        authority == null) {
+      throw ArgumentError('explicit reset requires an Authority');
+    }
+    if (slotPolicy == ControllerConfigurationSlotPolicy.ensureUsableSlots &&
+        authority == null) {
+      throw ArgumentError('ensure usable slots requires an Authority');
+    }
+    if (catalogState != null && !catalogReconciliation) {
+      throw ArgumentError('catalogState requires catalog reconciliation');
+    }
+  }
+
+  final bool catalogReconciliation;
+  final ValidOfficialCatalogSnapshot? authority;
+  final ControllerConfigurationSlotPolicy slotPolicy;
+  final Set<WaveformChannel> targetChannels;
+
+  /// Explicit fallback identity used only by [ensureUsableSlots].
+  final Map<WaveformChannel, String> authorityFallbackWaveformKeysByChannel;
+  final Map<String, String> legacyOfficialKeyAliases;
+  final OfficialCatalogStateWrite? catalogState;
+  final bool resetAuthorized;
+}
+
+/// Immutable result produced only after the surrounding database transaction
+/// has committed successfully.
+class ControllerConfigurationRepairSummary {
+  ControllerConfigurationRepairSummary({
+    required this.catalogPlan,
+    required Map<String, int> waveformIdsByKey,
+    required Map<WaveformChannel, FavoriteSlotPlan> slotPlansByChannel,
+    required Set<WaveformChannel> repairedChannels,
+    required Set<WaveformChannel> usedAuthorityFallbackChannels,
+    required this.catalogStateWritten,
+  }) : waveformIdsByKey = Map.unmodifiable(waveformIdsByKey),
+       slotPlansByChannel = Map.unmodifiable(slotPlansByChannel),
+       repairedChannels = Set.unmodifiable(repairedChannels),
+       usedAuthorityFallbackChannels = Set.unmodifiable(
+         usedAuthorityFallbackChannels,
+       );
+
+  final CatalogRepairPlan? catalogPlan;
+  final Map<String, int> waveformIdsByKey;
+  final Map<WaveformChannel, FavoriteSlotPlan> slotPlansByChannel;
+  final Set<WaveformChannel> repairedChannels;
+  final Set<WaveformChannel> usedAuthorityFallbackChannels;
+  final bool catalogStateWritten;
+}
+
+/// Runs the existing pure planners and table components in one DB transaction.
+///
+/// This is intentionally not registered in Providers yet. Callers own when a
+/// repair is triggered; this class owns only the transaction-local sequence.
+class ControllerConfigurationRepairCoordinator {
+  ControllerConfigurationRepairCoordinator(
+    this._dao, {
+    OfficialIdentityClassifier identityClassifier =
+        const OfficialIdentityClassifier(),
+    OfficialCatalogDiffPlanner catalogDiffPlanner =
+        const OfficialCatalogDiffPlanner(),
+    FavoriteSlotValidator favoriteSlotValidator = const FavoriteSlotValidator(),
+    FavoriteSlotNormalizer favoriteSlotNormalizer =
+        const FavoriteSlotNormalizer(),
+  }) : _identityClassifier = identityClassifier,
+       _catalogDiffPlanner = catalogDiffPlanner,
+       _favoriteSlotValidator = favoriteSlotValidator,
+       _favoriteSlotNormalizer = favoriteSlotNormalizer,
+       _waveformTable = WaveformTableComponent(_dao),
+       _slotPlanApplier = FavoriteSlotPlanApplier(_dao);
+
+  final ControllerDao _dao;
+  final OfficialIdentityClassifier _identityClassifier;
+  final OfficialCatalogDiffPlanner _catalogDiffPlanner;
+  final FavoriteSlotValidator _favoriteSlotValidator;
+  final FavoriteSlotNormalizer _favoriteSlotNormalizer;
+  final WaveformTableComponent _waveformTable;
+  final FavoriteSlotPlanApplier _slotPlanApplier;
+
+  Future<ControllerConfigurationRepairSummary> repairInTransaction(
+    ControllerConfigurationRepairRequest request,
+  ) => _dao.runInTransaction(() => _repair(request));
+
+  Future<ControllerConfigurationRepairSummary> _repair(
+    ControllerConfigurationRepairRequest request,
+  ) async {
+    final initialWaveforms = _mapWaveforms(await _dao.getAllWaveforms());
+    final initialSlots = _mapSlots(await _dao.getAllFavoriteSlots());
+    final catalogPlan = _buildCatalogPlan(
+      request,
+      initialWaveforms,
+      initialSlots,
+    );
+
+    // An incorrectly-channelled row can keep the Authority waveform_key
+    // occupied. Its slots must be removed before deleting it, otherwise the
+    // subsequent insert would violate either FK RESTRICT or waveform_key UNIQUE.
+    final preInsertDeletes = _preInsertConflictingDeletes(
+      catalogPlan,
+      initialWaveforms,
+    );
+    for (final id in preInsertDeletes) {
+      await _dao.deleteFavoriteSlotsForWaveform(id);
+    }
+    if (preInsertDeletes.isNotEmpty) {
+      await _waveformTable.applyInTransaction(
+        WaveformTablePlan(deleteWaveformIds: preInsertDeletes),
+      );
+    }
+
+    final upserts = <WaveformTableUpsert>[
+      if (catalogPlan != null)
+        ...catalogPlan.insertOfficial.map(
+          (waveform) => WaveformTableUpsert(waveform.copyWith(id: 0)),
+        ),
+      if (catalogPlan != null)
+        ...catalogPlan.updateInPlace.map(
+          (update) => WaveformTableUpsert(
+            update.authorityWaveform.copyWith(id: update.waveformId),
+          ),
+        ),
+    ];
+    final writeResult = await _waveformTable.applyInTransaction(
+      WaveformTablePlan(upserts: upserts),
+    );
+
+    final finalWaveforms = _finalWaveforms(
+      initialWaveforms: initialWaveforms,
+      catalogPlan: catalogPlan,
+      preInsertDeletes: preInsertDeletes,
+      upsertIdsByKey: writeResult.idsByWaveformKey,
+    );
+    final finalIdsByKey = {
+      for (final waveform in finalWaveforms) waveform.waveformKey: waveform.id,
+    };
+    final candidateSlots = _candidateSlotsAfterCatalogPlan(
+      initialSlots,
+      catalogPlan,
+      preInsertDeletes,
+      finalIdsByKey,
+    );
+    final affectedChannels = _affectedChannels(
+      request: request,
+      catalogPlan: catalogPlan,
+      initialSlots: initialSlots,
+    );
+    final slotPlans = _buildSlotPlans(
+      request: request,
+      channels: affectedChannels,
+      finalWaveforms: finalWaveforms,
+      candidateSlots: candidateSlots,
+      finalIdsByKey: finalIdsByKey,
+    );
+    await _slotPlanApplier.applyAllInTransaction(slotPlans.values);
+
+    final remainingDeletes = (catalogPlan?.deleteWaveformIds ?? const <int>{})
+        .difference(preInsertDeletes);
+    if (remainingDeletes.isNotEmpty) {
+      await _waveformTable.applyInTransaction(
+        WaveformTablePlan(deleteWaveformIds: remainingDeletes),
+      );
+    }
+    if (request.catalogState case final state?) {
+      _validateCatalogState(state);
+      await _dao.upsertOfficialCatalogState(
+        OfficialCatalogStateCompanion.insert(
+          source: Value(state.source),
+          catalogRevision: Value(state.catalogRevision),
+          catalogHash: Value(state.catalogHash),
+          lastSuccessfulRefreshAt: Value(DateTime.now()),
+        ),
+      );
+    }
+    return ControllerConfigurationRepairSummary(
+      catalogPlan: catalogPlan,
+      waveformIdsByKey: finalIdsByKey,
+      slotPlansByChannel: slotPlans,
+      repairedChannels: slotPlans.keys.toSet(),
+      usedAuthorityFallbackChannels: {
+        for (final entry in slotPlans.entries)
+          if (entry.value.usedAuthorityFallback) entry.key,
+      },
+      catalogStateWritten: request.catalogState != null,
+    );
+  }
+
+  CatalogRepairPlan? _buildCatalogPlan(
+    ControllerConfigurationRepairRequest request,
+    List<Waveform> waveforms,
+    List<FavoriteSlot> slots,
+  ) {
+    if (!request.catalogReconciliation) return null;
+    final authority = request.authority!.snapshot;
+    final localRows = [
+      for (final waveform in waveforms)
+        OfficialCatalogLocalRow(
+          waveform: waveform,
+          identity: _identityClassifier.classify(
+            waveform: waveform,
+            authorityByKey: authority.authorityByKey,
+            legacyOfficialKeyAliases: request.legacyOfficialKeyAliases,
+          ),
+        ),
+    ];
+    return _catalogDiffPlanner.plan(
+      authority: authority.waveforms,
+      localRows: localRows,
+      favoriteSlots: slots,
+    );
+  }
+
+  Set<int> _preInsertConflictingDeletes(
+    CatalogRepairPlan? plan,
+    List<Waveform> initialWaveforms,
+  ) {
+    if (plan == null || plan.insertOfficial.isEmpty) return const {};
+    final insertKeys =
+        plan.insertOfficial.map((item) => item.waveformKey).toSet();
+    return {
+      for (final waveform in initialWaveforms)
+        if (plan.deleteWaveformIds.contains(waveform.id) &&
+            insertKeys.contains(waveform.waveformKey))
+          waveform.id,
+    };
+  }
+
+  List<Waveform> _finalWaveforms({
+    required List<Waveform> initialWaveforms,
+    required CatalogRepairPlan? catalogPlan,
+    required Set<int> preInsertDeletes,
+    required Map<String, int> upsertIdsByKey,
+  }) {
+    final deleted = catalogPlan?.deleteWaveformIds ?? const <int>{};
+    final updateById = {
+      for (final update
+          in catalogPlan?.updateInPlace ?? const <OfficialCatalogUpdate>[])
+        update.waveformId: update.authorityWaveform.copyWith(
+          id: update.waveformId,
+        ),
+    };
+    final finalRows = <Waveform>[
+      for (final waveform in initialWaveforms)
+        if (!deleted.contains(waveform.id) &&
+            !preInsertDeletes.contains(waveform.id))
+          updateById[waveform.id] ?? waveform,
+      for (final inserted in catalogPlan?.insertOfficial ?? const <Waveform>[])
+        inserted.copyWith(id: upsertIdsByKey[inserted.waveformKey]!),
+    ];
+    return List.unmodifiable(finalRows);
+  }
+
+  List<FavoriteSlot> _candidateSlotsAfterCatalogPlan(
+    List<FavoriteSlot> initialSlots,
+    CatalogRepairPlan? plan,
+    Set<int> preInsertDeletes,
+    Map<String, int> finalIdsByKey,
+  ) {
+    if (plan == null) return initialSlots;
+    final remapBySourceAndChannel = {
+      for (final candidate in plan.remapFavoriteSlotByKeyNChannel)
+        (candidate.sourceWaveformId, candidate.channel): candidate,
+    };
+    final deleted = {...plan.deleteFavoriteSlotById, ...preInsertDeletes};
+    return [
+      for (final slot in initialSlots)
+        if (!preInsertDeletes.contains(slot.waveformId))
+          if (remapBySourceAndChannel[(slot.waveformId, slot.channel)]
+              case final remap?)
+            slot.copyWith(waveformId: finalIdsByKey[remap.targetWaveformKey]!)
+          else if (!deleted.contains(slot.waveformId))
+            slot,
+    ];
+  }
+
+  Set<WaveformChannel> _affectedChannels({
+    required ControllerConfigurationRepairRequest request,
+    required CatalogRepairPlan? catalogPlan,
+    required List<FavoriteSlot> initialSlots,
+  }) => {
+    ...request.targetChannels,
+    if (catalogPlan != null)
+      for (final candidate in catalogPlan.remapFavoriteSlotByKeyNChannel)
+        candidate.channel,
+    if (catalogPlan != null)
+      for (final slot in initialSlots)
+        if (catalogPlan.deleteFavoriteSlotById.contains(slot.waveformId))
+          slot.channel,
+  };
+
+  Map<WaveformChannel, FavoriteSlotPlan> _buildSlotPlans({
+    required ControllerConfigurationRepairRequest request,
+    required Set<WaveformChannel> channels,
+    required List<Waveform> finalWaveforms,
+    required List<FavoriteSlot> candidateSlots,
+    required Map<String, int> finalIdsByKey,
+  }) {
+    final eligible = [
+      for (final waveform in finalWaveforms)
+        FavoriteSlotEligibleWaveform(
+          id: waveform.id,
+          waveformKey: waveform.waveformKey,
+          channel: waveform.channel,
+        ),
+    ];
+    final validation = _favoriteSlotValidator.validate(
+      FavoriteSlotValidationRequest(
+        candidateSlots: candidateSlots,
+        eligibleWaveforms: eligible,
+        pageCount: _favoriteSlotNormalizer.pageCount,
+        slotsPerPage: _favoriteSlotNormalizer.slotsPerPage,
+      ),
+    );
+    final validByChannel = {
+      for (final channel in WaveformChannel.values)
+        channel: validation.validSlots
+            .where((slot) => slot.channel == channel)
+            .toList(growable: false),
+    };
+    return {
+      for (final channel in channels)
+        channel: _planChannelSlots(
+          request: request,
+          channel: channel,
+          eligible: eligible,
+          validSlots: validByChannel[channel] ?? const [],
+          finalWaveforms: finalWaveforms,
+          finalIdsByKey: finalIdsByKey,
+        ),
+    };
+  }
+
+  FavoriteSlotPlan _planChannelSlots({
+    required ControllerConfigurationRepairRequest request,
+    required WaveformChannel channel,
+    required List<FavoriteSlotEligibleWaveform> eligible,
+    required List<FavoriteSlot> validSlots,
+    required List<Waveform> finalWaveforms,
+    required Map<String, int> finalIdsByKey,
+  }) {
+    if (request.slotPolicy ==
+        ControllerConfigurationSlotPolicy.explicitResetToAuthorityDefaults) {
+      final defaults = request.authority!.snapshot.waveforms
+          .where((waveform) => waveform.channel == channel)
+          .map(
+            (waveform) => FavoriteSlot(
+              channel: channel,
+              page: _slotPageForIndex(
+                request.authority!.snapshot.waveforms
+                    .where((item) => item.channel == channel)
+                    .toList()
+                    .indexOf(waveform),
+              ),
+              index: _slotIndexForIndex(
+                request.authority!.snapshot.waveforms
+                    .where((item) => item.channel == channel)
+                    .toList()
+                    .indexOf(waveform),
+              ),
+              waveformId: finalIdsByKey[waveform.waveformKey]!,
+            ),
+          );
+      return _favoriteSlotNormalizer.plan(
+        FavoriteSlotReconciliationRequest(
+          channel: channel,
+          eligibleWaveforms: eligible,
+          candidateSlots: defaults,
+          emptyResolution: const FavoriteSlotFailWhenEmpty(),
+        ),
+      );
+    }
+    final emptyResolution = switch (request.slotPolicy) {
+      ControllerConfigurationSlotPolicy.ensureUsableSlots => _fallbackFor(
+        channel,
+        request,
+        finalWaveforms,
+        finalIdsByKey,
+      ),
+      _ => const FavoriteSlotFailWhenEmpty(),
+    };
+    final plan = _favoriteSlotNormalizer.plan(
+      FavoriteSlotReconciliationRequest(
+        channel: channel,
+        eligibleWaveforms: eligible,
+        candidateSlots: validSlots,
+        emptyResolution: emptyResolution,
+      ),
+    );
+    if (plan.outcome == FavoriteSlotPlanOutcome.applied) return plan;
+    if (request.slotPolicy ==
+        ControllerConfigurationSlotPolicy.preserveIfPossible) {
+      return FavoriteSlotPlan(
+        channel: channel,
+        slots: const [],
+        outcome: FavoriteSlotPlanOutcome.applied,
+        discardedCandidates: plan.discardedCandidates,
+      );
+    }
+    throw StateError('No usable favorite slot for ${channel.name}');
+  }
+
+  FavoriteSlotEmptyResolution _fallbackFor(
+    WaveformChannel channel,
+    ControllerConfigurationRepairRequest request,
+    List<Waveform> finalWaveforms,
+    Map<String, int> finalIdsByKey,
+  ) {
+    final key = request.authorityFallbackWaveformKeysByChannel[channel];
+    if (key == null || finalIdsByKey[key] == null) {
+      return const FavoriteSlotFailWhenEmpty();
+    }
+    final waveform =
+        finalWaveforms.where((item) => item.waveformKey == key).firstOrNull;
+    if (waveform == null || waveform.channel != channel) {
+      return const FavoriteSlotFailWhenEmpty();
+    }
+    return FavoriteSlotRestoreAuthorityFallback(finalIdsByKey[key]!);
+  }
+
+  int _slotPageForIndex(int index) =>
+      index ~/ _favoriteSlotNormalizer.slotsPerPage;
+  int _slotIndexForIndex(int index) =>
+      index % _favoriteSlotNormalizer.slotsPerPage;
+
+  List<Waveform> _mapWaveforms(Iterable<WaveformWithKeyframes> rows) => [
+    for (final row in rows)
+      Waveform(
+        id: row.waveform.id,
+        waveformKey: row.waveform.waveformKey,
+        name: row.waveform.name,
+        channel: WaveformChannel.values.byName(row.waveform.channel),
+        durationMs: row.waveform.durationMs,
+        signalIntervalMs: row.waveform.signalIntervalMs,
+        signalDelayMs: row.waveform.signalDelayMs,
+        kind: WaveformKind.values.byName(row.waveform.kind),
+        officialKey: row.waveform.officialKey,
+        contentRevision: row.waveform.contentRevision,
+        isBuiltIn: row.waveform.isBuiltIn,
+        createdAt: row.waveform.createdAt,
+        updatedAt: row.waveform.updatedAt,
+        keyframes: [
+          for (final keyframe in row.keyframes)
+            WaveformKeyframe(timeMs: keyframe.timeMs, value: keyframe.value),
+        ],
+      ),
+  ];
+
+  List<FavoriteSlot> _mapSlots(Iterable<db.FavoriteSlot> rows) => [
+    for (final slot in rows)
+      FavoriteSlot(
+        channel: WaveformChannel.values.byName(slot.channel),
+        page: slot.page,
+        index: slot.slotIndex,
+        waveformId: slot.waveformId,
+      ),
+  ];
+
+  void _validateCatalogState(OfficialCatalogStateWrite state) {
+    if (state.source.trim().isEmpty ||
+        state.catalogRevision <= 0 ||
+        state.catalogHash.trim().isEmpty) {
+      throw ArgumentError('Invalid official catalog state metadata');
+    }
+  }
+}
