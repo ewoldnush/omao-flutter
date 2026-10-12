@@ -14,6 +14,7 @@
 - `OfficialIdentityClassifier`
 - `OfficialCatalogSnapshotValidator`
 - `OfficialCatalogDiffPlanner`
+- `FavoriteSlotValidator`
 - `FavoriteSlotNormalizer`
 - `WaveformTableComponent`
 - `FavoriteSlotPlanApplier`
@@ -174,9 +175,27 @@
 | `controller.official-catalog-snapshot.reports-row-diagnostic-location` | 行级问题包含原始行索引与 trim 后可用的 `officialKey`；避免修复日志无法定位损坏目录项。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-snapshot.collects-all-issues-without-partial-authority` | 多行、多类型错误时返回全部可发现的精确问题集合，且结果只能是 `InvalidOfficialCatalogSnapshot`，绝不附带部分 Authority。 | Domain | ✅ | 同上 |
 
+<br>
+
+### 2.8 `FavoriteSlotValidator`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.favorite-slot-validation.accepts-valid-slots-and-returns-immutable-snapshots` | 位置、引用及频道均正确的槽位保留为有效项；请求快照和两个输出列表不可被外部修改。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_validator_test.dart` |
+| `controller.favorite-slot-validation.rejects-out-of-range-position-with-every-applicable-reason` | 页码、位置同时越界时排除该槽位，并同时保留两个失败原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.rejects-missing-and-cross-channel-waveform-references` | 无法解析的波形引用与可解析但频道不一致的引用分别报告准确原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.marks-every-slot-in-duplicate-position-and-waveform-groups` | 同一位置或同一波形的所有冲突参与者均标记无效，Validator 不根据输入顺序选保留项。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.rejects-invalid-request-configuration-and-duplicate-index-ids` | 非正布局容量和重复可引用波形 ID 在开始校验前被明确拒绝，避免产生不确定索引。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.accepts-empty-snapshot` | 空槽位快照是合法输入，返回两个空且不可变的输出集合，不伪造默认槽位或错误。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.accepts-layout-upper-boundaries` | `page=pageCount-1`、`index=slotsPerPage-1` 的合法槽位必须保留，防止把最后一页/位误判为越界。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.rejects-each-layout-boundary-direction` | 页码与位置的负数、恰好等于上限两侧分别报告对应原因；不以同时越界用例替代单边界断言。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.permits-position-reuse-across-channels` | swing、vibration 可各自在相同页码和位置放置槽位；位置唯一性只在同一频道内成立。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.retains-unaffected-valid-slots-in-input-order` | 混合有效、缺失引用、错频道及重复项时，仅无原因槽位进入 `validSlots`，并保持原始输入相对顺序。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.reports-all-independent-reasons-for-one-slot` | 单一槽位同时位置越界、引用缺失并参与重复组时，`reasons` 收集全部独立原因而非遇到首个错误即停止。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.flags-cross-channel-duplicate-waveform-globally` | 同一 `waveformId` 即使被不同频道槽位引用，也必须报告全局 `duplicateWaveform`；错频道参与者同时保留其频道不匹配原因。 | Domain | ✅ | 同上 |
 
 
-### 2.8 其他基础逻辑测试
+### 2.9 其他基础逻辑测试
 
 自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
 

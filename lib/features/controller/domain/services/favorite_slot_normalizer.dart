@@ -1,19 +1,8 @@
 import '../models/favorite_slot.dart';
 import '../models/waveform.dart';
+import 'favorite_slot_validator.dart';
 
-/// Minimal immutable metadata required to decide whether a waveform may be
-/// referenced by a slot. It intentionally excludes editable waveform content.
-class FavoriteSlotEligibleWaveform {
-  const FavoriteSlotEligibleWaveform({
-    required this.id,
-    required this.waveformKey,
-    required this.channel,
-  });
-
-  final int id;
-  final String waveformKey;
-  final WaveformChannel channel;
-}
+export 'favorite_slot_validator.dart' show FavoriteSlotEligibleWaveform;
 
 /// A mutually-exclusive request to modify or reconcile one channel's slots.
 sealed class FavoriteSlotRequest {
