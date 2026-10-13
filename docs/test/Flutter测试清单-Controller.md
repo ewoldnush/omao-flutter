@@ -429,6 +429,29 @@
 | `controller.waveform-config-comparison.rejects-cross-channel-input-before-comparing` | 两个快照频道不同立即拒绝，不返回可能被同步协调器误当作可应用的比较结果。 | Domain | ✅ | 同上 |
 | `controller.waveform-config-comparison.rejects-duplicate-position-in-each-input-side` | 本地、远程任一快照内存在重复 `(page, index)` 都明确拒绝；不得只校验本地侧或以最后一行覆盖前一行。 | Domain | ✅ | 同上 |
 
+<br>
+
+### 3.10 波形内容校验 `WaveformContentValidator`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-content.accepts-a-playable-persisted-custom-waveform` | 合法持久化 custom 的名称、时序、关键帧和身份形状均正确时通过，并可进入常用槽候选集合。 | Domain | ✅ | `test/features/controller/domain/services/waveform_content_validator_test.dart` |
+| `controller.waveform-content.draft-create-allows-an-unassigned-waveform-key` | 新建草稿在写入层分配 UUID 前允许空稳定 key；不能把草稿阶段误判为历史脏数据。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.draft-update-and-persisted-audit-require-a-stable-waveform-key` | 编辑和已持久化审计均拒绝空白稳定 key。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.reports-basic-timing-and-blank-name-issues-together` | 空名称、非正时长/间隔、负延迟必须一次返回全部字段问题，并禁止进入槽位候选。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.reports-empty-keyframes` | 空关键帧明确不可播放。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.reports-keyframe-timeline-and-value-issues-with-locations` | 首帧非零、时间不递增、超出时长和值域越界可同时诊断，并携带关键帧位置。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.accepts-keyframe-boundaries-with-a-strictly-increasing-timeline` | `timeMs=0`、`timeMs=durationMs`、值 0/100 与严格递增时序均可通过。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.reports-custom-identity-shape-issues` | custom 携带 officialKey 或 `isBuiltIn=true` 时必须拒绝。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.reports-an-expected-kind-mismatch-and-validates-the-requested-shape` | 调用方要求 custom 却传 official 时，同时报告身份种类不匹配和请求身份形状问题。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.validates-an-official-identity-shape-without-authority-matching` | official 的基本身份形状由本组件校验，但不要求它已匹配某个 Authority key。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.snapshots-keyframes-and-returns-immutable-issues` | 构造请求后修改外部关键帧列表不得影响校验；结果问题集合不可写。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.infers-identity-shape-when-expected-kind-is-omitted` | `expectedKind=null` 时按 candidate 自身 kind 校验 custom/official 身份形状；不得跳过 officialKey 或 `isBuiltIn` 约束。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.reports-reverse-expected-kind-mismatch` | 调用方要求 official 却传 custom 时，报告 `kindMismatch`，并按 requested official 形状同时报告缺失 officialKey、`isBuiltIn=false` 等问题。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.rejects-negative-and-decreasing-keyframe-times` | 首帧负时间、后续时间倒退分别拒绝；二者不能只因“首帧非零”或“重复时间”覆盖严格递增与下界检查。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.reports-keyframe-and-waveform-diagnostic-locations` | 关键帧相关问题必须携带原始 index；名称、身份、时序等波形级问题必须保持 `keyframeIndex=null`，便于 UI 精确标注。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.collects-independent-content-and-identity-issues` | 同一候选同时存在 key、名称、时序、关键帧与身份错误时，返回全部独立问题，不因前序失败短路。 | Domain | ✅ | 同上 |
+
 
 <br>
 <br>
