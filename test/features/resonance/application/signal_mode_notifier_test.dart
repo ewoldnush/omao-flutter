@@ -11,6 +11,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
@@ -433,10 +434,7 @@ Future<void> _flush() async {
 class _SignalModeHarness {
   _SignalModeHarness({this.activateSessionOutput = true})
     : resources = TestResources() {
-    database = resources.own(
-      TestDatabase(),
-      (database) => database.close(),
-    );
+    database = resources.own(TestDatabase(), (database) => database.close());
     manager = resources.own(_TestBleConnectionManager(), (manager) {
       manager.dispose();
     });
@@ -468,6 +466,14 @@ class _SignalModeHarness {
               ),
         ),
         controllerRepositoryProvider.overrideWithValue(repository),
+        // Signal-mode tests do not exercise catalog initialization or user
+        // storage restoration. Keep those transitive providers isolated from
+        // TokenStorage/SharedPreferences platform channels.
+        userStorageNotifierProvider.overrideWith(_TestUserStorageNotifier.new),
+        controllerCatalogInitializationProvider.overrideWith((ref) async {
+          await repository.initializeOfficialCatalog();
+          return ControllerCatalogInitializationResult.initialized;
+        }),
         bleConnectionManagerProvider.overrideWithValue(manager),
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         waveformPlayerServiceProvider.overrideWithValue(player),
@@ -556,6 +562,11 @@ class _TestPlayerStateNotifier extends PlayerStateNotifier {
   void setPlaying(bool value) {
     state = state.copyWith(isPlaying: value);
   }
+}
+
+class _TestUserStorageNotifier extends UserStorageNotifier {
+  @override
+  AsyncValue<UserStorageService> build() => const AsyncLoading();
 }
 
 class _MutableControllerConnectionFlow
