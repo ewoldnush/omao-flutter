@@ -185,7 +185,6 @@ final controllerCatalogInitializationProvider =
                 ControllerCatalogInitializationRequest(
                   lease: lifecycle.requireActiveLease(),
                   storageEpoch: storageEpoch,
-                  trigger: ControllerCatalogInitializationTrigger.firstRead,
                 ),
               ),
         );

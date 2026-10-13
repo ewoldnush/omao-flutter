@@ -158,7 +158,6 @@ void main() {
         ControllerCatalogInitializationRequest(
           lease: lifecycle.requireActiveLease(),
           storageEpoch: 42,
-          trigger: ControllerCatalogInitializationTrigger.explicitRetry,
         ),
       );
 
@@ -319,11 +318,7 @@ void main() {
         _catalog(),
         () => 1,
       ).initialize(
-        ControllerCatalogInitializationRequest(
-          lease: lease,
-          storageEpoch: 7,
-          trigger: ControllerCatalogInitializationTrigger.firstRead,
-        ),
+        ControllerCatalogInitializationRequest(lease: lease, storageEpoch: 7),
       );
       expect(
         (result as ControllerCatalogInitializationFailure).kind,
@@ -451,7 +446,6 @@ ControllerCatalogInitializationRequest _request(SessionLifecycle lifecycle) =>
     ControllerCatalogInitializationRequest(
       lease: lifecycle.requireActiveLease(),
       storageEpoch: 7,
-      trigger: ControllerCatalogInitializationTrigger.firstRead,
     );
 
 class _Cache implements OfficialCatalogCacheStore {

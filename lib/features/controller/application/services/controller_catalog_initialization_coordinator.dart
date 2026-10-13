@@ -6,18 +6,14 @@ import '../../domain/services/official_catalog_authority_resolver.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
 import 'controller_configuration_repair_coordinator.dart';
 
-enum ControllerCatalogInitializationTrigger { firstRead, explicitRetry }
-
 class ControllerCatalogInitializationRequest {
   const ControllerCatalogInitializationRequest({
     required this.lease,
     required this.storageEpoch,
-    required this.trigger,
   });
 
   final SessionLease lease;
   final int storageEpoch;
-  final ControllerCatalogInitializationTrigger trigger;
 }
 
 enum ControllerCatalogInitializationFailureKind {
