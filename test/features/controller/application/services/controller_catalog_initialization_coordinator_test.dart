@@ -232,6 +232,7 @@ void main() {
       );
       await coordinator.initialize(_request(lifecycle));
       final before = await database.db.controllerDao.getAllWaveforms();
+      final beforeSlots = await database.db.controllerDao.getAllFavoriteSlots();
 
       final result = await coordinator.initialize(_request(lifecycle));
 
@@ -240,11 +241,19 @@ void main() {
       expect(summary.catalogPlan!.insertOfficial, isEmpty);
       expect(summary.catalogPlan!.updateInPlace, isEmpty);
       expect(summary.catalogPlan!.deleteWaveformIds, isEmpty);
+      expect(summary.catalogStateWritten, isFalse);
       expect(
         (await database.db.controllerDao.getAllWaveforms()).map(
           (item) => item.waveform.id,
         ),
         before.map((item) => item.waveform.id),
+      );
+      expect(
+        (await database.db.controllerDao.getAllFavoriteSlots()).map(
+          (slot) => slot.id,
+        ),
+        beforeSlots.map((slot) => slot.id),
+        reason: '健康频道不得因无变更初始化而整体替换槽位',
       );
       expect(publishCount, 2);
     },

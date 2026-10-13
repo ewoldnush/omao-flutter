@@ -570,7 +570,7 @@ void main() {
   );
 
   test(
-    'controller.configuration-repair.catalog-state.writes-only-valid-requested-metadata',
+    'controller.configuration-repair.catalog-state.writes-when-applied-identity-changes-or-catalog-mutates',
     () async {
       final coordinator = ControllerConfigurationRepairCoordinator(
         database.db.controllerDao,
@@ -586,10 +586,61 @@ void main() {
         isFalse,
       );
       expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
-      final summary = await coordinator.repairInTransaction(
+      final metadataOnlySummary = await coordinator.repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
           authority: _authority(),
+          slotPolicy: ControllerConfigurationSlotPolicy.preserveIfPossible,
+          targetChannels: WaveformChannel.values.toSet(),
+          catalogState: const OfficialCatalogStateWrite(
+            source: 'remote',
+            catalogRevision: 2,
+            catalogHash: 'h2',
+          ),
+        ),
+      );
+      expect(metadataOnlySummary.catalogStateWritten, isTrue);
+      final swingId =
+          (await database.db.controllerDao.getWaveformsByChannel(
+            WaveformChannel.swing.name,
+          )).single.waveform.id;
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: WaveformChannel.swing.name,
+          page: 0,
+          slotIndex: 2,
+          waveformId: swingId,
+        ),
+      );
+      final noChangeSummary = await coordinator.repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(),
+          slotPolicy: ControllerConfigurationSlotPolicy.preserveIfPossible,
+          targetChannels: WaveformChannel.values.toSet(),
+          catalogState: const OfficialCatalogStateWrite(
+            source: 'remote',
+            catalogRevision: 2,
+            catalogHash: 'h2',
+          ),
+        ),
+      );
+      expect(noChangeSummary.catalogStateWritten, isFalse);
+      expect(
+        (await database.db.controllerDao.getOfficialCatalogState())!
+            .catalogHash,
+        'h2',
+      );
+      expect(
+        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+          WaveformChannel.swing.name,
+        )).single.slotIndex,
+        0,
+      );
+      final summary = await coordinator.repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(swingName: 'updated swing one'),
           slotPolicy: ControllerConfigurationSlotPolicy.preserveIfPossible,
           targetChannels: WaveformChannel.values.toSet(),
           catalogState: const OfficialCatalogStateWrite(
@@ -909,6 +960,7 @@ void main() {
 ValidOfficialCatalogSnapshot _authority({
   bool twoSwing = false,
   int? swingCount,
+  String swingName = 'swing one',
 }) {
   final count = swingCount ?? (twoSwing ? 2 : 1);
   final result = const OfficialCatalogSnapshotValidator().validate([
@@ -917,7 +969,7 @@ ValidOfficialCatalogSnapshot _authority({
         id: 0,
         key: index == 0 ? 'official.swing.one' : 'official.swing.${index + 1}',
         channel: WaveformChannel.swing,
-        name: index == 0 ? 'swing one' : 'swing ${index + 1}',
+        name: index == 0 ? swingName : 'swing ${index + 1}',
       ),
     _official(
       id: 0,

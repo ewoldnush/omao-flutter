@@ -233,7 +233,12 @@ class ControllerConfigurationRepairCoordinator {
       candidateSlots: candidateSlots,
       finalIdsByKey: finalIdsByKey,
     );
-    await _slotPlanApplier.applyAllInTransaction(slotPlans.values);
+    final slotPlansToApply = {
+      for (final entry in slotPlans.entries)
+        if (_hasLogicalSlotChange(initialSlots, entry.value))
+          entry.key: entry.value,
+    };
+    await _slotPlanApplier.applyAllInTransaction(slotPlansToApply.values);
 
     final remainingDeletes = (catalogPlan?.deleteWaveformIds ?? const <int>{})
         .difference(preInsertDeletes);
@@ -242,7 +247,12 @@ class ControllerConfigurationRepairCoordinator {
         WaveformTablePlan(deleteWaveformIds: remainingDeletes),
       );
     }
-    if (request.catalogState case final state?) {
+    final catalogStateWritten = await _shouldWriteCatalogState(
+      request.catalogState,
+      catalogPlan,
+    );
+    if (catalogStateWritten) {
+      final state = request.catalogState!;
       _validateCatalogState(state);
       await _dao.upsertOfficialCatalogState(
         OfficialCatalogStateCompanion.insert(
@@ -262,7 +272,7 @@ class ControllerConfigurationRepairCoordinator {
         for (final entry in slotPlans.entries)
           if (entry.value.usedAuthorityFallback) entry.key,
       },
-      catalogStateWritten: request.catalogState != null,
+      catalogStateWritten: catalogStateWritten,
     );
   }
 
@@ -289,6 +299,56 @@ class ControllerConfigurationRepairCoordinator {
       localRows: localRows,
       favoriteSlots: slots,
     );
+  }
+
+  bool _hasOfficialCatalogMutation(CatalogRepairPlan? plan) =>
+      plan != null &&
+      (plan.insertOfficial.isNotEmpty ||
+          plan.updateInPlace.isNotEmpty ||
+          plan.deleteWaveformIds.isNotEmpty);
+
+  Future<bool> _shouldWriteCatalogState(
+    OfficialCatalogStateWrite? requested,
+    CatalogRepairPlan? catalogPlan,
+  ) async {
+    if (requested == null) return false;
+    if (_hasOfficialCatalogMutation(catalogPlan)) return true;
+    final existing = await _dao.getOfficialCatalogState();
+    return existing == null ||
+        existing.source != requested.source ||
+        existing.catalogRevision != requested.catalogRevision ||
+        existing.catalogHash != requested.catalogHash;
+  }
+
+  bool _hasLogicalSlotChange(
+    List<FavoriteSlot> initialSlots,
+    FavoriteSlotPlan targetPlan,
+  ) {
+    final original =
+        initialSlots
+            .where((slot) => slot.channel == targetPlan.channel)
+            .toList()
+          ..sort(_compareLogicalSlots);
+    final target = targetPlan.slots.toList()..sort(_compareLogicalSlots);
+    if (original.length != target.length) return true;
+    for (var index = 0; index < original.length; index++) {
+      final before = original[index];
+      final after = target[index];
+      if (before.page != after.page ||
+          before.index != after.index ||
+          before.waveformId != after.waveformId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  int _compareLogicalSlots(FavoriteSlot left, FavoriteSlot right) {
+    final page = left.page.compareTo(right.page);
+    if (page != 0) return page;
+    final index = left.index.compareTo(right.index);
+    if (index != 0) return index;
+    return left.waveformId.compareTo(right.waveformId);
   }
 
   Set<int> _preInsertConflictingDeletes(
