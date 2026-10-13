@@ -104,8 +104,8 @@ class ControllerCatalogInitializationCoordinator {
       );
     }
     final snapshot = (validated as ValidOfficialCatalogSnapshot).snapshot;
-    final fallback = _fallbackByChannel(snapshot);
-    if (fallback == null) {
+    final defaults = _authorityDefaultsByChannel(snapshot);
+    if (defaults == null) {
       return ControllerCatalogInitializationFailure(
         kind: ControllerCatalogInitializationFailureKind.invalidAuthority,
       );
@@ -116,9 +116,11 @@ class ControllerCatalogInitializationCoordinator {
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
           authority: validated,
-          slotPolicy: ControllerConfigurationSlotPolicy.ensureUsableSlots,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .ensureAuthorityDefaultsWhenEmpty,
           targetChannels: WaveformChannel.values.toSet(),
-          authorityFallbackWaveformKeysByChannel: fallback,
+          authorityDefaultWaveformKeysByChannel: defaults,
           catalogState: OfficialCatalogStateWrite(
             source: resolved.source.name,
             catalogRevision: resolved.catalogRevision,
@@ -153,19 +155,19 @@ class ControllerCatalogInitializationCoordinator {
     }
   }
 
-  Map<WaveformChannel, String>? _fallbackByChannel(
+  Map<WaveformChannel, List<String>>? _authorityDefaultsByChannel(
     OfficialCatalogSnapshot snapshot,
   ) {
-    final fallback = <WaveformChannel, String>{};
+    final defaults = <WaveformChannel, List<String>>{};
     for (final channel in WaveformChannel.values) {
-      final waveform =
-          snapshot.waveforms
-              .where((item) => item.channel == channel)
-              .firstOrNull;
-      if (waveform == null) return null;
-      fallback[channel] = waveform.waveformKey;
+      final keys = snapshot.waveforms
+          .where((item) => item.channel == channel)
+          .map((item) => item.waveformKey)
+          .toList(growable: false);
+      if (keys.isEmpty) return null;
+      defaults[channel] = keys;
     }
-    return Map.unmodifiable(fallback);
+    return Map.unmodifiable(defaults);
   }
 
   ControllerCatalogInitializationFailure _stale() =>

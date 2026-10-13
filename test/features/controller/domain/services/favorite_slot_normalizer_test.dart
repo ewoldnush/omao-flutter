@@ -233,57 +233,63 @@ void main() {
     );
 
     test(
-      'reconciliation-restores-an-authority-fallback-for-an-empty-candidate',
+      'reconciliation-restores-authority-default-layout-for-an-empty-candidate',
       () {
         final plan = normalizer.plan(
           _reconciliation(
             const [],
-            emptyResolution: const FavoriteSlotRestoreAuthorityFallback(2),
+            emptyResolution: FavoriteSlotRestoreAuthorityDefaults(const [
+              2,
+              3,
+              4,
+            ]),
           ),
         );
 
         expect(plan.outcome, FavoriteSlotPlanOutcome.applied);
-        expect(plan.usedAuthorityFallback, isTrue);
-        expect(plan.slots, [_slot(2)]);
+        expect(plan.usedAuthorityDefaults, isTrue);
+        expect(plan.slots, [_slot(2), _slot(3, index: 1), _slot(4, index: 2)]);
       },
     );
 
     test(
-      'reconciliation-restores-fallback-after-all-candidates-are-invalid',
+      'reconciliation-restores-authority-defaults-after-all-candidates-are-invalid',
       () {
         final plan = normalizer.plan(
-          _reconciliation([
-            _slot(99),
-          ], emptyResolution: const FavoriteSlotRestoreAuthorityFallback(2)),
+          _reconciliation(
+            [_slot(99)],
+            emptyResolution: FavoriteSlotRestoreAuthorityDefaults(const [2, 3]),
+          ),
         );
 
         expect(plan.outcome, FavoriteSlotPlanOutcome.applied);
-        expect(plan.usedAuthorityFallback, isTrue);
-        expect(plan.slots, [_slot(2)]);
+        expect(plan.usedAuthorityDefaults, isTrue);
+        expect(plan.slots, [_slot(2), _slot(3, index: 1)]);
       },
     );
 
     test(
-      'reconciliation-does-not-use-fallback-when-a-valid-candidate-remains',
+      'reconciliation-does-not-use-authority-defaults-when-a-valid-candidate-remains',
       () {
         final plan = normalizer.plan(
-          _reconciliation([
-            _slot(1, page: 2, index: 1),
-          ], emptyResolution: const FavoriteSlotRestoreAuthorityFallback(2)),
+          _reconciliation(
+            [_slot(1, page: 2, index: 1)],
+            emptyResolution: FavoriteSlotRestoreAuthorityDefaults(const [2, 3]),
+          ),
         );
 
-        expect(plan.usedAuthorityFallback, isFalse);
+        expect(plan.usedAuthorityDefaults, isFalse);
         expect(plan.slots, [_slot(1, page: 2)]);
       },
     );
 
     test(
-      'reconciliation-requires-minimum-slot-resolution-without-a-valid-fallback',
+      'reconciliation-requires-minimum-slot-resolution-without-valid-authority-defaults',
       () {
         final missing = normalizer.plan(
           _reconciliation(
             const [],
-            emptyResolution: const FavoriteSlotRestoreAuthorityFallback(99),
+            emptyResolution: FavoriteSlotRestoreAuthorityDefaults(const [99]),
           ),
         );
         final crossChannel = normalizer.plan(
@@ -293,7 +299,7 @@ void main() {
               _eligibleWaveform(2, WaveformChannel.vibration),
             ],
             candidateSlots: const [],
-            emptyResolution: const FavoriteSlotRestoreAuthorityFallback(2),
+            emptyResolution: FavoriteSlotRestoreAuthorityDefaults(const [2]),
           ),
         );
         final noAuthority = normalizer.plan(
@@ -309,6 +315,21 @@ void main() {
         }
       },
     );
+
+    test('reconciliation-limits-authority-default-layout-to-twelve-slots', () {
+      final plan = normalizer.plan(
+        _reconciliation(
+          const [],
+          eligibleWaveformIds: {for (var id = 1; id <= 13; id++) id},
+          emptyResolution: FavoriteSlotRestoreAuthorityDefaults([
+            for (var id = 1; id <= 13; id++) id,
+          ]),
+        ),
+      );
+
+      expect(plan.slots, hasLength(12));
+      expect(plan.slots.last, _slot(12, page: 2, index: 3));
+    });
 
     test('request-snapshots-input-and-returns-an-immutable-plan', () {
       final candidates = [_slot(1, index: 2)];

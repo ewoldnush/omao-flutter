@@ -79,10 +79,15 @@ sealed class FavoriteSlotEmptyResolution {
   const FavoriteSlotEmptyResolution();
 }
 
-class FavoriteSlotRestoreAuthorityFallback extends FavoriteSlotEmptyResolution {
-  const FavoriteSlotRestoreAuthorityFallback(this.waveformId);
+/// Restores a channel's default layout when reconciliation leaves it empty.
+///
+/// IDs are ordered by the already-validated Authority catalog. The normalizer
+/// maps at most its capacity into continuous page/index positions.
+class FavoriteSlotRestoreAuthorityDefaults extends FavoriteSlotEmptyResolution {
+  FavoriteSlotRestoreAuthorityDefaults(Iterable<int> waveformIds)
+    : waveformIds = List.unmodifiable(waveformIds);
 
-  final int waveformId;
+  final List<int> waveformIds;
 }
 
 class FavoriteSlotFailWhenEmpty extends FavoriteSlotEmptyResolution {
@@ -132,7 +137,7 @@ class FavoriteSlotPlan {
     required Iterable<FavoriteSlot> slots,
     required this.outcome,
     this.editRejection,
-    this.usedAuthorityFallback = false,
+    this.usedAuthorityDefaults = false,
     Iterable<FavoriteSlotDiscardedCandidate> discardedCandidates = const [],
   }) : slots = List.unmodifiable(slots),
        discardedCandidates = List.unmodifiable(discardedCandidates);
@@ -142,7 +147,7 @@ class FavoriteSlotPlan {
   final List<FavoriteSlot> slots;
   final FavoriteSlotPlanOutcome outcome;
   final FavoriteSlotEditRejection? editRejection;
-  final bool usedAuthorityFallback;
+  final bool usedAuthorityDefaults;
   final List<FavoriteSlotDiscardedCandidate> discardedCandidates;
 }
 
@@ -320,19 +325,12 @@ class FavoriteSlotNormalizer {
     }
 
     return switch (request.emptyResolution) {
-      FavoriteSlotRestoreAuthorityFallback(:final waveformId)
-          when _isEligibleForRequest(request, waveformId) =>
+      FavoriteSlotRestoreAuthorityDefaults(:final waveformIds)
+          when _areAuthorityDefaultsEligible(request, waveformIds) =>
         _applied(
           request.channel,
-          [
-            FavoriteSlot(
-              channel: request.channel,
-              page: 0,
-              index: 0,
-              waveformId: waveformId,
-            ),
-          ],
-          usedAuthorityFallback: true,
+          _authorityDefaultSlots(request.channel, waveformIds),
+          usedAuthorityDefaults: true,
           discardedCandidates: normalized.discardedCandidates,
         ),
       _ => _minimumSlotUnresolved(
@@ -345,13 +343,13 @@ class FavoriteSlotNormalizer {
   FavoriteSlotPlan _applied(
     WaveformChannel channel,
     Iterable<FavoriteSlot> slots, {
-    bool usedAuthorityFallback = false,
+    bool usedAuthorityDefaults = false,
     Iterable<FavoriteSlotDiscardedCandidate> discardedCandidates = const [],
   }) => FavoriteSlotPlan(
     channel: channel,
     slots: slots,
     outcome: FavoriteSlotPlanOutcome.applied,
-    usedAuthorityFallback: usedAuthorityFallback,
+    usedAuthorityDefaults: usedAuthorityDefaults,
     discardedCandidates: discardedCandidates,
   );
 
@@ -382,6 +380,30 @@ class FavoriteSlotNormalizer {
 
   bool _isEligibleForRequest(FavoriteSlotRequest request, int waveformId) =>
       request.eligibleWaveforms[waveformId]?.channel == request.channel;
+
+  bool _areAuthorityDefaultsEligible(
+    FavoriteSlotRequest request,
+    List<int> waveformIds,
+  ) {
+    if (waveformIds.isEmpty) return false;
+    final selected = waveformIds.take(pageCount * slotsPerPage).toList();
+    return selected.toSet().length == selected.length &&
+        selected.every((id) => _isEligibleForRequest(request, id));
+  }
+
+  List<FavoriteSlot> _authorityDefaultSlots(
+    WaveformChannel channel,
+    List<int> waveformIds,
+  ) => [
+    for (final (offset, waveformId)
+        in waveformIds.take(pageCount * slotsPerPage).indexed)
+      FavoriteSlot(
+        channel: channel,
+        page: offset ~/ slotsPerPage,
+        index: offset % slotsPerPage,
+        waveformId: waveformId,
+      ),
+  ];
 
   _NormalizedSlots _normalizeSlots(
     FavoriteSlotRequest request,

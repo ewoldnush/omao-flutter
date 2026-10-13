@@ -48,11 +48,13 @@ void main() {
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
           authority: authority,
-          slotPolicy: ControllerConfigurationSlotPolicy.ensureUsableSlots,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .ensureAuthorityDefaultsWhenEmpty,
           targetChannels: WaveformChannel.values.toSet(),
-          authorityFallbackWaveformKeysByChannel: const {
-            WaveformChannel.swing: 'official.swing.one',
-            WaveformChannel.vibration: 'official.vibration.one',
+          authorityDefaultWaveformKeysByChannel: const {
+            WaveformChannel.swing: ['official.swing.one'],
+            WaveformChannel.vibration: ['official.vibration.one'],
           },
           catalogState: const OfficialCatalogStateWrite(
             source: 'bundled',
@@ -84,7 +86,7 @@ void main() {
         vibration.single.waveform.id,
       );
       expect(
-        summary.usedAuthorityFallbackChannels,
+        summary.usedAuthorityDefaultChannels,
         WaveformChannel.values.toSet(),
       );
       expect(summary.catalogStateWritten, isTrue);
@@ -309,12 +311,14 @@ void main() {
   );
 
   test(
-    'controller.configuration-repair.ensure-usable-slots-requires-an-authority',
+    'controller.configuration-repair.ensure-authority-defaults-when-empty-requires-an-authority',
     () {
       expect(
         () => ControllerConfigurationRepairRequest(
           catalogReconciliation: false,
-          slotPolicy: ControllerConfigurationSlotPolicy.ensureUsableSlots,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .ensureAuthorityDefaultsWhenEmpty,
           targetChannels: {WaveformChannel.swing},
         ),
         throwsArgumentError,
@@ -431,20 +435,20 @@ void main() {
     'controller.configuration-repair.request-and-summary.snapshot-mutable-inputs',
     () async {
       final channels = {WaveformChannel.swing};
-      final fallback = <WaveformChannel, String>{};
+      final defaults = <WaveformChannel, List<String>>{};
       final aliases = <String, String>{};
       final request = ControllerConfigurationRepairRequest(
         catalogReconciliation: false,
         slotPolicy: ControllerConfigurationSlotPolicy.preserveIfPossible,
         targetChannels: channels,
-        authorityFallbackWaveformKeysByChannel: fallback,
+        authorityDefaultWaveformKeysByChannel: defaults,
         legacyOfficialKeyAliases: aliases,
       );
       channels.add(WaveformChannel.vibration);
-      fallback[WaveformChannel.swing] = 'x';
+      defaults[WaveformChannel.swing] = ['x'];
       aliases['x'] = 'y';
       expect(request.targetChannels, {WaveformChannel.swing});
-      expect(request.authorityFallbackWaveformKeysByChannel, isEmpty);
+      expect(request.authorityDefaultWaveformKeysByChannel, isEmpty);
       expect(request.legacyOfficialKeyAliases, isEmpty);
       final summary = await ControllerConfigurationRepairCoordinator(
         database.db.controllerDao,
@@ -494,23 +498,27 @@ void main() {
   );
 
   test(
-    'controller.configuration-repair.ensure-usable-slots.rejects-missing-or-unknown-fallback',
+    'controller.configuration-repair.ensure-authority-defaults-when-empty.rejects-missing-or-unknown-defaults',
     () async {
       final coordinator = ControllerConfigurationRepairCoordinator(
         database.db.controllerDao,
       );
-      for (final fallback in const [
-        <WaveformChannel, String>{},
-        {WaveformChannel.swing: 'official.swing.missing'},
+      for (final defaults in const [
+        <WaveformChannel, List<String>>{},
+        {
+          WaveformChannel.swing: ['official.swing.missing'],
+        },
       ]) {
         await expectLater(
           coordinator.repairInTransaction(
             ControllerConfigurationRepairRequest(
               catalogReconciliation: true,
               authority: _authority(),
-              slotPolicy: ControllerConfigurationSlotPolicy.ensureUsableSlots,
+              slotPolicy:
+                  ControllerConfigurationSlotPolicy
+                      .ensureAuthorityDefaultsWhenEmpty,
               targetChannels: {WaveformChannel.swing},
-              authorityFallbackWaveformKeysByChannel: fallback,
+              authorityDefaultWaveformKeysByChannel: defaults,
             ),
           ),
           throwsStateError,
@@ -521,7 +529,7 @@ void main() {
   );
 
   test(
-    'controller.configuration-repair.ensure-usable-slots.rejects-cross-channel-fallback',
+    'controller.configuration-repair.ensure-authority-defaults-when-empty.rejects-cross-channel-defaults',
     () async {
       await expectLater(
         ControllerConfigurationRepairCoordinator(
@@ -530,10 +538,12 @@ void main() {
           ControllerConfigurationRepairRequest(
             catalogReconciliation: true,
             authority: _authority(),
-            slotPolicy: ControllerConfigurationSlotPolicy.ensureUsableSlots,
+            slotPolicy:
+                ControllerConfigurationSlotPolicy
+                    .ensureAuthorityDefaultsWhenEmpty,
             targetChannels: {WaveformChannel.swing},
-            authorityFallbackWaveformKeysByChannel: const {
-              WaveformChannel.swing: 'official.vibration.one',
+            authorityDefaultWaveformKeysByChannel: const {
+              WaveformChannel.swing: ['official.vibration.one'],
             },
           ),
         ),
@@ -877,11 +887,13 @@ void main() {
           ControllerConfigurationRepairRequest(
             catalogReconciliation: true,
             authority: _authority(),
-            slotPolicy: ControllerConfigurationSlotPolicy.ensureUsableSlots,
+            slotPolicy:
+                ControllerConfigurationSlotPolicy
+                    .ensureAuthorityDefaultsWhenEmpty,
             targetChannels: WaveformChannel.values.toSet(),
-            authorityFallbackWaveformKeysByChannel: const {
-              WaveformChannel.swing: 'official.swing.one',
-              WaveformChannel.vibration: 'official.vibration.one',
+            authorityDefaultWaveformKeysByChannel: const {
+              WaveformChannel.swing: ['official.swing.one'],
+              WaveformChannel.vibration: ['official.vibration.one'],
             },
             catalogState: const OfficialCatalogStateWrite(
               source: 'bundled',
@@ -898,7 +910,7 @@ void main() {
   );
 
   test(
-    'controller.configuration-repair.summary.reports-final-plans-and-fallback-channels',
+    'controller.configuration-repair.summary.reports-final-plans-and-authority-default-channels',
     () async {
       final summary = await ControllerConfigurationRepairCoordinator(
         database.db.controllerDao,
@@ -906,11 +918,13 @@ void main() {
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
           authority: _authority(),
-          slotPolicy: ControllerConfigurationSlotPolicy.ensureUsableSlots,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .ensureAuthorityDefaultsWhenEmpty,
           targetChannels: WaveformChannel.values.toSet(),
-          authorityFallbackWaveformKeysByChannel: const {
-            WaveformChannel.swing: 'official.swing.one',
-            WaveformChannel.vibration: 'official.vibration.one',
+          authorityDefaultWaveformKeysByChannel: const {
+            WaveformChannel.swing: ['official.swing.one'],
+            WaveformChannel.vibration: ['official.vibration.one'],
           },
         ),
       );
@@ -921,9 +935,65 @@ void main() {
       );
       expect(summary.repairedChannels, WaveformChannel.values.toSet());
       expect(
-        summary.usedAuthorityFallbackChannels,
+        summary.usedAuthorityDefaultChannels,
         WaveformChannel.values.toSet(),
       );
+    },
+  );
+
+  test(
+    'controller.configuration-repair.empty-channel-restores-full-authority-default-layout-without-touching-valid-other-channel',
+    () async {
+      final authority = _authority(swingCount: 12);
+      final vibrationId = await _insert(
+        database,
+        _custom(
+          id: 0,
+          key: 'custom:vibration',
+          channel: WaveformChannel.vibration,
+        ),
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'vibration',
+          page: 0,
+          slotIndex: 0,
+          waveformId: vibrationId,
+        ),
+      );
+
+      final summary = await ControllerConfigurationRepairCoordinator(
+        database.db.controllerDao,
+      ).repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: authority,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .ensureAuthorityDefaultsWhenEmpty,
+          targetChannels: WaveformChannel.values.toSet(),
+          authorityDefaultWaveformKeysByChannel: {
+            WaveformChannel.swing: [
+              for (var index = 1; index <= 12; index++)
+                index == 1 ? 'official.swing.one' : 'official.swing.$index',
+            ],
+            WaveformChannel.vibration: const ['official.vibration.one'],
+          },
+        ),
+      );
+
+      final swing = await database.db.controllerDao.getFavoriteSlotsByChannel(
+        'swing',
+      );
+      expect(swing, hasLength(12));
+      expect(swing.map((slot) => (slot.page, slot.slotIndex)), [
+        for (var index = 0; index < 12; index++) (index ~/ 4, index % 4),
+      ]);
+      expect(
+        await database.db.controllerDao.getFavoriteSlotsByChannel('vibration'),
+        hasLength(1),
+      );
+      expect(summary.usedAuthorityDefaultChannels, {WaveformChannel.swing});
     },
   );
 

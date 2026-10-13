@@ -186,7 +186,7 @@ void main() {
   );
 
   test(
-    'controller.catalog-initialization.fallback-selects-first-authority-waveform-per-channel',
+    'controller.catalog-initialization.empty-channel-restores-authority-default-layout-per-channel',
     () async {
       final catalog = [
         _catalog().first,
@@ -209,14 +209,24 @@ void main() {
       ).initialize(_request(lifecycle));
 
       for (final channel in WaveformChannel.values) {
-        final slot =
-            (await database.db.controllerDao.getFavoriteSlotsByChannel(
-              channel.name,
-            )).single;
-        final waveform = await database.db.controllerDao.getWaveformById(
-          slot.waveformId,
+        final slots = await database.db.controllerDao.getFavoriteSlotsByChannel(
+          channel.name,
         );
-        expect(waveform!.waveform.waveformKey, 'official.${channel.name}.one');
+        expect(slots, hasLength(2));
+        expect(slots.map((slot) => (slot.page, slot.slotIndex)), [
+          (0, 0),
+          (0, 1),
+        ]);
+        final keys = [
+          for (final slot in slots)
+            (await database.db.controllerDao.getWaveformById(
+              slot.waveformId,
+            ))!.waveform.waveformKey,
+        ];
+        expect(keys, [
+          'official.${channel.name}.one',
+          'official.${channel.name}.two',
+        ]);
       }
     },
   );

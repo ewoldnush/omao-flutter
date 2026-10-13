@@ -17,7 +17,7 @@ import '../../domain/services/official_identity_classifier.dart';
 /// How an empty channel is handled after invalid favorite slots are removed.
 enum ControllerConfigurationSlotPolicy {
   preserveIfPossible,
-  ensureUsableSlots,
+  ensureAuthorityDefaultsWhenEmpty,
   explicitResetToAuthorityDefaults,
   failWhenEmpty,
 }
@@ -45,15 +45,17 @@ class ControllerConfigurationRepairRequest {
     required this.slotPolicy,
     required Set<WaveformChannel> targetChannels,
     this.authority,
-    Map<WaveformChannel, String> authorityFallbackWaveformKeysByChannel =
+    Map<WaveformChannel, List<String>> authorityDefaultWaveformKeysByChannel =
         const {},
     Map<String, String> legacyOfficialKeyAliases = const {},
     this.catalogState,
     this.resetAuthorized = false,
   }) : targetChannels = Set.unmodifiable(targetChannels),
-       authorityFallbackWaveformKeysByChannel = Map.unmodifiable(
-         authorityFallbackWaveformKeysByChannel,
-       ),
+       authorityDefaultWaveformKeysByChannel =
+           Map<WaveformChannel, List<String>>.unmodifiable({
+             for (final entry in authorityDefaultWaveformKeysByChannel.entries)
+               entry.key: List<String>.unmodifiable(entry.value),
+           }),
        legacyOfficialKeyAliases = Map.unmodifiable(legacyOfficialKeyAliases) {
     if (targetChannels.isEmpty) {
       throw ArgumentError.value(
@@ -84,7 +86,9 @@ class ControllerConfigurationRepairRequest {
         authority == null) {
       throw ArgumentError('explicit reset requires an Authority');
     }
-    if (slotPolicy == ControllerConfigurationSlotPolicy.ensureUsableSlots &&
+    if (slotPolicy ==
+            ControllerConfigurationSlotPolicy
+                .ensureAuthorityDefaultsWhenEmpty &&
         authority == null) {
       throw ArgumentError('ensure usable slots requires an Authority');
     }
@@ -98,8 +102,10 @@ class ControllerConfigurationRepairRequest {
   final ControllerConfigurationSlotPolicy slotPolicy;
   final Set<WaveformChannel> targetChannels;
 
-  /// Explicit fallback identity used only by [ensureUsableSlots].
-  final Map<WaveformChannel, String> authorityFallbackWaveformKeysByChannel;
+  /// Ordered Authority defaults used only when a channel is empty after
+  /// reconciliation under [ensureAuthorityDefaultsWhenEmpty].
+  final Map<WaveformChannel, List<String>>
+  authorityDefaultWaveformKeysByChannel;
   final Map<String, String> legacyOfficialKeyAliases;
   final OfficialCatalogStateWrite? catalogState;
   final bool resetAuthorized;
@@ -113,20 +119,20 @@ class ControllerConfigurationRepairSummary {
     required Map<String, int> waveformIdsByKey,
     required Map<WaveformChannel, FavoriteSlotPlan> slotPlansByChannel,
     required Set<WaveformChannel> repairedChannels,
-    required Set<WaveformChannel> usedAuthorityFallbackChannels,
+    required Set<WaveformChannel> usedAuthorityDefaultChannels,
     required this.catalogStateWritten,
   }) : waveformIdsByKey = Map.unmodifiable(waveformIdsByKey),
        slotPlansByChannel = Map.unmodifiable(slotPlansByChannel),
        repairedChannels = Set.unmodifiable(repairedChannels),
-       usedAuthorityFallbackChannels = Set.unmodifiable(
-         usedAuthorityFallbackChannels,
+       usedAuthorityDefaultChannels = Set.unmodifiable(
+         usedAuthorityDefaultChannels,
        );
 
   final CatalogRepairPlan? catalogPlan;
   final Map<String, int> waveformIdsByKey;
   final Map<WaveformChannel, FavoriteSlotPlan> slotPlansByChannel;
   final Set<WaveformChannel> repairedChannels;
-  final Set<WaveformChannel> usedAuthorityFallbackChannels;
+  final Set<WaveformChannel> usedAuthorityDefaultChannels;
   final bool catalogStateWritten;
 }
 
@@ -268,9 +274,9 @@ class ControllerConfigurationRepairCoordinator {
       waveformIdsByKey: finalIdsByKey,
       slotPlansByChannel: slotPlans,
       repairedChannels: slotPlans.keys.toSet(),
-      usedAuthorityFallbackChannels: {
+      usedAuthorityDefaultChannels: {
         for (final entry in slotPlans.entries)
-          if (entry.value.usedAuthorityFallback) entry.key,
+          if (entry.value.usedAuthorityDefaults) entry.key,
       },
       catalogStateWritten: catalogStateWritten,
     );
@@ -511,12 +517,8 @@ class ControllerConfigurationRepairCoordinator {
       );
     }
     final emptyResolution = switch (request.slotPolicy) {
-      ControllerConfigurationSlotPolicy.ensureUsableSlots => _fallbackFor(
-        channel,
-        request,
-        finalWaveforms,
-        finalIdsByKey,
-      ),
+      ControllerConfigurationSlotPolicy.ensureAuthorityDefaultsWhenEmpty =>
+        _authorityDefaultsFor(channel, request, finalWaveforms, finalIdsByKey),
       _ => const FavoriteSlotFailWhenEmpty(),
     };
     final plan = _favoriteSlotNormalizer.plan(
@@ -540,22 +542,32 @@ class ControllerConfigurationRepairCoordinator {
     throw StateError('No usable favorite slot for ${channel.name}');
   }
 
-  FavoriteSlotEmptyResolution _fallbackFor(
+  FavoriteSlotEmptyResolution _authorityDefaultsFor(
     WaveformChannel channel,
     ControllerConfigurationRepairRequest request,
     List<Waveform> finalWaveforms,
     Map<String, int> finalIdsByKey,
   ) {
-    final key = request.authorityFallbackWaveformKeysByChannel[channel];
-    if (key == null || finalIdsByKey[key] == null) {
+    final keys = request.authorityDefaultWaveformKeysByChannel[channel];
+    if (keys == null || keys.isEmpty) {
       return const FavoriteSlotFailWhenEmpty();
     }
-    final waveform =
-        finalWaveforms.where((item) => item.waveformKey == key).firstOrNull;
-    if (waveform == null || waveform.channel != channel) {
+    final ids = <int>[];
+    for (final key in keys.take(
+      _favoriteSlotNormalizer.pageCount * _favoriteSlotNormalizer.slotsPerPage,
+    )) {
+      final waveform =
+          finalWaveforms.where((item) => item.waveformKey == key).firstOrNull;
+      final id = finalIdsByKey[key];
+      if (waveform == null || waveform.channel != channel || id == null) {
+        return const FavoriteSlotFailWhenEmpty();
+      }
+      ids.add(id);
+    }
+    if (ids.isEmpty) {
       return const FavoriteSlotFailWhenEmpty();
     }
-    return FavoriteSlotRestoreAuthorityFallback(finalIdsByKey[key]!);
+    return FavoriteSlotRestoreAuthorityDefaults(ids);
   }
 
   int _slotPageForIndex(int index) =>

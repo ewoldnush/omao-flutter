@@ -26,6 +26,8 @@ import '../../../support/test_database.dart';
 import '../../../support/fake_user_storage.dart';
 import '../../../support/test_resources.dart';
 
+const _bundledDefaultSlotCount = 24;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -480,7 +482,7 @@ void main() {
             .map((item) => item.officialKey)
             .toSet(),
       );
-      expect(slots, hasLength(2));
+      expect(slots, hasLength(_bundledDefaultSlotCount));
       expect(state!.source, 'bundled');
       expect(productionContainer.read(waveformConfigDataVersionProvider), 1);
       expect(
@@ -517,13 +519,16 @@ void main() {
       for (final channel in WaveformChannel.values) {
         final slots = await production.storage.db.controllerDao
             .getFavoriteSlotsByChannel(channel.name);
-        expect(slots, hasLength(1));
-        expect(slots.single.page, 0);
-        expect(slots.single.slotIndex, 0);
-        final waveform = await production.storage.db.controllerDao
-            .getWaveformById(slots.single.waveformId);
-        expect(waveform!.waveform.channel, channel.name);
-        expect(waveform.waveform.kind, WaveformKind.official.name);
+        expect(slots, hasLength(12));
+        expect(slots.map((slot) => (slot.page, slot.slotIndex)), [
+          for (var offset = 0; offset < 12; offset++) (offset ~/ 4, offset % 4),
+        ]);
+        for (final slot in slots) {
+          final waveform = await production.storage.db.controllerDao
+              .getWaveformById(slot.waveformId);
+          expect(waveform!.waveform.channel, channel.name);
+          expect(waveform.waveform.kind, WaveformKind.official.name);
+        }
       }
     },
   );
@@ -560,14 +565,14 @@ void main() {
         results[0],
         hasLength(BundledOfficialWaveformCatalog.buildAll().length),
       );
-      expect(results[1], hasLength(2));
+      _expectBundledDefaultSlotLayout(results[1] as List<FavoriteSlot>);
       expect(
         await production.storage.db.controllerDao.getAllWaveforms(),
         hasLength(BundledOfficialWaveformCatalog.buildAll().length),
       );
       expect(
         await production.storage.db.controllerDao.getAllFavoriteSlots(),
-        hasLength(2),
+        hasLength(_bundledDefaultSlotCount),
       );
       expect(production.container.read(waveformConfigDataVersionProvider), 1);
     },
@@ -639,7 +644,7 @@ void main() {
       );
       expect(
         await production.storage.db.controllerDao.getAllFavoriteSlots(),
-        hasLength(2),
+        hasLength(_bundledDefaultSlotCount),
       );
       expect(production.container.read(waveformConfigDataVersionProvider), 1);
     },
@@ -683,7 +688,7 @@ void main() {
       );
       expect(
         await production.storage.db.controllerDao.getAllFavoriteSlots(),
-        hasLength(2),
+        hasLength(_bundledDefaultSlotCount),
       );
       expect(production.container.read(waveformConfigDataVersionProvider), 1);
     },
@@ -941,6 +946,18 @@ class _TestBundledOfficialCatalogSource
 final _legacySyncProvider = Provider<Future<bool>>(
   (ref) => syncWaveformsFromRemote(ref),
 );
+
+void _expectBundledDefaultSlotLayout(List<FavoriteSlot> slots) {
+  expect(slots, hasLength(_bundledDefaultSlotCount));
+  for (final channel in WaveformChannel.values) {
+    final channelSlots =
+        slots.where((slot) => slot.channel == channel).toList();
+    expect(channelSlots, hasLength(12));
+    expect(channelSlots.map((slot) => (slot.page, slot.index)), [
+      for (var offset = 0; offset < 12; offset++) (offset ~/ 4, offset % 4),
+    ]);
+  }
+}
 
 class _ConfigProviderObservations {
   _ConfigProviderObservations(ProviderContainer container) {
