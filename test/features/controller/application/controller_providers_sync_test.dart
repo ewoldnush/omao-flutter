@@ -178,6 +178,31 @@ void main() {
     },
   );
 
+  test(
+    'controller.catalog-init.favorite-slots-by-channel-awaits-shared-initialization',
+    () async {
+      final initialization = Completer<ControllerCatalogInitializationResult>();
+      final delayedContainer = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          controllerCatalogInitializationProvider.overrideWith(
+            (ref) => initialization.future,
+          ),
+        ],
+      );
+      final provider = favoriteSlotsByChannelProvider(WaveformChannel.swing);
+      final result = delayedContainer.read(provider.future);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(delayedContainer.read(provider).isLoading, isTrue);
+
+      initialization.complete(
+        ControllerCatalogInitializationResult.initialized,
+      );
+      expect(await result, isNotEmpty);
+    },
+  );
+
   test('controller.catalog-init.retry-gate-backs-off-per-storage-epoch', () {
     var now = DateTime(2026, 1, 1, 12);
     final gate = ControllerCatalogRetryGate(

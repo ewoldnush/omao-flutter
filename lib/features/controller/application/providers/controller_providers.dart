@@ -367,9 +367,10 @@ Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
   WaveformChannel channel,
 ) {
   ref.watch(waveformConfigDataVersionProvider);
+  final repository = ref.watch(controllerRepositoryProvider);
   return ref
-      .watch(controllerRepositoryProvider)
-      .getFavoriteSlotsByChannel(channel);
+      .watch(controllerCatalogInitializationProvider.future)
+      .then((_) => repository.getFavoriteSlotsByChannel(channel));
 }
 
 @riverpod
