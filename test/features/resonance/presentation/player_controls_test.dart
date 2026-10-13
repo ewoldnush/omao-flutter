@@ -73,12 +73,13 @@ class _Harness {
   int? get currentId =>
       container.read(playerStateNotifierProvider).currentEntry?.id;
   Future<void> start(int index) async {
-    container
-        .read(playlistServiceProvider)
-        .playEntryFromCollection(entries[index], entries);
     await container
         .read(playerStateNotifierProvider.notifier)
-        .playAllEntry(entries[index], playlistTitle: '测试列表');
+        .playCollectionEntry(
+          entries[index],
+          context: entries,
+          playlistTitle: '测试列表',
+        );
   }
 
   Future<void> dispose() async {
@@ -134,6 +135,12 @@ class _FakeAudio extends AudioPlayerService {
   Future<void> stop() async {
     playing.add(false);
   }
+
+  @override
+  Future<void> beginTransitionKeepAlive() async {}
+
+  @override
+  void endTransitionKeepAlive() {}
 
   @override
   Future<void> setSingleTrackLooping(bool enabled) async {}
