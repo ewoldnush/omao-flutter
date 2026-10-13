@@ -14,6 +14,8 @@ import 'media_support.dart';
 /// Wraps just_audio AudioPlayer + audio_service AudioHandler for background
 /// playback and system media controls.
 class AudioPlayerService {
+  static const _mediaControlLogPrefix = '[ColorOsMediaControl]';
+
   /// [AudioService.init] 在单进程内只能成功调用一次，用静态 Future 去重。
   static Future<OmaoAudioHandler>? _globalAudioHandlerFuture;
 
@@ -64,6 +66,10 @@ class AudioPlayerService {
   void activateSessionPlayback({int? sessionGeneration}) {
     _sessionPlaybackEnabled = true;
     _sessionGeneration = sessionGeneration;
+    AppLogger().debug(
+      '$_mediaControlLogPrefix session-activated '
+      'generation=$sessionGeneration initialized=$_initialized',
+    );
     if (_initialized) {
       _audioHandler.onSkipToNext = _onSkipToNext;
       _audioHandler.onSkipToPrevious = _onSkipToPrevious;
@@ -124,10 +130,16 @@ class AudioPlayerService {
       _audioHandler.onPauseRequested = pause;
       _audioHandler.onSeekRequested = seekTo;
       _playbackErrorSubscription ??= _player.playbackEventStream.listen(
-        (_) {},
+        (event) {
+          AppLogger().debug(
+            '$_mediaControlLogPrefix player-event '
+            'processing=${event.processingState.name} '
+            'playerPlaying=${_player.playing}',
+          );
+        },
         onError: (Object error, StackTrace stackTrace) {
           AppLogger().error(
-            'Playback stream error',
+            '$_mediaControlLogPrefix player-event-error',
             error: error,
             stackTrace: stackTrace,
           );
@@ -309,19 +321,52 @@ class AudioPlayerService {
   }
 
   Future<void> play() async {
-    if (!_canUseSessionPlayback) return;
+    final canUseSessionPlayback = _canUseSessionPlayback;
+    AppLogger().debug(
+      '$_mediaControlLogPrefix player-play-request '
+      'canUseSessionPlayback=$canUseSessionPlayback '
+      'generation=$_sessionGeneration '
+      'processing=${_player.processingState.name} '
+      'playerPlaying=${_player.playing}',
+    );
+    if (!canUseSessionPlayback) return;
     _onPlaybackStarted?.call();
-    if (_player.processingState == ProcessingState.completed) {
-      await _player.seek(Duration.zero);
+    try {
+      if (_player.processingState == ProcessingState.completed) {
+        await _player.seek(Duration.zero);
+      }
+      await _player.play();
+      AppLogger().debug(
+        '$_mediaControlLogPrefix player-play-complete '
+        'processing=${_player.processingState.name} '
+        'playerPlaying=${_player.playing}',
+      );
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        '$_mediaControlLogPrefix player-play-error',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      rethrow;
     }
-    await _player.play();
   }
 
   Future<void> pause() async {
     // 主动暂停（含定时关闭）→ 不允许打断结束后自动续播。
+    AppLogger().debug(
+      '$_mediaControlLogPrefix player-pause-request '
+      'generation=$_sessionGeneration '
+      'processing=${_player.processingState.name} '
+      'playerPlaying=${_player.playing}',
+    );
     _playInterrupted = false;
     _transitionKeepAlive = false;
     await _player.pause();
+    AppLogger().debug(
+      '$_mediaControlLogPrefix player-pause-complete '
+      'processing=${_player.processingState.name} '
+      'playerPlaying=${_player.playing}',
+    );
   }
 
   Future<void> seekTo(Duration position) async {
@@ -390,6 +435,7 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer _player;
   final bool Function() keepAlive;
   final bool Function() canPlay;
+  String? _lastLoggedPlaybackSignature;
 
   OmaoAudioHandler(
     this._player, {
@@ -437,25 +483,43 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _broadcastState(PlaybackEvent event, {bool? playingOverride}) {
-    playbackState.add(
-      MediaSessionProjection.playbackStateFor(
-        previous: playbackState.value,
-        processing: _player.processingState,
-        playing: playingOverride ?? _player.playing,
-        keepAlive: keepAlive(),
-        position: _player.position,
-        bufferedPosition: _player.bufferedPosition,
-        speed: _player.speed,
-        queueIndex: event.currentIndex,
-      ),
+    final state = MediaSessionProjection.playbackStateFor(
+      previous: playbackState.value,
+      processing: _player.processingState,
+      playing: playingOverride ?? _player.playing,
+      keepAlive: keepAlive(),
+      position: _player.position,
+      bufferedPosition: _player.bufferedPosition,
+      speed: _player.speed,
+      queueIndex: event.currentIndex,
     );
+    final signature =
+        'processing=${state.processingState.name} playing=${state.playing} '
+        'keepAlive=${keepAlive()} queueIndex=${state.queueIndex}';
+    if (signature != _lastLoggedPlaybackSignature) {
+      _lastLoggedPlaybackSignature = signature;
+      AppLogger().debug('[ColorOsMediaControl] handler-broadcast $signature');
+    }
+    playbackState.add(state);
   }
 
   @override
-  Future<void> play() => _commands.play();
+  Future<void> play() {
+    AppLogger().debug(
+      '[ColorOsMediaControl] handler-play received '
+      'playerPlaying=${_player.playing} canPlay=${canPlay()}',
+    );
+    return _commands.play();
+  }
 
   @override
-  Future<void> pause() => _commands.pause();
+  Future<void> pause() {
+    AppLogger().debug(
+      '[ColorOsMediaControl] handler-pause received '
+      'playerPlaying=${_player.playing} canPlay=${canPlay()}',
+    );
+    return _commands.pause();
+  }
 
   @override
   Future<void> seek(Duration position) => _commands.seek(position);
@@ -467,10 +531,16 @@ class OmaoAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> skipToNext() => _commands.skipToNext();
+  Future<void> skipToNext() {
+    AppLogger().debug('[ColorOsMediaControl] handler-skip-next received');
+    return _commands.skipToNext();
+  }
 
   @override
-  Future<void> skipToPrevious() => _commands.skipToPrevious();
+  Future<void> skipToPrevious() {
+    AppLogger().debug('[ColorOsMediaControl] handler-skip-previous received');
+    return _commands.skipToPrevious();
+  }
 }
 
 /// Pure Dart projection used by the native media-session adapter.
@@ -561,21 +631,32 @@ class MediaSessionCommandRouter {
   FutureOr<void> Function()? onSkipToPrevious;
   FutureOr<void> Function(Duration position)? onSeek;
 
-  Future<void> play() => _dispatch(onPlay);
-  Future<void> pause() => _dispatch(onPause);
-  Future<void> skipToNext() => _dispatch(onSkipToNext);
-  Future<void> skipToPrevious() => _dispatch(onSkipToPrevious);
+  Future<void> play() => _dispatch('play', onPlay);
+  Future<void> pause() => _dispatch('pause', onPause);
+  Future<void> skipToNext() => _dispatch('skip-next', onSkipToNext);
+  Future<void> skipToPrevious() => _dispatch('skip-previous', onSkipToPrevious);
 
   Future<void> seek(Duration position) {
-    if (!_canHandle()) return Future.value();
+    final canHandle = _canHandle();
     final callback = onSeek;
+    AppLogger().debug(
+      '[ColorOsMediaControl] router action=seek '
+      'canHandle=$canHandle callbackPresent=${callback != null} '
+      'positionMs=${position.inMilliseconds}',
+    );
+    if (!canHandle) return Future.value();
     return callback == null
         ? Future.value()
         : Future.sync(() => callback(position));
   }
 
-  Future<void> _dispatch(FutureOr<void> Function()? callback) {
-    if (!_canHandle() || callback == null) return Future.value();
+  Future<void> _dispatch(String action, FutureOr<void> Function()? callback) {
+    final canHandle = _canHandle();
+    AppLogger().debug(
+      '[ColorOsMediaControl] router action=$action '
+      'canHandle=$canHandle callbackPresent=${callback != null}',
+    );
+    if (!canHandle || callback == null) return Future.value();
     return Future.sync(callback);
   }
 }

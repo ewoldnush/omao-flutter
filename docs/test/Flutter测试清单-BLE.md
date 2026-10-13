@@ -1,0 +1,159 @@
+# Flutter测试清单-BLE
+
+## 一、测试规范
+
+编写测试前，请先阅读测试规范文档，按照文档的规范与约定编写测试并填写表格。
+测试规范与约束文档 [Flutter测试规范与清单目录.md](docs/Flutter测试规范与清单目录.md)
+
+<br>
+<br>
+
+## 二、产品逻辑测试
+
+### 2.1 蓝牙仲裁
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `signal.mode.sync-to-preset.stops-sync-and-clears-sync-strength` | 同步共鸣有非零强度时，开启预设强度必须停止同步、清零同步强度，并启动预设播放器 | Provider / 状态机 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `signal.mode.preset-to-sync.stops-preset-and-clears-preset-strength` | 预设有非零强度时，开启同步共鸣必须停止预设播放器、清零预设强度，并保留新的同步强度 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.audio-playback-only-controls-sync-mode` | 音频播放/暂停仅在同步共鸣模式下恢复/暂停同步服务，预设模式不受影响 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.automatic-playback-events-keep-strengths-off` | 初始关闭状态下，音频引擎自动播放/暂停事件不得开启预设或同步共鸣强度、启动预设播放器或恢复同步服务 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.background-keeps-active-output` | App 收到后台生命周期事件时，预设或同步共鸣不因生命周期本身停止；后续发送仍保持当前授权来源与最新强度 | Widget + Provider + fake BLE | ✅ | 同上 |
+| `signal.mode.bluetooth-stop.never-restores-preset-strength-automatically` | 蓝牙停止后，预设强度被清零、播放器停止；音频等自动状态变化不得重新开启预设强度或输出 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.bluetooth-stop.never-restores-sync-strength-automatically` | 蓝牙停止后，同步共鸣强度被清零、同步服务停止；后续音频播放状态变化不得恢复同步强度或输出 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.story-exclusive.clears-output-and-blocks-user-input` | 进入剧情立即清零并停止既有输出；剧情独占期间拒绝预设和同步共鸣的强度写入；退出后恢复用户原先选择的模式上下文，但绝不恢复旧强度 | Provider + 仲裁器 | ✅ | 同上；`test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `story-exclusive-control.rejects-other-sources-before-first-story-packet` | 剧情进入独占到 Unity 首包到达前，预设和同步共鸣的遗留信号均不得恢复输出 | 单元 / 仲裁器 | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `authorized-source.rejects-unexpected-higher-source` | 已由协调器授权预设或同步来源后，未获当前授权的其他来源不能抢占；切换授权会先发送停止信号 | 单元 / 仲裁器 | ✅ | 同上 |
+| `unauthorized-source.cannot-start-output-before-authorization` | 协调器尚未授权时，任何普通来源的信号均被拒绝，不启动发送器或产生输出 | 单元 / 仲裁器 | ✅ | 同上 |
+| `controller.mode.resonance-leaves-controller-defaults-and-intensities-off` | 当前为同步共鸣时进入控制器，两个频道仍显示各自默认选中波形，但摇摆、震动强度均为 0，不启动预设输出 | Provider / 状态机 | ✅ | 同上 |
+| `controller.screen.strength-change-activates-preset-mode` | 当前为同步共鸣时，在控制器页打开任一电机强度，必须停止同步、清零同步强度，并切换为预设输出 | Provider / 状态机 | ✅ | 同上 |
+| `resonance.player.preset-strength-change-activates-preset-mode` | 当前为同步共鸣时，在共鸣页切到预设并打开任一电机强度，必须停止同步、清零同步强度，并使用全局已选预设输出 | Provider / 状态机 | ✅ | 同上 |
+| `controller.waveform.story-lock-exposes-disabled-hint` | 剧情独占时，控制器强度滑杆必须禁用，并向辅助功能暴露不可操作原因 | Widget / Semantics | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
+| `resonance.signal-mode.story-lock-disables-all-segments` | 剧情独占时，共鸣页关闭、同步共鸣、预设三个模式入口必须全部禁用，并具备稳定语义标识 | Widget / Semantics | ✅ | `test/features/resonance/presentation/signal_mode_toggle_test.dart` |
+| `story.entry.interrupts-preset-before-first-story-signal` | 从预设波形进入剧情选择/剧情会话时，路由事件即清零预设、停止预设输出并授予剧情独占；不等待 Unity 首包 | Story service | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
+| `story.exit.unity-request-releases-exclusive-control` | Unity 发出 `requestExit` 后，Flutter 切回自身界面但不回发退出消息；剧情仲裁独占与授权必须释放 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
+| `story.exit.flutter-return-releases-exclusive-control` | Flutter 主动返回时，向 Unity 发送 `exitScene`、切回 Flutter，并释放剧情仲裁独占与授权 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
+| `signal.mode.non-story-navigation-keeps-active-output` | 预设或同步共鸣输出中进入任意非剧情页面，不得切换模式、清零强度或停止当前蓝牙输出 | Widget + Provider + fake BLE | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+
+<br>
+
+### 备注：仲裁实现
+
+协调职责收敛在 `SignalModeNotifier`：它持有实际输出模式 `off | preset | resonance | story`，并额外保存用户最近选择的 `requestedMode`。剧情期间实际模式为 `story`；退出剧情后只恢复用户的界面模式上下文，不恢复先前非零强度或蓝牙输出。
+
+```text
+UI 手动强度操作 / 音频播放状态 / 剧情桥接事件
+                    │
+                    ▼
+          SignalModeNotifier
+          ├─ 切换模式时停止旧引擎、清零旧强度
+          ├─ 授权 preset / resonance / none
+          └─ 进入、退出 story 独占
+                    │
+                    ▼
+WaveformPlayerService / SignalSyncService / StoryBridgeService
+                    │
+                    ▼
+          BleSignalArbitrator
+          ├─ 只接受当前已授权来源的普通信号
+          ├─ story 独占时只接受 story 信号
+          └─ 交接、释放时下发安全停止信号；断链时停止发送器
+                    │
+                    ▼
+             BleSignalSender
+             └─ 定时、串行地编码并写入 BLE
+```
+
+仲裁逻辑：普通 `preset`、`resonance` 信号在未被 `SignalModeNotifier` 显式授权时一律拒绝；剧情通过显式独占覆盖其他来源。因此，遗留定时器或旧调用方不能在模式交接后抢回蓝牙控制权。
+
+核心行为如下：
+
+| 事件 | 结果 |
+|---|---|
+| 在任一页面选择预设波形 | 更新全局 ControllerState，两个页面看到相同选中项；不自动启动输出 |
+| 控制器页打开任一强度 | 统一切到 preset；停止同步共鸣；同步共鸣强度归零；预设开始输出 |
+| 共鸣页开启同步共鸣任一强度 | 统一切到 resonance；停止预设播放器；预设强度归零；音频播放时开始同步输出 |
+| 同步共鸣暂停/播放 | 仅在 resonance 模式下暂停/恢复同步蓝牙信号 |
+| 共鸣页切到预设后开启强度 | 同上，进入 preset，使用全局已选预设 |
+| 进入剧情页面/Unity 场景 | 立即停止预设或同步共鸣，清零其强度；剧情取得独占发送权，等待 Unity 剧情信号 |
+| 剧情未结束时 | 预设、同步共鸣的任何提交都不应改变实际蓝牙输出 |
+| 普通页面跳转 | 不改变当前控制模式、不停止蓝牙 |
+| 进入后台 | 不因生命周期事件主动停止蓝牙；是否能持续由真机后台回归验证 |
+
+生产入口已经统一使用 `SignalModeNotifier` 的 `setPresetSwingIntensity`、`setPresetVibrationIntensity`、`setResonanceSwingIntensity`、`setResonanceVibrationIntensity` 和 `enterStoryControl` / `exitStoryControl`；UI 不直接启动另一类引擎或直接授权蓝牙来源。`ControllerStateNotifier` 与共鸣强度状态仍是底层状态写入者，但模式交接由上述入口先完成。
+
+主要边界与安全行为：
+
+- 控制器页、共鸣页“使用预设”和后台悬浮控件修改非零预设强度时，均先切换到 `preset`，停止同步共鸣并清零同步强度。
+- 共鸣页修改非零同步强度时，均先切换到 `resonance`，停止预设播放器并清零预设强度；音频播放/暂停仅在该模式下恢复/暂停同步发送。
+- 两处预设界面复用 `ControllerStateNotifier` 的选中波形与强度；进入或展开共鸣控制面板本身不切换模式、不重启播放器。
+- `StoryBridgeService` 进入 Unity 菜单或场景前调用 `enterStoryControl`：立即停止预设/同步、清零强度，并在 Unity 首包之前建立 `story` 独占。Unity `requestExit` 或 Flutter 主动返回时调用 `exitStoryControl` 释放独占。
+- 蓝牙断开或降级时，仲裁器停止发送；信号模式清零为 `off`，同步服务停止。连接恢复不会重放旧的非零信号。
+- 无用户连接意图时，信号恢复检查不得自行发起蓝牙连接；刚连接后也维持强度为 0，只有用户手动操作或剧情内信号才可开始输出。
+
+<br>
+
+
+### 2.2 其他测试
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.resonance.preset-state.controller-to-player-panel` | 控制器页已选定摇摆、震动预设并以非零强度播放时，进入共鸣模块及展开其底部设备控制面板，均必须直接展示“使用预设”及两个频道相同的名称、选中项和强度档位；两个动作都不得重置强度、切换为同步共鸣或重启预设播放器 | Widget + Provider + fake BLE | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` |
+| `controller.resonance.preset-state.player-panel-to-controller` | 在共鸣模块的“使用预设”中分别选择摇摆、震动的已配置常用波形并调整强度后，进入控制器页必须选中同一对常用槽位、保持同一强度档位，且输出所用波形不变 | Widget + Provider + fake BLE | ✅ | 同上 |
+| `controller.resonance.preset-candidates.matches-favorite-slots` | 共鸣模块“使用预设”的摇摆、震动候选必须严格等于各频道 `favorite_slots` 所关联的有效波形；未加入常用配置的波形不得展示或被选择 | Widget + Provider | ✅ | 同上 |
+| `controller.resonance.preset-state.channels-remain-independent` | 跨模块同步时摇摆与震动必须独立：只修改一个频道的波形或强度，另一频道的波形、强度和当前输出不得被覆盖或清零 | Widget + Provider + fake BLE | ✅ | 同上 |
+| `controller.resonance.preset-state.cross-surface-observation-preserves-output` | 预设正在输出时，在控制器页与共鸣模块之间往返查看预设设置，授权来源保持 `preset`、强度和选中波形保持不变，且不会额外产生模式切换的停止包 | Widget + Provider + fake BLE | ✅ | 同上 |
+| `controller.waveform.selection-is-shared-between-controller-and-resonance` | 用户当前使用预设时，在控制器页或共鸣页切换选中波形后，另一页面读取同一摇摆/震动选中波形与所在常用页 | Provider / 全局状态 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+
+
+
+<br>
+<br>
+
+## 三、蓝牙功能测试
+
+### 3.1 蓝牙功能测试
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.gatt-queue.cancel-pending-preserves-active` | 断开/销毁取消排队命令时，排队命令以 `GattCommandCancelled` 完成、正在执行的命令不被中断，随后队列仍可继续接受新命令 | Service | ✅ | `test/core/bluetooth/gatt_command_queue_test.dart` |
+| `core.bluetooth.gatt-queue.failure-releases-next-command` | 单个 GATT 命令异常后，异常正确透出，后续已排队命令仍按顺序执行，不会永久占用队列 | Service | ✅ | 同上 |
+| `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
+| `core.bluetooth.protocol.boundary-payload.matches-baseline` | 边界强度值的双通道 BLE payload 保持字节级基线兼容 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_protocol_golden_test.dart` |
+| `core.bluetooth.connection.coalesces-same-device-requests` | 自动单设备选择与用户点击等并发入口请求同一设备时，复用同一个连接 Future，只能发起一次原生 `connect` | Service + fake BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.user-disconnect-cancels-inflight-recovery` | 平台掉线已启动自动恢复、尚在退避等待时用户手动断开；恢复继续后必须识别已撤销的连接意图，不得再次调用原生 `connect` | Service 集成 + 可控 recovery fake BLE | ✅ | 同上 |
+| `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `core.bluetooth.sender.idle-stops-timer` | `BleSignalSender` 收到 idle 信号后停止 200ms 定时发送；断连时 skip/stop 行为符合预期 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.disconnected-sends-latest-after-ready` | 链路未就绪时，非 idle 周期信号不调用底层写入；恢复可写后才在后续 tick 继续发送最新信号 | Service + fake transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.idle-without-link.stops-without-write` | 已无物理链路时收到 idle 信号，不尝试写入且立即停止定时发送，避免后台空转 | Service + fake transport | ✅ | 同上 |
+| `core.bluetooth.sender.slow-write.sends-latest-next-tick` | 前一包慢写期间更新强度/波形时不重叠写入；写完成后的下一 tick 必须编码并发送最新信号 | Service + fake transport | ✅ | 同上 |
+| `core.bluetooth.connection.write-payload.rejects-without-ready-path` | 无连接或无写特征时 `writePayload` 返回 `false` 且不调用平台；普通帧在 GATT 忙时丢弃，idle 安全帧可排队等待当前写入完成 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.signal-recovery.requires-user-intent` | 初始未连接且不存在本次进程内的用户连接意图时，信号恢复检查必须返回 `false`，不得调用平台 `connect` 或自行开始重连 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.disconnect-notice.shows-on-flutter-surfaces` | BLE 状态由 `ready` 跃迁至 `disconnected` 时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次“蓝牙已断开”，不依赖控制器页是否已挂载 | Widget + fake BLE manager | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
+| `core.bluetooth.disconnect-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一断开跃迁，根级 Flutter 提示不得创建；Unity 内提示由原生/Unity 层负责 | Widget + fake BLE manager + Unity 可见状态 | ✅ | 同上 |
+| `core.bluetooth.scan-empty-notice.shows-on-flutter-surfaces` | 控制器扫描超时产生“未搜索到设备”信息时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次，不依赖发起扫描的控制器页是否仍挂载 | Widget + mutable connection flow | ✅ | `test/features/controller/presentation/controller_connection_notice_listener_test.dart` |
+| `core.bluetooth.scan-empty-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一扫描超时，信息必须被消费但不得创建 Flutter 提示；Unity 内反馈由原生/Unity 层负责 | Widget + mutable connection flow + Unity 可见状态 | ✅ | 同上 |
+| `core.bluetooth.connection.normal-write.drops-while-busy-safety-queues` | 无连接或无写特征时 `writePayload` 返回 `false` 且不调用平台；普通帧在 GATT 忙时丢弃，idle 安全帧可排队等待当前写入完成 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.disconnect.cancels-queued-safety-stop` | 断开或 dispose 时取消尚未执行的安全停止写；`writePayload` 以 `false` 返回，不向调用方泄露取消异常 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.stale-disconnect.preserves-new-ready-session` | 重连/断开后，旧连接代数残留的平台断开事件不得覆盖新会话状态，也不得把旧特征继续用于写入 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.discovery-failure.cleans-session` | 服务发现或必需写特征缺失时，主动断开物理链路、清空特征和当前设备，并最终发布 `disconnected` | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.write-failure.rediscovers-signal-path` | 连续三次写失败且平台链路仍在时进入 degraded 并串行重发现；连续恢复达到当前用户连接意图的次数上限后清除意图并断开 | Connection manager + fake platform BLE + fake clock | ✅ | 同上 |
+| `core.bluetooth.connection.recovery.respects-user-intent-limit` | 连续三次写失败且平台链路仍在时进入 degraded 并串行重发现；连续恢复达到当前用户连接意图的次数上限后清除意图并断开 | Connection manager + fake platform BLE + fake clock | ✅ | 同上 |
+| `core.bluetooth.connection.user-disconnect.blocks-stale-reconnect` | 用户主动断开后清除内存连接意图；随后旧平台断开事件不得触发自动重连 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.scan.filters-deduplicates-and-cleans` | fake 扫描结果仅保留目标名称设备、按设备 id 去重并更新 RSSI；订阅取消、扫描结束及错误时均取消订阅、停止扫描并关闭流 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.scan.error-stops-and-propagates` | fake 扫描错误后停止活跃扫描，并将原始错误透出给调用方 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.device-info.reads-notifies-and-merges` | 设备信息特征的首次读取和后续通知正确解析电量、名称、档位、模式、剩余时间和控制源，并以增量合并形式发布 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.platform-options.preserve-connect-scan-write` | 管理器经适配器发起连接时固定传 `autoConnect: false` 与 15 秒超时；扫描传入调用方 timeout 与 Android 定位参数；写入按特征 `writeWithoutResponse` 属性选择模式 | Connection manager + recording fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.reconnect.cancels-stale-subscriptions` | 断开或重连后，旧信号通知、设备信息通知和旧特征流不得再更新当前会话数据 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.operation-timeout.releases-queue-and-degrades` | 服务发现、读、订阅或写入超时后，队列不被永久占用；必需通路失败清理会话，可选设备信息失败不阻断可写连接 | Connection manager + fake platform BLE + fake clock | ✅ | 同上 |
+| `core.bluetooth.connection.recovery.shares-inflight-operation` | 多次并发调用 `ensureReadyForSignals()` 时共用同一次恢复，不重复服务发现或并发重连 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.platform-adapter.scan.forwards-plugin-options` | 真实 adapter 经 `flutter_blue_plus` 静态 API 发起扫描时，插件平台收到预期的 Android 定位选项及默认扫描设置；停止扫描也只转发一次 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | `test/core/bluetooth/ble_platform_adapter_contract_test.dart` |
+| `core.bluetooth.platform-adapter.gatt.forwards-device-characteristic-requests` | 真实 adapter 的连接、服务发现、写入、通知与读取经 `flutter_blue_plus` 到达插件平台时，保留 remoteId、语义等价的 GATT UUID、payload、`withoutResponse` 和通知 enable 参数 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | 同上 |
+| `core.bluetooth.platform-adapter.failure.propagates-plugin-error` | 插件平台扫描调用抛错时，adapter Future 原样以该错误完成，不吞掉或改写异常 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | 同上 |
+| `core.bluetooth.platform-adapter.transient-state.ignores-disconnect` | 平台若异常发出 `connecting` / `disconnecting` 过渡状态，不得被适配器映射为断链；只有明确 `disconnected` 才触发会话清理 | Adapter + mock plugin stream | ✅ | `test/core/bluetooth/ble_platform_adapter_test.dart` |
+| `core.bluetooth.hardware.scan-connect-discover` | 在已开启蓝牙、已授权权限的真机上扫描到目标外设，选择后连接并发现写特征；验证 Android/iOS 系统限制和实际 UUID | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
+| `core.bluetooth.hardware.write-and-stop` | 真机连接后改变摇摆/震动强度、切换波形并归零，确认设备实际响应且最终停止包生效；覆盖 `writeWithoutResponse` 的固件兼容性 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
+| `core.bluetooth.hardware.link-loss-and-recovery` | 外设关机、离开范围或 App 前后台切换导致链路丢失后，界面归零；仍有用户连接意图时按上限恢复，主动断开时绝不重连 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
+| `core.bluetooth.hardware.adapter-off-and-permission-denied` | 蓝牙关闭、权限拒绝/撤销及恢复后，扫描给出可恢复错误，不残留扫描或连接会话 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
+
+

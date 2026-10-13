@@ -25,6 +25,7 @@ import android.support.v4.media.session.MediaControllerCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.LruCache;
+import android.util.Log;
 import android.util.Size;
 import android.view.KeyEvent;
 
@@ -49,6 +50,7 @@ import java.util.Map;
 import io.flutter.embedding.engine.FlutterEngine;
 
 public class AudioService extends MediaBrowserServiceCompat {
+    private static final String MEDIA_CONTROL_LOG_TAG = "ColorOsMediaControl";
     public static final String CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED";
     public static final String CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT";
     public static final String CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT";
@@ -477,6 +479,16 @@ public class AudioService extends MediaBrowserServiceCompat {
     }
 
     PendingIntent buildMediaButtonPendingIntent(long action) {
+        if (action == PlaybackStateCompat.ACTION_PLAY
+                && shouldUseDirectNotificationPlayAction()) {
+            Intent intent = new Intent(this, MediaButtonReceiver.class);
+            intent.setAction(MediaButtonReceiver.ACTION_NOTIFICATION_PLAY);
+            int flags = 0;
+            if (Build.VERSION.SDK_INT >= 23) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            return PendingIntent.getBroadcast(this, KEYCODE_BYPASS_PLAY, intent, flags);
+        }
         int keyCode = toKeyCode(action);
         if (keyCode == KeyEvent.KEYCODE_UNKNOWN)
             return null;
@@ -490,6 +502,11 @@ public class AudioService extends MediaBrowserServiceCompat {
         return PendingIntent.getBroadcast(this, keyCode, intent, flags);
     }
 
+    private boolean shouldUseDirectNotificationPlayAction() {
+        final String manufacturer = Build.MANUFACTURER;
+        return manufacturer != null && manufacturer.equalsIgnoreCase("vivo");
+    }
+
     PendingIntent buildDeletePendingIntent() {
         Intent intent = new Intent(this, MediaButtonReceiver.class);
         intent.setAction(MediaButtonReceiver.ACTION_NOTIFICATION_DELETE);
@@ -498,6 +515,13 @@ public class AudioService extends MediaBrowserServiceCompat {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
         return PendingIntent.getBroadcast(this, 0, intent, flags);
+    }
+
+    void handleNotificationPlayAction() {
+        logMediaControl("native-notification-play");
+        if (mediaSessionCallback != null) {
+            mediaSessionCallback.onPlay();
+        }
     }
 
     void setState(List<MediaControl> controls, long actionBits, int[] compactActionIndices, AudioProcessingState processingState, boolean playing, long position, long bufferedPosition, float speed, long updateTime, Integer errorCode, String errorMessage, int repeatMode, int shuffleMode, boolean captioningEnabled, Long queueIndex) {
@@ -526,6 +550,13 @@ public class AudioService extends MediaBrowserServiceCompat {
         this.playing = playing;
         this.repeatMode = repeatMode;
         this.shuffleMode = shuffleMode;
+
+        // A source replacement briefly reports idle. That path calls stop(),
+        // which deactivates the session. Reactivate as soon as the next
+        // loading/ready state arrives so paused notifications remain routable.
+        if (processingState != AudioProcessingState.idle) {
+            activateMediaSession();
+        }
 
         PlaybackStateCompat.Builder stateBuilder = new PlaybackStateCompat.Builder()
                 .setActions(AUTO_ENABLED_ACTIONS | actionBits)
@@ -700,6 +731,16 @@ public class AudioService extends MediaBrowserServiceCompat {
         if (notificationCreated) {
             getNotificationManager().notify(NOTIFICATION_ID, buildNotification());
         }
+    }
+
+    private void logMediaControl(String event) {
+        Log.d(MEDIA_CONTROL_LOG_TAG,
+                event
+                        + " listenerPresent=" + (listener != null)
+                        + " sessionActive=" + (mediaSession != null && mediaSession.isActive())
+                        + " playing=" + playing
+                        + " processing=" + processingState
+                        + " notificationCreated=" + notificationCreated);
     }
 
     private void enterPlayingState() {
@@ -918,6 +959,7 @@ public class AudioService extends MediaBrowserServiceCompat {
 
         @Override
         public void onPlay() {
+            logMediaControl("native-callback onPlay");
             if (listener == null) return;
             listener.onPlay();
         }
@@ -942,10 +984,21 @@ public class AudioService extends MediaBrowserServiceCompat {
 
         @Override
         public boolean onMediaButtonEvent(Intent mediaButtonEvent) {
-            if (listener == null) return false;
+            if (listener == null) {
+                logMediaControl("native-media-button ignored listenerAbsent");
+                return false;
+            }
             // TODO: use typesafe version once SDK 33 is released.
+            final Bundle extras = mediaButtonEvent == null ? null : mediaButtonEvent.getExtras();
             @SuppressWarnings("deprecation")
-            final KeyEvent event = (KeyEvent)mediaButtonEvent.getExtras().getParcelable(Intent.EXTRA_KEY_EVENT);
+            final KeyEvent event = extras == null
+                    ? null
+                    : (KeyEvent)extras.getParcelable(Intent.EXTRA_KEY_EVENT);
+            if (event == null) {
+                logMediaControl("native-media-button ignored keyEventAbsent");
+                return false;
+            }
+            logMediaControl("native-media-button action=" + event.getAction() + " keyCode=" + event.getKeyCode());
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 switch (event.getKeyCode()) {
                 case KEYCODE_BYPASS_PLAY:
@@ -1001,6 +1054,7 @@ public class AudioService extends MediaBrowserServiceCompat {
 
         @Override
         public void onPause() {
+            logMediaControl("native-callback onPause");
             if (listener == null) return;
             listener.onPause();
         }
@@ -1013,12 +1067,14 @@ public class AudioService extends MediaBrowserServiceCompat {
 
         @Override
         public void onSkipToNext() {
+            logMediaControl("native-callback onSkipToNext");
             if (listener == null) return;
             listener.onSkipToNext();
         }
 
         @Override
         public void onSkipToPrevious() {
+            logMediaControl("native-callback onSkipToPrevious");
             if (listener == null) return;
             listener.onSkipToPrevious();
         }
