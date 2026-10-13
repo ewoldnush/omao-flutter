@@ -379,6 +379,8 @@
 | `controller.official-catalog-snapshot.accepts-timing-boundaries` | 合法的最小正时长/间隔、0 延迟与正延迟均可通过，不误伤边界合法目录。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-snapshot.rejects-empty-keyframes` | 空关键帧列表报告 `keyframesEmpty`。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-snapshot.rejects-duplicate-keyframe-time` | 同一波形内两个或以上关键帧具有相同 `timeMs` 时报告重复时间。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.allows-nonzero-first-but-rejects-decreasing-keyframe-time` | Authority 上下文兼容 bundled 的非零首帧，但后续时间倒退仍必须报告非严格递增。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-snapshot.rejects-duplicate-official-display-names-per-channel` | 同频道 official 的 trim 后显示名重复时，必须经集合校验报告 `displayNameDuplicate`，不得成为 Authority。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-snapshot.rejects-keyframe-time-outside-duration` | 关键帧 `timeMs < 0` 或 `timeMs > durationMs` 时拒绝；分别断言下界与上界越界。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-snapshot.rejects-keyframe-value-outside-range` | 关键帧值 `< 0` 或 `> 100` 时拒绝；分别断言下界与上界越界。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-snapshot.accepts-keyframe-boundaries` | `timeMs=0`、`timeMs=durationMs`、值 0 与 100 均是合法边界，能够生成 Authority。 | Domain | ✅ | 同上 |
@@ -437,6 +439,7 @@
 |---|---|---|---|---|
 | `controller.waveform-content.accepts-a-playable-persisted-custom-waveform` | 合法持久化 custom 的名称、时序、关键帧和身份形状均正确时通过，并可进入常用槽候选集合。 | Domain | ✅ | `test/features/controller/domain/services/waveform_content_validator_test.dart` |
 | `controller.waveform-content.draft-create-allows-an-unassigned-waveform-key` | 新建草稿在写入层分配 UUID 前允许空稳定 key；不能把草稿阶段误判为历史脏数据。 | Domain | ✅ | 同上 |
+| `controller.waveform-content.authority-candidate-allows-a-raw-blank-waveform-key` | Authority 原始目录允许空 `waveformKey`，但仍校验 official 身份形状；成功后由 Snapshot 规范为 officialKey。 | Domain | ✅ | 同上 |
 | `controller.waveform-content.draft-update-and-persisted-audit-require-a-stable-waveform-key` | 编辑和已持久化审计均拒绝空白稳定 key。 | Domain | ✅ | 同上 |
 | `controller.waveform-content.reports-basic-timing-and-blank-name-issues-together` | 空名称、非正时长/间隔、负延迟必须一次返回全部字段问题，并禁止进入槽位候选。 | Domain | ✅ | 同上 |
 | `controller.waveform-content.reports-empty-keyframes` | 空关键帧明确不可播放。 | Domain | ✅ | 同上 |
@@ -451,6 +454,32 @@
 | `controller.waveform-content.rejects-negative-and-decreasing-keyframe-times` | 首帧负时间、后续时间倒退分别拒绝；二者不能只因“首帧非零”或“重复时间”覆盖严格递增与下界检查。 | Domain | ✅ | 同上 |
 | `controller.waveform-content.reports-keyframe-and-waveform-diagnostic-locations` | 关键帧相关问题必须携带原始 index；名称、身份、时序等波形级问题必须保持 `keyframeIndex=null`，便于 UI 精确标注。 | Domain | ✅ | 同上 |
 | `controller.waveform-content.collects-independent-content-and-identity-issues` | 同一候选同时存在 key、名称、时序、关键帧与身份错误时，返回全部独立问题，不因前序失败短路。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.11 波形关联校验 `WaveformCollectionValidator`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-collection.accepts-a-non-conflicting-custom-create` | 内容合格的 custom 新增候选与本频道既有官方波形无 key、名称或数量冲突时通过。 | Domain | ✅ | `test/features/controller/domain/services/waveform_collection_validator_test.dart` |
+| `controller.waveform-collection.ignores-a-blank-draft-key-for-collection-key-uniqueness` | 新建草稿的空 key 不参与集合唯一性判断，不会与其他未持久化草稿互相误判重复。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.reports-a-duplicate-nonblank-waveform-key-across-kinds` | 非空稳定 key 在同频道内跨 custom/official 也必须唯一，并返回冲突行 ID。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.reports-a-custom-name-conflict-with-an-official-display-name` | custom 的 trim 后名称不得与同频道官方显示名冲突，并返回冲突行 ID。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.does-not-apply-custom-display-name-policy-to-official-candidates` | 官方候选不套用 custom 编辑页的显示名冲突策略；官方身份归属仍由官方目录组件处理。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.applies-all-waveform-display-name-policy-to-official-candidates` | Authority 使用全波形显示名策略时，official 也必须参与同频道 trim 后重名检查。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.excludes-self-for-update-and-audit-key-name-and-limit-checks` | 编辑或审计既有行时按 selfId 排除自身，不把原 key、原名称或原 custom 数量误计为冲突。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.enforces-custom-limit-after-including-the-candidate` | custom 上限按操作完成后的数量计算，新建候选使数量超限时拒绝。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.rejects-a-negative-custom-limit-at-request-construction` | `customLimit` 为负属于调用方输入错误，构造请求时明确拒绝，避免产生无意义的集合诊断。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.reports-mixed-channel-input-and-excludes-it-from-conflict-checks` | 混入另一频道的快照行必须报告 `mixedChannelInput`，且不得跨频道产生 key 或名称冲突。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.collects-independent-issues-and-conflicting-ids` | key、名称、数量与混频道问题必须一次汇总；冲突 ID 仅包含实际同频道冲突行。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.rejects-an-invalid-content-candidate-at-the-boundary` | 未先通过 `WaveformContentValidator` 的候选不得进入集合关系校验。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.snapshots-input-and-returns-immutable-output` | 请求快照和结果的 issue/冲突 ID 集合均不可被外部后续修改。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.ignores-a-blank-existing-key-for-a-nonblank-candidate` | 已有草稿的空白 key 同样不参与唯一性校验；正式候选不能因它被误判重复。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.reports-all-same-channel-conflicting-ids` | 同一候选与多条同频道行发生 key、名称交叉冲突时，`conflictingWaveformIds` 必须去重并包含全部冲突 ID。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.reports-a-custom-name-conflict-with-another-custom` | custom 显示名规则同样覆盖另一条 custom，且使用双方 `trim(name)` 后的值比较。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.custom-limit-counts-only-custom-waveforms` | custom 上限计算不得把官方波形计入；官方候选本身也不得触发 custom 数量限制。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.skips-custom-limit-when-policy-is-omitted` | `customLimit=null` 是合法的初始化/审计策略；即使已有 custom 较多也不得产生 `customLimitExceeded`。 | Domain | ✅ | 同上 |
+| `controller.waveform-collection.uses-candidate-id-as-self-fallback-for-update-and-audit` | update/audit 未显式传 `selfId` 时，以 candidate 的 ID 排除自身，保持 `selfId` 的可选输入契约。 | Domain | ✅ | 同上 |
 
 
 <br>

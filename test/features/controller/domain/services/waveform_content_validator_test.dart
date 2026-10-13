@@ -41,6 +41,16 @@ void main() {
       expect(result.isValid, isTrue);
     });
 
+    test('authority-candidate-allows-a-raw-blank-waveform-key', () {
+      final result = validate(
+        _official(waveformKey: '', officialKey: 'official.any.key'),
+        context: WaveformContentValidationContext.authorityCandidate,
+        expectedKind: WaveformKind.official,
+      );
+
+      expect(result.isValid, isTrue);
+    });
+
     test('draft-update-and-persisted-audit-require-a-stable-waveform-key', () {
       for (final context in const [
         WaveformContentValidationContext.draftUpdate,
@@ -370,9 +380,13 @@ Waveform _custom({
   keyframes: keyframes,
 );
 
-Waveform _official({String? officialKey, bool isBuiltIn = true}) => Waveform(
+Waveform _official({
+  String waveformKey = 'official.any.key',
+  String? officialKey,
+  bool isBuiltIn = true,
+}) => Waveform(
   id: 1,
-  waveformKey: 'official.any.key',
+  waveformKey: waveformKey,
   name: 'official waveform',
   channel: WaveformChannel.swing,
   kind: WaveformKind.official,

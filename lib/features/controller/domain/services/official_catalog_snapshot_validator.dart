@@ -1,4 +1,6 @@
 import '../models/waveform.dart';
+import 'waveform_collection_validator.dart';
+import 'waveform_content_validator.dart';
 
 enum OfficialCatalogSnapshotIssueKind {
   emptyCatalog,
@@ -8,6 +10,7 @@ enum OfficialCatalogSnapshotIssueKind {
   officialKeyChannelMismatch,
   officialKeyWaveformKeyMismatch,
   nameBlank,
+  displayNameDuplicate,
   kindNotOfficial,
   builtInFlagFalse,
   contentRevisionMissing,
@@ -16,7 +19,9 @@ enum OfficialCatalogSnapshotIssueKind {
   signalIntervalInvalid,
   signalDelayInvalid,
   keyframesEmpty,
+  keyframeFirstTimeNotZero,
   duplicateKeyframeTime,
+  keyframeTimeNotStrictlyIncreasing,
   keyframeTimeOutOfRange,
   keyframeValueOutOfRange,
 }
@@ -67,9 +72,33 @@ class InvalidOfficialCatalogSnapshot
   final List<OfficialCatalogSnapshotIssue> issues;
 }
 
+class _ContentValidCatalogRow {
+  const _ContentValidCatalogRow({
+    required this.index,
+    required this.waveform,
+    required this.candidate,
+  });
+
+  final int index;
+  final Waveform waveform;
+  final ValidatedWaveformCandidate candidate;
+}
+
 /// Validates a candidate Authority snapshot without reading local storage.
+///
+/// Shared waveform content and collection rules are delegated to the common
+/// validators. Authority-only invariants and canonicalization stay here.
 class OfficialCatalogSnapshotValidator {
-  const OfficialCatalogSnapshotValidator();
+  const OfficialCatalogSnapshotValidator({
+    WaveformContentValidator contentValidator =
+        const WaveformContentValidator(),
+    WaveformCollectionValidator collectionValidator =
+        const WaveformCollectionValidator(),
+  }) : _contentValidator = contentValidator,
+       _collectionValidator = collectionValidator;
+
+  final WaveformContentValidator _contentValidator;
+  final WaveformCollectionValidator _collectionValidator;
 
   OfficialCatalogSnapshotValidationResult validate(
     Iterable<Waveform> candidate,
@@ -86,6 +115,7 @@ class OfficialCatalogSnapshotValidator {
 
     final officialKeys = <String>{};
     final channels = <WaveformChannel>{};
+    final contentValidRows = <_ContentValidCatalogRow>[];
     for (var index = 0; index < waveforms.length; index++) {
       final waveform = waveforms[index];
       channels.add(waveform.channel);
@@ -117,43 +147,44 @@ class OfficialCatalogSnapshotValidator {
           officialKey != waveformKey) {
         issue(OfficialCatalogSnapshotIssueKind.officialKeyWaveformKeyMismatch);
       }
-      if (waveform.name.trim().isEmpty) {
-        issue(OfficialCatalogSnapshotIssueKind.nameBlank);
-      }
-      if (waveform.effectiveKind != WaveformKind.official) {
-        issue(OfficialCatalogSnapshotIssueKind.kindNotOfficial);
-      }
-      if (!waveform.isBuiltIn) {
-        issue(OfficialCatalogSnapshotIssueKind.builtInFlagFalse);
-      }
       if (waveform.contentRevision == null) {
         issue(OfficialCatalogSnapshotIssueKind.contentRevisionMissing);
       } else if (waveform.contentRevision! <= 0) {
         issue(OfficialCatalogSnapshotIssueKind.contentRevisionInvalid);
       }
-      if (waveform.durationMs <= 0) {
-        issue(OfficialCatalogSnapshotIssueKind.durationInvalid);
+
+      final content = _contentValidator.validate(
+        WaveformContentValidationRequest(
+          candidate: waveform,
+          context: WaveformContentValidationContext.authorityCandidate,
+          expectedKind: WaveformKind.official,
+        ),
+      );
+      for (final contentIssue in content.issues) {
+        issue(_mapContentIssue(contentIssue, waveform));
       }
-      if (waveform.signalIntervalMs <= 0) {
-        issue(OfficialCatalogSnapshotIssueKind.signalIntervalInvalid);
-      }
-      if (waveform.signalDelayMs < 0) {
-        issue(OfficialCatalogSnapshotIssueKind.signalDelayInvalid);
-      }
-      if (waveform.keyframes.isEmpty) {
-        issue(OfficialCatalogSnapshotIssueKind.keyframesEmpty);
-      }
-      final keyframeTimes = <int>{};
-      for (final keyframe in waveform.keyframes) {
-        if (!keyframeTimes.add(keyframe.timeMs)) {
-          issue(OfficialCatalogSnapshotIssueKind.duplicateKeyframeTime);
-        }
-        if (keyframe.timeMs < 0 || keyframe.timeMs > waveform.durationMs) {
-          issue(OfficialCatalogSnapshotIssueKind.keyframeTimeOutOfRange);
-        }
-        if (keyframe.value < 0 || keyframe.value > 100) {
-          issue(OfficialCatalogSnapshotIssueKind.keyframeValueOutOfRange);
-        }
+      if (content.isValid && officialKey != null && officialKey.isNotEmpty) {
+        final canonical = waveform.copyWith(
+          officialKey: officialKey,
+          waveformKey: officialKey,
+        );
+        final canonicalContent = _contentValidator.validate(
+          WaveformContentValidationRequest(
+            candidate: canonical,
+            context: WaveformContentValidationContext.authorityCandidate,
+            expectedKind: WaveformKind.official,
+          ),
+        );
+        contentValidRows.add(
+          _ContentValidCatalogRow(
+            index: index,
+            waveform: canonical,
+            candidate: ValidatedWaveformCandidate(
+              waveform: canonical,
+              contentValidation: canonicalContent,
+            ),
+          ),
+        );
       }
     }
     for (final channel in WaveformChannel.values) {
@@ -166,16 +197,101 @@ class OfficialCatalogSnapshotValidator {
         );
       }
     }
+    _appendCollectionIssues(contentValidRows, issues);
     return issues.isEmpty
         ? ValidOfficialCatalogSnapshot(
-          OfficialCatalogSnapshot._([
-            for (final waveform in waveforms)
-              waveform.copyWith(
-                officialKey: waveform.officialKey!.trim(),
-                waveformKey: waveform.officialKey!.trim(),
-              ),
-          ]),
+          OfficialCatalogSnapshot._(
+            contentValidRows.map((row) => row.waveform),
+          ),
         )
         : InvalidOfficialCatalogSnapshot(issues);
+  }
+
+  void _appendCollectionIssues(
+    List<_ContentValidCatalogRow> rows,
+    List<OfficialCatalogSnapshotIssue> issues,
+  ) {
+    for (final row in rows) {
+      final result = _collectionValidator.validate(
+        WaveformCollectionValidationRequest(
+          candidate: row.candidate,
+          channelWaveforms: [
+            for (final peer in rows)
+              if (peer.index != row.index &&
+                  peer.waveform.channel == row.waveform.channel)
+                peer.candidate,
+          ],
+          operation: WaveformCollectionValidationOperation.create,
+          namePolicy:
+              WaveformCollectionNamePolicy
+                  .allWaveformsMustHaveUniqueDisplayName,
+        ),
+      );
+      for (final issue in result.issues) {
+        final kind = switch (issue.kind) {
+          WaveformCollectionValidationIssueKind.duplicateWaveformKey =>
+            OfficialCatalogSnapshotIssueKind.officialKeyDuplicate,
+          WaveformCollectionValidationIssueKind.duplicateDisplayName =>
+            OfficialCatalogSnapshotIssueKind.displayNameDuplicate,
+          WaveformCollectionValidationIssueKind.customLimitExceeded ||
+          WaveformCollectionValidationIssueKind.mixedChannelInput => null,
+        };
+        if (kind != null) {
+          issues.add(
+            OfficialCatalogSnapshotIssue(
+              kind: kind,
+              waveformIndex: row.index,
+              officialKey: row.waveform.officialKey,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  OfficialCatalogSnapshotIssueKind _mapContentIssue(
+    WaveformContentValidationIssue issue,
+    Waveform waveform,
+  ) => switch (issue.kind) {
+    WaveformContentValidationIssueKind.nameBlank =>
+      OfficialCatalogSnapshotIssueKind.nameBlank,
+    WaveformContentValidationIssueKind.kindMismatch =>
+      OfficialCatalogSnapshotIssueKind.kindNotOfficial,
+    WaveformContentValidationIssueKind.durationInvalid =>
+      OfficialCatalogSnapshotIssueKind.durationInvalid,
+    WaveformContentValidationIssueKind.signalIntervalInvalid =>
+      OfficialCatalogSnapshotIssueKind.signalIntervalInvalid,
+    WaveformContentValidationIssueKind.signalDelayInvalid =>
+      OfficialCatalogSnapshotIssueKind.signalDelayInvalid,
+    WaveformContentValidationIssueKind.keyframesEmpty =>
+      OfficialCatalogSnapshotIssueKind.keyframesEmpty,
+    WaveformContentValidationIssueKind.keyframeFirstTimeNotZero =>
+      OfficialCatalogSnapshotIssueKind.keyframeFirstTimeNotZero,
+    WaveformContentValidationIssueKind.keyframeTimeNotStrictlyIncreasing =>
+      _isDuplicateTime(waveform, issue.keyframeIndex)
+          ? OfficialCatalogSnapshotIssueKind.duplicateKeyframeTime
+          : OfficialCatalogSnapshotIssueKind.keyframeTimeNotStrictlyIncreasing,
+    WaveformContentValidationIssueKind.keyframeTimeOutOfRange =>
+      OfficialCatalogSnapshotIssueKind.keyframeTimeOutOfRange,
+    WaveformContentValidationIssueKind.keyframeValueOutOfRange =>
+      OfficialCatalogSnapshotIssueKind.keyframeValueOutOfRange,
+    WaveformContentValidationIssueKind.officialKeyBlank =>
+      OfficialCatalogSnapshotIssueKind.officialKeyBlank,
+    WaveformContentValidationIssueKind.officialBuiltInFlagFalse =>
+      OfficialCatalogSnapshotIssueKind.builtInFlagFalse,
+    WaveformContentValidationIssueKind.waveformKeyBlank ||
+    WaveformContentValidationIssueKind.customOfficialKeyPresent ||
+    WaveformContentValidationIssueKind.customBuiltInFlagTrue =>
+      throw StateError(
+        'Unexpected Authority content validation issue: ${issue.kind}',
+      ),
+  };
+
+  bool _isDuplicateTime(Waveform waveform, int? index) {
+    if (index == null || index <= 0 || index >= waveform.keyframes.length) {
+      return false;
+    }
+    return waveform.keyframes[index].timeMs ==
+        waveform.keyframes[index - 1].timeMs;
   }
 }

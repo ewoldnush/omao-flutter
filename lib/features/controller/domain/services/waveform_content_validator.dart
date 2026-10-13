@@ -4,6 +4,7 @@ enum WaveformContentValidationContext {
   draftCreate,
   draftUpdate,
   persistedAudit,
+  authorityCandidate,
 }
 
 enum WaveformContentValidationIssueKind {
@@ -88,6 +89,8 @@ class WaveformContentValidator {
       issue(WaveformContentValidationIssueKind.nameBlank);
     }
     if (request.context != WaveformContentValidationContext.draftCreate &&
+        request.context !=
+            WaveformContentValidationContext.authorityCandidate &&
         waveform.waveformKey.trim().isEmpty) {
       issue(WaveformContentValidationIssueKind.waveformKeyBlank);
     }
@@ -111,7 +114,10 @@ class WaveformContentValidator {
     var previousTimeMs = -1;
     for (var index = 0; index < waveform.keyframes.length; index++) {
       final keyframe = waveform.keyframes[index];
-      if (index == 0 && keyframe.timeMs != 0) {
+      if (index == 0 &&
+          request.context !=
+              WaveformContentValidationContext.authorityCandidate &&
+          keyframe.timeMs != 0) {
         issue(
           WaveformContentValidationIssueKind.keyframeFirstTimeNotZero,
           keyframeIndex: index,

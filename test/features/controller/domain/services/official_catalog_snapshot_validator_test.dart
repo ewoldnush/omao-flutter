@@ -245,7 +245,7 @@ void main() {
               durationMs: 1,
               signalIntervalMs: 1,
               signalDelayMs: 1,
-              keyframes: const [WaveformKeyframe(timeMs: 1, value: 100)],
+              keyframes: const [WaveformKeyframe(timeMs: 0, value: 100)],
             ),
           ),
         ),
@@ -282,6 +282,54 @@ void main() {
           ),
         ),
         contains(OfficialCatalogSnapshotIssueKind.duplicateKeyframeTime),
+      );
+    });
+
+    test('allows-nonzero-first-but-rejects-decreasing-keyframe-time', () {
+      final nonzeroFirst = validator.validate(
+        _catalog(
+          swing: _waveform(
+            keyframes: const [WaveformKeyframe(timeMs: 1, value: 50)],
+          ),
+        ),
+      );
+      final decreasing = _issueKinds(
+        validator.validate(
+          _catalog(
+            swing: _waveform(
+              keyframes: const [
+                WaveformKeyframe(timeMs: 0, value: 50),
+                WaveformKeyframe(timeMs: 100, value: 50),
+                WaveformKeyframe(timeMs: 99, value: 50),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(nonzeroFirst, isA<ValidOfficialCatalogSnapshot>());
+      expect(
+        decreasing,
+        contains(
+          OfficialCatalogSnapshotIssueKind.keyframeTimeNotStrictlyIncreasing,
+        ),
+      );
+    });
+
+    test('rejects-duplicate-official-display-names-per-channel', () {
+      final result = validator.validate([
+        _waveform(name: 'Same'),
+        _waveform(
+          officialKey: 'official.swing.2',
+          waveformKey: 'official.swing.2',
+          name: ' Same ',
+        ),
+        _waveform(channel: WaveformChannel.vibration),
+      ]);
+
+      expect(
+        _issueKinds(result),
+        contains(OfficialCatalogSnapshotIssueKind.displayNameDuplicate),
       );
     });
 
@@ -423,7 +471,7 @@ Waveform _waveform({
   String? officialKey,
   bool omitOfficialKey = false,
   String? waveformKey,
-  String name = 'official',
+  String? name,
   WaveformKind kind = WaveformKind.official,
   bool isBuiltIn = true,
   int? contentRevision = 1,
@@ -438,7 +486,7 @@ Waveform _waveform({
   return Waveform(
     id: 0,
     waveformKey: waveformKey ?? key,
-    name: name,
+    name: name ?? 'official ${channel.name}',
     channel: channel,
     durationMs: durationMs,
     signalIntervalMs: signalIntervalMs,
