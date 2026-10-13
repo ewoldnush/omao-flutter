@@ -60,6 +60,14 @@ final waveformConfigSyncCoordinatorProvider =
         apiClient: ref.watch(apiClientProvider),
         lifecycle: ref.watch(sessionLifecycleProvider),
         editingSession: ref.watch(waveformConfigEditingSessionProvider),
+        ensureCatalogInitialized: () async {
+          final result = await ref.read(
+            controllerCatalogInitializationProvider.future,
+          );
+          if (result != ControllerCatalogInitializationResult.initialized) {
+            throw StateError('Controller catalog initialization failed');
+          }
+        },
         onStateChanged: () {
           ref.read(waveformConfigSyncVersionProvider.notifier).state++;
         },
@@ -128,7 +136,7 @@ final controllerCatalogRetryGateProvider = Provider<ControllerCatalogRetryGate>(
   (ref) => ControllerCatalogRetryGate(),
 );
 
-/// Builds the new-catalog initializer only for a just-created user database.
+/// Builds the catalog initializer for the currently opened user database.
 /// Remote official-catalog caching has not been connected yet, so the resolver
 /// deliberately falls back to the bundled snapshot without network I/O.
 final controllerCatalogInitializationCoordinatorProvider =
@@ -154,67 +162,41 @@ final controllerCatalogInitializationCoordinatorProvider =
 
 /// Initializes controller data for one opened user database.
 ///
-/// A pristine user catalog goes through [ControllerCatalogInitializationCoordinator].
-/// Existing or historical catalogs deliberately keep the legacy repository path
-/// until their migration is moved in a separate change.
-///
 /// [userStorageEpochProvider] is a hard dependency: a login, account switch,
 /// or reopened user storage always gets a fresh attempt. Historical per-user
-/// data can violate a catalog invariant. Rows with a bundled [officialKey]
-/// are reconstructed from bundled data, including a wrong stored channel. Other recognised
-/// catalog content conflicts may still safely serve readable local rows, so
-/// those failures return [ControllerCatalogInitializationResult.failed]
-/// instead of escaping through the card providers. Database-schema
-/// initialization is outside this fallback and must have completed before
+/// data is reconciled by the same initialization coordinator as a pristine
+/// catalog. Database-schema initialization must have completed before
 /// [controllerRepositoryProvider] can exist.
 final controllerCatalogInitializationProvider =
     FutureProvider<ControllerCatalogInitializationResult>((ref) async {
       final storageEpoch = ref.watch(userStorageEpochProvider);
-      final repository = ref.watch(controllerRepositoryProvider);
       final retryGate = ref.read(controllerCatalogRetryGateProvider);
       try {
-        if (await repository.isFreshControllerCatalog()) {
-          final lifecycle = ref.read(sessionLifecycleProvider);
-          final storage = ref.read(userStorageNotifierProvider).requireValue;
-          final outcome = await storage.writeCoordinator.run(
-            'controller.catalog.initialize.fresh',
-            () => ref
-                .read(controllerCatalogInitializationCoordinatorProvider)
-                .initialize(
-                  ControllerCatalogInitializationRequest(
-                    lease: lifecycle.requireActiveLease(),
-                    storageEpoch: storageEpoch,
-                    trigger: ControllerCatalogInitializationTrigger.firstRead,
-                  ),
+        final lifecycle = ref.read(sessionLifecycleProvider);
+        // The controller page can be built while the per-user database is
+        // still opening. Wait for that normal loading state rather than
+        // asserting it has a value.
+        final storage = await _awaitUserStorage(ref);
+        final outcome = await storage.writeCoordinator.run(
+          'controller.catalog.initialize',
+          () => ref
+              .read(controllerCatalogInitializationCoordinatorProvider)
+              .initialize(
+                ControllerCatalogInitializationRequest(
+                  lease: lifecycle.requireActiveLease(),
+                  storageEpoch: storageEpoch,
+                  trigger: ControllerCatalogInitializationTrigger.firstRead,
                 ),
-          );
-          if (outcome is! ControllerCatalogInitializationSuccess) {
-            final failure = outcome as ControllerCatalogInitializationFailure;
-            retryGate.recordFailure(storageEpoch, failure.kind);
-            return ControllerCatalogInitializationResult.failed;
-          }
-        } else {
-          await repository.initializeOfficialCatalog();
+              ),
+        );
+        if (outcome is! ControllerCatalogInitializationSuccess) {
+          final failure = outcome as ControllerCatalogInitializationFailure;
+          retryGate.recordFailure(storageEpoch, failure.kind);
+          return ControllerCatalogInitializationResult.failed;
         }
         retryGate.recordSuccess(storageEpoch);
         return ControllerCatalogInitializationResult.initialized;
-      } on controller_data.OfficialCatalogDataConflictException catch (
-        error,
-        stackTrace
-      ) {
-        retryGate.recordFailure(storageEpoch, error);
-        AppLogger().warning(
-          '[ControllerCatalog] initialization failed '
-          '(storageEpoch=$storageEpoch); serving existing local configuration: '
-          '$error',
-        );
-        AppLogger().debug('$stackTrace');
-        return ControllerCatalogInitializationResult.failed;
       } catch (error, stackTrace) {
-        // Only known historical catalog-content conflicts can safely fall
-        // back to the rows already on disk. Schema, constraint, or index
-        // errors must remain visible to dependents so the page can offer a
-        // retry instead of silently rendering no controller cards.
         AppLogger().error(
           '[ControllerCatalog] unexpected initialization failure '
           '(storageEpoch=$storageEpoch)',
@@ -224,6 +206,27 @@ final controllerCatalogInitializationProvider =
         rethrow;
       }
     });
+
+Future<UserStorageService> _awaitUserStorage(Ref ref) {
+  final current = ref.read(userStorageNotifierProvider);
+  if (current.hasValue) {
+    return Future<UserStorageService>.value(current.requireValue);
+  }
+
+  final completer = Completer<UserStorageService>();
+  final subscription = ref.listen<AsyncValue<UserStorageService>>(
+    userStorageNotifierProvider,
+    (_, next) {
+      if (next.hasValue && !completer.isCompleted) {
+        completer.complete(next.requireValue);
+      } else if (next.hasError && !completer.isCompleted) {
+        completer.completeError(next.error!, next.stackTrace!);
+      }
+    },
+  );
+  ref.onDispose(subscription.close);
+  return completer.future;
+}
 
 class _NoRemoteOfficialCatalogCacheStore implements OfficialCatalogCacheStore {
   const _NoRemoteOfficialCatalogCacheStore();

@@ -526,15 +526,20 @@
 | `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `controller.catalog-init.recovers-keyed-channel-mismatch` | `officialKey` 可确认但频道错误的历史官方行必须由目录初始化修复；波形和常用槽位 Provider 返回修复后的正确频道数据，不能进入失败降级态。 | Provider + 内存 Drift | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
 | `controller.catalog-init.fresh-user-database-uses-initialization-coordinator` | 新安装或新用户首次打开的空控制器库必须经 `ControllerCatalogInitializationCoordinator` 初始化；读回 bundled 的完整官方 `officialKey` 集合、两条槽位、`catalog_state.source=bundled`，并在提交后发布一次数据版本。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
-| `controller.catalog-init.unexpected-database-error-is-not-downgraded` | SQLite 写入异常不得被误认为历史目录冲突；目录 Provider 必须维持 error，而非读取可能不可靠的旧数据。 | Provider + SQLite trigger | ✅ | 同上 |
+| `controller.catalog-init.storage-error-is-returned-as-initialization-failure` | 新协调器的目录/槽位事务发生 SQLite 写入错误时，Provider 必须返回可观察的初始化失败，完整回滚且不得把失败降级为可用的旧数据或抛出未分类错误。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite trigger | ✅ | 同上 |
 | `controller.catalog-init.retry-gate-backs-off-per-storage-epoch` | 同一用户存储 epoch 的已知目录冲突在 30 秒退避内不重复重试；epoch 改变或退避到期后允许新尝试。 | Domain | ✅ | 同上 |
 | `controller.catalog-init.fresh-user-database-persists-complete-bundled-authority-state` | 新用户建库成功后 `official_catalog_state` 的 source、revision、hash 和成功时间必须与 bundled Authority 完全一致；两频道各有且仅有一个第 0 页第 0 位的有效默认槽位，分别引用本频道官方波形。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
 | `controller.catalog-init.fresh-user-database.concurrent-first-reads-share-one-initialization` | 同一 storage epoch 内同时读取 `waveformsProvider` 与 `favoriteSlotsProvider` 时只执行一次建库事务；官方行、默认槽位和 catalog state 不重复写入，数据版本仅发布一次。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
 | `controller.catalog-init.fresh-user-database.storage-failure-rolls-back-and-keeps-load-failed` | 新用户建库事务发生 SQLite 写入/约束失败时，waveforms、keyframes、slots 与 catalog state 均回滚为空；不得发布数据版本，初始化状态必须可被页面识别为失败而非把空列表当成功。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite failure trigger | ✅ | 同上 |
 | `controller.catalog-init.fresh-user-database.retry-after-storage-failure-commits-once` | 首次建库失败并清除故障触发条件后，页面显式重试在同一 epoch 能完成一笔完整建库事务；不遗留首次失败的部分数据，版本只在最终成功提交后增加。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite failure trigger | ✅ | 同上 |
-| `controller.catalog-init.nonempty-or-stateful-database-keeps-legacy-initialization-path` | 已有任一波形、槽位或 catalog state 的用户库不得误判为新库、不得调用新建库协调器并发布新数据版本；继续执行既有初始化语义，已有自定义/历史配置不得被新库 Authority 全量覆盖。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.history-with-custom-row-uses-new-repair-and-preserves-custom-row` | 含自定义波形的历史库也必须进入新初始化协调器：补齐 Authority 官方目录与双频道槽位，但保留既有 custom 行及其 ID，并在提交后发布一次数据版本。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.healthy-history-uses-no-change-repair` | 已有完整健康目录、槽位和 catalog state 的历史库必须仍走新协调器的无变更 RepairPlan；不得重写官方行 ID 或槽位布局，仅发布本次已确认的数据版本。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.config.startup.waits-for-shared-catalog-initialization-before-network` | 同步会话启动必须先等待注入的统一目录初始化完成；初始化未结束前不得请求任一远程常用配置接口。 | Application service + controllable initialization boundary + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.catalog-init.fresh-user-database.stale-session-does-not-publish-or-affect-next-user` | 新用户建库尚未结束时 SessionLease 因退出/切换账号失效，旧任务不得发布数据版本或向新账号 Provider 返回成功；新账号库保持未被旧任务写入。 | Provider + `UserStorageNotifier` + 可控初始化边界 + `SessionLifecycle` + 两个隔离内存 Drift 用户库 | ✅ | 同上 |
 
+<br>
+
+### 5.2 控制器初始化
 
 
 <br>

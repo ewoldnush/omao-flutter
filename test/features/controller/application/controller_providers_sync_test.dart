@@ -52,7 +52,12 @@ void main() {
       (value) => value.dispose(),
     );
     container = resources.providerContainer(
-      overrides: [controllerRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        controllerCatalogInitializationProvider.overrideWith(
+          (ref) async => ControllerCatalogInitializationResult.initialized,
+        ),
+      ],
     );
     coordinatorFor =
         (api) => WaveformConfigSyncCoordinator(
@@ -60,6 +65,7 @@ void main() {
           apiClient: api,
           lifecycle: lifecycle,
           editingSession: editingSession,
+          ensureCatalogInitialized: repository.initializeOfficialCatalog,
           onConfigDataChanged: () {
             container.read(waveformConfigDataVersionProvider.notifier).state++;
           },
@@ -71,12 +77,12 @@ void main() {
   test(
     'controller.catalog-init.clears-cross-channel-official-history',
     () async {
-      await database.db.customStatement('DELETE FROM favorite_slots');
-      await database.db.customStatement('DELETE FROM waveform_keyframes');
-      await database.db.customStatement('DELETE FROM waveforms');
-      final fallbackRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
-        database.db.userDao,
+      final production = await _openFreshProductionContainer(
+        resources,
+        userId: 'cross-channel-history',
+      );
+      final fallbackRepository = production.container.read(
+        controllerRepositoryProvider,
       );
       final bundled =
           BundledOfficialWaveformCatalog.buildForChannel(
@@ -101,15 +107,24 @@ void main() {
         waveformId: malformed.id,
       );
       await fallbackRepository.setFavoriteSlot(slot);
-      final fallbackContainer = resources.providerContainer(
-        overrides: [
-          controllerRepositoryProvider.overrideWithValue(fallbackRepository),
-        ],
-      );
-
+      final waveformsSubscription = production.container
+          .listen<AsyncValue<List<Waveform>>>(
+            waveformsProvider,
+            (_, __) {},
+            fireImmediately: true,
+          );
+      final slotsSubscription = production.container
+          .listen<AsyncValue<List<FavoriteSlot>>>(
+            favoriteSlotsProvider,
+            (_, __) {},
+            fireImmediately: true,
+          );
+      resources
+        ..addCleanup(waveformsSubscription.close)
+        ..addCleanup(slotsSubscription.close);
       final results = await Future.wait([
-        fallbackContainer.read(waveformsProvider.future),
-        fallbackContainer.read(favoriteSlotsProvider.future),
+        production.container.read(waveformsProvider.future),
+        production.container.read(favoriteSlotsProvider.future),
       ]);
       final waveforms = results[0] as List<Waveform>;
       final slots = results[1] as List<FavoriteSlot>;
@@ -127,44 +142,38 @@ void main() {
             .toSet(),
       );
       expect(
-        fallbackContainer
+        production.container
             .read(controllerCatalogInitializationProvider)
             .valueOrNull,
         ControllerCatalogInitializationResult.initialized,
       );
+      expect(production.container.read(waveformConfigDataVersionProvider), 1);
     },
   );
 
   test(
-    'controller.catalog-init.unexpected-database-error-is-not-downgraded',
+    'controller.catalog-init.storage-error-is-returned-as-initialization-failure',
     () async {
-      await database.db.customStatement('DELETE FROM favorite_slots');
-      await database.db.customStatement('DELETE FROM waveform_keyframes');
-      await database.db.customStatement('DELETE FROM waveforms');
-      await database.db.customStatement('''
+      final production = await _openFreshProductionContainer(
+        resources,
+        userId: 'storage-failure-history',
+      );
+      await production.storage.db.customStatement('''
         CREATE TRIGGER reject_catalog_waveform_insert
         BEFORE INSERT ON waveforms
         BEGIN
           SELECT RAISE(ABORT, 'simulated database write failure');
         END
       ''');
-      final failingRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
-        database.db.userDao,
-      );
-      final failingContainer = resources.providerContainer(
-        overrides: [
-          controllerRepositoryProvider.overrideWithValue(failingRepository),
-        ],
-      );
-
-      await expectLater(
-        failingContainer.read(waveformsProvider.future),
-        throwsA(anything),
+      expect(
+        await production.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        ControllerCatalogInitializationResult.failed,
       );
       expect(
-        failingContainer.read(controllerCatalogInitializationProvider).hasError,
-        isTrue,
+        await production.storage.db.controllerDao.getAllWaveforms(),
+        isEmpty,
       );
     },
   );
@@ -305,6 +314,9 @@ void main() {
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
           apiClientProvider.overrideWithValue(_ConfigApiClient(failGets: true)),
+          controllerCatalogInitializationProvider.overrideWith(
+            (ref) async => ControllerCatalogInitializationResult.initialized,
+          ),
         ],
       );
       final failedObservations = _observeConfigProviders(failureContainer);
@@ -323,6 +335,9 @@ void main() {
               responses: {ApiEndpoints.querySwing: _response('legacy sync')},
               failPaths: {ApiEndpoints.queryVibration},
             ),
+          ),
+          controllerCatalogInitializationProvider.overrideWith(
+            (ref) async => ControllerCatalogInitializationResult.initialized,
           ),
         ],
       );
@@ -606,15 +621,15 @@ void main() {
   );
 
   test(
-    'controller.catalog-init.nonempty-or-stateful-database-keeps-legacy-initialization-path',
+    'controller.catalog-init.history-with-custom-row-uses-new-repair-and-preserves-custom-row',
     () async {
       final production = await _openFreshProductionContainer(
         resources,
         userId: 'existing-history',
       );
-      final repository = production.container.read(
-        controllerRepositoryProvider,
-      );
+      final repository =
+          production.container.read(controllerRepositoryProvider)
+              as ControllerRepositoryImpl;
       final customId = await repository.saveWaveform(
         const Waveform(
           id: 0,
@@ -637,7 +652,64 @@ void main() {
         customId,
       );
       expect(custom!.waveform.name, 'existing custom');
-      expect(production.container.read(waveformConfigDataVersionProvider), 0);
+      expect(
+        await production.storage.db.controllerDao.getAllWaveforms(),
+        hasLength(BundledOfficialWaveformCatalog.buildAll().length + 1),
+      );
+      expect(
+        await production.storage.db.controllerDao.getAllFavoriteSlots(),
+        hasLength(2),
+      );
+      expect(production.container.read(waveformConfigDataVersionProvider), 1);
+    },
+  );
+
+  test(
+    'controller.catalog-init.healthy-history-uses-no-change-repair',
+    () async {
+      final production = await _openFreshProductionContainer(
+        resources,
+        userId: 'healthy-history',
+      );
+      final repository =
+          production.container.read(controllerRepositoryProvider)
+              as ControllerRepositoryImpl;
+      await repository.initializeOfficialCatalog();
+      final waveformsBefore =
+          await production.storage.db.controllerDao.getAllWaveforms();
+      final slotsBefore =
+          await production.storage.db.controllerDao.getAllFavoriteSlots();
+
+      expect(
+        await production.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        ControllerCatalogInitializationResult.initialized,
+      );
+
+      final waveformsAfter =
+          await production.storage.db.controllerDao.getAllWaveforms();
+      final slotsAfter =
+          await production.storage.db.controllerDao.getAllFavoriteSlots();
+      expect(
+        waveformsAfter.map((row) => row.waveform.id),
+        unorderedEquals(waveformsBefore.map((row) => row.waveform.id)),
+      );
+      expect(
+        slotsAfter
+            .map(
+              (row) => (row.channel, row.page, row.slotIndex, row.waveformId),
+            )
+            .toList(),
+        unorderedEquals(
+          slotsBefore
+              .map(
+                (row) => (row.channel, row.page, row.slotIndex, row.waveformId),
+              )
+              .toList(),
+        ),
+      );
+      expect(production.container.read(waveformConfigDataVersionProvider), 1);
     },
   );
 

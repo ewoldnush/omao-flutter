@@ -44,6 +44,7 @@ void main() {
           apiClient: api,
           lifecycle: lifecycle,
           editingSession: editingSession,
+          ensureCatalogInitialized: repository.initializeOfficialCatalog,
         );
   });
 
@@ -77,6 +78,36 @@ void main() {
       isNotNull,
     );
   });
+
+  test(
+    'controller.config.startup.waits-for-shared-catalog-initialization-before-network',
+    () async {
+      final initializationStarted = Completer<void>();
+      final releaseInitialization = Completer<void>();
+      final api = _RecordingConfigApiClient();
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: repository,
+        apiClient: api,
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        ensureCatalogInitialized: () {
+          initializationStarted.complete();
+          return releaseInitialization.future;
+        },
+      );
+
+      final starting = coordinator.startForActiveSession();
+      await initializationStarted.future;
+      expect(api.getPaths, isEmpty);
+
+      releaseInitialization.complete();
+      await starting;
+      expect(
+        api.getPaths,
+        containsAll([ApiEndpoints.querySwing, ApiEndpoints.queryVibration]),
+      );
+    },
+  );
 
   test('controller.config.startup.deduplicates-current-session', () async {
     final api = _RecordingConfigApiClient();
@@ -292,6 +323,8 @@ void main() {
         apiClient: api,
         lifecycle: lifecycle,
         editingSession: editingSession,
+        ensureCatalogInitialized:
+            coordinatedRepository.initializeOfficialCatalog,
       );
 
       final reset = coordinator.restoreFactoryDefaultsAndFetchRemote();
@@ -371,6 +404,7 @@ void main() {
         ),
         lifecycle: lifecycle,
         editingSession: editingSession,
+        ensureCatalogInitialized: blockingRepository.initializeOfficialCatalog,
         onConfigDataChanged: () => configDataChangedCount++,
       );
 
@@ -416,6 +450,7 @@ void main() {
         apiClient: api,
         lifecycle: lifecycle,
         editingSession: editingSession,
+        ensureCatalogInitialized: repository.initializeOfficialCatalog,
         onConfigDataChanged: () => configDataChangedCount++,
       );
       final reset = coordinator.restoreFactoryDefaultsAndFetchRemote();
@@ -814,6 +849,7 @@ void main() {
         apiClient: api,
         lifecycle: lifecycle,
         editingSession: editingSession,
+        ensureCatalogInitialized: repository.initializeOfficialCatalog,
         onStateChanged: () => stateChanged++,
       );
       final resultFuture = coordinator.keepLatestLocal([WaveformChannel.swing]);
@@ -866,6 +902,7 @@ void main() {
         apiClient: _RecordingConfigApiClient(),
         lifecycle: lifecycle,
         editingSession: editingSession,
+        ensureCatalogInitialized: guardedRepository.initializeOfficialCatalog,
         onStateChanged: () => stateChanged++,
       );
       final writeStarted = Completer<void>();
@@ -915,6 +952,7 @@ void main() {
         apiClient: _RecordingConfigApiClient(),
         lifecycle: lifecycle,
         editingSession: editingSession,
+        ensureCatalogInitialized: repository.initializeOfficialCatalog,
         onConfigDataChanged: () => dataChanged++,
       );
 
@@ -1013,6 +1051,8 @@ void main() {
         apiClient: api,
         lifecycle: lifecycle,
         editingSession: editingSession,
+        ensureCatalogInitialized:
+            coordinatedRepository.initializeOfficialCatalog,
       );
 
       final upload = syncCoordinator.keepLatestLocal([WaveformChannel.swing]);

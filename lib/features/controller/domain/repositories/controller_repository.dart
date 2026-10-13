@@ -13,11 +13,6 @@ abstract class ControllerRepository {
   Future<int> saveWaveform(Waveform waveform);
   Future<void> deleteWaveform(int id);
 
-  /// True only for a newly created controller catalog with no persisted rows
-  /// or catalog-state metadata. Existing and historical catalogs continue to
-  /// use their established initialization path.
-  Future<bool> isFreshControllerCatalog();
-  Future<void> initializeOfficialCatalog();
   Future<void> resetWaveformConfigurationToOfficialDefaults();
   Future<void> applyOfficialCatalogChanges(
     List<OfficialWaveformChange> changes,

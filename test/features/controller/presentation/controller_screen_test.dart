@@ -81,6 +81,7 @@ void main() {
             ),
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
           favoriteSlotsProvider.overrideWith(
             (ref) async => const <FavoriteSlot>[],
@@ -173,6 +174,7 @@ void main() {
                 ),
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
           favoriteSlotsProvider.overrideWith(
             (ref) async => const <FavoriteSlot>[],
@@ -318,6 +320,7 @@ void main() {
           ),
         ),
         controllerRepositoryProvider.overrideWithValue(repository),
+        _catalogAlreadyInitializedOverride(),
         waveformsProvider.overrideWith((ref) async {
           waveformReads++;
           if (waveformReads == 1) {
@@ -471,6 +474,7 @@ void main() {
             ),
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async {
             waveformReads++;
             if (waveformReads == 1) {
@@ -597,6 +601,7 @@ void main() {
         ProviderScope(
           overrides: [
             controllerRepositoryProvider.overrideWithValue(repository),
+            _catalogAlreadyInitializedOverride(),
             waveformsProvider.overrideWith((ref) async => [swing, vibration]),
             favoriteSlotsProvider.overrideWith((ref) async => slots),
             bleConnectionManagerProvider.overrideWithValue(manager),
@@ -700,6 +705,7 @@ void main() {
       ProviderScope(
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async => [swing, vibration]),
           favoriteSlotsProvider.overrideWith((ref) async => slots),
           bleConnectionManagerProvider.overrideWithValue(manager),
@@ -769,6 +775,7 @@ void main() {
     final container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
+        _catalogAlreadyInitializedOverride(),
         waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
         favoriteSlotsProvider.overrideWith(
           (ref) async => const <FavoriteSlot>[],
@@ -867,6 +874,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
           favoriteSlotsProvider.overrideWith(
             (ref) async => const <FavoriteSlot>[],
@@ -1009,6 +1017,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
           favoriteSlotsProvider.overrideWith(
             (ref) async => const <FavoriteSlot>[],
@@ -1115,6 +1124,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
           favoriteSlotsProvider.overrideWith(
             (ref) async => const <FavoriteSlot>[],
@@ -1216,6 +1226,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
           favoriteSlotsProvider.overrideWith(
             (ref) async => const <FavoriteSlot>[],
@@ -1341,6 +1352,7 @@ void main() {
     final container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
+        _catalogAlreadyInitializedOverride(),
         waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
         favoriteSlotsProvider.overrideWith(
           (ref) async => const <FavoriteSlot>[],
@@ -1403,6 +1415,11 @@ void main() {
     await tester.pump();
   });
 }
+
+Override _catalogAlreadyInitializedOverride() =>
+    controllerCatalogInitializationProvider.overrideWith(
+      (ref) async => ControllerCatalogInitializationResult.initialized,
+    );
 
 Map<String, dynamic> _remoteConfigResponse(String name) => {
   'code': 200,

@@ -57,14 +57,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
     return _mapFavoriteSlot(row);
   }
 
-  @override
-  Future<bool> isFreshControllerCatalog() async {
-    if (await _dao.getOfficialCatalogState() != null) return false;
-    if ((await _dao.getAllWaveforms()).isNotEmpty) return false;
-    return (await _dao.getAllFavoriteSlots()).isEmpty;
-  }
-
-  @override
+  /// Legacy repository-level initializer retained for database migration and
+  /// focused repository tests. Production initialization enters through
+  /// ControllerCatalogInitializationCoordinator instead.
   Future<void> initializeOfficialCatalog() {
     final inFlight = _initializeOfficialCatalogFuture;
     if (inFlight != null) return inFlight;

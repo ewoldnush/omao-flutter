@@ -18,17 +18,20 @@ class WaveformConfigSyncCoordinator {
     required ApiClient apiClient,
     required SessionLifecycle lifecycle,
     required WaveformConfigEditingSession editingSession,
+    required Future<void> Function() ensureCatalogInitialized,
     this.onStateChanged,
     this.onConfigDataChanged,
   }) : _repository = repository,
        _apiClient = apiClient,
        _lifecycle = lifecycle,
-       _editingSession = editingSession;
+       _editingSession = editingSession,
+       _ensureCatalogInitialized = ensureCatalogInitialized;
 
   final ControllerRepository _repository;
   final ApiClient _apiClient;
   final SessionLifecycle _lifecycle;
   final WaveformConfigEditingSession _editingSession;
+  final Future<void> Function() _ensureCatalogInitialized;
   final void Function()? onStateChanged;
   final void Function()? onConfigDataChanged;
   Future<void>? _inFlight;
@@ -548,7 +551,9 @@ class WaveformConfigSyncCoordinator {
       await _repository.clearRemoteChannelCheckCache(channel);
       if (!lease.isCurrent) return;
     }
-    await _repository.initializeOfficialCatalog();
+    // The caller owns the session-scoped initialization entry. Requiring this
+    // dependency prevents sync from retaining a second catalog-repair path.
+    await _ensureCatalogInitialized();
     if (!lease.isCurrent) return;
     try {
       await _retryPendingLocalUploads(lease);
