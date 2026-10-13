@@ -273,7 +273,10 @@
 | `controller.official-catalog-diff.chooses-newest-then-largest-id-survivor` | 没有内容完全一致行时，按 `updatedAt` 最新、再 ID 最大选择唯一原地更新 survivor。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.applies-survivor-tie-breakers-to-identical-rows` | 多个内容完全一致行仍按 `updatedAt` 最新、再 ID 最大保留唯一行，避免输入顺序决定结果。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.prefers-dated-survivor-over-null-timestamp` | 内容均不匹配时，非空且较新的 `updatedAt` 必须优先于空时间，避免 null 值意外成为 survivor。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.delegates-same-channel-candidates-to-survivor-selector-with-authority-priority` | 接入后同 key 同频道候选必须调用注入的 `WaveformDuplicateSurvivorSelector`，并把内容一致行标为 `preferred`、其他行标为 `normal`；不能在 Planner 内恢复私有排序。 | Domain | ✅ | `test/features/controller/domain/services/official_catalog_diff_planner_test.dart` |
 | `controller.official-catalog-diff.replaces-wrong-channel-candidate-with-authority` | `officialKey` 命中但本地频道错误时删除该行和其槽位引用、插入 Authority 行，绝不跨频道 remap。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.delegates-known-candidate-cleanup-to-resolution-planner` | 已选 survivor 的重复/错频道 loser 必须调用注入的 `WaveformDuplicateResolutionPlanner`；Planner 只合并其删除、失效和 remap 输出，不重复自行计算。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.uses-a-virtual-authority-target-for-wrong-channel-only-candidates` | 本地仅有错频道候选而 Authority 需新增时，传给 Resolution Planner 的 survivor 必须无持久化 ID、但携带 Authority 稳定 key；不能把任一错频道行误当目标。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.remaps-same-channel-duplicate-slots-by-stable-key` | 同 key 同频道重复行被删除且有槽位引用时，输出 source ID 到保留/新增行稳定 `waveformKey` 的频道受限 remap 候选。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.never-remaps-a-wrong-channel-row` | 即使同 key 另有健康 survivor，错频道行及其槽位引用只能删除，不得输出跨频道 remap 候选。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.preserves-authority-channel-in-mixed-output` | 摇摆缺失、震动重复且内容损坏的混合输入中，新增行、原地更新目标和 remap 候选分别保留其对应 Authority 频道，不得串频道。 | Domain | ✅ | 同上 |
@@ -281,11 +284,13 @@
 | `controller.official-catalog-diff.deduplicates-slot-remap-candidates-and-binds-channel` | 一个删除波形被多个槽位引用时只输出一个 source ID/remap 候选；候选携带 Authority 频道。无槽位引用的删除行不产生槽位计划。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.excludes-custom-from-official-groups` | Classifier 标为 custom 的本地行不得进入官方分组、删除或槽位清理；缺失的 Authority 行仍独立补插。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.deletes-unrecognized-official-history-and-slots` | 未被 Authority 消费的历史官方候选删除其波形与关联槽位，且不转换为 custom。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.does-not-delegate-unrecognized-history-to-duplicate-components` | 未识别/Authority 未消费历史行不是“有 Authority 目标的重复组”；必须维持原删除路径，不得调用 survivor 或 resolution 组件并伪造 remap。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.deletes-ambiguous-or-authority-unknown-classifications` | `ambiguous` 或 Classifier 给出不存在 Authority key 的官方结果均作为未消费候选删除，不能进入官方对账或转为 custom。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.accepts-classifier-alias-result` | Planner 仅消费 Classifier 给出的 Authority key；历史别名命中无需 Planner 重新推导身份即可原地修复。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.rejects-invalid-authority-input` | 空 key、空稳定 waveform key、原始或 trim 后重复的 Authority officialKey 在计划前明确拒绝。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.emits-diagnostics-for-every-repair-decision` | 保留、原地更新、重复删除、错频道删除和未识别删除均输出对应诊断及关键关联 ID。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.snapshots-input-and-returns-immutable-plan` | 输入列表之后被修改不得影响计划；所有输出集合不可变。 | Domain | ✅ | 同上 |
+| `controller.official-catalog-diff.supports-a-single-pass-favorite-slot-iterable-during-duplicate-resolution` | Planner 在索引槽位后仍需把同一槽位快照传给 Resolution Planner；单次迭代 Iterable 中的 duplicate 槽位仍必须产生删除/remap，不能因二次遍历丢失。 | Domain | ✅ | 同上 |
 | `controller.official-catalog-diff.reconciles-each-authority-key-independently` | 一个频道/key 已健康时，另一 Authority key 缺失只补自身，不重建已健康行。 | Domain | ✅ | 同上 |
 
 <br>
@@ -480,6 +485,46 @@
 | `controller.waveform-collection.custom-limit-counts-only-custom-waveforms` | custom 上限计算不得把官方波形计入；官方候选本身也不得触发 custom 数量限制。 | Domain | ✅ | 同上 |
 | `controller.waveform-collection.skips-custom-limit-when-policy-is-omitted` | `customLimit=null` 是合法的初始化/审计策略；即使已有 custom 较多也不得产生 `customLimitExceeded`。 | Domain | ✅ | 同上 |
 | `controller.waveform-collection.uses-candidate-id-as-self-fallback-for-update-and-audit` | update/audit 未显式传 `selfId` 时，以 candidate 的 ID 排除自身，保持 `selfId` 的可选输入契约。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.12 重复项唯一保留选择器 `WaveformDuplicateSurvivorSelector`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-duplicate-survivor.authority-confirmed-candidate-outranks-newer-candidates` | 已确认 Authority 官方候选即使没有本地 ID、更新时间更早，也必须优先成为 survivor；其他持久化候选进入 discarded。 | Domain | ✅ | `test/features/controller/domain/services/waveform_duplicate_survivor_selector_test.dart` |
+| `controller.waveform-duplicate-survivor.preferred-candidate-outranks-newer-normal-candidate` | 官方对账显式标记的内容一致 `preferred` 候选优先于较新的普通候选。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-survivor.uses-latest-update-then-largest-id-within-the-same-priority` | 相同优先级按 `updatedAt` 最新、再 ID 最大稳定选择唯一保留行。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-survivor.prefers-a-non-null-update-time-over-a-null-time` | 同优先级下有更新时间的行优先于 `updatedAt=null` 的历史行。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-survivor.uses-largest-id-when-all-priority-timestamps-are-null` | 同一最高优先级的候选均无 `updatedAt` 时，仍必须按 ID 最大稳定选择；覆盖 `null / null` 的决胜分支。 | Domain | ✅ | `test/features/controller/domain/services/waveform_duplicate_survivor_selector_test.dart` |
+| `controller.waveform-duplicate-survivor.keeps-the-persisted-id-of-an-authority-confirmed-survivor` | 已落库的 Authority 确认行作为 survivor 时，输出其既有 ID 而非误标为待插入的 `null`。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-survivor.trims-the-selected-stable-key-without-mutating-the-candidate` | 输出 target `waveformKey` 去首尾空白，但不修改调用方提供的 Waveform。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-survivor.rejects-an-empty-group` | 空冲突组属于调用错误，不能产生伪 survivor。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-survivor.rejects-cross-channel-blank-key-and-unpersisted-normal-candidates` | 跨频道、空稳定 key、未持久化 normal/preferred 行均在组件边界拒绝；仅 Authority 候选可暂无 ID。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-survivor.rejects-duplicate-ids-and-multiple-authority-candidates` | 重复本地 ID 或多个 Authority 已确认候选必须拒绝，避免输出不可安全执行的删除计划。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-survivor.snapshots-candidates-and-returns-an-immutable-discard-set` | 请求快照不受外部列表后续修改影响，discarded ID 集合不可变。 | Domain | ✅ | 同上 |
+
+<br>
+
+### 3.13 重复项清理计划生成器 `WaveformDuplicateResolutionPlanner`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-duplicate-resolution.plans-a-same-channel-remap-and-invalidates-the-source-references` | 被删行有同频道槽位时，输出删除 ID、稳定 key 重定向候选和源引用失效标记。 | Domain | ✅ | `test/features/controller/domain/services/waveform_duplicate_resolution_planner_test.dart` |
+| `controller.waveform-duplicate-resolution.never-remaps-a-cross-channel-discarded-waveform` | survivor 与 loser 频道不同只能清理源引用，绝不能跨频道重定向。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.does-not-produce-slot-work-for-an-unreferenced-discarded-waveform` | loser 没有任何槽位引用时，只计划删除波形，不产生无效槽位操作或 remap。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.supports-an-unpersisted-authority-survivor-by-stable-key` | 待插入的 Authority survivor 没有 DB ID 时，仍可使用稳定 `waveformKey` 生成后续 remap 目标。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.produces-one-remap-per-discarded-waveform-not-per-slot` | 同一 loser 被多个损坏槽位引用时，只输出一条 source 级 remap；最终槽位冲突交给 Validator/Normalizer。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.plans-multiple-discarded-waveforms-independently-by-channel` | 同一批多个 loser 同时有同频道、跨频道或无槽位引用时，删除集合必须完整；只为同频道且被引用的项生成一条 remap。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.ignores-slots-that-reference-non-discarded-waveforms` | 输入含不属于本次删除集合的槽位时，不得为它生成失效标记或 remap。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.accepts-a-noop-selection-without-discarded-rows` | 一行冲突组/上层合并后无 loser 时，允许产生全空不可变计划，不伪造数据库或槽位操作。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.keeps-a-same-channel-remap-candidate-for-a-malformed-cross-channel-slot` | loser 与 survivor 同频道、但实际槽位频道损坏时，仍按 source 输出频道受限 remap 候选；执行器随后只迁移正确频道引用并清理剩余异常引用。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.rejects-a-selection-with-a-mismatched-survivor-key` | selection 的 survivor key 必须与执行请求的 survivor 一致，不能把计划误套到另一行。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.rejects-a-selection-with-a-mismatched-persisted-survivor-id` | selection 的非空 survivor ID 必须与请求行 ID 相同；key 相同也不能绕过 ID 身份校验。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.rejects-an-inconsistent-virtual-or-blank-survivor-target` | 虚拟 Authority survivor 不能伪装成已有本地 ID，空目标 key 也必须在计划生成前拒绝。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.rejects-missing-duplicate-or-survivor-discarded-rows` | discarded 必须与 selection 的全部 loser 一一对应、无重复且不得包含 survivor。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.rejects-an-unpersisted-discarded-waveform` | 每个待删 loser 都必须是正 ID 的持久化行；草稿/虚拟行不能进入删除或槽位失效计划。 | Domain | ✅ | 同上 |
+| `controller.waveform-duplicate-resolution.snapshots-input-and-returns-immutable-collections` | 输入槽位快照与输出删除/重定向/失效集合均不可被外部修改。 | Domain | ✅ | 同上 |
 
 
 <br>
