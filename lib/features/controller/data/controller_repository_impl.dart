@@ -58,6 +58,13 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }
 
   @override
+  Future<bool> isFreshControllerCatalog() async {
+    if (await _dao.getOfficialCatalogState() != null) return false;
+    if ((await _dao.getAllWaveforms()).isNotEmpty) return false;
+    return (await _dao.getAllFavoriteSlots()).isEmpty;
+  }
+
+  @override
   Future<void> initializeOfficialCatalog() {
     final inFlight = _initializeOfficialCatalogFuture;
     if (inFlight != null) return inFlight;

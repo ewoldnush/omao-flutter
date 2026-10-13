@@ -9,6 +9,8 @@ import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/services/controller_catalog_initialization_coordinator.dart';
+import 'package:omao_app/features/controller/application/services/controller_configuration_repair_coordinator.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_editing_session.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_sync_coordinator.dart';
 import 'package:omao_app/features/controller/data/bundled_official_waveform_catalog.dart';
@@ -16,6 +18,8 @@ import 'package:omao_app/features/controller/data/controller_repository_impl.dar
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_snapshot_validator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/test_database.dart';
@@ -395,6 +399,315 @@ void main() {
   );
 
   test(
+    'controller.catalog-init.fresh-user-database-uses-initialization-coordinator',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final storageFixture = resources.own(
+        await FakeUserStorage.create(),
+        (value) => value.dispose(),
+      );
+      final productionContainer = resources.providerContainer(
+        overrides: [storageFixture.providerOverride],
+      );
+      final storageNotifier = productionContainer.read(
+        userStorageNotifierProvider.notifier,
+      );
+      await storageNotifier.switchUser('fresh-user');
+      final lifecycle = productionContainer.read(sessionLifecycleProvider);
+      lifecycle.beginSession(
+        'fresh-user',
+        storageEpoch: productionContainer.read(userStorageEpochProvider),
+      );
+
+      final waveformsSubscription = productionContainer
+          .listen<AsyncValue<List<Waveform>>>(
+            waveformsProvider,
+            (_, __) {},
+            fireImmediately: true,
+          );
+      resources.addCleanup(waveformsSubscription.close);
+      final waveforms = await productionContainer.read(
+        waveformsProvider.future,
+      );
+      final storage =
+          productionContainer.read(userStorageNotifierProvider).requireValue;
+      final slots = await storage.db.controllerDao.getAllFavoriteSlots();
+      final state = await storage.db.controllerDao.getOfficialCatalogState();
+
+      expect(
+        waveforms.map((item) => item.officialKey).toSet(),
+        BundledOfficialWaveformCatalog.buildAll()
+            .map((item) => item.officialKey)
+            .toSet(),
+      );
+      expect(slots, hasLength(2));
+      expect(state!.source, 'bundled');
+      expect(productionContainer.read(waveformConfigDataVersionProvider), 1);
+      expect(
+        productionContainer.read(controllerCatalogInitializationProvider),
+        const AsyncData(ControllerCatalogInitializationResult.initialized),
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-init.fresh-user-database-persists-complete-bundled-authority-state',
+    () async {
+      final production = await _openFreshProductionContainer(
+        resources,
+        userId: 'complete-authority',
+      );
+
+      expect(
+        await production.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        ControllerCatalogInitializationResult.initialized,
+      );
+      final state =
+          await production.storage.db.controllerDao.getOfficialCatalogState();
+      expect(state!.source, 'bundled');
+      expect(
+        state.catalogRevision,
+        BundledOfficialWaveformCatalog.bundledContentRevision,
+      );
+      expect(state.catalogHash, BundledOfficialWaveformCatalog.catalogHash);
+      expect(state.lastSuccessfulRefreshAt, isNotNull);
+
+      for (final channel in WaveformChannel.values) {
+        final slots = await production.storage.db.controllerDao
+            .getFavoriteSlotsByChannel(channel.name);
+        expect(slots, hasLength(1));
+        expect(slots.single.page, 0);
+        expect(slots.single.slotIndex, 0);
+        final waveform = await production.storage.db.controllerDao
+            .getWaveformById(slots.single.waveformId);
+        expect(waveform!.waveform.channel, channel.name);
+        expect(waveform.waveform.kind, WaveformKind.official.name);
+      }
+    },
+  );
+
+  test(
+    'controller.catalog-init.fresh-user-database.concurrent-first-reads-share-one-initialization',
+    () async {
+      final production = await _openFreshProductionContainer(
+        resources,
+        userId: 'concurrent-first-read',
+      );
+      final waveformSubscription = production.container
+          .listen<AsyncValue<List<Waveform>>>(
+            waveformsProvider,
+            (_, __) {},
+            fireImmediately: true,
+          );
+      final slotSubscription = production.container
+          .listen<AsyncValue<List<FavoriteSlot>>>(
+            favoriteSlotsProvider,
+            (_, __) {},
+            fireImmediately: true,
+          );
+      resources
+        ..addCleanup(waveformSubscription.close)
+        ..addCleanup(slotSubscription.close);
+
+      final results = await Future.wait([
+        production.container.read(waveformsProvider.future),
+        production.container.read(favoriteSlotsProvider.future),
+      ]);
+
+      expect(
+        results[0],
+        hasLength(BundledOfficialWaveformCatalog.buildAll().length),
+      );
+      expect(results[1], hasLength(2));
+      expect(
+        await production.storage.db.controllerDao.getAllWaveforms(),
+        hasLength(BundledOfficialWaveformCatalog.buildAll().length),
+      );
+      expect(
+        await production.storage.db.controllerDao.getAllFavoriteSlots(),
+        hasLength(2),
+      );
+      expect(production.container.read(waveformConfigDataVersionProvider), 1);
+    },
+  );
+
+  test(
+    'controller.catalog-init.fresh-user-database.storage-failure-rolls-back-and-keeps-load-failed',
+    () async {
+      final production = await _openFreshProductionContainer(
+        resources,
+        userId: 'initialization-failure',
+      );
+      await production.storage.db.customStatement(
+        "CREATE TRIGGER reject_initial_slot BEFORE INSERT ON favorite_slots BEGIN SELECT RAISE(ABORT, 'fail'); END",
+      );
+
+      expect(
+        await production.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        ControllerCatalogInitializationResult.failed,
+      );
+      expect(
+        await production.storage.db.controllerDao.getAllWaveforms(),
+        isEmpty,
+      );
+      expect(
+        await production.storage.db.controllerDao.getAllFavoriteSlots(),
+        isEmpty,
+      );
+      expect(
+        await production.storage.db.controllerDao.getOfficialCatalogState(),
+        isNull,
+      );
+      expect(production.container.read(waveformConfigDataVersionProvider), 0);
+    },
+  );
+
+  test(
+    'controller.catalog-init.fresh-user-database.retry-after-storage-failure-commits-once',
+    () async {
+      final production = await _openFreshProductionContainer(
+        resources,
+        userId: 'initialization-retry',
+      );
+      await production.storage.db.customStatement(
+        "CREATE TRIGGER reject_initial_retry_slot BEFORE INSERT ON favorite_slots BEGIN SELECT RAISE(ABORT, 'fail'); END",
+      );
+      expect(
+        await production.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        ControllerCatalogInitializationResult.failed,
+      );
+      await production.storage.db.customStatement(
+        'DROP TRIGGER reject_initial_retry_slot',
+      );
+
+      production.container.invalidate(controllerCatalogInitializationProvider);
+      expect(
+        await production.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        ControllerCatalogInitializationResult.initialized,
+      );
+      expect(
+        await production.storage.db.controllerDao.getAllWaveforms(),
+        hasLength(BundledOfficialWaveformCatalog.buildAll().length),
+      );
+      expect(
+        await production.storage.db.controllerDao.getAllFavoriteSlots(),
+        hasLength(2),
+      );
+      expect(production.container.read(waveformConfigDataVersionProvider), 1);
+    },
+  );
+
+  test(
+    'controller.catalog-init.nonempty-or-stateful-database-keeps-legacy-initialization-path',
+    () async {
+      final production = await _openFreshProductionContainer(
+        resources,
+        userId: 'existing-history',
+      );
+      final repository = production.container.read(
+        controllerRepositoryProvider,
+      );
+      final customId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          waveformKey: 'custom:existing-history',
+          name: 'existing custom',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+
+      expect(
+        await production.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        ControllerCatalogInitializationResult.initialized,
+      );
+      final custom = await production.storage.db.controllerDao.getWaveformById(
+        customId,
+      );
+      expect(custom!.waveform.name, 'existing custom');
+      expect(production.container.read(waveformConfigDataVersionProvider), 0);
+    },
+  );
+
+  test(
+    'controller.catalog-init.fresh-user-database.stale-session-does-not-publish-or-affect-next-user',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final storageFixture = resources.own(
+        await FakeUserStorage.create(),
+        (value) => value.dispose(),
+      );
+      final resolver = _BlockingBundledAuthorityResolver();
+      final productionContainer = resources.providerContainer(
+        overrides: [
+          storageFixture.providerOverride,
+          controllerCatalogInitializationCoordinatorProvider.overrideWith((
+            ref,
+          ) {
+            final storage = ref.watch(userStorageNotifierProvider).requireValue;
+            return ControllerCatalogInitializationCoordinator(
+              authorityResolver: resolver,
+              snapshotValidator: const OfficialCatalogSnapshotValidator(),
+              repairCoordinator: ControllerConfigurationRepairCoordinator(
+                storage.db.controllerDao,
+              ),
+              publishDataVersion: () {
+                final version = ref.read(
+                  waveformConfigDataVersionProvider.notifier,
+                );
+                version.state += 1;
+                return version.state;
+              },
+            );
+          }),
+        ],
+      );
+      final storageNotifier = productionContainer.read(
+        userStorageNotifierProvider.notifier,
+      );
+      await storageNotifier.switchUser('old-user');
+      final lifecycle = productionContainer.read(sessionLifecycleProvider);
+      lifecycle.beginSession(
+        'old-user',
+        storageEpoch: productionContainer.read(userStorageEpochProvider),
+      );
+
+      final initializing = productionContainer.read(
+        controllerCatalogInitializationProvider.future,
+      );
+      await resolver.started.future;
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.accountSwitch,
+      );
+      resolver.release.complete();
+      expect(await initializing, ControllerCatalogInitializationResult.failed);
+      expect(productionContainer.read(waveformConfigDataVersionProvider), 0);
+      lifecycle.completeTermination(termination);
+      await storageNotifier.switchUser('next-user');
+      lifecycle.beginSession(
+        'next-user',
+        storageEpoch: productionContainer.read(userStorageEpochProvider),
+      );
+      final nextStorage =
+          productionContainer.read(userStorageNotifierProvider).requireValue;
+      expect(await nextStorage.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await nextStorage.db.controllerDao.getAllFavoriteSlots(), isEmpty);
+    },
+  );
+
+  test(
     'controller.config.session.stale-cloud-response-cannot-write-new-user-storage',
     () async {
       SharedPreferences.setMockInitialValues({});
@@ -449,6 +762,82 @@ void main() {
         isNull,
       );
     },
+  );
+}
+
+class _FreshProductionContext {
+  const _FreshProductionContext({
+    required this.container,
+    required this.storage,
+  });
+
+  final ProviderContainer container;
+  final UserStorageService storage;
+}
+
+Future<_FreshProductionContext> _openFreshProductionContainer(
+  TestResources resources, {
+  required String userId,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final storageFixture = resources.own(
+    await FakeUserStorage.create(),
+    (value) => value.dispose(),
+  );
+  final container = resources.providerContainer(
+    overrides: [storageFixture.providerOverride],
+  );
+  final storageNotifier = container.read(userStorageNotifierProvider.notifier);
+  await storageNotifier.switchUser(userId);
+  final lifecycle = container.read(sessionLifecycleProvider);
+  lifecycle.beginSession(
+    userId,
+    storageEpoch: container.read(userStorageEpochProvider),
+  );
+  return _FreshProductionContext(
+    container: container,
+    storage: container.read(userStorageNotifierProvider).requireValue,
+  );
+}
+
+class _BlockingBundledAuthorityResolver
+    extends OfficialCatalogAuthorityResolver {
+  _BlockingBundledAuthorityResolver()
+    : super(
+        cacheStore: const _EmptyOfficialCatalogCacheStore(),
+        bundledSource: const _TestBundledOfficialCatalogSource(),
+        supportedCacheSchemaVersion: 1,
+      );
+
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<OfficialCatalogAuthorityResolution> resolve(
+    OfficialCatalogAuthorityResolutionRequest request,
+  ) async {
+    started.complete();
+    await release.future;
+    return super.resolve(request);
+  }
+}
+
+class _EmptyOfficialCatalogCacheStore implements OfficialCatalogCacheStore {
+  const _EmptyOfficialCatalogCacheStore();
+
+  @override
+  Future<OfficialCatalogRemoteCacheRecord?> readLatest() async => null;
+}
+
+class _TestBundledOfficialCatalogSource
+    implements BundledOfficialCatalogSource {
+  const _TestBundledOfficialCatalogSource();
+
+  @override
+  BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
+    catalog: BundledOfficialWaveformCatalog.buildAll(),
+    catalogRevision: BundledOfficialWaveformCatalog.bundledContentRevision,
+    catalogHash: BundledOfficialWaveformCatalog.catalogHash,
   );
 }
 

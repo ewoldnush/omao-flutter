@@ -13,6 +13,7 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
+import '../../data/bundled_official_waveform_catalog.dart';
 import '../../domain/models/device_binding.dart' as domain;
 import '../../domain/models/device_connection_status.dart';
 import '../../domain/models/favorite_slot.dart' as domain;
@@ -24,6 +25,10 @@ import '../services/waveform_usage_log_service.dart';
 import '../services/waveform_config_editing_session.dart';
 import '../services/waveform_config_sync_coordinator.dart';
 import '../services/controller_sync_presentation_gate.dart';
+import '../services/controller_catalog_initialization_coordinator.dart';
+import '../services/controller_configuration_repair_coordinator.dart';
+import '../../domain/services/official_catalog_authority_resolver.dart';
+import '../../domain/services/official_catalog_snapshot_validator.dart';
 part 'controller_providers.g.dart';
 
 @riverpod
@@ -123,7 +128,35 @@ final controllerCatalogRetryGateProvider = Provider<ControllerCatalogRetryGate>(
   (ref) => ControllerCatalogRetryGate(),
 );
 
-/// Initializes bundled official waveforms for one opened user database.
+/// Builds the new-catalog initializer only for a just-created user database.
+/// Remote official-catalog caching has not been connected yet, so the resolver
+/// deliberately falls back to the bundled snapshot without network I/O.
+final controllerCatalogInitializationCoordinatorProvider =
+    Provider<ControllerCatalogInitializationCoordinator>((ref) {
+      final storage = ref.watch(userStorageNotifierProvider).requireValue;
+      return ControllerCatalogInitializationCoordinator(
+        authorityResolver: const OfficialCatalogAuthorityResolver(
+          cacheStore: _NoRemoteOfficialCatalogCacheStore(),
+          bundledSource: _BundledOfficialCatalogSource(),
+          supportedCacheSchemaVersion: 1,
+        ),
+        snapshotValidator: const OfficialCatalogSnapshotValidator(),
+        repairCoordinator: ControllerConfigurationRepairCoordinator(
+          storage.db.controllerDao,
+        ),
+        publishDataVersion: () {
+          final version = ref.read(waveformConfigDataVersionProvider.notifier);
+          version.state += 1;
+          return version.state;
+        },
+      );
+    });
+
+/// Initializes controller data for one opened user database.
+///
+/// A pristine user catalog goes through [ControllerCatalogInitializationCoordinator].
+/// Existing or historical catalogs deliberately keep the legacy repository path
+/// until their migration is moved in a separate change.
 ///
 /// [userStorageEpochProvider] is a hard dependency: a login, account switch,
 /// or reopened user storage always gets a fresh attempt. Historical per-user
@@ -140,7 +173,29 @@ final controllerCatalogInitializationProvider =
       final repository = ref.watch(controllerRepositoryProvider);
       final retryGate = ref.read(controllerCatalogRetryGateProvider);
       try {
-        await repository.initializeOfficialCatalog();
+        if (await repository.isFreshControllerCatalog()) {
+          final lifecycle = ref.read(sessionLifecycleProvider);
+          final storage = ref.read(userStorageNotifierProvider).requireValue;
+          final outcome = await storage.writeCoordinator.run(
+            'controller.catalog.initialize.fresh',
+            () => ref
+                .read(controllerCatalogInitializationCoordinatorProvider)
+                .initialize(
+                  ControllerCatalogInitializationRequest(
+                    lease: lifecycle.requireActiveLease(),
+                    storageEpoch: storageEpoch,
+                    trigger: ControllerCatalogInitializationTrigger.firstRead,
+                  ),
+                ),
+          );
+          if (outcome is! ControllerCatalogInitializationSuccess) {
+            final failure = outcome as ControllerCatalogInitializationFailure;
+            retryGate.recordFailure(storageEpoch, failure.kind);
+            return ControllerCatalogInitializationResult.failed;
+          }
+        } else {
+          await repository.initializeOfficialCatalog();
+        }
         retryGate.recordSuccess(storageEpoch);
         return ControllerCatalogInitializationResult.initialized;
       } on controller_data.OfficialCatalogDataConflictException catch (
@@ -169,6 +224,24 @@ final controllerCatalogInitializationProvider =
         rethrow;
       }
     });
+
+class _NoRemoteOfficialCatalogCacheStore implements OfficialCatalogCacheStore {
+  const _NoRemoteOfficialCatalogCacheStore();
+
+  @override
+  Future<OfficialCatalogRemoteCacheRecord?> readLatest() async => null;
+}
+
+class _BundledOfficialCatalogSource implements BundledOfficialCatalogSource {
+  const _BundledOfficialCatalogSource();
+
+  @override
+  BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
+    catalog: BundledOfficialWaveformCatalog.buildAll(),
+    catalogRevision: BundledOfficialWaveformCatalog.bundledContentRevision,
+    catalogHash: BundledOfficialWaveformCatalog.catalogHash,
+  );
+}
 
 /// Starts waveform-config sync only after both account-session and its
 /// user-scoped storage are ready.  In particular, this provider must not read

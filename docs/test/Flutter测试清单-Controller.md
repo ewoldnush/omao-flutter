@@ -29,8 +29,6 @@
 | `controller.config.remote-codec-rejects-mixed-waveform-keys` | 同一远端频道的非空槽位部分携带 `waveformKey`、部分缺失时，协议解码层整体拒绝，不进入名称兼容或写库流程。 | Codec / Domain | ✅ | 同上 |
 | `controller.config.remote-codec-rejects-invalid-timestamp` | `createdAt` 或 `updatedAt` 存在但不能解析为时间时，协议解码层整体拒绝该频道响应。 | Codec / Domain | ✅ | 同上 |
 | `controller.config.remote-codec-rejects-invalid-kind` | 非空远端槽位的 `kind` 既不是 `official` 也不是 `custom` 时，协议解码层整体拒绝该频道响应。 | Codec / Domain | ✅ | 同上 |
-| `controller.catalog-init.blank-custom-row-does-not-block-default-slots` | 已处于 v15 的历史库若仍残留空名称 custom 行、但频道没有槽位，初始化必须忽略该行并补齐该频道默认槽位。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
-| `controller.catalog-init.default-slots-are-isolated-per-channel` | 摇摆已有槽位、震动无槽位时，只初始化震动默认槽位；摇摆的槽位、顺序与引用不得重写，反向情形同理。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-explicit-twelve-empty-slots-is-rejected` | 远端显式返回完整 12 个空槽位时，与空数组同样判为无效；本地波形、槽位和待处理状态保持不变。 | Codec + Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_waveform_config_codec_test.dart`、`test/features/controller/data/controller_repository_test.dart` |
 | `controller.config.use-cloud.empty-channel-shows-sync-failure` | 用户在更新弹窗选择“使用自定义记录”后，若重新拉取到整频道全空响应，必须保留本地配置、记录失败，并展示现有“配置同步失败”提示。 | Widget + fake API + 内存 Drift | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.favorite-slot.save-persists-config-changes.swing` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
@@ -112,11 +110,8 @@
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.favorite-slot.defaults-select-one-waveform-per-channel` | 常用配置加载后，摇摆与震动各自默认选中第一个有效槽位波形；每个频道状态只保留一个当前选中项 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.catalog-init.recovers-keyed-channel-mismatch` | `officialKey` 可确认但频道错误的历史官方行必须由目录初始化修复；波形和常用槽位 Provider 返回修复后的正确频道数据，不能进入失败降级态 | Provider + 内存 Drift | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
-| `controller.catalog-init.unexpected-database-error-is-not-downgraded` | SQLite 写入异常不得被误认为历史目录冲突；目录 Provider 必须维持 error，而非读取可能不可靠的旧数据 | Provider + SQLite trigger | ✅ | 同上 |
 | `controller.screen.waveform-load-failure.shows-retry` | 波形或常用槽位加载发生未降级的异常时，控制器页保留连接卡并显示可访问的失败提示、重试入口和“重置控制器配置”入口；确认弹窗必须说明自定义波形、关键帧和常用槽位可能被删除且操作不可撤销，取消不得修改数据 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.screen.waveform-load-failure.confirm-reset-executes-and-refreshes-cards` | 用户确认重置后显示不可取消进度态，完成后按结果刷新波形/槽位卡片 | Widget + Provider override + fake API | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
-| `controller.catalog-init.retry-gate-backs-off-per-storage-epoch` | 同一用户存储 epoch 的已知目录冲突在 30 秒退避内不重复重试；epoch 改变或退避到期后允许新尝试 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | 同上 |
@@ -221,7 +216,7 @@
 <br>
 <br>
 
-## 三、基础与组件测试清单
+## 三、基础组件测试
 
 本节组件包含：
 - `OfficialIdentityClassifier`
@@ -341,7 +336,6 @@
 | `controller.waveform-table.multiple-upserts-return-all-key-mappings` | 同一计划新增多个不同稳定 key 的波形时，结果必须包含全部 `waveformKey → id` 映射。 | Data + 内存 Drift | ✅ | 同上 |
 | `controller.waveform-table.duplicate-waveform-key-rolls-back-the-plan` | 同一计划或数据库既有记录出现重复 `waveformKey` 时，整个调用方事务回滚，不留下先前已插入的波形。 | Data + 内存 Drift | ✅ | 同上 |
 | `controller.waveform-table.plan-and-result-are-immutable` | 写入计划输入集合与写入结果 ID 映射均不可被外部修改，防止 Coordinator 在事务中篡改计划。 | Data | ✅ | 同上 |
-| `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 
 <br>
 
@@ -434,30 +428,11 @@
 | `controller.waveform-config-comparison.rejects-cross-channel-input-before-comparing` | 两个快照频道不同立即拒绝，不返回可能被同步协调器误当作可应用的比较结果。 | Domain | ✅ | 同上 |
 | `controller.waveform-config-comparison.rejects-duplicate-position-in-each-input-side` | 本地、远程任一快照内存在重复 `(page, index)` 都明确拒绝；不得只校验本地侧或以最后一行覆盖前一行。 | Domain | ✅ | 同上 |
 
-<br>
-
-### 3.11 其他基础逻辑测试
-
-自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.waveform.json.round-trips-storage-fields` | 包含时长、发送间隔、延迟和 7 个关键帧的自定义波形 JSON 往返后与原对象相等，字段值和关键帧数量不变 | Golden/Domain | ✅ | `test/features/controller/waveform_golden_test.dart` |
-| `controller.waveform.strength.normalizes-designed-boundaries` | 固定断言设计值 0/1/2/3/7/8/14/15/16/33/66/100 的归一化结果保持兼容 | Golden/Domain | ✅ | 同上 |
-| `controller.waveform.strength.applies-modes-and-rounds` | 固定断言波形值 8/15/16/33/66/100 在 33%、66%、100% 三档强度下的输出与取整结果保持兼容 | Golden/Domain | ✅ | 同上 |
-| `controller.waveform.custom.mapping-preserves-input` | 编辑器中的名称、频道及首个滑块值保存后映射为自定义 Waveform；波形值按既定阈值归一化 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
-| `controller.favorite-slot.select-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.favorite-slot.select-swing-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | 同上 |
-| `controller.connection.disconnected-resets-intensity` | fake BLE 断开时两个强度归零、播放器停止且不再保留预设信号源 | Provider + fake BLE | ✅ | 同上 |
-| `controller.connection.initial-ready-keeps-output-off` | 刚连接且用户尚未操作时，可保留两个频道的默认常用波形选中，但摇摆、震动强度均为 0，预设播放器不得启动 | Provider + fake BLE | ✅ | 同上 |
-| `controller.waveform.custom.output-matches-baseline` | 数据库读回 fixture 中的自定义波形后，连续 1 个周期及回绕首包的 `逻辑时间:payload` 与 fixture 一致 | 输出契约 | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
-| `controller.waveform.custom.delete-cleans-slots` | 删除自定义波形后，数据库中的波形、关键帧及关联常用槽位均不再保留 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
-
 
 <br>
 <br>
 
-## 四、服务组件测试清单
+## 四、服务组件测试
 
 ### 4.1 官方权威预设处理 `OfficialCatalogAuthorityResolver`
 
@@ -538,6 +513,48 @@
 | `controller.catalog-initialization.lease-invalidated-during-publication-does-not-return-success` | 数据版本发布回调期间 lease 失效时，即使回调返回版本号也只能返回 `staleSession`，不得向新会话暴露旧初始化成功结果。 | Application service + controllable publisher + SessionLifecycle | ✅ | 同上 |
 
 <br>
+<br>
+
+## 五、基础流程测试
+
+### 5.1 建库与升级
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.catalog-init.blank-custom-row-does-not-block-default-slots` | 已处于 v15 的历史库若仍残留空名称 custom 行、但频道没有槽位，初始化必须忽略该行并补齐该频道默认槽位。 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.catalog-init.default-slots-are-isolated-per-channel` | 摇摆已有槽位、震动无槽位时，只初始化震动默认槽位；摇摆的槽位、顺序与引用不得重写，反向情形同理。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
+| `controller.catalog-init.recovers-keyed-channel-mismatch` | `officialKey` 可确认但频道错误的历史官方行必须由目录初始化修复；波形和常用槽位 Provider 返回修复后的正确频道数据，不能进入失败降级态。 | Provider + 内存 Drift | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
+| `controller.catalog-init.fresh-user-database-uses-initialization-coordinator` | 新安装或新用户首次打开的空控制器库必须经 `ControllerCatalogInitializationCoordinator` 初始化；读回 bundled 的完整官方 `officialKey` 集合、两条槽位、`catalog_state.source=bundled`，并在提交后发布一次数据版本。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.unexpected-database-error-is-not-downgraded` | SQLite 写入异常不得被误认为历史目录冲突；目录 Provider 必须维持 error，而非读取可能不可靠的旧数据。 | Provider + SQLite trigger | ✅ | 同上 |
+| `controller.catalog-init.retry-gate-backs-off-per-storage-epoch` | 同一用户存储 epoch 的已知目录冲突在 30 秒退避内不重复重试；epoch 改变或退避到期后允许新尝试。 | Domain | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database-persists-complete-bundled-authority-state` | 新用户建库成功后 `official_catalog_state` 的 source、revision、hash 和成功时间必须与 bundled Authority 完全一致；两频道各有且仅有一个第 0 页第 0 位的有效默认槽位，分别引用本频道官方波形。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database.concurrent-first-reads-share-one-initialization` | 同一 storage epoch 内同时读取 `waveformsProvider` 与 `favoriteSlotsProvider` 时只执行一次建库事务；官方行、默认槽位和 catalog state 不重复写入，数据版本仅发布一次。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database.storage-failure-rolls-back-and-keeps-load-failed` | 新用户建库事务发生 SQLite 写入/约束失败时，waveforms、keyframes、slots 与 catalog state 均回滚为空；不得发布数据版本，初始化状态必须可被页面识别为失败而非把空列表当成功。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite failure trigger | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database.retry-after-storage-failure-commits-once` | 首次建库失败并清除故障触发条件后，页面显式重试在同一 epoch 能完成一笔完整建库事务；不遗留首次失败的部分数据，版本只在最终成功提交后增加。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite failure trigger | ✅ | 同上 |
+| `controller.catalog-init.nonempty-or-stateful-database-keeps-legacy-initialization-path` | 已有任一波形、槽位或 catalog state 的用户库不得误判为新库、不得调用新建库协调器并发布新数据版本；继续执行既有初始化语义，已有自定义/历史配置不得被新库 Authority 全量覆盖。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database.stale-session-does-not-publish-or-affect-next-user` | 新用户建库尚未结束时 SessionLease 因退出/切换账号失效，旧任务不得发布数据版本或向新账号 Provider 返回成功；新账号库保持未被旧任务写入。 | Provider + `UserStorageNotifier` + 可控初始化边界 + `SessionLifecycle` + 两个隔离内存 Drift 用户库 | ✅ | 同上 |
+
+
+
+<br>
+
+### 5.11 其他基础逻辑测试
+
+自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform.json.round-trips-storage-fields` | 包含时长、发送间隔、延迟和 7 个关键帧的自定义波形 JSON 往返后与原对象相等，字段值和关键帧数量不变 | Golden/Domain | ✅ | `test/features/controller/waveform_golden_test.dart` |
+| `controller.waveform.strength.normalizes-designed-boundaries` | 固定断言设计值 0/1/2/3/7/8/14/15/16/33/66/100 的归一化结果保持兼容 | Golden/Domain | ✅ | 同上 |
+| `controller.waveform.strength.applies-modes-and-rounds` | 固定断言波形值 8/15/16/33/66/100 在 33%、66%、100% 三档强度下的输出与取整结果保持兼容 | Golden/Domain | ✅ | 同上 |
+| `controller.waveform.custom.mapping-preserves-input` | 编辑器中的名称、频道及首个滑块值保存后映射为自定义 Waveform；波形值按既定阈值归一化 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
+| `controller.favorite-slot.select-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.favorite-slot.select-swing-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | 同上 |
+| `controller.connection.disconnected-resets-intensity` | fake BLE 断开时两个强度归零、播放器停止且不再保留预设信号源 | Provider + fake BLE | ✅ | 同上 |
+| `controller.connection.initial-ready-keeps-output-off` | 刚连接且用户尚未操作时，可保留两个频道的默认常用波形选中，但摇摆、震动强度均为 0，预设播放器不得启动 | Provider + fake BLE | ✅ | 同上 |
+| `controller.waveform.custom.output-matches-baseline` | 数据库读回 fixture 中的自定义波形后，连续 1 个周期及回绕首包的 `逻辑时间:payload` 与 fixture 一致 | 输出契约 | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
+| `controller.waveform.custom.delete-cleans-slots` | 删除自定义波形后，数据库中的波形、关键帧及关联常用槽位均不再保留 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 
 
 
