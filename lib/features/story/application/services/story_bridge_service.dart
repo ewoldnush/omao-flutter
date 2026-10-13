@@ -43,7 +43,8 @@ class StoryBridgeService {
        _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
        _onAfterUnityShown = onAfterUnityShown,
        _onUnitySurfaceVisibilityChanged = onUnitySurfaceVisibilityChanged,
-       _sessionLifecycle = sessionLifecycle {
+       _sessionLifecycle = sessionLifecycle,
+       instanceId = ++_nextInstanceId {
     if (listenToUnityMessages) {
       _unitySubscription = unityMessages.listen(
         handleUnityMessage,
@@ -73,6 +74,11 @@ class StoryBridgeService {
   final Future<void> Function()? _onAfterUnityShown;
   final void Function(bool visible)? _onUnitySurfaceVisibilityChanged;
   final SessionLifecycle? _sessionLifecycle;
+
+  static var _nextInstanceId = 0;
+
+  /// Identifies this provider-owned instance in lifecycle diagnostics.
+  final int instanceId;
 
   StreamSubscription<UnityMessage>? _unitySubscription;
 
@@ -251,6 +257,11 @@ class StoryBridgeService {
   /// the user is visibly back in Flutter.
   Future<void> exitScene({bool notifyUnity = true}) {
     if (!notifyUnity && !_storyControlActive) {
+      AppLogger().warning(
+        '[BT-Sync] exitScene ignored: no active story control '
+        'service=$instanceId visit=$_unityVisitCount notifyUnity=$notifyUnity '
+        'hasActiveSession=${_activeSession != null}',
+      );
       return Future.value();
     }
     final inFlight = _exitInFlight;
@@ -268,7 +279,8 @@ class StoryBridgeService {
 
   Future<void> _exitScene({required bool notifyUnity}) async {
     AppLogger().info(
-      '[BT-Sync] exitScene visit=$_unityVisitCount notifyUnity=$notifyUnity '
+      '[BT-Sync] exitScene service=$instanceId visit=$_unityVisitCount '
+      'notifyUnity=$notifyUnity '
       'bluetoothEnabledBefore=$_bluetoothEnabled '
       'ts=${DateTime.now().toIso8601String()}',
     );

@@ -75,6 +75,11 @@ class StoryUnitySyncCoordinator {
 
     if (message.type == UnityToFlutterMessages.requestExit) {
       final service = _storyBridgeService;
+      AppLogger().info(
+        '[StorySync] requestExit dispatch instance=$instanceId '
+        'hasService=${service != null} '
+        'session=${snapshot.status.name} generation=${snapshot.generation}',
+      );
       if (service != null) {
         await service.handleUnityMessage(message);
       }
