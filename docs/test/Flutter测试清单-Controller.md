@@ -539,6 +539,36 @@
 | `controller.custom-waveform-integrity.official-wins-display-name-conflict` | custom 与最终官方行重名时官方为 survivor，custom 删除；槽位重定向只使用官方稳定 key。 | Domain | ✅ | 同上 |
 
 
+### 3.15 持久化波形行安全审计 `PersistedWaveformRowAuditor`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.persisted-waveform-row-auditor.decodes-supported-enums-and-preserves-persisted-content` | 合法原始行的 `channel`、`kind` 被安全转换为领域枚举，并保留 ID 与关键帧；覆盖 official/custom 和双频道的基础转换。 | Domain | ✅ | `test/features/controller/domain/services/persisted_waveform_row_auditor_test.dart` |
+| `controller.persisted-waveform-row-auditor.rejects-an-unknown-channel-without-dropping-decodable-neighbors` | 单行未知频道只拒绝该行并输出诊断；同批其他可解码行仍可进入后续审计，避免整库初始化失败。 | Domain | ✅ | 同上 |
+| `controller.persisted-waveform-row-auditor.rejects-an-unknown-kind-without-using-domain-by-name` | 未知 `kind` 被显式诊断和拒绝，不调用会抛异常的领域枚举转换。 | Domain | ✅ | 同上 |
+| `controller.persisted-waveform-row-auditor.collects-all-structural-decode-issues-for-one-row` | 非正 ID、未知频道和未知 kind 同时存在时一次汇总全部问题；非正 ID 不进入可安全删除的持久化 ID 集合。 | Domain | ✅ | 同上 |
+| `controller.persisted-waveform-row-auditor.rejects-every-row-that-shares-a-persisted-id` | 同一原始快照出现重复正 ID 时拒绝全部冲突行并输出单一可删除 ID；不在安全解码阶段猜测 survivor。 | Domain | ✅ | 同上 |
+| `controller.persisted-waveform-row-auditor.snapshots-keyframes-and-returns-immutable-result-collections` | 原始关键帧输入与已解码波形快照隔离；`decodedWaveforms` 与 `diagnostics` 不可写。 | Domain | ✅ | 同上 |
+| `controller.persisted-waveform-row-auditor.preserves-all-raw-scalar-and-nullable-fields` | 已解码行必须完整保留名称、稳定 key、时序、officialKey、contentRevision、isBuiltIn、创建/更新时间与关键帧；不得在安全解码阶段隐式规范化字段。 | Domain | ✅ | 同上 |
+| `controller.persisted-waveform-row-auditor.defers-content-and-identity-validation` | 空名称、空 key、非法时序/关键帧或不一致身份字段在枚举和持久化 ID 合法时仍应安全转换；内容、身份与可播放性由后续校验组件负责。 | Domain | ✅ | 同上 |
+| `controller.persisted-waveform-row-auditor.empty-snapshot-returns-an-empty-immutable-result` | 空输入返回无 decoded、无 rejected、无诊断的不可变结果，不伪造失败或删除候选。 | Domain | ✅ | 同上 |
+| `controller.persisted-waveform-row-auditor.returns-all-rejection-collections-immutable` | `rejectedRows`、每条 rejection 的 issues、`rejectedPersistedWaveformIds` 与 diagnostics 均不可由调用方修改。 | Domain | ✅ | 同上 |
+
+
+### 3.16 持久化常用槽行安全审计 `PersistedFavoriteSlotRowAuditor`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.persisted-favorite-slot-row-auditor.decodes-supported-channel-enums-and-preserves-slot-fields` | 合法原始槽位行安全转换频道枚举，并完整保留页码、位置与波形 ID。 | Domain | ✅ | `test/features/controller/domain/services/persisted_favorite_slot_row_auditor_test.dart` |
+| `controller.persisted-favorite-slot-row-auditor.rejects-an-unknown-channel-without-dropping-decodable-neighbors` | 未知槽位频道仅拒绝当前行并输出诊断；同批可解码槽位仍可进入后续规整。 | Domain | ✅ | 同上 |
+| `controller.persisted-favorite-slot-row-auditor.collects-all-structural-decode-issues-for-one-row` | 非正 ID 与未知频道同时存在时返回全部独立问题；非正 ID 不进入可安全删除集合。 | Domain | ✅ | 同上 |
+| `controller.persisted-favorite-slot-row-auditor.rejects-every-row-that-shares-a-persisted-id` | 原始快照出现重复正 ID 时拒绝全部冲突行，不在解码阶段选择 survivor。 | Domain | ✅ | 同上 |
+| `controller.persisted-favorite-slot-row-auditor.leaves-layout-and-reference-repair-for-slot-components` | 页码/位置越界及无效波形引用仍可安全转换，明确由现有槽位校验和规整组件处理。 | Domain | ✅ | 同上 |
+| `controller.persisted-favorite-slot-row-auditor.returns-immutable-result-collections` | `decodedSlots` 与 `rejectedPersistedSlotIds` 不可被调用方修改。 | Domain | ✅ | 同上 |
+| `controller.persisted-favorite-slot-row-auditor.empty-snapshot-returns-an-empty-immutable-result` | 空输入返回无 decoded、无 rejected、无诊断的不可变结果，不伪造槽位删除候选。 | Domain | ✅ | 同上 |
+| `controller.persisted-favorite-slot-row-auditor.returns-all-rejection-collections-immutable` | `rejectedRows`、每条 rejection 的 issues 与 diagnostics 均不可由调用方修改。 | Domain | ✅ | 同上 |
+
+
 <br>
 <br>
 
