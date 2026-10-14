@@ -633,6 +633,11 @@
 | `controller.configuration-repair.summary.reports-final-plans-and-authority-default-channels` | 成功结果准确反映 CatalogRepairPlan、最终 key→id、实际受影响频道、各频道最终槽位计划与仅真正使用 Authority 默认布局的频道；不把未改频道或失败路径报告为已修复。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-repair.empty-channel-restores-full-authority-default-layout-without-touching-valid-other-channel` | 一个频道清理后为空时按 Authority 顺序补齐 12 格；另一频道存在有效槽位时不得补满或写入。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-repair.custom-audit-deletes-invalid-custom-and-plans-slots-after-its-impact` | custom 审计删除不可播放波形后，Coordinator 必须将其槽位影响与其他候选合并，再生成该频道唯一最终槽位计划并安全删除波形。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.full-reset-replaces-all-controller-configuration-with-authority-defaults` | 已授权全量重置删除旧 official/custom 波形、关键帧、槽位、同步状态和旧 catalog state，再按同一份 Authority 写入官方波形、默认槽位与新的目录身份；Summary 标明全频道使用默认布局。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.full-reset-rolls-back-every-deletion-when-authority-write-fails` | 全量重置已开始删除旧配置后，Authority 波形写入失败时，旧波形与槽位必须完整回滚，不得留下半套默认配置。 | Application service + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
+| `controller.configuration-repair.full-reset-request-requires-complete-authorized-authority-input` | 全量重置缺少全频道目标、有效 Authority、显式重置槽位策略、catalog state 或授权时，必须在事务前拒绝。 | Application service | ✅ | 同上 |
+| `controller.configuration-repair.full-reset-recovers-undecodable-historical-waveform-rows` | 即使旧波形行含无法映射的历史 `channel`/`kind`，全量重置也不依赖领域解码审计：直接清空控制器表后写入健康 Authority 默认配置。 | Application service + 内存 Drift + 历史脏数据 | ✅ | 同上 |
+| `controller.configuration-repair.full-reset-preserves-unrelated-data` | 全量重置只影响控制器配置表；使用记录、设备绑定等非控制器数据不得被删除或改写。 | Application service + 内存 Drift | ✅ | 同上 |
 
 <br>
 
@@ -661,6 +666,28 @@
 | `controller.catalog-initialization.lease-invalidated-after-authority-resolution-stops-before-repair` | Authority 异步解析完成后 SessionLease 失效时返回 `staleSession`；不得开始 Repair 或发布版本。 | Application service + controllable Authority port + 内存 Drift + SessionLifecycle | ✅ | 同上 |
 | `controller.catalog-initialization.lease-invalidated-during-repair-does-not-publish-stale-result` | Repair 异步完成前后 lease 已失效时不得把旧会话结果发布为成功或调用数据版本发布器；返回 `staleSession`。 | Application service + controllable SQLite/Repair boundary + SessionLifecycle | ✅ | 同上 |
 | `controller.catalog-initialization.lease-invalidated-during-publication-does-not-return-success` | 数据版本发布回调期间 lease 失效时，即使回调返回版本号也只能返回 `staleSession`，不得向新会话暴露旧初始化成功结果。 | Application service + controllable publisher + SessionLifecycle | ✅ | 同上 |
+
+<br>
+
+### 4.4 显式重置协调器 `ControllerConfigurationResetCoordinator`
+
+以下用例覆盖用户明确授权后的完整配置恢复；它选择并校验 Authority，再委托 Repair Coordinator 的单个事务重建用户库，不接入远程常用配置同步。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.configuration-reset.rebuilds-all-controller-configuration-from-resolved-authority` | 合格 remote Authority 下，重置必须清空旧 custom、槽位与同步状态，写入 Authority 波形、默认槽位和准确 catalog state；发布仅在提交后发生。 | Application service + 内存 Drift + SessionLifecycle | ✅ | `test/features/controller/application/services/controller_configuration_reset_coordinator_test.dart` |
+| `controller.configuration-reset.authority-unavailable-keeps-existing-configuration` | Resolver 无可用 Authority 时返回 `authorityUnavailable`；不删除既有配置、不发布数据版本。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-reset.invalid-authority-metadata-keeps-existing-configuration` | 已选 Authority 的 revision 非正或 hash 空白时，在 Repair 事务前返回 `invalidAuthority` 及实际元数据问题。 | Application service + fake Authority resolver + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-reset.invalid-authority-content-keeps-existing-configuration` | Authority 波形快照内容不合法时不进入重建事务，旧配置原样保留。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-reset.storage-failure-rolls-back-and-does-not-publish` | 重置事务内 Authority 写入失败时返回 `storageFailure`；此前删除的旧配置必须回滚且不发布版本。 | Application service + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
+| `controller.configuration-reset.publication-failure-keeps-committed-reset` | 数据库提交后发布数据版本失败时返回 `committedButUnpublished`；新官方配置仍可从库中读取，调用方不得把它当作可直接重试的失败。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-reset.stale-lease-does-not-read-or-write` | 调用前 lease 已失效时直接返回 `staleSession`，不解析 Authority、不写用户库。 | Application service + 内存 Drift + SessionLifecycle | ✅ | 同上 |
+| `controller.configuration-reset.request-requires-explicit-authorization` | `resetAuthorized=false` 的请求不能构造，避免普通初始化或后台任务误触发全量清空。 | Application service | ✅ | 同上 |
+| `controller.configuration-reset.falls-back-to-bundled-and-persists-applied-identity` | 没有远程缓存时，重置可使用 Resolver 选出的 bundled Authority，并把 bundled 的 source/revision/hash 写入成功结果与 catalog state。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-reset.forwards-storage-epoch-to-authority-resolution` | 重置请求的 `storageEpoch` 必须原样传入 Authority Resolver，作为当前用户库存储上下文。 | Application service + recording Authority resolver + SessionLifecycle | ✅ | 同上 |
+| `controller.configuration-reset.lease-invalidated-after-authority-resolution-does-not-repair` | Authority 异步解析后 lease 失效时停止在事务前；不得写入或发布。 | Application service + controllable Authority resolver + 内存 Drift + SessionLifecycle | ✅ | 同上 |
+| `controller.configuration-reset.lease-invalidated-during-repair-does-not-publish-stale-result` | Repair 返回前后 lease 失效时，旧库事务虽可完成，但不得发布版本或返回成功给新会话。 | Application service + controllable Repair boundary + 内存 Drift + SessionLifecycle | ✅ | 同上 |
+| `controller.configuration-reset.lease-invalidated-during-publication-does-not-return-success` | 版本发布回调期间 lease 失效时，即使回调成功返回也只能返回 `staleSession`，不得暴露旧会话 success。 | Application service + controllable publisher + 内存 Drift + SessionLifecycle | ✅ | 同上 |
 
 <br>
 <br>

@@ -25,6 +25,10 @@ enum ControllerConfigurationSlotPolicy {
   failWhenEmpty,
 }
 
+/// Selects whether repair preserves/reconciles the existing configuration or
+/// replaces the complete controller configuration with the Authority.
+enum ControllerConfigurationResetMode { none, rebuildAllToAuthorityDefaults }
+
 /// Catalog-state metadata to persist after a successful Authority reconciliation.
 class OfficialCatalogStateWrite {
   const OfficialCatalogStateWrite({
@@ -53,6 +57,7 @@ class ControllerConfigurationRepairRequest {
         const {},
     Map<String, String> legacyOfficialKeyAliases = const {},
     this.catalogState,
+    this.resetMode = ControllerConfigurationResetMode.none,
     this.resetAuthorized = false,
   }) : targetChannels = Set.unmodifiable(targetChannels),
        authorityDefaultWaveformKeysByChannel =
@@ -99,6 +104,27 @@ class ControllerConfigurationRepairRequest {
     if (catalogState != null && !catalogReconciliation) {
       throw ArgumentError('catalogState requires catalog reconciliation');
     }
+    if (resetMode ==
+        ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults) {
+      if (!catalogReconciliation || authority == null) {
+        throw ArgumentError('full reset requires an Authority reconciliation');
+      }
+      if (!resetAuthorized) {
+        throw ArgumentError('full reset requires resetAuthorized');
+      }
+      if (slotPolicy !=
+          ControllerConfigurationSlotPolicy.explicitResetToAuthorityDefaults) {
+        throw ArgumentError(
+          'full reset requires the explicit reset slot policy',
+        );
+      }
+      if (!targetChannels.containsAll(WaveformChannel.values)) {
+        throw ArgumentError('full reset must target every channel');
+      }
+      if (catalogState == null) {
+        throw ArgumentError('full reset requires catalogState');
+      }
+    }
   }
 
   final bool catalogReconciliation;
@@ -113,6 +139,7 @@ class ControllerConfigurationRepairRequest {
   authorityDefaultWaveformKeysByChannel;
   final Map<String, String> legacyOfficialKeyAliases;
   final OfficialCatalogStateWrite? catalogState;
+  final ControllerConfigurationResetMode resetMode;
   final bool resetAuthorized;
 }
 
@@ -191,6 +218,10 @@ class ControllerConfigurationRepairCoordinator {
   Future<ControllerConfigurationRepairSummary> _repair(
     ControllerConfigurationRepairRequest request,
   ) async {
+    if (request.resetMode ==
+        ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults) {
+      return _rebuildAllToAuthorityDefaults(request);
+    }
     final persistedWaveformRows = await _dao.getAllWaveforms();
     final persistedSlotRows = await _dao.getAllFavoriteSlots();
     final waveformAudit = _persistedWaveformRowAuditor.audit(
@@ -349,6 +380,65 @@ class ControllerConfigurationRepairCoordinator {
           if (entry.value.usedAuthorityDefaults) entry.key,
       },
       catalogStateWritten: catalogStateWritten,
+    );
+  }
+
+  Future<ControllerConfigurationRepairSummary> _rebuildAllToAuthorityDefaults(
+    ControllerConfigurationRepairRequest request,
+  ) async {
+    final authority = request.authority!.snapshot;
+
+    // This is deliberately a wholesale replacement, rather than catalog
+    // reconciliation. It can recover rows that cannot be decoded into the
+    // domain model, and it must not preserve a custom row or an old ID.
+    await _dao.clearWaveformConfigurationInTransaction();
+
+    final waveformWrite = await _waveformTable.applyInTransaction(
+      WaveformTablePlan(
+        upserts: [
+          for (final waveform in authority.waveforms)
+            WaveformTableUpsert(waveform.copyWith(id: 0)),
+        ],
+      ),
+    );
+    final finalWaveforms = [
+      for (final waveform in authority.waveforms)
+        waveform.copyWith(
+          id: waveformWrite.idsByWaveformKey[waveform.waveformKey]!,
+        ),
+    ];
+    final finalIdsByKey = {
+      for (final waveform in finalWaveforms) waveform.waveformKey: waveform.id,
+    };
+    final slotPlans = _buildSlotPlans(
+      request: request,
+      channels: request.targetChannels,
+      finalWaveforms: finalWaveforms,
+      finalIdsByKey: finalIdsByKey,
+      initialSlots: const [],
+      invalidatedWaveformIds: const {},
+      remapCandidates: const [],
+    );
+    await _slotPlanApplier.applyAllInTransaction(slotPlans.values);
+
+    final state = request.catalogState!;
+    _validateCatalogState(state);
+    await _dao.upsertOfficialCatalogState(
+      OfficialCatalogStateCompanion.insert(
+        source: Value(state.source),
+        catalogRevision: Value(state.catalogRevision),
+        catalogHash: Value(state.catalogHash),
+        lastSuccessfulRefreshAt: Value(DateTime.now()),
+      ),
+    );
+    return ControllerConfigurationRepairSummary(
+      catalogPlan: null,
+      customIntegrityPlan: null,
+      waveformIdsByKey: finalIdsByKey,
+      slotPlansByChannel: slotPlans,
+      repairedChannels: slotPlans.keys.toSet(),
+      usedAuthorityDefaultChannels: slotPlans.keys.toSet(),
+      catalogStateWritten: true,
     );
   }
 

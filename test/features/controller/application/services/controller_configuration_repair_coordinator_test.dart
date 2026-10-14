@@ -1294,6 +1294,327 @@ void main() {
       );
     },
   );
+
+  test(
+    'controller.configuration-repair.full-reset-replaces-all-controller-configuration-with-authority-defaults',
+    () async {
+      final oldCustomId = await _insert(
+        database,
+        _custom(id: 0, key: 'custom:remove', channel: WaveformChannel.swing),
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'swing',
+          page: 0,
+          slotIndex: 0,
+          waveformId: oldCustomId,
+        ),
+      );
+      await database.db.controllerDao.upsertWaveformConfigSyncState(
+        WaveformConfigSyncStatesCompanion.insert(channel: 'swing'),
+      );
+      await database.db.controllerDao.upsertOfficialCatalogState(
+        OfficialCatalogStateCompanion.insert(
+          source: const Value('old'),
+          catalogRevision: const Value(1),
+          catalogHash: const Value('old-hash'),
+          lastSuccessfulRefreshAt: Value(DateTime.utc(2025)),
+        ),
+      );
+      final authority = _authority(twoSwing: true);
+
+      final summary = await ControllerConfigurationRepairCoordinator(
+        database.db.controllerDao,
+      ).repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: authority,
+          customIntegrityAudit: false,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .explicitResetToAuthorityDefaults,
+          targetChannels: WaveformChannel.values.toSet(),
+          catalogState: const OfficialCatalogStateWrite(
+            source: 'remoteCache',
+            catalogRevision: 9,
+            catalogHash: 'authority-hash',
+          ),
+          resetMode:
+              ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+          resetAuthorized: true,
+        ),
+      );
+
+      expect(
+        await database.db.controllerDao.getWaveformById(oldCustomId),
+        isNull,
+      );
+      final waveforms = await database.db.controllerDao.getAllWaveforms();
+      expect(waveforms.map((row) => row.waveform.waveformKey), {
+        'official.swing.one',
+        'official.swing.2',
+        'official.vibration.one',
+      });
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState('swing'),
+        isNull,
+      );
+      final swingSlots = await database.db.controllerDao
+          .getFavoriteSlotsByChannel('swing');
+      expect(swingSlots.map((slot) => (slot.page, slot.slotIndex)), [
+        (0, 0),
+        (0, 1),
+      ]);
+      final state = await database.db.controllerDao.getOfficialCatalogState();
+      expect(state?.source, 'remoteCache');
+      expect(state?.catalogRevision, 9);
+      expect(state?.catalogHash, 'authority-hash');
+      expect(summary.catalogPlan, isNull);
+      expect(summary.customIntegrityPlan, isNull);
+      expect(
+        summary.usedAuthorityDefaultChannels,
+        WaveformChannel.values.toSet(),
+      );
+      expect(summary.catalogStateWritten, isTrue);
+    },
+  );
+
+  test(
+    'controller.configuration-repair.full-reset-rolls-back-every-deletion-when-authority-write-fails',
+    () async {
+      final customId = await _insert(
+        database,
+        _custom(
+          id: 0,
+          key: 'custom:keep-on-failure',
+          channel: WaveformChannel.swing,
+        ),
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'swing',
+          page: 0,
+          slotIndex: 0,
+          waveformId: customId,
+        ),
+      );
+      await database.db.customStatement('''
+        CREATE TRIGGER abort_full_reset
+        BEFORE INSERT ON waveforms
+        WHEN NEW.official_key IS NOT NULL
+        BEGIN
+          SELECT RAISE(ABORT, 'injected full reset failure');
+        END
+      ''');
+
+      await expectLater(
+        ControllerConfigurationRepairCoordinator(
+          database.db.controllerDao,
+        ).repairInTransaction(
+          ControllerConfigurationRepairRequest(
+            catalogReconciliation: true,
+            authority: _authority(),
+            slotPolicy:
+                ControllerConfigurationSlotPolicy
+                    .explicitResetToAuthorityDefaults,
+            targetChannels: WaveformChannel.values.toSet(),
+            catalogState: const OfficialCatalogStateWrite(
+              source: 'bundled',
+              catalogRevision: 1,
+              catalogHash: 'hash',
+            ),
+            resetMode:
+                ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+            resetAuthorized: true,
+          ),
+        ),
+        throwsA(anything),
+      );
+
+      expect(
+        await database.db.controllerDao.getWaveformById(customId),
+        isNotNull,
+      );
+      expect(
+        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+          'swing',
+        )).single.waveformId,
+        customId,
+      );
+    },
+  );
+
+  test(
+    'controller.configuration-repair.full-reset-request-requires-complete-authorized-authority-input',
+    () {
+      final catalogState = const OfficialCatalogStateWrite(
+        source: 'bundled',
+        catalogRevision: 1,
+        catalogHash: 'hash',
+      );
+      expect(
+        () => ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(),
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .explicitResetToAuthorityDefaults,
+          targetChannels: {WaveformChannel.swing},
+          resetMode:
+              ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+          resetAuthorized: true,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(),
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .explicitResetToAuthorityDefaults,
+          targetChannels: WaveformChannel.values.toSet(),
+          resetMode:
+              ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+          resetAuthorized: true,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(),
+          slotPolicy: ControllerConfigurationSlotPolicy.preserveIfPossible,
+          targetChannels: WaveformChannel.values.toSet(),
+          catalogState: catalogState,
+          resetMode:
+              ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+          resetAuthorized: true,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(),
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .explicitResetToAuthorityDefaults,
+          targetChannels: WaveformChannel.values.toSet(),
+          catalogState: catalogState,
+          resetMode:
+              ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+          resetAuthorized: false,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .explicitResetToAuthorityDefaults,
+          targetChannels: WaveformChannel.values.toSet(),
+          catalogState: catalogState,
+          resetMode:
+              ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+          resetAuthorized: true,
+        ),
+        throwsArgumentError,
+      );
+    },
+  );
+
+  test(
+    'controller.configuration-repair.full-reset-recovers-undecodable-historical-waveform-rows',
+    () async {
+      await _insertHistorical(
+        database,
+        waveformKey: 'custom:unknown-channel-before-reset',
+        channel: 'pulse',
+      );
+
+      await ControllerConfigurationRepairCoordinator(
+        database.db.controllerDao,
+      ).repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(),
+          customIntegrityAudit: false,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .explicitResetToAuthorityDefaults,
+          targetChannels: WaveformChannel.values.toSet(),
+          catalogState: const OfficialCatalogStateWrite(
+            source: 'bundled',
+            catalogRevision: 1,
+            catalogHash: 'hash',
+          ),
+          resetMode:
+              ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+          resetAuthorized: true,
+        ),
+      );
+
+      expect(
+        (await database.db.controllerDao.getAllWaveforms()).map(
+          (row) => row.waveform.waveformKey,
+        ),
+        {'official.swing.one', 'official.vibration.one'},
+      );
+    },
+  );
+
+  test(
+    'controller.configuration-repair.full-reset-preserves-unrelated-data',
+    () async {
+      await database.db.controllerDao.insertUsageLog(
+        UsageLogsCompanion.insert(
+          startTime: DateTime.utc(2026),
+          signalMode: 'swing',
+          waveformId: 'historical-waveform-snapshot',
+          intensityLevel: 50,
+          durationMs: 1000,
+        ),
+      );
+      await database.db.userDao.saveDeviceBinding(
+        DeviceBindingsCompanion.insert(
+          deviceId: 'device-id',
+          deviceName: 'device name',
+          boundAt: Value(DateTime.utc(2026)),
+        ),
+      );
+
+      await ControllerConfigurationRepairCoordinator(
+        database.db.controllerDao,
+      ).repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(),
+          customIntegrityAudit: false,
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .explicitResetToAuthorityDefaults,
+          targetChannels: WaveformChannel.values.toSet(),
+          catalogState: const OfficialCatalogStateWrite(
+            source: 'bundled',
+            catalogRevision: 1,
+            catalogHash: 'hash',
+          ),
+          resetMode:
+              ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
+          resetAuthorized: true,
+        ),
+      );
+
+      final logs = await database.db.controllerDao.getUnsyncedLogs();
+      expect(logs, hasLength(1));
+      expect(logs.single.waveformId, 'historical-waveform-snapshot');
+      final bindings = await database.db.userDao.getAllDeviceBindings();
+      expect(bindings, hasLength(1));
+      expect(bindings.single.deviceId, 'device-id');
+    },
+  );
 }
 
 ValidOfficialCatalogSnapshot _authority({
