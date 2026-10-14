@@ -31,19 +31,6 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 | `story.bridge.config-ready-and-request-progress-publish-correct-scope` | Unity `configReady` 或 `requestUserProgress` 时，有活动剧情则始终推送该剧情进度；仅菜单态按请求的 `storyId` 推送，不混入其他剧情 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.progress-events-persist-and-invalidate-correctly` | `sectionComplete`、`checkpointReached`、`checkpointProgress`、`storyComplete` 分别保存本地进度/检查点、触发对应缓存失效，并在上传失败时保留本地可恢复状态 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.request-next-story-transitions-without-dropping-session` | Unity 请求下一剧情时，Flutter 按目录解析下一项、释放上一段剧情信号、同步新进度并发送新 `enterScene`；无下一项或未知当前项时不退出 Unity、不误改会话 | Service + fake Unity bridge + fake Repository + fake BLE 仲裁器 | ✅ | 同上 |
-| `story.screen.request-exit-pops-once-via-coordinator` | Unity `requestExit` 由常驻 coordinator 消费并完成剧情/BLE 清理，剧情页只响应 Flutter 退出事件并返回一次；页面销毁后不再重复 pop 或发送 `exitScene` | Widget + fake bridge + coordinator | ✅ | `test/features/story/presentation/story_screen_test.dart` |
-| `story.data-bridge.progress.publishes-restore-pair` | 活跃账号同步单个剧情时，先刷新本地进度并按既有协议依次发送 `userProgress`、`restoreUnlockProgress`；检查点、章节完成集合和 JSON 解锁 payload 保持一致 | Service + fake Repository + recording Unity sender | ✅ | `test/features/story/application/story_data_bridge_service_test.dart` |
-| `story.data-bridge.session.inactive-suppresses-output` | 匿名或未激活 session 时，不发送任何账号进度消息，且不构造 `enterScene` bootstrap | Service + fake Repository + recording Unity sender | ✅ | 同上 |
-| `story.data-bridge.progress.sync-failure-publishes-local-restore` | 服务端进度刷新失败时，仍使用可读的本地检查点发送完整的进度/解锁恢复对；不伪造缓存失效 | Service + fake failing Repository + recording Unity sender | ✅ | 同上 |
-| `story.data-bridge.session.termination-blocks-pending-publish` | 服务端刷新尚未完成时 session 终止，旧账号 continuation 不得发送任一进度消息 | Service + controllable fake Repository + SessionLifecycle | ✅ | 同上 |
-| `story.data-bridge.session.termination-blocks-restore-after-progress` | `userProgress` 已开始发送后 session 终止，后续不得补发 `restoreUnlockProgress`，避免跨账号半套恢复数据 | Service + controllable Unity sender + SessionLifecycle | ✅ | 同上 |
-| `story.data-bridge.menu.numeric-id-resolves-catalog-story` | Unity 数字剧情 ID 字符串必须解析为 Flutter 目录中的规范 storyId 和 unityStoryId，再发送唯一剧情的恢复对 | Service + fake Repository + recording Unity sender | ✅ | 同上 |
-| `story.data-bridge.menu.all-stories-publish-restore-pairs` | 菜单全量恢复时，目录中每个剧情均发送一组 `userProgress` / `restoreUnlockProgress`；用目录长度断言，避免新增剧情漏同步 | Service + fake Repository + recording Unity sender | ✅ | 同上 |
-| `story.data-bridge.entry.builds-session-guarded-bootstrap` | 活跃 session 构造的 `enterScene` 包含角色、场景、权限、Unity storyId 与检查点编码合同 | Service + fake Repository | ✅ | 同上 |
-| `story.data-bridge.entry.termination-returns-no-bootstrap` | 读取检查点期间 session 终止时，不得返回可发送的 `enterScene` bootstrap | Service + controllable fake Repository + SessionLifecycle | ✅ | 同上 |
-| `story.data-bridge.section-complete.saves-and-invalidates` | 章节完成保存到当前用户 Repository 后，失效正确的角色/剧情进度缓存 | Service + recording fake Repository | ✅ | 同上 |
-| `story.data-bridge.section-complete.invalid-input-suppresses-write` | 空章节 ID 不产生任何用户数据写入 | Service + recording fake Repository | ✅ | 同上 |
-| `story.data-bridge.section-complete.inactive-session-suppresses-write` | session 未激活时，即使章节 ID 合法也不得写入用户剧情进度 | Service + recording fake Repository + SessionLifecycle | ✅ | 同上 |
 
 <br>
 <br>
@@ -96,7 +83,66 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 | `story.bridge.config-ready-and-request-progress-publish-correct-scope` | Unity `configReady` 或 `requestUserProgress` 时，有活动剧情则始终推送该剧情进度；仅菜单态按请求的 `storyId` 推送，不混入其他剧情 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.progress-events-persist-and-invalidate-correctly` | `sectionComplete`、`checkpointReached`、`checkpointProgress`、`storyComplete` 分别保存本地进度/检查点、触发对应缓存失效，并在上传失败时保留本地可恢复状态 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.request-next-story-transitions-without-dropping-session` | Unity 请求下一剧情时，Flutter 按目录解析下一项、释放上一段剧情信号、同步新进度并发送新 `enterScene`；无下一项或未知当前项时不退出 Unity、不误改会话 | Service + fake Unity bridge + fake Repository + fake BLE 仲裁器 | ✅ | 同上 |
-| `story.screen.request-exit-pops-once-via-coordinator` | Unity `requestExit` 由常驻 coordinator 消费并完成剧情/BLE 清理，剧情页只响应 Flutter 退出事件并返回一次；页面销毁后不再重复 pop 或发送 `exitScene` | Widget + fake bridge + coordinator | ✅ | `test/features/story/presentation/story_screen_test.dart` |
-
 Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际画面为 ⏸️。
 
+<br>
+<br>
+
+### 3.2 通信数据服务 `StoryDataBridgeService`
+
+`StoryDataBridgeService` 只负责账号会话范围内的剧情数据读写和 Unity 数据 payload；不持有 Unity 入站订阅、页面可见性或蓝牙独占控制。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `story.data-bridge.progress.publishes-restore-pair` | 活跃账号同步单个剧情时，先刷新本地进度并按既有协议依次发送 `userProgress`、`restoreUnlockProgress`；检查点、章节完成集合和 JSON 解锁 payload 保持一致 | Service + fake Repository + recording Unity sender | ✅ | `test/features/story/application/story_data_bridge_service_test.dart` |
+| `story.data-bridge.session.inactive-suppresses-output` | 匿名或未激活 session 时，不发送任何账号进度消息，且不构造 `enterScene` bootstrap | Service + fake Repository + recording Unity sender | ✅ | 同上 |
+| `story.data-bridge.progress.sync-failure-publishes-local-restore` | 服务端进度刷新失败时，仍使用可读的本地检查点发送完整的进度/解锁恢复对；不伪造缓存失效 | Service + fake failing Repository + recording Unity sender | ✅ | 同上 |
+| `story.data-bridge.session.termination-blocks-pending-publish` | 服务端刷新尚未完成时 session 终止，旧账号 continuation 不得发送任一进度消息 | Service + controllable fake Repository + SessionLifecycle | ✅ | 同上 |
+| `story.data-bridge.session.termination-blocks-restore-after-progress` | `userProgress` 已开始发送后 session 终止，后续不得补发 `restoreUnlockProgress`，避免跨账号半套恢复数据 | Service + controllable Unity sender + SessionLifecycle | ✅ | 同上 |
+| `story.data-bridge.menu.numeric-id-resolves-catalog-story` | Unity 数字剧情 ID 字符串必须解析为 Flutter 目录中的规范 storyId 和 unityStoryId，再发送唯一剧情的恢复对 | Service + fake Repository + recording Unity sender | ✅ | 同上 |
+| `story.data-bridge.menu.all-stories-publish-restore-pairs` | 菜单全量恢复时，目录中每个剧情均发送一组 `userProgress` / `restoreUnlockProgress`；用目录长度断言，避免新增剧情漏同步 | Service + fake Repository + recording Unity sender | ✅ | 同上 |
+| `story.data-bridge.entry.builds-session-guarded-bootstrap` | 活跃 session 构造的 `enterScene` 包含角色、场景、权限、Unity storyId 与检查点编码合同 | Service + fake Repository | ✅ | 同上 |
+| `story.data-bridge.entry.termination-returns-no-bootstrap` | 读取检查点期间 session 终止时，不得返回可发送的 `enterScene` bootstrap | Service + controllable fake Repository + SessionLifecycle | ✅ | 同上 |
+| `story.data-bridge.section-complete.saves-and-invalidates` | 章节完成保存到当前用户 Repository 后，失效正确的角色/剧情进度缓存 | Service + recording fake Repository | ✅ | 同上 |
+| `story.data-bridge.section-complete.invalid-input-suppresses-write` | 空章节 ID 不产生任何用户数据写入 | Service + recording fake Repository | ✅ | 同上 |
+| `story.data-bridge.section-complete.inactive-session-suppresses-write` | session 未激活时，即使章节 ID 合法也不得写入用户剧情进度 | Service + recording fake Repository + SessionLifecycle | ✅ | 同上 |
+
+
+
+
+<br>
+<br>
+
+### 3.3 剧情控制租约 `StoryControlLeaseCoordinator`
+
+`StoryControlLeaseCoordinator` 是 app/session 常驻的蓝牙独占控制所有者；它用 token 与 session generation 隔离 visit 和账号，不依赖可重建的用户存储服务。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `story.control.provider.owns-session-lifetime-ble-handoff` | app-lifetime Provider 将租约的 enter/exit 回调接到 `SignalModeNotifier`；session terminating 时由同一常驻租约自动归还 BLE 控制 | Provider + fake SignalModeNotifier + SessionLifecycle | ✅ | `test/features/story/application/story_providers_test.dart` |
+| `story.control.app-root.creates-lease-coordinator-before-story-route` | 挂载真实 `OmaoApp`、剧情路由尚未创建时，app-root 必须创建控制租约 Provider；移除根部 watch 时测试失败 | App/Widget + fake SignalModeNotifier + mock Router | ✅ | 同上 |
+| `story.control.provider.storage-transition-preserves-active-lease` | 用户存储从 `AsyncLoading` 切换为可用时，已取得的控制租约对象、token 与 BLE 独占状态保持不变；不得发生额外 enter/exit 或 coordinator 重建 | Provider + controllable UserStorage + fake SignalModeNotifier + SessionLifecycle | ✅ | 同上 |
+| `story.control.request-exit.releases-durable-lease-after-service-recreation` | `UserStorage` 重建出没有私有剧情状态的新 service 后，Unity `requestExit` 仍先释放原 app-lifetime 租约；不得依赖新 service 的 `_storyControlActive` | Provider + controllable UserStorage + fake SignalModeNotifier + mock MethodChannel | ✅ | 同上 |
+| `story.control.request-exit.release-failure-still-cleans-up-and-returns` | BLE 底层 release 抛错时，`requestExit` 仍须完成旧 service 的协议收尾并通知 Flutter 页面返回；租约不得残留 | Sync coordinator + failing fake control port + fake StoryBridgeService dependencies | ✅ | 同上 |
+| `story.control.account-switch.old-termination-cannot-release-new-session-lease` | 真实 A→B `SessionLifecycle` 切号后，模拟迟到的 A 终止 continuation；其 generation 不得释放 B 新取得的控制租约 | Provider + fake SignalModeNotifier + SessionLifecycle | ✅ | 同上 |
+| `story.control.entry.failure-releases-acquired-lease` | 剧情页已 acquire 租约但 Unity 显示失败时，按 token 释放 BLE 控制并调用 Flutter 返回收尾；不得留下 entering 租约 | Widget + fake StoryBridgeService + fake control port + SessionLifecycle | ✅ | `test/features/story/presentation/story_screen_test.dart` |
+| `story.control.exit-paths.release-durable-lease` | Unity `requestExit` 与 Flutter 主动路由返回均释放 durable lease；前者不回发 `exitScene`，后者发送一次 `exitScene`，重复 Unity 退出不再触发额外释放或 pop | Widget + fake Unity bridge + fake control port + coordinator | ✅ | 同上 |
+| `story.control.entry.init-failure-releases-acquired-lease` | 已 acquire 租约后 `initUnityEngine` 失败，必须按 token 释放 BLE 控制并返回 Flutter；不得调用 `showUnity` 或遗留 entering 租约 | Widget + fake StoryBridgeService + fake control port + SessionLifecycle | ✅ | `test/features/story/presentation/story_screen_test.dart` |
+| `story.control.request-exit.service-cleanup-failure-still-returns` | `requestExit` 的旧 service 协议收尾抛错时，仍须通知 Flutter 页面返回；不得重新释放 lease 或让异常冒泡中断入站流 | Sync coordinator + fake failing StoryBridgeService dependencies + fake control port | ✅ | `test/features/story/application/story_providers_test.dart` |
+| `story.control.exit-race.flutter-route-and-unity-request-exit-is-idempotent` | Flutter 主动路由返回与 Unity `requestExit` 交错到达时，BLE 底层 exit 最多一次、页面最多返回一次，且不得重复发送 `exitScene` | Widget + fake Unity bridge + controllable control port + coordinator | ✅ | `test/features/story/presentation/story_screen_test.dart` |
+| `story.control.protocol.late-request-exit-does-not-release-new-account-lease` | A 已退出、B 已取得新租约时，携带 A visit/token 的迟到 Unity `requestExit` 不得释放 B；当前协议若未携带 visit/token，应明确标为原生/Unity 协议前置条件 | Flutter + Unity 协议集成测试（需可注入 visit/token） | ⏸️ | Unity 协议升级后：`test/features/story/application/story_providers_test.dart` |
+| `story.control.native-lifecycle.background-return-releases-or-preserves-lease-as-specified` | Android/iOS 的 Unity Activity `onPause/onStop`、系统回收与快速重入，验证租约、Unity visit、BLE 仲裁和 Flutter 页面状态符合定义的保留/释放策略 | Android/iOS 真机集成测试 + logcat/Xcode 生命周期证据 | ⏸️ | Android/iOS 原生测试与真机回归 |
+| `story.control.acquire.enters-exclusive-story-mode` | 活跃账号进入 Story 时创建带 session generation 的租约并只执行一次 BLE 独占 hand-off；同一 visit 重复 acquire 复用 token | Service + fake control port + SessionLifecycle | ✅ | `test/features/story/application/story_control_lease_coordinator_test.dart` |
+| `story.control.acquire.rejects-without-active-session` | 匿名或终止中账号不能取得 Story BLE 控制租约，也不得调用底层 enter 控制 | Service + fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.acquire.concurrent-reuses-single-lease` | 两个并发的同账号 acquire 只能执行一次底层 enter，并在 enter 尚未完成时最终返回同一 token | Service + controllable fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.visible.marking-preserves-current-token` | Unity 显示就绪只能将匹配 token 从 entering 标记为 active；错误 token 不得修改当前租约 | Service + fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.release.matching-token-exits-exclusive-story-mode` | Flutter 主动退出以匹配 token 释放租约并执行一次底层 BLE hand-off | Service + fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.release.entering-eventually-releases` | Unity 尚未显示、底层 enter 仍在进行时收到 Flutter 主动退出，请求须在 enter 完成后释放同一租约且只执行一次 exit | Service + controllable fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.release.stale-token-cannot-release-new-visit` | 旧 Unity visit 的迟到退出消息不得释放新 Story visit 的租约 | Service + fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.request-exit.releases-current-lease-idempotently` | 原生/Unity `requestExit` 按当前 durable lease 释放，不依赖可重建的 Story data service；重复消息只释放一次 | Service + fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.session-termination.releases-only-old-generation` | 仅被终止的账号 generation 可强制释放其 Story 租约，其他 generation 不受影响 | Service + fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.session-termination.auto-releases-active-lease` | `SessionLifecycle` 进入 terminating 时自动关闭当前 Story 租约和 BLE 控制 | Service + fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.session-termination-during-entering-releases-output` | 进入 Story 的异步 hand-off 尚未完成时账号终止，完成后仍须撤销输出且不得留下租约 | Service + controllable fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.enter.failure-clears-lease-and-recovers` | 底层 enter 抛错后不得遗留租约；后续新进入可重新取得租约，串行队列不被失败操作阻塞 | Service + failing/recoverable fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.exit.failure-clears-lease-and-recovers` | 底层 exit 抛错时租约须先被清除；后续进入或退出仍可执行，避免 BLE 状态错误与操作队列永久失败 | Service + failing/recoverable fake control port + SessionLifecycle | ✅ | 同上 |
+| `story.control.dispose.detaches-session-listener` | 常驻协调器销毁后取消对 `SessionLifecycle` 的订阅；后续 session terminating 不再触发已销毁实例的 BLE 回调 | Service + fake control port + SessionLifecycle | ✅ | 同上 |
