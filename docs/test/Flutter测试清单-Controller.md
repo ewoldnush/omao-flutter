@@ -608,6 +608,10 @@
 | `controller.configuration-repair.disabled-catalog-cleans-invalid-target-slots-without-touching-other-channel` | 禁用目录对账时只校验并替换目标频道槽位；跨频道引用被清理，另一频道数据与波形表不被隐式改写。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-repair.repairs-deleted-waveform-references-in-a-channel-outside-the-request-target` | 目录计划删除的波形若被非目标频道槽位引用，该频道自动纳入槽位处理，保证删除不会被 FK 阻断或残留失效引用。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-repair.updates-an-existing-official-row-in-place-and-keeps-its-slot-id` | 内容不一致但身份和频道正确的官方行原地更新，保留既有波形 ID 与常用槽引用。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.audits-unknown-persisted-enums-before-domain-mapping` | 原始用户库含未知 waveform `channel` 或 `kind` 时，先由行审计器清理坏波形及其槽位引用，再继续修复可解码数据；不得因 `byName` 映射抛错而整体失败。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.audits-unknown-persisted-slot-channel-by-id` | 原始槽位 `channel` 未知时按持久化槽位 ID 删除，不能依赖未知的 `(channel, page, index)`；合法波形及同频道合法槽位必须保留。 | Application service + 内存 Drift + 历史脏数据 | ✅ | 同上 |
+| `controller.configuration-repair.audit-deleted-waveform-restores-authority-defaults` | 行审计删除坏波形及其最后一个槽位后，`ensureAuthorityDefaultsWhenEmpty` 必须将该频道纳入规整并按 Authority 默认顺序补齐。 | Application service + 内存 Drift + 历史脏数据 | ✅ | 同上 |
+| `controller.configuration-repair.audit-cleanup-rolls-back-when-later-slot-planning-fails` | 审计已执行的槽位/波形删除若后续槽位规划失败，必须与其他修复写入一并回滚，不能留下半清理用户库。 | Application service + 内存 Drift + 历史脏数据 | ✅ | 同上 |
 | `controller.configuration-repair.fails-when-empty-and-keeps-transaction-unchanged` | `failWhenEmpty` 遇到无有效槽位频道抛出失败，事务回滚且既有频道配置保持不变。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-repair.explicit-reset-requires-authorization-before-opening-a-transaction` | `explicitResetToAuthorityDefaults` 未携带明确授权时在请求校验阶段拒绝，不能隐式重置用户配置。 | Application service | ✅ | 同上 |
 | `controller.configuration-repair.ensure-authority-defaults-when-empty-requires-an-authority` | `ensureAuthorityDefaultsWhenEmpty` 未携带已验证 Authority 时在请求校验阶段拒绝，禁止把 custom 或任意本地波形误用作官方默认布局。 | Application service | ✅ | 同上 |

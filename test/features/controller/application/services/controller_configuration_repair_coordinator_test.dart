@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show Value, Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart'
     hide FavoriteSlot, Waveform, WaveformKeyframe;
@@ -1069,6 +1069,231 @@ void main() {
       expect(summary.slotPlansByChannel[WaveformChannel.swing]!.slots, isEmpty);
     },
   );
+
+  test(
+    'controller.configuration-repair.audits-unknown-persisted-enums-before-domain-mapping',
+    () async {
+      final unknownKindId = await _insertHistorical(
+        database,
+        waveformKey: 'custom:unknown-kind',
+        kind: 'legacy',
+      );
+      final unknownChannelId = await _insertHistorical(
+        database,
+        waveformKey: 'custom:unknown-channel',
+        channel: 'pulse',
+      );
+      final validId = await _insert(
+        database,
+        _custom(id: 0, key: 'custom:valid', channel: WaveformChannel.vibration),
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'swing',
+          page: 0,
+          slotIndex: 0,
+          waveformId: unknownKindId,
+        ),
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'vibration',
+          page: 0,
+          slotIndex: 0,
+          waveformId: validId,
+        ),
+      );
+
+      final summary = await ControllerConfigurationRepairCoordinator(
+        database.db.controllerDao,
+      ).repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: false,
+          slotPolicy: ControllerConfigurationSlotPolicy.preserveIfPossible,
+          targetChannels: WaveformChannel.values.toSet(),
+        ),
+      );
+
+      expect(
+        await database.db.controllerDao.getWaveformById(unknownKindId),
+        isNull,
+      );
+      expect(
+        await database.db.controllerDao.getWaveformById(unknownChannelId),
+        isNull,
+      );
+      expect(
+        await database.db.controllerDao.getWaveformById(validId),
+        isNotNull,
+      );
+      expect(
+        await database.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        isEmpty,
+      );
+      expect(
+        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+          'vibration',
+        )).single.waveformId,
+        validId,
+      );
+      expect(summary.repairedChannels, WaveformChannel.values.toSet());
+    },
+  );
+
+  test(
+    'controller.configuration-repair.audits-unknown-persisted-slot-channel-by-id',
+    () async {
+      final waveformId = await _insert(
+        database,
+        _custom(
+          id: 0,
+          key: 'custom:referenced-by-rejected-slot',
+          channel: WaveformChannel.swing,
+        ),
+      );
+      final keptSlotWaveformId = await _insert(
+        database,
+        _custom(
+          id: 0,
+          key: 'custom:kept-slot',
+          channel: WaveformChannel.vibration,
+        ),
+      );
+      final rejectedSlotId = await _insertHistoricalSlot(
+        database,
+        channel: 'pulse',
+        waveformId: waveformId,
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'vibration',
+          page: 0,
+          slotIndex: 0,
+          waveformId: keptSlotWaveformId,
+        ),
+      );
+
+      await ControllerConfigurationRepairCoordinator(
+        database.db.controllerDao,
+      ).repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: false,
+          slotPolicy: ControllerConfigurationSlotPolicy.preserveIfPossible,
+          targetChannels: {WaveformChannel.swing},
+        ),
+      );
+
+      final rejectedSlot =
+          await database.db
+              .customSelect(
+                'SELECT id FROM favorite_slots WHERE id = ?',
+                variables: [Variable.withInt(rejectedSlotId)],
+              )
+              .getSingleOrNull();
+      expect(rejectedSlot, isNull);
+      expect(
+        await database.db.controllerDao.getWaveformById(waveformId),
+        isNotNull,
+      );
+      expect(
+        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+          'vibration',
+        )).single.waveformId,
+        keptSlotWaveformId,
+      );
+    },
+  );
+
+  test(
+    'controller.configuration-repair.audit-deleted-waveform-restores-authority-defaults',
+    () async {
+      final badId = await _insertHistorical(
+        database,
+        waveformKey: 'custom:unknown-kind',
+        kind: 'legacy',
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'swing',
+          page: 0,
+          slotIndex: 0,
+          waveformId: badId,
+        ),
+      );
+
+      final summary = await ControllerConfigurationRepairCoordinator(
+        database.db.controllerDao,
+      ).repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: true,
+          authority: _authority(),
+          slotPolicy:
+              ControllerConfigurationSlotPolicy
+                  .ensureAuthorityDefaultsWhenEmpty,
+          targetChannels: WaveformChannel.values.toSet(),
+          authorityDefaultWaveformKeysByChannel: const {
+            WaveformChannel.swing: ['official.swing.one'],
+            WaveformChannel.vibration: ['official.vibration.one'],
+          },
+        ),
+      );
+
+      expect(await database.db.controllerDao.getWaveformById(badId), isNull);
+      final swing = await database.db.controllerDao.getWaveformsByChannel(
+        'swing',
+      );
+      expect(
+        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+          'swing',
+        )).single.waveformId,
+        swing.single.waveform.id,
+      );
+      expect(
+        summary.usedAuthorityDefaultChannels,
+        WaveformChannel.values.toSet(),
+      );
+    },
+  );
+
+  test(
+    'controller.configuration-repair.audit-cleanup-rolls-back-when-later-slot-planning-fails',
+    () async {
+      final badId = await _insertHistorical(
+        database,
+        waveformKey: 'custom:unknown-kind',
+        kind: 'legacy',
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'swing',
+          page: 0,
+          slotIndex: 0,
+          waveformId: badId,
+        ),
+      );
+
+      await expectLater(
+        ControllerConfigurationRepairCoordinator(
+          database.db.controllerDao,
+        ).repairInTransaction(
+          ControllerConfigurationRepairRequest(
+            catalogReconciliation: false,
+            slotPolicy: ControllerConfigurationSlotPolicy.failWhenEmpty,
+            targetChannels: {WaveformChannel.swing},
+          ),
+        ),
+        throwsStateError,
+      );
+
+      expect(await database.db.controllerDao.getWaveformById(badId), isNotNull);
+      expect(
+        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+          'swing',
+        )).single.waveformId,
+        badId,
+      );
+    },
+  );
 }
 
 ValidOfficialCatalogSnapshot _authority({
@@ -1144,11 +1369,33 @@ Future<int> _insertHistorical(
   TestDatabase database, {
   required String waveformKey,
   String? officialKey,
+  String channel = 'swing',
+  String kind = 'custom',
 }) async {
   await database.db.customStatement('PRAGMA ignore_check_constraints = ON');
   try {
     await database.db.customStatement(
-      "INSERT INTO waveforms (waveform_key, name, channel, kind, official_key, content_revision, is_built_in) VALUES ('$waveformKey', 'historical', 'swing', 'custom', ${officialKey == null ? 'NULL' : "'$officialKey'"}, NULL, 0)",
+      "INSERT INTO waveforms (waveform_key, name, channel, kind, official_key, content_revision, is_built_in) VALUES ('$waveformKey', 'historical', '$channel', '$kind', ${officialKey == null ? 'NULL' : "'$officialKey'"}, NULL, 0)",
+    );
+    final row =
+        await database.db
+            .customSelect('SELECT last_insert_rowid() AS id')
+            .getSingle();
+    return row.read<int>('id');
+  } finally {
+    await database.db.customStatement('PRAGMA ignore_check_constraints = OFF');
+  }
+}
+
+Future<int> _insertHistoricalSlot(
+  TestDatabase database, {
+  required String channel,
+  required int waveformId,
+}) async {
+  await database.db.customStatement('PRAGMA ignore_check_constraints = ON');
+  try {
+    await database.db.customStatement(
+      "INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) VALUES ('$channel', 0, 0, $waveformId)",
     );
     final row =
         await database.db

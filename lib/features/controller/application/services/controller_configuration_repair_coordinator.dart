@@ -14,6 +14,8 @@ import '../../domain/services/custom_waveform_integrity_planner.dart';
 import '../../domain/services/official_catalog_diff_planner.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
 import '../../domain/services/official_identity_classifier.dart';
+import '../../domain/services/persisted_favorite_slot_row_auditor.dart';
+import '../../domain/services/persisted_waveform_row_auditor.dart';
 
 /// How an empty channel is handled after invalid favorite slots are removed.
 enum ControllerConfigurationSlotPolicy {
@@ -157,11 +159,17 @@ class ControllerConfigurationRepairCoordinator {
     FavoriteSlotValidator favoriteSlotValidator = const FavoriteSlotValidator(),
     FavoriteSlotNormalizer favoriteSlotNormalizer =
         const FavoriteSlotNormalizer(),
+    PersistedWaveformRowAuditor persistedWaveformRowAuditor =
+        const PersistedWaveformRowAuditor(),
+    PersistedFavoriteSlotRowAuditor persistedFavoriteSlotRowAuditor =
+        const PersistedFavoriteSlotRowAuditor(),
   }) : _identityClassifier = identityClassifier,
        _catalogDiffPlanner = catalogDiffPlanner,
        _customIntegrityPlanner = customIntegrityPlanner,
        _favoriteSlotValidator = favoriteSlotValidator,
        _favoriteSlotNormalizer = favoriteSlotNormalizer,
+       _persistedWaveformRowAuditor = persistedWaveformRowAuditor,
+       _persistedFavoriteSlotRowAuditor = persistedFavoriteSlotRowAuditor,
        _waveformTable = WaveformTableComponent(_dao),
        _slotPlanApplier = FavoriteSlotPlanApplier(_dao);
 
@@ -171,6 +179,8 @@ class ControllerConfigurationRepairCoordinator {
   final CustomWaveformIntegrityPlanner _customIntegrityPlanner;
   final FavoriteSlotValidator _favoriteSlotValidator;
   final FavoriteSlotNormalizer _favoriteSlotNormalizer;
+  final PersistedWaveformRowAuditor _persistedWaveformRowAuditor;
+  final PersistedFavoriteSlotRowAuditor _persistedFavoriteSlotRowAuditor;
   final WaveformTableComponent _waveformTable;
   final FavoriteSlotPlanApplier _slotPlanApplier;
 
@@ -181,8 +191,40 @@ class ControllerConfigurationRepairCoordinator {
   Future<ControllerConfigurationRepairSummary> _repair(
     ControllerConfigurationRepairRequest request,
   ) async {
-    final initialWaveforms = _mapWaveforms(await _dao.getAllWaveforms());
-    final initialSlots = _mapSlots(await _dao.getAllFavoriteSlots());
+    final persistedWaveformRows = await _dao.getAllWaveforms();
+    final persistedSlotRows = await _dao.getAllFavoriteSlots();
+    final waveformAudit = _persistedWaveformRowAuditor.audit(
+      _toPersistedWaveformRows(persistedWaveformRows),
+    );
+    final slotAudit = _persistedFavoriteSlotRowAuditor.audit(
+      _toPersistedFavoriteSlotRows(persistedSlotRows),
+    );
+    final auditedDeletedWaveformIds =
+        waveformAudit.rejectedPersistedWaveformIds;
+    final auditedDeletedSlotIds = slotAudit.rejectedPersistedSlotIds;
+    final auditAffectedChannels = _auditAffectedChannels(
+      persistedSlotRows: persistedSlotRows,
+      deletedWaveformIds: auditedDeletedWaveformIds,
+      rejectedSlotRows: slotAudit.rejectedRows,
+    );
+
+    // Decode failures must be removed before any enum conversion or catalog
+    // planning. A bad waveform can occupy a globally unique key; remove its
+    // slots first, then delete its waveform/keyframe rows.
+    await _dao.deleteFavoriteSlotsByIdsInTransaction(auditedDeletedSlotIds);
+    for (final waveformId in auditedDeletedWaveformIds) {
+      await _dao.deleteFavoriteSlotsForWaveform(waveformId);
+    }
+    if (auditedDeletedWaveformIds.isNotEmpty) {
+      await _waveformTable.applyInTransaction(
+        WaveformTablePlan(deleteWaveformIds: auditedDeletedWaveformIds),
+      );
+    }
+
+    final initialWaveforms = waveformAudit.decodedWaveforms;
+    final initialSlots = slotAudit.decodedSlots
+        .where((slot) => !auditedDeletedWaveformIds.contains(slot.waveformId))
+        .toList(growable: false);
     final localRows = _classifyLocalRows(request, initialWaveforms);
     final catalogPlan = _buildCatalogPlan(request, localRows, initialSlots);
 
@@ -246,6 +288,7 @@ class ControllerConfigurationRepairCoordinator {
       catalogPlan: catalogPlan,
       customIntegrityPlan: customIntegrityPlan,
       initialSlots: initialSlots,
+      auditAffectedChannels: auditAffectedChannels,
     );
     final slotPlans = _buildSlotPlans(
       request: request,
@@ -456,8 +499,10 @@ class ControllerConfigurationRepairCoordinator {
     required CatalogRepairPlan? catalogPlan,
     required CustomWaveformIntegrityPlan? customIntegrityPlan,
     required List<FavoriteSlot> initialSlots,
+    required Set<WaveformChannel> auditAffectedChannels,
   }) => {
     ...request.targetChannels,
+    ...auditAffectedChannels,
     if (catalogPlan != null)
       for (final candidate in catalogPlan.remapFavoriteSlotByKeyNChannel)
         candidate.channel,
@@ -626,17 +671,19 @@ class ControllerConfigurationRepairCoordinator {
   int _slotIndexForIndex(int index) =>
       index % _favoriteSlotNormalizer.slotsPerPage;
 
-  List<Waveform> _mapWaveforms(Iterable<WaveformWithKeyframes> rows) => [
-    for (final row in rows)
-      Waveform(
+  Iterable<PersistedWaveformRow> _toPersistedWaveformRows(
+    Iterable<WaveformWithKeyframes> rows,
+  ) sync* {
+    for (final row in rows) {
+      yield PersistedWaveformRow(
         id: row.waveform.id,
         waveformKey: row.waveform.waveformKey,
         name: row.waveform.name,
-        channel: WaveformChannel.values.byName(row.waveform.channel),
+        channel: row.waveform.channel,
         durationMs: row.waveform.durationMs,
         signalIntervalMs: row.waveform.signalIntervalMs,
         signalDelayMs: row.waveform.signalDelayMs,
-        kind: WaveformKind.values.byName(row.waveform.kind),
+        kind: row.waveform.kind,
         officialKey: row.waveform.officialKey,
         contentRevision: row.waveform.contentRevision,
         isBuiltIn: row.waveform.isBuiltIn,
@@ -646,18 +693,41 @@ class ControllerConfigurationRepairCoordinator {
           for (final keyframe in row.keyframes)
             WaveformKeyframe(timeMs: keyframe.timeMs, value: keyframe.value),
         ],
-      ),
-  ];
+      );
+    }
+  }
 
-  List<FavoriteSlot> _mapSlots(Iterable<db.FavoriteSlot> rows) => [
-    for (final slot in rows)
-      FavoriteSlot(
-        channel: WaveformChannel.values.byName(slot.channel),
-        page: slot.page,
-        index: slot.slotIndex,
-        waveformId: slot.waveformId,
-      ),
-  ];
+  Iterable<PersistedFavoriteSlotRow> _toPersistedFavoriteSlotRows(
+    Iterable<db.FavoriteSlot> rows,
+  ) sync* {
+    for (final row in rows) {
+      yield PersistedFavoriteSlotRow(
+        id: row.id,
+        channel: row.channel,
+        page: row.page,
+        index: row.slotIndex,
+        waveformId: row.waveformId,
+      );
+    }
+  }
+
+  Set<WaveformChannel> _auditAffectedChannels({
+    required Iterable<db.FavoriteSlot> persistedSlotRows,
+    required Set<int> deletedWaveformIds,
+    required Iterable<PersistedFavoriteSlotRowRejection> rejectedSlotRows,
+  }) => {
+    for (final row in persistedSlotRows)
+      if (deletedWaveformIds.contains(row.waveformId))
+        if (_tryParseChannel(row.channel) case final channel?) channel,
+    for (final rejection in rejectedSlotRows)
+      if (_tryParseChannel(rejection.row.channel) case final channel?) channel,
+  };
+
+  WaveformChannel? _tryParseChannel(String value) => switch (value) {
+    'swing' => WaveformChannel.swing,
+    'vibration' => WaveformChannel.vibration,
+    _ => null,
+  };
 
   void _validateCatalogState(OfficialCatalogStateWrite state) {
     if (state.source.trim().isEmpty ||
