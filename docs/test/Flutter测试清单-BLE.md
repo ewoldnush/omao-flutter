@@ -157,3 +157,12 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.hardware.adapter-off-and-permission-denied` | 蓝牙关闭、权限拒绝/撤销及恢复后，扫描给出可恢复错误，不残留扫描或连接会话 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
 
 
+### 3.2 蓝牙设备配置 `BleDeviceProfile`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.device-profile.legacy-dual-motor.preserves-endpoints-and-frame` | 旧双电机 Profile 必须暴露当前主服务、写入和通知特征 UUID，并将既有双通道信号编码为与当前五字节协议完全一致的 payload，防止引入 Profile 抽象后破坏已连接设备 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.single-motor.projects-vibration-input` | 单电机 Profile 默认取现有 `BleSignal.vibration` 作为唯一电机强度，完整透传来源、时长和延迟给注入的硬件帧 encoder，并返回该 encoder 生成的 payload | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.single-motor.projects-swing-input-and-clamps-level` | 配置为 `swing` 输入时，单电机 Profile 必须取 `BleSignal.swing`，并将越界强度限制在通用 0–100 范围后再交给硬件帧 encoder | Domain | ✅ | 同上 |
+
+
