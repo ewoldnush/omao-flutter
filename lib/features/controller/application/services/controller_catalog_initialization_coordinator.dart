@@ -24,6 +24,10 @@ enum ControllerCatalogInitializationFailureKind {
   staleSession,
 }
 
+/// Why an otherwise selected Authority cannot safely identify a catalog
+/// application. These checks are independent of waveform-content validation.
+enum ControllerCatalogAuthorityMetadataIssue { nonPositiveRevision, blankHash }
+
 sealed class ControllerCatalogInitializationOutcome {
   const ControllerCatalogInitializationOutcome();
 }
@@ -95,6 +99,13 @@ class ControllerCatalogInitializationCoordinator {
       );
     }
     final resolved = resolution as ResolvedOfficialCatalogAuthority;
+    final metadataIssues = _authorityMetadataIssues(resolved);
+    if (metadataIssues.isNotEmpty) {
+      return ControllerCatalogInitializationFailure(
+        kind: ControllerCatalogInitializationFailureKind.invalidAuthority,
+        diagnostics: metadataIssues,
+      );
+    }
     final validated = _snapshotValidator.validate(resolved.catalog);
     if (!request.lease.isCurrent) return _stale();
     if (validated is InvalidOfficialCatalogSnapshot) {
@@ -170,6 +181,15 @@ class ControllerCatalogInitializationCoordinator {
     }
     return Map.unmodifiable(defaults);
   }
+
+  List<ControllerCatalogAuthorityMetadataIssue> _authorityMetadataIssues(
+    ResolvedOfficialCatalogAuthority authority,
+  ) => [
+    if (authority.catalogRevision <= 0)
+      ControllerCatalogAuthorityMetadataIssue.nonPositiveRevision,
+    if (authority.catalogHash.trim().isEmpty)
+      ControllerCatalogAuthorityMetadataIssue.blankHash,
+  ];
 
   ControllerCatalogInitializationFailure _stale() =>
       ControllerCatalogInitializationFailure(
