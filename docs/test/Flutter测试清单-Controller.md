@@ -325,6 +325,7 @@
 | `controller.favorite-slot.plan.reconciliation-reports-each-discarded-candidate-reason` | 槽位频道、页/位置、波形缺失、波形频道与重复引用等每种清理路径都输出稳定诊断原因。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.request-rejects-duplicate-eligible-waveform-ids` | 最终可引用波形索引拒绝重复 ID，避免同一 ID 的频道元数据被静默覆盖。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.always-identifies-request-channel` | `applied`、编辑拒绝、最后槽位删除拒绝与最小槽位未解决等全部结果均携带请求频道；空 slots 时 Applier 也能确定唯一写入目标。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.reconciliation-applies-unified-waveform-slot-impacts-before-layout` | 官方/custom 汇总后的失效与同频道 remap 候选必须先作用于原槽位，再执行去重、连续位置规整；不可由任一波形 Planner 直接写槽位。 | Domain | ✅ | 同上 |
 
 <br>
 
@@ -410,6 +411,7 @@
 | `controller.favorite-slot-validation.retains-unaffected-valid-slots-in-input-order` | 混合有效、缺失引用、错频道及重复项时，仅无原因槽位进入 `validSlots`，并保持原始输入相对顺序。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot-validation.reports-all-independent-reasons-for-one-slot` | 单一槽位同时位置越界、引用缺失并参与重复组时，`reasons` 收集全部独立原因而非遇到首个错误即停止。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot-validation.flags-cross-channel-duplicate-waveform-globally` | 同一 `waveformId` 即使被不同频道槽位引用，也必须报告全局 `duplicateWaveform`；错频道参与者同时保留其频道不匹配原因。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot-validation.validates-the-final-normalized-plan-without-rewriting-it` | 对 Normalizer 已生成的 `FavoriteSlotPlan` 做最终引用/频道/位置校验，只返回有效性和 violations，不重新规整或改变计划。 | Domain | ✅ | 同上 |
 
 <br>
 
@@ -526,6 +528,16 @@
 | `controller.waveform-duplicate-resolution.rejects-an-unpersisted-discarded-waveform` | 每个待删 loser 都必须是正 ID 的持久化行；草稿/虚拟行不能进入删除或槽位失效计划。 | Domain | ✅ | 同上 |
 | `controller.waveform-duplicate-resolution.snapshots-input-and-returns-immutable-collections` | 输入槽位快照与输出删除/重定向/失效集合均不可被外部修改。 | Domain | ✅ | 同上 |
 
+<br>
+
+### 3.14 自定义波形完整性规划器 `CustomWaveformIntegrityPlanner`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.custom-waveform-integrity.deletes-content-invalid-custom-and-invalidates-slots` | 内容非法的 custom 波形进入删除计划；其常用槽引用进入统一失效候选，不直接生成最终槽位布局。 | Domain | ✅ | `test/features/controller/domain/services/custom_waveform_integrity_planner_test.dart` |
+| `controller.custom-waveform-integrity.resolves-duplicate-custom-with-same-channel-remap` | 同频道重复 custom 按统一 survivor 规则保留一行，删除 loser 并输出稳定 key 的槽位重定向候选。 | Domain | ✅ | 同上 |
+| `controller.custom-waveform-integrity.official-wins-display-name-conflict` | custom 与最终官方行重名时官方为 survivor，custom 删除；槽位重定向只使用官方稳定 key。 | Domain | ✅ | 同上 |
+
 
 <br>
 <br>
@@ -586,6 +598,7 @@
 | `controller.configuration-repair.transaction.rolls-back-on-mid-write-database-failure` | 波形更新、槽位整体替换或旧波形删除任一阶段发生 SQLite 故障时，所有频道的波形、关键帧、槽位及目录 state 都不得留下部分提交。 | Application service + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
 | `controller.configuration-repair.summary.reports-final-plans-and-authority-default-channels` | 成功结果准确反映 CatalogRepairPlan、最终 key→id、实际受影响频道、各频道最终槽位计划与仅真正使用 Authority 默认布局的频道；不把未改频道或失败路径报告为已修复。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-repair.empty-channel-restores-full-authority-default-layout-without-touching-valid-other-channel` | 一个频道清理后为空时按 Authority 顺序补齐 12 格；另一频道存在有效槽位时不得补满或写入。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-repair.custom-audit-deletes-invalid-custom-and-plans-slots-after-its-impact` | custom 审计删除不可播放波形后，Coordinator 必须将其槽位影响与其他候选合并，再生成该频道唯一最终槽位计划并安全删除波形。 | Application service + 内存 Drift | ✅ | 同上 |
 
 <br>
 

@@ -115,6 +115,7 @@ class ControllerCatalogInitializationCoordinator {
       repairSummary = await _repairCoordinator.repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
+          customIntegrityAudit: true,
           authority: validated,
           slotPolicy:
               ControllerConfigurationSlotPolicy

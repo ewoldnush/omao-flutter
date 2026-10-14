@@ -1025,6 +1025,50 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'controller.configuration-repair.custom-audit-deletes-invalid-custom-and-plans-slots-after-its-impact',
+    () async {
+      final invalidCustomId = await _insert(
+        database,
+        _custom(
+          id: 0,
+          key: 'custom:invalid',
+          channel: WaveformChannel.swing,
+        ).copyWith(name: ' '),
+      );
+      await database.db.controllerDao.upsertFavoriteSlot(
+        FavoriteSlotsCompanion.insert(
+          channel: 'swing',
+          page: 0,
+          slotIndex: 0,
+          waveformId: invalidCustomId,
+        ),
+      );
+
+      final summary = await ControllerConfigurationRepairCoordinator(
+        database.db.controllerDao,
+      ).repairInTransaction(
+        ControllerConfigurationRepairRequest(
+          catalogReconciliation: false,
+          customIntegrityAudit: true,
+          slotPolicy: ControllerConfigurationSlotPolicy.preserveIfPossible,
+          targetChannels: {WaveformChannel.swing},
+        ),
+      );
+
+      expect(
+        await database.db.controllerDao.getWaveformById(invalidCustomId),
+        isNull,
+      );
+      expect(
+        await database.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        isEmpty,
+      );
+      expect(summary.customIntegrityPlan!.deleteWaveformIds, {invalidCustomId});
+      expect(summary.slotPlansByChannel[WaveformChannel.swing]!.slots, isEmpty);
+    },
+  );
 }
 
 ValidOfficialCatalogSnapshot _authority({

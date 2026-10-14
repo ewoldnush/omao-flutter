@@ -10,6 +10,7 @@ import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/services/favorite_slot_normalizer.dart';
 import '../../domain/services/favorite_slot_validator.dart';
+import '../../domain/services/custom_waveform_integrity_planner.dart';
 import '../../domain/services/official_catalog_diff_planner.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
 import '../../domain/services/official_identity_classifier.dart';
@@ -45,6 +46,7 @@ class ControllerConfigurationRepairRequest {
     required this.slotPolicy,
     required Set<WaveformChannel> targetChannels,
     this.authority,
+    this.customIntegrityAudit = false,
     Map<WaveformChannel, List<String>> authorityDefaultWaveformKeysByChannel =
         const {},
     Map<String, String> legacyOfficialKeyAliases = const {},
@@ -99,6 +101,7 @@ class ControllerConfigurationRepairRequest {
 
   final bool catalogReconciliation;
   final ValidOfficialCatalogSnapshot? authority;
+  final bool customIntegrityAudit;
   final ControllerConfigurationSlotPolicy slotPolicy;
   final Set<WaveformChannel> targetChannels;
 
@@ -116,6 +119,7 @@ class ControllerConfigurationRepairRequest {
 class ControllerConfigurationRepairSummary {
   ControllerConfigurationRepairSummary({
     required this.catalogPlan,
+    required this.customIntegrityPlan,
     required Map<String, int> waveformIdsByKey,
     required Map<WaveformChannel, FavoriteSlotPlan> slotPlansByChannel,
     required Set<WaveformChannel> repairedChannels,
@@ -129,6 +133,7 @@ class ControllerConfigurationRepairSummary {
        );
 
   final CatalogRepairPlan? catalogPlan;
+  final CustomWaveformIntegrityPlan? customIntegrityPlan;
   final Map<String, int> waveformIdsByKey;
   final Map<WaveformChannel, FavoriteSlotPlan> slotPlansByChannel;
   final Set<WaveformChannel> repairedChannels;
@@ -147,11 +152,14 @@ class ControllerConfigurationRepairCoordinator {
         const OfficialIdentityClassifier(),
     OfficialCatalogDiffPlanner catalogDiffPlanner =
         const OfficialCatalogDiffPlanner(),
+    CustomWaveformIntegrityPlanner customIntegrityPlanner =
+        const CustomWaveformIntegrityPlanner(),
     FavoriteSlotValidator favoriteSlotValidator = const FavoriteSlotValidator(),
     FavoriteSlotNormalizer favoriteSlotNormalizer =
         const FavoriteSlotNormalizer(),
   }) : _identityClassifier = identityClassifier,
        _catalogDiffPlanner = catalogDiffPlanner,
+       _customIntegrityPlanner = customIntegrityPlanner,
        _favoriteSlotValidator = favoriteSlotValidator,
        _favoriteSlotNormalizer = favoriteSlotNormalizer,
        _waveformTable = WaveformTableComponent(_dao),
@@ -160,6 +168,7 @@ class ControllerConfigurationRepairCoordinator {
   final ControllerDao _dao;
   final OfficialIdentityClassifier _identityClassifier;
   final OfficialCatalogDiffPlanner _catalogDiffPlanner;
+  final CustomWaveformIntegrityPlanner _customIntegrityPlanner;
   final FavoriteSlotValidator _favoriteSlotValidator;
   final FavoriteSlotNormalizer _favoriteSlotNormalizer;
   final WaveformTableComponent _waveformTable;
@@ -174,11 +183,8 @@ class ControllerConfigurationRepairCoordinator {
   ) async {
     final initialWaveforms = _mapWaveforms(await _dao.getAllWaveforms());
     final initialSlots = _mapSlots(await _dao.getAllFavoriteSlots());
-    final catalogPlan = _buildCatalogPlan(
-      request,
-      initialWaveforms,
-      initialSlots,
-    );
+    final localRows = _classifyLocalRows(request, initialWaveforms);
+    final catalogPlan = _buildCatalogPlan(request, localRows, initialSlots);
 
     // An incorrectly-channelled row can keep the Authority waveform_key
     // occupied. Its slots must be removed before deleting it, otherwise the
@@ -212,32 +218,50 @@ class ControllerConfigurationRepairCoordinator {
       WaveformTablePlan(upserts: upserts),
     );
 
-    final finalWaveforms = _finalWaveforms(
+    final waveformsAfterOfficial = _finalWaveforms(
       initialWaveforms: initialWaveforms,
       catalogPlan: catalogPlan,
       preInsertDeletes: preInsertDeletes,
       upsertIdsByKey: writeResult.idsByWaveformKey,
     );
+    final customIntegrityPlan = _buildCustomIntegrityPlan(
+      request: request,
+      localRows: localRows,
+      officialWaveforms: waveformsAfterOfficial.where(
+        (waveform) => waveform.effectiveKind == WaveformKind.official,
+      ),
+      slots: initialSlots,
+    );
+    final finalWaveforms = [
+      for (final waveform in waveformsAfterOfficial)
+        if (!(customIntegrityPlan?.deleteWaveformIds.contains(waveform.id) ??
+            false))
+          waveform,
+    ];
     final finalIdsByKey = {
       for (final waveform in finalWaveforms) waveform.waveformKey: waveform.id,
     };
-    final candidateSlots = _candidateSlotsAfterCatalogPlan(
-      initialSlots,
-      catalogPlan,
-      preInsertDeletes,
-      finalIdsByKey,
-    );
     final affectedChannels = _affectedChannels(
       request: request,
       catalogPlan: catalogPlan,
+      customIntegrityPlan: customIntegrityPlan,
       initialSlots: initialSlots,
     );
     final slotPlans = _buildSlotPlans(
       request: request,
       channels: affectedChannels,
       finalWaveforms: finalWaveforms,
-      candidateSlots: candidateSlots,
       finalIdsByKey: finalIdsByKey,
+      initialSlots: initialSlots,
+      invalidatedWaveformIds: {
+        ...?catalogPlan?.deleteFavoriteSlotById,
+        ...?customIntegrityPlan?.invalidateFavoriteSlotByWaveformId,
+        ...preInsertDeletes,
+      },
+      remapCandidates: [
+        ...?catalogPlan?.remapFavoriteSlotByKeyNChannel,
+        ...?customIntegrityPlan?.remapFavoriteSlotCandidates,
+      ],
     );
     final slotPlansToApply = {
       for (final entry in slotPlans.entries)
@@ -246,8 +270,10 @@ class ControllerConfigurationRepairCoordinator {
     };
     await _slotPlanApplier.applyAllInTransaction(slotPlansToApply.values);
 
-    final remainingDeletes = (catalogPlan?.deleteWaveformIds ?? const <int>{})
-        .difference(preInsertDeletes);
+    final remainingDeletes = {
+      ...?catalogPlan?.deleteWaveformIds,
+      ...?customIntegrityPlan?.deleteWaveformIds,
+    }.difference(preInsertDeletes);
     if (remainingDeletes.isNotEmpty) {
       await _waveformTable.applyInTransaction(
         WaveformTablePlan(deleteWaveformIds: remainingDeletes),
@@ -271,6 +297,7 @@ class ControllerConfigurationRepairCoordinator {
     }
     return ControllerConfigurationRepairSummary(
       catalogPlan: catalogPlan,
+      customIntegrityPlan: customIntegrityPlan,
       waveformIdsByKey: finalIdsByKey,
       slotPlansByChannel: slotPlans,
       repairedChannels: slotPlans.keys.toSet(),
@@ -282,28 +309,55 @@ class ControllerConfigurationRepairCoordinator {
     );
   }
 
-  CatalogRepairPlan? _buildCatalogPlan(
+  List<OfficialCatalogLocalRow> _classifyLocalRows(
     ControllerConfigurationRepairRequest request,
     List<Waveform> waveforms,
-    List<FavoriteSlot> slots,
   ) {
-    if (!request.catalogReconciliation) return null;
-    final authority = request.authority!.snapshot;
-    final localRows = [
+    final authorityByKey =
+        request.authority?.snapshot.authorityByKey ??
+        const <String, Waveform>{};
+    return [
       for (final waveform in waveforms)
         OfficialCatalogLocalRow(
           waveform: waveform,
           identity: _identityClassifier.classify(
             waveform: waveform,
-            authorityByKey: authority.authorityByKey,
+            authorityByKey: authorityByKey,
             legacyOfficialKeyAliases: request.legacyOfficialKeyAliases,
           ),
         ),
     ];
+  }
+
+  CatalogRepairPlan? _buildCatalogPlan(
+    ControllerConfigurationRepairRequest request,
+    List<OfficialCatalogLocalRow> localRows,
+    List<FavoriteSlot> slots,
+  ) {
+    if (!request.catalogReconciliation) return null;
+    final authority = request.authority!.snapshot;
     return _catalogDiffPlanner.plan(
       authority: authority.waveforms,
       localRows: localRows,
       favoriteSlots: slots,
+    );
+  }
+
+  CustomWaveformIntegrityPlan? _buildCustomIntegrityPlan({
+    required ControllerConfigurationRepairRequest request,
+    required List<OfficialCatalogLocalRow> localRows,
+    required Iterable<Waveform> officialWaveforms,
+    required Iterable<FavoriteSlot> slots,
+  }) {
+    if (!request.customIntegrityAudit) return null;
+    return _customIntegrityPlanner.plan(
+      CustomWaveformIntegrityPlanningRequest(
+        localCustomWaveforms: localRows
+            .where((row) => row.identity.kind == OfficialIdentityKind.custom)
+            .map((row) => row.waveform),
+        finalOfficialWaveforms: officialWaveforms,
+        favoriteSlots: slots,
+      ),
     );
   }
 
@@ -397,32 +451,10 @@ class ControllerConfigurationRepairCoordinator {
     return List.unmodifiable(finalRows);
   }
 
-  List<FavoriteSlot> _candidateSlotsAfterCatalogPlan(
-    List<FavoriteSlot> initialSlots,
-    CatalogRepairPlan? plan,
-    Set<int> preInsertDeletes,
-    Map<String, int> finalIdsByKey,
-  ) {
-    if (plan == null) return initialSlots;
-    final remapBySourceAndChannel = {
-      for (final candidate in plan.remapFavoriteSlotByKeyNChannel)
-        (candidate.sourceWaveformId, candidate.channel): candidate,
-    };
-    final deleted = {...plan.deleteFavoriteSlotById, ...preInsertDeletes};
-    return [
-      for (final slot in initialSlots)
-        if (!preInsertDeletes.contains(slot.waveformId))
-          if (remapBySourceAndChannel[(slot.waveformId, slot.channel)]
-              case final remap?)
-            slot.copyWith(waveformId: finalIdsByKey[remap.targetWaveformKey]!)
-          else if (!deleted.contains(slot.waveformId))
-            slot,
-    ];
-  }
-
   Set<WaveformChannel> _affectedChannels({
     required ControllerConfigurationRepairRequest request,
     required CatalogRepairPlan? catalogPlan,
+    required CustomWaveformIntegrityPlan? customIntegrityPlan,
     required List<FavoriteSlot> initialSlots,
   }) => {
     ...request.targetChannels,
@@ -433,14 +465,25 @@ class ControllerConfigurationRepairCoordinator {
       for (final slot in initialSlots)
         if (catalogPlan.deleteFavoriteSlotById.contains(slot.waveformId))
           slot.channel,
+    if (customIntegrityPlan != null)
+      for (final candidate in customIntegrityPlan.remapFavoriteSlotCandidates)
+        candidate.channel,
+    if (customIntegrityPlan != null)
+      for (final slot in initialSlots)
+        if (customIntegrityPlan.invalidateFavoriteSlotByWaveformId.contains(
+          slot.waveformId,
+        ))
+          slot.channel,
   };
 
   Map<WaveformChannel, FavoriteSlotPlan> _buildSlotPlans({
     required ControllerConfigurationRepairRequest request,
     required Set<WaveformChannel> channels,
     required List<Waveform> finalWaveforms,
-    required List<FavoriteSlot> candidateSlots,
     required Map<String, int> finalIdsByKey,
+    required List<FavoriteSlot> initialSlots,
+    required Set<int> invalidatedWaveformIds,
+    required Iterable<FavoriteSlotRemapCandidate> remapCandidates,
   }) {
     final eligible = [
       for (final waveform in finalWaveforms)
@@ -450,38 +493,42 @@ class ControllerConfigurationRepairCoordinator {
           channel: waveform.channel,
         ),
     ];
-    final validation = _favoriteSlotValidator.validate(
-      FavoriteSlotValidationRequest(
-        candidateSlots: candidateSlots,
-        eligibleWaveforms: eligible,
-        pageCount: _favoriteSlotNormalizer.pageCount,
-        slotsPerPage: _favoriteSlotNormalizer.slotsPerPage,
-      ),
-    );
-    final validByChannel = {
-      for (final channel in WaveformChannel.values)
-        channel: validation.validSlots
-            .where((slot) => slot.channel == channel)
-            .toList(growable: false),
-    };
-    return {
+    final plans = {
       for (final channel in channels)
         channel: _planChannelSlots(
           request: request,
           channel: channel,
           eligible: eligible,
-          validSlots: validByChannel[channel] ?? const [],
+          candidateSlots: initialSlots,
+          invalidatedWaveformIds: invalidatedWaveformIds,
+          remapCandidates: remapCandidates,
           finalWaveforms: finalWaveforms,
           finalIdsByKey: finalIdsByKey,
         ),
     };
+    for (final plan in plans.values) {
+      final validation = _favoriteSlotValidator.validatePlan(
+        FavoriteSlotPlanValidationRequest(
+          plan: plan,
+          eligibleWaveforms: eligible,
+          pageCount: _favoriteSlotNormalizer.pageCount,
+          slotsPerPage: _favoriteSlotNormalizer.slotsPerPage,
+        ),
+      );
+      if (!validation.isValid) {
+        throw StateError('Calculated favorite slot plan is invalid');
+      }
+    }
+    return plans;
   }
 
   FavoriteSlotPlan _planChannelSlots({
     required ControllerConfigurationRepairRequest request,
     required WaveformChannel channel,
     required List<FavoriteSlotEligibleWaveform> eligible,
-    required List<FavoriteSlot> validSlots,
+    required List<FavoriteSlot> candidateSlots,
+    required Set<int> invalidatedWaveformIds,
+    required Iterable<FavoriteSlotRemapCandidate> remapCandidates,
     required List<Waveform> finalWaveforms,
     required Map<String, int> finalIdsByKey,
   }) {
@@ -512,6 +559,8 @@ class ControllerConfigurationRepairCoordinator {
           channel: channel,
           eligibleWaveforms: eligible,
           candidateSlots: defaults,
+          invalidatedWaveformIds: invalidatedWaveformIds,
+          remapCandidates: remapCandidates,
           emptyResolution: const FavoriteSlotFailWhenEmpty(),
         ),
       );
@@ -525,7 +574,9 @@ class ControllerConfigurationRepairCoordinator {
       FavoriteSlotReconciliationRequest(
         channel: channel,
         eligibleWaveforms: eligible,
-        candidateSlots: validSlots,
+        candidateSlots: candidateSlots,
+        invalidatedWaveformIds: invalidatedWaveformIds,
+        remapCandidates: remapCandidates,
         emptyResolution: emptyResolution,
       ),
     );

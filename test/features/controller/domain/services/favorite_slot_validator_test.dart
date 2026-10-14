@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/favorite_slot_normalizer.dart';
 import 'package:omao_app/features/controller/domain/services/favorite_slot_validator.dart';
 
 void main() {
@@ -244,6 +245,27 @@ void main() {
         () => _request(eligibleWaveforms: _eligible(1, 1)),
         throwsArgumentError,
       );
+    });
+
+    test('validates-the-final-normalized-plan-without-rewriting-it', () {
+      final plan = FavoriteSlotPlan(
+        channel: WaveformChannel.swing,
+        slots: [_slot(waveformId: 1)],
+        outcome: FavoriteSlotPlanOutcome.applied,
+      );
+
+      final result = validator.validatePlan(
+        FavoriteSlotPlanValidationRequest(
+          plan: plan,
+          eligibleWaveforms: _eligible(1),
+          pageCount: 3,
+          slotsPerPage: 4,
+        ),
+      );
+
+      expect(result.isValid, isTrue);
+      expect(result.plan, same(plan));
+      expect(result.violations, isEmpty);
     });
   });
 }
