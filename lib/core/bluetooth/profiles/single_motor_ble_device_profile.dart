@@ -1,26 +1,18 @@
 import 'dart:typed_data';
 
 import '../ble_device_profile.dart';
-import '../models/ble_signal.dart';
-
-/// Chooses which existing logical signal field drives a single-motor device.
-///
-/// This mapping is deliberately kept in the BLE profile while existing
-/// controller, resonance, and story producers continue to emit [BleSignal].
-enum SingleMotorSignalInput { swing, vibration }
+import '../models/device_signal.dart';
 
 /// The normalized command supplied to a single-motor protocol encoder.
 class SingleMotorBleCommand {
   const SingleMotorBleCommand({
     required this.level,
-    required this.source,
     this.durationMs,
     this.delayMs,
   });
 
   /// Motor strength normalized to the shared 0-100 range.
   final int level;
-  final SignalSource source;
   final int? durationMs;
   final int? delayMs;
 }
@@ -32,37 +24,45 @@ class SingleMotorBleCommand {
 typedef SingleMotorBleCommandEncoder =
     Uint8List Function(SingleMotorBleCommand command);
 
+/// Configuration for a single-motor profile using the generic model metadata.
+class SingleMotorBleDeviceProfileConfig {
+  const SingleMotorBleDeviceProfileConfig({
+    required this.profile,
+    this.input = DeviceSignalOutput.vibration,
+  });
+
+  final BleDeviceProfileConfig profile;
+  final DeviceSignalOutput input;
+}
+
 /// Profile shell for a single-motor BLE peripheral.
 ///
 /// This class is not registered in scanning, connection, or sending yet, so
-/// constructing it cannot affect the current dual-motor runtime path.
+/// constructing it cannot affect the current dual-motor runtime path. The
+/// selected [input] is a logical output, not a physical protocol field.
 class SingleMotorBleDeviceProfile implements BleDeviceProfile {
   const SingleMotorBleDeviceProfile({
-    required this.id,
-    required this.signalEndpoints,
+    required this.singleMotorConfiguration,
     required this.commandEncoder,
-    this.input = SingleMotorSignalInput.vibration,
   });
 
   @override
-  final String id;
+  BleDeviceProfileConfig get configuration => singleMotorConfiguration.profile;
 
   @override
-  final BleSignalEndpoints signalEndpoints;
+  String get id => configuration.id;
 
+  @override
+  BleSignalEndpoints get signalEndpoints => configuration.signalEndpoints;
+
+  final SingleMotorBleDeviceProfileConfig singleMotorConfiguration;
   final SingleMotorBleCommandEncoder commandEncoder;
-  final SingleMotorSignalInput input;
 
   @override
-  Uint8List encodeSignal(BleSignal signal) {
-    final rawLevel = switch (input) {
-      SingleMotorSignalInput.swing => signal.swing,
-      SingleMotorSignalInput.vibration => signal.vibration,
-    };
+  Uint8List encode(DeviceSignal signal) {
     return commandEncoder(
       SingleMotorBleCommand(
-        level: rawLevel.clamp(0, 100),
-        source: signal.source,
+        level: signal.levelOf(singleMotorConfiguration.input),
         durationMs: signal.durationMs,
         delayMs: signal.delayMs,
       ),

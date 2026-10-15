@@ -161,8 +161,23 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `core.bluetooth.device-profile.legacy-dual-motor.preserves-endpoints-and-frame` | 旧双电机 Profile 必须暴露当前主服务、写入和通知特征 UUID，并将既有双通道信号编码为与当前五字节协议完全一致的 payload，防止引入 Profile 抽象后破坏已连接设备 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
-| `core.bluetooth.device-profile.single-motor.projects-vibration-input` | 单电机 Profile 默认取现有 `BleSignal.vibration` 作为唯一电机强度，完整透传来源、时长和延迟给注入的硬件帧 encoder，并返回该 encoder 生成的 payload | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.single-motor.projects-swing-input-and-clamps-level` | 配置为 `swing` 输入时，单电机 Profile 必须取 `BleSignal.swing`，并将越界强度限制在通用 0–100 范围后再交给硬件帧 encoder | Domain | ✅ | 同上 |
-
-
+| `core.bluetooth.device-signal.missing-output.defaults-to-idle` | `DeviceSignal` 未声明的逻辑输出必须读取为 0，确保单电机或部分通道 profile 不会因缺失字段发送残留强度 | Domain | ✅ | `test/core/bluetooth/device_signal_test.dart` |
+| `core.bluetooth.device-signal.levels.normalizes-to-common-range` | `DeviceSignal` 中任意越界强度在 Profile 读取前统一限制到 0–100，避免设备 encoder 各自重复处理通用输入边界 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-output-encoder.legacy-profile.returns-transport-ready-output` | 输出边界组件必须以指定 Profile 编码 `DeviceSignal`，并同时返回 Profile 标识、目标写特征和旧协议基线 payload，供未来 sender 直接写入而无需理解协议细节 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_output_encoder_test.dart` |
+| `core.bluetooth.device-output-encoder.custom-profile.uses-configured-identity-and-write-endpoint` | 为同一编码器替换另一份型号配置后，输出必须使用该配置的 Profile ID 与写特征，同时保持该协议 codec 的 payload 规则；防止配置只停留在元数据而 sender 仍写向旧端点 | 输出契约 / Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.legacy-dual-motor.preserves-endpoints-and-frame` | 旧双电机 Profile 必须从型号配置暴露当前型号名、名称前缀、厂商 ID、主服务/写入/通知特征 UUID，并将既有双通道信号编码为与当前五字节协议完全一致的 payload，防止引入 Profile 抽象后破坏已连接设备 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.gatt-semantics.resolves-roles-and-signal-endpoints` | 旧双电机 Profile 必须将控制写入、电量、剩余时间与双电机震动类型等关键 GATT 语义角色集中声明；角色可按 service/characteristic UUID 反查，信号端点优先由显式 `signalNotify`、否则由支持 notify 的 `signalWrite` 推导 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.gatt-semantics.rejects-service-mismatch` | 特征 UUID 即使匹配，若实际 service UUID 与角色定义不符，`roleFor` 必须返回空；防止不同服务中同 UUID 的特征被错误映射为设备状态或控制端点 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.gatt-semantics.prefers-explicit-signal-notify` | 旧式配置同时声明独立 `signalNotify` 与带 notify 属性的 `signalWrite` 时，兼容视图必须优先返回独立通知特征；未声明独立角色时才回退使用 `signalWrite` | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.gatt-semantics.rejects-invalid-signal-write-definition` | Profile 未声明可写且带 service UUID 的 `signalWrite` 角色时必须拒绝构造，防止错误配置在未来接线后写向未知特征 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.gatt-semantics.isolated-from-input-mutation` | 调用方后续修改原始角色 Map 或操作集合时，Profile 已冻结的 GATT 映射不得变化，也不得通过公开配置修改 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.variant-configuration.exposes-identity-and-endpoints` | 双电机 Profile 使用另一型号配置时，`id`、型号名与三个信号端点必须全部由配置导出，且不得回退到 legacy 常量；证明同一 codec 可安全复用给多个型号 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.match-rule.retains-identification-constraints` | 配置中的名称前缀、厂商 ID、厂商数据前缀、必需服务 UUID 与特征读取期望值必须完整保留并可供 resolver 使用；覆盖当前尚未在 legacy 型号中出现的可选识别约束 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.configuration.isolated-from-input-mutation` | 调用方在创建配置后修改原始规则列表或期望字节列表时，已创建 Profile 的型号识别条件不得变化；若配置承诺不可变，必须防止可变集合从构造函数泄漏 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.single-motor.projects-vibration-input` | 单电机 Profile 必须从配置读取型号 ID、型号名、端点与默认 `DeviceSignalOutput.vibration` 输入，完整透传时长和延迟给注入的硬件帧 encoder，并返回该 encoder 生成的 payload | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.single-motor.projects-swing-input-and-clamps-level` | 配置为 `swing` 输入时，单电机 Profile 必须取 `DeviceSignalOutput.swing`；通用 0–100 限幅由 `DeviceSignal` 完成后再交给硬件帧 encoder | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.resolver.matches-and-validates-model` | Profile resolver 必须按名称/厂商/服务筛选候选型号，并在声明读取校验时仅接受期望字节完全匹配的设备；不匹配时不给出可发送 Profile | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.mio-profile-configuration.maps-documented-services-and-characteristics` | OMAO-MIO 配置必须映射协议表中的关键服务与特征：`F222` 为震动类型、`F320` 为可写控制特征、`F241` 为剩余时间和 `F260` 的读写通知属性 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
+| `core.bluetooth.mio-profile-configuration.uses-model-number-for-identification-not-legacy-vibration-type` | OMAO-MIO 必须通过 `2A24 = SL261CLWWST` 校验型号，声明协议要求的服务集合；不得把旧型号的 `F221` 误识别为该设备的震动类型；只读 `F220` 不能作为通知端点，控制特征 `F320` 的 notify 属性才可构成信号通知端点 | Domain | ✅ | 同上 |
+| `core.bluetooth.mio-profile-configuration.covers-complete-documented-gatt-contract` | 必须逐项校验《蓝牙协议260923》定义的 180A、180F、1800、F000、F001、F004、F005、F006 服务下全部角色、特征 UUID 与 read/notify/write 属性，防止未抽查的设备信息、出厂校验、待机设置或重置特征发生漂移 | Domain | ✅ | 同上 |
+| `core.bluetooth.one-profile-configuration.covers-complete-documented-gatt-contract` | 必须逐项校验 OMAO One 协议表定义的全部标准及 F000–F006 自定义特征的角色、服务 UUID 与访问属性；特别确认双电机为 `F221`、而非 MIO 的 `F222` | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |

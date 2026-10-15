@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/profiles/single_motor_ble_device_profile.dart';
 
@@ -12,6 +12,13 @@ void main() {
       final profile = LegacyDualMotorBleDeviceProfile();
 
       expect(profile.id, LegacyDualMotorBleDeviceProfile.profileId);
+      expect(profile.configuration.modelName, 'OMAO Legacy Dual Motor');
+      expect(profile.configuration.matchRule.namePrefixes, [
+        'OMAO',
+        'ETOUCH',
+        '744',
+      ]);
+      expect(profile.configuration.matchRule.manufacturerId, 511);
       expect(
         profile.signalEndpoints.serviceUuid,
         '0000F004-0000-1000-8000-00805F9B34FB',
@@ -22,27 +29,270 @@ void main() {
       );
       expect(
         profile.signalEndpoints.notifyCharacteristicUuid,
-        '0000F220-0000-1000-8000-00805F9B34FB',
+        '0000F320-0000-1000-8000-00805F9B34FB',
       );
       expect(
-        profile.encodeSignal(
-          const BleSignal(
-            swing: 26,
-            vibration: 58,
-            source: SignalSource.preset,
+        profile.encode(
+          DeviceSignal(
+            levels: const {
+              DeviceSignalOutput.swing: 26,
+              DeviceSignalOutput.vibration: 58,
+            },
           ),
         ),
         Uint8List.fromList([26, 58, 0, 200, 0]),
       );
     });
 
-    test('single-motor.projects-vibration-input', () {
-      SingleMotorBleCommand? received;
-      final profile = SingleMotorBleDeviceProfile(
-        id: 'omao.single-motor.pending-protocol',
+    test('gatt-semantics.resolves-roles-and-signal-endpoints', () {
+      final configuration = LegacyDualMotorBleDeviceProfile.legacyConfiguration;
+
+      expect(
+        configuration
+            .characteristicFor(BleCharacteristicRole.signalWrite)
+            ?.characteristicUuid,
+        '0000F320-0000-1000-8000-00805F9B34FB',
+      );
+      expect(
+        configuration
+            .characteristicFor(BleCharacteristicRole.signalWrite)
+            ?.supports(BleGattAccess.write),
+        isTrue,
+      );
+      expect(
+        configuration.roleFor(
+          serviceUuid: '0000180F-0000-1000-8000-00805F9B34FB',
+          characteristicUuid: '00002a19-0000-1000-8000-00805f9b34fb',
+        ),
+        BleCharacteristicRole.batteryLevel,
+      );
+      expect(
+        configuration.roleFor(
+          serviceUuid: '0000F005-0000-1000-8000-00805F9B34FB',
+          characteristicUuid: '0000F241-0000-1000-8000-00805F9B34FB',
+        ),
+        BleCharacteristicRole.remainingTime,
+      );
+      expect(
+        configuration.signalEndpoints.writeCharacteristicUuid,
+        '0000F320-0000-1000-8000-00805F9B34FB',
+      );
+      expect(
+        configuration.signalEndpoints.notifyCharacteristicUuid,
+        '0000F320-0000-1000-8000-00805F9B34FB',
+      );
+      expect(
+        configuration.roleFor(
+          serviceUuid: '0000F001-0000-1000-8000-00805F9B34FB',
+          characteristicUuid: '0000F221-0000-1000-8000-00805F9B34FB',
+        ),
+        BleCharacteristicRole.vibrationType,
+      );
+      expect(
+        configuration.roleFor(
+          serviceUuid: '0000F001-0000-1000-8000-00805F9B34FB',
+          characteristicUuid: '0000F222-0000-1000-8000-00805F9B34FB',
+        ),
+        isNull,
+      );
+      expect(
+        configuration.roleFor(characteristicUuid: 'unknown-characteristic'),
+        isNull,
+      );
+    });
+
+    test('gatt-semantics.rejects-service-mismatch', () {
+      final configuration = LegacyDualMotorBleDeviceProfile.legacyConfiguration;
+
+      expect(
+        configuration.roleFor(
+          serviceUuid: '0000F004-0000-1000-8000-00805F9B34FB',
+          characteristicUuid: '0000F241-0000-1000-8000-00805F9B34FB',
+        ),
+        isNull,
+      );
+    });
+
+    test('gatt-semantics.prefers-explicit-signal-notify', () {
+      final explicitNotify = BleDeviceProfileConfig(
+        id: 'explicit-notify',
+        modelName: 'Explicit Notify',
         signalEndpoints: const BleSignalEndpoints(
           serviceUuid: 'service',
           writeCharacteristicUuid: 'write',
+          notifyCharacteristicUuid: 'separate-notify',
+        ),
+      );
+      final writeNotifyFallback = BleDeviceProfileConfig(
+        id: 'write-notify',
+        modelName: 'Write Notify',
+        characteristics: {
+          BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+            serviceUuid: 'service',
+            characteristicUuid: 'write-and-notify',
+            access: const {BleGattAccess.write, BleGattAccess.notify},
+          ),
+        },
+      );
+
+      expect(
+        explicitNotify.signalEndpoints.notifyCharacteristicUuid,
+        'separate-notify',
+      );
+      expect(
+        writeNotifyFallback.signalEndpoints.notifyCharacteristicUuid,
+        'write-and-notify',
+      );
+    });
+
+    test('gatt-semantics.rejects-invalid-signal-write-definition', () {
+      expect(
+        () => BleDeviceProfileConfig(
+          id: 'invalid',
+          modelName: 'Invalid',
+          characteristics: {
+            BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+              characteristicUuid: 'write',
+              access: const {BleGattAccess.read},
+            ),
+          },
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('gatt-semantics.isolated-from-input-mutation', () {
+      final access = <BleGattAccess>{BleGattAccess.write};
+      final characteristics =
+          <BleCharacteristicRole, BleCharacteristicDefinition>{
+            BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+              serviceUuid: 'service',
+              characteristicUuid: 'write',
+              access: access,
+              required: true,
+            ),
+          };
+      final configuration = BleDeviceProfileConfig(
+        id: 'isolated-gatt-map',
+        modelName: 'Isolated GATT Map',
+        characteristics: characteristics,
+      );
+
+      access.clear();
+      characteristics.clear();
+
+      expect(
+        configuration
+            .characteristicFor(BleCharacteristicRole.signalWrite)
+            ?.supports(BleGattAccess.write),
+        isTrue,
+      );
+      expect(
+        () => configuration.characteristics.clear(),
+        throwsUnsupportedError,
+      );
+    });
+
+    test('variant-configuration.exposes-identity-and-endpoints', () {
+      final profile = LegacyDualMotorBleDeviceProfile(
+        configuration: BleDeviceProfileConfig(
+          id: 'omao.dual-motor.variant-a',
+          modelName: 'OMAO Dual Motor Variant A',
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: 'variant-service',
+            writeCharacteristicUuid: 'variant-write',
+            notifyCharacteristicUuid: 'variant-notify',
+          ),
+        ),
+      );
+
+      expect(profile.id, 'omao.dual-motor.variant-a');
+      expect(profile.configuration.modelName, 'OMAO Dual Motor Variant A');
+      expect(profile.signalEndpoints.serviceUuid, 'variant-service');
+      expect(profile.signalEndpoints.writeCharacteristicUuid, 'variant-write');
+      expect(
+        profile.signalEndpoints.notifyCharacteristicUuid,
+        'variant-notify',
+      );
+    });
+
+    test('match-rule.retains-identification-constraints', () {
+      final expectation = BleCharacteristicReadExpectation(
+        characteristicUuid: 'model-characteristic',
+        expectedValue: [0xAB, 0xCD],
+      );
+      final configuration = BleDeviceProfileConfig(
+        id: 'omao.model.variant-a',
+        modelName: 'Variant A',
+        signalEndpoints: const BleSignalEndpoints(
+          serviceUuid: 'service',
+          writeCharacteristicUuid: 'write',
+        ),
+        matchRule: BleDeviceMatchRule(
+          namePrefixes: ['OMAO-A'],
+          manufacturerId: 511,
+          manufacturerDataPrefix: [0x01, 0x02],
+          requiredServiceUuids: ['required-service'],
+          readExpectations: [expectation],
+        ),
+      );
+
+      expect(configuration.matchRule.namePrefixes, ['OMAO-A']);
+      expect(configuration.matchRule.manufacturerId, 511);
+      expect(configuration.matchRule.manufacturerDataPrefix, [0x01, 0x02]);
+      expect(configuration.matchRule.requiredServiceUuids, [
+        'required-service',
+      ]);
+      expect(configuration.matchRule.readExpectations, [expectation]);
+      expect(expectation.expectedValue, [0xAB, 0xCD]);
+    });
+
+    test('configuration.isolated-from-input-mutation', () {
+      final prefixes = <String>['OMAO-A'];
+      final expectedValue = <int>[0x01];
+      final expectation = BleCharacteristicReadExpectation(
+        characteristicUuid: 'model-characteristic',
+        expectedValue: expectedValue,
+      );
+      final configuration = BleDeviceProfileConfig(
+        id: 'omao.model.variant-a',
+        modelName: 'Variant A',
+        signalEndpoints: const BleSignalEndpoints(
+          serviceUuid: 'service',
+          writeCharacteristicUuid: 'write',
+        ),
+        matchRule: BleDeviceMatchRule(
+          namePrefixes: prefixes,
+          readExpectations: [expectation],
+        ),
+      );
+
+      prefixes.add('OMAO-B');
+      expectedValue[0] = 0x02;
+
+      expect(configuration.matchRule.namePrefixes, ['OMAO-A']);
+      expect(configuration.matchRule.readExpectations.single.expectedValue, [
+        0x01,
+      ]);
+      expect(
+        () => configuration.matchRule.namePrefixes.add('OMAO-C'),
+        throwsUnsupportedError,
+      );
+      expect(() => expectation.expectedValue.add(0x03), throwsUnsupportedError);
+    });
+
+    test('single-motor.projects-vibration-input', () {
+      SingleMotorBleCommand? received;
+      final profile = SingleMotorBleDeviceProfile(
+        singleMotorConfiguration: SingleMotorBleDeviceProfileConfig(
+          profile: BleDeviceProfileConfig(
+            id: 'omao.single-motor.pending-protocol',
+            modelName: 'Pending Single Motor',
+            signalEndpoints: const BleSignalEndpoints(
+              serviceUuid: 'service',
+              writeCharacteristicUuid: 'write',
+            ),
+          ),
         ),
         commandEncoder: (command) {
           received = command;
@@ -50,19 +300,21 @@ void main() {
         },
       );
 
-      final payload = profile.encodeSignal(
-        const BleSignal(
-          swing: 22,
-          vibration: 61,
-          source: SignalSource.story,
+      final payload = profile.encode(
+        DeviceSignal(
+          levels: const {
+            DeviceSignalOutput.swing: 22,
+            DeviceSignalOutput.vibration: 61,
+          },
           durationMs: 320,
           delayMs: 7,
         ),
       );
 
       expect(payload, Uint8List.fromList([0x01, 61]));
+      expect(profile.id, 'omao.single-motor.pending-protocol');
+      expect(profile.configuration.modelName, 'Pending Single Motor');
       expect(received?.level, 61);
-      expect(received?.source, SignalSource.story);
       expect(received?.durationMs, 320);
       expect(received?.delayMs, 7);
     });
@@ -70,23 +322,161 @@ void main() {
     test('single-motor.projects-swing-input-and-clamps-level', () {
       SingleMotorBleCommand? received;
       final profile = SingleMotorBleDeviceProfile(
-        id: 'omao.single-motor.swing-input',
-        signalEndpoints: const BleSignalEndpoints(
-          serviceUuid: 'service',
-          writeCharacteristicUuid: 'write',
+        singleMotorConfiguration: SingleMotorBleDeviceProfileConfig(
+          profile: BleDeviceProfileConfig(
+            id: 'omao.single-motor.swing-input',
+            modelName: 'Swing Input Single Motor',
+            signalEndpoints: const BleSignalEndpoints(
+              serviceUuid: 'service',
+              writeCharacteristicUuid: 'write',
+            ),
+          ),
+          input: DeviceSignalOutput.swing,
         ),
-        input: SingleMotorSignalInput.swing,
         commandEncoder: (command) {
           received = command;
           return Uint8List.fromList([command.level]);
         },
       );
 
-      profile.encodeSignal(
-        const BleSignal(swing: 160, vibration: 20, source: SignalSource.preset),
+      profile.encode(
+        DeviceSignal(
+          levels: const {
+            DeviceSignalOutput.swing: 160,
+            DeviceSignalOutput.vibration: 20,
+          },
+        ),
       );
 
       expect(received?.level, 100);
     });
+
+    test(
+      'one-profile-configuration.covers-complete-documented-gatt-contract',
+      () {
+        final configuration =
+            LegacyDualMotorBleDeviceProfile.legacyConfiguration;
+        final expected = <
+          BleCharacteristicRole,
+          ({
+            String serviceUuid,
+            String characteristicUuid,
+            Set<BleGattAccess> access,
+          })
+        >{
+          BleCharacteristicRole.modelIdentity: (
+            serviceUuid: '0000180A-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '00002A24-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read},
+          ),
+          BleCharacteristicRole.serialNumber: (
+            serviceUuid: '0000180A-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '00002A25-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read},
+          ),
+          BleCharacteristicRole.firmwareRevision: (
+            serviceUuid: '0000180A-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '00002A26-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read},
+          ),
+          BleCharacteristicRole.hardwareRevision: (
+            serviceUuid: '0000180A-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '00002A27-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read},
+          ),
+          BleCharacteristicRole.manufacturerName: (
+            serviceUuid: '0000180A-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '00002A29-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read},
+          ),
+          BleCharacteristicRole.batteryLevel: (
+            serviceUuid: '0000180F-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '00002A19-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read, BleGattAccess.notify},
+          ),
+          BleCharacteristicRole.deviceName: (
+            serviceUuid: '00001800-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '00002A00-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read, BleGattAccess.write},
+          ),
+          BleCharacteristicRole.factoryDate: (
+            serviceUuid: '0000F000-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F201-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read},
+          ),
+          BleCharacteristicRole.factoryCode: (
+            serviceUuid: '0000F000-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F202-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read},
+          ),
+          BleCharacteristicRole.currentGear: (
+            serviceUuid: '0000F001-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F220-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read},
+          ),
+          BleCharacteristicRole.vibrationType: (
+            serviceUuid: '0000F001-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F221-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read, BleGattAccess.notify},
+          ),
+          BleCharacteristicRole.signalWrite: (
+            serviceUuid: '0000F004-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F320-0000-1000-8000-00805F9B34FB',
+            access: {
+              BleGattAccess.read,
+              BleGattAccess.write,
+              BleGattAccess.notify,
+            },
+          ),
+          BleCharacteristicRole.standbyTimeout: (
+            serviceUuid: '0000F005-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F240-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read, BleGattAccess.write},
+          ),
+          BleCharacteristicRole.remainingTime: (
+            serviceUuid: '0000F005-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F241-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.read, BleGattAccess.notify},
+          ),
+          BleCharacteristicRole.resetStandbyTimer: (
+            serviceUuid: '0000F005-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F242-0000-1000-8000-00805F9B34FB',
+            access: {BleGattAccess.write},
+          ),
+          BleCharacteristicRole.controlSource: (
+            serviceUuid: '0000F006-0000-1000-8000-00805F9B34FB',
+            characteristicUuid: '0000F260-0000-1000-8000-00805F9B34FB',
+            access: {
+              BleGattAccess.read,
+              BleGattAccess.write,
+              BleGattAccess.notify,
+            },
+          ),
+        };
+
+        expect(
+          configuration.characteristics.keys,
+          unorderedEquals(expected.keys),
+        );
+        for (final entry in expected.entries) {
+          final actual = configuration.characteristicFor(entry.key);
+          expect(
+            actual?.serviceUuid,
+            entry.value.serviceUuid,
+            reason: '${entry.key} service',
+          );
+          expect(
+            actual?.characteristicUuid,
+            entry.value.characteristicUuid,
+            reason: '${entry.key} characteristic',
+          );
+          expect(
+            actual?.access,
+            entry.value.access,
+            reason: '${entry.key} access',
+          );
+        }
+      },
+    );
   });
 }

@@ -1,0 +1,127 @@
+﻿
+## 1. 蓝牙协议
+
+
+## 2. 架构说明
+
+
+## 3. 组件说明
+
+### 3.1 蓝牙设备配置 `BleDeviceProfile`
+
+路径：`lib/core/bluetooth/ble_device_profile.dart`
+
+`BleDeviceProfile` 是 BLE 协议配置与编码的抽象，不包含控制器页面、波形、共振或 Story 的业务规则。它的职责是说明某一种设备协议：信号应写入哪个 GATT 服务/特征，以及如何将逻辑信号编码为该设备的字节 payload。
+
+```dart
+abstract interface class BleDeviceProfile {
+  BleDeviceProfileConfig get configuration;
+  String get id;
+  BleSignalEndpoints get signalEndpoints;
+  Uint8List encode(DeviceSignal signal);
+}
+```
+
+- `configuration`：Profile 的不可变型号/协议配置；`id` 与 `signalEndpoints` 均从该配置读取。
+- `id`：稳定的协议 Profile 标识。后续接入设备识别或绑定缓存时可使用；当前不参与运行时选择。
+- `signalEndpoints`：`BleSignalEndpoints`，包含信号主服务 UUID、写特征 UUID，以及可选通知特征 UUID。
+- `encode`：纯编码函数；输入 `DeviceSignal`，输出可写入 BLE 的 `Uint8List`。不连接设备、不排队、不写 GATT。
+
+当前有两个实现：
+
+| Profile | 路径 | 作用 |
+|---|---|---|
+| `LegacyDualMotorBleDeviceProfile` | `lib/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart` | 适配当前双电机设备，复用 `BleDeviceProtocol` 的既有 UUID 和五字节帧 `[swing, vibration, durationHi, durationLo, delay]`，用于保证旧协议字节完全兼容。 |
+| `SingleMotorBleDeviceProfile` | `lib/core/bluetooth/profiles/single_motor_ble_device_profile.dart` | 单电机协议外壳。构造时提供端点、唯一逻辑输入和硬件帧 encoder；Profile 负责选取强度与时序，encoder 负责生成新硬件的具体字节。 |
+| `OmaoMioBleProfileConfiguration` | `lib/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart` | 根据《蓝牙协议260923》提供 OMAO-MIO 单电机型号的 GATT 配置和型号校验；只描述服务/特征，尚不提供控制帧 encoder。 |
+
+#### 型号与协议配置
+
+路径：`lib/core/bluetooth/ble_device_profile.dart`
+
+多个双电机或单电机型号不需要各自复制整套 Profile 类。若它们使用相同的编码策略，只需提供不同的 `BleDeviceProfileConfig`；Profile 类复用相同 codec，差异由配置表达。
+
+| 配置对象 | 字段 | 用途 |
+|---|---|---|
+| `BleDeviceProfileConfig` | `id`、`modelName`、`signalEndpoints`、`matchRule` | 描述一个稳定型号/协议变体的名称、端点与识别规则。 |
+| `BleDeviceMatchRule` | 名称前缀、厂商 ID、厂商数据前缀、必需服务 UUID、读取期望值 | 为 Profile resolver 提供声明式筛选与型号校验条件；当前尚未接入既有扫描、连接或读取流程。 |
+| `BleCharacteristicReadExpectation` | 特征 UUID、期望字节值 | 描述“读取某特征必须等于指定值”的型号/版本校验条件。 |
+| `SingleMotorBleDeviceProfileConfig` | 通用 `profile` 配置、唯一 `input` | 在通用型号配置之外，声明单电机从 `DeviceSignalOutput.swing` 或 `DeviceSignalOutput.vibration` 读取强度。 |
+
+当前旧双电机使用内置的 `legacyConfiguration`：`id=omao.dual-motor.legacy-v1`、型号名 `OMAO Legacy Dual Motor`、现有 OMAO/ETOUCH/744 名称前缀、厂商 ID `511` 与既有信号端点。该配置使旧实现的名称、UUID 和识别条件不再散落在 Profile 代码中。
+
+`SingleMotorBleDeviceProfile` 不内置任何未确认的 UUID 或帧格式。新设备协议确定后，应构造 `SingleMotorBleDeviceProfileConfig`：提供型号 ID、型号名、端点、必要的匹配/读取校验条件、输入通道及 `SingleMotorBleCommandEncoder`。`OmaoMioBleProfileConfiguration` 已根据《蓝牙协议260923》提供第一份具体的单电机 GATT 配置：以 `2A24 = SL261CLWWST` 校验型号，并映射 `F001/F222` 为震动类型、`F004/F320` 为控制写入等特征；控制帧编码与逻辑输入通道仍待协议字段确认。resolver 已可作为纯函数选择和校验 Profile，但尚未由扫描、连接或发送流程调用。
+
+#### GATT 语义映射
+
+`BleDeviceProfileConfig.characteristics` 以 `BleCharacteristicRole` 为 key 集中保存型号的 GATT 特征定义。角色包括 `signalWrite`、兼容旧 API 的 `signalNotify`、当前档位、电量、设备名、震动类型、剩余时间、控制源、序列号、型号、固件/硬件版本、厂商与出厂信息、待机时间等；每个 `BleCharacteristicDefinition` 声明 service UUID（旧私有特征未确认时可暂缺）、characteristic UUID、允许的 `read` / `notify` / `write` 操作及是否必需。
+
+Profile 可通过 `characteristicFor(role)` 查找定义，或通过 `roleFor(serviceUuid, characteristicUuid)` 将实际 GATT 特征反查为角色。`signalEndpoints` 现在是兼容视图，写入端点由 `signalWrite` 推导；通知端点优先采用显式 `signalNotify`，否则仅当 `signalWrite` 自身支持通知时才采用该特征。精确的 OMAO One/MIO 配置没有声明独立 `signalNotify`，都使用支持 notify 的 `F320`；`signalNotify` 仅保留给旧式调用方提供独立通知 UUID 的兼容输入。连接管理器尚未读取该表，因此现有运行链路完全不变。
+
+### 3.2 逻辑信号 `DeviceSignal`
+
+路径：`lib/core/bluetooth/models/device_signal.dart`
+
+`DeviceSignal` 描述一次发送 tick 的**逻辑输出**，不是完整波形帧序列，也不是 BLE 实际字节包。它与控制器、共振、Story、GATT UUID 和命令字保持解耦。
+
+```dart
+DeviceSignal(
+  levels: {
+    DeviceSignalOutput.swing: 40,
+    DeviceSignalOutput.vibration: 70,
+  },
+  durationMs: 200,
+  delayMs: 0,
+)
+```
+
+字段说明：
+
+| 字段 | 含义 |
+|---|---|
+| `levels` | `DeviceSignalOutput` 到强度的映射。当前逻辑输出标签为 `swing`、`vibration`；它们不是物理特征 UUID 或字节位置。 |
+| `durationMs` | 可选时长，原样提供给 Profile 的硬件 encoder。 |
+| `delayMs` | 可选延迟，原样提供给 Profile 的硬件 encoder。 |
+| `levelOf(output)` | 读取指定逻辑输出；未声明时返回 `0`，越界值统一限制到 `0..100`。 |
+
+`levels` 在构造时复制为不可变 Map，避免调用方在交给编码边界后修改同一个信号内容。单电机 Profile 只读取其配置的一个 `DeviceSignalOutput`；另一输出不会进入该设备 encoder。
+
+### 3.3 输出翻译器 `BleDeviceOutputEncoder`
+
+路径：`lib/core/bluetooth/ble_device_output_encoder.dart`
+
+`BleDeviceOutputEncoder` 是逻辑信号到“可供 transport 写入的 BLE 输出”的无副作用翻译器。它持有一个 `BleDeviceProfile`，调用 Profile 编码，并将编码结果与端点打包：
+
+```text
+DeviceSignal
+    │
+    ▼
+BleDeviceOutputEncoder
+    │  调用 profile.encode(...)
+    ▼
+BleDeviceOutput
+    ├─ profileId
+    ├─ signalEndpoints
+    └─ payload (Uint8List)
+```
+
+`BleDeviceOutput` 不执行写入；它只携带未来 transport 所需的三项信息：Profile 标识、目标 GATT 端点与 payload。这样后续让 `BleSignalSender` 接入时，sender 无需了解不同设备的 UUID、单/双电机映射或帧格式。
+
+### 3.4 型号解析器 `BleDeviceProfileResolver`
+
+路径：`lib/core/bluetooth/ble_device_profile_resolver.dart`
+
+`BleDeviceProfileResolver` 是无副作用的纯 Core 组件。调用方将广告名称、厂商数据、已发现服务和已读取特征值转换为 `BleDeviceProfileResolutionInput` 后，resolver 按配置顺序返回第一个全部满足条件的 Profile；任一必需条件或读取期望值不匹配时返回 `null`。它会复制并冻结输入集合，Profile 配置中的集合也会复制并冻结，避免调用方后续修改配置或扫描数据影响选择结果。
+
+该组件不自行扫描、不连接、不读取 GATT，也不写入数据。现阶段由测试直接调用；接入生产流程时，连接层负责按候选 Profile 的读取期望值收集特征值，再调用 resolver。
+
+### 3.5 当前接线状态
+
+上述组件目前仅作为独立的 core BLE 能力存在：
+
+- `BleSignalSender` 仍使用现有 `BleDeviceProtocol`，其运行行为与 payload 不变；
+- `BleConnectionManager` 仍使用现有固定服务发现与写特征；
+- 控制器、共振、Story 仍产生现有 `BleSignal`，没有转换为 `DeviceSignal`；
+- Profile resolver 尚未接入扫描、连接或自动选择逻辑。
+
+因此新增组件不会影响现有设备的扫描、连接、信号仲裁和实际发包。后续接入新硬件时，应先实现并测试 Profile 选择与 GATT 端点发现，再将 sender 的编码边界切换为 `BleDeviceOutputEncoder`。
