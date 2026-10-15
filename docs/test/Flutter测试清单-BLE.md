@@ -143,7 +143,18 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.connection.scan.filters-deduplicates-and-cleans` | fake 扫描结果仅保留目标名称设备、按设备 id 去重并更新 RSSI；订阅取消、扫描结束及错误时均取消订阅、停止扫描并关闭流 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.profile-scan-retains-legacy-name-compatibility` | 平台扫描结果缺少旧设备厂商数据时，已扫描的 OMAO 旧名称前缀设备仍可解析并连接到 Legacy Profile；兼容回退不得扩展到新 Profile | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.scan.error-stops-and-propagates` | fake 扫描错误后停止活跃扫描，并将原始错误透出给调用方 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.device-info.reads-notifies-and-merges` | 设备信息特征的首次读取和后续通知正确解析电量、名称、档位、模式、剩余时间和控制源，并以增量合并形式发布 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.emits-immutable-raw-advertisement-facts` | scanner 必须无筛选地保留设备 ID、名称、RSSI、厂商数据、广播服务与 service data，并冻结嵌套集合，供后续 discovery/profile 解析使用 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.rejects-unsupported-or-disabled-adapter-before-starting` | 适配器不支持 BLE 或未开启时，scanner 必须在调用平台 `startScan` 前失败并给出可识别错误 | Core service + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.closes-when-platform-scan-finishes-and-stop-delegates` | 平台扫描结束必须关闭结果流并更新扫描状态；显式 `stop` 必须只委托给平台停止扫描 | Core service + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.propagates-scan-errors-and-stops-the-active-scan` | 平台扫描流报错时必须保留原始错误给调用方，并停止活跃扫描、释放任务资源 | Core service + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.rejects-a-second-active-scan` | 同一 adapter 已有活跃扫描时，不得启动第二个独立平台扫描；调用方必须显式停止或在上层共享结果流 | Core service + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.forwards-request-options` | 自定义扫描超时与 Android 精确定位选项必须原样传给平台 `startScan`，不得被 scanner 改写为默认值 | Core service + recording fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.waits-for-known-adapter-state` | 适配器初始为 `unknown` 时不得提前启动；状态随后变为 `on` 后才启动，变为非 `on` 则失败且不启动 | Core service + controllable fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.start-failure.propagates-and-releases-resources` | 平台 `startScan` 同步/异步失败时，scanner 必须原样透出错误、取消已建立的结果与状态订阅，且不得留下活跃扫描任务 | Core service + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.stop-active-scan.closes-stream-and-ignores-late-results` | 调用 `stop` 停止仍在进行的扫描后，结果流必须结束、订阅被释放，平台随后迟到的结果不得再交给调用方 | Core service + controllable fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.rejects-overlapping-start-before-platform-state-updates` | 首次 `startScan` 尚未完成、平台也尚未报告 scanning 时，第二次 `scan` 仍必须被拒绝，确保单扫描约束不依赖平台状态更新时序 | Core service + delayed-start fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.scanner.falls-back-to-platform-name-when-advertisement-name-empty` | 广播名称为空时，输出必须采用平台设备名称；非空广播名称仍优先，避免 discovery 因不同外设的命名位置不同而漏识别 | Core service + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.device-info.reads-notifies-and-merges` | 设备信息特征的首次读取和后续通知正确解析电量、名称、档位、模式、剩余时间和控制源，并以增量合并形式发布 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.platform-options.preserve-connect-scan-write` | 管理器经适配器发起连接时固定传 `autoConnect: false` 与 15 秒超时；扫描传入调用方 timeout 与 Android 定位参数；写入按特征 `writeWithoutResponse` 属性选择模式 | Connection manager + recording fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.reconnect.cancels-stale-subscriptions` | 断开或重连后，旧信号通知、设备信息通知和旧特征流不得再更新当前会话数据 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.profile-resolves-gatt-roles-and-model-read` | manager 使用注入 Profile 时，必须读取 `readExpectations` 完成型号确认，再从 Profile 的 service/characteristic → role 映射定位写特征并解析状态；不得依赖旧设备 UUID 才能连接、读取单电机状态或写入 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |

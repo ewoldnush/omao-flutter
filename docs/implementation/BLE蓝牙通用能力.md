@@ -5,6 +5,95 @@
 ## 2. 架构说明
 
 
+### 2.1 扫描服务 `BleScanner`
+
+`BleScanner` 是 Core BLE 的**服务层**，但它只负责一次系统 BLE 扫描的生命周期与原始广播事实采集；不负责型号判定、连接、GATT 读取、绑定持久化、页面状态或信号写入。
+
+将扫描从当前 `BleConnectionManager` 中抽离后，连接不再天然绑定“最近一次扫描”的单一设备。未来两个外设可以共享一个扫描服务、分别创建两个连接会话；是否同时发起连接由上层调度决定，不是 scanner 的职责。
+
+```text
+BlePlatformAdapter / FlutterBluePlus
+             │ 扫描结果
+             ▼
+        BleScanner
+             │ BleScanAdvertisement（不可变原始事实）
+             ▼
+  BleDeviceDiscoveryService
+             │ Profile 候选、展示用设备
+             ▼
+ControllerConnectionFlow / BleConnectionRegistry
+```
+
+**输入、输出与生命周期**
+
+建议的接口形态如下；名称可在实现时微调，但职责边界不变：
+
+```dart
+abstract interface class BleScanner {
+  Stream<BleScanAdvertisement> scan(BleScanRequest request);
+  Future<void> stop();
+  bool get isScanning;
+}
+```
+
+| 对象 | 内容 | 说明 |
+|---|---|---|
+| `BleScanRequest` | timeout、平台扫描选项（例如 Android 定位开关） | 只表达扫描参数；不包含名称前缀、厂商 ID 或 Profile。 |
+| `BleScanAdvertisement` | `deviceId`、广播名称/平台名称、RSSI、厂商数据、广播服务 UUID、原始 service data | 一次广播观测的不可变快照。保留完整事实，供后续 Profile 筛选和连接后型号确认使用。 |
+| `Stream<BleScanAdvertisement>` | 持续的原始观测流 | 同一设备可多次出现，RSSI 或广播数据可能更新；scanner 不在此层按产品规则过滤或合并。 |
+
+`BleScanner` 依赖 `BlePlatformAdapter`，由后者适配 `flutter_blue_plus`；因此 scanner 自身可用 fake adapter 单测，不直接依赖插件静态 API。它负责检查蓝牙支持/适配器状态、启动/停止扫描、转发平台扫描错误，并在订阅取消或超时后释放平台扫描资源。
+
+同一手机适配器通常只应存在一项活动扫描。第一版采用**单活动扫描任务**：新的 `scan()` 请求应显式停止或复用已有任务，不能各自直接调用平台 `startScan`。如果以后控制器页、设备管理页等需要同时观察结果，应在 scanner 之上增加共享订阅/引用计数，而不是创建多个独立的 FlutterBlue 扫描。
+
+### 与型号识别的边界
+
+型号识别不放进 `BleScanner`。建议由 `BleDeviceDiscoveryService` 组合 `BleScanner` 与 `BleDeviceProfileResolver`：
+
+```text
+BleScanAdvertisement
+      │ 转为 BleDeviceProfileResolutionInput
+      ▼
+resolver.candidatesForAdvertisement(...)
+      │
+      ▼
+BleDiscoveredDevice
+  ├─ BleDevice                 // UI 展示与连接所需的 id/name/RSSI
+  ├─ resolutionInput           // 保留本次广播事实
+  └─ candidateProfiles         // 仅广告条件匹配的候选
+```
+
+扫描阶段只能产生**候选**：名称、厂商数据和广播服务符合规则即可保留；含 `readExpectations` 的型号必须在连接并发现 GATT 服务后读取特征，再由 resolver 完成最终确认。`BleDiscoveredDevice` 必须随连接请求交给后续连接会话，不能只把 `deviceId` 传下去，否则会丢失厂商数据和候选范围。
+
+旧 OMAO 设备“名称前缀匹配但系统未提供厂商数据仍可扫描”的兼容规则，也应迁入 discovery/profile 层，作为 Legacy Profile 的显式兼容策略；`BleScanner` 不应知道 `OMAO`、`ETOUCH`、`744` 或任何业务型号名。
+
+### 与多设备连接的关系
+
+`BleScanner` 是共享基础设施；连接则以设备为粒度。后续应由 `BleConnectionRegistry` 为每个已选设备建立一个 `BleDeviceSession`：
+
+```text
+一个 BleScanner
+    ├─ 发现设备 A → BleDeviceSession(A)
+    └─ 发现设备 B → BleDeviceSession(B)
+
+每个 Session 独立持有：
+    Profile、GATT 命令队列、写/通知特征、通知订阅、设备状态、重连策略
+```
+
+初期 registry 可以串行执行 `connect(A)`、`connect(B)`，降低平台差异和资源竞争；连接完成后两个 session 的通知、写入、断线与重连必须互不影响。将来若平台验证支持并发连接，只需替换 registry 的连接调度，不应修改 scanner 或单设备 session。
+
+### 从当前实现的迁移
+
+当前 `BleConnectionManager.scanDevices()` 同时承担平台扫描、Legacy 名称过滤、Profile 候选缓存及 `BleDevice` 去重。迁移按以下顺序进行：
+
+1. 抽出 `BleScanner`，先以原始广播流替代 manager 内部的 `FlutterBluePlus` 扫描订阅，并保持现有超时/错误/资源释放语义。
+2. 新建 `BleDeviceDiscoveryService`，承接 Profile 候选筛选、旧设备兼容策略与按 `deviceId` 的最新观测合并；对 `ControllerConnectionFlow` 暂时仍提供当前的 `Stream<List<BleDevice>>` 兼容视图。
+3. 让连接入口接收 `BleDiscoveredDevice` 或等价的 discovery token；`BleConnectionManager` 仍先维持单 session，但不再拥有扫描状态。
+4. 最后将单设备 manager 演化为 `BleConnectionRegistry + BleDeviceSession`，再开放双设备 UI 与信号路由。
+
+该顺序可保证每一步都有旧设备扫描/连接回归，不要求一次完成多设备并发连接。
+
+
 ## 3. 组件说明
 
 ### 3.1 蓝牙设备配置 `BleDeviceProfile`
@@ -44,7 +133,7 @@ abstract interface class BleDeviceProfile {
 | 配置对象 | 字段 | 用途 |
 |---|---|---|
 | `BleDeviceProfileConfig` | `id`、`modelName`、`signalEndpoints`、`matchRule` | 描述一个稳定型号/协议变体的名称、端点与识别规则。 |
-| `BleDeviceMatchRule` | 名称前缀、厂商 ID、厂商数据前缀、必需服务 UUID、读取期望值 | 为 Profile resolver 提供声明式筛选与型号校验条件；当前尚未接入既有扫描、连接或读取流程。 |
+| `BleDeviceMatchRule` | 名称前缀、厂商 ID、厂商数据前缀、必需服务 UUID、读取期望值 | 为 Profile resolver 提供声明式筛选与型号校验条件；当前已由 `BleConnectionManager` 用于扫描候选、连接后的型号确认。 |
 | `BleCharacteristicReadExpectation` | 特征 UUID、期望字节值 | 描述“读取某特征必须等于指定值”的型号/版本校验条件。 |
 | `SingleMotorBleDeviceProfileConfig` | 通用 `profile` 配置、唯一 `input` | 在通用型号配置之外，声明单电机从 `DeviceSignalOutput.swing` 或 `DeviceSignalOutput.vibration` 读取强度。 |
 
@@ -56,7 +145,7 @@ abstract interface class BleDeviceProfile {
 
 `BleDeviceProfileConfig.characteristics` 以 `BleCharacteristicRole` 为 key 集中保存型号的 GATT 特征定义。角色包括 `signalWrite`、兼容旧 API 的 `signalNotify`、当前档位、电量、设备名、震动类型、剩余时间、控制源、序列号、型号、固件/硬件版本、厂商与出厂信息、待机时间等；每个 `BleCharacteristicDefinition` 声明 service UUID（旧私有特征未确认时可暂缺）、characteristic UUID、允许的 `read` / `notify` / `write` 操作及是否必需。
 
-Profile 可通过 `characteristicFor(role)` 查找定义，或通过 `roleFor(serviceUuid, characteristicUuid)` 将实际 GATT 特征反查为角色。`signalEndpoints` 现在是兼容视图，写入端点由 `signalWrite` 推导；通知端点优先采用显式 `signalNotify`，否则仅当 `signalWrite` 自身支持通知时才采用该特征。精确的 OMAO One/MIO 配置没有声明独立 `signalNotify`，都使用支持 notify 的 `F320`；`signalNotify` 仅保留给旧式调用方提供独立通知 UUID 的兼容输入。连接管理器尚未读取该表，因此现有运行链路完全不变。
+Profile 可通过 `characteristicFor(role)` 查找定义，或通过 `roleFor(serviceUuid, characteristicUuid)` 将实际 GATT 特征反查为角色。`signalEndpoints` 现在是兼容视图，写入端点由 `signalWrite` 推导；通知端点优先采用显式 `signalNotify`，否则仅当 `signalWrite` 自身支持通知时才采用该特征。精确的 OMAO One/MIO 配置没有声明独立 `signalNotify`，都使用支持 notify 的 `F320`；`signalNotify` 仅保留给旧式调用方提供独立通知 UUID 的兼容输入。连接管理器已按该表发现写入/通知特征并解析设备状态；信号 payload 编码仍保持旧链路不变。
 
 ### 3.2 逻辑信号 `DeviceSignal`
 
