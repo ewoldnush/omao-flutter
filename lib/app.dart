@@ -14,6 +14,7 @@ import 'features/profile/application/services/app_update_download_service.dart';
 import 'features/profile/presentation/widgets/force_update_gate.dart';
 import 'features/story/application/services/story_account_sync.dart';
 import 'features/story/application/services/story_unity_sync_coordinator.dart';
+import 'features/story/application/providers/story_providers.dart';
 import 'shared/widgets/bluetooth_disconnect_notice_listener.dart';
 
 class OmaoApp extends ConsumerStatefulWidget {
@@ -55,6 +56,8 @@ class _OmaoAppState extends ConsumerState<OmaoApp> with WidgetsBindingObserver {
     // Unity ready/config signals are broadcast and non-replayable. Keep the
     // story bridge listener alive independently from the story route.
     ref.watch(storyUnitySyncCoordinatorProvider);
+    // BLE control ownership must survive story route/data-service recreation.
+    ref.watch(storyControlLeaseCoordinatorProvider);
     ref.watch(appUpdateCheckerProvider);
     ref.watch(waveformConfigSyncLauncherProvider);
     final updateUi = ref.watch(appUpdateCoordinatorProvider);

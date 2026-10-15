@@ -43,7 +43,8 @@ class StoryBridgeService {
        _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
        _onAfterUnityShown = onAfterUnityShown,
        _onUnitySurfaceVisibilityChanged = onUnitySurfaceVisibilityChanged,
-       _sessionLifecycle = sessionLifecycle {
+       _sessionLifecycle = sessionLifecycle,
+       instanceId = ++_nextInstanceId {
     if (listenToUnityMessages) {
       _unitySubscription = unityMessages.listen(
         handleUnityMessage,
@@ -73,6 +74,11 @@ class StoryBridgeService {
   final Future<void> Function()? _onAfterUnityShown;
   final void Function(bool visible)? _onUnitySurfaceVisibilityChanged;
   final SessionLifecycle? _sessionLifecycle;
+
+  static var _nextInstanceId = 0;
+
+  /// Identifies this provider-owned instance in lifecycle diagnostics.
+  final int instanceId;
 
   StreamSubscription<UnityMessage>? _unitySubscription;
 
@@ -249,15 +255,26 @@ class StoryBridgeService {
   /// independently from, any optional native UI call. Otherwise a missing or
   /// failed MethodChannel call can leave [SignalSource.story] exclusive after
   /// the user is visibly back in Flutter.
-  Future<void> exitScene({bool notifyUnity = true}) {
-    if (!notifyUnity && !_storyControlActive) {
+  Future<void> exitScene({
+    bool notifyUnity = true,
+    bool releaseStoryControl = true,
+  }) {
+    if (!notifyUnity && releaseStoryControl && !_storyControlActive) {
+      AppLogger().warning(
+        '[BT-Sync] exitScene ignored: no active story control '
+        'service=$instanceId visit=$_unityVisitCount notifyUnity=$notifyUnity '
+        'hasActiveSession=${_activeSession != null}',
+      );
       return Future.value();
     }
     final inFlight = _exitInFlight;
     if (inFlight != null) return inFlight;
 
     late final Future<void> exit;
-    exit = _exitScene(notifyUnity: notifyUnity).whenComplete(() {
+    exit = _exitScene(
+      notifyUnity: notifyUnity,
+      releaseStoryControl: releaseStoryControl,
+    ).whenComplete(() {
       if (identical(_exitInFlight, exit)) {
         _exitInFlight = null;
       }
@@ -266,9 +283,13 @@ class StoryBridgeService {
     return exit;
   }
 
-  Future<void> _exitScene({required bool notifyUnity}) async {
+  Future<void> _exitScene({
+    required bool notifyUnity,
+    required bool releaseStoryControl,
+  }) async {
     AppLogger().info(
-      '[BT-Sync] exitScene visit=$_unityVisitCount notifyUnity=$notifyUnity '
+      '[BT-Sync] exitScene service=$instanceId visit=$_unityVisitCount '
+      'notifyUnity=$notifyUnity '
       'bluetoothEnabledBefore=$_bluetoothEnabled '
       'ts=${DateTime.now().toIso8601String()}',
     );
@@ -276,7 +297,7 @@ class StoryBridgeService {
     _storyControlActive = false;
     _lastAnimationState = null;
     _bluetoothEnabled = true;
-    _exitStoryControl?.call();
+    if (releaseStoryControl) _exitStoryControl?.call();
     AppLogger().info(
       '[BT-Sync] exitScene reset bluetoothEnabled=true '
       'visit=$_unityVisitCount ts=${DateTime.now().toIso8601String()}',

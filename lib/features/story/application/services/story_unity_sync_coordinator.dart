@@ -10,6 +10,7 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../providers/story_providers.dart';
 import 'story_bridge_service.dart';
+import 'story_control_lease_coordinator.dart';
 
 /// App-lifetime owner of Unity → Flutter story messages.
 ///
@@ -20,10 +21,12 @@ class StoryUnitySyncCoordinator {
   StoryUnitySyncCoordinator({
     required UnityBridge unityBridge,
     required StoryBridgeService? storyBridgeService,
+    required StoryControlLeaseCoordinator storyControlLeaseCoordinator,
     required SessionLifecycle sessionLifecycle,
     required StoryUnityPendingMessageBuffer pendingBuffer,
     this.onRequestExit,
   }) : _storyBridgeService = storyBridgeService,
+       _storyControlLeaseCoordinator = storyControlLeaseCoordinator,
        _sessionLifecycle = sessionLifecycle,
        _pendingBuffer = pendingBuffer,
        instanceId = ++_nextInstanceId {
@@ -48,6 +51,7 @@ class StoryUnitySyncCoordinator {
 
   final int instanceId;
   final StoryBridgeService? _storyBridgeService;
+  final StoryControlLeaseCoordinator _storyControlLeaseCoordinator;
   final SessionLifecycle _sessionLifecycle;
   final StoryUnityPendingMessageBuffer _pendingBuffer;
   final VoidCallback? onRequestExit;
@@ -75,10 +79,44 @@ class StoryUnitySyncCoordinator {
 
     if (message.type == UnityToFlutterMessages.requestExit) {
       final service = _storyBridgeService;
-      if (service != null) {
-        await service.handleUnityMessage(message);
+      AppLogger().info(
+        '[StorySync] requestExit dispatch instance=$instanceId '
+        'hasService=${service != null} '
+        'session=${snapshot.status.name} generation=${snapshot.generation}',
+      );
+      // The coordinator clears the durable lease before invoking the
+      // underlying BLE hand-off. That hand-off can still fail, but a native
+      // requestExit means Flutter is already becoming visible; do not leave
+      // the old service/session or route stranded because of that failure.
+      try {
+        await _storyControlLeaseCoordinator.releaseCurrent(
+          reason: 'unity-request-exit',
+        );
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '[StorySync] requestExit control release failed '
+          'instance=$instanceId',
+          error: error,
+          stackTrace: stackTrace,
+        );
       }
-      if (!_disposed) onRequestExit?.call();
+      try {
+        if (service != null) {
+          await service.exitScene(
+            notifyUnity: false,
+            releaseStoryControl: false,
+          );
+        }
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '[StorySync] requestExit service cleanup failed '
+          'instance=$instanceId',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      } finally {
+        if (!_disposed) onRequestExit?.call();
+      }
       return;
     }
 
@@ -188,6 +226,9 @@ final storyUnitySyncCoordinatorProvider = Provider<StoryUnitySyncCoordinator>((
   final coordinator = StoryUnitySyncCoordinator(
     unityBridge: ref.watch(unityBridgeProvider),
     storyBridgeService: storyBridgeService,
+    storyControlLeaseCoordinator: ref.read(
+      storyControlLeaseCoordinatorProvider,
+    ),
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
     pendingBuffer: ref.watch(storyUnityPendingMessageBufferProvider),
     onRequestExit: () {
