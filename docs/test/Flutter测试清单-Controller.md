@@ -110,8 +110,17 @@
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.favorite-slot.defaults-select-one-waveform-per-channel` | 常用配置加载后，摇摆与震动各自默认选中第一个有效槽位波形；每个频道状态只保留一个当前选中项 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.screen.waveform-load-failure.shows-retry` | 波形或常用槽位加载发生未降级的异常时，控制器页保留连接卡并显示可访问的失败提示、重试入口和“重置控制器配置”入口；确认弹窗必须说明自定义波形、关键帧和常用槽位可能被删除且操作不可撤销，取消不得修改数据 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
-| `controller.screen.waveform-load-failure.confirm-reset-executes-and-refreshes-cards` | 用户确认重置后显示不可取消进度态，完成后按结果刷新波形/槽位卡片 | Widget + Provider override + fake API | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.waveform-read-failure.shows-read-retry-only` | 波形或常用槽位读取发生未降级异常时，控制器页保留连接卡并仅提供“重新读取”；不得将普通读取失败误判为可重置的控制器配置损坏。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.configuration-repair-failure.offers-reset-after-retry` | 初始化报告控制器配置修复失败时，首次仅显示重试；重试仍失败后才显示重置入口。页面不会把 Authority、用户库或普通读取失败误展示为可重置配置。 | Widget + Provider override | ✅ | 同上 |
+| `controller.screen.authority-initialization-failure.offers-retry-only` | `authorityUnavailable` 与 `invalidAuthority` 分别显示“官方目录暂不可用”和初始化重试入口；不得展示重置，也不得直接读取波形/槽位。点击重试只重跑目录初始化。 | Widget + Provider override | ✅ | 同上 |
+| `controller.screen.storage-initialization-failure.shows-storage-recovery-only` | `userStorageUnavailable`、`unexpected` 及初始化 Provider 的未分类 async error 均展示上层用户库恢复提示；不得提供控制器重试、局部重置或波形/槽位读取。 | Widget + Provider override | ✅ | 同上 |
+| `controller.screen.stale-initialization-result.is-silent` | 初始化结果因会话或 storage epoch 过期时，页面保持中性等待态，不展示错误、重试或重置，也不得读取旧用户的波形与槽位。 | Widget + Provider override + `SessionLifecycle` | ✅ | 同上 |
+| `controller.screen.committed-catalog-publication-failure.refreshes-readable-data` | `dataVersionPublicationFailed` 表示数据库已提交：页面仍可读取并展示波形/槽位，且仅自动触发一次下游重新读取；不得展示重置或再次执行初始化事务。 | Widget + Provider override | ✅ | 同上 |
+| `controller.screen.read-retry.does-not-rerun-catalog-initialization` | 普通波形/槽位读取失败后点击“重新读取”只失效下游读取 Provider，已成功的目录初始化调用次数保持不变。 | Widget + Provider override | ✅ | 同上 |
+| `controller.screen.configuration-reset.account-switch-during-confirmation.is-silent` | 用户打开局部重置确认框后切换账号或 storage epoch，再确认旧对话框时不得进入写入队列、不得调用重置协调器、不得显示成功/失败 toast。 | Widget + 真实 `UserStorageNotifier` + `SessionLifecycle` | ✅ | 同上 |
+| `controller.screen.configuration-reset.rebuilds-through-reset-coordinator` | 修复失败经一次初始化重试后，用户确认重置必须通过当前用户库写入队列和 `ControllerConfigurationResetCoordinator` 重建 Authority 默认配置；成功后重新初始化并刷新页面，且不得调用远程常用配置同步。 | Widget + `UserStorageNotifier` + 内存 Drift + `SessionLifecycle` | ✅ | 同上 |
+| `controller.screen.configuration-reset.committed-but-unpublished.refreshes-without-second-reset` | 重置事务已提交但数据版本发布失败时，页面提示正在刷新并重新初始化/读取；不得再次执行重置、不得把已提交状态显示为可重置失败。 | Widget + reset coordinator override | ✅ | 同上 |
+| `controller.screen.configuration-reset.failure-keeps-recoverable-state` | 重置返回 Authority 不可用、Authority 非法或存储失败时，页面保留原修复失败态并给出对应失败提示；不得误报成功、自动重复重置或跳转远程同步流程。 | Widget + reset coordinator override | ✅ | 同上 |
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | 同上 |
@@ -711,7 +720,8 @@
 | `controller.catalog-init.fresh-user-database-persists-complete-bundled-authority-state` | 新用户建库成功后 `official_catalog_state` 的 source、revision、hash 和成功时间必须与 bundled Authority 完全一致；两频道各有 12 个连续默认槽位（第 0～2 页、每页 0～3 位），分别引用本频道官方波形。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
 | `controller.catalog-init.fresh-user-database.concurrent-first-reads-share-one-initialization` | 同一 storage epoch 内同时读取 `waveformsProvider` 与 `favoriteSlotsProvider` 时只执行一次建库事务；官方行、默认槽位和 catalog state 不重复写入，数据版本仅发布一次。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
 | `controller.catalog-init.favorite-slots-by-channel-awaits-shared-initialization` | `favoriteSlotsByChannelProvider` 与全量波形/槽位 Provider 一样必须等待共享目录初始化完成；初始化未完成时保持 loading，完成后才查询指定频道槽位，不能绕过目录修复屏障。 | Provider + 内存 Drift + controllable initialization Future | ✅ | 同上 |
-| `controller.catalog-init.read-providers-block-on-non-success-result` | `waveforms`、全量槽位和按频道槽位 Provider 在初始化返回任意 `Failed`/`Stale` 时，必须抛出携带 Result 的受控阻断错误，且不得查询 Repository 把历史行伪装成成功。 | Provider + 内存 Drift + initialization Result override | ✅ | 同上 |
+| `controller.catalog-init.read-providers-block-on-non-success-result` | `waveforms`、全量槽位和按频道槽位 Provider 在初始化返回未提交的 `Failed` 或 `Stale` 时，必须抛出携带 Result 的受控阻断错误，且不得查询 Repository 把历史行伪装成成功。 | Provider + 内存 Drift + initialization Result override | ✅ | 同上 |
+| `controller.catalog-init.read-providers-allow-committed-catalog-when-version-publication-fails` | 初始化事务已提交但数据版本发布失败时，三个读取 Provider 必须允许重新从数据库读取健康的波形与槽位；不得把该状态误作可重置的未提交失败。 | Provider + 内存 Drift + initialization Result override | ✅ | 同上 |
 | `controller.catalog-init.sync-coordinator-blocks-network-on-non-success-result` | 远程常用配置同步使用的 Provider 注入初始化屏障后，若 Result 非成功，必须传播受控阻断错误且不得发起任一远程频道请求。 | Provider + fake API + initialization Result override | ✅ | 同上 |
 | `controller.catalog-init.recovery-policy-maps-failure-codes` | 纯恢复策略必须把 Authority 失败映射为仅重试、修复事务失败映射为重试加重置、版本发布失败映射为刷新读取、存储/未知失败映射为上层存储恢复；成功与 stale 静默。 | Application service / pure unit | ✅ | 同上 |
 | `controller.catalog-init.result-diagnostics-are-immutable` | `Failed` 构造后必须复制并冻结 diagnostics；外部继续修改输入集合或返回集合均不得影响已发布 Result。 | Application model / pure unit | ✅ | 同上 |
@@ -724,7 +734,6 @@
 
 <br>
 
-### 5.2 控制器初始化
 
 
 <br>

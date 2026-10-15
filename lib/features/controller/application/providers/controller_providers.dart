@@ -26,6 +26,7 @@ import '../services/waveform_config_editing_session.dart';
 import '../services/waveform_config_sync_coordinator.dart';
 import '../services/controller_sync_presentation_gate.dart';
 import '../services/controller_catalog_initialization_coordinator.dart';
+import '../services/controller_configuration_reset_coordinator.dart';
 import '../services/controller_configuration_repair_coordinator.dart';
 import '../models/controller_catalog_initialization_result.dart';
 import '../../domain/services/official_catalog_authority_resolver.dart';
@@ -139,6 +140,31 @@ final controllerCatalogInitializationCoordinatorProvider =
     Provider<ControllerCatalogInitializationCoordinator>((ref) {
       final storage = ref.watch(userStorageNotifierProvider).requireValue;
       return ControllerCatalogInitializationCoordinator(
+        authorityResolver: const OfficialCatalogAuthorityResolver(
+          cacheStore: _NoRemoteOfficialCatalogCacheStore(),
+          bundledSource: _BundledOfficialCatalogSource(),
+          supportedCacheSchemaVersion: 1,
+        ),
+        snapshotValidator: const OfficialCatalogSnapshotValidator(),
+        repairCoordinator: ControllerConfigurationRepairCoordinator(
+          storage.db.controllerDao,
+        ),
+        publishDataVersion: () {
+          final version = ref.read(waveformConfigDataVersionProvider.notifier);
+          version.state += 1;
+          return version.state;
+        },
+      );
+    });
+
+/// Builds the explicitly-authorized reset coordinator for the currently
+/// opened user database. It deliberately shares the same Authority and repair
+/// dependencies as normal initialization, but callers must still provide a
+/// current session lease and explicit user authorization.
+final controllerConfigurationResetCoordinatorProvider =
+    Provider<ControllerConfigurationResetCoordinator>((ref) {
+      final storage = ref.watch(userStorageNotifierProvider).requireValue;
+      return ControllerConfigurationResetCoordinator(
         authorityResolver: const OfficialCatalogAuthorityResolver(
           cacheStore: _NoRemoteOfficialCatalogCacheStore(),
           bundledSource: _BundledOfficialCatalogSource(),
@@ -469,7 +495,13 @@ Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
 void _requireSuccessfulCatalogInitialization(
   ControllerCatalogInitializationResult result,
 ) {
-  if (result is ControllerCatalogInitializationSucceeded) return;
+  if (result is ControllerCatalogInitializationSucceeded ||
+      result is ControllerCatalogInitializationFailed &&
+          result.code ==
+              ControllerCatalogInitializationFailureCode
+                  .dataVersionPublicationFailed) {
+    return;
+  }
   throw ControllerCatalogInitializationReadBlocked(result);
 }
 

@@ -355,6 +355,41 @@ void main() {
   );
 
   test(
+    'controller.catalog-init.read-providers-allow-committed-catalog-when-version-publication-fails',
+    () async {
+      final committedButUnpublished = ControllerCatalogInitializationFailed(
+        code:
+            ControllerCatalogInitializationFailureCode
+                .dataVersionPublicationFailed,
+        phase: ControllerCatalogInitializationPhase.publishingDataVersion,
+      );
+      final readableContainer = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          controllerCatalogInitializationProvider.overrideWith(
+            (ref) async => committedButUnpublished,
+          ),
+        ],
+      );
+
+      expect(
+        await readableContainer.read(waveformsProvider.future),
+        isNotEmpty,
+      );
+      expect(
+        await readableContainer.read(favoriteSlotsProvider.future),
+        isNotEmpty,
+      );
+      expect(
+        await readableContainer.read(
+          favoriteSlotsByChannelProvider(WaveformChannel.swing).future,
+        ),
+        isNotEmpty,
+      );
+    },
+  );
+
+  test(
     'controller.catalog-init.sync-coordinator-blocks-network-on-non-success-result',
     () async {
       final failed = ControllerCatalogInitializationFailed(
