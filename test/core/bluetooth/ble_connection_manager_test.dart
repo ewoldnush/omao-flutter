@@ -5,9 +5,12 @@ import 'dart:typed_data';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_platform_adapter.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
+import 'package:omao_app/core/bluetooth/models/device_signal.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 
 void main() {
   test(
@@ -423,6 +426,34 @@ void main() {
   });
 
   test(
+    'core.bluetooth.connection.profile-scan-retains-legacy-name-compatibility',
+    () async {
+      final adapter = _FakeBlePlatformAdapter(
+        _readyDevice(_FakeBlePlatformCharacteristic()),
+      );
+      final manager = BleConnectionManager(platform: adapter);
+      addTearDown(manager.dispose);
+
+      final subscription = manager.scanDevices().listen((_) {});
+      await adapter.startScanStarted.future;
+      adapter.emitScanResults(<ScanResult>[
+        _scanResult(id: 'legacy-device', name: 'OMAO One', rssi: -42),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      await subscription.cancel();
+
+      await manager.requestConnect(
+        const BleDevice(id: 'legacy-device', name: 'OMAO One', rssi: -42),
+      );
+
+      expect(
+        manager.activeProfile?.id,
+        LegacyDualMotorBleDeviceProfile.profileId,
+      );
+    },
+  );
+
+  test(
     'core.bluetooth.connection.device-info.reads-notifies-and-merges',
     () async {
       final battery = _FakeBlePlatformCharacteristic(
@@ -464,15 +495,27 @@ void main() {
         services: <BlePlatformService>[
           _FakeBlePlatformService(
             BleDeviceProtocol.serviceUuid,
-            <BlePlatformCharacteristic>[
-              write,
-              battery,
-              deviceName,
-              currentGear,
-              vibrationType,
-              remainingTime,
-              controlSource,
-            ],
+            <BlePlatformCharacteristic>[write],
+          ),
+          _FakeBlePlatformService(
+            '0000180F-0000-1000-8000-00805F9B34FB',
+            <BlePlatformCharacteristic>[battery],
+          ),
+          _FakeBlePlatformService(
+            '00001800-0000-1000-8000-00805F9B34FB',
+            <BlePlatformCharacteristic>[deviceName],
+          ),
+          _FakeBlePlatformService(
+            '0000F001-0000-1000-8000-00805F9B34FB',
+            <BlePlatformCharacteristic>[currentGear, vibrationType],
+          ),
+          _FakeBlePlatformService(
+            '0000F005-0000-1000-8000-00805F9B34FB',
+            <BlePlatformCharacteristic>[remainingTime],
+          ),
+          _FakeBlePlatformService(
+            '0000F006-0000-1000-8000-00805F9B34FB',
+            <BlePlatformCharacteristic>[controlSource],
           ),
         ],
       );
@@ -520,10 +563,11 @@ void main() {
         services: <BlePlatformService>[
           _FakeBlePlatformService(
             BleDeviceProtocol.serviceUuid,
-            <BlePlatformCharacteristic>[
-              _FakeBlePlatformCharacteristic(),
-              firstBattery,
-            ],
+            <BlePlatformCharacteristic>[_FakeBlePlatformCharacteristic()],
+          ),
+          _FakeBlePlatformService(
+            '0000180F-0000-1000-8000-00805F9B34FB',
+            <BlePlatformCharacteristic>[firstBattery],
           ),
         ],
       );
@@ -531,10 +575,11 @@ void main() {
         services: <BlePlatformService>[
           _FakeBlePlatformService(
             BleDeviceProtocol.serviceUuid,
-            <BlePlatformCharacteristic>[
-              _FakeBlePlatformCharacteristic(),
-              secondBattery,
-            ],
+            <BlePlatformCharacteristic>[_FakeBlePlatformCharacteristic()],
+          ),
+          _FakeBlePlatformService(
+            '0000180F-0000-1000-8000-00805F9B34FB',
+            <BlePlatformCharacteristic>[secondBattery],
           ),
         ],
       );
@@ -560,6 +605,206 @@ void main() {
       firstBattery.emitValue(<int>[99]);
       await Future<void>.delayed(Duration.zero);
       expect(manager.lastDeviceInfo['batteryLevel'], 40);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-resolves-gatt-roles-and-model-read',
+    () async {
+      const modelService = 'model-service';
+      const signalService = 'signal-service';
+      const statusService = 'status-service';
+      const modelCharacteristic = 'model-characteristic';
+      const writeCharacteristic = 'signal-write';
+      const vibrationCharacteristic = 'vibration-status';
+      final profile = _ConfiguredProfile(
+        BleDeviceProfileConfig(
+          id: 'test.single-motor.v1',
+          modelName: 'Test single motor',
+          characteristics: <BleCharacteristicRole, BleCharacteristicDefinition>{
+            BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+              serviceUuid: signalService,
+              characteristicUuid: writeCharacteristic,
+              access: const <BleGattAccess>{BleGattAccess.write},
+              required: true,
+            ),
+            BleCharacteristicRole.vibrationType: BleCharacteristicDefinition(
+              serviceUuid: statusService,
+              characteristicUuid: vibrationCharacteristic,
+              access: const <BleGattAccess>{BleGattAccess.read},
+            ),
+          },
+          matchRule: BleDeviceMatchRule(
+            requiredServiceUuids: const <String>[
+              modelService,
+              signalService,
+              statusService,
+            ],
+            readExpectations: <BleCharacteristicReadExpectation>[
+              BleCharacteristicReadExpectation(
+                characteristicUuid: modelCharacteristic,
+                expectedValue: const <int>[0xA5],
+              ),
+            ],
+          ),
+        ),
+      );
+      final write = _FakeBlePlatformCharacteristic(uuid: writeCharacteristic);
+      final device = _FakeBlePlatformDevice(
+        services: <BlePlatformService>[
+          _FakeBlePlatformService(modelService, <BlePlatformCharacteristic>[
+            _infoCharacteristic(modelCharacteristic, <int>[0xA5]),
+          ]),
+          _FakeBlePlatformService(signalService, <BlePlatformCharacteristic>[
+            write,
+          ]),
+          _FakeBlePlatformService(statusService, <BlePlatformCharacteristic>[
+            _infoCharacteristic(vibrationCharacteristic, <int>[7]),
+          ]),
+        ],
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+      );
+      addTearDown(manager.dispose);
+
+      await manager.requestConnect(
+        const BleDevice(
+          id: 'profile-device',
+          name: 'Profile device',
+          rssi: -42,
+        ),
+      );
+
+      expect(manager.activeProfile, same(profile));
+      expect(manager.lastDeviceInfo['vibrationType'], 7);
+      expect(
+        await manager.writePayload(Uint8List.fromList(<int>[1, 2])),
+        isTrue,
+      );
+      expect(write.writes, <List<int>>[
+        <int>[1, 2],
+      ]);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-rejects-mismatched-model-and-cleans-session',
+    () async {
+      final profile = _ConfiguredProfile(
+        BleDeviceProfileConfig(
+          id: 'test.model-validated.v1',
+          modelName: 'Model validated',
+          characteristics: <BleCharacteristicRole, BleCharacteristicDefinition>{
+            BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+              serviceUuid: 'signal-service',
+              characteristicUuid: 'signal-write',
+              access: const <BleGattAccess>{BleGattAccess.write},
+            ),
+          },
+          matchRule: BleDeviceMatchRule(
+            requiredServiceUuids: const <String>[
+              'model-service',
+              'signal-service',
+            ],
+            readExpectations: <BleCharacteristicReadExpectation>[
+              BleCharacteristicReadExpectation(
+                characteristicUuid: 'model-characteristic',
+                expectedValue: const <int>[0xA5],
+              ),
+            ],
+          ),
+        ),
+      );
+      final device = _FakeBlePlatformDevice(
+        services: <BlePlatformService>[
+          _FakeBlePlatformService('model-service', <BlePlatformCharacteristic>[
+            _infoCharacteristic('model-characteristic', <int>[0x00]),
+          ]),
+          _FakeBlePlatformService('signal-service', <BlePlatformCharacteristic>[
+            _FakeBlePlatformCharacteristic(uuid: 'signal-write'),
+          ]),
+        ],
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+      );
+      addTearDown(manager.dispose);
+
+      await expectLater(
+        manager.requestConnect(
+          const BleDevice(id: 'wrong-model', name: 'Unknown', rssi: -42),
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(manager.activeProfile, isNull);
+      expect(device.disconnectCalls, 1);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-prefers-explicit-signal-notify-and-clears-selection',
+    () async {
+      final profile = _ConfiguredProfile(
+        BleDeviceProfileConfig(
+          id: 'test.explicit-notify.v1',
+          modelName: 'Explicit notify',
+          characteristics: <BleCharacteristicRole, BleCharacteristicDefinition>{
+            BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+              serviceUuid: 'signal-service',
+              characteristicUuid: 'signal-write',
+              access: const <BleGattAccess>{BleGattAccess.write},
+            ),
+            BleCharacteristicRole.signalNotify: BleCharacteristicDefinition(
+              serviceUuid: 'status-service',
+              characteristicUuid: 'signal-notify',
+              access: const <BleGattAccess>{BleGattAccess.notify},
+            ),
+          },
+        ),
+      );
+      final write = _FakeBlePlatformCharacteristic(uuid: 'signal-write');
+      final notify = _FakeBlePlatformCharacteristic(
+        uuid: 'signal-notify',
+        properties: const BlePlatformCharacteristicProperties(
+          writeWithoutResponse: false,
+          read: false,
+          notify: true,
+        ),
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(
+          _FakeBlePlatformDevice(
+            services: <BlePlatformService>[
+              _FakeBlePlatformService(
+                'signal-service',
+                <BlePlatformCharacteristic>[write],
+              ),
+              _FakeBlePlatformService(
+                'status-service',
+                <BlePlatformCharacteristic>[notify],
+              ),
+            ],
+          ),
+        ),
+        profiles: <BleDeviceProfile>[profile],
+      );
+      addTearDown(manager.dispose);
+
+      await manager.requestConnect(
+        const BleDevice(id: 'explicit-notify', name: 'Profile', rssi: -42),
+      );
+
+      expect(write.setNotifyCalls, 0);
+      expect(notify.setNotifyCalls, 1);
+      expect(manager.activeProfile, same(profile));
+
+      await manager.requestDisconnect();
+      expect(manager.activeProfile, isNull);
     },
   );
 
@@ -984,4 +1229,20 @@ class _FakeBlePlatformCharacteristic implements BlePlatformCharacteristic {
   }
 
   void emitValue(List<int> value) => _values.add(value);
+}
+
+class _ConfiguredProfile implements BleDeviceProfile {
+  const _ConfiguredProfile(this.configuration);
+
+  @override
+  final BleDeviceProfileConfig configuration;
+
+  @override
+  String get id => configuration.id;
+
+  @override
+  BleSignalEndpoints get signalEndpoints => configuration.signalEndpoints;
+
+  @override
+  Uint8List encode(DeviceSignal signal) => Uint8List(0);
 }

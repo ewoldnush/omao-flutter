@@ -50,7 +50,7 @@ abstract interface class BleDeviceProfile {
 
 当前旧双电机使用内置的 `legacyConfiguration`：`id=omao.dual-motor.legacy-v1`、型号名 `OMAO Legacy Dual Motor`、现有 OMAO/ETOUCH/744 名称前缀、厂商 ID `511` 与既有信号端点。该配置使旧实现的名称、UUID 和识别条件不再散落在 Profile 代码中。
 
-`SingleMotorBleDeviceProfile` 不内置任何未确认的 UUID 或帧格式。新设备协议确定后，应构造 `SingleMotorBleDeviceProfileConfig`：提供型号 ID、型号名、端点、必要的匹配/读取校验条件、输入通道及 `SingleMotorBleCommandEncoder`。`OmaoMioBleProfileConfiguration` 已根据《蓝牙协议260923》提供第一份具体的单电机 GATT 配置：以 `2A24 = SL261CLWWST` 校验型号，并映射 `F001/F222` 为震动类型、`F004/F320` 为控制写入等特征；控制帧编码与逻辑输入通道仍待协议字段确认。resolver 已可作为纯函数选择和校验 Profile，但尚未由扫描、连接或发送流程调用。
+`SingleMotorBleDeviceProfile` 不内置任何未确认的 UUID 或帧格式。新设备协议确定后，应构造 `SingleMotorBleDeviceProfileConfig`：提供型号 ID、型号名、端点、必要的匹配/读取校验条件、输入通道及 `SingleMotorBleCommandEncoder`。`OmaoMioBleProfileConfiguration` 已根据《蓝牙协议260923》提供第一份具体的单电机 GATT 配置：以 `2A24 = SL261CLWWST` 校验型号，并映射 `F001/F222` 为震动类型、`F004/F320` 为控制写入等特征；控制帧编码与逻辑输入通道仍待协议字段确认。resolver 已接入 `BleConnectionManager` 的扫描候选、连接后型号确认与 GATT 角色发现；MIO 尚未提供可编码的 `BleDeviceProfile`，因此也尚未加入生产注册列表。
 
 #### GATT 语义映射
 
@@ -111,17 +111,51 @@ BleDeviceOutput
 
 路径：`lib/core/bluetooth/ble_device_profile_resolver.dart`
 
-`BleDeviceProfileResolver` 是无副作用的纯 Core 组件。调用方将广告名称、厂商数据、已发现服务和已读取特征值转换为 `BleDeviceProfileResolutionInput` 后，resolver 按配置顺序返回第一个全部满足条件的 Profile；任一必需条件或读取期望值不匹配时返回 `null`。它会复制并冻结输入集合，Profile 配置中的集合也会复制并冻结，避免调用方后续修改配置或扫描数据影响选择结果。
+`BleDeviceProfileResolver` 是无副作用的纯 Core 组件：它根据调用方已经收集到的 BLE 事实选择协议 Profile，既不负责发现事实，也不执行连接或写入。
 
-该组件不自行扫描、不连接、不读取 GATT，也不写入数据。现阶段由测试直接调用；接入生产流程时，连接层负责按候选 Profile 的读取期望值收集特征值，再调用 resolver。
+#### 输入
+
+输入为 `BleDeviceProfileResolutionInput`。调用方应将扫描结果和必要的 GATT 读取结果适配为下列字段：
+
+| 字段 | 来源 | 解析用途 | 约束 |
+|---|---|---|---|
+| `name` | 广播设备名称 | 匹配 `BleDeviceMatchRule.namePrefixes` | resolver 会去除首尾空格；前缀匹配区分大小写。 |
+| `manufacturerData` | 广播中的 manufacturer data，`manufacturer ID → 原始字节` | 匹配 `manufacturerId` 与可选 `manufacturerDataPrefix` | 指定了 `manufacturerId` 时必须存在该项；指定了前缀时，目标数据必须以该字节序列开始。 |
+| `serviceUuids` | 扫描/服务发现得到的服务 UUID | 匹配 `requiredServiceUuids` | 每个必需服务都必须存在；UUID 比较忽略大小写与首尾空格。 |
+| `characteristicValues` | 连接后读取的特征值，`characteristic UUID → 原始字节` | 匹配 `readExpectations`，用于型号二次确认 | 每个期望特征都必须已读取，且字节数组必须完全相等（包含长度）。当前 key 只包含 characteristic UUID，不区分所属 service。 |
+
+解析器构造输入时会复制并冻结 Map、List、服务 UUID 集合，避免调用方在解析期间或之后修改扫描数据造成结果漂移。
+
+#### 输出与选择规则
+
+```text
+扫描广告 / 已读取 GATT 值
+            │
+            ▼
+BleDeviceProfileResolutionInput
+            │
+            ▼
+BleDeviceProfileResolver(profiles)
+            │
+            ├─ 依配置列表顺序逐个检查：
+            │   名称 → 厂商数据 → 必需服务 → 特征读取期望
+            ▼
+BleDeviceProfile?   （第一个全部匹配的 Profile；没有则 null）
+```
+
+对每个候选 Profile，`BleDeviceMatchRule` 中**已声明的条件必须全部成立**；未声明的条件不参与筛选。任一条件不满足、缺少所需读取值或读取值不完全一致，都会跳过该候选并继续检查下一项。若全部候选均不匹配，返回 `null`。
+
+选择结果只是 `BleDeviceProfile`，供后续代码获得其 `configuration`、GATT 语义映射和 `encode(DeviceSignal)` 能力；它不是连接状态、也不是可直接发送的数据包。多个 Profile 同时匹配时，目前没有评分或歧义错误，**配置列表中靠前者优先**，因此相互可能重叠的型号规则应以更强的读取校验区分，或在组装 resolver 时明确排序。
+
+该组件不自行扫描、不连接、不读取 GATT，也不写入数据。`BleConnectionManager` 现已使用它完成以下编排：扫描时调用 `candidatesForAdvertisement` 以保留广告条件匹配的候选；连接并发现服务后读取候选的 `readExpectations`，再调用 `resolve` 确认 Profile；随后以 Profile 的角色映射定位写入/通知特征，并将设备信息按角色解析。拿到 Profile 后的服务发现、订阅与写入仍由 manager 执行。
 
 ### 3.5 当前接线状态
 
 上述组件目前仅作为独立的 core BLE 能力存在：
 
 - `BleSignalSender` 仍使用现有 `BleDeviceProtocol`，其运行行为与 payload 不变；
-- `BleConnectionManager` 仍使用现有固定服务发现与写特征；
+- `BleConnectionManager` 已改为从选中的 Profile 发现写入/通知端点，并按 GATT 角色读取与解析设备信息；默认只注册旧双电机 Profile，且保留未经过扫描直接连接旧设备时的兼容回退；
 - 控制器、共振、Story 仍产生现有 `BleSignal`，没有转换为 `DeviceSignal`；
-- Profile resolver 尚未接入扫描、连接或自动选择逻辑。
+- Profile resolver 已接入 manager，但 `BleSignalSender` 仍未使用 `BleDeviceOutputEncoder`，所以实际发包的 payload 编码尚未切换为多 Profile 输出边界。
 
 因此新增组件不会影响现有设备的扫描、连接、信号仲裁和实际发包。后续接入新硬件时，应先实现并测试 Profile 选择与 GATT 端点发现，再将 sender 的编码边界切换为 `BleDeviceOutputEncoder`。

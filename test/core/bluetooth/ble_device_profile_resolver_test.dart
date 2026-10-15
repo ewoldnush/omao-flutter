@@ -93,6 +93,66 @@ void main() {
         isNull,
       );
     });
+
+    test('advertisement-candidates-defer-characteristic-validation', () {
+      final profile = _FakeProfile(
+        BleDeviceProfileConfig(
+          id: 'omao.variant.with-model-read',
+          modelName: 'OMAO Variant',
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: 'signal-service',
+            writeCharacteristicUuid: 'signal-write',
+          ),
+          matchRule: BleDeviceMatchRule(
+            namePrefixes: <String>['OMAO'],
+            requiredServiceUuids: <String>['signal-service'],
+            readExpectations: <BleCharacteristicReadExpectation>[
+              BleCharacteristicReadExpectation(
+                characteristicUuid: 'model-characteristic',
+                expectedValue: const <int>[0xA5],
+              ),
+            ],
+          ),
+        ),
+      );
+      final resolver = BleDeviceProfileResolver(<BleDeviceProfile>[profile]);
+      final advertisement = BleDeviceProfileResolutionInput(
+        name: 'OMAO device',
+        serviceUuids: const <String>['signal-service'],
+      );
+
+      expect(
+        resolver.candidatesForAdvertisement(advertisement),
+        <BleDeviceProfile>[profile],
+      );
+      expect(resolver.resolve(advertisement), isNull);
+    });
+
+    test('selects-first-fully-matching-profile-in-configuration-order', () {
+      _FakeProfile profile(String id) => _FakeProfile(
+        BleDeviceProfileConfig(
+          id: id,
+          modelName: id,
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: 'signal-service',
+            writeCharacteristicUuid: 'signal-write',
+          ),
+          matchRule: BleDeviceMatchRule(namePrefixes: <String>['OMAO']),
+        ),
+      );
+
+      final first = profile('first');
+      final second = profile('second');
+      final resolver = BleDeviceProfileResolver(<BleDeviceProfile>[
+        first,
+        second,
+      ]);
+
+      expect(
+        resolver.resolve(BleDeviceProfileResolutionInput(name: 'OMAO device')),
+        same(first),
+      );
+    });
   });
 }
 

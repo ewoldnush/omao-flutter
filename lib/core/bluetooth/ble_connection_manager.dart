@@ -8,11 +8,14 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../logging/app_logger.dart';
 import '../session/session_lifecycle.dart';
+import 'ble_device_profile.dart';
+import 'ble_device_profile_resolver.dart';
 import 'ble_device_protocol.dart';
 import 'ble_platform_adapter.dart';
 import 'ble_signal_transport.dart';
 import 'gatt_command_queue.dart';
 import 'models/ble_device.dart';
+import 'profiles/legacy_dual_motor_ble_device_profile.dart';
 
 part 'ble_connection_manager.g.dart';
 
@@ -58,6 +61,7 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
 
   BleConnectionManager({
     BlePlatformAdapter? platform,
+    List<BleDeviceProfile>? profiles,
     List<Duration>? signalPathRecoveryDelays,
     Random? recoveryJitter,
     Future<void> Function(int attempt)? recoveryDelay,
@@ -65,6 +69,9 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
     Duration? serviceDiscoveryTimeout,
     bool Function(int sessionGeneration)? isSessionGenerationActive,
   }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
+       _profiles = List<BleDeviceProfile>.unmodifiable(
+         profiles ?? <BleDeviceProfile>[LegacyDualMotorBleDeviceProfile()],
+       ),
        _signalPathRecoveryDelays =
            signalPathRecoveryDelays ?? _defaultSignalPathRecoveryDelays,
        _recoveryJitter = recoveryJitter ?? Random(),
@@ -74,6 +81,7 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
        _isSessionGenerationActive = isSessionGenerationActive;
 
   final BlePlatformAdapter _platform;
+  final List<BleDeviceProfile> _profiles;
   final List<Duration> _signalPathRecoveryDelays;
   final Future<void> Function(int attempt)? _recoveryDelayOverride;
   final Duration? _gattOperationTimeoutOverride;
@@ -89,6 +97,11 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
   BlePlatformDevice? _connectedDevice;
   BlePlatformCharacteristic? _writeCharacteristic;
   BlePlatformCharacteristic? _notifyCharacteristic;
+  BleDeviceProfile? _activeProfile;
+  final Map<String, BleDeviceProfileResolutionInput> _scanInputs =
+      <String, BleDeviceProfileResolutionInput>{};
+  final Map<String, List<BleDeviceProfile>> _scanCandidates =
+      <String, List<BleDeviceProfile>>{};
 
   final _connectionStateController =
       StreamController<BleConnectionState>.broadcast();
@@ -140,6 +153,9 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
 
   /// 已连接设备的序列号（如 DVS251NRWWST20250930001）
   String? get deviceSerialNumber => _deviceSerialNumber;
+
+  /// Profile selected for the active GATT session, if one has been resolved.
+  BleDeviceProfile? get activeProfile => _activeProfile;
 
   /// 物理链路是否仍在。仅供内部恢复流程判断，不代表可以发信。
   @override
@@ -712,22 +728,54 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
 
     if (name.isEmpty) return false;
 
-    final trimmedName = name.trim();
+    final input = BleDeviceProfileResolutionInput(
+      name: name,
+      manufacturerData: result.advertisementData.manufacturerData,
+      serviceUuids: result.advertisementData.serviceUuids.map(
+        (uuid) => uuid.str128,
+      ),
+    );
+    final candidates = BleDeviceProfileResolver(
+      _profiles,
+    ).candidatesForAdvertisement(input);
+    final compatibleLegacyProfile = _legacyScanCompatibilityProfile(input);
+    final resolvedCandidates = <BleDeviceProfile>[
+      ...candidates,
+      if (compatibleLegacyProfile != null &&
+          !candidates.contains(compatibleLegacyProfile))
+        compatibleLegacyProfile,
+    ];
+    if (resolvedCandidates.isEmpty) return false;
+
+    final deviceId = result.device.remoteId.str;
+    _scanInputs[deviceId] = input;
+    _scanCandidates[deviceId] = List<BleDeviceProfile>.unmodifiable(
+      resolvedCandidates,
+    );
+    return true;
+  }
+
+  /// The previous scanner accepted a legacy device based on its known name
+  /// prefix even when Android/iOS omitted manufacturer data from an
+  /// advertisement. Retain that behaviour while all new profiles use their
+  /// declared match rules exclusively.
+  BleDeviceProfile? _legacyScanCompatibilityProfile(
+    BleDeviceProfileResolutionInput input,
+  ) {
+    BleDeviceProfile? legacyProfile;
+    for (final profile in _profiles) {
+      if (profile.id == LegacyDualMotorBleDeviceProfile.profileId) {
+        legacyProfile = profile;
+        break;
+      }
+    }
+    if (legacyProfile == null) return null;
+
+    final trimmedName = input.name.trim();
     final nameMatch = BleDeviceProtocol.targetNamePrefixes.any(
       (prefix) => trimmedName.startsWith(prefix),
     );
-
-    if (!nameMatch) return false;
-
-    final mfgData = result.advertisementData.manufacturerData;
-    if (mfgData.isNotEmpty) {
-      final hasTargetMfg = mfgData.containsKey(
-        BleDeviceProtocol.targetManufacturerId,
-      );
-      if (hasTargetMfg) return true;
-    }
-
-    return nameMatch;
+    return nameMatch ? legacyProfile : null;
   }
 
   Future<void> _discoverAndSetupServices(
@@ -751,26 +799,29 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
     if (generation != _connectionGeneration) {
       throw const GattCommandCancelled();
     }
+    final profile = await _resolveProfileForServices(services);
+    if (generation != _connectionGeneration) {
+      throw const GattCommandCancelled();
+    }
+    _activeProfile = profile;
     BlePlatformCharacteristic? discoveredWrite;
     BlePlatformCharacteristic? discoveredNotify;
 
     for (final service in services) {
-      final serviceUuid = service.uuid.toUpperCase();
-      final isTargetService = _matchesUuid(
-        serviceUuid,
-        BleDeviceProtocol.serviceUuid,
-      );
-
       for (final char in service.characteristics) {
-        final uuid = char.uuid.toUpperCase();
-
-        if (isTargetService) {
-          if (_matchesUuid(uuid, BleDeviceProtocol.writeCharacteristicUuid)) {
-            discoveredWrite = char;
-          }
-          if (_matchesUuid(uuid, BleDeviceProtocol.notifyCharacteristicUuid)) {
+        final role = profile.configuration.roleFor(
+          serviceUuid: service.uuid,
+          characteristicUuid: char.uuid,
+        );
+        if (role == BleCharacteristicRole.signalWrite) {
+          discoveredWrite = char;
+          if (profile.configuration
+              .characteristicFor(BleCharacteristicRole.signalWrite)!
+              .supports(BleGattAccess.notify)) {
             discoveredNotify = char;
           }
+        } else if (role == BleCharacteristicRole.signalNotify) {
+          discoveredNotify = char;
         }
       }
     }
@@ -801,7 +852,10 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
           throw const GattCommandCancelled();
         }
         _notifySub = discoveredNotify.lastValueStream.listen(
-          _onCharacteristicNotified,
+          (value) => _handleCharacteristicValue(
+            BleCharacteristicRole.signalNotify,
+            value,
+          ),
         );
       } catch (e, stackTrace) {
         AppLogger().warning(
@@ -816,7 +870,7 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
       }
     }
 
-    await _readDeviceInfo(services);
+    await _readDeviceInfo(services, profile);
     if (generation != _connectionGeneration) {
       throw const GattCommandCancelled();
     }
@@ -826,16 +880,19 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
 
   /// 逐个串行读取/订阅设备信息特征。并发发起会与服务发现、周期发包争抢
   /// 同一条 GATT 队列，导致间歇性失败。
-  Future<void> _readDeviceInfo(List<BlePlatformService> services) async {
+  Future<void> _readDeviceInfo(
+    List<BlePlatformService> services,
+    BleDeviceProfile profile,
+  ) async {
     for (final service in services) {
       for (final char in service.characteristics) {
-        final uuid = char.uuid.toUpperCase();
+        final role = profile.configuration.roleFor(
+          serviceUuid: service.uuid,
+          characteristicUuid: char.uuid,
+        );
+        if (role == null) continue;
 
-        // Read serial number from Device Information Service
-        if (_matchesUuid(
-          uuid,
-          BleDeviceProtocol.serialNumberCharacteristicUuid,
-        )) {
+        if (role == BleCharacteristicRole.serialNumber) {
           if (char.properties.read) {
             final value = await _safeRead(char);
             if (value != null && value.isNotEmpty) {
@@ -848,40 +905,86 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
           continue;
         }
 
-        if (_matchesUuid(uuid, BleDeviceProtocol.batteryCharacteristicUuid) ||
-            _matchesUuid(
-              uuid,
-              BleDeviceProtocol.deviceNameCharacteristicUuid,
-            ) ||
-            _matchesUuid(uuid, BleDeviceProtocol.notifyCharacteristicUuid) ||
-            _matchesUuid(
-              uuid,
-              BleDeviceProtocol.vibrationTypeCharacteristicUuid,
-            ) ||
-            _matchesUuid(
-              uuid,
-              BleDeviceProtocol.remainingTimeCharacteristicUuid,
-            ) ||
-            _matchesUuid(
-              uuid,
-              BleDeviceProtocol.controlSourceCharacteristicUuid,
-            )) {
+        if (_publishesDeviceInfo(role)) {
           if (char.properties.read) {
             final value = await _safeRead(char);
             if (value != null) {
-              _handleCharacteristicValue(uuid, value);
+              _handleCharacteristicValue(role, value);
             }
           }
           if (char.properties.notify && await _safeSetNotify(char)) {
             _deviceInfoSubs.add(
               char.lastValueStream.listen((value) {
-                _handleCharacteristicValue(uuid, value);
+                _handleCharacteristicValue(role, value);
               }),
             );
           }
         }
       }
     }
+  }
+
+  bool _publishesDeviceInfo(BleCharacteristicRole role) => switch (role) {
+    BleCharacteristicRole.batteryLevel ||
+    BleCharacteristicRole.deviceName ||
+    BleCharacteristicRole.currentGear ||
+    BleCharacteristicRole.vibrationType ||
+    BleCharacteristicRole.remainingTime ||
+    BleCharacteristicRole.controlSource => true,
+    _ => false,
+  };
+
+  Future<BleDeviceProfile> _resolveProfileForServices(
+    List<BlePlatformService> services,
+  ) async {
+    final device = _currentDevice;
+    if (device == null) {
+      throw StateError('Cannot resolve a profile without a connected device');
+    }
+    final scanInput = _scanInputs[device.id];
+    final candidates = _scanCandidates[device.id] ?? _profiles;
+    final characteristicValues = <String, List<int>>{};
+    final expectedUuids =
+        candidates
+            .expand(
+              (profile) => profile.configuration.matchRule.readExpectations,
+            )
+            .map((expectation) => expectation.characteristicUuid.toUpperCase())
+            .toSet();
+
+    if (expectedUuids.isNotEmpty) {
+      for (final service in services) {
+        for (final char in service.characteristics) {
+          if (!expectedUuids.contains(char.uuid.toUpperCase()) ||
+              !char.properties.read) {
+            continue;
+          }
+          final value = await _safeRead(char);
+          if (value != null) {
+            characteristicValues[char.uuid] = value;
+          }
+        }
+      }
+    }
+
+    final input = BleDeviceProfileResolutionInput(
+      name: scanInput?.name ?? device.name,
+      manufacturerData: scanInput?.manufacturerData ?? const {},
+      serviceUuids: services.map((service) => service.uuid),
+      characteristicValues: characteristicValues,
+    );
+    final resolved = BleDeviceProfileResolver(candidates).resolve(input);
+    if (resolved != null) return resolved;
+
+    // Preserve the pre-Profile legacy contract: some platforms do not expose
+    // manufacturer data during scanning, yet the old OMAO prefixes were a
+    // supported way to connect. New profiles never use this fallback.
+    final legacyFallback = _legacyScanCompatibilityProfile(input);
+    if (legacyFallback != null && candidates.contains(legacyFallback)) {
+      return legacyFallback;
+    }
+
+    throw StateError('No compatible BLE device profile was resolved');
   }
 
   Future<List<int>?> _safeRead(BlePlatformCharacteristic char) async {
@@ -925,40 +1028,32 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
     }
   }
 
-  bool _matchesUuid(String actualUuid, String expectedUuid) {
-    return actualUuid.toUpperCase() == expectedUuid.toUpperCase();
-  }
-
-  void _handleCharacteristicValue(String uuid, List<int> value) {
+  void _handleCharacteristicValue(BleCharacteristicRole role, List<int> value) {
     if (value.isEmpty) return;
 
     final info = <String, dynamic>{};
 
-    if (uuid.startsWith('00002A19')) {
-      info['batteryLevel'] = value[0] & 0xFF;
-    } else if (uuid.startsWith('00002A00')) {
-      info['deviceName'] = String.fromCharCodes(value);
-    } else if (uuid.startsWith('0000F220')) {
-      info['currentGear'] = value;
-    } else if (uuid.startsWith('0000F221')) {
-      info['vibrationType'] = value[0] & 0xFF;
-    } else if (uuid.startsWith('0000F241')) {
-      info['remainingTime'] = value[0] & 0xFF;
-    } else if (uuid.startsWith('0000F260')) {
-      info['controlSource'] = value[0] & 0xFF;
+    switch (role) {
+      case BleCharacteristicRole.batteryLevel:
+        info['batteryLevel'] = value[0] & 0xFF;
+      case BleCharacteristicRole.deviceName:
+        info['deviceName'] = String.fromCharCodes(value);
+      case BleCharacteristicRole.currentGear:
+        info['currentGear'] = value;
+      case BleCharacteristicRole.vibrationType:
+        info['vibrationType'] = value[0] & 0xFF;
+      case BleCharacteristicRole.remainingTime:
+        info['remainingTime'] = value[0] & 0xFF;
+      case BleCharacteristicRole.controlSource:
+        info['controlSource'] = value[0] & 0xFF;
+      default:
+        break;
     }
 
     if (info.isNotEmpty) {
       _lastDeviceInfo = {..._lastDeviceInfo, ...info};
       _deviceInfoController.add(Map<String, dynamic>.from(_lastDeviceInfo));
     }
-  }
-
-  void _onCharacteristicNotified(List<int> value) {
-    _handleCharacteristicValue(
-      BleDeviceProtocol.notifyCharacteristicUuid.toUpperCase(),
-      value,
-    );
   }
 
   Future<bool> _recoverLocked(_ConnectionIntent intent) async {
@@ -1075,6 +1170,7 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
     _connectedDevice = null;
     _writeCharacteristic = null;
     _notifyCharacteristic = null;
+    _activeProfile = null;
     _deviceSerialNumber = null;
     _currentDevice =
         clearCurrentDevice

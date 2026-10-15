@@ -39,6 +39,25 @@ class BleDeviceProfileResolver {
 
   final List<BleDeviceProfile> _profiles;
 
+  /// Returns profiles whose advertisement-level constraints match [input].
+  ///
+  /// Characteristic read expectations are intentionally deferred until after a
+  /// connection has discovered the device GATT table and collected the
+  /// required values.
+  List<BleDeviceProfile> candidatesForAdvertisement(
+    BleDeviceProfileResolutionInput input,
+  ) {
+    return List<BleDeviceProfile>.unmodifiable(
+      _profiles.where(
+        (profile) => _matches(
+          profile.configuration.matchRule,
+          input,
+          includeReadExpectations: false,
+        ),
+      ),
+    );
+  }
+
   BleDeviceProfile? resolve(BleDeviceProfileResolutionInput input) {
     for (final profile in _profiles) {
       if (_matches(profile.configuration.matchRule, input)) return profile;
@@ -48,8 +67,9 @@ class BleDeviceProfileResolver {
 
   bool _matches(
     BleDeviceMatchRule rule,
-    BleDeviceProfileResolutionInput input,
-  ) {
+    BleDeviceProfileResolutionInput input, {
+    bool includeReadExpectations = true,
+  }) {
     final name = input.name.trim();
     if (rule.namePrefixes.isNotEmpty &&
         !rule.namePrefixes.any(name.startsWith)) {
@@ -76,13 +96,14 @@ class BleDeviceProfileResolver {
       return false;
     }
 
-    return rule.readExpectations.every((expectation) {
-      final value =
-          input.characteristicValues[_normalizeUuid(
-            expectation.characteristicUuid,
-          )];
-      return value != null && _isEqual(value, expectation.expectedValue);
-    });
+    return !includeReadExpectations ||
+        rule.readExpectations.every((expectation) {
+          final value =
+              input.characteristicValues[_normalizeUuid(
+                expectation.characteristicUuid,
+              )];
+          return value != null && _isEqual(value, expectation.expectedValue);
+        });
   }
 }
 
