@@ -216,14 +216,18 @@
 
 <br>
 
+**F. 初始化结果模型与 Provider 映射。**
 
-**F. 失败处理。** 
-- Authority 不可用或快照校验失败时，不开启用户库修复事务，初始化分别返回 `authorityUnavailable` 或 `invalidAuthority`。
-- Planner、schema、索引、约束及其他修复写入错误会使初始化状态返回 `storageFailure`；整个用户库修复事务回滚，且不发布数据版本。初始化失败记录保持可重试；波形和槽位读取 Provider 在等待该结果后仍可读取已存在的本地行，以便页面保留可读配置，但不得把失败当作初始化成功。
-- 加载失败后提供给用户重试和重置配置的选项：
-    - 重试：重新触发目录初始化和 provider 加载。
-    - 重置：清空当前账号 `favorite_slots`、`waveform_keyframes`、`waveforms`，以 bundled 官方目录恢复默认配置（不影响远程配置拉取）。
-- 成功初始化会清除该用户库 epoch 的失败记录；控制页仅在失败且退避窗口到期后重试，不会在健康库上反复执行目录写入。
+初始化协调器的 `ControllerCatalogInitializationOutcome` 是服务内部 Outcome；Provider 对外使用独立的 `ControllerCatalogInitializationResult` 契约。该模型见 **3.17**，Provider 映射边界见 **2.5**。只有 `Succeeded` 表示当前 epoch 的控制器配置可以安全读取；波形和槽位读取 Provider 不得再忽略初始化失败结果后继续查询 Repository。
+
+**面向用户的恢复逻辑。**
+
+- 初始化成功后，控制器页面正常读取并展示当前用户库数据，不显示恢复操作。
+- 若已确认官方目录可用，但在修复控制器波形、槽位或其关联数据时仍无法完成写入，先向用户提供“重试”。重试后仍失败时，才提供“重置控制器配置”；重置前须明确说明会清空该账号的控制器官方/自定义波形、关键帧与常用槽位，并以当前有效官方目录重新建立默认配置。
+- 若问题是官方目录暂不可用或其内容无效，只提供“重试”，不提供重置。重置同样依赖有效官方目录，不能解决该类问题。
+- 若用户库无法打开、迁移失败、数据库不可写或结构不可用，应进入更高层的用户库恢复流程；不在控制器页面提供局部重置。
+- 若配置已成功提交，仅页面数据版本发布或读取刷新失败，则重新读取或刷新页面，不提供重置。
+- 账号切换、退出登录或存储代际变化使本次初始化结果过期时，静默丢弃旧结果；不向用户展示失败或重置入口。
 
 
 <br>
@@ -235,9 +239,42 @@
 
   所以 UI 层后续应依据初始化失败原因决定是否展示“重置控制器配置”：
 
-  - storageFailure：可以提供；
+  - configurationRepairFailed：可以提供；
   - authorityUnavailable / invalidAuthority：应优先显示重试，不应鼓励重置；
   - 数据库无法打开或 schema 不可用：进入更高层的用户库恢复策略，而不是调用该重置协调器。
+
+   情况                                                                        当前初始化结果/现象                                  应提供重置？    正确处理
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   历史官方/custom 行、槽位脏数据，但能被审计/对账修复                         初始化成功                                                     否    自动修复后正常加载
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   本地控制器表有严重冲突，修复事务触发约束或写入失败，但用户库仍可正常读写    Failed(configurationRepairFailed, repairingConfiguration)     是    先“重试”；仍失败则提供二次确认后的完整重置
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   波形/槽位表读取、映射异常，且确认仅限控制器配置表                           Provider 读取失败                                          可提供    重试后仍失败，允许重置；重置应清空控制器配置表并重建
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   数据库文件损坏、无法打开、迁移/schema 失败、磁盘满、只读、长期锁库          Failed(userStorageUnavailable, awaitingUserStorage) 或上层错误  否    进入更高层“用户库恢复/重新登录/释放空间”等流程；重置本身也无法可靠完成
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   Authority 不可用                                                            Failed(authorityUnavailable, resolvingAuthority)               否    重试；等待 bundled 或远程缓存可用
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   Authority 元数据、内容快照非法                                              Failed(invalidAuthority, validatingAuthority)                  否    重试或等待 App/远程目录修复；重置仍需要同一份有效 Authority
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   Repair 已提交，但数据版本发布失败                                           Failed(dataVersionPublicationFailed, publishingDataVersion)   否    失效读取 Provider 并重新读取数据库；不能重复重置
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   账号切换、登出导致 lease 失效                                               Stale                                                          否    静默丢弃旧结果，不影响新账号页面
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   远程常用配置拉取失败、远端配置非法、用户未选择云端                          不应阻断本地控制器加载                                         否    保留健康本地配置，单独提示同步问题
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   初始化后某频道没有可选槽位，但数据库与 Authority 均健康                     应是空状态/逻辑缺口，不是加载失败                              否    显示空状态或修正规则；不能用重置掩盖问题
+  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
+   蓝牙连接、播放、设备绑定失败                                                非控制器配置加载失败                                           否    走连接/权限/设备错误提示
+
+  关键的产品规则可收敛为：
+
+  能自动修复 → 不打断用户
+  可重试恢复 → 只显示重试
+  本地控制器配置不可恢复、但库仍可写 → 重试 + 重置
+  Authority / 会话 / 用户库基础设施问题 → 不显示重置
+
+
 
 
 这是控制器页出现“控制器配置加载失败”时的显式恢复入口，按钮文案为“重置控制器配置”。它不是初始化失败后的隐式兜底，也不是“先写 bundled、再直接覆盖远端常用配置”的旧路径；用户必须通过不可撤销的二次确认，才允许发起一次**以当前有效 Authority 为准**的完整配置重建。
@@ -1014,6 +1051,51 @@ success
 <br>
 <br>
 
+### 2.5 初始化 Provider `controllerCatalogInitializationProvider`
+
+`controllerCatalogInitializationProvider` 是 Riverpod 的应用层适配服务，返回当前用户库 epoch 的 `Future<ControllerCatalogInitializationResult>`。它持有 Provider 生命周期、用户库存储等待、账号租约和写入队列的接入；因此不属于第 3 节的无状态可复用组件。它不包含 Authority、波形、槽位或恢复策略业务规则。
+
+**输入、输出与依赖**
+
+```text
+输入
+  SessionLifecycle / 当前 SessionLease
+  userStorageEpoch
+  UserStorageService（异步可用）
+  UserStorageService.writeCoordinator
+  ControllerCatalogInitializationCoordinator
+
+输出
+  ControllerCatalogInitializationResult
+```
+
+**固定映射与时序**
+
+| 来源 | Provider Result |
+|---|---|
+| 协调器 `Success` | `Succeeded` |
+| `authorityUnavailable` | `Failed(authorityUnavailable, resolvingAuthority)` |
+| `invalidAuthority` | `Failed(invalidAuthority, validatingAuthority)` |
+| `storageFailure` | `Failed(configurationRepairFailed, repairingConfiguration)` |
+| `dataVersionPublicationFailure` | `Failed(dataVersionPublicationFailed, publishingDataVersion)` |
+| 协调器 `staleSession` | `Stale` |
+| `UserStorageService` 打开、迁移或 schema 初始化失败 | `Failed(userStorageUnavailable, awaitingUserStorage)` |
+| Provider 其余未预期异常 | 记录日志后返回 `Failed(unexpected, resolvingAuthority)` |
+
+1. 先读取当前 `storageEpoch`，再等待当前账号的 `UserStorageService`：已有 `AsyncData` 直接使用，已有 `AsyncError` 立即映射失败，`AsyncLoading` 则监听到首次 data/error 为止；失败时不得读取协调器。
+2. 存储可用后才读取当前 `SessionLease`，经该用户库的 `writeCoordinator` 串行调用 `ControllerCatalogInitializationCoordinator.initialize()`；同一 epoch 由 Riverpod 合并 in-flight，epoch 变化后的旧结果只可映射为 `Stale` 或被丢弃。
+3. 将协调器内部 Outcome 映射为 3.17 的稳定契约：成功清除当前 epoch 的 retry gate 失败记录；各类可分类失败写入对应失败码；`Stale` 不记为失败。协调器外抛的异常尚不能可靠定位到内部步骤，统一以 `unexpected + resolvingAuthority` 返回并记录日志。
+4. 不决定是否显示“重置控制器配置”。页面或独立纯 `ControllerCatalogInitializationRecoveryPolicy` 消费 Result 后决定“仅重试 / 重试加重置 / 刷新读取 / 上层存储恢复 / 静默”。
+
+**读取门控与同步门控**
+
+- `waveformsProvider`、`favoriteSlotsProvider`、`favoriteSlotsByChannelProvider` 都必须先等待本 Provider，并且仅接受 `Succeeded`；随后才用 `ref.read(controllerRepositoryProvider)` 查询用户库。这样存储仍在 loading 时不会过早调用 `requireValue`，失败或 stale 时也不会把旧库行伪装成可读数据。
+- 非成功结果会抛出 `ControllerCatalogInitializationReadBlocked(result)`。该异常携带原始 Result，供上层 Provider/页面判定，不负责产生 UI 文案。
+- `waveformConfigSyncCoordinatorProvider` 把同一门控注入 `WaveformConfigSyncCoordinator.ensureCatalogInitialized`；非成功时同步在远程 GET 前中止，不创建第二条目录修复路径。
+
+<br>
+<br>
+
 ## 3. 控制器组件说明
 
 为确保各个入口对于控制器的操作逻辑统一，业务基线统一通过组件完成。除非特殊入口与业务逻辑基线不同，否则编写业务逻辑应优优先使用通用组件。
@@ -1075,6 +1157,11 @@ FavoriteSlotNormalizer
 ControllerConfigurationRepairCoordinator
   输入：官方/custom/槽位 plan 与 DAO
   责任：在一个数据库事务中按既定顺序执行写入，并返回修复摘要
+
+ControllerCatalogInitializationResult
+  输入：初始化协调器 Outcome、用户库存储结果和当前会话上下文
+  输出：成功、带 code/phase/diagnostics 的失败，或 stale 结果
+
 ```
 
 `CatalogRepairPlan` 与 `FavoriteSlotNormalizationResult` 应是可序列化/可断言的纯数据对象。这样单元测试可以直接覆盖所有异常组合，不必每个场景都启动真实数据库；DAO 集成测试只验证计划执行的事务性和约束兼容性。
@@ -1090,6 +1177,7 @@ ControllerConfigurationRepairCoordinator
 - FavoriteSlotValidator：基于计划执行后的最终波形集合，找出失效、错频道、越界、重复槽位。
 - FavoriteSlotNormalizer：规整合法槽位，并为完全为空的频道生成默认槽位建议。
 - ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
+- ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
 
 <br>
 
@@ -1875,6 +1963,73 @@ PersistedFavoriteSlotRowAuditor
                                 剩余 decodedSlots 进入后续规整与校验
 ```
 
+### 3.17 初始化结果契约 `ControllerCatalogInitializationResult`
+
+`ControllerCatalogInitializationResult` 定义控制器初始化在应用层对外可观察的稳定结果。它位于 `application/models/controller_catalog_initialization_result.dart`，不是协调器的内部 Outcome，也不包含 UI 文案、数据库操作或恢复动作。
+
+```text
+sealed ControllerCatalogInitializationResult
+  ├─ ControllerCatalogInitializationSucceeded
+  │    authoritySource / authorityRevision / authorityHash / dataVersion
+  ├─ ControllerCatalogInitializationFailed
+  │    code / phase / immutable diagnostics
+  └─ ControllerCatalogInitializationStale
+
+ControllerCatalogInitializationReadBlocked implements Exception
+  result: ControllerCatalogInitializationResult
+  // 仅供读取/同步 Provider 终止不安全读库；不等同于新的失败码
+```
+
+```text
+ControllerCatalogInitializationFailureCode
+  authorityUnavailable          // 无可用 Authority
+  invalidAuthority              // Authority 元数据或目录内容非法
+  configurationRepairFailed     // 控制器配置修复事务失败且已回滚
+  dataVersionPublicationFailed  // 事务已提交，仅内存数据版本发布失败
+  userStorageUnavailable        // 用户库打开、迁移、schema 或基础存储不可用
+  unexpected                    // 未分类运行时异常
+
+ControllerCatalogInitializationPhase
+  awaitingUserStorage
+  resolvingAuthority
+  validatingAuthority
+  repairingConfiguration
+  publishingDataVersion
+```
+
+**语义与边界**
+
+- `Succeeded` 是读取 `waveforms`、`favorite_slots` 的唯一放行结果；读取 Provider 必须先等待并确认它，不能以“库中仍有旧行”为由把失败伪装成成功。
+- `Failed` 的 `diagnostics` 为不可变原始诊断快照，供日志、错误上报和测试断言使用；页面只能根据 `code` 和恢复策略决定交互，不能解析异常文本。
+- `Stale` 表示 SessionLease 已失效或 storage epoch 已变化。它不属于用户可见失败，旧页面不得显示重试、重置或错误提示。
+- 恢复策略消费该契约，但不属于该模型：`authorityUnavailable`、`invalidAuthority` 对应仅重试；`configurationRepairFailed` 对应重试与二次确认后的重置；`dataVersionPublicationFailed` 对应失效读取并重读；`userStorageUnavailable`、`unexpected` 交给上层用户库恢复。
+- `ControllerCatalogInitializationReadBlocked` 只在读取 Provider 或远程常用配置同步的初始化前置条件未满足时抛出；它完整保留 Result，禁止调用方退回 Repository 直接查询。
+
+<br>
+<br>
+
+### 3.18 初始化恢复策略 `ControllerCatalogInitializationRecoveryPolicy`
+
+这是不读写数据库、不发请求、不执行重置的纯应用层策略。它只将 3.17 的 Result 归约为页面可理解的建议动作；页面仍负责是否展示入口、何时发起重试，以及经二次确认后是否调用重置协调器。
+
+```text
+输入
+  ControllerCatalogInitializationResult
+
+输出
+  ControllerCatalogInitializationRecoveryAction
+    none / retryOnly / retryAndReset / refreshReadsOnly / storageRecovery
+```
+
+| Result | 建议动作 |
+|---|---|
+| `Succeeded` / `Stale` | `none` |
+| `Failed(authorityUnavailable)` / `Failed(invalidAuthority)` | `retryOnly` |
+| `Failed(configurationRepairFailed)` | `retryAndReset` |
+| `Failed(dataVersionPublicationFailed)` | `refreshReadsOnly` |
+| `Failed(userStorageUnavailable)` / `Failed(unexpected)` | `storageRecovery` |
+
+该策略不解析 `diagnostics` 文本，也不因 `Stale` 展示错误或恢复入口。
 
 <br>
 <br>

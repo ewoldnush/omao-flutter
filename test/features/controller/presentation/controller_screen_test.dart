@@ -19,6 +19,7 @@ import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/application/providers/background_device_control_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
@@ -28,6 +29,7 @@ import 'package:omao_app/features/controller/domain/models/device_connection_sta
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/controller/presentation/widgets/controller_setting_card.dart';
@@ -1418,7 +1420,12 @@ void main() {
 
 Override _catalogAlreadyInitializedOverride() =>
     controllerCatalogInitializationProvider.overrideWith(
-      (ref) async => ControllerCatalogInitializationResult.initialized,
+      (ref) async => const ControllerCatalogInitializationSucceeded(
+        authoritySource: OfficialCatalogAuthoritySource.bundled,
+        authorityRevision: 1,
+        authorityHash: 'test-authority',
+        dataVersion: 0,
+      ),
     );
 
 Map<String, dynamic> _remoteConfigResponse(String name) => {

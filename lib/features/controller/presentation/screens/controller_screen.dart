@@ -21,6 +21,7 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
+import '../../application/models/controller_catalog_initialization_result.dart';
 import '../../application/services/controller_sync_presentation_gate.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
@@ -318,8 +319,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     // Do not re-run healthy catalog work when entering or returning to this
     // page. A known historical-data conflict is retried only after its
     // per-storage backoff window has elapsed.
-    if (ref.read(controllerCatalogInitializationProvider).valueOrNull !=
-        ControllerCatalogInitializationResult.failed) {
+    if (ref.read(controllerCatalogInitializationProvider).valueOrNull
+        is! ControllerCatalogInitializationFailed) {
       return;
     }
     final storageEpoch = ref.read(userStorageEpochProvider);
@@ -375,7 +376,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                     title: '控制',
                     backStyle: OmaoBackStyle.white,
                     foregroundColor: Colors.white,
-                    titleTextStyle: TextStyle(
+                    titleTextStyle: const TextStyle(
                       color: Colors.white,
                       fontSize: 18,
                       fontWeight: FontWeight.w500,
