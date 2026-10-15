@@ -16,6 +16,7 @@ import 'package:omao_app/core/platform/background_device_control_bridge.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/theme/appearance/app_appearance_mode.dart';
 import 'package:omao_app/core/theme/appearance/appearance_tokens.dart';
+import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/providers/background_device_control_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
@@ -23,6 +24,7 @@ import 'package:omao_app/features/controller/application/services/waveform_usage
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
@@ -311,6 +313,18 @@ class _CrossSurfaceHarness {
     container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
+        // ControllerScreen now deliberately waits for catalog initialization
+        // before reading the waveform/slot providers. This harness supplies
+        // in-memory, already healthy configuration, so mirror that completed
+        // prerequisite instead of opening a real per-user database.
+        controllerCatalogInitializationProvider.overrideWith(
+          (ref) async => const ControllerCatalogInitializationSucceeded(
+            authoritySource: OfficialCatalogAuthoritySource.bundled,
+            authorityRevision: 1,
+            authorityHash: 'cross-surface-test-catalog',
+            dataVersion: 1,
+          ),
+        ),
         waveformsProvider.overrideWith(
           (ref) async => [swingA, vibrationA, swingB, vibrationB],
         ),
@@ -364,9 +378,7 @@ class _CrossSurfaceHarness {
     );
     // 模拟认证完成后的用户会话；预设输出默认在匿名状态下关闭。
     container.read(sessionLifecycleProvider).beginSession('test-user');
-    container
-        .read(signalModeNotifierProvider.notifier)
-        .activateSessionOutput();
+    container.read(signalModeNotifierProvider.notifier).activateSessionOutput();
   }
 
   final TestResources resources = TestResources();
