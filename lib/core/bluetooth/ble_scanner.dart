@@ -60,12 +60,17 @@ class BleScanAdvertisement {
   }) => advertisedName.isNotEmpty ? advertisedName : platformName;
 }
 
+abstract interface class BleScanSource {
+  Stream<BleScanAdvertisement> scan(BleScanRequest request);
+  Future<void> stop();
+}
+
 /// Owns one platform BLE scan and emits raw, protocol-independent facts.
 ///
 /// A platform adapter can support only one active scan. Calling [scan] while
 /// a scan is active reports an error; callers must first call [stop] or share
 /// the existing scan stream at a higher layer.
-class BleScanner {
+class BleScanner implements BleScanSource {
   BleScanner({BlePlatformAdapter? platform})
     : _platform = platform ?? const FlutterBluePlusPlatformAdapter();
 

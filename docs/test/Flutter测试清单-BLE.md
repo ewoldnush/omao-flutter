@@ -154,6 +154,23 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.scanner.stop-active-scan.closes-stream-and-ignores-late-results` | 调用 `stop` 停止仍在进行的扫描后，结果流必须结束、订阅被释放，平台随后迟到的结果不得再交给调用方 | Core service + controllable fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.scanner.rejects-overlapping-start-before-platform-state-updates` | 首次 `startScan` 尚未完成、平台也尚未报告 scanning 时，第二次 `scan` 仍必须被拒绝，确保单扫描约束不依赖平台状态更新时序 | Core service + delayed-start fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.scanner.falls-back-to-platform-name-when-advertisement-name-empty` | 广播名称为空时，输出必须采用平台设备名称；非空广播名称仍优先，避免 discovery 因不同外设的命名位置不同而漏识别 | Core service + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.discovery.advertisement.filters-by-profile-name` | discovery 必须以注册 Profile 的广告阶段名称规则筛选原始广播；scanner 自身不应认识任何产品名称或型号 | Core service + fake scanner + fake Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
+| `core.bluetooth.discovery.advertisement.retains-without-service-uuids` | 广播未携带 Service UUID 时，只要名称及其他广告证据命中 Profile，仍必须保留候选；GATT 必需服务只能在连接后校验 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
+| `core.bluetooth.discovery.advertisement.enforces-required-manufacturer-evidence` | Profile 明确要求厂商 ID 或厂商数据前缀时，缺失或不匹配的广播不得成为该 Profile 候选；未声明该约束的 OMAO One 不得被厂商数据缺失排除 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
+| `core.bluetooth.discovery.devices.deduplicates-and-updates-observation` | 同一 `deviceId` 多次广播时列表只能保留一个设备，并更新其最新 RSSI、名称与完整广告事实 | Core service + fake scanner | ✅ | 同上 |
+| `core.bluetooth.discovery.candidates.preserves-ambiguous-profiles` | 同一广播同时命中多个 Profile 时必须保留完整候选列表，不能按注册顺序在连接前选定型号 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
+| `core.bluetooth.discovery.lifecycle.releases-scanner-on-cancel-error-and-complete` | 发现订阅取消、scanner 报错或正常完成后，必须停止/释放本次发现任务且不再向调用方发送旧设备列表 | Core service + controllable fake scanner | ✅ | 同上 |
+| `core.bluetooth.gatt-session.discover.exposes-immutable-structure` | 已连接设备的服务发现必须转换为不可变的 service / characteristic / access 事实，且不向 resolver 泄漏插件对象 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.io.routes-by-service-and-characteristic` | 读、写和订阅必须使用 service UUID 与 characteristic UUID 的组合端点；不同 service 下同 UUID 特征不得误路由 | Core service + fake platform device | ⬜ | 同上 |
+| `core.bluetooth.gatt-session.subscribe.close-cancels-all-notifications` | `close` 必须取消本 session 建立的全部通知订阅，且之后不再发布迟到通知 | Core service + controllable fake platform device | ⬜ | 同上 |
+| `core.bluetooth.gatt-session.disconnect.invalidates-operations` | 底层断链后 session 必须失效，后续 read/write/subscribe 不得继续操作旧 GATT 句柄 | Core service + fake platform device | ⬜ | 同上 |
+| `core.bluetooth.gatt-session.failure.propagates-without-profile-decision` | 服务发现、读写或订阅失败必须原样透出；session 不得自行选择 Profile 或将协议不兼容解释为业务结果 | Core service + failing fake platform device | ⬜ | 同上 |
+| `core.bluetooth.device-session.connect.confirms-required-gatt-profile` | 连接后必须发现 GATT、校验候选 Profile 的 required 服务与特征，并仅在唯一兼容时进入 ready、保存确认 Profile | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.rejects-missing-required-gatt-and-cleans` | 缺少必需 GATT 结构时不得建立会话；必须关闭 GATT、断开物理链路并发布失败状态 | Core service + fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.close.disconnects-and-clears-profile` | 主动关闭会话必须断开设备、清空已确认 Profile，并使 Session 进入 closed | Core service + fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.confirms-identity-read-expectation` | GATT 结构兼容后必须读取 Profile 声明的身份特征值；只有完全匹配时才能确认并进入 ready | Core service + fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.rejects-ambiguous-profiles-and-cleans` | 多个候选通过相同 GATT/身份校验时必须拒绝歧义并断开清理，不能按候选顺序静默选择 | Core service + fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.rejects-after-session-closed` | 已关闭的 Session 不得重新建立连接或复用旧会话资源，必须明确失败 | Core service + fake platform device | ✅ | 同上 |
 | `core.bluetooth.connection.device-info.reads-notifies-and-merges` | 设备信息特征的首次读取和后续通知正确解析电量、名称、档位、模式、剩余时间和控制源，并以增量合并形式发布 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.platform-options.preserve-connect-scan-write` | 管理器经适配器发起连接时固定传 `autoConnect: false` 与 15 秒超时；扫描传入调用方 timeout 与 Android 定位参数；写入按特征 `writeWithoutResponse` 属性选择模式 | Connection manager + recording fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.reconnect.cancels-stale-subscriptions` | 断开或重连后，旧信号通知、设备信息通知和旧特征流不得再更新当前会话数据 | Connection manager + fake platform BLE | ✅ | 同上 |
@@ -187,13 +204,19 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.device-profile.gatt-semantics.rejects-invalid-signal-write-definition` | Profile 未声明可写且带 service UUID 的 `signalWrite` 角色时必须拒绝构造，防止错误配置在未来接线后写向未知特征 | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.gatt-semantics.isolated-from-input-mutation` | 调用方后续修改原始角色 Map 或操作集合时，Profile 已冻结的 GATT 映射不得变化，也不得通过公开配置修改 | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.variant-configuration.exposes-identity-and-endpoints` | 双电机 Profile 使用另一型号配置时，`id`、型号名与三个信号端点必须全部由配置导出，且不得回退到 legacy 常量；证明同一 codec 可安全复用给多个型号 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.match-rule.retains-identification-constraints` | 配置中的名称前缀、厂商 ID、厂商数据前缀、必需服务 UUID 与特征读取期望值必须完整保留并可供 resolver 使用；覆盖当前尚未在 legacy 型号中出现的可选识别约束 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.match-rule.retains-identification-constraints` | 配置中的名称前缀、厂商 ID、厂商数据前缀、必需/可选服务 UUID 与特征读取期望值必须完整保留并可供 resolver 使用 | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.configuration.isolated-from-input-mutation` | 调用方在创建配置后修改原始规则列表或期望字节列表时，已创建 Profile 的型号识别条件不得变化；若配置承诺不可变，必须防止可变集合从构造函数泄漏 | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.single-motor.projects-vibration-input` | 单电机 Profile 必须从配置读取型号 ID、型号名、端点与默认 `DeviceSignalOutput.vibration` 输入，完整透传时长和延迟给注入的硬件帧 encoder，并返回该 encoder 生成的 payload | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.single-motor.projects-swing-input-and-clamps-level` | 配置为 `swing` 输入时，单电机 Profile 必须取 `DeviceSignalOutput.swing`；通用 0–100 限幅由 `DeviceSignal` 完成后再交给硬件帧 encoder | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.resolver.matches-and-validates-model` | Profile resolver 必须按名称/厂商/服务筛选候选型号，并在声明读取校验时仅接受期望字节完全匹配的设备；不匹配时不给出可发送 Profile | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
 | `core.bluetooth.device-profile.resolver.advertisement-candidates-defer-characteristic-validation` | 扫描阶段只按名称、厂商数据和广播服务保留候选 Profile；带 `readExpectations` 的型号在尚未连接读取特征时不得被直接解析成功，避免扫描层伪造型号确认 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.resolver.distinguishes-required-and-optional-services` | 必需服务缺失必须拒绝 Profile；可选服务存在与缺失都应确认同一 Profile，但解析详情必须分别报告可用与缺失集合；同一 UUID 不得同时被声明为必需和可选 | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.resolver.selects-first-fully-matching-profile-in-configuration-order` | 多个 Profile 同时完整匹配同一设备时，resolver 必须稳定选择配置列表中的第一项；注册顺序是当前唯一的歧义消解规则 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.resolver.advertisement-ignores-gatt-requirements` | 广告阶段解析只评估名称及声明的广播证据；缺少广播 Service UUID、必需特征或特征读取值时仍可产生候选，不能提前按 GATT 要求拒绝 | Domain | ⬜ | 同上 |
+| `core.bluetooth.device-profile.resolver.gatt-validation.rejects-missing-required-structure` | 连接后 GATT 校验必须拒绝缺失的必需 Service、必需 Characteristic 或所需 read/write/notify 属性，并报告不兼容原因 | Domain | ⬜ | 同上 |
+| `core.bluetooth.device-profile.resolver.identity-validation.matches-read-expectations` | 仅在 GATT 结构兼容后才读取并校验型号特征值；读取值必须完整匹配才能确认具体 Profile | Domain | ⬜ | 同上 |
+| `core.bluetooth.device-profile.resolver.gatt-validation.reports-optional-service-branches` | 可选 Service 的存在与缺失必须在 GATT 校验结果中分别报告，且两者都不影响同一 Profile 的兼容结论 | Domain | ⬜ | 同上 |
+| `core.bluetooth.device-profile.resolver.confirmation.rejects-ambiguous-profiles` | 多个候选 Profile 在 GATT 及型号值校验后仍同时匹配时，resolver 必须报告歧义，不能再依赖配置注册顺序静默选择第一个 | Domain | ⬜ | 同上 |
 | `core.bluetooth.mio-profile-configuration.maps-documented-services-and-characteristics` | OMAO-MIO 配置必须映射协议表中的关键服务与特征：`F222` 为震动类型、`F320` 为可写控制特征、`F241` 为剩余时间和 `F260` 的读写通知属性 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
 | `core.bluetooth.mio-profile-configuration.uses-model-number-for-identification-not-legacy-vibration-type` | OMAO-MIO 必须通过 `2A24 = SL261CLWWST` 校验型号，声明协议要求的服务集合；不得把旧型号的 `F221` 误识别为该设备的震动类型；只读 `F220` 不能作为通知端点，控制特征 `F320` 的 notify 属性才可构成信号通知端点 | Domain | ✅ | 同上 |
 | `core.bluetooth.mio-profile-configuration.covers-complete-documented-gatt-contract` | 必须逐项校验《蓝牙协议260923》定义的 180A、180F、1800、F000、F001、F004、F005、F006 服务下全部角色、特征 UUID 与 read/notify/write 属性，防止未抽查的设备信息、出厂校验、待机设置或重置特征发生漂移 | Domain | ✅ | 同上 |

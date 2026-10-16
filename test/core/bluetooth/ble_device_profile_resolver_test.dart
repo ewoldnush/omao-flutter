@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile_resolver.dart';
+import 'package:omao_app/core/bluetooth/ble_gatt_facts.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 
 void main() {
@@ -92,6 +93,14 @@ void main() {
         ),
         isNull,
       );
+
+      expect(
+        () => BleDeviceMatchRule(
+          requiredServiceUuids: const <String>['signal-service'],
+          optionalServiceUuids: const <String>['SIGNAL-SERVICE'],
+        ),
+        throwsArgumentError,
+      );
     });
 
     test('advertisement-candidates-defer-characteristic-validation', () {
@@ -128,6 +137,60 @@ void main() {
       expect(resolver.resolve(advertisement), isNull);
     });
 
+    test('distinguishes-required-and-optional-services', () {
+      final profile = _FakeProfile(
+        BleDeviceProfileConfig(
+          id: 'omao.variant.optional-services',
+          modelName: 'OMAO Variant',
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: 'signal-service',
+            writeCharacteristicUuid: 'signal-write',
+          ),
+          matchRule: BleDeviceMatchRule(
+            requiredServiceUuids: const <String>['signal-service'],
+            optionalServiceUuids: const <String>[
+              'battery-service',
+              'timer-service',
+            ],
+          ),
+        ),
+      );
+      final resolver = BleDeviceProfileResolver(<BleDeviceProfile>[profile]);
+
+      final withoutOptional = resolver.resolveWithServiceAvailability(
+        BleDeviceProfileResolutionInput(
+          name: 'OMAO device',
+          serviceUuids: const <String>['signal-service'],
+        ),
+      );
+      expect(withoutOptional?.profile, same(profile));
+      expect(withoutOptional?.availableOptionalServiceUuids, isEmpty);
+      expect(withoutOptional?.missingOptionalServiceUuids, {
+        'BATTERY-SERVICE',
+        'TIMER-SERVICE',
+      });
+
+      final withOptional = resolver.resolveWithServiceAvailability(
+        BleDeviceProfileResolutionInput(
+          name: 'OMAO device',
+          serviceUuids: const <String>['signal-service', 'Battery-Service'],
+        ),
+      );
+      expect(withOptional?.profile, same(profile));
+      expect(withOptional?.availableOptionalServiceUuids, {'BATTERY-SERVICE'});
+      expect(withOptional?.missingOptionalServiceUuids, {'TIMER-SERVICE'});
+
+      expect(
+        resolver.resolve(
+          BleDeviceProfileResolutionInput(
+            name: 'OMAO device',
+            serviceUuids: const <String>['battery-service'],
+          ),
+        ),
+        isNull,
+      );
+    });
+
     test('selects-first-fully-matching-profile-in-configuration-order', () {
       _FakeProfile profile(String id) => _FakeProfile(
         BleDeviceProfileConfig(
@@ -153,8 +216,114 @@ void main() {
         same(first),
       );
     });
+
+    test('advertisement-ignores-gatt-requirements', () {
+      final profile = _profileForGatt();
+      expect(
+        BleDeviceProfileResolver([profile]).matchAdvertisement(
+          BleDeviceProfileResolutionInput(name: 'OMAO device'),
+        ),
+        [profile],
+      );
+    });
+
+    test('gatt-validation.rejects-missing-required-structure', () {
+      final profile = _profileForGatt();
+      final result = BleDeviceProfileResolver([
+        profile,
+      ]).validateGattStructure(profile, BleGattFacts());
+      expect(result.isCompatible, isFalse);
+      expect(result.failureReasons, isNotEmpty);
+    });
+
+    test('identity-validation.matches-read-expectations', () {
+      final profile = _profileForGatt();
+      final resolver = BleDeviceProfileResolver([profile]);
+      expect(
+        resolver.validateIdentity(profile, {
+          'MODEL': [1],
+        }),
+        isTrue,
+      );
+      expect(
+        resolver.validateIdentity(profile, {
+          'MODEL': [2],
+        }),
+        isFalse,
+      );
+    });
+
+    test('gatt-validation.reports-optional-service-branches', () {
+      final profile = _profileForGatt();
+      final result = BleDeviceProfileResolver([profile]).validateGattStructure(
+        profile,
+        BleGattFacts(
+          serviceUuids: ['S', 'O'],
+          characteristics: [
+            BleGattCharacteristicFact(
+              serviceUuid: 'S',
+              characteristicUuid: 'W',
+              access: {BleGattAccess.write},
+            ),
+          ],
+        ),
+      );
+      expect(result.isCompatible, isTrue);
+      expect(result.availableOptionalServiceUuids, {'O'});
+    });
+
+    test('confirmation.rejects-ambiguous-profiles', () {
+      final first = _profileForGatt();
+      final second = _profileForGatt(id: 'other');
+      final resolver = BleDeviceProfileResolver([first, second]);
+      expect(
+        resolver.confirmUnique(
+          candidates: [first, second],
+          facts: BleGattFacts(
+            serviceUuids: ['S', 'O'],
+            characteristics: [
+              BleGattCharacteristicFact(
+                serviceUuid: 'S',
+                characteristicUuid: 'W',
+                access: {BleGattAccess.write},
+              ),
+            ],
+          ),
+          characteristicValues: {
+            'MODEL': [1],
+          },
+        ),
+        isNull,
+      );
+    });
   });
 }
+
+_FakeProfile _profileForGatt({String id = 'gatt'}) => _FakeProfile(
+  BleDeviceProfileConfig(
+    id: id,
+    modelName: id,
+    characteristics: {
+      BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+        serviceUuid: 'S',
+        characteristicUuid: 'W',
+        access: {BleGattAccess.write},
+        required: true,
+      ),
+    },
+    matchRule: BleDeviceMatchRule(
+      namePrefixes: ['OMAO'],
+      requiredServiceUuids: ['S'],
+      optionalServiceUuids: ['O'],
+      readExpectations: [
+        BleCharacteristicReadExpectation(
+          characteristicUuid: 'MODEL',
+          expectedValue: [1],
+        ),
+      ],
+    ),
+  ),
+);
 
 class _FakeProfile implements BleDeviceProfile {
   const _FakeProfile(this.configuration);

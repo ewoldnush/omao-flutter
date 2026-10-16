@@ -39,22 +39,71 @@ class BleSignalEndpoints {
 /// Roles belong to core BLE only. They do not represent controller screens,
 /// signal sources, or waveform channels.
 enum BleCharacteristicRole {
+  /// 电机控制 / 指令写入
+  /// UUID: F320
   signalWrite,
+
+  /// 信号通知 / 状态上报
   signalNotify,
+
+  /// 当前档位
+  /// UUID: F220
   currentGear,
+
+  /// 电池电量 (Battery Level)
+  /// UUID: 2A19
   batteryLevel,
+
+  /// 设备名称 (Device Name)
+  /// UUID: 2A00
   deviceName,
+
+  /// 震动模式 / 类型
+  /// UUID: F221 或者 F222
   vibrationType,
+
+  /// 待机剩余时间
+  /// UUID: F241
   remainingTime,
+
+  /// 控制源控制 (Control Source)
+  /// UUID: F260
   controlSource,
+
+  /// 序列号 (Serial Number String)
+  /// UUID: 2A25
   serialNumber,
+
+  /// 型号标识 (Model Number String)
+  /// UUID: 2A24
   modelIdentity,
+
+  /// 固件版本号 (Firmware Revision String)
+  /// UUID: 2A26
   firmwareRevision,
+
+  /// 硬件版本号 (Hardware Revision String)
+  /// UUID: 2A27
   hardwareRevision,
+
+  /// 制造商名称 (Manufacturer Name String)
+  /// UUID: 2A29
   manufacturerName,
+
+  /// 出厂日期
+  /// UUID: F201
   factoryDate,
+
+  /// 工厂代码 / 出厂识别码
+  /// UUID: F202
   factoryCode,
+
+  /// 自动关机/待机超时设置
+  /// UUID: F240
   standbyTimeout,
+
+  /// 重置待机定时器
+  /// UUID: F242
   resetStandbyTimer,
 }
 
@@ -233,31 +282,63 @@ class BleDeviceProfileConfig {
 /// Values used by a resolver to identify and validate a device.
 class BleDeviceMatchRule {
   factory BleDeviceMatchRule({
+    List<String> deviceNames = const [],
     List<String> namePrefixes = const [],
     int? manufacturerId,
     List<int> manufacturerDataPrefix = const [],
     List<String> requiredServiceUuids = const [],
+    List<String> optionalServiceUuids = const [],
     List<BleCharacteristicReadExpectation> readExpectations = const [],
-  }) => BleDeviceMatchRule._(
-    namePrefixes: List.unmodifiable(namePrefixes),
-    manufacturerId: manufacturerId,
-    manufacturerDataPrefix: List.unmodifiable(manufacturerDataPrefix),
-    requiredServiceUuids: List.unmodifiable(requiredServiceUuids),
-    readExpectations: List.unmodifiable(readExpectations),
-  );
+  }) {
+    final required = List<String>.unmodifiable(requiredServiceUuids);
+    final optional = List<String>.unmodifiable(optionalServiceUuids);
+    final normalizedRequired =
+        required.map((uuid) => uuid.trim().toUpperCase()).toSet();
+    if (optional.any(
+      (uuid) => normalizedRequired.contains(uuid.trim().toUpperCase()),
+    )) {
+      throw ArgumentError.value(
+        optionalServiceUuids,
+        'optionalServiceUuids',
+        'must not also be declared as required',
+      );
+    }
+    return BleDeviceMatchRule._(
+      deviceNames: List.unmodifiable(deviceNames),
+      namePrefixes: List.unmodifiable(namePrefixes),
+      manufacturerId: manufacturerId,
+      manufacturerDataPrefix: List.unmodifiable(manufacturerDataPrefix),
+      requiredServiceUuids: required,
+      optionalServiceUuids: optional,
+      readExpectations: List.unmodifiable(readExpectations),
+    );
+  }
 
   const BleDeviceMatchRule._({
+    required this.deviceNames,
     required this.namePrefixes,
     required this.manufacturerId,
     required this.manufacturerDataPrefix,
     required this.requiredServiceUuids,
+    required this.optionalServiceUuids,
     required this.readExpectations,
   });
 
   final List<String> namePrefixes;
+
+  /// Exact advertised names used by the new discovery flow.
+  final List<String> deviceNames;
   final int? manufacturerId;
   final List<int> manufacturerDataPrefix;
+
+  /// Services required to identify and establish the protocol session.
   final List<String> requiredServiceUuids;
+
+  /// Services that enable optional metadata or controls when present.
+  ///
+  /// Their absence never rejects a profile. Callers can use resolver details
+  /// to choose the corresponding available/missing processing path.
+  final List<String> optionalServiceUuids;
   final List<BleCharacteristicReadExpectation> readExpectations;
 }
 

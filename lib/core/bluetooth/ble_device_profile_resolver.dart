@@ -1,4 +1,5 @@
 import 'ble_device_profile.dart';
+import 'ble_gatt_facts.dart';
 
 /// Advertisement and optional GATT-read facts used for profile resolution.
 ///
@@ -27,6 +28,45 @@ class BleDeviceProfileResolutionInput {
   final Map<int, List<int>> manufacturerData;
   final Set<String> serviceUuids;
   final Map<String, List<int>> characteristicValues;
+}
+
+/// A resolved profile and the optional services observed for this device.
+///
+/// A missing optional service does not make the profile incompatible. The two
+/// sets let the connection layer explicitly choose whether to configure an
+/// optional GATT branch instead of treating its absence as an identification
+/// failure.
+class BleDeviceProfileResolution {
+  BleDeviceProfileResolution({
+    required this.profile,
+    required Iterable<String> availableOptionalServiceUuids,
+    required Iterable<String> missingOptionalServiceUuids,
+  }) : availableOptionalServiceUuids = Set<String>.unmodifiable(
+         availableOptionalServiceUuids.map(_normalizeUuid),
+       ),
+       missingOptionalServiceUuids = Set<String>.unmodifiable(
+         missingOptionalServiceUuids.map(_normalizeUuid),
+       );
+
+  final BleDeviceProfile profile;
+  final Set<String> availableOptionalServiceUuids;
+  final Set<String> missingOptionalServiceUuids;
+}
+
+class BleGattValidationResult {
+  const BleGattValidationResult({
+    required this.profile,
+    required this.isCompatible,
+    this.failureReasons = const [],
+    this.availableOptionalServiceUuids = const {},
+    this.missingOptionalServiceUuids = const {},
+  });
+
+  final BleDeviceProfile profile;
+  final bool isCompatible;
+  final List<String> failureReasons;
+  final Set<String> availableOptionalServiceUuids;
+  final Set<String> missingOptionalServiceUuids;
 }
 
 /// Selects the first profile whose declared model constraints all match.
@@ -58,9 +98,131 @@ class BleDeviceProfileResolver {
     );
   }
 
+  /// Advertisement matching deliberately ignores GATT requirements: a device
+  /// is not required to publish its complete service table in advertisements.
+  List<BleDeviceProfile> matchAdvertisement(
+    BleDeviceProfileResolutionInput input,
+  ) => List<BleDeviceProfile>.unmodifiable(
+    _profiles.where((profile) {
+      final rule = profile.configuration.matchRule;
+      if (rule.deviceNames.isNotEmpty &&
+          !rule.deviceNames.any((name) => input.name.trim() == name.trim())) {
+        return false;
+      }
+      return _matches(
+        rule,
+        input,
+        includeServices: false,
+        includeReadExpectations: false,
+      );
+    }),
+  );
+
+  BleGattValidationResult validateGattStructure(
+    BleDeviceProfile profile,
+    BleGattFacts facts,
+  ) {
+    final rule = profile.configuration.matchRule;
+    final failures = <String>[];
+    for (final uuid in rule.requiredServiceUuids) {
+      if (!facts.serviceUuids.contains(_normalizeUuid(uuid))) {
+        failures.add('missing required service $uuid');
+      }
+    }
+    for (final definition in profile.configuration.characteristics.values) {
+      if (!definition.required) {
+        continue;
+      }
+      final found = facts.characteristics.any(
+        (fact) =>
+            _normalizeUuid(fact.serviceUuid) ==
+                _normalizeUuid(definition.serviceUuid!) &&
+            _normalizeUuid(fact.characteristicUuid) ==
+                _normalizeUuid(definition.characteristicUuid) &&
+            definition.access.every(fact.access.contains),
+      );
+      if (!found) {
+        failures.add(
+          'missing required characteristic ${definition.characteristicUuid}',
+        );
+      }
+    }
+    final available =
+        rule.optionalServiceUuids
+            .where((uuid) => facts.serviceUuids.contains(_normalizeUuid(uuid)))
+            .map(_normalizeUuid)
+            .toSet();
+    final missing =
+        rule.optionalServiceUuids
+            .where((uuid) => !facts.serviceUuids.contains(_normalizeUuid(uuid)))
+            .map(_normalizeUuid)
+            .toSet();
+    return BleGattValidationResult(
+      profile: profile,
+      isCompatible: failures.isEmpty,
+      failureReasons: List.unmodifiable(failures),
+      availableOptionalServiceUuids: Set.unmodifiable(available),
+      missingOptionalServiceUuids: Set.unmodifiable(missing),
+    );
+  }
+
+  bool validateIdentity(
+    BleDeviceProfile profile,
+    Map<String, List<int>> characteristicValues,
+  ) {
+    final values = <String, List<int>>{
+      for (final entry in characteristicValues.entries)
+        _normalizeUuid(entry.key): entry.value,
+    };
+    return profile.configuration.matchRule.readExpectations.every((
+      expectation,
+    ) {
+      final value = values[_normalizeUuid(expectation.characteristicUuid)];
+      return value != null && _isEqual(value, expectation.expectedValue);
+    });
+  }
+
+  /// Returns a profile only when GATT and identity evidence selects one.
+  /// `null` deliberately represents both no match and an ambiguous match.
+  BleDeviceProfile? confirmUnique({
+    required Iterable<BleDeviceProfile> candidates,
+    required BleGattFacts facts,
+    Map<String, List<int>> characteristicValues = const {},
+  }) {
+    final matches = candidates.where(
+      (profile) =>
+          validateGattStructure(profile, facts).isCompatible &&
+          validateIdentity(profile, characteristicValues),
+    );
+    return matches.length == 1 ? matches.single : null;
+  }
+
   BleDeviceProfile? resolve(BleDeviceProfileResolutionInput input) {
+    return resolveWithServiceAvailability(input)?.profile;
+  }
+
+  /// Resolves a profile and reports which declared optional services exist.
+  ///
+  /// Required services still participate in matching. Optional services never
+  /// reject a candidate: their presence only selects the corresponding
+  /// post-resolution processing branch for the caller.
+  BleDeviceProfileResolution? resolveWithServiceAvailability(
+    BleDeviceProfileResolutionInput input,
+  ) {
     for (final profile in _profiles) {
-      if (_matches(profile.configuration.matchRule, input)) return profile;
+      final rule = profile.configuration.matchRule;
+      if (!_matches(rule, input)) continue;
+      final available = rule.optionalServiceUuids.where(
+        (uuid) => input.serviceUuids.contains(_normalizeUuid(uuid)),
+      );
+      final missing = rule.optionalServiceUuids.where(
+        (uuid) => !input.serviceUuids.contains(_normalizeUuid(uuid)),
+      );
+      return BleDeviceProfileResolution(
+        profile: profile,
+        availableOptionalServiceUuids: available,
+        missingOptionalServiceUuids: missing,
+      );
     }
     return null;
   }
@@ -69,6 +231,7 @@ class BleDeviceProfileResolver {
     BleDeviceMatchRule rule,
     BleDeviceProfileResolutionInput input, {
     bool includeReadExpectations = true,
+    bool includeServices = true,
   }) {
     final name = input.name.trim();
     if (rule.namePrefixes.isNotEmpty &&
@@ -90,9 +253,10 @@ class BleDeviceProfileResolver {
       return false;
     }
 
-    if (!rule.requiredServiceUuids.every(
-      (uuid) => input.serviceUuids.contains(_normalizeUuid(uuid)),
-    )) {
+    if (includeServices &&
+        !rule.requiredServiceUuids.every(
+          (uuid) => input.serviceUuids.contains(_normalizeUuid(uuid)),
+        )) {
       return false;
     }
 

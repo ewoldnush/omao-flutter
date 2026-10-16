@@ -64,6 +64,17 @@ void main() {
         containsAll([
           OmaoMioBleProfileConfiguration.deviceInformationServiceUuid,
           OmaoMioBleProfileConfiguration.signalServiceUuid,
+        ]),
+      );
+      expect(profile.matchRule.requiredServiceUuids, hasLength(2));
+      expect(
+        profile.matchRule.optionalServiceUuids,
+        containsAll(<String>[
+          OmaoMioBleProfileConfiguration.batteryServiceUuid,
+          OmaoMioBleProfileConfiguration.gapServiceUuid,
+          OmaoMioBleProfileConfiguration.validationServiceUuid,
+          OmaoMioBleProfileConfiguration.statusServiceUuid,
+          OmaoMioBleProfileConfiguration.autoShutdownServiceUuid,
           OmaoMioBleProfileConfiguration.controlSourceServiceUuid,
         ]),
       );

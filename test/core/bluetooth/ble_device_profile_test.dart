@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/profiles/single_motor_ble_device_profile.dart';
 
 void main() {
@@ -12,12 +13,12 @@ void main() {
       final profile = LegacyDualMotorBleDeviceProfile();
 
       expect(profile.id, LegacyDualMotorBleDeviceProfile.profileId);
+      expect(
+        profile.configuration,
+        same(OmaoOneBleProfileConfiguration.profile),
+      );
       expect(profile.configuration.modelName, 'OMAO Legacy Dual Motor');
-      expect(profile.configuration.matchRule.namePrefixes, [
-        'OMAO',
-        'ETOUCH',
-        '744',
-      ]);
+      expect(profile.configuration.matchRule.deviceNames, ['OMAO-ONE']);
       expect(profile.configuration.matchRule.manufacturerId, 511);
       expect(
         profile.signalEndpoints.serviceUuid,
@@ -45,7 +46,7 @@ void main() {
     });
 
     test('gatt-semantics.resolves-roles-and-signal-endpoints', () {
-      final configuration = LegacyDualMotorBleDeviceProfile.legacyConfiguration;
+      final configuration = OmaoOneBleProfileConfiguration.profile;
 
       expect(
         configuration
@@ -102,7 +103,7 @@ void main() {
     });
 
     test('gatt-semantics.rejects-service-mismatch', () {
-      final configuration = LegacyDualMotorBleDeviceProfile.legacyConfiguration;
+      final configuration = OmaoOneBleProfileConfiguration.profile;
 
       expect(
         configuration.roleFor(
@@ -233,6 +234,7 @@ void main() {
           manufacturerId: 511,
           manufacturerDataPrefix: [0x01, 0x02],
           requiredServiceUuids: ['required-service'],
+          optionalServiceUuids: ['optional-service'],
           readExpectations: [expectation],
         ),
       );
@@ -243,12 +245,16 @@ void main() {
       expect(configuration.matchRule.requiredServiceUuids, [
         'required-service',
       ]);
+      expect(configuration.matchRule.optionalServiceUuids, [
+        'optional-service',
+      ]);
       expect(configuration.matchRule.readExpectations, [expectation]);
       expect(expectation.expectedValue, [0xAB, 0xCD]);
     });
 
     test('configuration.isolated-from-input-mutation', () {
       final prefixes = <String>['OMAO-A'];
+      final optionalServices = <String>['optional-service'];
       final expectedValue = <int>[0x01];
       final expectation = BleCharacteristicReadExpectation(
         characteristicUuid: 'model-characteristic',
@@ -263,19 +269,28 @@ void main() {
         ),
         matchRule: BleDeviceMatchRule(
           namePrefixes: prefixes,
+          optionalServiceUuids: optionalServices,
           readExpectations: [expectation],
         ),
       );
 
       prefixes.add('OMAO-B');
+      optionalServices.add('another-optional-service');
       expectedValue[0] = 0x02;
 
       expect(configuration.matchRule.namePrefixes, ['OMAO-A']);
+      expect(configuration.matchRule.optionalServiceUuids, [
+        'optional-service',
+      ]);
       expect(configuration.matchRule.readExpectations.single.expectedValue, [
         0x01,
       ]);
       expect(
         () => configuration.matchRule.namePrefixes.add('OMAO-C'),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => configuration.matchRule.optionalServiceUuids.add('other'),
         throwsUnsupportedError,
       );
       expect(() => expectation.expectedValue.add(0x03), throwsUnsupportedError);
@@ -354,8 +369,7 @@ void main() {
     test(
       'one-profile-configuration.covers-complete-documented-gatt-contract',
       () {
-        final configuration =
-            LegacyDualMotorBleDeviceProfile.legacyConfiguration;
+        final configuration = OmaoOneBleProfileConfiguration.profile;
         final expected = <
           BleCharacteristicRole,
           ({
