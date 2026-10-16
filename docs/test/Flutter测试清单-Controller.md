@@ -110,7 +110,11 @@
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.favorite-slot.defaults-select-one-waveform-per-channel` | 常用配置加载后，摇摆与震动各自默认选中第一个有效槽位波形；每个频道状态只保留一个当前选中项 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.screen.waveform-read-failure.shows-read-retry-only` | 波形或常用槽位读取发生未降级异常时，控制器页保留连接卡并仅提供“重新读取”；不得将普通读取失败误判为可重置的控制器配置损坏。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.waveform-read-failure.first-failure-offers-read-retry` | 波形首次读取发生未降级异常时，控制器页保留连接卡并仅提供“重新加载”；成功重读后恢复预设卡片，不显示重置。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.waveform-read-failure.persistent-failure-offers-confirmed-reset` | 波形重新加载后仍失败时，才显示“重置控制器配置”；入口必须复用现有二次确认对话框，取消不得调用重置协调器。 | Widget + Provider override + `SessionLifecycle` | ✅ | 同上 |
+| `controller.screen.favorite-slot-read-failure.first-failure-recovers-with-read-retry` | 常用槽位首次读取失败时只显示重新加载；重读成功后展示对应波形且不显示重置入口。 | Widget + Provider override | ✅ | 同上 |
+| `controller.screen.favorite-slot-read-failure.persistent-failure-offers-confirmed-reset` | 常用槽位重新加载后仍失败时，也按相同门槛显示控制器重置入口。 | Widget + Provider override + `SessionLifecycle` | ✅ | 同上 |
+| `controller.screen.waveform-read-failure.confirmed-reset-runs-coordinator-and-reinitializes` | 波形持续读取失败后的二次确认必须调用既有局部重置协调器一次；重置成功后重新执行目录初始化，不能只刷新读取 Provider。 | Widget + `UserStorageNotifier` + 内存 Drift + `SessionLifecycle` | ✅ | 同上 |
 | `controller.screen.configuration-repair-failure.offers-reset-after-retry` | 初始化报告控制器配置修复失败时，首次仅显示重试；重试仍失败后才显示重置入口。页面不会把 Authority、用户库或普通读取失败误展示为可重置配置。 | Widget + Provider override | ✅ | 同上 |
 | `controller.screen.authority-initialization-failure.offers-retry-only` | `authorityUnavailable` 与 `invalidAuthority` 分别显示“官方目录暂不可用”和初始化重试入口；不得展示重置，也不得直接读取波形/槽位。点击重试只重跑目录初始化。 | Widget + Provider override | ✅ | 同上 |
 | `controller.screen.storage-initialization-failure.shows-storage-recovery-only` | `userStorageUnavailable`、`unexpected` 及初始化 Provider 的未分类 async error 均展示上层用户库恢复提示；不得提供控制器重试、局部重置或波形/槽位读取。 | Widget + Provider override | ✅ | 同上 |

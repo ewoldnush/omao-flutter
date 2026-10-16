@@ -66,6 +66,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   Timer? _connectRequiredToastTimer;
   late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
   bool _hasRetriedConfigurationRepair = false;
+  bool _hasRetriedWaveformRead = false;
   bool _publicationRefreshScheduled = false;
 
   @override
@@ -506,27 +507,53 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     return favoriteSlotsAsync.when(
       data:
           (slots) => waveformsAsync.when(
-            data:
-                (waveforms) => _buildControlContent(
-                  slots,
-                  waveforms,
-                  uiState,
-                  isConnected,
-                ),
+            data: (waveforms) {
+              _clearWaveformReadFailureRecoveryAfterSuccess();
+              return _buildControlContent(
+                slots,
+                waveforms,
+                uiState,
+                isConnected,
+              );
+            },
             loading: () => const Center(),
             error:
                 (error, _) => _buildWaveformLoadFailure(
-                  onRetry: _refreshWaveformReads,
-                  retryLabel: '重新读取',
+                  onRetry: _retryWaveformReads,
+                  retryLabel: '重新加载',
+                  showReset: _hasRetriedWaveformRead,
                 ),
           ),
       loading: () => const Center(),
       error:
           (error, _) => _buildWaveformLoadFailure(
-            onRetry: _refreshWaveformReads,
-            retryLabel: '重新读取',
+            onRetry: _retryWaveformReads,
+            retryLabel: '重新加载',
+            showReset: _hasRetriedWaveformRead,
           ),
     );
+  }
+
+  /// A first transient DAO/read failure is retried without interruption. If
+  /// the explicit retry also fails, offer the same user-confirmed, scoped
+  /// controller reset used for an initialization repair failure.
+  void _retryWaveformReads() {
+    if (!_hasRetriedWaveformRead) {
+      setState(() {
+        _hasRetriedWaveformRead = true;
+      });
+    }
+    _refreshWaveformReads();
+  }
+
+  void _clearWaveformReadFailureRecoveryAfterSuccess() {
+    if (!_hasRetriedWaveformRead) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_hasRetriedWaveformRead) return;
+      setState(() {
+        _hasRetriedWaveformRead = false;
+      });
+    });
   }
 
   void _refreshWaveformReads() {

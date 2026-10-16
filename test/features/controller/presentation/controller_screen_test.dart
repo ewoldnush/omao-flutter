@@ -283,125 +283,380 @@ void main() {
     },
   );
 
-  testWidgets('controller.screen.waveform-read-failure.shows-read-retry-only', (
-    tester,
-  ) async {
-    final resources = TestResources();
-    final database = resources.own(
-      TestDatabase(),
-      (database) => database.close(),
-    );
-    final manager = resources.own(_TestBleConnectionManager(), (manager) {
-      manager.dispose();
-    });
-    final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
-      database.db.userDao,
-    );
-    final arbitrator = resources.own(
-      BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
-        manager,
-      ),
-      (arbitrator) => arbitrator.dispose(),
-    );
-    final player = resources.own(
-      WaveformPlayerService(arbitrator),
-      (player) => player.dispose(),
-    );
-    final apiClient = _NoRemoteConfigApiClient();
-    var waveformReads = 0;
-    const waveform = Waveform(
-      id: 401,
-      name: '重试后显示的摇摆波形',
-      channel: WaveformChannel.swing,
-      isBuiltIn: false,
-    );
-    final container = resources.providerContainer(
-      overrides: [
-        controllerConnectionFlowProvider.overrideWith(
-          () => _MutableControllerConnectionFlow(
-            const ControllerConnectionFlowState(
-              deviceName: '仍可连接的设备',
-              batteryLevel: 66,
-              connectionStatus: DeviceConnectionStatus.connected,
+  testWidgets(
+    'controller.screen.waveform-read-failure.first-failure-offers-read-retry',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(_TestBleConnectionManager(), (manager) {
+        manager.dispose();
+      });
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final arbitrator = resources.own(
+        BleSignalArbitrator(
+          BleSignalSender(manager, BleDeviceProtocol()),
+          manager,
+        ),
+        (arbitrator) => arbitrator.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (player) => player.dispose(),
+      );
+      final apiClient = _NoRemoteConfigApiClient();
+      var waveformReads = 0;
+      const waveform = Waveform(
+        id: 401,
+        name: '重试后显示的摇摆波形',
+        channel: WaveformChannel.swing,
+        isBuiltIn: false,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () => _MutableControllerConnectionFlow(
+              const ControllerConnectionFlowState(
+                deviceName: '仍可连接的设备',
+                batteryLevel: 66,
+                connectionStatus: DeviceConnectionStatus.connected,
+              ),
             ),
           ),
-        ),
-        controllerRepositoryProvider.overrideWithValue(repository),
-        _catalogAlreadyInitializedOverride(),
-        waveformsProvider.overrideWith((ref) async {
-          waveformReads++;
-          if (waveformReads == 1) {
-            throw StateError('simulated waveform storage failure');
-          }
-          return const [waveform];
-        }),
-        favoriteSlotsProvider.overrideWith(
-          (ref) async => const [
-            FavoriteSlot(
-              channel: WaveformChannel.swing,
-              page: 0,
-              index: 0,
-              waveformId: 401,
-            ),
-          ],
-        ),
-        bleConnectionManagerProvider.overrideWithValue(manager),
-        apiClientProvider.overrideWithValue(apiClient),
-        waveformPlayerServiceProvider.overrideWithValue(player),
-        waveformUsageLogServiceProvider.overrideWithValue(
-          WaveformUsageLogService(
-            repository: repository,
-            apiClient: apiClient,
-            bleConnectionManager: manager,
+          controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
+          waveformsProvider.overrideWith((ref) async {
+            waveformReads++;
+            if (waveformReads == 1) {
+              throw StateError('simulated waveform storage failure');
+            }
+            return const [waveform];
+          }),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const [
+              FavoriteSlot(
+                channel: WaveformChannel.swing,
+                page: 0,
+                index: 0,
+                waveformId: 401,
+              ),
+            ],
           ),
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          apiClientProvider.overrideWithValue(apiClient),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: apiClient,
+              bleConnectionManager: manager,
+            ),
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ControllerScreen()),
         ),
-      ],
-    );
-    addTearDown(resources.dispose);
-    addTearDown(() async {
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('仍可连接的设备'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier('controller.connection.status'),
+        findsOneWidget,
+      );
+      expect(find.text('控制器配置加载失败'), findsOneWidget);
+      final retry = find.bySemanticsIdentifier(
+        'controller.waveform-load.retry',
+      );
+      expect(retry, findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+        findsNothing,
+      );
+      final retryButtonFinder = find.ancestor(
+        of: retry,
+        matching: find.byType(OmaoPrimaryButton),
+      );
+      expect(retryButtonFinder, findsOneWidget);
+      final retryButton = tester.widget<OmaoPrimaryButton>(retryButtonFinder);
+      expect(retryButton.label, '重新加载');
+      expect(retryButton.enabled, isTrue);
+      expect(retryButton.onTap, isNotNull);
+
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+
+      expect(waveformReads, 2);
+      expect(find.text('控制器配置加载失败'), findsNothing);
+      expect(find.text(waveform.name), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'controller.screen.waveform-read-failure.persistent-failure-offers-confirmed-reset',
+    (tester) async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final lifecycle = resources.own(
+        SessionLifecycle(),
+        (lifecycle) => lifecycle.dispose(),
+      );
+      lifecycle.beginSession('read-failure-reset-user');
+      var waveformReads = 0;
+      late _RecordingResetCoordinator resetCoordinator;
+      final fixture = _createControllerScreenFixture(
+        resources,
+        apiClient: _NeverCompletingConfigApiClient(),
+        overrides: [
+          sessionLifecycleProvider.overrideWithValue(lifecycle),
+          _catalogAlreadyInitializedOverride(),
+          waveformsProvider.overrideWith((ref) async {
+            waveformReads++;
+            throw StateError('persistent waveform read failure');
+          }),
+        ],
+        databaseOverrides:
+            (database) => [
+              controllerConfigurationResetCoordinatorProvider.overrideWith((
+                ref,
+              ) {
+                return resetCoordinator = _RecordingResetCoordinator(
+                  repairCoordinator: ControllerConfigurationRepairCoordinator(
+                    database.db.controllerDao,
+                  ),
+                  onReset:
+                      (_) => ControllerConfigurationResetSuccess(
+                        authoritySource: OfficialCatalogAuthoritySource.bundled,
+                        authorityRevision: 1,
+                        authorityHash: 'read-failure-cancel',
+                        repairSummary: _emptyRepairSummary(),
+                        dataVersion: 1,
+                      ),
+                );
+              }),
+            ],
+      );
+      fixture.container.read(controllerConfigurationResetCoordinatorProvider);
+      await _pumpControllerScreen(tester, fixture.container);
+
+      expect(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+        findsNothing,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-load.retry'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(waveformReads, 2);
+      expect(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.bySemanticsIdentifier('controller.waveform-reset.confirm'),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-reset.cancel'),
+      );
+      await tester.pumpAndSettle();
+      expect(resetCoordinator.calls, 0);
+    },
+  );
+
+  testWidgets(
+    'controller.screen.favorite-slot-read-failure.persistent-failure-offers-confirmed-reset',
+    (tester) async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final lifecycle = resources.own(
+        SessionLifecycle(),
+        (lifecycle) => lifecycle.dispose(),
+      );
+      lifecycle.beginSession('slot-read-failure-reset-user');
+      var slotReads = 0;
+      final fixture = _createControllerScreenFixture(
+        resources,
+        apiClient: _NeverCompletingConfigApiClient(),
+        overrides: [
+          sessionLifecycleProvider.overrideWithValue(lifecycle),
+          _catalogAlreadyInitializedOverride(),
+          favoriteSlotsProvider.overrideWith((ref) async {
+            slotReads++;
+            throw StateError('persistent favorite slot read failure');
+          }),
+        ],
+      );
+      await _pumpControllerScreen(tester, fixture.container);
+
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-load.retry'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(slotReads, 2);
+      expect(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'controller.screen.favorite-slot-read-failure.first-failure-recovers-with-read-retry',
+    (tester) async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      var slotReads = 0;
+      const waveform = Waveform(
+        id: 402,
+        name: '槽位重试后显示的摇摆波形',
+        channel: WaveformChannel.swing,
+        isBuiltIn: false,
+      );
+      final fixture = _createControllerScreenFixture(
+        resources,
+        apiClient: _NeverCompletingConfigApiClient(),
+        overrides: [
+          _catalogAlreadyInitializedOverride(),
+          waveformsProvider.overrideWith((ref) async => const [waveform]),
+          favoriteSlotsProvider.overrideWith((ref) async {
+            slotReads++;
+            if (slotReads == 1) {
+              throw StateError('first favorite slot read failure');
+            }
+            return const [
+              FavoriteSlot(
+                channel: WaveformChannel.swing,
+                page: 0,
+                index: 0,
+                waveformId: 402,
+              ),
+            ];
+          }),
+        ],
+      );
+      await _pumpControllerScreen(tester, fixture.container);
+
+      expect(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+        findsNothing,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-load.retry'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(slotReads, 2);
+      expect(find.text(waveform.name), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'controller.screen.waveform-read-failure.confirmed-reset-runs-coordinator-and-reinitializes',
+    (tester) async {
+      final resources = TestResources();
+      SharedPreferences.setMockInitialValues({});
+      final storageFixture = (await tester.runAsync(FakeUserStorage.create))!;
+      final storage =
+          (await tester.runAsync(
+            () => storageFixture.open('read-reset-user'),
+          ))!;
+      addTearDown(resources.dispose);
+      var initializationAttempts = 0;
+      late _RecordingResetCoordinator resetCoordinator;
+      final fixture = _createControllerScreenFixture(
+        resources,
+        apiClient: _NeverCompletingConfigApiClient(),
+        overrides: [
+          userStorageNotifierProvider.overrideWith(
+            () => _ReadyUserStorageNotifier(storage),
+          ),
+          controllerCatalogInitializationProvider.overrideWith((ref) async {
+            initializationAttempts++;
+            return const ControllerCatalogInitializationSucceeded(
+              authoritySource: OfficialCatalogAuthoritySource.bundled,
+              authorityRevision: 1,
+              authorityHash: 'read-failure-reset-success',
+              dataVersion: 1,
+            );
+          }),
+          waveformsProvider.overrideWith((ref) async {
+            throw StateError('persistent waveform read failure');
+          }),
+        ],
+        databaseOverrides:
+            (database) => [
+              controllerConfigurationResetCoordinatorProvider.overrideWith((
+                ref,
+              ) {
+                return resetCoordinator = _RecordingResetCoordinator(
+                  repairCoordinator: ControllerConfigurationRepairCoordinator(
+                    database.db.controllerDao,
+                  ),
+                  onReset:
+                      (_) => ControllerConfigurationResetSuccess(
+                        authoritySource: OfficialCatalogAuthoritySource.bundled,
+                        authorityRevision: 1,
+                        authorityHash: 'read-failure-reset-success',
+                        repairSummary: _emptyRepairSummary(),
+                        dataVersion: 2,
+                      ),
+                );
+              }),
+            ],
+      );
+      fixture.container
+          .read(sessionLifecycleProvider)
+          .beginSession('read-reset-user');
+      await _pumpControllerScreen(tester, fixture.container);
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-load.retry'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform-reset.confirm'),
+      );
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+
+      expect(resetCoordinator.calls, 1);
+      expect(initializationAttempts, 2);
+      await tester.pump(const Duration(seconds: 2));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
-    });
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const MaterialApp(home: ControllerScreen()),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('仍可连接的设备'), findsOneWidget);
-    expect(
-      find.bySemanticsIdentifier('controller.connection.status'),
-      findsOneWidget,
-    );
-    expect(find.text('控制器配置加载失败'), findsOneWidget);
-    final retry = find.bySemanticsIdentifier('controller.waveform-load.retry');
-    expect(retry, findsOneWidget);
-    expect(
-      find.bySemanticsIdentifier('controller.waveform-load.reinitialize'),
-      findsNothing,
-    );
-    final retryButtonFinder = find.ancestor(
-      of: retry,
-      matching: find.byType(OmaoPrimaryButton),
-    );
-    expect(retryButtonFinder, findsOneWidget);
-    final retryButton = tester.widget<OmaoPrimaryButton>(retryButtonFinder);
-    expect(retryButton.label, '重新读取');
-    expect(retryButton.enabled, isTrue);
-    expect(retryButton.onTap, isNotNull);
-
-    await tester.tap(retry);
-    await tester.pumpAndSettle();
-
-    expect(waveformReads, 2);
-    expect(find.text('控制器配置加载失败'), findsNothing);
-    expect(find.text(waveform.name), findsOneWidget);
-  });
+      await tester.runAsync(storageFixture.dispose);
+    },
+  );
 
   testWidgets(
     'controller.screen.configuration-repair-failure.offers-reset-after-retry',
