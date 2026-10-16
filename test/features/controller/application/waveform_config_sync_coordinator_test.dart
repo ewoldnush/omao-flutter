@@ -44,7 +44,6 @@ void main() {
           apiClient: api,
           lifecycle: lifecycle,
           editingSession: editingSession,
-          ensureCatalogInitialized: repository.initializeOfficialCatalog,
         );
   });
 
@@ -79,36 +78,6 @@ void main() {
     );
   });
 
-  test(
-    'controller.config.startup.waits-for-shared-catalog-initialization-before-network',
-    () async {
-      final initializationStarted = Completer<void>();
-      final releaseInitialization = Completer<void>();
-      final api = _RecordingConfigApiClient();
-      final coordinator = WaveformConfigSyncCoordinator(
-        repository: repository,
-        apiClient: api,
-        lifecycle: lifecycle,
-        editingSession: editingSession,
-        ensureCatalogInitialized: () {
-          initializationStarted.complete();
-          return releaseInitialization.future;
-        },
-      );
-
-      final starting = coordinator.startForActiveSession();
-      await initializationStarted.future;
-      expect(api.getPaths, isEmpty);
-
-      releaseInitialization.complete();
-      await starting;
-      expect(
-        api.getPaths,
-        containsAll([ApiEndpoints.querySwing, ApiEndpoints.queryVibration]),
-      );
-    },
-  );
-
   test('controller.config.startup.deduplicates-current-session', () async {
     final api = _RecordingConfigApiClient();
     final coordinator = coordinatorFor(api);
@@ -127,6 +96,149 @@ void main() {
       hasLength(1),
     );
   });
+
+  test(
+    'controller.config.startup.rejects-content-invalid-remote-custom-before-pending',
+    () async {
+      var stateChanges = 0;
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: repository,
+        apiClient: _RecordingConfigApiClient(
+          getResponses: {
+            ApiEndpoints.querySwing: {
+              'code': 200,
+              'data': {
+                'optionalWaveformsData': [
+                  {'waveformName': 'empty timeline', 'sliderValue': []},
+                ],
+              },
+            },
+            ApiEndpoints.queryVibration: _response('valid vibration'),
+          },
+        ),
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        onStateChanged: () => stateChanges++,
+      );
+
+      await coordinator.startForActiveSession();
+
+      expect(
+        await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
+        isNull,
+      );
+      expect(
+        await repository.getPendingRemoteChannelConfig(
+          WaveformChannel.vibration,
+        ),
+        isNotNull,
+      );
+      expect(stateChanges, greaterThanOrEqualTo(2));
+    },
+  );
+
+  test(
+    'controller.config.startup.rejects-collection-conflicting-remote-custom-before-pending',
+    () async {
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: repository,
+        apiClient: _RecordingConfigApiClient(
+          getResponses: {
+            ApiEndpoints.querySwing: _customResponse(const [
+              ('duplicated custom', 'custom:remote-one'),
+              ('duplicated custom', 'custom:remote-two'),
+            ]),
+            ApiEndpoints.queryVibration: _response('valid vibration'),
+          },
+        ),
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+      );
+
+      await coordinator.startForActiveSession();
+
+      expect(
+        await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
+        isNull,
+      );
+      expect(
+        await repository.getPendingRemoteChannelConfig(
+          WaveformChannel.vibration,
+        ),
+        isNotNull,
+      );
+    },
+  );
+
+  test(
+    'controller.config.startup.rejects-duplicate-remote-slot-reference-before-pending',
+    () async {
+      final official = (await repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      )).firstWhere(
+        (waveform) => waveform.effectiveKind == WaveformKind.official,
+      );
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: repository,
+        apiClient: _RecordingConfigApiClient(
+          getResponses: {
+            ApiEndpoints.querySwing: _officialResponse([
+              official.waveformKey,
+              official.waveformKey,
+            ]),
+            ApiEndpoints.queryVibration: _response('valid vibration'),
+          },
+        ),
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+      );
+
+      await coordinator.startForActiveSession();
+
+      expect(
+        await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),
+        isNull,
+      );
+      expect(
+        await repository.getPendingRemoteChannelConfig(
+          WaveformChannel.vibration,
+        ),
+        isNotNull,
+      );
+    },
+  );
+
+  test(
+    'controller.config.use-cloud.revalidates-invalid-content-before-apply',
+    () async {
+      final localBefore = await repository.getLocalChannelConfigSnapshot(
+        WaveformChannel.swing,
+      );
+      final result = await coordinatorFor(
+        _RecordingConfigApiClient(
+          getResponses: {
+            ApiEndpoints.querySwing: {
+              'code': 200,
+              'data': {
+                'optionalWaveformsData': [
+                  {'waveformName': 'empty timeline', 'sliderValue': []},
+                ],
+              },
+            },
+          },
+        ),
+      ).useLatestCloud([WaveformChannel.swing]);
+
+      expect(result.succeeded, isEmpty);
+      expect(result.failed.keys, [WaveformChannel.swing]);
+      expect(
+        (await repository.getLocalChannelConfigSnapshot(
+          WaveformChannel.swing,
+        )).hash,
+        localBefore.hash,
+      );
+    },
+  );
 
   test(
     'controller.config.factory-reset.transport-failure-retains-official-defaults',
@@ -323,8 +435,6 @@ void main() {
         apiClient: api,
         lifecycle: lifecycle,
         editingSession: editingSession,
-        ensureCatalogInitialized:
-            coordinatedRepository.initializeOfficialCatalog,
       );
 
       final reset = coordinator.restoreFactoryDefaultsAndFetchRemote();
@@ -404,7 +514,6 @@ void main() {
         ),
         lifecycle: lifecycle,
         editingSession: editingSession,
-        ensureCatalogInitialized: blockingRepository.initializeOfficialCatalog,
         onConfigDataChanged: () => configDataChangedCount++,
       );
 
@@ -450,7 +559,6 @@ void main() {
         apiClient: api,
         lifecycle: lifecycle,
         editingSession: editingSession,
-        ensureCatalogInitialized: repository.initializeOfficialCatalog,
         onConfigDataChanged: () => configDataChangedCount++,
       );
       final reset = coordinator.restoreFactoryDefaultsAndFetchRemote();
@@ -849,7 +957,6 @@ void main() {
         apiClient: api,
         lifecycle: lifecycle,
         editingSession: editingSession,
-        ensureCatalogInitialized: repository.initializeOfficialCatalog,
         onStateChanged: () => stateChanged++,
       );
       final resultFuture = coordinator.keepLatestLocal([WaveformChannel.swing]);
@@ -902,7 +1009,6 @@ void main() {
         apiClient: _RecordingConfigApiClient(),
         lifecycle: lifecycle,
         editingSession: editingSession,
-        ensureCatalogInitialized: guardedRepository.initializeOfficialCatalog,
         onStateChanged: () => stateChanged++,
       );
       final writeStarted = Completer<void>();
@@ -952,7 +1058,6 @@ void main() {
         apiClient: _RecordingConfigApiClient(),
         lifecycle: lifecycle,
         editingSession: editingSession,
-        ensureCatalogInitialized: repository.initializeOfficialCatalog,
         onConfigDataChanged: () => dataChanged++,
       );
 
@@ -1051,8 +1156,6 @@ void main() {
         apiClient: api,
         lifecycle: lifecycle,
         editingSession: editingSession,
-        ensureCatalogInitialized:
-            coordinatedRepository.initializeOfficialCatalog,
       );
 
       final upload = syncCoordinator.keepLatestLocal([WaveformChannel.swing]);
@@ -1176,7 +1279,12 @@ Map<String, dynamic> _response(String name) => {
   'code': 200,
   'data': {
     'optionalWaveformsData': [
-      {'waveformName': name, 'sliderValue': []},
+      {
+        'waveformName': name,
+        'sliderValue': [
+          {'value1': 50},
+        ],
+      },
     ],
   },
 };
@@ -1189,8 +1297,37 @@ Map<String, dynamic> _keyedCustomResponse(String name, String waveformKey) => {
         'waveformName': name,
         'kind': 'custom',
         'waveformKey': waveformKey,
-        'sliderValue': [],
+        'sliderValue': [
+          {'value1': 50},
+        ],
       },
+    ],
+  },
+};
+
+Map<String, dynamic> _customResponse(List<(String, String)> waveforms) => {
+  'code': 200,
+  'data': {
+    'optionalWaveformsData': [
+      for (final (name, waveformKey) in waveforms)
+        {
+          'waveformName': name,
+          'kind': 'custom',
+          'waveformKey': waveformKey,
+          'sliderValue': [
+            {'value1': 50},
+          ],
+        },
+    ],
+  },
+};
+
+Map<String, dynamic> _officialResponse(List<String> waveformKeys) => {
+  'code': 200,
+  'data': {
+    'optionalWaveformsData': [
+      for (final waveformKey in waveformKeys)
+        {'waveformName': '', 'kind': 'official', 'waveformKey': waveformKey},
     ],
   },
 };

@@ -1097,10 +1097,91 @@ success
 
 - `waveformsProvider`、`favoriteSlotsProvider`、`favoriteSlotsByChannelProvider` 都必须先等待本 Provider，并且仅接受 `Succeeded`；随后才用 `ref.read(controllerRepositoryProvider)` 查询用户库。这样存储仍在 loading 时不会过早调用 `requireValue`，失败或 stale 时也不会把旧库行伪装成可读数据。
 - 非成功结果会抛出 `ControllerCatalogInitializationReadBlocked(result)`。该异常携带原始 Result，供上层 Provider/页面判定，不负责产生 UI 文案。
-- `waveformConfigSyncCoordinatorProvider` 把同一门控注入 `WaveformConfigSyncCoordinator.ensureCatalogInitialized`；非成功时同步在远程 GET 前中止，不创建第二条目录修复路径。
+- 初始化成功后的远程常用配置检查由独立 Launcher/Provider 调用 `WaveformConfigSyncCoordinator.startForInitializedSession()`；初始化 Provider 只公开 Result，不在自身构建函数中执行远程副作用。非 `Succeeded` 时不启动远程检查，协调器也不得反向调用或等待初始化协调器。
 
 <br>
 <br>
+
+### 2.6 远程常用配置协调器 `WaveformConfigSyncCoordinator`（重构目标）
+
+`WaveformConfigSyncCoordinator` 是当前会话中远程常用配置的应用层编排服务。它复用现有协调器的 pending、outbox、用户决策与事务应用职责，但重构后**不再持有或调用** `ControllerCatalogInitializationCoordinator`；初始化成功是由 Provider/Launcher 提供的外部前置条件。
+
+它不是 Authority 服务：不选择官方目录来源、不刷新官方目录缓存，也不改变控制器初始化结果。远端不可用或远端配置非法只影响远程同步状态，绝不能阻断本地控制器加载。
+
+**输入、输出与依赖**
+
+```text
+启动输入
+  当前 SessionLease
+  storageEpoch
+  ControllerCatalogInitializationSucceeded
+
+依赖
+  RemoteWaveformConfigFetcher
+  RemoteWaveformConfigNormalizer
+  WaveformContentValidator
+  WaveformCollectionValidator
+  FavoriteSlotValidator
+  WaveformConfigSnapshotComparator
+  ControllerRepository（读取本地快照/官方索引、持久化同步状态、outbox、最终事务应用）
+  WaveformConfigEditingSession
+
+对外状态
+  idle / checking / checkedEquivalent
+  pendingRemoteConfiguration（按频道，已通过完整校验）
+  syncFailure（按频道，仅供日志或非阻塞同步提示）
+
+用户动作
+  useLatestCloud(channels, localGuards)
+  keepLatestLocal(channels)
+```
+
+**启动、缓存与后台检查时序**
+
+```text
+controllerCatalogInitializationProvider = Succeeded
+    │
+    ▼
+Launcher / Provider（同 lease + storageEpoch 仅启动一次）
+    │
+    ▼
+WaveformConfigSyncCoordinator.startForInitializedSession()
+    │
+    ├─ 读取已持久化的 validated pending remote snapshot
+    │      │
+    │      ├─ 有 ───────────────────────────────► 发布 pending 状态给 UI；本次不使用旧载荷自动覆盖本地
+    │      │
+    │      └─ 无 ───────────────────────────────► RemoteWaveformConfigFetcher.fetch(双频道)
+    │                                                   │
+    │                                                   ├─ 频道失败/无网络 ─► 记录非阻塞同步失败；本地页面照常加载
+    │                                                   ▼
+    │                                      Normalizer → 共用业务校验 → Comparator
+    │                                                   │
+    │                                      ├─ equivalent ─► 记录 checkedEquivalent
+    │                                      └─ different ──► 持久化 validated pending，发布给 UI
+    │
+    ▼
+页面仅在控制器页可见、未编辑且无更高优先级弹窗时，展示远程配置选项
+```
+
+- App 启动、登录成功、账号切换后的新会话中，Launcher 在初始化 `Succeeded` 后后台启动一次检查；不要求用户先进入控制器页。
+- “缓存”仅指已通过完整校验并持久化的 pending Snapshot 或已记录的同步状态；不得把 Fetcher 的原始 DTO 持久化为可供 UI/应用直接使用的缓存。
+- 没有 pending 时才执行本次会话的 GET；无网络、超时或服务端失败只结束该频道检查。页面继续展示健康本地配置，不显示初始化失败或重置入口。
+- 初始化 `Failed` / `Stale`、账号切换、登出或 storage epoch 改变时，Launcher 不启动或协调器立即丢弃旧会话结果；不得向新账号库写 pending、outbox 或同步错误。
+
+**远端合法性、比较与用户决策**
+
+1. Fetcher 成功仅表示响应可被传输层解码；Coordinator 必须用当前已初始化官方索引调用 Normalizer。
+2. Normalizer 成功后，Coordinator 对候选波形/槽位复用 `WaveformContentValidator`、`WaveformCollectionValidator`、`FavoriteSlotValidator`；任一失败即拒绝该频道远端配置，禁止比较 hash 或写 pending。
+3. 仅两侧 Snapshot 均有效时调用 `WaveformConfigSnapshotComparator`。等价时更新检查状态；不同才持久化 pending 并由 UI 提供“使用远端 / 保留本地”。
+4. 用户选择“使用远端”时，Coordinator 必须重新 Fetch、规整、校验并比较；随后在 Repository 单事务内复核本地 guard（hash + revision）后才应用。不得复用旧 pending 的内容直接覆盖。
+5. 用户选择“保留本地”时，Coordinator 将当前最新本地 Snapshot 入 outbox 并 POST；上传成功才清对应 pending，失败保留 outbox 等待后续重试。
+
+**明确不负责的事项**
+
+- 不触发、等待或重试控制器初始化；不读取 `controllerCatalogInitializationProvider`，由 Launcher 将成功前置条件传入。
+- 不展示弹窗、Toast 或错误页面；UI 只消费已校验 pending 状态和用户动作结果。
+- 不直接执行 SQL；用户库读写仍通过 Repository，并由 Repository 的写入队列和事务边界保证安全。
 
 ## 3. 控制器组件说明
 
@@ -2121,23 +2202,71 @@ RemoteWaveformConfigFetchOutcome
 
 `RemoteWaveformConfigPayload` 是已完成**传输层解码**、但尚未和本地目录关联的远端载荷。它保留频道、槽位位置、官方引用标识、custom 名称/内容，以及接口所带的协议字段；不能直接当作可写入数据库的 `WaveformConfigSnapshot`。
 
-**处理流程**
+**Fetcher 内部流程与调用边界**
 
 ```text
-目标频道集合
+RemoteWaveformConfigFetchRequest(channels)
     │
-    ├─ swing ─────► GET + JSON/DTO 解码 + 传输层形状校验 ─► success / failure
+    ▼
+频道去重；空集合立即拒绝
     │
-    └─ vibration ─► GET + JSON/DTO 解码 + 传输层形状校验 ─► success / failure
-                                                        │
-                                                        ▼
-                                          逐频道 Outcome 组成 Batch 返回
+    ▼
+Future.wait（每个频道互不阻塞）
+    │
+    ├─ swing ─────► ApiClient.get(querySwing)
+    │                    │
+    │                    ▼
+    │             ControllerWaveformConfigCodec.decodeRemoteSlots
+    │             - response/data/槽位数组基础结构
+    │             - 固定位置 DTO 解码为 12 槽位
+    │             - 传输协议的全空、key 模式、字段格式检查
+    │                    │
+    │                    ├─ 不可解码 ───────────────► failure(channel, invalidPayload)
+    │                    └─ 可解码 ─────────────────► success(channel, payload)
+    │
+    └─ vibration ─► ApiClient.get(queryVibration) ───► 同一流程
+                         │
+                         └─ Dio / Format / 其他异常 ─► failure(channel, kind)
+    │
+    ▼
+RemoteWaveformConfigFetchBatch（逐频道 Outcome）
 ```
+
+Fetcher 的边界到此结束：它**实际只调用** `ApiClient` 与 `ControllerWaveformConfigCodec`，不调用数据库、初始化协调器、业务校验器或 hash 比较器。
+
+**Fetch 后的统一业务校验与比较流程**
+
+```text
+RemoteWaveformConfigFetchSuccess.payload
+    │
+    │  前置：当前用户库初始化已成功，且 SessionLease 仍有效
+    ▼
+RemoteWaveformConfigNormalizer
+  （payload DTO + 当前频道官方身份索引）
+    │
+    ├─ 身份关联失败 ───────────────────────────────► 本频道远端配置无效；不比较、不写库
+    ▼
+可比较 WaveformConfigSnapshot + 虚拟最终波形索引
+    │
+    ├─ WaveformContentValidator（official / custom 单条内容）
+    ├─ WaveformCollectionValidator（同频道 key、名称、数量等集合规则）
+    └─ FavoriteSlotValidator（槽位位置、频道与引用；使用虚拟最终波形索引）
+    │
+    ├─ 任一失败 ───────────────────────────────────► 本频道远端配置无效；不比较、不写库
+    ▼
+WaveformConfigSnapshotComparator
+  （已校验的 local Snapshot 与 remote Snapshot）
+    │
+    ├─ equivalent ─────────────────────────────────► 记录已检查；不提示、不写配置
+    └─ different ──────────────────────────────────► 暂存 pending，等待用户选择
+```
+
+远端请求可以在 App 启动后、用户库存储可用时后台发起；但第二段必须等待初始化成功，不能用未修复的本地目录作为 official 身份和 hash 比较基准。初始化失败或 lease 失效时，丢弃本次 Fetch Batch，不显示“远端配置非法”。
 
 - 请求可并发执行；一个频道的网络、服务端或载荷错误不得取消、遮蔽或降级另一个频道的结果。
 - 组件只校验无需本地数据即可判定的事实：响应结构与字段类型、请求频道和载荷频道一致、槽位位置范围与重复位置、协议模式是否完整（例如 key 模式不能混用），以及 custom 内容的基础可解码性。空频道是否被允许由接口协议的传输层规则明确判定并作为 `invalidPayload` 返回。
 - 组件不查询本地 official/custom 波形，所以不判断 `officialKey` 是否存在于当前 Authority、不把远程 custom 与本地 custom 去重，也不生成数据库 waveform ID。这些需要用户库或已验证 Authority 的语义校验，必须在后续校验/应用步骤完成。
-- 返回的载荷始终是不可信输入。只有后续的“远程配置语义校验 → 本地/远程快照比较 → 用户选择 → guard 复核 → 单事务应用”全部通过后，才允许写入用户库。
+- 返回的载荷始终是不可信输入。只有后续的“统一业务校验 → 本地/远程快照比较 → 用户选择 → guard 复核 → 单事务应用”全部通过后，才允许写入用户库。
 
 **调用边界**
 

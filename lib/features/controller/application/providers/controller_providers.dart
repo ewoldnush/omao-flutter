@@ -62,14 +62,6 @@ final waveformConfigSyncCoordinatorProvider =
         apiClient: ref.watch(apiClientProvider),
         lifecycle: ref.watch(sessionLifecycleProvider),
         editingSession: ref.watch(waveformConfigEditingSessionProvider),
-        ensureCatalogInitialized: () async {
-          final result = await ref.read(
-            controllerCatalogInitializationProvider.future,
-          );
-          if (result is! ControllerCatalogInitializationSucceeded) {
-            throw ControllerCatalogInitializationReadBlocked(result);
-          }
-        },
         onStateChanged: () {
           ref.read(waveformConfigSyncVersionProvider.notifier).state++;
         },
@@ -371,11 +363,18 @@ final waveformConfigSyncLauncherProvider = Provider<WaveformConfigSyncLauncher>(
           (userId) =>
               ref.read(userStorageNotifierProvider).valueOrNull?.userId ==
               userId,
-      startCoordinator:
-          () =>
-              ref
-                  .read(waveformConfigSyncCoordinatorProvider)
-                  .startForActiveSession(),
+      startCoordinator: () async {
+        await startWaveformConfigSyncAfterCatalogInitialization(
+          initialization: ref.read(
+            controllerCatalogInitializationProvider.future,
+          ),
+          startCoordinator:
+              () =>
+                  ref
+                      .read(waveformConfigSyncCoordinatorProvider)
+                      .startForActiveSession(),
+        );
+      },
       retryPendingUploads:
           () =>
               ref
@@ -394,6 +393,18 @@ final waveformConfigSyncLauncherProvider = Provider<WaveformConfigSyncLauncher>(
     return launcher;
   },
 );
+
+/// Starts the non-blocking remote check only after the current user database
+/// successfully finished controller catalog initialization. A failed or stale
+/// result is handled by the initialization/retry UI and does not start sync.
+Future<void> startWaveformConfigSyncAfterCatalogInitialization({
+  required Future<ControllerCatalogInitializationResult> initialization,
+  required Future<void> Function() startCoordinator,
+}) async {
+  final result = await initialization;
+  if (result is! ControllerCatalogInitializationSucceeded) return;
+  await startCoordinator();
+}
 
 /// Shared editing guard for nested waveform editor routes.
 final waveformConfigEditingSessionProvider =

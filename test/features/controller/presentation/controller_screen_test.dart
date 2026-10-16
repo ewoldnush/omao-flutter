@@ -2371,7 +2371,12 @@ Map<String, dynamic> _remoteConfigResponse(String name) => {
   'code': 200,
   'data': {
     'optionalWaveformsData': [
-      {'waveformName': name, 'sliderValue': []},
+      {
+        'waveformName': name,
+        'sliderValue': [
+          {'value1': 50},
+        ],
+      },
     ],
   },
 };

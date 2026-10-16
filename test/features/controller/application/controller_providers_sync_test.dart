@@ -75,7 +75,6 @@ void main() {
           apiClient: api,
           lifecycle: lifecycle,
           editingSession: editingSession,
-          ensureCatalogInitialized: repository.initializeOfficialCatalog,
           onConfigDataChanged: () {
             container.read(waveformConfigDataVersionProvider.notifier).state++;
           },
@@ -390,40 +389,30 @@ void main() {
   );
 
   test(
-    'controller.catalog-init.sync-coordinator-blocks-network-on-non-success-result',
+    'controller.catalog-init.remote-sync-launcher-does-not-start-on-non-success-result',
     () async {
       final failed = ControllerCatalogInitializationFailed(
         code: ControllerCatalogInitializationFailureCode.invalidAuthority,
         phase: ControllerCatalogInitializationPhase.validatingAuthority,
       );
-      final api = _RecordingGetApiClient();
-      final blockedContainer = resources.providerContainer(
-        overrides: [
-          controllerRepositoryProvider.overrideWithValue(repository),
-          apiClientProvider.overrideWithValue(api),
-          sessionLifecycleProvider.overrideWithValue(lifecycle),
-          waveformConfigEditingSessionProvider.overrideWithValue(
-            editingSession,
-          ),
-          controllerCatalogInitializationProvider.overrideWith(
-            (ref) async => failed,
-          ),
-        ],
+      var starts = 0;
+      await startWaveformConfigSyncAfterCatalogInitialization(
+        initialization: Future.value(failed),
+        startCoordinator: () async => starts++,
       );
+      expect(starts, 0);
+    },
+  );
 
-      await expectLater(
-        blockedContainer
-            .read(waveformConfigSyncCoordinatorProvider)
-            .startForActiveSession(),
-        throwsA(
-          isA<ControllerCatalogInitializationReadBlocked>().having(
-            (error) => error.result,
-            'result',
-            same(failed),
-          ),
-        ),
+  test(
+    'controller.catalog-init.remote-sync-launcher-starts-after-success',
+    () async {
+      var starts = 0;
+      await startWaveformConfigSyncAfterCatalogInitialization(
+        initialization: Future.value(_initializationSucceeded),
+        startCoordinator: () async => starts++,
       );
-      expect(api.getPaths, isEmpty);
+      expect(starts, 1);
     },
   );
 
@@ -1587,27 +1576,16 @@ class _DeferredConfigApiClient extends ApiClient {
   }
 }
 
-class _RecordingGetApiClient extends ApiClient {
-  _RecordingGetApiClient() : super(Dio());
-
-  final getPaths = <String>[];
-
-  @override
-  Future<Map<String, dynamic>> get(
-    String path, {
-    Map<String, dynamic>? queryParameters,
-    Options? options,
-  }) {
-    getPaths.add(path);
-    return Future.value(const {'code': 200, 'data': {}});
-  }
-}
-
 Map<String, dynamic> _response(String name) => {
   'code': 200,
   'data': {
     'optionalWaveformsData': [
-      {'waveformName': name, 'sliderValue': []},
+      {
+        'waveformName': name,
+        'sliderValue': [
+          {'value1': 50},
+        ],
+      },
     ],
   },
 };
