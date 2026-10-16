@@ -17,6 +17,7 @@ import '../domain/services/waveform_strength_policy.dart';
 import 'bundled_official_waveform_catalog.dart';
 import 'controller_debug_waveform_presets.dart';
 import 'controller_waveform_config_codec.dart';
+import 'remote_waveform_config_normalizer.dart';
 import '../domain/repositories/controller_repository.dart';
 
 /// A known historical-data conflict in the bundled official catalog.
@@ -738,16 +739,6 @@ class ControllerRepositoryImpl implements ControllerRepository {
       response: response,
     );
     if (slots == null) return null;
-    final nonEmptySlots = slots.where((slot) => !slot.isEmpty).toList();
-    final slotsWithKeys =
-        nonEmptySlots
-            .where((slot) => slot.waveform.waveformKey.isNotEmpty)
-            .length;
-    if (slotsWithKeys != 0 && slotsWithKeys != nonEmptySlots.length) {
-      return null;
-    }
-    final keyMode =
-        slotsWithKeys == nonEmptySlots.length && nonEmptySlots.isNotEmpty;
     final waveforms = await getWaveformsByChannel(channel);
     final officialKeysByWaveformKey = {
       for (final waveform in waveforms)
@@ -761,36 +752,18 @@ class ControllerRepositoryImpl implements ControllerRepository {
             waveform.officialKey != null)
           waveform.name.trim(): waveform.officialKey!,
     };
-    for (final slot in nonEmptySlots) {
-      if (keyMode) {
-        final localOfficialKey =
-            officialKeysByWaveformKey[slot.waveform.waveformKey];
-        if (slot.kind == WaveformKind.official && localOfficialKey == null) {
-          return null;
-        }
-        if (slot.kind == WaveformKind.custom && localOfficialKey != null) {
-          return null;
-        }
-        if (localOfficialKey != null &&
-            slot.officialKey != null &&
-            slot.officialKey != localOfficialKey) {
-          return null;
-        }
-        if (localOfficialKey == null && slot.waveform.name.trim().isEmpty) {
-          return null;
-        }
-      } else if (slot.officialKey != null &&
-          !officialKeysByWaveformKey.containsValue(slot.officialKey)) {
-        return null;
-      }
-    }
-    return ControllerWaveformConfigCodec.snapshotFromRemoteSlots(
-      channel,
-      slots,
-      keyMode: keyMode,
-      officialKeysByWaveformKey: officialKeysByWaveformKey,
-      officialKeysByName: officialKeysByName,
+    final normalized = const RemoteWaveformConfigNormalizer().normalize(
+      RemoteWaveformConfigNormalizationRequest(
+        channel: channel,
+        slots: slots,
+        officialKeysByWaveformKey: officialKeysByWaveformKey,
+        officialKeysByName: officialKeysByName,
+      ),
     );
+    return switch (normalized) {
+      ValidRemoteWaveformConfigNormalization(:final snapshot) => snapshot,
+      InvalidRemoteWaveformConfigNormalization() => null,
+    };
   }
 
   @override

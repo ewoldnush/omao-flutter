@@ -5,9 +5,6 @@
 
 <br>
 
-  - 
-  - 控制器打开强度，UI上显示已经打开，但实际上外设却毫无反应的情况
-
 ### 1.1 用户控制器链路
 
 控制器页不直接调用初始化协调器。页面订阅波形和常用槽位读取状态；读取层先确认当前用户库已经完成初始化，再将可安全读取的数据反馈给页面。协调器只处理一次初始化任务及其事务安全，Provider 负责将用户库和会话状态绑定到该任务，UI 只根据当前结果重建。
@@ -285,47 +282,6 @@ UI 因 Provider 状态更新自动重建并显示数据
 
 
 ### 1.4 重置控制器配置（加载失败恢复入口）
-
-
-  所以 UI 层后续应依据初始化失败原因决定是否展示“重置控制器配置”：
-
-  - configurationRepairFailed：可以提供；
-  - authorityUnavailable / invalidAuthority：应优先显示重试，不应鼓励重置；
-  - 数据库无法打开或 schema 不可用：进入更高层的用户库恢复策略，而不是调用该重置协调器。
-
-   情况                                                                        当前初始化结果/现象                                  应提供重置？    正确处理
-  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-   历史官方/custom 行、槽位脏数据，但能被审计/对账修复                         初始化成功                                                     否    自动修复后正常加载
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   本地控制器表有严重冲突，修复事务触发约束或写入失败，但用户库仍可正常读写    Failed(configurationRepairFailed, repairingConfiguration)     是    先“重试”；仍失败则提供二次确认后的完整重置
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   波形/槽位表读取、映射异常，且确认仅限控制器配置表                           Provider 读取失败                                          可提供    重试后仍失败，允许重置；重置应清空控制器配置表并重建
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   数据库文件损坏、无法打开、迁移/schema 失败、磁盘满、只读、长期锁库          Failed(userStorageUnavailable, awaitingUserStorage) 或上层错误  否    进入更高层“用户库恢复/重新登录/释放空间”等流程；重置本身也无法可靠完成
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   Authority 不可用                                                            Failed(authorityUnavailable, resolvingAuthority)               否    重试；等待 bundled 或远程缓存可用
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   Authority 元数据、内容快照非法                                              Failed(invalidAuthority, validatingAuthority)                  否    重试或等待 App/远程目录修复；重置仍需要同一份有效 Authority
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   Repair 已提交，但数据版本发布失败                                           Failed(dataVersionPublicationFailed, publishingDataVersion)   否    失效读取 Provider 并重新读取数据库；不能重复重置
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   账号切换、登出导致 lease 失效                                               Stale                                                          否    静默丢弃旧结果，不影响新账号页面
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   远程常用配置拉取失败、远端配置非法、用户未选择云端                          不应阻断本地控制器加载                                         否    保留健康本地配置，单独提示同步问题
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   初始化后某频道没有可选槽位，但数据库与 Authority 均健康                     应是空状态/逻辑缺口，不是加载失败                              否    显示空状态或修正规则；不能用重置掩盖问题
-  ──────────────────────────────────────────────────────────────────────────  ───────────────────────────────────────────────────  ──────────────  ────────────────────────────────────────────────────────────────────────
-   蓝牙连接、播放、设备绑定失败                                                非控制器配置加载失败                                           否    走连接/权限/设备错误提示
-
-  关键的产品规则可收敛为：
-
-  能自动修复 → 不打断用户
-  可重试恢复 → 只显示重试
-  本地控制器配置不可恢复、但库仍可写 → 重试 + 重置
-  Authority / 会话 / 用户库基础设施问题 → 不显示重置
-
-
-
 
 这是控制器页出现“控制器配置加载失败”时的显式恢复入口，按钮文案为“重置控制器配置”。它不是初始化失败后的隐式兜底，也不是“先写 bundled、再直接覆盖远端常用配置”的旧路径；用户必须通过不可撤销的二次确认，才允许发起一次**以当前有效 Authority 为准**的完整配置重建。
 
@@ -1212,6 +1168,14 @@ ControllerCatalogInitializationResult
   输入：初始化协调器 Outcome、用户库存储结果和当前会话上下文
   输出：成功、带 code/phase/diagnostics 的失败，或 stale 结果
 
+RemoteWaveformConfigFetcher
+  输入：目标频道集合与远程配置 API
+  输出：逐频道成功的原始远程常用配置载荷，或独立的拉取/解码失败
+
+RemoteWaveformConfigNormalizer
+  输入：Fetch 后的频道 DTO、当前频道官方身份索引
+  输出：可比较的 WaveformConfigSnapshot，或本地目录关联失败诊断
+
 ```
 
 `CatalogRepairPlan` 与 `FavoriteSlotNormalizationResult` 应是可序列化/可断言的纯数据对象。这样单元测试可以直接覆盖所有异常组合，不必每个场景都启动真实数据库；DAO 集成测试只验证计划执行的事务性和约束兼容性。
@@ -1228,6 +1192,8 @@ ControllerCatalogInitializationResult
 - FavoriteSlotNormalizer：规整合法槽位，并为完全为空的频道生成默认槽位建议。
 - ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
 - ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
+- RemoteWaveformConfigFetcher：只负责按频道请求、解码并完成传输层形状校验；不读取本地库、不比较快照、不暂存 pending 状态，也不应用云端配置。
+- RemoteWaveformConfigNormalizer：将 Fetcher DTO 关联到调用方提供的官方身份索引；不自行读库、不请求网络、不比较本地/远端 hash，也不写同步状态。
 
 <br>
 
@@ -2084,7 +2050,126 @@ ControllerCatalogInitializationPhase
 <br>
 <br>
 
-## 4. 数据存储
+
+### 3.19 远程常用配置规整器 `RemoteWaveformConfigNormalizer`
+
+`RemoteWaveformConfigNormalizer` 将 Fetcher 已完成传输层解码的 `DecodedWaveformSlot` 规整为可比较的 `WaveformConfigSnapshot`。它解决的是“远端某一槽位在当前用户库的官方目录里究竟是 official 还是 custom”的关联问题；不是 `FavoriteSlotNormalizer`，不会重排、补齐或写入用户的常用槽位。
+
+```text
+输入
+  channel
+  slots: Fetcher 返回的固定 12 槽位 DTO
+  officialKeysByWaveformKey: 当前频道本地 official waveformKey → officialKey
+  officialKeysByName: 仅兼容旧 keyless 协议的名称 → officialKey
+
+输出
+  ValidRemoteWaveformConfigNormalization
+    snapshot: WaveformConfigSnapshot
+  或
+  InvalidRemoteWaveformConfigNormalization
+    diagnostics
+```
+
+- 完整 key 模式下，official 只能由当前频道 `waveformKey` 映射到本地 official；远端把官方 key 伪装为 custom、未知官方 key、或同时携带冲突 `officialKey` 均拒绝。
+- 旧 keyless 模式仅可用 `officialKey` / 名称兼容映射；不得把该兼容规则扩展到完整 key 模式，以免同名 custom 覆盖官方身份。
+- 输出 Snapshot 保留固定槽位位置、official 引用和 custom 内容；它只做身份归类，不执行 custom 去重、最终槽位计划或数据库 ID 分配。
+- 组件不持有 DAO。调用方先读取当前频道的官方行构造两个索引，再调用本组件；因此它可在 Repository、后续同步协调器或导入边界复用。
+
+规整成功后的远端 Snapshot 与本地 Snapshot 一并交给`WaveformConfigSnapshotComparator`：
+
+```text
+RemoteWaveformConfigFetcher
+  → RemoteWaveformConfigNormalizer
+  → WaveformConfigSnapshotComparator
+  → equivalent / different(localHash, remoteHash, 差异分类)
+```
+
+
+<br>
+<br>
+
+## 4. 客户端接口
+
+### 4.1 远程常用配置拉取器 `RemoteWaveformConfigFetcher`
+
+`RemoteWaveformConfigFetcher` 是面向远程常用配置接口的无状态拉取组件。它把当前散落在 `WaveformConfigSyncCoordinator` 中的“按频道 GET + 响应解码”抽出，使同步协调器只编排会话、初始化门控、pending 状态、比较、用户选择和上传 outbox。
+
+它不是 Authority 拉取器：不读取或更新 `OfficialCatalogRemoteCacheStore`，也不参与 `OfficialCatalogAuthorityResolver` 的来源选择。远程官方目录与远程用户常用配置是两条独立链路。
+
+**输入、输出与依赖**
+
+```text
+RemoteWaveformConfigFetchRequest
+  channels: 非空、去重后的 { swing, vibration } 子集
+
+依赖
+  ControllerConfigApi（或 ApiClient）
+    GET /usrSwingWaveFormConfig/info/default/{channel}
+
+RemoteWaveformConfigFetchBatch
+  outcomesByChannel: Map<WaveformChannel, RemoteWaveformConfigFetchOutcome>
+
+RemoteWaveformConfigFetchOutcome
+  success
+    channel
+    payload: RemoteWaveformConfigPayload
+  failure
+    channel
+    kind: transport | malformedResponse | invalidPayload | unexpected
+    diagnostics: 不可变诊断快照
+```
+
+`RemoteWaveformConfigPayload` 是已完成**传输层解码**、但尚未和本地目录关联的远端载荷。它保留频道、槽位位置、官方引用标识、custom 名称/内容，以及接口所带的协议字段；不能直接当作可写入数据库的 `WaveformConfigSnapshot`。
+
+**处理流程**
+
+```text
+目标频道集合
+    │
+    ├─ swing ─────► GET + JSON/DTO 解码 + 传输层形状校验 ─► success / failure
+    │
+    └─ vibration ─► GET + JSON/DTO 解码 + 传输层形状校验 ─► success / failure
+                                                        │
+                                                        ▼
+                                          逐频道 Outcome 组成 Batch 返回
+```
+
+- 请求可并发执行；一个频道的网络、服务端或载荷错误不得取消、遮蔽或降级另一个频道的结果。
+- 组件只校验无需本地数据即可判定的事实：响应结构与字段类型、请求频道和载荷频道一致、槽位位置范围与重复位置、协议模式是否完整（例如 key 模式不能混用），以及 custom 内容的基础可解码性。空频道是否被允许由接口协议的传输层规则明确判定并作为 `invalidPayload` 返回。
+- 组件不查询本地 official/custom 波形，所以不判断 `officialKey` 是否存在于当前 Authority、不把远程 custom 与本地 custom 去重，也不生成数据库 waveform ID。这些需要用户库或已验证 Authority 的语义校验，必须在后续校验/应用步骤完成。
+- 返回的载荷始终是不可信输入。只有后续的“远程配置语义校验 → 本地/远程快照比较 → 用户选择 → guard 复核 → 单事务应用”全部通过后，才允许写入用户库。
+
+**调用边界**
+
+```text
+WaveformConfigSyncCoordinator
+  ├─ 启动后台检查：初始化门控成功后调用 fetcher，记录逐频道检查结果
+  ├─ 用户选择“使用云端”：重新调用 fetcher，不能复用旧 pending 载荷
+  └─ 不在 fetcher 内重试；由 Coordinator 按会话、outbox 与交互时机决定后续动作
+```
+
+- `SessionLease`、`storageEpoch`、初始化等待、in-flight 合并、取消旧会话结果均由 `WaveformConfigSyncCoordinator` / Provider 处理；Fetcher 不持有会话或缓存，也不在异步完成后自行写状态。
+- Fetcher 不读写 `waveform_config_sync_states`，不记录 pending snapshot，不比较 canonical hash，不 POST 本地 outbox，不弹窗、不 toast。
+- 单次 GET 不在 Fetcher 内自动重试；避免后台检查、用户确认后的重新拉取和网络恢复重试被叠加为不可控请求。调用方需要重试时，应创建新的 fetch request。
+
+**迁移约束**
+
+当前 `ControllerRepository.decodeRemoteChannelConfigSnapshot()` 同时承担远端解码与依赖本地波形表的身份映射，`WaveformConfigSyncCoordinator` 也直接持有私有 `_fetch`。迁移时必须先将其拆成：
+
+```text
+RemoteWaveformConfigFetcher
+  远端响应 → RemoteWaveformConfigPayload
+
+RemoteWaveformConfigValidator / 应用前校验
+  payload + 已初始化的本地目录/波形索引 → 可比较、可应用的 WaveformConfigSnapshot
+```
+
+在后一层尚未落地前，不得让 Fetcher 通过 Repository 偷读本地数据库，也不得把未经目录关联校验的 payload 直接传给现有 apply 方法。这样可以保持“远程拉取失败不阻断本地控制器加载”，并保证本地/云端冲突处理仍以最新、已校验的快照为准。
+
+<br>
+<br>
+
+## 5. 数据存储
 
 控制器数据采用 **账号隔离的本地 SQLite（Drift）** 存储；每个已登录账号对应独立应用文档目录`/users/<userId>/omao.db`，数据库由 `UserStorageService` 打开并持有。控制器模块不直接在界面层访问表：界面通过 Riverpod 获取 `ControllerRepository`，Repository 负责领域模型与数据表互转、事务边界和业务校验，`ControllerDao` 负责具体 SQL/Drift 查询。
 
@@ -2109,7 +2194,7 @@ Controller UI / Sync coordinator / Usage-log service
 
 <br>
 
-### 4.1 表与职责
+### 5.1 表与职责
 
 | 表 | 主键/关联 | 存储内容与用途 |
 | --- | --- | --- |
@@ -2133,7 +2218,7 @@ Controller UI / Sync coordinator / Usage-log service
 <br>
 
 
-### 4.2 数据约束
+### 5.2 数据约束
 
 约束分三层：SQLite 的表结构约束负责基础完整性；Repository/Codec 负责跨行、跨表和领域规则；迁移在打开旧库时负责发现、修复或重建不兼容结构。不能只依赖其中任意一层。
 
@@ -2147,7 +2232,7 @@ Controller UI / Sync coordinator / Usage-log service
 
 <br>
 
-#### 4.3 当前运行时 schema 的注意事项
+### 5.3 当前运行时 schema 的注意事项
 
 源码 `controller_tables.dart` 声明并在新库中实际生效的 `CHECK` 包括：`waveforms.channel`、`favorite_slots.channel` 只能为 `swing` / `vibration`；`waveforms.kind` 只能为 `official` / `custom`；`waveform_keyframes.value` 在 0–100；以及 v15 的波形身份约束。唯一的 v14→v15 迁移会重建控制器三表，使身份 `CHECK` 和槽位波形唯一性同样作用于升级用户库。
 
@@ -2155,7 +2240,7 @@ Controller UI / Sync coordinator / Usage-log service
 
 <br>
 
-### 4.4 核心数据关系与所有权
+### 5.4 核心数据关系与所有权
 
 - 一个 `waveforms` 行可有多条 `waveform_keyframes`，至多被一个 `favorite_slots` 引用；删除波形时 Repository 先删除关键帧和槽位引用，再删除主记录，保证过程原子。
 - 官方波形由内置目录（`BundledOfficialWaveformCatalog`）拥有。普通编辑接口只允许创建、更新、删除自定义波形；官方项只能由目录初始化/更新流程修改，使用 `official_key` 和 `content_revision` 对账，避免用显示名称作为长期身份。
@@ -2164,7 +2249,7 @@ Controller UI / Sync coordinator / Usage-log service
 
 <br>
 
-### 4.5 读写路径
+### 5.5 读写路径
 
 **本地读取**：`ControllerDao` 先读取波形主表，再按所有波形 ID 批量读取关键帧并在内存按 ID 聚合，避免 N+1 查询。Repository 会过滤无法映射为合法领域对象的历史行；卡片读取再按频道、页、索引读取槽位并关联波形。
 
@@ -2178,7 +2263,7 @@ Controller UI / Sync coordinator / Usage-log service
 
 <br>
 
-### 4.6 一致性、并发与失败处理
+### 5.6 一致性、并发与失败处理
 
 - Repository 的所有写入口经 `UserDatabaseWriteCoordinator` 串行化。同一账号的目录初始化、编辑、远端应用、同步状态更新和使用日志写入不会交错执行；网络请求在进入写队列前完成，不会长期占用数据库写入权。
 - SQLite 返回 `BUSY` / `LOCKED` 时最多按 50 ms、150 ms、450 ms 退避重试；其他数据库错误直接上抛。重试耗尽会携带操作名、脱敏账号标识、次数和 SQLite 错误码。
@@ -2187,7 +2272,7 @@ Controller UI / Sync coordinator / Usage-log service
 
 <br>
 
-### 4.7 关键实现位置
+### 5.7 关键实现位置
 
 - 表定义：`lib/core/database/tables/controller_tables.dart`
 - DAO：`lib/core/database/daos/controller_dao.dart`
@@ -2199,7 +2284,7 @@ Controller UI / Sync coordinator / Usage-log service
 <br>
 <br>
 
-## 5. 数据库升级记录
+## 6. 数据库升级记录
 
 本节记录的是**当前客户端代码实际执行**、且会影响控制器数据的 schema 演进。`onUpgrade` 将整个升级包在一个 SQLite 事务中；任一步失败都会回滚表结构、数据和 `user_version`，修复源数据库后下次打开可重试。用户可以从任意旧版本直接升级到当前 v15，并不要求逐个安装中间版本。
 
@@ -2223,9 +2308,9 @@ Controller UI / Sync coordinator / Usage-log service
 <br>
 <br>
 
-## 6. UI 控件
+## 7. UI 控件
 
-### 6.1 控制器页 `ControllerScreen`
+### 7.1 控制器页 `ControllerScreen`
 
 控制器页是用户选择常用波形、调整强度、连接设备和进入波形编辑的主入口。页面不直接访问数据库；它订阅控制器初始化状态以及波形、常用槽位读取结果，并随 Provider 状态自动刷新。
 
@@ -2259,3 +2344,7 @@ Controller UI / Sync coordinator / Usage-log service
 - 连接、播放、权限、远程同步错误与控制器配置初始化错误分开呈现，不能以“重置控制器配置”掩盖前述非配置问题。
 - 正在编辑波形、选择设备、请求权限或处理远程配置确认时，不叠加远程配置选择弹窗。
 - 初始化失败时设备连接状态仍可保留；控制器配置加载失败不应主动断开已连接设备。
+
+
+
+## 8. 待办

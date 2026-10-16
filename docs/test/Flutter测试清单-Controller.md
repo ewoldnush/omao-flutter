@@ -150,6 +150,23 @@
 | `controller.config.sync-launcher.waits-for-current-user-storage` | 会话已 active 但 `UserStorageNotifier` 仍为 loading 或属于另一用户时，不构造控制器仓库、不发起拉取；当前用户存储 ready 后才启动一次 | Service + Riverpod harness | ✅ | `test/features/controller/application/waveform_config_sync_launcher_test.dart` |
 | `controller.config.sync-launcher.switches-user-after-storage-matches` | A 会话结束后 B 会话已 active 但存储仍属 A 时不启动；存储切为 B 后只为 B 启动一次 | Service + `SessionLifecycle` fake | ✅ | 同上 |
 | `controller.config.sync-launcher.retries-outbox-on-network-recovery` | 网络恢复事件仅在当前会话有效且对应用户存储已就绪时触发一次出站队列重试；无会话或存储不匹配时跳过 | Service + `SessionLifecycle` + controllable stream | ✅ | 同上 |
+| `controller.remote-config-fetcher.fetches-each-requested-channel` | 拉取器按请求的摇摆/震动频道分别调用正确 GET endpoint，并返回尚未关联本地目录的逐频道解码载荷。 | Application service + fake API | ✅ | `test/features/controller/application/remote_waveform_config_fetcher_test.dart` |
+| `controller.remote-config-fetcher.starts-requested-channels-in-parallel` | 双频道请求必须同时启动；任一频道完成前不得等待另一频道后才发起请求。 | Application service + controllable fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.deduplicates-requested-channels` | 请求中重复频道只发起一次 GET，不产生重复 Outcome。 | Application service + recording fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.requests-only-the-selected-channel` | 只请求震动或摇摆任一频道时，只能调用对应 endpoint 并返回该频道 Outcome；不得隐式拉取另一频道。 | Application service + recording fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.decodes-fixed-slot-positions-without-semantic-normalization` | 远端 custom/official 的 key、时间、滑块值按固定槽位位置解码为 12 项 DTO，缺失尾部位置为空；不得关联本地目录或改写为最终槽位计划。 | Application service + fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.keeps-success-when-other-channel-fails` | 一个频道请求异常时，另一频道的成功载荷必须保留；Batch 按频道独立返回结果。 | Application service + partial-failure fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.reports-invalid-payload-per-channel` | 协议层非法载荷（例如整频道全空）必须仅以该频道的 `invalidPayload` Outcome 返回，不读写用户库。 | Application service + fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.rejects-each-invalid-transport-payload-shape` | 非成功 code、缺失 data/槽位数组、超出 12 槽、非对象项、未知 kind、缺官方身份、空 custom、非法时间和混合 key 模式都必须逐频道拒绝为 `invalidPayload`。 | Application service + fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.classifies-bad-http-response-as-malformed` | HTTP/响应层 bad response 必须映射为该频道的 `malformedResponse`，不抛出为整批失败。 | Application service + fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.classifies-network-error-as-transport` | 网络连接、超时等 Dio 传输异常必须映射为该频道的 `transport`，不影响其他频道 Outcome。 | Application service + fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.classifies-format-error-as-malformed` | JSON/DTO 格式异常必须映射为该频道的 `malformedResponse`，而不是泄漏为整批 Future 异常。 | Application service + fake API | ✅ | 同上 |
+| `controller.remote-config-fetcher.exposes-immutable-results` | Batch 映射、成功载荷槽位和失败 diagnostics 均不可由调用方修改，避免同步协调器以外的代码篡改拉取结果。 | Application service / pure unit | ✅ | 同上 |
+| `controller.remote-config-fetcher.rejects-empty-request` | 空频道请求在构造阶段被拒绝，避免产生无语义的空 Batch 或隐式拉取所有频道。 | Application service / pure unit | ✅ | 同上 |
+| `controller.remote-config-normalizer.maps-keyed-official-and-custom-slots` | 完整 key 协议下，规整器依据调用方提供的本地 official `waveformKey → officialKey` 索引生成官方引用与 custom 快照，并保留固定 12 槽位位置。 | Data component / pure unit | ✅ | `test/features/controller/data/remote_waveform_config_normalizer_test.dart` |
+| `controller.remote-config-normalizer.uses-name-index-only-for-keyless-legacy-payload` | 无 key 历史协议仅允许使用名称兼容索引识别 official；其余名称保持 custom，不能把该规则泄漏到完整 key 协议。 | Data component / pure unit | ✅ | 同上 |
+| `controller.remote-config-normalizer.rejects-each-local-catalog-identity-conflict` | 未知 official、custom 冒用官方 key、显式 officialKey 冲突、无名称的未知 keyed 项及 keyless 未知 official 都必须在写库前返回诊断失败。 | Data component / pure unit | ✅ | 同上 |
+| `controller.remote-config-normalizer.freezes-request-inputs-and-diagnostics` | 规整请求复制并冻结槽位/官方索引输入；调用方后续改动输入集合不得改变本次规整语义。 | Data component / pure unit | ✅ | 同上 |
 | `controller.config.snapshot.distinguishes-slot-content` | 自定义名称、任一滑杆值、槽位位置、空槽或频道变化均产生不同 hash；缺失值补零与尾部零行裁剪保持稳定 | Domain | ✅ | `test/features/controller/data/controller_waveform_config_snapshot_test.dart` |
 | `controller.config.snapshot.ignores-waveform-identity-and-timestamps-in-hash` | 同一通道、槽位、名称和滑杆值仅改变 `waveformKey`、`createdAt` 或 `updatedAt` 时 hash 保持不变；这些本地/服务端元数据不得制造伪差异 | Domain | ✅ | 同上 |
 | `controller.config.snapshot.round-trips-canonical-json` | 规范化快照经 canonical JSON 持久化和读回后 hash、通道和全部槽位内容保持不变；waveform key 与创建/更新时间不参与一致性 hash | Domain | ✅ | 同上 |
