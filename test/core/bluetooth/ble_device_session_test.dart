@@ -7,6 +7,7 @@ import 'package:omao_app/core/bluetooth/ble_device_profile_resolver.dart';
 import 'package:omao_app/core/bluetooth/ble_device_session.dart';
 import 'package:omao_app/core/bluetooth/ble_platform_adapter.dart';
 import 'package:omao_app/core/bluetooth/ble_scanner.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 
@@ -33,6 +34,10 @@ void main() {
       );
       await expectLater(s.connect(), throwsA(isA<BleDeviceSessionException>()));
       expect(d.connected, isFalse);
+      expect(
+        s.failureReason,
+        BleDeviceSessionFailureReason.incompatibleProfile,
+      );
     });
     test('close.disconnects-and-clears-profile', () async {
       final p = _P();
@@ -79,6 +84,61 @@ void main() {
       await s.close();
       await expectLater(s.connect(), throwsA(isA<BleDeviceSessionException>()));
     });
+    test('state-stream.emits-connection-snapshot', () async {
+      final p = _P();
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: _D(),
+        resolver: BleDeviceProfileResolver([p]),
+      );
+      final snapshots = s.states.take(2).toList();
+      await s.connect();
+      expect((await snapshots).map((snapshot) => snapshot.state), [
+        BleDeviceSessionState.connecting,
+        BleDeviceSessionState.ready,
+      ]);
+      expect(s.snapshot.confirmedProfile, same(p));
+    });
+    test('connect.operation-failure-reports-structured-reason', () async {
+      final p = _P();
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: _D(discoverError: StateError('discover failed')),
+        resolver: BleDeviceProfileResolver([p]),
+      );
+      await expectLater(s.connect(), throwsStateError);
+      expect(s.snapshot.state, BleDeviceSessionState.failed);
+      expect(
+        s.snapshot.failureReason,
+        BleDeviceSessionFailureReason.operationFailed,
+      );
+    });
+    test('connection.link-loss-reports-terminal-snapshot', () async {
+      final p = _P();
+      final d = _D();
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: d,
+        resolver: BleDeviceProfileResolver([p]),
+      );
+      await s.connect();
+      d.emitConnection(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(s.snapshot.state, BleDeviceSessionState.failed);
+      expect(s.snapshot.failureReason, BleDeviceSessionFailureReason.linkLost);
+    });
+    test('connect.ready-reuses-confirmed-profile', () async {
+      final p = _P();
+      final d = _D();
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: d,
+        resolver: BleDeviceProfileResolver([p]),
+      );
+      await s.connect();
+      expect(await s.connect(), same(p));
+      expect(d.connectCalls, 1);
+    });
   });
 }
 
@@ -122,23 +182,35 @@ class _P implements BleDeviceProfile {
   @override
   BleSignalEndpoints get signalEndpoints => configuration.signalEndpoints;
   @override
-  Uint8List encode(DeviceSignal s) => Uint8List(0);
+  final BleSignalFrameEncoder signalFrameEncoder = const _NoopFrameEncoder();
+}
+
+class _NoopFrameEncoder implements BleSignalFrameEncoder {
+  const _NoopFrameEncoder();
+
+  @override
+  Uint8List encode(DeviceSignal signal) => Uint8List(0);
 }
 
 class _D implements BlePlatformDevice {
-  _D({this.service = 'S', List<int> readValue = const []}) : c = _C(readValue);
+  _D({this.service = 'S', List<int> readValue = const [], this.discoverError})
+    : c = _C(readValue);
   final String service;
+  final Object? discoverError;
   bool connected = false;
+  var connectCalls = 0;
   final _C c;
+  final _connections = StreamController<bool>.broadcast();
   @override
   bool get isConnected => connected;
   @override
-  Stream<bool> get connectionState => const Stream.empty();
+  Stream<bool> get connectionState => _connections.stream;
   @override
   Future<void> connect({
     required bool autoConnect,
     required Duration timeout,
   }) async {
+    connectCalls++;
     connected = true;
   }
 
@@ -148,7 +220,15 @@ class _D implements BlePlatformDevice {
   }
 
   @override
-  Future<List<BlePlatformService>> discoverServices() async => [_S(service, c)];
+  Future<List<BlePlatformService>> discoverServices() async {
+    if (discoverError case final Object error) throw error;
+    return [_S(service, c)];
+  }
+
+  void emitConnection(bool value) {
+    connected = value;
+    _connections.add(value);
+  }
 }
 
 class _S implements BlePlatformService {

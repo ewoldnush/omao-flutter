@@ -79,12 +79,12 @@ void main() {
         ]),
       );
       expect(
-        profile.matchRule.readExpectations.single.characteristicUuid,
-        '00002A24-0000-1000-8000-00805F9B34FB',
+        profile.matchRule.readExpectations.single.role,
+        BleCharacteristicRole.modelIdentity,
       );
       expect(
         profile.matchRule.readExpectations.single.expectedValue,
-        'SL261CLWWST'.codeUnits,
+        OmaoMioBleProfileConfiguration.modelIdentityValue,
       );
       expect(
         profile.roleFor(

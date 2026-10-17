@@ -5,10 +5,17 @@ import 'dart:typed_data';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_platform_adapter.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/ble_scanner.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
+import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 
@@ -42,6 +49,246 @@ void main() {
       final written = await manager.writePayload(Uint8List.fromList([1, 2, 3]));
 
       expect(written, isFalse);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.legacy-profile-output-validates-endpoint-and-uses-ready-path',
+    () async {
+      final characteristic = _FakeBlePlatformCharacteristic();
+      final manager = await _readyManager(characteristic);
+      addTearDown(manager.dispose);
+      final profile = manager.activeProfile!;
+
+      final rejected = await manager.writeOutput(
+        BleDeviceOutput(
+          profileId: profile.id,
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: BleDeviceProtocol.serviceUuid,
+            writeCharacteristicUuid: '0000F321-0000-1000-8000-00805F9B34FB',
+          ),
+          payload: Uint8List.fromList(<int>[9]),
+        ),
+      );
+      final written = await manager.writeOutput(
+        BleDeviceOutput(
+          profileId: profile.id,
+          signalEndpoints: profile.signalEndpoints,
+          payload: Uint8List.fromList(<int>[3, 4]),
+        ),
+      );
+
+      expect(rejected, isFalse);
+      expect(written, isTrue);
+      expect(characteristic.writes, <List<int>>[
+        <int>[3, 4],
+      ]);
+    },
+  );
+
+  test(
+    'core.bluetooth.migration.arbitrator-profile-sender-manager-preserves-legacy-write',
+    () async {
+      final characteristic = _FakeBlePlatformCharacteristic();
+      final manager = await _readyManager(characteristic);
+      final sender = BleSignalSender.forProfile(
+        manager,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      final arbitrator = BleSignalArbitrator(sender, manager);
+      addTearDown(arbitrator.dispose);
+      addTearDown(manager.dispose);
+
+      arbitrator.activateSessionOutput();
+      arbitrator.authorizeSource(SignalSource.preset);
+      arbitrator.submitSignal(
+        const BleSignal(
+          swing: 31,
+          vibration: 72,
+          durationMs: 0x1234,
+          delayMs: 42,
+          source: SignalSource.preset,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(characteristic.writes.last, <int>[31, 72, 0x12, 0x34, 42]);
+    },
+  );
+
+  test(
+    'core.bluetooth.migration.profile-output-respects-session-generation',
+    () async {
+      final characteristic = _FakeBlePlatformCharacteristic();
+      final manager = await _readyManager(
+        characteristic,
+        isSessionGenerationActive: (_) => false,
+      );
+      final sender = BleSignalSender.forProfile(
+        manager,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      addTearDown(sender.stop);
+      addTearDown(manager.dispose);
+
+      sender.activateSessionOutput(sessionGeneration: 88);
+      sender.updateSignal(
+        const BleSignal(swing: 31, vibration: 72, source: SignalSource.preset),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(characteristic.writes, isEmpty);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session-confirms-and-routes-output',
+    () async {
+      const serviceUuid = '0000F004-0000-1000-8000-00805F9B34FB';
+      const characteristicUuid = '0000F320-0000-1000-8000-00805F9B34FB';
+      final profile = _ConfiguredProfile(
+        BleDeviceProfileConfig(
+          id: 'test.profile',
+          modelName: 'Test Profile',
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: serviceUuid,
+            writeCharacteristicUuid: characteristicUuid,
+          ),
+          matchRule: BleDeviceMatchRule(deviceNames: const ['TEST-DEVICE']),
+        ),
+      );
+      final characteristic = _FakeBlePlatformCharacteristic(
+        uuid: characteristicUuid,
+        properties: const BlePlatformCharacteristicProperties(
+          writeWithoutResponse: true,
+          read: false,
+          notify: false,
+        ),
+      );
+      final device = _FakeBlePlatformDevice(
+        services: <BlePlatformService>[
+          _FakeBlePlatformService(serviceUuid, <BlePlatformCharacteristic>[
+            characteristic,
+          ]),
+        ],
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+      );
+      addTearDown(manager.dispose);
+      final discovered = BleDiscoveredDevice(
+        device: const BleDevice(
+          id: 'profile-device',
+          name: 'TEST-DEVICE',
+          rssi: -45,
+        ),
+        advertisement: BleScanAdvertisement(
+          deviceId: 'profile-device',
+          name: 'TEST-DEVICE',
+          rssi: -45,
+        ),
+        candidateProfiles: <BleDeviceProfile>[profile],
+      );
+
+      final premature = await manager.writeOutput(
+        BleDeviceOutput(
+          profileId: profile.id,
+          signalEndpoints: profile.signalEndpoints,
+          payload: Uint8List.fromList(<int>[0]),
+        ),
+      );
+      final confirmed = await manager.connectDiscoveredDevice(discovered);
+      final wrongProfile = await manager.writeOutput(
+        BleDeviceOutput(
+          profileId: 'another.profile',
+          signalEndpoints: profile.signalEndpoints,
+          payload: Uint8List.fromList(<int>[8]),
+        ),
+      );
+      final rejected = await manager.writeOutput(
+        BleDeviceOutput(
+          profileId: profile.id,
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: serviceUuid,
+            writeCharacteristicUuid: '0000F321-0000-1000-8000-00805F9B34FB',
+          ),
+          payload: Uint8List.fromList(<int>[9]),
+        ),
+      );
+      final written = await manager.writeOutput(
+        BleDeviceOutput(
+          profileId: profile.id,
+          signalEndpoints: profile.signalEndpoints,
+          payload: Uint8List.fromList(<int>[1, 2, 3]),
+        ),
+      );
+
+      expect(confirmed, same(profile));
+      expect(manager.activeSession?.confirmedProfile, same(profile));
+      expect(manager.connectionState, BleConnectionState.ready);
+      expect(premature, isFalse);
+      expect(wrongProfile, isFalse);
+      expect(rejected, isFalse);
+      expect(written, isTrue);
+      expect(characteristic.writes, <List<int>>[
+        <int>[1, 2, 3],
+      ]);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.link-loss-clears-ready-output-path',
+    () async {
+      final fixture = _profileConnectionFixture();
+      final manager = fixture.manager;
+      addTearDown(manager.dispose);
+
+      await manager.connectDiscoveredDevice(fixture.discovered);
+      fixture.device.emitConnectionState(false);
+      await Future<void>.delayed(Duration.zero);
+
+      final written = await manager.writeOutput(fixture.output);
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(manager.activeProfile, isNull);
+      expect(written, isFalse);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.disconnect-closes-session-and-rejects-output',
+    () async {
+      final fixture = _profileConnectionFixture();
+      final manager = fixture.manager;
+      addTearDown(manager.dispose);
+
+      await manager.connectDiscoveredDevice(fixture.discovered);
+      await manager.requestDisconnect();
+
+      expect(manager.activeSession, isNull);
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(fixture.device.disconnectCalls, 1);
+      expect(await manager.writeOutput(fixture.output), isFalse);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.incompatible-device-cleans-manager-state',
+    () async {
+      final fixture = _incompatibleProfileConnectionFixture();
+      final manager = fixture.manager;
+      addTearDown(manager.dispose);
+
+      await expectLater(
+        manager.connectDiscoveredDevice(fixture.discovered),
+        throwsA(isA<Object>()),
+      );
+
+      expect(manager.activeSession, isNull);
+      expect(manager.activeProfile, isNull);
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(fixture.device.disconnectCalls, 1);
+      expect(await manager.writeOutput(fixture.output), isFalse);
     },
   );
 
@@ -996,6 +1243,7 @@ _FakeBlePlatformCharacteristic _infoCharacteristic(
 Future<BleConnectionManager> _readyManager(
   _FakeBlePlatformCharacteristic characteristic, {
   Duration? gattOperationTimeout,
+  bool Function(int sessionGeneration)? isSessionGenerationActive,
 }) async {
   final device = _FakeBlePlatformDevice(
     services: <BlePlatformService>[
@@ -1008,6 +1256,7 @@ Future<BleConnectionManager> _readyManager(
   final manager = BleConnectionManager(
     platform: _FakeBlePlatformAdapter(device),
     gattOperationTimeout: gattOperationTimeout,
+    isSessionGenerationActive: isSessionGenerationActive,
   );
   await manager.requestConnect(
     const BleDevice(id: 'fake-device', name: 'OMAO fake', rssi: -42),
@@ -1025,6 +1274,120 @@ _FakeBlePlatformDevice _readyDevice(
     ),
   ],
 );
+
+_ProfileConnectionFixture _profileConnectionFixture() {
+  const serviceUuid = '0000F004-0000-1000-8000-00805F9B34FB';
+  const characteristicUuid = '0000F320-0000-1000-8000-00805F9B34FB';
+  final profile = _ConfiguredProfile(
+    BleDeviceProfileConfig(
+      id: 'test.profile.fixture',
+      modelName: 'Test Profile Fixture',
+      signalEndpoints: const BleSignalEndpoints(
+        serviceUuid: serviceUuid,
+        writeCharacteristicUuid: characteristicUuid,
+      ),
+      matchRule: BleDeviceMatchRule(deviceNames: const ['TEST-DEVICE']),
+    ),
+  );
+  final characteristic = _FakeBlePlatformCharacteristic(
+    uuid: characteristicUuid,
+    properties: const BlePlatformCharacteristicProperties(
+      writeWithoutResponse: true,
+      read: false,
+      notify: false,
+    ),
+  );
+  final device = _FakeBlePlatformDevice(
+    services: <BlePlatformService>[
+      _FakeBlePlatformService(serviceUuid, <BlePlatformCharacteristic>[
+        characteristic,
+      ]),
+    ],
+  );
+  final manager = BleConnectionManager(
+    platform: _FakeBlePlatformAdapter(device),
+    profiles: <BleDeviceProfile>[profile],
+  );
+  return _ProfileConnectionFixture(
+    manager: manager,
+    device: device,
+    discovered: BleDiscoveredDevice(
+      device: const BleDevice(
+        id: 'profile-device-fixture',
+        name: 'TEST-DEVICE',
+        rssi: -45,
+      ),
+      advertisement: BleScanAdvertisement(
+        deviceId: 'profile-device-fixture',
+        name: 'TEST-DEVICE',
+        rssi: -45,
+      ),
+      candidateProfiles: <BleDeviceProfile>[profile],
+    ),
+    output: BleDeviceOutput(
+      profileId: profile.id,
+      signalEndpoints: profile.signalEndpoints,
+      payload: Uint8List.fromList(<int>[1, 2, 3]),
+    ),
+  );
+}
+
+_ProfileConnectionFixture _incompatibleProfileConnectionFixture() {
+  const serviceUuid = '0000F004-0000-1000-8000-00805F9B34FB';
+  const characteristicUuid = '0000F320-0000-1000-8000-00805F9B34FB';
+  final profile = _ConfiguredProfile(
+    BleDeviceProfileConfig(
+      id: 'test.incompatible-profile.fixture',
+      modelName: 'Incompatible Test Profile Fixture',
+      signalEndpoints: const BleSignalEndpoints(
+        serviceUuid: serviceUuid,
+        writeCharacteristicUuid: characteristicUuid,
+      ),
+      matchRule: BleDeviceMatchRule(deviceNames: const ['TEST-DEVICE']),
+    ),
+  );
+  final device = _FakeBlePlatformDevice();
+  final manager = BleConnectionManager(
+    platform: _FakeBlePlatformAdapter(device),
+    profiles: <BleDeviceProfile>[profile],
+  );
+  return _ProfileConnectionFixture(
+    manager: manager,
+    device: device,
+    discovered: BleDiscoveredDevice(
+      device: const BleDevice(
+        id: 'incompatible-profile-device',
+        name: 'TEST-DEVICE',
+        rssi: -45,
+      ),
+      advertisement: BleScanAdvertisement(
+        deviceId: 'incompatible-profile-device',
+        name: 'TEST-DEVICE',
+        rssi: -45,
+      ),
+      candidateProfiles: <BleDeviceProfile>[profile],
+    ),
+    output: BleDeviceOutput(
+      profileId: profile.id,
+      signalEndpoints: profile.signalEndpoints,
+      payload: Uint8List.fromList(<int>[1]),
+    ),
+  );
+}
+
+class _ProfileConnectionFixture {
+  const _ProfileConnectionFixture({
+    required this.manager,
+    required this.device,
+    required this.discovered,
+    required this.output,
+  });
+
+  final BleConnectionManager manager;
+  final _FakeBlePlatformDevice device;
+  final BleDiscoveredDevice discovered;
+  final BleDeviceOutput output;
+}
 
 class _FakeBlePlatformAdapter implements BlePlatformAdapter {
   _FakeBlePlatformAdapter(
@@ -1242,6 +1605,13 @@ class _ConfiguredProfile implements BleDeviceProfile {
 
   @override
   BleSignalEndpoints get signalEndpoints => configuration.signalEndpoints;
+
+  @override
+  final BleSignalFrameEncoder signalFrameEncoder = const _NoopFrameEncoder();
+}
+
+class _NoopFrameEncoder implements BleSignalFrameEncoder {
+  const _NoopFrameEncoder();
 
   @override
   Uint8List encode(DeviceSignal signal) => Uint8List(0);

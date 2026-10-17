@@ -8,6 +8,21 @@ class OmaoOneBleProfileConfiguration {
   OmaoOneBleProfileConfiguration._();
 
   static const profileId = 'omao.dual-motor.legacy-v1';
+  // UTF-8 bytes of the model string "DVS251NRWWST".
+  static const modelIdentityValue = <int>[
+    0x44,
+    0x56,
+    0x53,
+    0x32,
+    0x35,
+    0x31,
+    0x4E,
+    0x52,
+    0x57,
+    0x57,
+    0x53,
+    0x54,
+  ];
   static const deviceInformationServiceUuid =
       '0000180A-0000-1000-8000-00805F9B34FB';
   static const batteryServiceUuid = '0000180F-0000-1000-8000-00805F9B34FB';
@@ -124,16 +139,21 @@ class OmaoOneBleProfileConfiguration {
       manufacturerId: targetManufacturerId,
       requiredServiceUuids: const <String>[
         deviceInformationServiceUuid,
-        batteryServiceUuid,
-        gapServiceUuid,
         signalServiceUuid,
       ],
       optionalServiceUuids: const <String>[
+        batteryServiceUuid,
         gapServiceUuid,
         validationServiceUuid,
         statusServiceUuid,
         autoShutdownServiceUuid,
         controlSourceServiceUuid,
+      ],
+      readExpectations: <BleCharacteristicReadExpectation>[
+        BleCharacteristicReadExpectation(
+          role: BleCharacteristicRole.modelIdentity,
+          expectedValue: modelIdentityValue,
+        ),
       ],
     ),
   );

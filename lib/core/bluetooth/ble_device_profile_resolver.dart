@@ -177,7 +177,10 @@ class BleDeviceProfileResolver {
     return profile.configuration.matchRule.readExpectations.every((
       expectation,
     ) {
-      final value = values[_normalizeUuid(expectation.characteristicUuid)];
+      final value =
+          values[_normalizeUuid(
+            expectation.resolveCharacteristicUuid(profile.configuration),
+          )];
       return value != null && _isEqual(value, expectation.expectedValue);
     });
   }
@@ -262,10 +265,9 @@ class BleDeviceProfileResolver {
 
     return !includeReadExpectations ||
         rule.readExpectations.every((expectation) {
-          final value =
-              input.characteristicValues[_normalizeUuid(
-                expectation.characteristicUuid,
-              )];
+          final uuid = expectation.characteristicUuid;
+          if (uuid == null) return false;
+          final value = input.characteristicValues[_normalizeUuid(uuid)];
           return value != null && _isEqual(value, expectation.expectedValue);
         });
   }

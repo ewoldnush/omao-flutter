@@ -3,19 +3,24 @@ import 'dart:typed_data';
 
 import '../logging/app_logger.dart';
 import 'ble_device_protocol.dart';
+import 'ble_device_output_encoder.dart';
+import 'ble_device_profile.dart';
 import 'ble_signal_transport.dart';
 import 'gatt_command_queue.dart';
 import 'models/ble_signal.dart';
+import 'models/device_signal.dart';
 
 /// Sends BLE signals at 200ms intervals via a timed queue.
 class BleSignalSender {
   static const _tag = 'BleSignalSender';
 
   final BleSignalTransport _connectionManager;
-  final BleDeviceProtocol _protocol;
+  final BleDeviceProtocol? _protocol;
+  final BleDeviceOutputEncoder? _outputEncoder;
 
   Timer? _timer;
   BleSignal? _currentSignal;
+  DeviceSignal? _currentDeviceSignal;
   Uint8List? _lastPayload;
   bool _stopAfterCurrentSend = false;
   bool _hasLoggedDisconnectedSkip = false;
@@ -27,13 +32,29 @@ class BleSignalSender {
 
   static const sendInterval = Duration(milliseconds: 200);
 
-  BleSignalSender(this._connectionManager, this._protocol);
+  /// Legacy sender for the existing OMAO-ONE business chain.
+  BleSignalSender(this._connectionManager, BleDeviceProtocol protocol)
+    : _protocol = protocol,
+      _outputEncoder = null;
+
+  /// Profile-aware sender for a confirmed device session.
+  ///
+  /// This path accepts [DeviceSignal] and delegates both payload encoding and
+  /// endpoint selection to the profile/output transport boundary.
+  BleSignalSender.forProfile(
+    BleDeviceOutputTransport transport,
+    BleDeviceProfile profile,
+  ) : _connectionManager = transport,
+      _protocol = null,
+      _outputEncoder = BleDeviceOutputEncoder(profile);
 
   bool get isRunning => _timer != null;
 
   Uint8List? get lastPayload => _lastPayload;
 
   BleSignal? get currentSignal => _currentSignal;
+
+  DeviceSignal? get currentDeviceSignal => _currentDeviceSignal;
 
   /// Whether normal user-scoped signal output may be produced.
   bool get isSessionOutputEnabled => _sessionOutputEnabled;
@@ -55,12 +76,29 @@ class BleSignalSender {
     _timer?.cancel();
     _timer = null;
     _currentSignal = null;
+    _currentDeviceSignal = null;
     _lastPayload = null;
     _hasLoggedDisconnectedSkip = false;
     AppLogger().debug('$_tag: stopped');
   }
 
   void updateSignal(BleSignal signal) {
+    if (_outputEncoder != null) {
+      // Feature producers still emit BleSignal. Keep this adapter at the
+      // sender boundary during migration, without leaking protocol details
+      // back into controller/resonance/Story code.
+      updateDeviceSignal(
+        DeviceSignal(
+          levels: {
+            DeviceSignalOutput.swing: signal.swing,
+            DeviceSignalOutput.vibration: signal.vibration,
+          },
+          durationMs: signal.durationMs,
+          delayMs: signal.delayMs,
+        ),
+      );
+      return;
+    }
     if (!_sessionOutputEnabled) {
       AppLogger().info(
         '$_tag: rejected signal after session output was terminated '
@@ -82,19 +120,43 @@ class BleSignalSender {
     }
   }
 
+  /// Updates the newest logical signal for a profile-aware sender.
+  void updateDeviceSignal(DeviceSignal signal) {
+    if (_outputEncoder == null) {
+      throw StateError('Legacy sender requires updateSignal');
+    }
+    if (!_sessionOutputEnabled) {
+      AppLogger().info(
+        '$_tag: rejected device signal after session output was terminated',
+      );
+      return;
+    }
+    _currentDeviceSignal = signal;
+    _stopAfterCurrentSend = _isIdleDeviceSignal(signal);
+    _hasLoggedDisconnectedSkip = false;
+    if (_timer == null) start();
+  }
+
   Future<void> _sendSignal() async {
-    if (!_sessionOutputEnabled || _currentSignal == null || _sendInFlight) {
+    if (!_sessionOutputEnabled ||
+        (_currentSignal == null && _currentDeviceSignal == null) ||
+        _sendInFlight) {
       return;
     }
 
-    final signal = _currentSignal!;
-    final isIdle = _isIdleSignal(signal);
+    final signal = _currentSignal;
+    final deviceSignal = _currentDeviceSignal;
+    final isIdle =
+        signal != null
+            ? _isIdleSignal(signal)
+            : _isIdleDeviceSignal(deviceSignal!);
     if (!_connectionManager.isConnected && !isIdle) {
       if (!_hasLoggedDisconnectedSkip) {
         _hasLoggedDisconnectedSkip = true;
         AppLogger().info(
           '$_tag: [BT-Sync] skip send, device not ready '
-          'swing=${signal.swing} vibration=${signal.vibration}',
+          'swing=${signal?.swing ?? deviceSignal?.levelOf(DeviceSignalOutput.swing)} '
+          'vibration=${signal?.vibration ?? deviceSignal?.levelOf(DeviceSignalOutput.vibration)}',
         );
       }
       return;
@@ -112,28 +174,53 @@ class BleSignalSender {
     _sendInFlight = true;
     _hasLoggedDisconnectedSkip = false;
     try {
-      final payload = _protocol.encodeSignal(signal);
+      final outputEncoder = _outputEncoder;
+      final payload =
+          outputEncoder == null
+              ? _protocol!.encodeSignal(signal!)
+              : outputEncoder.encode(deviceSignal!).payload;
       _lastPayload = payload;
       AppLogger().info(
-        '$_tag: [BT-Sync] writePayload source=${signal.source.name} '
-        'swing=${signal.swing} vibration=${signal.vibration} '
+        '$_tag: [BT-Sync] writePayload '
+        'profile=${outputEncoder == null ? 'legacy' : outputEncoder.encode(deviceSignal!).profileId} '
         'payloadLen=${payload.length}',
       );
       final bool written;
       try {
-        final sessionGeneration = _sessionGeneration;
-        written =
-            sessionGeneration != null &&
-                    _connectionManager is SessionAwareBleSignalTransport
-                ? await _connectionManager.writePayloadForSession(
-                  payload,
-                  sessionGeneration: sessionGeneration,
-                  isSafetyStop: isIdle,
-                )
-                : await _connectionManager.writePayload(
-                  payload,
-                  isSafetyStop: isIdle,
-                );
+        if (outputEncoder != null) {
+          final transport = _connectionManager;
+          if (transport is! BleDeviceOutputTransport) {
+            throw StateError(
+              'Profile-aware sender requires BleDeviceOutputTransport',
+            );
+          }
+          final output = outputEncoder.encode(deviceSignal!);
+          final sessionGeneration = _sessionGeneration;
+          written =
+              sessionGeneration != null &&
+                      transport is SessionAwareBleDeviceOutputTransport
+                  ? await transport.writeOutputForSession(
+                    output,
+                    sessionGeneration: sessionGeneration,
+                    isSafetyStop: isIdle,
+                  )
+                  : await transport.writeOutput(output, isSafetyStop: isIdle);
+        } else {
+          final sessionGeneration = _sessionGeneration;
+          final transport = _connectionManager;
+          written =
+              sessionGeneration != null &&
+                      transport is SessionAwareBleSignalTransport
+                  ? await transport.writePayloadForSession(
+                    payload,
+                    sessionGeneration: sessionGeneration,
+                    isSafetyStop: isIdle,
+                  )
+                  : await _connectionManager.writePayload(
+                    payload,
+                    isSafetyStop: isIdle,
+                  );
+        }
       } on GattCommandCancelled {
         // Disconnect can cancel a queued safety write. Treat it as an unsent
         // packet; the disconnected state will stop this sender shortly.
@@ -160,20 +247,30 @@ class BleSignalSender {
     _timer?.cancel();
     _timer = null;
     _currentSignal = null;
+    _currentDeviceSignal = null;
     _lastPayload = null;
     _stopAfterCurrentSend = false;
     _hasLoggedDisconnectedSkip = false;
 
     if (!_connectionManager.hasActiveLink) return false;
 
-    const safetySignal = BleSignal(
-      swing: 0,
-      vibration: 0,
-      source: SignalSource.preset,
-    );
     try {
+      final outputEncoder = _outputEncoder;
+      if (outputEncoder != null) {
+        final transport = _connectionManager;
+        if (transport is! BleDeviceOutputTransport) return false;
+        return await transport.writeOutput(
+          outputEncoder.encode(DeviceSignal(levels: const {})),
+          isSafetyStop: true,
+        );
+      }
+      const safetySignal = BleSignal(
+        swing: 0,
+        vibration: 0,
+        source: SignalSource.preset,
+      );
       return await _connectionManager.writePayload(
-        _protocol.encodeSignal(safetySignal),
+        _protocol!.encodeSignal(safetySignal),
         isSafetyStop: true,
       );
     } on GattCommandCancelled {
@@ -184,4 +281,9 @@ class BleSignalSender {
   bool _isIdleSignal(BleSignal signal) {
     return signal.swing == 0 && signal.vibration == 0 && !signal.usesTimedMode;
   }
+
+  bool _isIdleDeviceSignal(DeviceSignal signal) =>
+      signal.levels.values.every((level) => level == 0) &&
+      signal.durationMs == null &&
+      signal.delayMs == null;
 }

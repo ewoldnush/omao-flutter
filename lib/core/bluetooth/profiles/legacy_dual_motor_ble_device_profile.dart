@@ -2,35 +2,17 @@ import 'dart:typed_data';
 
 import '../ble_device_profile.dart';
 import '../ble_device_protocol.dart';
+import '../ble_signal_frame_encoder.dart';
 import '../models/ble_signal.dart';
 import '../models/device_signal.dart';
 import 'omao_one_ble_profile_configuration.dart';
 
-/// Profile for the supported dual-motor OMAO-ONE protocol.
-///
-/// It is intentionally not wired into the active connection/send flow yet.
-/// Keeping the legacy protocol behind this adapter makes future profile
-/// selection possible without changing its established on-wire encoding.
-class LegacyDualMotorBleDeviceProfile implements BleDeviceProfile {
-  LegacyDualMotorBleDeviceProfile({
-    BleDeviceProtocol? protocol,
-    BleDeviceProfileConfig? configuration,
-  }) : _protocol = protocol ?? BleDeviceProtocol(),
-       configuration = configuration ?? legacyConfiguration;
-
-  static const profileId = OmaoOneBleProfileConfiguration.profileId;
-  static final legacyConfiguration = OmaoOneBleProfileConfiguration.profile;
+/// Adapter that preserves OMAO-ONE's established five-byte control frame.
+class LegacyDualMotorSignalFrameEncoder implements BleSignalFrameEncoder {
+  LegacyDualMotorSignalFrameEncoder({BleDeviceProtocol? protocol})
+    : _protocol = protocol ?? BleDeviceProtocol();
 
   final BleDeviceProtocol _protocol;
-
-  @override
-  final BleDeviceProfileConfig configuration;
-
-  @override
-  String get id => configuration.id;
-
-  @override
-  BleSignalEndpoints get signalEndpoints => configuration.signalEndpoints;
 
   @override
   Uint8List encode(DeviceSignal signal) => _protocol.encodeSignal(
@@ -42,4 +24,23 @@ class LegacyDualMotorBleDeviceProfile implements BleDeviceProfile {
       delayMs: signal.delayMs,
     ),
   );
+}
+
+/// Profile for the supported dual-motor OMAO-ONE protocol.
+///
+/// It combines the OMAO-ONE GATT configuration with the legacy control-frame
+/// encoder, keeping established on-wire bytes unchanged.
+class LegacyDualMotorBleDeviceProfile extends ConfiguredBleDeviceProfile {
+  LegacyDualMotorBleDeviceProfile({
+    BleDeviceProtocol? protocol,
+    BleDeviceProfileConfig? configuration,
+  }) : super(
+         configuration: configuration ?? legacyConfiguration,
+         signalFrameEncoder: LegacyDualMotorSignalFrameEncoder(
+           protocol: protocol,
+         ),
+       );
+
+  static const profileId = OmaoOneBleProfileConfiguration.profileId;
+  static final legacyConfiguration = OmaoOneBleProfileConfiguration.profile;
 }

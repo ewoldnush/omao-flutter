@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile_resolver.dart';
 import 'package:omao_app/core/bluetooth/ble_gatt_facts.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 
 void main() {
@@ -336,6 +337,13 @@ class _FakeProfile implements BleDeviceProfile {
 
   @override
   BleSignalEndpoints get signalEndpoints => configuration.signalEndpoints;
+
+  @override
+  final BleSignalFrameEncoder signalFrameEncoder = const _NoopFrameEncoder();
+}
+
+class _NoopFrameEncoder implements BleSignalFrameEncoder {
+  const _NoopFrameEncoder();
 
   @override
   Uint8List encode(DeviceSignal signal) => Uint8List(0);

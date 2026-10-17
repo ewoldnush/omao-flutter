@@ -10,7 +10,11 @@ import '../logging/app_logger.dart';
 import '../session/session_lifecycle.dart';
 import 'ble_device_profile.dart';
 import 'ble_device_profile_resolver.dart';
+import 'ble_device_discovery_service.dart';
+import 'ble_device_session.dart';
+import 'ble_device_output_encoder.dart';
 import 'ble_device_protocol.dart';
+import 'ble_gatt_session.dart';
 import 'ble_platform_adapter.dart';
 import 'ble_signal_transport.dart';
 import 'gatt_command_queue.dart';
@@ -41,7 +45,11 @@ class BleScanException implements Exception {
 }
 
 /// Manages BLE scanning, connection, and disconnection.
-class BleConnectionManager implements SessionAwareBleSignalTransport {
+class BleConnectionManager
+    implements
+        SessionAwareBleSignalTransport,
+        BleDeviceOutputTransport,
+        SessionAwareBleDeviceOutputTransport {
   static const _tag = 'BleConnectionManager';
 
   /// 连续写失败达到该次数才考虑降级，单次失败视为瞬时抖动。
@@ -95,6 +103,8 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
       _serviceDiscoveryTimeoutOverride ?? _serviceDiscoveryTimeout;
 
   BlePlatformDevice? _connectedDevice;
+  BleDeviceSession? _deviceSession;
+  StreamSubscription<BleDeviceSessionSnapshot>? _deviceSessionSub;
   BlePlatformCharacteristic? _writeCharacteristic;
   BlePlatformCharacteristic? _notifyCharacteristic;
   BleDeviceProfile? _activeProfile;
@@ -157,15 +167,22 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
   /// Profile selected for the active GATT session, if one has been resolved.
   BleDeviceProfile? get activeProfile => _activeProfile;
 
+  /// The profile-confirmed connection path. Legacy connections keep using the
+  /// existing platform/GATT fields until their migration is complete.
+  BleDeviceSession? get activeSession => _deviceSession;
+
   /// 物理链路是否仍在。仅供内部恢复流程判断，不代表可以发信。
   @override
-  bool get hasActiveLink => _connectedDevice != null;
+  bool get hasActiveLink =>
+      _connectedDevice != null ||
+      _deviceSession?.state == BleDeviceSessionState.ready;
 
   /// 对外的「已连接」语义 = 链路在 **且** 信号通路可用。
   /// 平台仍报连接但特征句柄丢失时按未连接对外呈现，避免用户以为能下发强度。
   @override
   bool get isConnected =>
-      _connectedDevice != null && _writeCharacteristic != null;
+      (_connectedDevice != null && _writeCharacteristic != null) ||
+      _deviceSession?.state == BleDeviceSessionState.ready;
 
   Map<String, dynamic> get lastDeviceInfo =>
       Map<String, dynamic>.unmodifiable(_lastDeviceInfo);
@@ -338,6 +355,81 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
   /// 停止扫描
   Future<void> stopScan() async {
     await _platform.stopScan();
+  }
+
+  /// Connects a discovery result through the profile-confirming session path.
+  ///
+  /// Unlike [connect], this entry point deliberately requires the complete
+  /// discovery context rather than a bare device id. The session can therefore
+  /// validate the advertised candidates against discovered GATT facts before
+  /// normal signal output is enabled.
+  Future<BleDeviceProfile> connectDiscoveredDevice(
+    BleDiscoveredDevice discoveredDevice,
+  ) async {
+    await _runSupervisor(() async {
+      await _disconnectLocked(BleDisconnectReason.recoveryReset);
+    });
+
+    final session = BleDeviceSession(
+      discoveredDevice: discoveredDevice,
+      device: _platform.deviceFromId(discoveredDevice.device.id),
+      resolver: BleDeviceProfileResolver(_profiles),
+    );
+    _deviceSession = session;
+    await _deviceSessionSub?.cancel();
+    _deviceSessionSub = session.states.listen(_onDeviceSessionSnapshot);
+
+    _transition(BleConnectionState.connecting, reason: 'discoveredDevice');
+    try {
+      final profile = await session.connect();
+      if (!identical(_deviceSession, session)) {
+        throw StateError('The device session was replaced while connecting');
+      }
+      _activeProfile = profile;
+      _currentDevice = discoveredDevice.device.copyWith(isConnected: true);
+      _lastKnownDevice = _currentDevice;
+      _lastDeviceInfo = {'deviceName': discoveredDevice.device.name};
+      _connectionSessionId++;
+      _transition(BleConnectionState.ready, reason: 'profileConfirmed');
+      return profile;
+    } catch (_) {
+      if (identical(_deviceSession, session)) {
+        _deviceSession = null;
+        await _deviceSessionSub?.cancel();
+        _deviceSessionSub = null;
+        _activeProfile = null;
+        _currentDevice = null;
+        _transition(BleConnectionState.disconnected, reason: 'sessionFailed');
+      }
+      rethrow;
+    }
+  }
+
+  void _onDeviceSessionSnapshot(BleDeviceSessionSnapshot snapshot) {
+    final session = _deviceSession;
+    if (session == null || session.snapshot.deviceId != snapshot.deviceId) {
+      return;
+    }
+    switch (snapshot.state) {
+      case BleDeviceSessionState.idle:
+        return;
+      case BleDeviceSessionState.connecting:
+        _transition(
+          BleConnectionState.discovering,
+          reason: 'sessionConnecting',
+        );
+      case BleDeviceSessionState.ready:
+        _activeProfile = snapshot.confirmedProfile;
+        _transition(BleConnectionState.ready, reason: 'sessionReady');
+      case BleDeviceSessionState.failed:
+      case BleDeviceSessionState.closed:
+        _activeProfile = null;
+        _currentDevice = null;
+        _transition(
+          BleConnectionState.disconnected,
+          reason: snapshot.state.name,
+        );
+    }
   }
 
   /// Creates an in-memory user-authorized connection intent and connects.
@@ -529,6 +621,15 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
 
   Future<void> _disconnectLocked(BleDisconnectReason reason) async {
     _connectionGeneration++;
+    final session = _deviceSession;
+    if (session != null) {
+      _deviceSession = null;
+      await _deviceSessionSub?.cancel();
+      _deviceSessionSub = null;
+      await session.close();
+      _activeProfile = null;
+      _currentDevice = null;
+    }
     final device = _connectedDevice;
     if (device == null) {
       await _clearConnectionFields();
@@ -571,6 +672,119 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
       sessionGeneration: sessionGeneration,
     );
   }
+
+  /// Writes a profile-encoded signal to the endpoint confirmed for the active
+  /// [BleDeviceSession]. This is intentionally separate from [writePayload],
+  /// whose UUID-less semantics exist only for the legacy protocol path.
+  @override
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
+    bool isSafetyStop = false,
+  }) => _writeOutput(output, isSafetyStop: isSafetyStop);
+
+  @override
+  Future<bool> writeOutputForSession(
+    BleDeviceOutput output, {
+    required int sessionGeneration,
+    bool isSafetyStop = false,
+  }) => _writeOutput(
+    output,
+    isSafetyStop: isSafetyStop,
+    sessionGeneration: sessionGeneration,
+  );
+
+  Future<bool> _writeOutput(
+    BleDeviceOutput output, {
+    required bool isSafetyStop,
+    int? sessionGeneration,
+  }) async {
+    if (!isSafetyStop && !_isCurrentSessionGeneration(sessionGeneration)) {
+      AppLogger().info('$_tag: rejected stale session profile output');
+      return false;
+    }
+    final session = _deviceSession;
+    if (session == null) {
+      // OMAO-ONE still uses the established manager connection path during
+      // migration. That path has nevertheless resolved an active Profile, so
+      // it may use Profile output only for its exact declared endpoint.
+      final profile = _activeProfile;
+      if (profile == null ||
+          profile.id != output.profileId ||
+          !_sameEndpoint(profile.signalEndpoints, output.signalEndpoints)) {
+        AppLogger().info(
+          '$_tag: rejected output for inactive or mismatched legacy profile',
+        );
+        return false;
+      }
+      return _writePayload(
+        output.payload,
+        isSafetyStop: isSafetyStop,
+        sessionGeneration: sessionGeneration,
+      );
+    }
+    final profile = session.confirmedProfile;
+    final gatt = session.gattSession;
+    if (session.state != BleDeviceSessionState.ready ||
+        profile == null ||
+        gatt == null ||
+        profile.id != output.profileId ||
+        !_sameEndpoint(profile.signalEndpoints, output.signalEndpoints)) {
+      AppLogger().info(
+        '$_tag: rejected output for inactive or mismatched profile',
+      );
+      return false;
+    }
+
+    Future<bool> performWrite() async {
+      if (!identical(session, _deviceSession) ||
+          session.state != BleDeviceSessionState.ready) {
+        return false;
+      }
+      try {
+        await gatt.write(
+          BleGattCharacteristicRef(
+            serviceUuid: output.signalEndpoints.serviceUuid,
+            characteristicUuid: output.signalEndpoints.writeCharacteristicUuid,
+          ),
+          output.payload,
+        );
+        return identical(session, _deviceSession) &&
+            session.state == BleDeviceSessionState.ready;
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '$_tag: profile output write failed',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        return false;
+      }
+    }
+
+    final queued =
+        isSafetyStop
+            ? _gattQueue.run<bool>(
+              type: 'profileSafetyStop',
+              priority: GattCommandPriority.safety,
+              action: performWrite,
+              onLog: _logGattCommand,
+            )
+            : _gattQueue.tryRun<bool>(
+              type: 'profileWrite',
+              action: performWrite,
+              onLog: _logGattCommand,
+            );
+    if (queued == null) return false;
+    try {
+      return await queued;
+    } on GattCommandCancelled {
+      return false;
+    }
+  }
+
+  bool _sameEndpoint(BleSignalEndpoints left, BleSignalEndpoints right) =>
+      left.serviceUuid.toUpperCase() == right.serviceUuid.toUpperCase() &&
+      left.writeCharacteristicUuid.toUpperCase() ==
+          right.writeCharacteristicUuid.toUpperCase();
 
   Future<bool> _writePayload(
     Uint8List payload, {
@@ -712,6 +926,11 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
     _intentGeneration++;
     _connectionGeneration++;
     _gattQueue.cancelPending();
+    final session = _deviceSession;
+    _deviceSession = null;
+    _deviceSessionSub?.cancel();
+    _deviceSessionSub = null;
+    if (session != null) unawaited(session.close());
     _connectionSub?.cancel();
     _notifySub?.cancel();
     unawaited(_cancelDeviceInfoSubs());
@@ -947,9 +1166,13 @@ class BleConnectionManager implements SessionAwareBleSignalTransport {
     final expectedUuids =
         candidates
             .expand(
-              (profile) => profile.configuration.matchRule.readExpectations,
+              (profile) => profile.configuration.matchRule.readExpectations.map(
+                (expectation) => expectation.resolveCharacteristicUuid(
+                  profile.configuration,
+                ),
+              ),
             )
-            .map((expectation) => expectation.characteristicUuid.toUpperCase())
+            .map((uuid) => uuid.toUpperCase())
             .toSet();
 
     if (expectedUuids.isNotEmpty) {

@@ -5,9 +5,9 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../logging/app_logger.dart';
 import 'ble_connection_manager.dart';
-import 'ble_device_protocol.dart';
 import 'ble_signal_sender.dart';
 import 'models/ble_signal.dart';
+import 'profiles/legacy_dual_motor_ble_device_profile.dart';
 
 part 'ble_signal_arbitrator.g.dart';
 
@@ -210,8 +210,10 @@ class BleSignalArbitrator {
 @Riverpod(keepAlive: true)
 BleSignalArbitrator bleSignalArbitrator(Ref ref) {
   final connectionManager = ref.watch(bleConnectionManagerProvider);
-  final protocol = BleDeviceProtocol();
-  final sender = BleSignalSender(connectionManager, protocol);
+  final sender = BleSignalSender.forProfile(
+    connectionManager,
+    LegacyDualMotorBleDeviceProfile(),
+  );
   final arbitrator = BleSignalArbitrator(sender, connectionManager);
   ref.onDispose(arbitrator.dispose);
   return arbitrator;

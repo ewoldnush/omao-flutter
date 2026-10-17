@@ -2,334 +2,133 @@
 ## 1. 蓝牙协议
 
 
-## 2. 架构说明
+## 2. 分层与总流程
 
+Core BLE 按职责分层：业务 Feature 只提交连接意图和逻辑信号，不直接持有 UUID、平台特征或重连状态。
 
-### 2.1 扫描服务 `BleScanner`
-
-`BleScanner` 是 Core BLE 的**服务层**，但它只负责一次系统 BLE 扫描的生命周期与原始广播事实采集；不负责型号判定、连接、GATT 读取、绑定持久化、页面状态或信号写入。
-
-将扫描从当前 `BleConnectionManager` 中抽离后，连接不再天然绑定“最近一次扫描”的单一设备。未来两个外设可以共享一个扫描服务、分别创建两个连接会话；是否同时发起连接由上层调度决定，不是 scanner 的职责。
-
-```text
-BlePlatformAdapter / FlutterBluePlus
-             │ 扫描结果
-             ▼
-        BleScanner
-             │ BleScanAdvertisement（不可变原始事实）
-             ▼
-  BleDeviceDiscoveryService
-             │ Profile 候选、展示用设备
-             ▼
-ControllerConnectionFlow / BleConnectionRegistry
-```
-
-**输入、输出与生命周期**
-
-建议的接口形态如下；名称可在实现时微调，但职责边界不变：
-
-```dart
-abstract interface class BleScanner {
-  Stream<BleScanAdvertisement> scan(BleScanRequest request);
-  Future<void> stop();
-  bool get isScanning;
-}
-```
-
-| 对象 | 内容 | 说明 |
+| 类别 | 组件 | 职责 |
 |---|---|---|
-| `BleScanRequest` | timeout、平台扫描选项（例如 Android 定位开关） | 只表达扫描参数；不包含名称前缀、厂商 ID 或 Profile。 |
-| `BleScanAdvertisement` | `deviceId`、广播名称/平台名称、RSSI、厂商数据、广播服务 UUID、原始 service data | 一次广播观测的不可变快照。保留完整事实，供后续 Profile 筛选和连接后型号确认使用。 |
-| `Stream<BleScanAdvertisement>` | 持续的原始观测流 | 同一设备可多次出现，RSSI 或广播数据可能更新；scanner 不在此层按产品规则过滤或合并。 |
-
-`BleScanner` 依赖 `BlePlatformAdapter`，由后者适配 `flutter_blue_plus`；因此 scanner 自身可用 fake adapter 单测，不直接依赖插件静态 API。它负责检查蓝牙支持/适配器状态、启动/停止扫描、转发平台扫描错误，并在订阅取消或超时后释放平台扫描资源。
-
-同一手机适配器通常只应存在一项活动扫描。第一版采用**单活动扫描任务**：新的 `scan()` 请求应显式停止或复用已有任务，不能各自直接调用平台 `startScan`。如果以后控制器页、设备管理页等需要同时观察结果，应在 scanner 之上增加共享订阅/引用计数，而不是创建多个独立的 FlutterBlue 扫描。
-
-#### 与型号识别的边界
-
-型号识别不放进 `BleScanner`。建议由 `BleDeviceDiscoveryService` 组合 `BleScanner` 与 `BleDeviceProfileResolver`：
+| 协议契约与数据模型 | `DeviceSignal`、`BleDeviceOutput`、`BleGattFacts`、Profile 配置与角色 | 表达不可变事实与协议声明，不做 I/O。 |
+| Profile 与纯转换 | `BleDeviceProfile`、`BleDeviceOutputEncoder`、`BleDeviceProfileResolver` | 编码、匹配、校验；输入确定则输出确定。 |
+| 平台 BLE I/O | `BlePlatformAdapter`、`BleScanner`、`BleGattSession`、`GattCommandQueue` | 隔离插件，执行扫描及 GATT 操作。 |
+| 发现与连接会话 | `BleDeviceDiscoveryService`、`BleDeviceSession` | 将广播候选建成一台已确认的设备会话。 |
+| 连接管理 | `BleConnectionManager`、未来 `BleConnectionRegistry` | 管理连接意图、会话、重连策略与输出路由。 |
+| 信号输出控制 | `BleSignalArbitrator`、`BleSignalSender`、transport | 决定何时发送、发送什么、如何安全停止。 |
 
 ```text
-BleScanAdvertisement
-      │ 转为 BleDeviceProfileResolutionInput
-      ▼
-resolver.candidatesForAdvertisement(...)
-      │
-      ▼
-BleDiscoveredDevice
-  ├─ BleDevice                 // UI 展示与连接所需的 id/name/RSSI
-  ├─ resolutionInput           // 保留本次广播事实
-  └─ candidateProfiles         // 仅广告条件匹配的候选
+业务 Feature → BleSignalArbitrator → BleSignalSender → BleDeviceOutput
+                                                          │
+扫描：BlePlatformAdapter → BleScanner → DiscoveryService │
+连接：BleConnectionManager → BleDeviceSession → GattSession
+                                                          ▼
+                                            已确认 Profile 的 GATT 写入
 ```
 
-扫描阶段只能产生**候选**：名称、厂商数据和广播服务符合规则即可保留；含 `readExpectations` 的型号必须在连接并发现 GATT 服务后读取特征，再由 resolver 完成最终确认。`BleDiscoveredDevice` 必须随连接请求交给后续连接会话，不能只把 `deviceId` 传下去，否则会丢失厂商数据和候选范围。
+`BleDeviceProtocol` 是旧 OMAO-ONE 的兼容 codec，不是通用 BLE 能力，见第 8 节。
 
-旧 OMAO 设备的完整广播名称匹配规则也应迁入 discovery/profile 层，作为 Legacy Profile 的显式配置；`BleScanner` 不应知道 `OMAO-ONE` 或任何业务型号名。
+### 2.1 当前组件调用流程
 
-  BleScanner
-    扫描广播 → Profile 候选 → BleDiscoveredDevice
-
-  BleDeviceSession
-    一台设备的一次连接
-    connect / discover / resolve profile / read / notify / write / reconnect
-
-  BleConnectionRegistry
-    管理多个 BleDeviceSession
-    按 deviceId / serial 查询、连接、断开、监听会话集合
-
-#### 与多设备连接的关系
-
-`BleScanner` 是共享基础设施；连接则以设备为粒度。后续应由 `BleConnectionRegistry` 为每个已选设备建立一个 `BleDeviceSession`：
+当前实现存在两条并行路径：OMAO-ONE 的扫描/建链仍使用兼容路径；信号发送已经迁移到 Profile 输出边界。新设备的严格发现与建链能力已实现，但尚未替换现有 UI 连接入口。
 
 ```text
-一个 BleScanner
-    ├─ 发现设备 A → BleDeviceSession(A)
-    └─ 发现设备 B → BleDeviceSession(B)
+【当前生产：OMAO-ONE 扫描与建链】
+ControllerConnectionFlow
+  │ scanDevices() / requestConnect(BleDevice)
+  ▼
+BleConnectionManager
+  ├─ BlePlatformAdapter：检查适配器、扫描、连接、断开
+  ├─ BleDeviceProfileResolver：扫描候选、服务/身份识别
+  ├─ 旧兼容回退：名称精确匹配及宽松 GATT 路径
+  └─ 保存 activeProfile、写特征、通知及设备信息
 
-每个 Session 独立持有：
-    Profile、GATT 命令队列、写/通知特征、通知订阅、设备状态、重连策略
+【当前生产：信号输出】
+控制器 / 共鸣 / Story
+  │ BleSignal
+  ▼
+BleSignalArbitrator
+  │ 来源授权、独占、停止
+  ▼
+BleSignalSender.forProfile(LegacyDualMotorBleDeviceProfile)
+  │ BleSignal → DeviceSignal → BleDeviceOutputEncoder
+  ▼ BleDeviceOutput(profileId + endpoint + payload)
+BleConnectionManager.writeOutput()
+  │ 校验 activeProfile 与 endpoint，复用 GATT 队列/会话校验
+  ▼
+BlePlatformAdapter 的平台特征写入
+
+【已实现、待接入 UI 的新设备建链】
+BleScanner → BleDeviceDiscoveryService → BleDiscoveredDevice
+                                      │
+                                      ▼
+                  BleConnectionManager.connectDiscoveredDevice(...)
+                                      │
+                                      ▼
+                           BleDeviceSession → BleGattSession
+                                      │ GATT 结构 + 身份确认
+                                      ▼
+                              confirmedProfile → writeOutput()
 ```
 
-初期 registry 可以串行执行 `connect(A)`、`connect(B)`，降低平台差异和资源竞争；连接完成后两个 session 的通知、写入、断线与重连必须互不影响。将来若平台验证支持并发连接，只需替换 registry 的连接调度，不应修改 scanner 或单设备 session。
-
-#### 从当前实现的迁移
-
-当前 `BleConnectionManager.scanDevices()` 同时承担平台扫描、Legacy 名称过滤、Profile 候选缓存及 `BleDevice` 去重。迁移按以下顺序进行：
-
-1. 抽出 `BleScanner`，先以原始广播流替代 manager 内部的 `FlutterBluePlus` 扫描订阅，并保持现有超时/错误/资源释放语义。
-2. 新建 `BleDeviceDiscoveryService`，承接 Profile 候选筛选、旧设备兼容策略与按 `deviceId` 的最新观测合并；对 `ControllerConnectionFlow` 暂时仍提供当前的 `Stream<List<BleDevice>>` 兼容视图。
-3. 让连接入口接收 `BleDiscoveredDevice` 或等价的 discovery token；`BleConnectionManager` 仍先维持单 session，但不再拥有扫描状态。
-4. 最后将单设备 manager 演化为 `BleConnectionRegistry + BleDeviceSession`，再开放双设备 UI 与信号路由。
-
-该顺序可保证每一步都有旧设备扫描/连接回归，不要求一次完成多设备并发连接。
-
-### 2.2 设备发现服务 `BleDeviceDiscoveryService`
-
-`BleDeviceDiscoveryService` 是扫描与连接之间的 Core BLE 编排服务。它订阅 `BleScanner` 的原始广播流，以已注册 Profile 的**广告阶段规则**筛选候选，合并同一设备的重复广播，并向 UI 与连接入口提供稳定的 `BleDiscoveredDevice`。
-
-它不直接访问 BLE 插件，不执行 `connect()`、`discoverServices()`、特征读写或通知订阅；这些分别属于 `BleScanner` 和连接后的 `BleGattSession`。因此它既不是扫描 transport，也不是连接 manager。
-
-```text
-BleScanner
-  Stream<BleScanAdvertisement>
-             │ 原始名称、RSSI、厂商数据等
-             ▼
-BleDeviceDiscoveryService
-  ├─ 转为 Profile advertisement facts
-  ├─ 调用 resolver 取得候选 Profile
-  ├─ 按 deviceId 去重、更新最新名称/RSSI/广播事实
-  └─ 丢弃没有任何候选 Profile 的设备
-             │
-             ▼
-Stream<List<BleDiscoveredDevice>>
-             │
-             ├─ UI：显示可连接设备
-             └─ BleConnectionManager：连接所选设备后做 GATT 最终确认
-```
-
-**输入、输出与过滤语义**
-
-| 对象 | 内容 | 责任边界 |
+| 当前调用关系 | 状态 | 说明 |
 |---|---|---|
-| `BleScanAdvertisement` | 一次原始广播快照：deviceId、名称、RSSI、厂商数据、可选广播 Service UUID 等 | 由 scanner 产生，不保证携带完整 GATT 信息。 |
-| `BleDeviceProfileResolver.matchAdvertisement(...)` | 根据名称及协议明确保证的广播证据返回 Profile 候选 | 纯函数；不能因为广播缺少 Service UUID 而排除设备。 |
-| `BleDiscoveredDevice` | 展示用 `BleDevice`、最新广告事实、候选 Profile 列表（或其稳定 ID） | 连接入口必须保留此上下文，不能只传 deviceId。 |
-| `Stream<List<BleDiscoveredDevice>>` | 按 deviceId 去重后的当前发现集 | 用于 UI；同一设备再次广播时更新条目，而非重复新增。 |
+| `ControllerConnectionFlow → BleConnectionManager.scanDevices/requestConnect` | 生产使用中 | 保留 OMAO-ONE 的精确名称匹配与宽松 GATT 行为。 |
+| `BleSignalArbitrator → BleSignalSender.forProfile → writeOutput` | 生产使用中 | 已经使用 Legacy Profile 完成编码和端点校验。 |
+| `BleScanner → BleDeviceDiscoveryService → BleDeviceSession` | 已实现，未接入现有 UI | 是新设备及未来多设备的严格确认路径。 |
+| `BleConnectionRegistry` | 规划中 | 当前仍由单实例 Manager 管理一个活动连接。 |
 
-- 当前连接前的过滤依赖 Profile 配置中的名称。
+<br>
 
-发现阶段的结果始终是**候选**，不是已确认型号。设备连接后，由连接层执行服务发现并将完整 `BleGattFacts` 交给 resolver：必需服务、必需特征及属性、型号读取值等仅在这一阶段校验。若广告匹配到多个 Profile，应保留全部候选供连接后消歧；不能按注册顺序在发现阶段直接选定一个 Profile。
+### 2.2 扫描连接
 
-**生命周期与多调用方**
+<br>
 
-第一版可由一个发现任务独占 scanner：`discover(request)` 启动扫描订阅，停止发现或最后一个订阅者取消时停止并释放 scanner。设备列表状态只在本次发现任务内有效，不持久化为“已绑定设备”。
+### 2.3 控制信号写入
 
-未来多个页面需要同时观察设备时，应由 DiscoveryService 共享同一个 scanner 订阅并对外多播结果；不能让每个页面或每个 manager 直接重新启动平台扫描。连接完成后是否继续扫描、是否自动连接、是否允许连接多台设备，均是上层连接流程或 `BleConnectionRegistry` 的策略，不属于发现服务。
-
-**建议测试边界**
-
-- 名称命中任一 Profile 时输出候选，未命中任何 Profile 时不输出；
-- 同一 `deviceId` 的重复广播只保留一项，并更新 RSSI、名称与最新广告事实；
-- 名称同时命中多个 Profile 时保留完整候选列表；
-- 广播缺少 Service UUID 时仍可按名称成为候选；
-- Profile 声明为必需的厂商数据缺失/不匹配时不成为该 Profile 的候选；
-- 取消发现、扫描错误及 scanner 完成时，正确结束订阅并释放资源。
-
-### 2.3 GATT 会话服务 `BleGattSession`
-
-`BleGattSession` 是 Core BLE 的**单设备、单次已连接会话服务**。它封装一个已经建立连接的底层 BLE 设备，负责 GATT 服务发现、特征读写和通知订阅；不负责扫描、设备型号筛选、连接意图、业务信号生成或重连策略。
-
-它不是 Profile，也不是纯数据对象：Profile 是静态协议配置，`BleGattSession` 则是该设备本次连接期间的运行时 I/O 边界。
+BleSignalFrameEncoder 负责“协议编码”，BleDeviceOutputEncoder 负责“组装可发送输出”。
 
 ```text
-BleConnectionManager / BleDeviceSession
-    │  已完成 connect
-    ▼
-BleGattSession
-    ├─ discoverServices() / 收集 BleGattFacts
-    ├─ read / write / subscribe
-    └─ 释放通知订阅与 GATT 资源
-    │
-    ├─ BleGattFacts ──────────────► BleDeviceProfileResolver
-    │                                （纯校验，不执行 I/O）
-    └─ 已确认 Profile 的角色定义 ──► 定位可读、可写、可通知的端点
-```
-
-**接口与数据边界**
-
-```dart
-abstract interface class BleGattSession {
-  String get deviceId;
-
-  Future<BleGattFacts> discover();
-  Future<List<int>> read(BleGattCharacteristicRef characteristic);
-  Future<void> write(
-    BleGattCharacteristicRef characteristic,
-    List<int> value,
-  );
-  Stream<List<int>> subscribe(BleGattCharacteristicRef characteristic);
-  Future<void> close();
-}
-```
-
-| 对象 | 内容 | 用途 |
-|---|---|---|
-| `BleGattFacts` | 已发现的 service UUID、每个 characteristic 的 service UUID / characteristic UUID / `read`、`write`、`notify` 属性 | 不含插件对象的不可变快照；作为 `BleDeviceProfileResolver` 的 GATT 校验输入。 |
-| `BleGattCharacteristicRef` | 本次会话内某一特征的 service UUID、characteristic UUID 和内部访问句柄 | 供 read/write/subscribe 精确定位目标特征；不能只按 characteristic UUID 查找。 |
-| `BleGattSession` | 上述操作以及本会话创建的通知订阅 | 将 `flutter_blue_plus` 等插件类型隔离在 Core BLE transport 层。 |
-
-`discover()` 只执行平台的服务发现并转换为 `BleGattFacts`；它不选择 Profile。调用方应将结果交给 resolver：
-
-```text
-session.discover()
+  DeviceSignal
     │
     ▼
-BleGattFacts
+  BleSignalFrameEncoder
+    └─ 按具体设备协议生成 payload 字节
     │
     ▼
-resolver.validateGattStructure(candidateProfile, facts)
+  BleDeviceOutputEncoder
+    └─ 组合 Profile ID、GATT 写入端点、payload
     │
-    ├─ 不兼容：结束本次连接或尝试另一候选 Profile
-    └─ 结构兼容：按 Profile 声明读取型号识别特征
-                       │
-                       ▼
-              resolver.validateIdentity(...)
+    ▼
+  BleDeviceOutput
+    └─ 交给 BleConnectionManager / BleGattSession 实际写入
 ```
 
-这样，即使扫描广播没有携带 Service UUID，也能先按广告产生宽松候选，连接后再以完整 GATT 表确认型号。
+分工：
+- BleSignalFrameEncoder
+    - 每种控制帧协议一个实现；
+    - 只知道 DeviceSignal → Uint8List payload；
+    - 不知道 UUID、服务、连接或写入操作。
+    - 例如旧双电机的 LegacyDualMotorSignalFrameEncoder，单电机的 SingleMotorSignalFrameEncoder。
 
-**职责限制**
-
-- `BleGattSession` 不调用 `BleDeviceProfileResolver`，也不保存“当前 Profile”；它只提供事实和 I/O。最终 Profile 由 `BleDeviceSession` 或 `BleConnectionManager` 保存。
-- 必需服务、必需特征及属性的判定由 Profile 配置和 resolver 完成。session 不能把“特征不存在”擅自解释为某个业务错误。
-- 读写与订阅必须按 `service UUID + characteristic UUID` 定位，避免不同 Service 复用相同 Characteristic UUID 时读写到错误端点。
-- `close()` 必须取消本会话创建的全部通知订阅，并使后续读写失败；底层断线时也必须使 session 失效。连接本身的断开由上层生命周期组件协调。
-- 一台已连接设备对应一个 session。未来双设备时，`BleConnectionRegistry` 持有多个互不共享状态、队列和订阅的 session；是否并行连接由 registry 决定。
-
-**与当前实现的迁移**
-
-当前 `BleConnectionManager` 直接持有平台设备并执行 `discoverServices`、特征读写及通知订阅。迁移时先将这些 GATT 操作无行为变化地收拢到 `BleGattSession`，再让 manager 仅保留连接状态机、用户授权连接意图和重连协调。Profile 的扫描候选和连接后确认规则仍由 resolver 负责，不能重新写回 session。
-
-### 2.4 单设备连接会话 `BleDeviceSession`
-
-`BleDeviceSession` 是一台设备从“用户选择连接”到“已确认可用”的建链编排服务。它持有本次连接的 `BleDiscoveredDevice`、底层连接和对应的 `BleGattSession`，但不负责扫描列表管理，也不实现 Profile 的匹配规则本身。
-
-该组件已作为独立 Core BLE 能力实现；现有 `BleConnectionManager` 暂仍保留既有连接/GATT 编排，尚未迁移为创建或管理 `BleDeviceSession`。
-
-```text
-BleDiscoveredDevice
-  ├─ BleDevice
-  ├─ advertisement facts
-  └─ candidateProfiles
-             │
-             ▼
-BleDeviceSession.connect()
-  ├─ 建立底层 BLE 连接
-  ├─ 创建 BleGattSession
-  ├─ gattSession.discover() → BleGattFacts
-  ├─ 对每个 candidateProfile 调用 resolver.validateGattStructure(...)
-  ├─ 读取仍可能匹配的 Profile 所需型号特征
-  ├─ resolver.confirmUnique(...)
-  └─ 保存 confirmedProfile，进入 ready
-```
-
-**连接后 Profile 确认规则**
-
-`BleDeviceSession` 必须先使用 `BleDeviceProfileResolver.validateGattStructure()` 校验每个候选 Profile 的 required Service、required Characteristic 及其 read/write/notify 属性。缺少任何必需结构的候选立即淘汰；`optionalServiceUuids` 只形成后续可用能力分支，不得导致会话失败。
-
-若仍有多个结构兼容候选，session 才通过 `BleGattSession.read()` 读取其 `readExpectations` 所需特征值，再交给 `resolver.confirmUnique()`。结果必须恰好唯一：
-
-| 确认结果 | Session 行为 |
-|---|---|
-| 唯一 Profile | 保存为 `confirmedProfile`，暴露可写/可订阅端点并进入 ready。 |
-| 没有 Profile | 断开底层连接，关闭 GATT Session，发布“不兼容设备”失败。 |
-| 多个 Profile | 同样断开并发布“型号识别歧义”失败；绝不能按注册顺序静默选择。 |
-
-`BleDeviceSession` 不应接收一个裸 `deviceId` 后重新猜测 Profile；连接入口应传入完整 `BleDiscoveredDevice`，以保留扫描阶段的候选范围。它也不决定是否自动连接、何时重试或最多同时维持几台设备：这些是上层 `BleConnectionManager` / 后续 `BleConnectionRegistry` 的生命周期策略。
-
-未来多设备时，每台连接设备各有一个独立 `BleDeviceSession` 和 `BleGattSession`；它们的候选、已确认 Profile、GATT 命令队列、通知订阅和失败清理均不得共享。
+- BleDeviceOutputEncoder
+    - 不理解任何控制帧格式；
+    - 从 BleDeviceProfile 获取：
+        - signalFrameEncoder 生成 payload；
+        - BleDeviceProfileConfig 派生的 signalEndpoints 确定写入位置；
+        - Profile ID 标记输出属于哪个型号协议。
+    - 生成 BleDeviceOutput。
 
 
-## 3. 组件说明
+<br>
+<br>
 
-### 3.1 蓝牙设备配置 `BleDeviceProfile`
 
-路径：`lib/core/bluetooth/ble_device_profile.dart`
+## 3. 协议契约、Profile 与纯转换
 
-`BleDeviceProfile` 是 BLE 协议配置与编码的抽象，不包含控制器页面、波形、共振或 Story 的业务规则。它的职责是说明某一种设备协议：信号应写入哪个 GATT 服务/特征，以及如何将逻辑信号编码为该设备的字节 payload。
-
-```dart
-abstract interface class BleDeviceProfile {
-  BleDeviceProfileConfig get configuration;
-  String get id;
-  BleSignalEndpoints get signalEndpoints;
-  Uint8List encode(DeviceSignal signal);
-}
-```
-
-- `configuration`：Profile 的不可变型号/协议配置；`id` 与 `signalEndpoints` 均从该配置读取。
-- `id`：稳定的协议 Profile 标识。后续接入设备识别或绑定缓存时可使用；当前不参与运行时选择。
-- `signalEndpoints`：`BleSignalEndpoints`，包含信号主服务 UUID、写特征 UUID，以及可选通知特征 UUID。
-- `encode`：纯编码函数；输入 `DeviceSignal`，输出可写入 BLE 的 `Uint8List`。不连接设备、不排队、不写 GATT。
-
-当前有两个实现：
-
-| Profile | 路径 | 作用 |
-|---|---|---|
-| `LegacyDualMotorBleDeviceProfile` | `lib/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart` | 适配当前双电机设备，使用 OMAO One 配置的 GATT 元数据，并复用 `BleDeviceProtocol` 的五字节帧 `[swing, vibration, durationHi, durationLo, delay]` encoder，保证旧协议字节完全兼容。 |
-| `SingleMotorBleDeviceProfile` | `lib/core/bluetooth/profiles/single_motor_ble_device_profile.dart` | 单电机协议外壳。构造时提供端点、唯一逻辑输入和硬件帧 encoder；Profile 负责选取强度与时序，encoder 负责生成新硬件的具体字节。 |
-| `OmaoOneBleProfileConfiguration` | `lib/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart` | OMAO One（旧双电机）的服务、特征、必需/可选服务与识别规则；不包含控制帧编码。 |
-| `OmaoMioBleProfileConfiguration` | `lib/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart` | 根据《蓝牙协议260923》提供 OMAO-MIO 单电机型号的 GATT 配置和型号校验；只描述服务/特征，尚不提供控制帧 encoder。 |
-
-#### 型号与协议配置
-
-路径：`lib/core/bluetooth/ble_device_profile.dart`
-
-多个双电机或单电机型号不需要各自复制整套 Profile 类。若它们使用相同的编码策略，只需提供不同的 `BleDeviceProfileConfig`；Profile 类复用相同 codec，差异由配置表达。
-
-| 配置对象 | 字段 | 用途 |
-|---|---|---|
-| `BleDeviceProfileConfig` | `id`、`modelName`、`signalEndpoints`、`matchRule` | 描述一个稳定型号/协议变体的名称、端点与识别规则。 |
-| `BleDeviceMatchRule` | 名称前缀、厂商 ID、厂商数据前缀、必需服务 UUID、读取期望值 | 为 Profile resolver 提供声明式筛选与型号校验条件；当前已由 `BleConnectionManager` 用于扫描候选、连接后的型号确认。 |
-| `BleCharacteristicReadExpectation` | 特征 UUID、期望字节值 | 描述“读取某特征必须等于指定值”的型号/版本校验条件。 |
-| `SingleMotorBleDeviceProfileConfig` | 通用 `profile` 配置、唯一 `input` | 在通用型号配置之外，声明单电机从 `DeviceSignalOutput.swing` 或 `DeviceSignalOutput.vibration` 读取强度。 |
-
-当前旧双电机使用 `OmaoOneBleProfileConfiguration.profile`：`id=omao.dual-motor.legacy-v1`、型号名 `OMAO Legacy Dual Motor`、完整广播名 `OMAO-ONE` 与既有信号端点。`LegacyDualMotorBleDeviceProfile.legacyConfiguration` 仅保留为兼容别名；名称、UUID 和识别条件的唯一配置来源是 OMAO One 配置文件。
-
-`SingleMotorBleDeviceProfile` 不内置任何未确认的 UUID 或帧格式。新设备协议确定后，应构造 `SingleMotorBleDeviceProfileConfig`：提供型号 ID、型号名、端点、必要的匹配/读取校验条件、输入通道及 `SingleMotorBleCommandEncoder`。`OmaoMioBleProfileConfiguration` 已根据《蓝牙协议260923》提供第一份具体的单电机 GATT 配置：以 `2A24 = SL261CLWWST` 校验型号，并映射 `F001/F222` 为震动类型、`F004/F320` 为控制写入等特征；控制帧编码与逻辑输入通道仍待协议字段确认。resolver 已接入 `BleConnectionManager` 的扫描候选、连接后型号确认与 GATT 角色发现；MIO 尚未提供可编码的 `BleDeviceProfile`，因此也尚未加入生产注册列表。
-
-#### GATT 语义映射
-
-`BleDeviceProfileConfig.characteristics` 以 `BleCharacteristicRole` 为 key 集中保存型号的 GATT 特征定义。角色包括 `signalWrite`、兼容旧 API 的 `signalNotify`、当前档位、电量、设备名、震动类型、剩余时间、控制源、序列号、型号、固件/硬件版本、厂商与出厂信息、待机时间等；每个 `BleCharacteristicDefinition` 声明 service UUID（旧私有特征未确认时可暂缺）、characteristic UUID、允许的 `read` / `notify` / `write` 操作及是否必需。
-
-Profile 可通过 `characteristicFor(role)` 查找定义，或通过 `roleFor(serviceUuid, characteristicUuid)` 将实际 GATT 特征反查为角色。`signalEndpoints` 现在是兼容视图，写入端点由 `signalWrite` 推导；通知端点优先采用显式 `signalNotify`，否则仅当 `signalWrite` 自身支持通知时才采用该特征。精确的 OMAO One/MIO 配置没有声明独立 `signalNotify`，都使用支持 notify 的 `F320`；`signalNotify` 仅保留给旧式调用方提供独立通知 UUID 的兼容输入。连接管理器已按该表发现写入/通知特征并解析设备状态；信号 payload 编码仍保持旧链路不变。
-
-### 3.2 逻辑信号 `DeviceSignal`
+### 3.1 逻辑信号 `DeviceSignal`
 
 路径：`lib/core/bluetooth/models/device_signal.dart`
 
-`DeviceSignal` 描述一次发送 tick 的**逻辑输出**，不是完整波形帧序列，也不是 BLE 实际字节包。它与控制器、共振、Story、GATT UUID 和命令字保持解耦。
+`DeviceSignal` 表示一次输出 tick 的逻辑强度与可选时序，不是波形帧或 BLE 实际字节，也不包含页面、UUID 或字节位置。
 
 ```dart
 DeviceSignal(
@@ -342,93 +141,239 @@ DeviceSignal(
 )
 ```
 
-字段说明：
+缺失输出为 `0`，`levelOf` 统一限制到 `0..100`；构造时冻结输入 Map。单电机 Profile 只读取其配置的一条逻辑输出。
 
-| 字段 | 含义 |
+### 3.2 蓝牙设备配置 `BleDeviceProfile`
+
+路径：`lib/core/bluetooth/ble_device_profile.dart`
+
+Profile 描述一种设备协议：如何识别、信号应写入哪个 GATT 端点，以及使用哪一个控制帧编码器。它不连接、不排队、不写 GATT。
+
+```dart
+abstract interface class BleDeviceProfile {
+  BleDeviceProfileConfig get configuration;
+  BleSignalFrameEncoder get signalFrameEncoder;
+  String get id;
+  BleSignalEndpoints get signalEndpoints;
+}
+```
+
+| 实现/配置 | 用途 |
 |---|---|
-| `levels` | `DeviceSignalOutput` 到强度的映射。当前逻辑输出标签为 `swing`、`vibration`；它们不是物理特征 UUID 或字节位置。 |
-| `durationMs` | 可选时长，原样提供给 Profile 的硬件 encoder。 |
-| `delayMs` | 可选延迟，原样提供给 Profile 的硬件 encoder。 |
-| `levelOf(output)` | 读取指定逻辑输出；未声明时返回 `0`，越界值统一限制到 `0..100`。 |
+| `LegacyDualMotorBleDeviceProfile` | OMAO-ONE 双电机 Profile，复用旧五字节 codec。 |
+| `SingleMotorBleDeviceProfile` | 单电机外壳：从配置选取唯一逻辑输入，再交给硬件 encoder。 |
+| `OmaoOneBleProfileConfiguration` | OMAO-ONE 的服务、特征、必需/可选能力与识别规则。 |
+| `OmaoMioBleProfileConfiguration` | OMAO-MIO 的 GATT 与型号识别配置；控制帧尚未确认。 |
 
-`levels` 在构造时复制为不可变 Map，避免调用方在交给编码边界后修改同一个信号内容。单电机 Profile 只读取其配置的一个 `DeviceSignalOutput`；另一输出不会进入该设备 encoder。
+同一控制帧规则的不同型号复用同一个 `BleSignalFrameEncoder`，只增加不同的 `BleDeviceProfileConfig`。只有帧格式不同，才新增编码器。
 
-### 3.3 输出翻译器 `BleDeviceOutputEncoder`
+### 3.3 GATT 语义与匹配规则
+
+业务层不应感知 GATT UUID、原始字节或平台特征对象，也不应直接进行 GATT 读写。特征必须在 `BleDeviceProfileConfig.characteristics` 中以 `BleCharacteristicRole` 为 key，集中声明 service UUID、characteristic UUID、`read` / `write` / `notify` 权限与必需性。Core BLE 的会话和连接组件通过角色查询该配置，再执行实际 I/O。
+
+| 对象 | 用途 |
+|---|---|
+| `BleSignalEndpoints` | 信号服务、写特征与可选通知特征；由 `signalWrite` / `signalNotify` 角色派生。 |
+| `BleDeviceMatchRule` | 完整名称、兼容前缀、厂商数据、必需/可选服务和读取期望。 |
+| `BleCharacteristicReadExpectation` | 指定角色/特征读取后必须完全匹配的字节。 |
+
+`characteristicFor(role)` 用于从语义正向定位 GATT 特征；`roleFor(serviceUuid, characteristicUuid)` 用于将收到的特征反查为语义角色。Core BLE 的底层定位仍必须使用 **service UUID + characteristic UUID**，不能只用 characteristic UUID；上述 UUID 只封装在 Profile 配置和 I/O 层，不暴露给业务层。
+
+OMAO-ONE 配置唯一来源为 `OmaoOneBleProfileConfiguration.profile`。OMAO-MIO 以 `2A24 = SL261CLWWST` 校验型号，`F222` 为震动类型，`F320` 为控制端点；帧格式确认前不注册为可发送 Profile。
+
+### 3.4 电机信号编码组件 `BleDeviceOutputEncoder`
 
 路径：`lib/core/bluetooth/ble_device_output_encoder.dart`
 
-`BleDeviceOutputEncoder` 是逻辑信号到“可供 transport 写入的 BLE 输出”的无副作用翻译器。它持有一个 `BleDeviceProfile`，调用 Profile 编码，并将编码结果与端点打包：
+`BleDeviceOutputEncoder` 是已实现的纯转换组件。它持有一个已选定的 `BleDeviceProfile`，只将设备协议无关的 `DeviceSignal` 转换为 `signalWrite` 控制端点可消费的输出对象；不连接设备、不排队、不写 GATT，也不处理其他特征的读写。
 
 ```text
 DeviceSignal
-    │
-    ▼
-BleDeviceOutputEncoder
-    │  调用 profile.encode(...)
-    ▼
-BleDeviceOutput
-    ├─ profileId
-    ├─ signalEndpoints
-    └─ payload (Uint8List)
+  → BleDeviceOutputEncoder.encode(profile)
+  → BleDeviceOutput(profileId + signalEndpoints + payload)
+  → BleConnectionManager / BleGattSession.write(...)
 ```
 
-`BleDeviceOutput` 不执行写入；它只携带未来 transport 所需的三项信息：Profile 标识、目标 GATT 端点与 payload。这样后续让 `BleSignalSender` 接入时，sender 无需了解不同设备的 UUID、单/双电机映射或帧格式。
+`BleSignalSender.forProfile(...)` 在当前生产信号路径中创建并使用该组件。Encoder 只能从 Profile 取得控制端点与帧编码规则，不能自行硬编码 UUID；Manager 在真正写入前仍校验当前会话/活动 Profile 与输出端点是否匹配。
 
-### 3.4 型号解析器 `BleDeviceProfileResolver`
+待机时间、控制来源等未来若需要写入，应按各自的语义另建命令编码器或命令对象；不能把它们塞入电机信号 Encoder。
 
-路径：`lib/core/bluetooth/ble_device_profile_resolver.dart`
+### 3.5 控制帧编码器 `BleSignalFrameEncoder`
 
-`BleDeviceProfileResolver` 是无副作用的纯 Core 组件：它根据调用方已经收集到的 BLE 事实选择协议 Profile，既不负责发现事实，也不执行连接或写入。
+`BleSignalFrameEncoder` 是 Profile 持有的纯协议组件，统一定义 `DeviceSignal → payload`。它与 `BleDeviceOutputEncoder` 的分工不同：前者理解某一种设备控制帧，后者负责把 Profile、控制端点和该帧组合成 `BleDeviceOutput`。
+
+```dart
+abstract interface class BleSignalFrameEncoder {
+  Uint8List encode(DeviceSignal signal);
+}
+```
+
+当前组合关系如下：
 
 ```text
-扫描广告 / 已读取 GATT 值
-            │
-            ▼
-BleDeviceProfileResolutionInput
-            │
-            ▼
-BleDeviceProfileResolver(profiles)
-            │
-            ├─ 依配置列表顺序逐个检查：
-            │   名称 → 厂商数据 → 必需服务 → 特征读取期望
-            ▼
-BleDeviceProfileResolution?
-├─ profile（第一个全部匹配的 Profile；没有则 null）
-├─ availableOptionalServiceUuids
-└─ missingOptionalServiceUuids
+ConfiguredBleDeviceProfile
+  ├─ BleDeviceProfileConfig
+  │    └─ 型号识别、GATT 端点、权限与必需性
+  └─ BleSignalFrameEncoder
+       └─ DeviceSignal → 该协议的 payload
 ```
 
-**输入**
+| 编码器实现 | 规则 |
+|---|---|
+| `LegacyDualMotorSignalFrameEncoder` | 适配旧 `BleDeviceProtocol.encodeSignal(...)`；必须保持 OMAO-ONE 输出逐字节不变。 |
+| `SingleMotorSignalFrameEncoder` | 选取配置指定的一路逻辑信号，并按单电机协议生成 payload。 |
+| 其他双电机 Encoder | 仅在控制帧规则不同于已有双电机协议时新增。 |
 
-输入为 `BleDeviceProfileResolutionInput`。调用方应将扫描结果和必要的 GATT 读取结果适配为下列字段：
+同一帧格式、但型号 UUID 或身份校验不同的设备，不需要新建 Encoder：复用已有 `BleSignalFrameEncoder`，并提供不同的 `BleDeviceProfileConfig` 即可。`LegacyDualMotorBleDeviceProfile` 组合 `LegacyDualMotorSignalFrameEncoder`，后者适配旧 `BleDeviceProtocol`；`SingleMotorBleDeviceProfile` 组合 `SingleMotorSignalFrameEncoder`。两者均通过同一接口被 `BleDeviceOutputEncoder` 调用。
 
-| 字段 | 来源 | 解析用途 | 约束 |
-|---|---|---|---|
-| `name` | 广播设备名称 | 匹配 `BleDeviceMatchRule.namePrefixes` | resolver 会去除首尾空格；前缀匹配区分大小写。 |
-| `manufacturerData` | 广播中的 manufacturer data，`manufacturer ID → 原始字节` | 匹配 `manufacturerId` 与可选 `manufacturerDataPrefix` | 指定了 `manufacturerId` 时必须存在该项；指定了前缀时，目标数据必须以该字节序列开始。 |
-| `serviceUuids` | 扫描/服务发现得到的服务 UUID | 匹配 `requiredServiceUuids`，并计算 `optionalServiceUuids` 的可用性 | 每个必需服务都必须存在；可选服务缺失不拒绝 Profile，但会记录为缺失分支；UUID 比较忽略大小写与首尾空格。 |
-| `characteristicValues` | 连接后读取的特征值，`characteristic UUID → 原始字节` | 匹配 `readExpectations`，用于型号二次确认 | 每个期望特征都必须已读取，且字节数组必须完全相等（包含长度）。当前 key 只包含 characteristic UUID，不区分所属 service。 |
+### 3.6 特征值读取解码组件 `BleDeviceReadDecoder`
 
-解析器构造输入时会复制并冻结 Map、List、服务 UUID 集合，避免调用方在解析期间或之后修改扫描数据造成结果漂移。
+`BleDeviceReadDecoder` 是按需的纯转换组件。它应持有已确认的 `BleDeviceProfile`，仅为 UI、日志或业务确实需要消费的读取/通知角色注册解码规则；输入为语义角色和原始字节，输出为型号无关的 `BleDeviceEvent` / `DeviceTelemetry`，而非将 UUID 或裸字节交给 UI。
 
-**输出与选择规则**
+```text
+BleGattSession.read / subscribe
+  → roleFor(serviceUuid, characteristicUuid)
+  → BleDeviceReadDecoder.decode(role, rawBytes)
+  → BleDeviceEvent / DeviceTelemetry
+  → UI 状态、日志或业务订阅
+```
 
-对每个候选 Profile，名称、厂商数据、**必需服务**和读取期望等识别条件必须全部成立；未声明的条件不参与筛选。任一条件不满足、缺少所需读取值或读取值不完全一致，都会跳过该候选并继续检查下一项。若全部候选均不匹配，返回 `null`。
+例如，产品需要展示电量时才注册 `batteryLevel` 解码；需要记录控制来源变更时才注册 `controlSource` 解码。未注册的角色返回“未处理”，不应视为协议错误或强行转码。已注册角色出现长度不符或值域非法时，才产生可记录的解码失败结果。它不订阅特征、不更新 UI、不写数据库，也不决定日志策略。
 
-`optionalServiceUuids` 不属于型号准入条件：声明的可选服务出现时进入 `availableOptionalServiceUuids`，缺失时进入 `missingOptionalServiceUuids`，两种情况都保留同一个已确认 Profile。调用方据此决定是否读取/订阅电量、定时、控制来源等扩展 GATT 分支；不能把可选服务缺失误判为型号不兼容。`resolve(input)` 保持兼容，只返回 `profile`；需要区分两条后续路径时使用 `resolveWithServiceAvailability(input)`。
+### 3.7 型号解析器 `BleDeviceProfileResolver`
 
-选择结果只是 `BleDeviceProfile`，供后续代码获得其 `configuration`、GATT 语义映射和 `encode(DeviceSignal)` 能力；它不是连接状态、也不是可直接发送的数据包。多个 Profile 同时匹配时，目前没有评分或歧义错误，**配置列表中靠前者优先**，因此相互可能重叠的型号规则应以更强的读取校验区分，或在组装 resolver 时明确排序。
+Resolver 是纯组件：不扫描、不连接、不读写。
 
-该组件不自行扫描、不连接、不读取 GATT，也不写入数据。`BleConnectionManager` 现已使用它完成以下编排：扫描时调用 `candidatesForAdvertisement` 以保留广告条件匹配的候选；连接并发现服务后读取候选的 `readExpectations`，再调用 `resolve` 确认 Profile；随后以 Profile 的角色映射定位写入/通知特征，并将设备信息按角色解析。拿到 Profile 后的服务发现、订阅与写入仍由 manager 执行。
+| 阶段 | 输入 | 结果 |
+|---|---|---|
+| 广播候选 | 名称、厂商数据及可靠的广播证据 | `matchAdvertisement` 返回一个或多个候选；缺少广播 Service UUID 不能提前排除。 |
+| GATT 结构校验 | `BleGattFacts` | 校验必需服务、特征及访问属性；可选服务只形成分支。 |
+| 身份确认 | 已读取的期望特征值 | `confirmUnique` 只接受唯一完全匹配的 Profile。 |
+
+旧 `resolve(...)` 为兼容入口，重叠候选按配置顺序选择；新 `BleDeviceSession` 必须使用 `confirmUnique(...)`，歧义即失败。
 
 
-### 3.5 当前接线状态
+## 4. 平台 BLE I/O 基础设施
 
-上述组件目前仅作为独立的 core BLE 能力存在：
+### 4.1 `BlePlatformAdapter` 与 `GattCommandQueue`
 
-- `BleSignalSender` 仍使用现有 `BleDeviceProtocol`，其运行行为与 payload 不变；
-- `BleConnectionManager` 已改为从选中的 Profile 发现写入/通知端点，并按 GATT 角色读取与解析设备信息；默认只注册旧双电机 Profile，且保留未经过扫描直接连接旧设备时的兼容回退；
-- 控制器、共振、Story 仍产生现有 `BleSignal`，没有转换为 `DeviceSignal`；
-- Profile resolver 已接入 manager，但 `BleSignalSender` 仍未使用 `BleDeviceOutputEncoder`，所以实际发包的 payload 编码尚未切换为多 Profile 输出边界。
+`BlePlatformAdapter` 是 `flutter_blue_plus` 的窄适配边界，提供适配器状态、扫描、设备、连接和服务发现。Core 上层不能直接调用插件静态 API。
 
-因此新增组件不会影响现有设备的扫描、连接、信号仲裁和实际发包。后续接入新硬件时，应先实现并测试 Profile 选择与 GATT 端点发现，再将 sender 的编码边界切换为 `BleDeviceOutputEncoder`。
+`GattCommandQueue` 串行化同一设备的发现、读、写和订阅。普通周期信号繁忙时可丢弃；零强度安全停止可提高优先级排队。断开/销毁取消尚未执行的命令。
+
+### 4.2 扫描服务 `BleScanner`
+
+`BleScanner` 只管理系统扫描和不可变广播事实，不识别型号、不连接、不读 GATT。
+
+```dart
+abstract interface class BleScanner {
+  Stream<BleScanAdvertisement> scan(BleScanRequest request);
+  Future<void> stop();
+  bool get isScanning;
+}
+```
+
+`BleScanRequest` 只表达 timeout 等平台选项；`BleScanAdvertisement` 包含 deviceId、名称、RSSI、厂商数据、服务 UUID 与 service data。同一适配器默认仅允许一项活动扫描；多页面共享扫描必须在上层多播，不能重复调用平台扫描。
+
+### 4.3 GATT 会话服务 `BleGattSession`
+
+`BleGattSession` 是一台已连接设备、一次连接期间的 I/O 服务：`discover()` 产生 `BleGattFacts`，并提供按 `BleGattCharacteristicRef` 精确定位的 `read` / `write` / `subscribe` / `close`。
+
+它不保存 Profile、不解释业务错误、不决定连接意图或重连。`close()` 与底层断线都会使会话失效并释放通知资源。
+
+
+## 5. 设备发现与连接会话
+
+### 5.1 `BleDeviceDiscoveryService`
+
+DiscoveryService 订阅 Scanner 原始广播，调用 Resolver 的广告规则筛选候选，按 `deviceId` 合并重复广播并输出 `Stream<List<BleDiscoveredDevice>>`。
+
+扫描阶段只产生候选，不确认型号：广播缺少 Service UUID 时仍可按名称保留；多个 Profile 命中时保留全部候选；连接后再校验 GATT。`BleDiscoveredDevice` 必须携带展示用 `BleDevice`、完整广告事实和候选 Profile 进入连接入口，不能只传 `deviceId`。
+
+### 5.2 `BleDeviceSession`
+
+Session 编排一台设备从选择到确认可用：
+
+```text
+BleDiscoveredDevice → connect → GattSession.discover
+  → validateGattStructure → read identity → confirmUnique
+  → ready + confirmedProfile
+```
+
+唯一匹配进入 `ready`；缺少必需结构、身份不匹配或歧义时关闭 GATT、断开设备并失败。它发布 `idle / connecting / ready / failed / closed` 快照；意外断线为 `failed(linkLost)`，Session 自身绝不自动重连。
+
+
+## 6. 连接管理与多设备
+
+### 6.1 `BleConnectionManager`
+
+Manager 是连接生命周期协调器，不是 Scanner、Resolver 或工具类。它管理连接意图、活动会话、状态流、断开/重连策略和输出路由。
+
+| 输入/输出 | 责任 |
+|---|---|
+| `BleDiscoveredDevice` | 新路径 `connectDiscoveredDevice(...)` 的连接输入。 |
+| 生命周期事件 | 根据用户意图决定是否可重试；不能因任意断链无条件重连。 |
+| `BleDeviceOutput` | `writeOutput(...)` 校验 Profile ID 与端点，再写入 ready Session 或兼容旧连接。 |
+| 状态/设备信息流 | 面向 UI 的状态投影；UI 不依赖平台设备对象。 |
+
+新路径：`DiscoveryService → Manager → DeviceSession → confirmedProfile → writeOutput → GattSession.write`。
+
+### 6.2 多设备 `BleConnectionRegistry`
+
+当前 Manager 可作为单活动 Session 实现。未来不应增加 `deviceA/deviceB` 字段，而应按 deviceId 或序列号管理多个独立 Session：
+
+```text
+Registry
+  ├─ device A → Session A → Profile A → Sender A
+  └─ device B → Session B → Profile B → Sender B
+```
+
+每台设备独立拥有 Profile、GATT 队列、订阅、失败清理和重连策略；初期可串行连接，是否并发只改变 Registry 调度。
+
+
+## 7. 信号输出控制
+
+### 7.1 `BleSignalArbitrator`
+
+仲裁器管理 preset、resonance、story 的授权与独占：未授权来源一律拒绝，切换来源先停止，Story 独占期间其他来源不能恢复输出。它不编码、不连接。
+
+### 7.2 `BleSignalSender` 与 transport
+
+Sender 是已确认设备会话上的输出调度服务：保留一条最新待发送信号、固定周期节流、避免重叠写入，并在断连、会话结束与安全停止时收敛输出。
+
+```text
+Feature → Arbitrator → Sender → DeviceSignal → OutputEncoder
+                                  → BleDeviceOutput → Manager / GATT Session
+```
+
+| 边界 | 含义 |
+|---|---|
+| `DeviceSignal` | 新的逻辑输入，不含型号、UUID、字节规则。 |
+| `BleSignal` | 兼容输入；Sender 在边界转为 `DeviceSignal`。 |
+| `BleDeviceOutput` | Profile ID、端点和 payload。 |
+| Session-aware transport | 在最终写入前验证账户 session generation，阻止迟到普通包。 |
+
+普通输出仅在可写链路上发送；周期内只保留最新值；零强度停止优先尝试一次，成功后停止定时器；断线不补发、不隐式重连。Sender 不负责扫描、连接、型号确认、重连或来源优先级。
+
+
+## 8. 旧 OMAO-ONE 兼容与当前接线状态
+
+### 8.1 兼容基线
+
+`BleDeviceProtocol` 保留五字节帧 `[swing, vibration, durationHi, durationLo, delay]`。`LegacyDualMotorBleDeviceProfile` 对相同普通值、边界、时序、缺失通道和越界输入，必须与其逐字节相同。
+
+### 8.2 当前生产接线
+
+- `bleSignalArbitrator` 已构造 `BleSignalSender.forProfile(...)`，用 `LegacyDualMotorBleDeviceProfile` 生成 `BleDeviceOutput`。
+- 控制器、共鸣、Story 仍提交 `BleSignal`；Sender 在边界转换为 `DeviceSignal`，业务层不知晓 Profile、UUID 或帧格式。
+- `BleConnectionManager.writeOutput(...)` 已是生产发送出口。新 Session 只写确认端点；旧 OMAO-ONE 路径要求已解析 Legacy Profile 且端点完全匹配，再复用原 GATT 队列、会话校验、写失败恢复和安全停机。
+- UI 扫描/连接仍调用旧 `connect(BleDevice)`，以保留名称兼容回退与宽松 GATT 行为。新设备只能通过 `connectDiscoveredDevice(...)`、Profile-aware Sender 和 `writeOutput(...)` 发送。
+
+### 8.3 后续迁移顺序
+
+1. 真机确认 OMAO-ONE 的完整必需 GATT 结构与写入模式；
+2. UI 扫描迁移至 `BleScanner + BleDeviceDiscoveryService`；
+3. UI 建链迁移至 `connectDiscoveredDevice(...)` / `BleDeviceSession`；
+4. 引入 Registry 后开放多设备 UI 与按设备路由的 Sender。
+
+第 1 步完成前，不能强制旧 OMAO-ONE 走严格 `BleDeviceSession` 校验。

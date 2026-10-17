@@ -1,6 +1,4 @@
-import 'dart:typed_data';
-
-import 'models/device_signal.dart';
+import 'ble_signal_frame_encoder.dart';
 
 /// Describes the GATT endpoint and frame encoder for one BLE device protocol.
 ///
@@ -14,11 +12,34 @@ abstract interface class BleDeviceProfile {
   /// protocol was selected for a device.
   String get id;
 
+  /// The protocol-specific encoder for motor control frames.
+  BleSignalFrameEncoder get signalFrameEncoder;
+
   /// GATT endpoints required to write signal packets for this protocol.
   BleSignalEndpoints get signalEndpoints;
+}
 
-  /// Encodes a device-independent signal into this profile's wire format.
-  Uint8List encode(DeviceSignal signal);
+/// Combines immutable model metadata with its motor-control frame encoder.
+///
+/// Different hardware models may reuse an encoder when their control frames
+/// match, while supplying distinct GATT and identity configuration.
+class ConfiguredBleDeviceProfile implements BleDeviceProfile {
+  const ConfiguredBleDeviceProfile({
+    required this.configuration,
+    required this.signalFrameEncoder,
+  });
+
+  @override
+  final BleDeviceProfileConfig configuration;
+
+  @override
+  final BleSignalFrameEncoder signalFrameEncoder;
+
+  @override
+  String get id => configuration.id;
+
+  @override
+  BleSignalEndpoints get signalEndpoints => configuration.signalEndpoints;
 }
 
 /// The GATT endpoints used by a [BleDeviceProfile] for signal output.
@@ -345,20 +366,39 @@ class BleDeviceMatchRule {
 /// Expected value for a characteristic read used to validate a device model.
 class BleCharacteristicReadExpectation {
   factory BleCharacteristicReadExpectation({
-    required String characteristicUuid,
+    BleCharacteristicRole? role,
+    String? characteristicUuid,
     required List<int> expectedValue,
-  }) => BleCharacteristicReadExpectation._(
-    characteristicUuid: characteristicUuid,
-    expectedValue: List.unmodifiable(expectedValue),
-  );
+  }) {
+    if (role == null && characteristicUuid == null) {
+      throw ArgumentError('role or characteristicUuid is required');
+    }
+    return BleCharacteristicReadExpectation._(
+      role: role,
+      characteristicUuid: characteristicUuid,
+      expectedValue: List.unmodifiable(expectedValue),
+    );
+  }
 
   const BleCharacteristicReadExpectation._({
+    required this.role,
     required this.characteristicUuid,
     required this.expectedValue,
   });
 
-  final String characteristicUuid;
+  final BleCharacteristicRole? role;
+  final String? characteristicUuid;
   final List<int> expectedValue;
+
+  String resolveCharacteristicUuid(BleDeviceProfileConfig profile) {
+    final uuid = characteristicUuid;
+    if (uuid != null) return uuid;
+    final definition = profile.characteristicFor(role!);
+    if (definition == null) {
+      throw StateError('Read expectation role is not configured: $role');
+    }
+    return definition.characteristicUuid;
+  }
 }
 
 bool _matchesUuid(String left, String right) =>

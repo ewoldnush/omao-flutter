@@ -11,6 +11,19 @@ class OmaoMioBleProfileConfiguration {
 
   static const profileId = 'omao.mio.single-motor.v5.3';
   static const modelNumber = 'SL261CLWWST';
+  static const modelIdentityValue = <int>[
+    0x53,
+    0x4C,
+    0x32,
+    0x36,
+    0x31,
+    0x43,
+    0x4C,
+    0x57,
+    0x57,
+    0x53,
+    0x54,
+  ];
 
   static const deviceInformationServiceUuid =
       '0000180A-0000-1000-8000-00805F9B34FB';
@@ -123,10 +136,10 @@ class OmaoMioBleProfileConfiguration {
     matchRule: BleDeviceMatchRule(
       requiredServiceUuids: const <String>[
         deviceInformationServiceUuid,
-        batteryServiceUuid,
-        gapServiceUuid,
-        signalServiceUuid],
+        signalServiceUuid,
+      ],
       optionalServiceUuids: const <String>[
+        batteryServiceUuid,
         gapServiceUuid,
         validationServiceUuid,
         statusServiceUuid,
@@ -135,20 +148,8 @@ class OmaoMioBleProfileConfiguration {
       ],
       readExpectations: [
         BleCharacteristicReadExpectation(
-          characteristicUuid: '00002A24-0000-1000-8000-00805F9B34FB',
-          expectedValue: const [
-            0x53,
-            0x4C,
-            0x32,
-            0x36,
-            0x31,
-            0x43,
-            0x4C,
-            0x57,
-            0x57,
-            0x53,
-            0x54,
-          ],
+          role: BleCharacteristicRole.modelIdentity,
+          expectedValue: modelIdentityValue,
         ),
       ],
     ),

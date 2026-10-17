@@ -29,6 +29,6 @@ class BleDeviceOutputEncoder {
   BleDeviceOutput encode(DeviceSignal signal) => BleDeviceOutput(
     profileId: _profile.id,
     signalEndpoints: _profile.signalEndpoints,
-    payload: _profile.encode(signal),
+    payload: _profile.signalFrameEncoder.encode(signal),
   );
 }

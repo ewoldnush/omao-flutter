@@ -3,10 +3,13 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/gatt_command_queue.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/bluetooth/models/device_signal.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 
 void main() {
   test('a slow write never overlaps the next 200ms tick', () async {
@@ -207,6 +210,207 @@ void main() {
       expect(transport.sessionGenerations, [42]);
     },
   );
+
+  test(
+    'core.bluetooth.sender.profile-output-encodes-and-routes-latest-signal',
+    () async {
+      final transport = _ProfileTransport();
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+
+      sender.updateDeviceSignal(
+        DeviceSignal(
+          levels: const {
+            DeviceSignalOutput.swing: 24,
+            DeviceSignalOutput.vibration: 67,
+          },
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(transport.outputs, hasLength(1));
+      expect(transport.outputs.single.profileId, 'omao.dual-motor.legacy-v1');
+      expect(transport.outputs.single.payload.sublist(0, 2), [24, 67]);
+    },
+  );
+
+  test(
+    'core.bluetooth.sender.profile-output.waits-for-ready-and-keeps-latest-signal',
+    () async {
+      final transport =
+          _ProfileTransport()
+            ..isConnected = false
+            ..hasActiveLink = false;
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+
+      sender.updateDeviceSignal(
+        DeviceSignal(
+          levels: const {
+            DeviceSignalOutput.swing: 20,
+            DeviceSignalOutput.vibration: 30,
+          },
+        ),
+      );
+      sender.updateDeviceSignal(
+        DeviceSignal(
+          levels: const {
+            DeviceSignalOutput.swing: 80,
+            DeviceSignalOutput.vibration: 90,
+          },
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(transport.outputs, isEmpty);
+
+      transport
+        ..isConnected = true
+        ..hasActiveLink = true;
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(transport.outputs, hasLength(1));
+      expect(transport.outputs.single.payload.sublist(0, 2), [80, 90]);
+    },
+  );
+
+  test(
+    'core.bluetooth.sender.profile-output.termination-sends-zero-safety-output',
+    () async {
+      final transport = _ProfileTransport();
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+
+      final sent = await sender.terminateSessionOutput();
+
+      expect(sent, isTrue);
+      expect(sender.isSessionOutputEnabled, isFalse);
+      expect(transport.outputSafetyFlags, [true]);
+      expect(transport.outputs.single.payload.sublist(0, 2), [0, 0]);
+    },
+  );
+
+  test(
+    'core.bluetooth.sender.profile-output.slow-write-keeps-latest-signal',
+    () async {
+      final firstWrite = Completer<bool>();
+      final transport = _ProfileTransport();
+      transport.onOutputWrite = (_, {required isSafetyStop}) {
+        if (transport.outputs.length == 1) return firstWrite.future;
+        return Future<bool>.value(true);
+      };
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+
+      sender.updateDeviceSignal(
+        DeviceSignal(
+          levels: const {
+            DeviceSignalOutput.swing: 20,
+            DeviceSignalOutput.vibration: 30,
+          },
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      sender.updateDeviceSignal(
+        DeviceSignal(
+          levels: const {
+            DeviceSignalOutput.swing: 80,
+            DeviceSignalOutput.vibration: 90,
+          },
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      expect(transport.outputs, hasLength(1));
+
+      firstWrite.complete(true);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(transport.outputs, hasLength(2));
+      expect(transport.outputs.last.payload.sublist(0, 2), [80, 90]);
+    },
+  );
+
+  test(
+    'core.bluetooth.sender.profile-output.requires-active-session',
+    () async {
+      final transport = _ProfileTransport();
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      addTearDown(sender.stop);
+
+      sender.updateDeviceSignal(
+        DeviceSignal(levels: const {DeviceSignalOutput.vibration: 60}),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(sender.currentDeviceSignal, isNull);
+      expect(sender.isRunning, isFalse);
+      expect(transport.outputs, isEmpty);
+    },
+  );
+
+  test(
+    'core.bluetooth.sender.profile-output.adapts-existing-ble-signal-producers',
+    () async {
+      final transport = _ProfileTransport();
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+
+      sender.updateSignal(
+        const BleSignal(
+          swing: 31,
+          vibration: 72,
+          durationMs: 0x1234,
+          delayMs: 42,
+          source: SignalSource.resonance,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(transport.outputs.single.payload, [31, 72, 0x12, 0x34, 42]);
+    },
+  );
+
+  test(
+    'core.bluetooth.sender.profile-output.forwards-session-generation',
+    () async {
+      final transport = _SessionAwareProfileTransport();
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput(sessionGeneration: 23);
+      addTearDown(sender.stop);
+
+      sender.updateDeviceSignal(
+        DeviceSignal(levels: const {DeviceSignalOutput.vibration: 65}),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(transport.sessionGenerations, [23]);
+    },
+  );
 }
 
 class _FakeTransport implements BleSignalTransport {
@@ -251,5 +455,40 @@ class _SessionAwareFakeTransport extends _FakeTransport
   }) async {
     sessionGenerations.add(sessionGeneration);
     return writePayload(payload, isSafetyStop: isSafetyStop);
+  }
+}
+
+class _ProfileTransport extends _FakeTransport
+    implements BleDeviceOutputTransport {
+  final List<BleDeviceOutput> outputs = <BleDeviceOutput>[];
+  final List<bool> outputSafetyFlags = <bool>[];
+  Future<bool> Function(BleDeviceOutput output, {required bool isSafetyStop})?
+  onOutputWrite;
+
+  @override
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
+    bool isSafetyStop = false,
+  }) async {
+    outputs.add(output);
+    outputSafetyFlags.add(isSafetyStop);
+    final handler = onOutputWrite;
+    if (handler != null) return handler(output, isSafetyStop: isSafetyStop);
+    return true;
+  }
+}
+
+class _SessionAwareProfileTransport extends _ProfileTransport
+    implements SessionAwareBleDeviceOutputTransport {
+  final List<int> sessionGenerations = <int>[];
+
+  @override
+  Future<bool> writeOutputForSession(
+    BleDeviceOutput output, {
+    required int sessionGeneration,
+    bool isSafetyStop = false,
+  }) async {
+    sessionGenerations.add(sessionGeneration);
+    return writeOutput(output, isSafetyStop: isSafetyStop);
   }
 }
