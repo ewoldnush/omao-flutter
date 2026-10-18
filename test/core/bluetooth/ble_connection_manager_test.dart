@@ -812,6 +812,243 @@ void main() {
     },
   );
 
+  test(
+    'core.bluetooth.connection.candidate-connect.rejects-unavailable-candidate',
+    () async {
+      final device = _candidateDevice();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[_candidateProfile()],
+      );
+      addTearDown(manager.dispose);
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'missing', name: 'TEST-CANDIDATE', rssi: -1),
+      );
+
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(result, isA<BleConnectionFailed>());
+      expect(
+        (result as BleConnectionFailed).reason,
+        BleConnectionFailureReason.candidateUnavailable,
+      );
+      expect(device.connectCalls, 0);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.confirms-profile-and-returns-session',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final profile = _candidateProfile();
+      final device = _candidateDevice();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(result, isA<BleConnectionSucceeded>());
+      final success = result as BleConnectionSucceeded;
+      expect(success.candidate, same(candidate));
+      expect(success.device.id, candidate.device.id);
+      expect(success.sessionId, greaterThan(0));
+      expect(manager.activeProfile, same(profile));
+      expect(manager.connectionState, BleConnectionState.ready);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.maps-structural-rejection',
+    () async {
+      const serviceUuid = 'required-service';
+      final source = _FakeDiscoveryScanSource();
+      final profile = _candidateProfile(
+        requiredServiceUuids: const <String>[serviceUuid],
+      );
+      final device = _candidateDevice();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(result, isA<BleConnectionFailed>());
+      expect(
+        (result as BleConnectionFailed).reason,
+        BleConnectionFailureReason.incompatibleDevice,
+      );
+      expect(device.disconnectCalls, 1);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.maps-identity-rejection',
+    () async {
+      const serviceUuid = 'identity-service';
+      const characteristicUuid = 'identity-characteristic';
+      final source = _FakeDiscoveryScanSource();
+      final profile = _candidateProfile(
+        characteristics: {
+          BleCharacteristicRole.modelIdentity: BleCharacteristicDefinition(
+            serviceUuid: serviceUuid,
+            characteristicUuid: characteristicUuid,
+            access: const {BleGattAccess.read},
+            required: true,
+          ),
+        },
+        readExpectations: <BleCharacteristicReadExpectation>[
+          BleCharacteristicReadExpectation(
+            role: BleCharacteristicRole.modelIdentity,
+            expectedValue: const <int>[1],
+          ),
+        ],
+      );
+      final device = _candidateDevice(
+        extraServices: <BlePlatformService>[
+          _FakeBlePlatformService(serviceUuid, <BlePlatformCharacteristic>[
+            _FakeBlePlatformCharacteristic(
+              uuid: characteristicUuid,
+              properties: const BlePlatformCharacteristicProperties(
+                read: true,
+                writeWithoutResponse: false,
+                notify: false,
+              ),
+              readValue: const <int>[9],
+            ),
+          ]),
+        ],
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(result, isA<BleConnectionFailed>());
+      expect(
+        (result as BleConnectionFailed).reason,
+        BleConnectionFailureReason.identityVerificationFailed,
+      );
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.maps-gatt-discovery-failure',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final profile = _candidateProfile();
+      final device = _FakeBlePlatformDevice(
+        discoverError: StateError('discover failed'),
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(result, isA<BleConnectionFailed>());
+      expect(
+        (result as BleConnectionFailed).reason,
+        BleConnectionFailureReason.gattDiscoveryFailed,
+      );
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.maps-ambiguous-profile',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final first = _candidateProfile(id: 'first');
+      final second = _candidateProfile(id: 'second');
+      final device = _candidateDevice();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[first, second],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(result, isA<BleConnectionFailed>());
+      expect(
+        (result as BleConnectionFailed).reason,
+        BleConnectionFailureReason.ambiguousProfile,
+      );
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.maps-link-failure',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final profile = _candidateProfile();
+      final device = _FakeBlePlatformDevice(
+        connectError: StateError('link failed'),
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(result, isA<BleConnectionFailed>());
+      expect(
+        (result as BleConnectionFailed).reason,
+        BleConnectionFailureReason.linkFailed,
+      );
+    },
+  );
+
   test('core.bluetooth.connection.scan.error-stops-and-propagates', () async {
     final adapter = _FakeBlePlatformAdapter(_FakeBlePlatformDevice());
     final manager = BleConnectionManager(platform: adapter);
@@ -1575,6 +1812,65 @@ class _FakeDiscoveryScanSource implements BleScanSource {
       _controller.isClosed ? Future<void>.value() : _controller.close();
 }
 
+Future<BleDeviceCandidate> _discoverCandidate(
+  BleConnectionManager manager,
+  _FakeDiscoveryScanSource source,
+) async {
+  final snapshots =
+      manager.discoverDevices(const BleScanRequest()).take(1).toList();
+  await Future<void>.delayed(Duration.zero);
+  source.add(
+    BleScanAdvertisement(
+      deviceId: 'candidate-device',
+      name: 'TEST-CANDIDATE',
+      rssi: -32,
+    ),
+  );
+  return (await snapshots).single.single;
+}
+
+_ConfiguredProfile _candidateProfile({
+  String id = 'test.candidate.profile',
+  Map<BleCharacteristicRole, BleCharacteristicDefinition> characteristics =
+      const <BleCharacteristicRole, BleCharacteristicDefinition>{},
+  List<String> requiredServiceUuids = const <String>[],
+  List<BleCharacteristicReadExpectation> readExpectations =
+      const <BleCharacteristicReadExpectation>[],
+}) => _ConfiguredProfile(
+  BleDeviceProfileConfig(
+    id: id,
+    modelName: 'Candidate profile',
+    signalEndpoints: const BleSignalEndpoints(
+      serviceUuid: 'signal-service',
+      writeCharacteristicUuid: 'signal-write',
+    ),
+    characteristics: characteristics,
+    matchRule: BleDeviceMatchRule(
+      deviceNames: const <String>['TEST-CANDIDATE'],
+      requiredServiceUuids: requiredServiceUuids,
+      readExpectations: readExpectations,
+    ),
+  ),
+);
+
+_FakeBlePlatformDevice _candidateDevice({
+  List<BlePlatformService> extraServices = const <BlePlatformService>[],
+}) => _FakeBlePlatformDevice(
+  services: <BlePlatformService>[
+    _FakeBlePlatformService('signal-service', <BlePlatformCharacteristic>[
+      _FakeBlePlatformCharacteristic(
+        uuid: 'signal-write',
+        properties: const BlePlatformCharacteristicProperties(
+          read: false,
+          writeWithoutResponse: true,
+          notify: false,
+        ),
+      ),
+    ]),
+    ...extraServices,
+  ],
+);
+
 class _FakeBlePlatformAdapter implements BlePlatformAdapter {
   _FakeBlePlatformAdapter(
     this.device, {
@@ -1644,11 +1940,15 @@ class _FakeBlePlatformDevice implements BlePlatformDevice {
   _FakeBlePlatformDevice({
     List<BlePlatformService>? services,
     Future<List<BlePlatformService>>? discoverServicesFuture,
+    this.connectError,
+    this.discoverError,
   }) : _services = services ?? const <BlePlatformService>[],
        _discoverServicesFuture = discoverServicesFuture;
 
   final List<BlePlatformService> _services;
   final Future<List<BlePlatformService>>? _discoverServicesFuture;
+  final Object? connectError;
+  final Object? discoverError;
   final StreamController<bool> _connectionStates =
       StreamController<bool>.broadcast();
   var _isConnected = false;
@@ -1672,12 +1972,14 @@ class _FakeBlePlatformDevice implements BlePlatformDevice {
     connectCalls++;
     lastAutoConnect = autoConnect;
     lastConnectTimeout = timeout;
+    if (connectError case final Object error) throw error;
     _isConnected = true;
   }
 
   @override
   Future<List<BlePlatformService>> discoverServices() async {
     discoverServicesCalls++;
+    if (discoverError case final Object error) throw error;
     final future = _discoverServicesFuture;
     if (future != null) return future;
     return _services;

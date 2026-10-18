@@ -16,6 +16,8 @@ import '../../../controller/application/providers/controller_providers.dart';
 import '../../domain/models/player_state.dart';
 import '../../domain/models/signal_timeline.dart';
 import '../services/signal_sync_service.dart';
+import '../services/signal_control_coordinator.dart';
+import '../services/signal_arbitration_policy.dart';
 import 'audio_analysis_providers.dart';
 import 'player_providers.dart';
 import 'resonance_providers.dart';
@@ -47,6 +49,36 @@ SignalSyncService signalSyncService(Ref ref) {
   ref.onDispose(() => service.dispose());
   return service;
 }
+
+final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
+  ref,
+) {
+  final arbitrator = ref.watch(bleSignalArbitratorProvider);
+  return SignalControlCoordinator(
+    arbitrator: arbitrator,
+    policy: const SignalArbitrationPolicy(),
+    capability: const DeviceOutputCapability(),
+    stopPreset: () => ref.read(waveformPlayerServiceProvider).stop(),
+    stopResonance: () => ref.read(signalSyncServiceProvider).stop(),
+    clearPreset:
+        () =>
+            ref
+                .read(controllerStateNotifierProvider.notifier)
+                .resetIntensities(),
+    clearResonance:
+        () =>
+            ref
+                .read(resonanceIntensityNotifierProvider.notifier)
+                .resetIntensities(),
+    bindPresetLease:
+        (lease) =>
+            ref.read(waveformPlayerServiceProvider).bindOutputLease(lease),
+    bindResonanceLease:
+        (lease) => ref.read(signalSyncServiceProvider).bindOutputLease(lease),
+    // StoryBridgeService receives its lease through the story entry callback.
+    bindStoryLease: (_) {},
+  );
+});
 
 @Riverpod(keepAlive: true)
 class SignalModeNotifier extends _$SignalModeNotifier {
@@ -83,6 +115,12 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// Clears every Flutter-side BLE producer for a terminating account session.
   /// The lower BLE participant closes the sender/arbitrator gate afterwards.
   Future<void> terminateSessionOutput() async {
+    if (_hasActiveSessionLease) {
+      await _coordinate(
+        const SelectSignalMode(SignalMode.off),
+        currentMode: state,
+      );
+    }
     _sessionOutputEnabled = false;
     _sessionLease = null;
     _requestedMode = SignalMode.off;
@@ -119,6 +157,10 @@ class SignalModeNotifier extends _$SignalModeNotifier {
 
   @override
   SignalMode build() {
+    // Keep the coordinator alive with the notifier. Mode transitions are
+    // migrated to this dependency incrementally as producers gain lease
+    // binding support.
+    ref.watch(signalControlCoordinatorProvider);
     _authorizeMode(SignalMode.off);
     ref.listen(playerStateNotifierProvider, (prev, next) {
       if (prev?.currentEntry?.id != next.currentEntry?.id) {
@@ -133,10 +175,13 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // 只响应其归一化后的断连，避免绕过连接状态边界。
     ref.listen(controllerConnectionFlowProvider, (prev, next) {
       if (!next.isConnected && state != SignalMode.off) {
-        final syncService = ref.read(signalSyncServiceProvider);
-        syncService.stop();
+        unawaited(
+          _coordinate(
+            const SelectSignalMode(SignalMode.off),
+            currentMode: state,
+          ),
+        );
         _requestedMode = SignalMode.off;
-        _authorizeMode(SignalMode.off);
         state = SignalMode.off;
         ref
             .read(playerStateNotifierProvider.notifier)
@@ -163,35 +208,16 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       return;
     }
     if (state == mode) {
-      _authorizeMode(mode);
+      unawaited(_coordinate(SelectSignalMode(mode), currentMode: state));
       return;
     }
 
     _requestedMode = mode;
-
-    final syncService = ref.read(signalSyncServiceProvider);
     final playerState = ref.read(playerStateNotifierProvider);
-    final waveformPlayer = ref.read(waveformPlayerServiceProvider);
-
-    // Stop the old engine before exposing the target mode. This makes every
-    // mode switch a hand-off instead of two timers competing for BLE output.
-    if (state == SignalMode.resonance && mode != SignalMode.resonance) {
-      syncService.stop();
-    }
-    if (state == SignalMode.preset && mode != SignalMode.preset) {
-      waveformPlayer.stop();
-    }
-
-    // A destination always starts from zero. We retain waveform selection, but
-    // never resume a previously running strength implicitly after a hand-off.
-    if (mode != SignalMode.resonance) {
-      ref.read(resonanceIntensityNotifierProvider.notifier).resetIntensities();
-    }
-    if (mode != SignalMode.preset) {
-      ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
-    }
-
-    _authorizeMode(mode);
+    // [SignalControlCoordinator.handle] performs its business handoff before
+    // its first await. Starting it unawaited preserves the synchronous UI-mode
+    // contract while withholding all producer output until a lease is issued.
+    unawaited(_coordinate(SelectSignalMode(mode), currentMode: state));
     state = mode;
     ref.read(playerStateNotifierProvider.notifier).setSignalMode(mode);
 
@@ -269,15 +295,11 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   Future<void> enterStoryControl() async {
     if (!_hasActiveSessionLease || state == SignalMode.story) return;
 
-    final syncService = ref.read(signalSyncServiceProvider);
-    final waveformPlayer = ref.read(waveformPlayerServiceProvider);
-    syncService.stop();
-    waveformPlayer.stop();
-    ref.read(resonanceIntensityNotifierProvider.notifier).resetIntensities();
-    ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
-    ref
-        .read(bleSignalArbitratorProvider)
-        .beginExclusiveControl(SignalSource.story);
+    final result = await _coordinate(
+      const EnterStorySignalControl(),
+      currentMode: state,
+    );
+    if (result is! SignalControlApplied) return;
 
     state = SignalMode.story;
     ref
@@ -290,12 +312,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// again.
   void exitStoryControl() {
     if (state != SignalMode.story) return;
-    ref
-        .read(bleSignalArbitratorProvider)
-        .endExclusiveControl(SignalSource.story);
+    unawaited(_coordinate(const ExitStorySignalControl(), currentMode: state));
     // Strengths were cleared when the story took control, so restoring the
     // user's selected mode only restores its UI context, never old output.
-    _authorizeMode(_requestedMode);
     state = _requestedMode;
     ref.read(playerStateNotifierProvider.notifier).setSignalMode(state);
   }
@@ -308,6 +327,23 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       SignalMode.story => SignalSource.story,
     };
     ref.read(bleSignalArbitratorProvider).authorizeSource(source);
+  }
+
+  Future<SignalControlResult> _coordinate(
+    SignalControlIntent intent, {
+    required SignalMode currentMode,
+  }) {
+    return ref
+        .read(signalControlCoordinatorProvider)
+        .handle(
+          state: SignalControlState(
+            mode: currentMode,
+            requestedMode: _requestedMode,
+            sessionOutputEnabled: _hasActiveSessionLease,
+            deviceReady: ref.read(controllerConnectionFlowProvider).isConnected,
+          ),
+          intent: intent,
+        );
   }
 
   Future<void> _startSync(int entryId) async {

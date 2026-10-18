@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
+import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/services/waveform_strength_policy.dart';
@@ -11,6 +12,8 @@ class WaveformPlayerService {
   static const _defaultTickInterval = Duration(milliseconds: 200);
 
   final BleSignalArbitrator _arbitrator;
+  BleOutputLease? _outputLease;
+  bool _requiresOutputLease = false;
 
   Timer? _timer;
   Waveform? _swingWaveform;
@@ -22,6 +25,11 @@ class WaveformPlayerService {
   WaveformPlayerService(this._arbitrator);
 
   bool get isPlaying => _timer != null;
+
+  void bindOutputLease(BleOutputLease? lease) {
+    _requiresOutputLease = true;
+    _outputLease = lease;
+  }
 
   Waveform? get swingWaveform => _swingWaveform;
 
@@ -49,7 +57,7 @@ class WaveformPlayerService {
     if (_swingIntensity == 0 && _vibrationIntensity == 0) {
       _timer?.cancel();
       _timer = null;
-      _arbitrator.releaseSource(SignalSource.preset);
+      _releaseLegacySourceIfNeeded();
     } else {
       _ensureTimer();
     }
@@ -63,7 +71,7 @@ class WaveformPlayerService {
     _elapsedMs = 0;
     _swingIntensity = 0;
     _vibrationIntensity = 0;
-    _arbitrator.releaseSource(SignalSource.preset);
+    _releaseLegacySourceIfNeeded();
     AppLogger().debug('$_tag: stopped');
   }
 
@@ -85,15 +93,34 @@ class WaveformPlayerService {
     //   '$_tag: tick elapsedMs=$_elapsedMs send=[$swing, $vibration]',
     // );
 
-    _arbitrator.submitSignal(
-      BleSignal(
-        swing: swing,
-        vibration: vibration,
-        source: SignalSource.preset,
-      ),
-    );
+    final lease = _outputLease;
+    if (lease != null) {
+      _arbitrator.submit(
+        lease,
+        DeviceSignal(
+          levels: {
+            DeviceSignalOutput.swing: swing,
+            DeviceSignalOutput.vibration: vibration,
+          },
+        ),
+      );
+    } else if (!_requiresOutputLease) {
+      _arbitrator.submitSignal(
+        BleSignal(
+          swing: swing,
+          vibration: vibration,
+          source: SignalSource.preset,
+        ),
+      );
+    }
 
     _elapsedMs += _defaultTickInterval.inMilliseconds;
+  }
+
+  void _releaseLegacySourceIfNeeded() {
+    if (!_requiresOutputLease) {
+      _arbitrator.releaseSource(SignalSource.preset);
+    }
   }
 
   int _computeChannelValue(Waveform? waveform, int intensity) {

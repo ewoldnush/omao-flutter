@@ -53,11 +53,18 @@ class BleDeviceProfileResolution {
   final Set<String> missingOptionalServiceUuids;
 }
 
+enum BleGattValidationFailureKind {
+  missingRequiredService,
+  missingRequiredCharacteristic,
+  missingRequiredAccess,
+}
+
 class BleGattValidationResult {
   const BleGattValidationResult({
     required this.profile,
     required this.isCompatible,
     this.failureReasons = const [],
+    this.failureKinds = const [],
     this.availableOptionalServiceUuids = const {},
     this.missingOptionalServiceUuids = const {},
   });
@@ -65,6 +72,7 @@ class BleGattValidationResult {
   final BleDeviceProfile profile;
   final bool isCompatible;
   final List<String> failureReasons;
+  final List<BleGattValidationFailureKind> failureKinds;
   final Set<String> availableOptionalServiceUuids;
   final Set<String> missingOptionalServiceUuids;
 }
@@ -124,27 +132,38 @@ class BleDeviceProfileResolver {
   ) {
     final rule = profile.configuration.matchRule;
     final failures = <String>[];
+    final failureKinds = <BleGattValidationFailureKind>[];
     for (final uuid in rule.requiredServiceUuids) {
       if (!facts.serviceUuids.contains(_normalizeUuid(uuid))) {
         failures.add('missing required service $uuid');
+        failureKinds.add(BleGattValidationFailureKind.missingRequiredService);
       }
     }
     for (final definition in profile.configuration.characteristics.values) {
       if (!definition.required) {
         continue;
       }
-      final found = facts.characteristics.any(
+      final matchingCharacteristics = facts.characteristics.where(
         (fact) =>
             _normalizeUuid(fact.serviceUuid) ==
                 _normalizeUuid(definition.serviceUuid!) &&
             _normalizeUuid(fact.characteristicUuid) ==
-                _normalizeUuid(definition.characteristicUuid) &&
-            definition.access.every(fact.access.contains),
+                _normalizeUuid(definition.characteristicUuid),
       );
-      if (!found) {
+      if (matchingCharacteristics.isEmpty) {
         failures.add(
           'missing required characteristic ${definition.characteristicUuid}',
         );
+        failureKinds.add(
+          BleGattValidationFailureKind.missingRequiredCharacteristic,
+        );
+      } else if (!matchingCharacteristics.any(
+        (fact) => definition.access.every(fact.access.contains),
+      )) {
+        failures.add(
+          'missing required access ${definition.characteristicUuid}',
+        );
+        failureKinds.add(BleGattValidationFailureKind.missingRequiredAccess);
       }
     }
     final available =
@@ -161,6 +180,7 @@ class BleDeviceProfileResolver {
       profile: profile,
       isCompatible: failures.isEmpty,
       failureReasons: List.unmodifiable(failures),
+      failureKinds: List.unmodifiable(failureKinds),
       availableOptionalServiceUuids: Set.unmodifiable(available),
       missingOptionalServiceUuids: Set.unmodifiable(missing),
     );

@@ -36,8 +36,54 @@ void main() {
       expect(d.connected, isFalse);
       expect(
         s.failureReason,
-        BleDeviceSessionFailureReason.incompatibleProfile,
+        BleDeviceSessionFailureReason.missingRequiredService,
       );
+    });
+    test(
+      'connect.rejects-missing-required-characteristic-and-cleans',
+      () async {
+        final p = _P();
+        final d = _D(characteristicUuid: 'other');
+        final s = BleDeviceSession(
+          discoveredDevice: _found(p),
+          device: d,
+          resolver: BleDeviceProfileResolver([p]),
+        );
+
+        await expectLater(
+          s.connect(),
+          throwsA(isA<BleDeviceSessionException>()),
+        );
+
+        expect(
+          s.failureReason,
+          BleDeviceSessionFailureReason.missingRequiredCharacteristic,
+        );
+        expect(d.connected, isFalse);
+      },
+    );
+    test('connect.rejects-missing-required-access-and-cleans', () async {
+      final p = _P();
+      final d = _D(
+        properties: const BlePlatformCharacteristicProperties(
+          read: true,
+          writeWithoutResponse: false,
+          notify: false,
+        ),
+      );
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: d,
+        resolver: BleDeviceProfileResolver([p]),
+      );
+
+      await expectLater(s.connect(), throwsA(isA<BleDeviceSessionException>()));
+
+      expect(
+        s.failureReason,
+        BleDeviceSessionFailureReason.missingRequiredAccess,
+      );
+      expect(d.connected, isFalse);
     });
     test('close.disconnects-and-clears-profile', () async {
       final p = _P();
@@ -73,6 +119,7 @@ void main() {
       );
       await expectLater(s.connect(), throwsA(isA<BleDeviceSessionException>()));
       expect(d.connected, isFalse);
+      expect(s.failureReason, BleDeviceSessionFailureReason.ambiguousProfile);
     });
     test('connect.rejects-after-session-closed', () async {
       final p = _P();
@@ -99,19 +146,65 @@ void main() {
       ]);
       expect(s.snapshot.confirmedProfile, same(p));
     });
-    test('connect.operation-failure-reports-structured-reason', () async {
+    test('connect.gatt-discovery-failure-reports-structured-reason', () async {
       final p = _P();
       final s = BleDeviceSession(
         discoveredDevice: _found(p),
         device: _D(discoverError: StateError('discover failed')),
         resolver: BleDeviceProfileResolver([p]),
       );
-      await expectLater(s.connect(), throwsStateError);
+      await expectLater(s.connect(), throwsA(isA<BleDeviceSessionException>()));
       expect(s.snapshot.state, BleDeviceSessionState.failed);
       expect(
         s.snapshot.failureReason,
-        BleDeviceSessionFailureReason.operationFailed,
+        BleDeviceSessionFailureReason.gattDiscoveryFailed,
       );
+    });
+    test('connect.link-failure-reports-structured-reason', () async {
+      final p = _P();
+      final d = _D(connectError: StateError('link failed'));
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: d,
+        resolver: BleDeviceProfileResolver([p]),
+      );
+
+      await expectLater(s.connect(), throwsA(isA<BleDeviceSessionException>()));
+
+      expect(s.snapshot.state, BleDeviceSessionState.failed);
+      expect(
+        s.snapshot.failureReason,
+        BleDeviceSessionFailureReason.linkFailed,
+      );
+      expect(d.connected, isFalse);
+    });
+    test('connect.rejects-identity-mismatch-and-cleans', () async {
+      final p = _P(withIdentity: true);
+      final d = _D(readValue: [9]);
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: d,
+        resolver: BleDeviceProfileResolver([p]),
+      );
+
+      await expectLater(s.connect(), throwsA(isA<BleDeviceSessionException>()));
+
+      expect(s.failureReason, BleDeviceSessionFailureReason.identityMismatch);
+      expect(d.connected, isFalse);
+    });
+    test('connect.rejects-identity-read-failure-and-cleans', () async {
+      final p = _P(withIdentity: true);
+      final d = _D(readError: StateError('read failed'));
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: d,
+        resolver: BleDeviceProfileResolver([p]),
+      );
+
+      await expectLater(s.connect(), throwsA(isA<BleDeviceSessionException>()));
+
+      expect(s.failureReason, BleDeviceSessionFailureReason.identityReadFailed);
+      expect(d.connected, isFalse);
     });
     test('connection.link-loss-reports-terminal-snapshot', () async {
       final p = _P();
@@ -193,10 +286,31 @@ class _NoopFrameEncoder implements BleSignalFrameEncoder {
 }
 
 class _D implements BlePlatformDevice {
-  _D({this.service = 'S', List<int> readValue = const [], this.discoverError})
-    : c = _C(readValue);
+  _D({
+    this.service = 'S',
+    this.characteristicUuid = 'C',
+    List<int> readValue = const [],
+    this.readError,
+    this.discoverError,
+    this.connectError,
+    BlePlatformCharacteristicProperties? properties,
+  }) : c = _C(
+         readValue,
+         uuid: characteristicUuid,
+         properties:
+             properties ??
+             const BlePlatformCharacteristicProperties(
+               writeWithoutResponse: true,
+               read: true,
+               notify: false,
+             ),
+         readError: readError,
+       );
   final String service;
+  final String characteristicUuid;
+  final Object? readError;
   final Object? discoverError;
+  final Object? connectError;
   bool connected = false;
   var connectCalls = 0;
   final _C c;
@@ -211,6 +325,7 @@ class _D implements BlePlatformDevice {
     required Duration timeout,
   }) async {
     connectCalls++;
+    if (connectError case final Object error) throw error;
     connected = true;
   }
 
@@ -241,21 +356,30 @@ class _S implements BlePlatformService {
 }
 
 class _C implements BlePlatformCharacteristic {
-  _C(this.value);
+  _C(
+    this.value, {
+    required this.uuid,
+    this.properties = const BlePlatformCharacteristicProperties(
+      writeWithoutResponse: true,
+      read: true,
+      notify: false,
+    ),
+    this.readError,
+  });
   final List<int> value;
+  final Object? readError;
   @override
-  String get uuid => 'C';
+  final String uuid;
   @override
-  BlePlatformCharacteristicProperties get properties =>
-      const BlePlatformCharacteristicProperties(
-        writeWithoutResponse: true,
-        read: true,
-        notify: false,
-      );
+  final BlePlatformCharacteristicProperties properties;
   @override
   Stream<List<int>> get lastValueStream => const Stream.empty();
   @override
-  Future<List<int>> read() async => value;
+  Future<List<int>> read() async {
+    if (readError case final Object error) throw error;
+    return value;
+  }
+
   @override
   Future<void> setNotifyValue(bool e) async {}
   @override

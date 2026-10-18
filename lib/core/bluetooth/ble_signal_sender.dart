@@ -59,6 +59,10 @@ class BleSignalSender {
   /// Whether normal user-scoped signal output may be produced.
   bool get isSessionOutputEnabled => _sessionOutputEnabled;
 
+  /// Whether this sender translates [DeviceSignal] through a confirmed device
+  /// profile instead of using the legacy OMAO-ONE protocol directly.
+  bool get isProfileAware => _outputEncoder != null;
+
   /// Reopens normal signal output for a newly initialized account session.
   void activateSessionOutput({int? sessionGeneration}) {
     _sessionOutputEnabled = true;
@@ -244,6 +248,18 @@ class BleSignalSender {
   Future<bool> terminateSessionOutput() async {
     _sessionOutputEnabled = false;
     _sessionGeneration = null;
+    return _stopAndSendSafetyStop();
+  }
+
+  /// Stops scheduled normal output and queues one zero-strength packet.
+  ///
+  /// Unlike [terminateSessionOutput], this keeps the account output gate open
+  /// so a newly granted output lease can start after the safety write. The
+  /// caller is responsible for not submitting normal output until this future
+  /// completes successfully.
+  Future<bool> stopAndSendSafetyStop() => _stopAndSendSafetyStop();
+
+  Future<bool> _stopAndSendSafetyStop() async {
     _timer?.cancel();
     _timer = null;
     _currentSignal = null;

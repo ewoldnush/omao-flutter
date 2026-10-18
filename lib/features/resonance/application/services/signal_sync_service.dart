@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
+import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../controller/domain/services/waveform_strength_policy.dart';
 import '../../domain/models/signal_timeline.dart';
@@ -11,6 +12,8 @@ import '../../domain/models/signal_timeline.dart';
 /// Uses 200ms timer to interpolate between keyframes and submit to BLE.
 class SignalSyncService {
   final BleSignalArbitrator _arbitrator;
+  BleOutputLease? _outputLease;
+  bool _requiresOutputLease = false;
   final Duration Function() _getPosition;
 
   Timer? _syncTimer;
@@ -27,6 +30,11 @@ class SignalSyncService {
        _getPosition = getPosition;
 
   bool get isActive => _syncTimer != null;
+
+  void bindOutputLease(BleOutputLease? lease) {
+    _requiresOutputLease = true;
+    _outputLease = lease;
+  }
 
   /// Parse a signal timeline from JSON content.
   SignalTimeline parseTimeline(String jsonContent) {
@@ -46,7 +54,7 @@ class SignalSyncService {
   void pause() {
     _syncTimer?.cancel();
     _syncTimer = null;
-    _arbitrator.releaseSource(SignalSource.resonance);
+    _releaseLegacySourceIfNeeded();
   }
 
   /// Resume syncing.
@@ -61,7 +69,7 @@ class SignalSyncService {
     _syncTimer?.cancel();
     _syncTimer = null;
     _timeline = null;
-    _arbitrator.releaseSource(SignalSource.resonance);
+    _releaseLegacySourceIfNeeded();
   }
 
   /// 设置共鸣模式的强度百分比（0/33/66/100）。
@@ -73,7 +81,7 @@ class SignalSyncService {
     _vibrationPercent = vibrationPercent.clamp(0, 100);
     // 两个滑动条都归零时，立即释放共鸣信号源，确保设备收到停机包。
     if (_swingPercent == 0 && _vibrationPercent == 0) {
-      _arbitrator.releaseSource(SignalSource.resonance);
+      _releaseLegacySourceIfNeeded();
     }
   }
 
@@ -103,13 +111,32 @@ class SignalSyncService {
 
     if (swing == 0 && vibration == 0) return;
 
-    _arbitrator.submitSignal(
-      BleSignal(
-        swing: swing,
-        vibration: vibration,
-        source: SignalSource.resonance,
-      ),
-    );
+    final lease = _outputLease;
+    if (lease != null) {
+      _arbitrator.submit(
+        lease,
+        DeviceSignal(
+          levels: {
+            DeviceSignalOutput.swing: swing,
+            DeviceSignalOutput.vibration: vibration,
+          },
+        ),
+      );
+    } else if (!_requiresOutputLease) {
+      _arbitrator.submitSignal(
+        BleSignal(
+          swing: swing,
+          vibration: vibration,
+          source: SignalSource.resonance,
+        ),
+      );
+    }
+  }
+
+  void _releaseLegacySourceIfNeeded() {
+    if (!_requiresOutputLease) {
+      _arbitrator.releaseSource(SignalSource.resonance);
+    }
   }
 
   int _applyIntensity({required int rawValue, required int intensityPercent}) {

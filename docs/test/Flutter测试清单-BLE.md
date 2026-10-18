@@ -25,6 +25,31 @@
 | `story-exclusive-control.rejects-other-sources-before-first-story-packet` | 剧情进入独占到 Unity 首包到达前，预设和同步共鸣的遗留信号均不得恢复输出 | 单元 / 仲裁器 | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `authorized-source.rejects-unexpected-higher-source` | 已由协调器授权预设或同步来源后，未获当前授权的其他来源不能抢占；切换授权会先发送停止信号 | 单元 / 仲裁器 | ✅ | 同上 |
 | `unauthorized-source.cannot-start-output-before-authorization` | 协调器尚未授权时，任何普通来源的信号均被拒绝，不启动发送器或产生输出 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.handoff-stops-before-granting-the-next-owner` | 新 owner 申请输出时，旧 lease 必须立即失效；全零安全包成功写入后才签发新 lease，旧 lease 不得继续提交信号 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.connection-loss-invalidates-previous-owner` | 连接断开后必须废弃全部 lease；旧 lease 即使持有引用也不得在后续提交中恢复输出 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.rejects-legacy-source-that-does-not-match-owner` | lease 迁移期间仅允许与当前 owner 相同的受限兼容来源提交；预设、共振等其他遗留来源不能绕过 lease 抢占 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.acquire.rejects-when-session-output-is-inactive` | 账户输出门禁未开启时，申请 lease 必须以稳定原因拒绝，且不得留下活动 lease | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.acquire.rejects-when-link-is-not-ready` | Session 输出已开启但物理链路未 ready 时，申请 lease 必须拒绝，不得授权离线输出 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.handoff.rejects-new-owner-when-safety-stop-fails` | 已有 owner 切换时全零安全停止写入失败，必须拒绝新 owner 并清除旧 lease/兼容授权 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.submit.rejects-invalid-and-not-ready-states` | 被替代的 lease 及链路失去 ready 后的当前 lease 都不得提交输出，并返回对应拒绝原因 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.release.is-idempotent-after-another-handoff` | 旧 owner 在已被后续 handoff 取代后再次 release，必须幂等返回 alreadyInvalid，不能停止新 owner | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.release.reports-safety-stop-failure-and-keeps-lease-invalid` | release 的安全停止失败必须显式返回失败，但 lease 已立即失效，后续 submit 仍被拒绝 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.stop-all-without-link-clears-ownership-without-write` | 物理链路已消失时关闭全部输出必须清除 owner/lease 而不尝试写入安全包 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.submit.buffers-latest-signal-while-sender-is-running` | Sender 已运行时，新 lease 信号仅覆盖为最新值并返回 buffered，不创建并行发送 | 单元 / 仲裁器 + Sender | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.acquire.reuses-same-owner-without-an-extra-safety-stop` | owner 与独占属性未变化时重复申请必须复用原 lease，不额外写入全零安全包 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.submit.rejects-after-session-termination` | 账户控制会话结束后，曾获准的 lease 必须以 sessionOutputInactive 被拒绝 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.events.publish-grant-and-release-lifecycle` | 仲裁器必须在授权与释放后发布可订阅的生命周期事件，事件仅用于诊断而不构成授权 | 单元 / 仲裁器 | ✅ | 同上 |
+| `signal.policy.preset-stops-and-clears-resonance` | 策略决定进入预设时停止并清零共振，保留预设控制上下文 | 单元 / 纯业务规则 | ✅ | `test/features/resonance/application/signal_arbitration_policy_test.dart` |
+| `signal.policy.story-is-exclusive-and-clears-normal-controls` | 策略决定进入剧情时建立独占并要求停止、清零全部普通控制 | 单元 / 纯业务规则 | ✅ | 同上 |
+| `signal.policy-rejects-normal-switch-during-story` | 剧情独占期间策略拒绝预设/共振等普通模式切换 | 单元 / 纯业务规则 | ✅ | 同上 |
+| `resonance.signal-control-coordinator.handoff.applies-business-stop-before-lease-is-issued` | 模式切换进入 BLE 安全停止屏障前，必须先同步停止/清理旧业务状态，并解除三个生产者的 lease 绑定 | 单元 / 业务协调器 | ✅ | `test/features/resonance/application/signal_control_coordinator_test.dart` |
+| `resonance.signal-control-coordinator.handoff.replaces-old-lease-and-only-binds-the-new-producer` | 新模式申请 lease 时，旧 lease 经安全停止后失效；仅新模式生产者取得新 lease | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
+| `resonance.signal-control-coordinator.off.revokes-current-output-through-safety-stop` | 关闭输出必须解除全部生产者绑定、废弃当前 lease，并经仲裁器写入全零安全停止包 | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
+| `resonance.signal-control-coordinator.rejects-inactive-session-without-business-side-effects` | 控制会话未开启时，Coordinator 必须拒绝意图且不停止、清零或改写任一生产者绑定 | 单元 / 业务协调器 | ✅ | 同上 |
+| `resonance.signal-control-coordinator.maps-unavailable-link-to-connection-failure` | 业务 handoff 已同步执行但 BLE 链路未 ready 时，结果必须映射为 connectionUnavailable，且不得绑定新 owner | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
+| `resonance.signal-control-coordinator.maps-safety-stop-failure-without-binding-new-owner` | 切换中的安全停止失败必须映射为 safetyStopFailed，目标生产者不得获得 lease | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
+| `resonance.signal-control-coordinator.story-binds-exclusive-lease-only-to-story-producer` | 剧情意图必须停止/清零普通控制，并仅向剧情生产者绑定独占 lease | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
+| `resonance.signal-control-coordinator.newer-off-intent-supersedes-pending-mode-handoff` | 安全停止等待中收到更新的关闭意图时，旧模式切换必须返回 superseded，且不得迟到绑定目标生产者 | 单元 / 业务协调器 + 可控 transport fake | ✅ | 同上 |
 | `controller.mode.resonance-leaves-controller-defaults-and-intensities-off` | 当前为同步共鸣时进入控制器，两个频道仍显示各自默认选中波形，但摇摆、震动强度均为 0，不启动预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `controller.screen.strength-change-activates-preset-mode` | 当前为同步共鸣时，在控制器页打开任一电机强度，必须停止同步、清零同步强度，并切换为预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `resonance.player.preset-strength-change-activates-preset-mode` | 当前为同步共鸣时，在共鸣页切到预设并打开任一电机强度，必须停止同步、清零同步强度，并使用全局已选预设输出 | Provider / 状态机 | ✅ | 同上 |
@@ -142,6 +167,16 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.connection.profile-session.link-loss-clears-ready-output-path` | 新 Session ready 后发生底层断链时，Manager 必须投影为 disconnected、清除 active Profile，并拒绝后续 Profile 输出 | Connection manager + controllable fake platform BLE + custom Profile | ✅ | 同上 |
 | `core.bluetooth.connection.profile-session.disconnect-closes-session-and-rejects-output` | Manager 主动断开新 Session 时必须关闭 Session、断开底层设备、清空 active session，并拒绝迟到的 Profile 输出 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
 | `core.bluetooth.connection.profile-session.incompatible-device-cleans-manager-state` | 连接后缺少 Profile 所需 GATT 结构时，Manager 必须透出失败、断开底层设备、清空 active session/Profile 并拒绝后续 Profile 输出 | Connection manager + incompatible fake platform BLE + custom Profile | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.rejects-unavailable-candidate` | Feature 交回已失效或不属于当前发现轮次的候选时，Manager 必须返回 `candidateUnavailable`，且不得发起平台连接 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.confirms-profile-and-returns-session` | 候选经扫描缓存、GATT 确认后，Manager 必须返回结构化成功结果（候选、设备、sessionId），保存确认 Profile 并进入 ready | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.maps-structural-rejection` | 必需 GATT 服务缺失时，Manager 必须将 Session 的结构校验失败映射为 `incompatibleDevice`，并保持不可写、已断开状态 | Connection manager + fake discovery source/profile + incompatible fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.maps-identity-rejection` | 身份特征读取值不匹配时，Manager 必须映射为 `identityVerificationFailed`，不得以 Profile 或 UUID 细节泄漏给 Feature | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.maps-gatt-discovery-failure` | GATT 服务发现失败时，Manager 必须返回 `gattDiscoveryFailed`，并完成 Session/物理链路清理 | Connection manager + fake discovery source/profile + failing fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.maps-ambiguous-profile` | 多个候选 Profile 均通过确认时，Manager 必须返回 `ambiguousProfile`，不能按注册顺序任选一个 | Connection manager + fake discovery source/two profiles + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.maps-link-failure` | 物理建链失败时，Manager 必须返回 `linkFailed`，不抛出供 Feature 解析的底层异常 | Connection manager + fake discovery source/profile + failing fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.cancellation-returns-cancelled` | Feature 撤销仍在进行的候选建链时，Manager 必须停止该次 Session、清理物理链路并返回 `cancelled`；不得由迟到成功结果重新进入 ready | Connection manager + controllable fake discovery source/platform BLE | ⬜ | 同上 |
+| `core.bluetooth.connection.candidate-connect.maps-operation-failure` | Session 产生未被其他稳定分类覆盖的运行期失败时，Manager 必须返回 `operationFailed` 并清空不可写会话；不得向 Feature 泄漏异常文本 | Connection manager + failing fake session/platform BLE | ⬜ | 同上 |
+| `core.bluetooth.connection.candidate-connect.applies-request-reconnect-policy` | `BleConnectionRequest.whileRequestIsActive` 在 Profile Session 意外断链后才允许恢复；`none`、主动断开或请求撤销时不得重连 | Connection manager + controllable fake platform BLE + fake clock | ⬜ | 同上 |
 | `core.bluetooth.connection.signal-recovery.requires-user-intent` | 初始未连接且不存在本次进程内的用户连接意图时，信号恢复检查必须返回 `false`，不得调用平台 `connect` 或自行开始重连 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.disconnect-notice.shows-on-flutter-surfaces` | BLE 状态由 `ready` 跃迁至 `disconnected` 时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次“蓝牙已断开”，不依赖控制器页是否已挂载 | Widget + fake BLE manager | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
 | `core.bluetooth.disconnect-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一断开跃迁，根级 Flutter 提示不得创建；Unity 内提示由原生/Unity 层负责 | Widget + fake BLE manager + Unity 可见状态 | ✅ | 同上 |
@@ -186,13 +221,18 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.gatt-session.disconnect.invalidates-operations` | 底层断链后 session 必须失效，后续 read/write/subscribe 不得继续操作旧 GATT 句柄 | Core service + fake platform device | ⬜ | 同上 |
 | `core.bluetooth.gatt-session.failure.propagates-without-profile-decision` | 服务发现、读写或订阅失败必须原样透出；session 不得自行选择 Profile 或将协议不兼容解释为业务结果 | Core service + failing fake platform device | ⬜ | 同上 |
 | `core.bluetooth.device-session.connect.confirms-required-gatt-profile` | 连接后必须发现 GATT、校验候选 Profile 的 required 服务与特征，并仅在唯一兼容时进入 ready、保存确认 Profile | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
-| `core.bluetooth.device-session.connect.rejects-missing-required-gatt-and-cleans` | 缺少必需 GATT 结构时不得建立会话；必须关闭 GATT、断开物理链路并发布失败状态 | Core service + fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.rejects-missing-required-gatt-and-cleans` | 缺少必需 GATT 结构时不得建立会话；必须关闭 GATT、断开物理链路并以 `missingRequiredService` 发布失败状态 | Core service + fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.rejects-missing-required-characteristic-and-cleans` | 必需服务存在但必需 characteristic 缺失时，Session 必须以 `missingRequiredCharacteristic` 失败并断开清理，不能误报为服务缺失 | Core service + fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.rejects-missing-required-access-and-cleans` | 必需 characteristic 存在但缺少声明的 read/write/notify 权限时，Session 必须以 `missingRequiredAccess` 失败并断开清理，不能建立可写会话 | Core service + fake platform device | ✅ | 同上 |
 | `core.bluetooth.device-session.close.disconnects-and-clears-profile` | 主动关闭会话必须断开设备、清空已确认 Profile，并使 Session 进入 closed | Core service + fake platform device | ✅ | 同上 |
 | `core.bluetooth.device-session.connect.confirms-identity-read-expectation` | GATT 结构兼容后必须读取 Profile 声明的身份特征值；只有完全匹配时才能确认并进入 ready | Core service + fake platform device | ✅ | 同上 |
 | `core.bluetooth.device-session.connect.rejects-ambiguous-profiles-and-cleans` | 多个候选通过相同 GATT/身份校验时必须拒绝歧义并断开清理，不能按候选顺序静默选择 | Core service + fake platform device | ✅ | 同上 |
 | `core.bluetooth.device-session.connect.rejects-after-session-closed` | 已关闭的 Session 不得重新建立连接或复用旧会话资源，必须明确失败 | Core service + fake platform device | ✅ | 同上 |
 | `core.bluetooth.device-session.state-stream.emits-connection-snapshot` | 建链过程中必须依次发布 connecting、ready 快照；ready 快照携带已确认 Profile，供上层根据结构化状态而非异常文本编排后续动作 | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.operation-failure-reports-structured-reason` | 连接、服务发现或读取发生非型号类异常时，Session 必须发布 failed 快照及 `operationFailed`，并清理连接资源 | Core service + failing fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.gatt-discovery-failure-reports-structured-reason` | 服务发现失败时，Session 必须发布 `failed(gattDiscoveryFailed)`，并清理连接资源 | Core service + failing fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.link-failure-reports-structured-reason` | 物理建链失败时，Session 必须发布 `failed(linkFailed)`，且不得遗留已连接状态或 GATT 会话 | Core service + failing fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.rejects-identity-mismatch-and-cleans` | GATT 结构兼容但身份读取值与 Profile 期望不符时，Session 必须以 `identityMismatch` 失败并断开清理 | Core service + fake platform device | ✅ | 同上 |
+| `core.bluetooth.device-session.connect.rejects-identity-read-failure-and-cleans` | 身份特征读取失败时，Session 必须以 `identityReadFailed` 失败并断开清理；不能错误归类为不兼容型号 | Core service + failing fake platform device | ✅ | 同上 |
 | `core.bluetooth.device-session.connection.link-loss-reports-terminal-snapshot` | ready 后底层链路意外断开时，Session 必须清理并发布 failed 快照及 `linkLost`；不在 Session 内自行重连 | Core service + controllable fake platform device | ✅ | 同上 |
 | `core.bluetooth.device-session.connect.ready-reuses-confirmed-profile` | 已 ready 的 Session 重复 connect 必须直接复用已确认 Profile，不得再次调用底层 connect 或重新发现 GATT | Core service + recording fake platform device | ✅ | 同上 |
 | `core.bluetooth.connection.device-info.reads-notifies-and-merges` | 设备信息特征的首次读取和后续通知正确解析电量、名称、档位、模式、剩余时间和控制源，并以增量合并形式发布 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
@@ -238,11 +278,11 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.device-profile.resolver.advertisement-candidates-defer-characteristic-validation` | 扫描阶段只按名称、厂商数据和广播服务保留候选 Profile；带 `readExpectations` 的型号在尚未连接读取特征时不得被直接解析成功，避免扫描层伪造型号确认 | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.resolver.distinguishes-required-and-optional-services` | 必需服务缺失必须拒绝 Profile；可选服务存在与缺失都应确认同一 Profile，但解析详情必须分别报告可用与缺失集合；同一 UUID 不得同时被声明为必需和可选 | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.resolver.selects-first-fully-matching-profile-in-configuration-order` | 多个 Profile 同时完整匹配同一设备时，resolver 必须稳定选择配置列表中的第一项；注册顺序是当前唯一的歧义消解规则 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.advertisement-ignores-gatt-requirements` | 广告阶段解析只评估名称及声明的广播证据；缺少广播 Service UUID、必需特征或特征读取值时仍可产生候选，不能提前按 GATT 要求拒绝 | Domain | ⬜ | 同上 |
-| `core.bluetooth.device-profile.resolver.gatt-validation.rejects-missing-required-structure` | 连接后 GATT 校验必须拒绝缺失的必需 Service、必需 Characteristic 或所需 read/write/notify 属性，并报告不兼容原因 | Domain | ⬜ | 同上 |
-| `core.bluetooth.device-profile.resolver.identity-validation.matches-read-expectations` | 仅在 GATT 结构兼容后才读取并校验型号特征值；读取值必须完整匹配才能确认具体 Profile | Domain | ⬜ | 同上 |
-| `core.bluetooth.device-profile.resolver.gatt-validation.reports-optional-service-branches` | 可选 Service 的存在与缺失必须在 GATT 校验结果中分别报告，且两者都不影响同一 Profile 的兼容结论 | Domain | ⬜ | 同上 |
-| `core.bluetooth.device-profile.resolver.confirmation.rejects-ambiguous-profiles` | 多个候选 Profile 在 GATT 及型号值校验后仍同时匹配时，resolver 必须报告歧义，不能再依赖配置注册顺序静默选择第一个 | Domain | ⬜ | 同上 |
+| `core.bluetooth.device-profile.resolver.advertisement-ignores-gatt-requirements` | 广告阶段解析只评估名称及声明的广播证据；缺少广播 Service UUID、必需特征或特征读取值时仍可产生候选，不能提前按 GATT 要求拒绝 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.resolver.gatt-validation.rejects-missing-required-structure` | 连接后 GATT 校验必须拒绝缺失的必需 Service、必需 Characteristic 或所需 read/write/notify 属性，并以稳定类型报告不兼容原因 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.resolver.identity-validation.matches-read-expectations` | 仅在 GATT 结构兼容后才读取并校验型号特征值；读取值必须完整匹配才能确认具体 Profile | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.resolver.gatt-validation.reports-optional-service-branches` | 可选 Service 的存在与缺失必须在 GATT 校验结果中分别报告，且两者都不影响同一 Profile 的兼容结论 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.resolver.confirmation.rejects-ambiguous-profiles` | 多个候选 Profile 在 GATT 及型号值校验后仍同时匹配时，resolver 必须报告歧义，不能再依赖配置注册顺序静默选择第一个 | Domain | ✅ | 同上 |
 | `core.bluetooth.mio-profile-configuration.maps-documented-services-and-characteristics` | OMAO-MIO 配置必须映射协议表中的关键服务与特征：`F222` 为震动类型、`F320` 为可写控制特征、`F241` 为剩余时间和 `F260` 的读写通知属性 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
 | `core.bluetooth.mio-profile-configuration.uses-model-number-for-identification-not-legacy-vibration-type` | OMAO-MIO 必须通过 `2A24 = SL261CLWWST` 校验型号，声明协议要求的服务集合；不得把旧型号的 `F221` 误识别为该设备的震动类型；只读 `F220` 不能作为通知端点，控制特征 `F320` 的 notify 属性才可构成信号通知端点 | Domain | ✅ | 同上 |
 | `core.bluetooth.mio-profile-configuration.covers-complete-documented-gatt-contract` | 必须逐项校验《蓝牙协议260923》定义的 180A、180F、1800、F000、F001、F004、F005、F006 服务下全部角色、特征 UUID 与 read/notify/write 属性，防止未抽查的设备信息、出厂校验、待机设置或重置特征发生漂移 | Domain | ✅ | 同上 |

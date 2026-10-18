@@ -36,6 +36,48 @@ enum BleConnectionState {
 
 enum BleDisconnectReason { userDisconnect, linkLost, recoveryReset, dispose }
 
+enum BleReconnectPolicy { none, whileRequestIsActive }
+
+class BleConnectionRequest {
+  const BleConnectionRequest({this.reconnectPolicy = BleReconnectPolicy.none});
+
+  final BleReconnectPolicy reconnectPolicy;
+}
+
+sealed class BleConnectionResult {
+  const BleConnectionResult({required this.candidate});
+
+  final BleDeviceCandidate candidate;
+}
+
+class BleConnectionSucceeded extends BleConnectionResult {
+  const BleConnectionSucceeded({
+    required super.candidate,
+    required this.device,
+    required this.sessionId,
+  });
+
+  final BleDevice device;
+  final int sessionId;
+}
+
+class BleConnectionFailed extends BleConnectionResult {
+  const BleConnectionFailed({required super.candidate, required this.reason});
+
+  final BleConnectionFailureReason reason;
+}
+
+enum BleConnectionFailureReason {
+  candidateUnavailable,
+  cancelled,
+  linkFailed,
+  gattDiscoveryFailed,
+  incompatibleDevice,
+  identityVerificationFailed,
+  ambiguousProfile,
+  operationFailed,
+}
+
 class BleScanException implements Exception {
   const BleScanException(this.message);
 
@@ -221,6 +263,80 @@ class BleConnectionManager
   /// Cached discovery records intentionally remain available until a new
   /// discovery begins, so a selected candidate can be connected afterwards.
   Future<void> stopDiscovery() => _discoveryService.stop();
+
+  /// Connects a feature-selected candidate through the profile-confirming
+  /// session path and returns an operation-specific result.
+  ///
+  /// Expected connection failures are represented by [BleConnectionFailed],
+  /// so feature code never has to parse an exception or inspect GATT state.
+  /// The current implementation accepts the request as the explicit origin of
+  /// a connection attempt; automatic recovery for profile sessions is added
+  /// separately from this one-shot operation result.
+  Future<BleConnectionResult> connectCandidate(
+    BleDeviceCandidate candidate,
+    BleConnectionRequest request,
+  ) async {
+    final discovered = _discoveredDevices[candidate.device.id];
+    if (discovered == null) {
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.candidateUnavailable,
+      );
+    }
+
+    await stopDiscovery();
+    try {
+      await connectDiscoveredDevice(discovered);
+      final device = _currentDevice;
+      if (device == null) {
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.cancelled,
+        );
+      }
+      return BleConnectionSucceeded(
+        candidate: candidate,
+        device: device,
+        sessionId: _connectionSessionId,
+      );
+    } on BleDeviceSessionException catch (error) {
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: _mapSessionFailureReason(error.reason),
+      );
+    } on GattCommandCancelled {
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.cancelled,
+      );
+    } catch (_) {
+      rethrow;
+    }
+  }
+
+  BleConnectionFailureReason _mapSessionFailureReason(
+    BleDeviceSessionFailureReason reason,
+  ) => switch (reason) {
+    BleDeviceSessionFailureReason.missingRequiredService ||
+    BleDeviceSessionFailureReason.missingRequiredCharacteristic ||
+    BleDeviceSessionFailureReason.missingRequiredAccess ||
+    BleDeviceSessionFailureReason
+        .incompatibleProfile => BleConnectionFailureReason.incompatibleDevice,
+    BleDeviceSessionFailureReason.identityReadFailed ||
+    BleDeviceSessionFailureReason.identityMismatch =>
+      BleConnectionFailureReason.identityVerificationFailed,
+    BleDeviceSessionFailureReason.ambiguousProfile =>
+      BleConnectionFailureReason.ambiguousProfile,
+    BleDeviceSessionFailureReason.linkFailed ||
+    BleDeviceSessionFailureReason
+        .linkLost => BleConnectionFailureReason.linkFailed,
+    BleDeviceSessionFailureReason.gattDiscoveryFailed =>
+      BleConnectionFailureReason.gattDiscoveryFailed,
+    BleDeviceSessionFailureReason.cancelled =>
+      BleConnectionFailureReason.cancelled,
+    BleDeviceSessionFailureReason.operationFailed =>
+      BleConnectionFailureReason.operationFailed,
+  };
 
   // /// 扫描附近的 OMAO 设备
   // Stream<List<BleDevice>> scanDevices({

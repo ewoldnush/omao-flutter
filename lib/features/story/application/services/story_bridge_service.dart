@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
+import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/unity_message.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -64,6 +65,7 @@ class StoryBridgeService {
   final Future<void> Function() _initUnityEngine;
   final StoryRepository _storyRepository;
   final BleSignalArbitrator _signalArbitrator;
+  BleOutputLease? _outputLease;
   final Future<void> Function()? _pauseResonancePlayback;
   final Future<void> Function()? _enterStoryControl;
   final void Function()? _exitStoryControl;
@@ -87,6 +89,10 @@ class StoryBridgeService {
   bool get bluetoothEnabled => _bluetoothEnabled;
   String? get lastAnimationState => _lastAnimationState;
   int get unityVisitCount => _unityVisitCount;
+
+  void bindOutputLease(BleOutputLease? lease) {
+    _outputLease = lease;
+  }
 
   /// 每次 Flutter 侧显示 Unity 容器时递增，便于区分同一次测试中的第几次进入。
   void onUnitySurfaceShown() {
@@ -845,15 +851,30 @@ class StoryBridgeService {
       'ts=${DateTime.now().toIso8601String()}',
     );
 
-    _signalArbitrator.submitSignal(
-      BleSignal(
-        swing: swing.clamp(0, 100),
-        vibration: vibration.clamp(0, 100),
-        source: SignalSource.story,
-        durationMs: durationMs,
-        delayMs: delayMs,
-      ),
-    );
+    final lease = _outputLease;
+    if (lease != null) {
+      _signalArbitrator.submit(
+        lease,
+        DeviceSignal(
+          levels: {
+            DeviceSignalOutput.swing: swing.clamp(0, 100),
+            DeviceSignalOutput.vibration: vibration.clamp(0, 100),
+          },
+          durationMs: durationMs,
+          delayMs: delayMs,
+        ),
+      );
+    } else {
+      _signalArbitrator.submitSignal(
+        BleSignal(
+          swing: swing.clamp(0, 100),
+          vibration: vibration.clamp(0, 100),
+          source: SignalSource.story,
+          durationMs: durationMs,
+          delayMs: delayMs,
+        ),
+      );
+    }
   }
 
   Future<void> _handleSectionComplete(Map<String, dynamic> data) async {

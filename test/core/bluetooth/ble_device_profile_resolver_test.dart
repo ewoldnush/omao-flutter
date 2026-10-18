@@ -230,11 +230,37 @@ void main() {
 
     test('gatt-validation.rejects-missing-required-structure', () {
       final profile = _profileForGatt();
-      final result = BleDeviceProfileResolver([
+      final resolver = BleDeviceProfileResolver([profile]);
+      final missingStructure = resolver.validateGattStructure(
         profile,
-      ]).validateGattStructure(profile, BleGattFacts());
-      expect(result.isCompatible, isFalse);
-      expect(result.failureReasons, isNotEmpty);
+        BleGattFacts(),
+      );
+      expect(missingStructure.isCompatible, isFalse);
+      expect(
+        missingStructure.failureKinds,
+        containsAll(<BleGattValidationFailureKind>[
+          BleGattValidationFailureKind.missingRequiredService,
+          BleGattValidationFailureKind.missingRequiredCharacteristic,
+        ]),
+      );
+
+      final missingAccess = resolver.validateGattStructure(
+        profile,
+        BleGattFacts(
+          serviceUuids: ['S'],
+          characteristics: [
+            BleGattCharacteristicFact(
+              serviceUuid: 'S',
+              characteristicUuid: 'W',
+              access: {BleGattAccess.read},
+            ),
+          ],
+        ),
+      );
+      expect(
+        missingAccess.failureKinds,
+        contains(BleGattValidationFailureKind.missingRequiredAccess),
+      );
     });
 
     test('identity-validation.matches-read-expectations', () {

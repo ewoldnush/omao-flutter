@@ -10,6 +10,15 @@ import 'ble_platform_adapter.dart';
 enum BleDeviceSessionState { idle, connecting, ready, failed, closed }
 
 enum BleDeviceSessionFailureReason {
+  linkFailed,
+  gattDiscoveryFailed,
+  missingRequiredService,
+  missingRequiredCharacteristic,
+  missingRequiredAccess,
+  identityReadFailed,
+  identityMismatch,
+  ambiguousProfile,
+  cancelled,
   incompatibleProfile,
   linkLost,
   operationFailed,
@@ -30,8 +39,13 @@ class BleDeviceSessionSnapshot {
 }
 
 class BleDeviceSessionException implements Exception {
-  const BleDeviceSessionException(this.message);
+  const BleDeviceSessionException(
+    this.message, {
+    this.reason = BleDeviceSessionFailureReason.operationFailed,
+  });
+
   final String message;
+  final BleDeviceSessionFailureReason reason;
   @override
   String toString() => message;
 }
@@ -76,10 +90,17 @@ class BleDeviceSession {
     }
     _transition(BleDeviceSessionState.connecting);
     try {
-      await _device.connect(
-        autoConnect: false,
-        timeout: const Duration(seconds: 15),
-      );
+      try {
+        await _device.connect(
+          autoConnect: false,
+          timeout: const Duration(seconds: 15),
+        );
+      } catch (_) {
+        throw const BleDeviceSessionException(
+          'Could not establish a BLE link',
+          reason: BleDeviceSessionFailureReason.linkFailed,
+        );
+      }
       _connectionSubscription ??= _device.connectionState.listen((connected) {
         if (!connected &&
             !_cleaningUp &&
@@ -97,17 +118,44 @@ class BleDeviceSession {
         device: _device,
       );
       _gattSession = gatt;
-      final facts = await gatt.discover();
-      final structural =
-          _discoveredDevice.candidateProfiles
-              .where(
-                (profile) =>
-                    _resolver
-                        .validateGattStructure(profile, facts)
-                        .isCompatible,
-              )
-              .toList();
+      late final BleGattFacts facts;
+      try {
+        facts = await gatt.discover();
+      } catch (_) {
+        throw const BleDeviceSessionException(
+          'Could not discover the GATT table',
+          reason: BleDeviceSessionFailureReason.gattDiscoveryFailed,
+        );
+      }
+      final validations = _discoveredDevice.candidateProfiles
+          .map((profile) => _resolver.validateGattStructure(profile, facts))
+          .toList(growable: false);
+      final structural = validations
+          .where((validation) => validation.isCompatible)
+          .map((validation) => validation.profile)
+          .toList(growable: false);
+      if (structural.isEmpty) {
+        throw BleDeviceSessionException(
+          'No candidate profile has compatible GATT structure',
+          reason: _structuralFailureReason(validations),
+        );
+      }
       final values = await _readIdentityValues(gatt, facts, structural);
+      final identityMatches = structural
+          .where((profile) => _resolver.validateIdentity(profile, values))
+          .toList(growable: false);
+      if (identityMatches.isEmpty) {
+        throw const BleDeviceSessionException(
+          'No candidate profile passed identity verification',
+          reason: BleDeviceSessionFailureReason.identityMismatch,
+        );
+      }
+      if (identityMatches.length > 1) {
+        throw const BleDeviceSessionException(
+          'Multiple candidate profiles passed identity verification',
+          reason: BleDeviceSessionFailureReason.ambiguousProfile,
+        );
+      }
       final profile = _resolver.confirmUnique(
         candidates: structural,
         facts: facts,
@@ -115,7 +163,8 @@ class BleDeviceSession {
       );
       if (profile == null) {
         throw const BleDeviceSessionException(
-          'Device profile is incompatible or ambiguous',
+          'No unique device profile was confirmed',
+          reason: BleDeviceSessionFailureReason.operationFailed,
         );
       }
       _confirmedProfile = profile;
@@ -126,7 +175,7 @@ class BleDeviceSession {
         failed: true,
         reason:
             error is BleDeviceSessionException
-                ? BleDeviceSessionFailureReason.incompatibleProfile
+                ? error.reason
                 : BleDeviceSessionFailureReason.operationFailed,
       );
       rethrow;
@@ -156,17 +205,42 @@ class BleDeviceSession {
               .toList();
       if (matches.length != 1) continue;
       final fact = matches.single;
-      values[uuid] = await gatt.read(
-        BleGattCharacteristicRef(
-          serviceUuid: fact.serviceUuid,
-          characteristicUuid: fact.characteristicUuid,
-        ),
-      );
+      try {
+        values[uuid] = await gatt.read(
+          BleGattCharacteristicRef(
+            serviceUuid: fact.serviceUuid,
+            characteristicUuid: fact.characteristicUuid,
+          ),
+        );
+      } catch (_) {
+        throw const BleDeviceSessionException(
+          'Could not read an identity characteristic',
+          reason: BleDeviceSessionFailureReason.identityReadFailed,
+        );
+      }
     }
     return values;
   }
 
   Future<void> close() => _cleanup(failed: false);
+
+  BleDeviceSessionFailureReason _structuralFailureReason(
+    Iterable<BleGattValidationResult> validations,
+  ) {
+    final kinds = validations.expand((validation) => validation.failureKinds);
+    if (kinds.contains(BleGattValidationFailureKind.missingRequiredService)) {
+      return BleDeviceSessionFailureReason.missingRequiredService;
+    }
+    if (kinds.contains(
+      BleGattValidationFailureKind.missingRequiredCharacteristic,
+    )) {
+      return BleDeviceSessionFailureReason.missingRequiredCharacteristic;
+    }
+    if (kinds.contains(BleGattValidationFailureKind.missingRequiredAccess)) {
+      return BleDeviceSessionFailureReason.missingRequiredAccess;
+    }
+    return BleDeviceSessionFailureReason.incompatibleProfile;
+  }
 
   Future<void> _cleanup({
     required bool failed,
