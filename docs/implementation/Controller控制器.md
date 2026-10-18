@@ -697,9 +697,9 @@ FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
 
 #### 1.8.1 自定义波形编辑提交链路
 
-自定义波形的新建、内容编辑和删除不属于常用槽草稿；取消 1.7 的常用槽编辑也不回滚已完成的波形编辑。它们仍必须使用与 1.7.3 相同的写入原则：**所有会影响频道配置快照的波形、关键帧、常用槽和同步状态，在一个用户库写队列任务及一个 SQLite 事务内完成。**
+自定义波形的新建、内容编辑和删除不属于常用槽草稿；在用户在波形编辑页保存/取消时完成实际，后续常用槽编辑也不影响已完成的波形编辑。它们仍必须使用与常用槽的写入原则：**所有会影响频道配置快照的波形、关键帧、常用槽和同步状态，在一个用户库写队列任务及一个 SQLite 事务内完成。**
 
-旧的 `NewWaveformScreen` 不再自行串联“写波形 → 查询槽位 → 入队上传 → 清除 remote pending”这类跨表步骤。页面只维护编辑草稿、提供即时反馈和删除二次确认；最终提交统一进入 `ControllerRepository` 的语义化入口：
+页面只维护编辑草稿、提供即时反馈和删除二次确认；最终提交统一进入 `WaveformMutationCoordinator`。Coordinator 是用户修改的唯一应用层入口：它负责播放保护、调用 Repository 的语义化事务入口、在提交后发布数据版本，并把结果转为稳定的 UI 契约。
 
 ```text
 波形编辑页内存草稿
@@ -709,8 +709,23 @@ FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
     │    （即时反馈；不是最终写入依据）
     │
     ▼
-ControllerRepository.commitCustomWaveformEdit(request)
-或 ControllerRepository.deleteCustomWaveform(request)
+WaveformMutationCoordinator.commitCustomWaveformEdit(request)
+或 WaveformMutationCoordinator.deleteCustomWaveform(request)
+    │
+    ├─ 已有 custom 的编辑/删除：读取既有 waveformId + waveformKey
+    ├─ 新建 custom：没有既有目标，使用空目标 no-op lease
+    ▼
+WaveformPlaybackRegistry.tryAcquireMutationLease(targets)
+    │
+    ├─ 正在实际输出 / 已有重叠 lease
+    │     └─ WaveformMutationOutcome.blocked(waveformPlaying)
+    │        （不调用 Repository、不写库）
+    │
+    └─ 获得 lease
+          │
+          ▼
+ControllerRepository.commitCustomWaveformEdit(...)
+或 ControllerRepository.deleteCustomWaveform(...)
     │
     ▼
 UserDatabaseWriteCoordinator.run(...)
@@ -737,11 +752,19 @@ UserDatabaseWriteCoordinator.run(...)
 事务提交
     │
     ▼
-UI 按结果发布数据版本；WaveformConfigSyncCoordinator 后台发送 outbox
+WaveformMutationCoordinator 发布数据版本
+    │
+    ├─ 发布成功 ──► succeeded(commit result, dataVersion)
+    ├─ 发布失败 ──► committedButUnpublished(commit result)
+    │                 （不得把已提交写入作为可安全重试的失败）
+    └─ finally：释放 mutation lease
+    │
+    ▼
+UI 仅在 succeeded 后标记编辑会话本地优先并后台 flush outbox
 （网络失败只保留 outbox，不回滚本地提交）
 ```
 
-`ControllerRepository` 提供下列最终持久化入口，并逐步取代普通 UI 对 `saveWaveform()`、`deleteWaveform()` 的直接调用：
+`ControllerRepository` 提供下列最终持久化入口，并逐步取代普通 UI 对 `saveWaveform()`、`deleteWaveform()` 的直接调用。只有 `WaveformMutationCoordinator` 调用这些入口；Widget、播放服务和同步服务不得直接调用：
 
 ```text
 commitCustomWaveformEdit(CustomWaveformEditRequest)
@@ -756,11 +779,12 @@ CommitResult
   favoriteSlotLayoutsChanged         // 仅删除引用时可能为 true
 ```
 
-请求模型只承载 UI 草稿和用户意图；不能包含 caller 计算出的 outbox、revision、snapshot 或远端 pending。Repository 从事务内最终数据库状态计算这些数据，避免过期草稿覆盖并发本地写入。
+请求模型只承载 UI 草稿和用户意图；不能包含 caller 计算出的 outbox、revision、snapshot 或远端 pending。Coordinator 从既有目标解析用于保护的稳定身份；Repository 从事务内最终数据库状态计算持久化数据，避免过期草稿覆盖并发本地写入。
 
 **新建和更新规则。**
 
 - 新建 custom 时，Repository 生成 `custom:<UUID v4>`；调用方给出的空/临时 key 不持久化。更新只能保留数据库中原有的 `waveformKey` 与频道，不能通过普通编辑改写身份或跨频道移动。
+- 新建没有“正在播放的既有波形”可保护，Coordinator 取得空目标 lease 后直接进入事务；编辑已有 custom 必须同时使用其 `id` 和 `waveformKey` 取得 mutation lease。若 Registry 报告实际输出冲突，返回 `blocked(waveformPlaying)`，草稿不变且不得进入 Repository。
 - 事务内对候选执行 `WaveformContentValidator(draftCreate | draftUpdate)`；随后将候选与同频道最终集合交给 `WaveformCollectionValidator`。新建或改名 custom 不得与同频道官方或 custom 显示名称冲突，也不得形成正式 `waveformKey` 重复。
 - custom 数量上限为 18：只在**新建**时最终拒绝第 19 条。历史库已经超限时，既有 custom 仍可编辑、删除；不能因一次内容编辑使用户无法修复历史数据。
 - 若被修改的 custom 已被常用槽引用，槽位位置虽然不变，频道快照中的波形内容仍已改变；该频道必须在同一事务内产生新 revision/outbox。未被任何常用槽引用的波形编辑只写波形及关键帧，不产生常用配置上传。
@@ -768,22 +792,24 @@ CommitResult
 **删除规则。**
 
 - 删除入口只接受现存 custom；official 仍只能由 Authority 目录流程修改。事务先取得引用该波形的频道槽位。
+- Coordinator 在删除前先解析该 custom 的稳定身份并取得 mutation lease；播放中的目标或已有重叠修改一律不进入删除事务。删除确认框只是用户授权，不替代该运行时保护。
 - 若有引用，先将其从候选槽位中移除，再用 `FavoriteSlotNormalizer` 规整并以 `FavoriteSlotValidator` 复核。可执行时先应用最终槽位计划，随后删除 keyframe 与 waveform，最后从最终槽位/波形状态生成 snapshot 与 outbox。
 - 若删除会让该频道没有任何有效常用槽位，返回“最少一格无法保证”的可展示失败；整个事务不写入。用户应先添加或替换其他常用波形，不能以删除操作静默留下空频道。
 - 无引用 custom 的删除不触及常用槽或同步状态；只原子删除其关键帧与主记录。
 
 **UI 与同步边界。**
 
-- `NewWaveformScreen` 只做草稿页的即时校验、错误提示、确认对话框和提交状态；它不直接调用 `enqueueLatestLocalUpload()`、`discardRemotePendingAfterLocalEdit()` 或拼接 DAO 写入。
-- Repository 返回成功后，页面对 `changedConfigurationChannels` 调用数据版本发布、标记编辑会话本地优先，并交由 `WaveformConfigSyncCoordinator` 异步 flush。没有配置频道变化时，不刷新配置卡片、不上传。
-- 事务校验或存储失败时，页面保留编辑草稿、展示错误；不得关闭页面或发布数据版本。网络上传失败不属于编辑保存失败，页面可正常返回，durable outbox 留待后续重试。
+- `NewWaveformScreen` 只做草稿页的即时校验、错误提示、确认对话框和提交状态；它不直接读取播放 Notifier、调用 `enqueueLatestLocalUpload()`、`discardRemotePendingAfterLocalEdit()` 或拼接 DAO 写入。
+- `blocked(waveformPlaying)` 映射为“当前波形正在播放，请先停止后再操作”；`rejected` 映射为可恢复业务提示；`failed` 保留草稿并展示存储/未知失败。三者都不得发布数据版本或关闭页面。
+- `succeeded` 才由页面根据 `changedConfigurationChannels` 标记编辑会话本地优先，并交由 `WaveformConfigSyncCoordinator` 异步 flush。没有配置频道变化时，Coordinator 不发布数据版本，页面不刷新配置卡片、不上传。
+- `committedButUnpublished` 表示数据库已写入但读取版本未发布；页面不得重新提交同一草稿，应重新读取配置并提示用户。网络上传失败不属于编辑保存失败，页面可正常返回，durable outbox 留待后续重试。
 
 **实施与测试顺序。**
 
-1. 增加编辑/删除 request、result 模型及 Repository 事务入口；保留旧 CRUD 供迁移和非 UI 内部调用，直到调用点全部替换。
-2. 在 Repository 事务内接入 `WaveformContentValidator`、`WaveformCollectionValidator`、槽位规整/校验及 outbox 写入。
-3. 将 `NewWaveformScreen` 迁移为只调用新入口；提交后按 result 发布刷新与后台上传。
-4. 覆盖新建/更新内容与集合校验、18 条边界、被引用/未引用编辑、引用删除后的槽位压缩、删除最后常用项拒绝、事务写失败回滚、outbox/remote pending 隔离，以及页面成功/失败反馈。
+1. 已完成：建立 `WaveformMutationCoordinator` 的常用槽提交与“提交后发布数据版本”边界；该阶段尚不接入播放 Registry。
+2. 增加 custom 编辑/删除 request、result 模型及 Repository 事务入口；在 Coordinator 接入 `WaveformPlaybackRegistry` 后，再将 `NewWaveformScreen` 迁移为只调用 Coordinator。
+3. 在 Repository 事务内接入 `WaveformContentValidator`、`WaveformCollectionValidator`、槽位规整/校验及 outbox 写入。
+4. 覆盖播放阻塞与 lease 竞争、新建空目标、更新/删除内容与集合校验、18 条边界、被引用/未引用编辑、引用删除后的槽位压缩、删除最后常用项拒绝、事务写失败回滚、outbox/remote pending 隔离，以及页面成功/失败反馈。
 
 <br>
 
@@ -852,7 +878,7 @@ WaveformMutationCoordinator
 <br>
 
 
-### 1.9 使用记录
+### 1.10 使用记录
 
 - 每次频道开始运行时，以“频道 + 波形名称 + 强度档位”创建内存计时器；选中波形或档位变化、强度归零、设备断开时，结束前一段并计算实际持续时间。
 - 强度映射为云端档位 1/2/3（`1–33`、`34–66`、`67–100`）；没有波形或档位为 0 不生成记录。设备型号和序列号优先取当前已连接设备，缺失时使用活动设备绑定。
@@ -862,7 +888,7 @@ WaveformMutationCoordinator
 <br>
 
 
-### 1.10 账号租约
+### 1.11 账号租约
 
 账号登出、账号切换或用户库重开后，旧会话发出的 GET/POST 请求即使稍后返回，也不得继续读取、写入、清理或更新新会话的控制器数据。远端响应只属于发起请求时捕获的 `SessionLease`。
 
@@ -1378,6 +1404,28 @@ success
 - 非成功结果会抛出 `ControllerCatalogInitializationReadBlocked(result)`。该异常携带原始 Result，供上层 Provider/页面判定，不负责产生 UI 文案。
 - 初始化成功后的远程常用配置检查由独立 Launcher/Provider 调用 `WaveformConfigSyncCoordinator.startForInitializedSession()`；初始化 Provider 只公开 Result，不在自身构建函数中执行远程副作用。非 `Succeeded` 时不启动远程检查，协调器也不得反向调用或等待初始化协调器。
 
+#### 2.5.1 波形读取 Provider `waveformsProvider`
+
+`waveformsProvider` 是控制器模块共享的 `AutoDisposeFutureProvider<List<Waveform>>`，实现位于 `controller_providers.dart`。它是“当前用户库中的全部控制器波形”的只读异步视图，不是目录校验器、页面草稿或写入入口。
+
+```text
+waveformConfigDataVersionProvider 变化
+                │
+                ▼
+waveformsProvider
+  ├─ 等待 controllerCatalogInitializationProvider = Succeeded
+  ├─ 非成功：抛出 ControllerCatalogInitializationReadBlocked
+  └─ 成功：ControllerRepository.getAllWaveforms()
+                │
+                ▼
+AsyncValue<List<Waveform>>
+```
+
+- 它依赖 `waveformConfigDataVersionProvider`：任一已提交的波形/槽位配置变更发布新版本后，下一次读取必须重新从当前用户库加载，不能复用旧列表。
+- 它先通过初始化门控，再调用 Repository；因此用户库存储仍在 loading、初始化失败或会话结果 stale 时，不能提前读库。
+- 它不做内容/集合校验、不排序或筛选候选，也不保存远程快照；消费者按自身场景调用 `WaveformContentValidator`、`WaveformCollectionValidator` 或槽位规则。
+- `ControllerScreen`、常用槽配置页和自定义波形编辑页可订阅它。自定义波形编辑页当前将其结果传给 `customWaveformEditorProvider` 的初始化/集合刷新入口；后续会把这一监听收敛到该路由级 Provider 内部。
+
 <br>
 <br>
 
@@ -1582,6 +1630,14 @@ FavoriteSlotConfigurationEditor
   输入：读取到的波形、槽位与页面编辑命令
   输出：不可变编辑草稿、候选与提交请求
 
+CustomWaveformEditor
+  输入：新建/既有 custom 波形、同频道波形集合与页面编辑命令
+  输出：不可变波形草稿、内容/集合校验诊断与临时操作状态
+
+customWaveformEditorProvider
+  输入：当前编辑路由的 Editor 实例
+  输出：CustomWaveformEditorState（自动释放的页面级状态）
+
 RemoteWaveformConfigFetcher
   输入：目标频道集合与远程配置 API
   输出：逐频道成功的原始远程常用配置载荷，或独立的拉取/解码失败
@@ -1607,6 +1663,7 @@ RemoteWaveformConfigNormalizer
 - ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
 - ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
 - FavoriteSlotConfigurationEditor：页面路由生命周期内的草稿状态与编辑命令适配器；不读写数据库、不请求网络，也不承载领域校验规则。
+- CustomWaveformEditor / customWaveformEditorProvider：页面路由生命周期内的 custom 波形草稿、候选组装与即时校验适配器及其 Riverpod 发布入口；它调用内容/集合 Validator，但不直接读写数据库、不查询播放 Notifier，也不自行生成 outbox 或数据版本。
 - RemoteWaveformConfigFetcher：只负责按频道请求、解码并完成传输层形状校验；不读取本地库、不比较快照、不暂存 pending 状态，也不应用云端配置。
 - RemoteWaveformConfigNormalizer：将 Fetcher DTO 关联到调用方提供的官方身份索引；不自行读库、不请求网络、不比较本地/远端 hash，也不写同步状态。
 
@@ -2907,9 +2964,9 @@ Controller UI / Sync coordinator / Usage-log service
 
 ### 7.3 常用波形配置页状态 `FavoriteSlotConfigurationEditor`
 
-`FavoriteSlotConfigurationEditor` 是与“配置常用波形”路由同生命周期的 Riverpod Notifier，负责把页面读到的 waveforms + favoriteSlots 转成可供 UI 编辑的状态。它不是渲染 Widget，也不是领域规则组件：Widget 只订阅不可变状态并转发用户点击。
+`FavoriteSlotConfigurationEditor` 是与“配置常用波形”路由同生命周期的 Riverpod Notifier，负责把页面读到的 waveforms + favoriteSlots 转成可供 UI 编辑的状态：保存动作由页面把 Editor 已形成的草稿提交给 Repository 的语义化提交入口。
 
-它不直接调用 `ControllerRepository`、DAO、写入队列、远端 API、outbox 或蓝牙服务。保存动作由页面把 Editor 已形成的草稿提交给 Repository 的语义化提交入口；Editor 本身只生成提交请求，不执行提交。
+Editor 本身只生成提交请求，不执行提交。它不是渲染 Widget，也不是领域规则组件：Widget 只订阅不可变状态并转发用户点击。
 
 ```text
 EditWaveformsMainScreen（Widget）
@@ -2943,6 +3000,81 @@ FavoriteSlotConfigurationEditor（页面级 Notifier）
 **公开命令。** Editor 提供 `initialize(seed)`、`refreshCandidates(waveforms)`、`add(channel, waveformId, page)`、`remove(channel, page, index)`、`replace(channel, page, index, waveformId)` 和 `buildCommitRequest()`。未来启用拖拽时再增加 `reorder`；该命令必须先由 `FavoriteSlotNormalizer` 获得支持。添加或替换先按 `waveformId` 取得候选原始 `Waveform` 并执行内容校验，随后才调用 Normalizer；删除和重排只调用 Normalizer。所有命令同步更新内存 `FavoriteSlotConfigurationEditorState`，不产生数据库副作用。
 
 **刷新与路由生命周期。** 页面首次得到两个读取 Provider 的 data 时调用 `initialize`。Provider 在草稿干净时刷新，可用新 seed 重新初始化；草稿已修改时不得被异步 Provider 覆盖，而是只调用 `refreshCandidates` 更新候选并将不再可引用的草稿项标记为待保存复核。路由销毁后 `AutoDispose` 释放 Editor；取消编辑不需要额外回滚，因为草稿从未写库。
+
+
+<br>
+<br>
+
+### 7.4 自定义波形编辑页 `NewWaveformScreen`
+
+`NewWaveformScreen` 是 custom 波形编辑的 UI 容器，负责渲染和显示，它不持有可保存草稿：名称、四页强度、分页状态、候选 Waveform 和即时校验都来自 `CustomWaveformEditorState`。页面暂时仍订阅 `waveformsProvider`，仅用于在目录读取完成或刷新后通知 Editor 复核集合关系。
+
+```text
+NewWaveformScreen（Widget）
+  - watch CustomWaveformEditorState
+  - 呈现名称、分页滑块、校验错误、保存/删除进行状态
+  - 保存前展示删除二次确认；转发草稿命令给 Editor
+                │
+                ▼
+CustomWaveformEditor（页面级 Notifier）
+  - 持有内存草稿、候选组装与即时校验
+```
+
+路由进入时，Screen 以 `initialName`、频道和可空 `existingWaveform` 初始化 Editor；路由离开时释放 Editor 草稿并结束 `WaveformConfigEditingSession` token。该 Session 只记录“正在编辑”及提交后的频道本地优先语义，不能保存名称、分页或关键帧草稿。
+
+目前保存/删除仍是迁移兼容桥：Screen 取 Editor 已校验的候选后沿用 Repository 与同步协调器的旧调用，并保留旧的 `ControllerStateNotifier` 播放保护。下一步才是把该桥替换为 Editor → `WaveformMutationCoordinator` → `WaveformPlaybackRegistry` 的统一提交链路；在此之前，不能把这条兼容桥误认为已具备原子 custom 提交能力。
+
+目标链路中，Screen 对 Editor 提交结果的映射固定如下：
+
+- `succeeded`：关闭页面；若 `changedConfigurationChannels` 非空，标记编辑会话本地优先并触发后台 outbox flush。
+- `blocked(waveformPlaying)`：保留页面和草稿，提示先停止播放。
+- `rejected` / `failed`：保留页面和草稿，展示对应可恢复错误。
+- `committedButUnpublished`：不重复提交，失效读取并提示用户重新加载配置。
+
+当前旧实现的草稿字段已经删除；仅保存/删除、播放保护和同步通知仍是过渡桥，不得继续向它增加新的业务规则。
+
+<br>
+<br>
+
+### 7.5 自定义波形编辑状态 `CustomWaveformEditor` 与 `CustomWaveformEditorState`
+
+`CustomWaveformEditor` 是与 `NewWaveformScreen` 同生命周期的 AutoDispose Riverpod Notifier；`CustomWaveformEditorState` 是它发布给 Widget 的独立不可变数据模型。二者共同替代旧页面内的 `_nameController`、`_pageValues`、`_pageEnabled` 与 `_currentPage` 作为唯一草稿来源。
+
+其 Riverpod 入口是 `customWaveformEditorProvider`：一个 `AutoDisposeNotifierProvider<CustomWaveformEditor, CustomWaveformEditorState>`。页面通过 `ref.watch(customWaveformEditorProvider)` 取得每次渲染所需的 State，通过 `ref.read(customWaveformEditorProvider.notifier)` 发送编辑命令；路由不再被监听后，Provider 自动释放草稿。它不读取数据库，当前由 Screen 将 `waveformsProvider` 的已读取列表作为 Seed 或 `refreshCollection(...)` 输入。
+
+```text
+输入命令
+updateName / updateValue / togglePage / resetPage / switchPage
+                │
+                ▼
+CustomWaveformEditor
+  组装候选 custom Waveform
+    ├─ WaveformContentValidator(draftCreate | draftUpdate)
+    └─ WaveformCollectionValidator(同频道当前集合 + 候选)
+                │
+                ▼
+CustomWaveformEditorState
+  draft + validation diagnostics + canSave + transient operation state
+```
+
+**状态模型 `CustomWaveformEditorState`。** State 至少包含：
+
+- `initialMode`（新建或编辑）、固定频道、既有 `waveformId`/`waveformKey`（编辑时）；
+- 已 `trim` 前的名称编辑值、四页 × 八点的强度草稿、页面启用状态和当前页；
+- 从草稿派生的候选 `Waveform`，及 `WaveformContentValidator`、`WaveformCollectionValidator` 的完整诊断；
+- `canSave`、`isDirty`、`isSaving`、`isDeleting`；
+- 一次性提交结果或 UI 事件。它必须在 Widget 消费后显式清除，避免重建重复 Toast 或重复导航。
+
+页面关闭或取消时 State 直接丢弃，不触发任何数据库回滚。编辑已有波形时，Editor 根据已有关键帧恢复草稿；无法映射进四页八点模型的历史关键帧不能静默吞掉，必须作为内容诊断显示并使 `canSave=false`，直到用户修复。
+
+**公开命令与边界。**
+
+- `initializeNew(...)`、`initializeExisting(...)`：复制输入并创建独立草稿，不能保留 Provider 列表或数据库实体的可变引用。
+- `updateName`、`updateValue`、`togglePage`、`resetPage`、`switchPage`：只修改内存草稿并重新计算候选与即时校验；不写数据库、不请求网络。
+- `setSaving()`、`setDeleting()`：仅发布过渡期的操作状态，防止重复点击；不拥有数据库写入。后续 `save()`、`delete()` 才会要求即时校验通过（删除只要求目标身份有效）并调用 `WaveformMutationCoordinator`；Editor 不自行读取播放状态或直接调用 Repository。
+- 名称输入长度、第一页必须启用、分页与强度显示属于 Editor 草稿规则；波形内容、重名和稳定 key 等业务合法性以两个 Validator 的结果为准，Repository 事务仍会最终复核。
+
+该 Editor/State 已实现并由编辑页使用。新增页面级草稿规则必须进入本组件，不能重新写回 Widget State。
 
 
 <br>

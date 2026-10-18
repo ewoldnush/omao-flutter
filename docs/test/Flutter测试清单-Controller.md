@@ -121,6 +121,18 @@
 | `controller.waveform.custom.empty-name-does-not-save` | 编辑页名称仅为空白字符时，点击保存不得写入数据库且留在当前页面 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
 | `controller.waveform.custom.edit-restores-four-pages-and-preserves-timeline` | 编辑已有 32 秒波形时，四页关键帧均正确恢复；不修改直接保存后时长和完整时间轴保持不变 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.duplicate-name-save-shows-feedback-and-does-not-save` | 保存同频道重复名称时，显示错误提示、不写入且留在当前页 | Widget + 内存 Drift | ✅ | 同上 |
+| `controller.custom-waveform-editor.create-initializes-independent-valid-draft` | 新建 Editor 复制 Seed、组装 8 秒 custom 候选并完成内容/集合即时校验；调用方后续不能修改其草稿。 | Presentation state / Riverpod | ✅ | `test/features/controller/presentation/controllers/custom_waveform_editor_test.dart` |
+| `controller.custom-waveform-editor.commands-compact-enabled-page-timeline` | 修改强度、启停分页后只更新内存草稿；候选关键帧按已启用页连续重排并按阈值归一化。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.custom-waveform-editor.rejections-and-operation-state-block-save` | 空名、同频道重名、无法映射的历史关键帧和保存中状态都必须使 `canSave=false`；第一页不能停用，停用页不能被重置。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.custom-waveform-editor.update-excludes-self-from-collection-validation` | 编辑已有 custom 时保留其稳定 key，并从同名、key 和数量关系校验中排除自身。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.custom-waveform-editor.guard-contracts-and-pre-init-commands` | 未初始化时所有草稿命令必须无副作用；create/update 的 Seed 契约不符（create 带 existing、update 缺失/非 custom）必须明确拒绝。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.custom-waveform-editor.seed-and-state-are-deeply-immutable` | Seed 必须复制外部集合；State 的分页和启用列表必须深度只读，外部后续修改不得改变集合校验或草稿。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.custom-waveform-editor.refresh-collection-preserves-dirty-draft` | 目录刷新不得覆写名称、强度或 dirty 状态；必须立即重新计算重名阻断，并在冲突消失后恢复可保存。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.custom-waveform-editor.update-rejects-peer-stable-key-conflict` | 编辑项自身可复用稳定 key，但另一同频道行使用相同 key 时必须拒绝保存。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.custom-waveform-editor.valid-update-restores-pages-and-can-return-clean` | 合法多页历史波形应恢复每页强度与启用布局；切页不影响 dirty，编辑后恢复基线须重新变为 clean。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.custom-waveform-editor.invalid-ready-commands-are-noops` | 已初始化后传入越界页、点位或目标页的命令必须保持分页、强度、当前页和 dirty 不变；`isSaving` 与 `isDeleting` 都要阻止重复提交。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.custom-waveform-editor.rejects-mixed-channel-collection` | 错误传入另一频道的已内容合格波形时，必须透传集合校验的 `mixedChannelInput` 并阻止保存，不能静默过滤。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.custom-waveform-editor.invalid-historical-mapping-variants-block-save` | 非整页时长、强度越界、重复时间点、超出四页范围等历史 keyframe 映射异常均须被显式标记并阻止保存。 | Presentation state / Riverpod | ✅ | 同上 |
 | `controller.waveform.playing.edit-save-is-blocked.swing` | 摇摆与震动中正在播放的既有自定义波形，即使已处于编辑页，点击保存也不得覆盖数据库内容并提示先停止 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.playing.edit-save-is-blocked.vibration` | 摇摆与震动中正在播放的既有自定义波形，即使已处于编辑页，点击保存也不得覆盖数据库内容并提示先停止 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.editor.boundary-pages.disable-navigation` | 第 1 页上一段、第 4 页下一段均不可操作，并使用禁用箭头视觉；点击后仍停留原页 | Widget | ✅ | 同上 |
