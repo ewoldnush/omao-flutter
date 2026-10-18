@@ -9,12 +9,17 @@ import '../../../core/database/daos/user_dao.dart';
 import '../../../core/storage/user_database_write_coordinator.dart';
 import '../domain/models/device_binding.dart';
 import '../domain/models/favorite_slot.dart';
+import '../domain/models/favorite_slot_configuration_commit.dart';
 import '../domain/models/official_waveform_change.dart';
 import '../domain/models/usage_log.dart';
 import '../domain/models/waveform.dart';
 import '../domain/models/waveform_config_snapshot.dart';
+import '../domain/services/favorite_slot_normalizer.dart';
+import '../domain/services/favorite_slot_validator.dart';
+import '../domain/services/waveform_content_validator.dart';
 import '../domain/services/waveform_strength_policy.dart';
 import 'bundled_official_waveform_catalog.dart';
+import 'components/favorite_slot_plan_applier.dart';
 import 'controller_debug_waveform_presets.dart';
 import 'controller_waveform_config_codec.dart';
 import 'remote_waveform_config_normalizer.dart';
@@ -33,13 +38,17 @@ class ControllerRepositoryImpl implements ControllerRepository {
   final ControllerDao _dao;
   final UserDao _userDao;
   final UserDatabaseWriteCoordinator? _writeCoordinator;
+  final FavoriteSlotPlanApplier _favoriteSlotPlanApplier;
   Future<void>? _initializeOfficialCatalogFuture;
 
   ControllerRepositoryImpl(
-    this._dao,
-    this._userDao, {
+    ControllerDao dao,
+    UserDao userDao, {
     UserDatabaseWriteCoordinator? writeCoordinator,
-  }) : _writeCoordinator = writeCoordinator;
+  }) : _dao = dao,
+       _userDao = userDao,
+       _writeCoordinator = writeCoordinator,
+       _favoriteSlotPlanApplier = FavoriteSlotPlanApplier(dao);
 
   Future<T> _runWrite<T>(String operation, Future<T> Function() action) =>
       _writeCoordinator?.run(operation, action) ?? action();
@@ -443,13 +452,19 @@ class ControllerRepositoryImpl implements ControllerRepository {
       if (usedElsewhere) {
         throw StateError('A waveform can only occupy one favorite slot');
       }
-      await _dao.upsertFavoriteSlot(
-        FavoriteSlotsCompanion.insert(
-          channel: slot.channel.name,
-          page: slot.page,
-          slotIndex: slot.index,
-          waveformId: slot.waveformId,
-        ),
+      final channelSlots =
+          (await _dao.getFavoriteSlotsByChannel(
+            slot.channel.name,
+          )).map(_mapFavoriteSlot).toList();
+      final replacement = [
+        for (final existing in channelSlots)
+          if (existing.page != slot.page || existing.index != slot.index)
+            existing,
+        slot,
+      ];
+      await _replaceFavoriteSlotsForChannelInTransaction(
+        slot.channel,
+        replacement,
       );
     }),
   );
@@ -462,25 +477,31 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }) => _runWrite(
     'controller.slot.remove',
     () => _dao.runInTransaction(() async {
-      await _dao.deleteFavoriteSlot(channel.name, page, index);
-
-      final remaining = await _dao.getFavoriteSlotsByChannel(channel.name);
+      final existing =
+          (await _dao.getFavoriteSlotsByChannel(
+            channel.name,
+          )).map(_mapFavoriteSlot).toList();
+      final remaining = [
+        for (final slot in existing)
+          if (slot.page != page || slot.index != index) slot,
+      ];
       final pageSlots =
-          remaining.where((s) => s.page == page).toList()
-            ..sort((a, b) => a.slotIndex.compareTo(b.slotIndex));
-
-      final reindexed = <FavoriteSlotsCompanion>[];
-      for (var i = 0; i < pageSlots.length; i++) {
-        reindexed.add(
-          FavoriteSlotsCompanion.insert(
-            channel: channel.name,
+          remaining.where((slot) => slot.page == page).toList()
+            ..sort((a, b) => a.index.compareTo(b.index));
+      final reindexedPage = [
+        for (var slotIndex = 0; slotIndex < pageSlots.length; slotIndex++)
+          FavoriteSlot(
+            channel: channel,
             page: page,
-            slotIndex: i,
-            waveformId: pageSlots[i].waveformId,
+            index: slotIndex,
+            waveformId: pageSlots[slotIndex].waveformId,
           ),
-        );
-      }
-      await _dao.updateSlotsOnPageInTransaction(channel.name, page, reindexed);
+      ];
+      await _replaceFavoriteSlotsForChannelInTransaction(channel, [
+        for (final slot in remaining)
+          if (slot.page != page) slot,
+        ...reindexedPage,
+      ]);
     }),
   );
 
@@ -489,23 +510,26 @@ class ControllerRepositoryImpl implements ControllerRepository {
     WaveformChannel channel,
     int page,
     List<FavoriteSlot> slots,
-  ) => _runWrite('controller.slot.reorder-page', () async {
-    _requireDistinctFavoriteWaveforms(slots);
-    await _dao.updateSlotsOnPage(
-      channel.name,
-      page,
-      slots
-          .map(
-            (s) => FavoriteSlotsCompanion.insert(
-              channel: channel.name,
-              page: page,
-              slotIndex: s.index,
-              waveformId: s.waveformId,
-            ),
-          )
-          .toList(),
-    );
-  });
+  ) => _runWrite(
+    'controller.slot.reorder-page',
+    () => _dao.runInTransaction(() async {
+      final existing =
+          (await _dao.getFavoriteSlotsByChannel(
+            channel.name,
+          )).map(_mapFavoriteSlot).toList();
+      await _replaceFavoriteSlotsForChannelInTransaction(channel, [
+        for (final slot in existing)
+          if (slot.page != page) slot,
+        for (final slot in slots)
+          FavoriteSlot(
+            channel: channel,
+            page: page,
+            index: slot.index,
+            waveformId: slot.waveformId,
+          ),
+      ]);
+    }),
+  );
 
   @override
   Future<void> replaceFavoriteSlotsForChannel(
@@ -524,32 +548,220 @@ class ControllerRepositoryImpl implements ControllerRepository {
   ) => _runWrite(
     'controller.slot.replace-channels',
     () => _dao.runInTransaction(() async {
-      for (final channel in WaveformChannel.values) {
-        final slots = slotsByChannel[channel];
-        if (slots == null) continue;
-        await _replaceFavoriteSlotsForChannelInTransaction(channel, slots);
-      }
+      await _replaceFavoriteSlotsForChannelsInTransaction(slotsByChannel);
     }),
   );
+
+  @override
+  Future<FavoriteSlotConfigurationCommitResult> commitFavoriteSlotConfiguration(
+    FavoriteSlotConfigurationCommitRequest request,
+  ) => _runWrite(
+    'controller.config.commit-favorite-slots',
+    () => _dao.runInTransaction(
+      () => _commitFavoriteSlotConfigurationInTransaction(request),
+    ),
+  );
+
+  Future<FavoriteSlotConfigurationCommitResult>
+  _commitFavoriteSlotConfigurationInTransaction(
+    FavoriteSlotConfigurationCommitRequest request,
+  ) async {
+    if (request.plansByChannel.isEmpty) {
+      return FavoriteSlotConfigurationCommitResult(changedChannels: const []);
+    }
+
+    final allWaveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
+    final eligibleWaveforms = <FavoriteSlotEligibleWaveform>[];
+    final eligibleIds = <int>{};
+    const contentValidator = WaveformContentValidator();
+    for (final waveform in allWaveforms) {
+      final validation = contentValidator.validate(
+        WaveformContentValidationRequest(
+          candidate: waveform,
+          context: WaveformContentValidationContext.persistedAudit,
+          expectedKind: waveform.effectiveKind,
+        ),
+      );
+      if (!validation.isEligibleForFavoriteSlot) continue;
+      eligibleIds.add(waveform.id);
+      eligibleWaveforms.add(
+        FavoriteSlotEligibleWaveform(
+          id: waveform.id,
+          waveformKey: waveform.waveformKey,
+          channel: waveform.channel,
+        ),
+      );
+    }
+
+    const normalizer = FavoriteSlotNormalizer();
+    const slotValidator = FavoriteSlotValidator();
+    final normalizedPlans = <WaveformChannel, FavoriteSlotPlan>{};
+    for (final entry in request.plansByChannel.entries) {
+      final requestedPlan = entry.value;
+      if (requestedPlan.channel != entry.key ||
+          requestedPlan.outcome != FavoriteSlotPlanOutcome.applied) {
+        throw StateError('Only applied plans may be committed.');
+      }
+      if (requestedPlan.slots.any(
+        (slot) => !eligibleIds.contains(slot.waveformId),
+      )) {
+        throw StateError(
+          'Favorite-slot draft references an unavailable waveform.',
+        );
+      }
+      final normalized = normalizer.plan(
+        FavoriteSlotReconciliationRequest(
+          channel: entry.key,
+          eligibleWaveforms: eligibleWaveforms.where(
+            (waveform) => waveform.channel == entry.key,
+          ),
+          candidateSlots: requestedPlan.slots,
+          emptyResolution: const FavoriteSlotFailWhenEmpty(),
+        ),
+      );
+      if (normalized.outcome != FavoriteSlotPlanOutcome.applied) {
+        throw StateError('Favorite-slot plan could not be normalized.');
+      }
+      final validation = slotValidator.validatePlan(
+        FavoriteSlotPlanValidationRequest(
+          plan: normalized,
+          eligibleWaveforms: eligibleWaveforms,
+          pageCount: ControllerWaveformConfigCodec.totalPages,
+          slotsPerPage: ControllerWaveformConfigCodec.slotsPerPage,
+        ),
+      );
+      if (!validation.isValid) {
+        throw StateError('Favorite-slot plan failed final validation.');
+      }
+      normalizedPlans[entry.key] = normalized;
+    }
+
+    final currentByChannel = <WaveformChannel, List<FavoriteSlot>>{
+      for (final channel in WaveformChannel.values)
+        channel:
+            (await _dao.getFavoriteSlotsByChannel(
+              channel.name,
+            )).map(_mapFavoriteSlot).toList(),
+    };
+    final finalSlots = <FavoriteSlot>[
+      for (final channel in WaveformChannel.values)
+        ...(normalizedPlans[channel]?.slots ?? currentByChannel[channel]!),
+    ];
+    final finalValidation = slotValidator.validate(
+      FavoriteSlotValidationRequest(
+        candidateSlots: finalSlots,
+        eligibleWaveforms: eligibleWaveforms,
+        pageCount: ControllerWaveformConfigCodec.totalPages,
+        slotsPerPage: ControllerWaveformConfigCodec.slotsPerPage,
+      ),
+    );
+    if (finalValidation.invalidCandidates.isNotEmpty) {
+      throw StateError('Final favorite-slot configuration is invalid.');
+    }
+
+    final changedPlans = <FavoriteSlotPlan>[];
+    for (final entry in normalizedPlans.entries) {
+      if (!_sameFavoriteSlots(
+        entry.value.slots,
+        currentByChannel[entry.key]!,
+      )) {
+        changedPlans.add(entry.value);
+      }
+    }
+    if (changedPlans.isEmpty) {
+      return FavoriteSlotConfigurationCommitResult(changedChannels: const []);
+    }
+
+    await _favoriteSlotPlanApplier.applyAllInTransaction(changedPlans);
+    for (final plan in changedPlans) {
+      final snapshot = await _localChannelConfigSnapshotInTransaction(
+        plan.channel,
+      );
+      final state = await _dao.getWaveformConfigSyncState(plan.channel.name);
+      final revision = (state?.localRevision ?? 0) + 1;
+      await _dao.upsertWaveformConfigSyncState(
+        db.WaveformConfigSyncStatesCompanion(
+          channel: Value(plan.channel.name),
+          localRevision: Value(revision),
+          pendingLocalUploadSnapshot: Value(snapshot.canonicalJson),
+          pendingLocalUploadHash: Value(snapshot.hash),
+          pendingLocalUploadRevision: Value(revision),
+          pendingRemoteHash: const Value(null),
+          pendingRemoteSnapshot: const Value(null),
+          pendingRemoteFetchedAt: const Value(null),
+          pendingNeedsReconciliation: const Value(false),
+          lastSyncError: const Value(null),
+        ),
+      );
+    }
+    return FavoriteSlotConfigurationCommitResult(
+      changedChannels: changedPlans.map((plan) => plan.channel),
+    );
+  }
+
+  Future<WaveformConfigSnapshot> _localChannelConfigSnapshotInTransaction(
+    WaveformChannel channel,
+  ) async {
+    final slots =
+        (await _dao.getFavoriteSlotsByChannel(
+          channel.name,
+        )).map(_mapFavoriteSlot).toList();
+    final waveforms = _mapValidWaveforms(
+      await _dao.getWaveformsByChannel(channel.name),
+    );
+    return ControllerWaveformConfigCodec.snapshotFromLocal(
+      channel,
+      slots,
+      waveforms,
+    );
+  }
+
+  bool _sameFavoriteSlots(
+    Iterable<FavoriteSlot> left,
+    Iterable<FavoriteSlot> right,
+  ) {
+    final sortedLeft = _sortFavoriteSlots(left);
+    final sortedRight = _sortFavoriteSlots(right);
+    if (sortedLeft.length != sortedRight.length) return false;
+    for (var index = 0; index < sortedLeft.length; index++) {
+      if (sortedLeft[index] != sortedRight[index]) return false;
+    }
+    return true;
+  }
+
+  List<FavoriteSlot> _sortFavoriteSlots(Iterable<FavoriteSlot> slots) {
+    final sorted = slots.toList();
+    sorted.sort((left, right) {
+      final channel = left.channel.index.compareTo(right.channel.index);
+      if (channel != 0) return channel;
+      final page = left.page.compareTo(right.page);
+      return page != 0 ? page : left.index.compareTo(right.index);
+    });
+    return sorted;
+  }
 
   Future<void> _replaceFavoriteSlotsForChannelInTransaction(
     WaveformChannel channel,
     List<FavoriteSlot> slots,
+  ) => _replaceFavoriteSlotsForChannelsInTransaction({channel: slots});
+
+  /// Normal editing persists an already-selected slot layout through the same
+  /// plan executor used by repair. This method must be called while the
+  /// repository-owned write transaction is active.
+  Future<void> _replaceFavoriteSlotsForChannelsInTransaction(
+    Map<WaveformChannel, List<FavoriteSlot>> slotsByChannel,
   ) async {
-    _requireDistinctFavoriteWaveforms(slots);
-    await _dao.replaceFavoriteSlotsForChannelInTransaction(
-      channel.name,
-      slots
-          .map(
-            (slot) => FavoriteSlotsCompanion.insert(
-              channel: channel.name,
-              page: slot.page,
-              slotIndex: slot.index,
-              waveformId: slot.waveformId,
-            ),
-          )
-          .toList(),
-    );
+    final plans = <FavoriteSlotPlan>[
+      for (final channel in WaveformChannel.values)
+        if (slotsByChannel[channel] case final slots?)
+          FavoriteSlotPlan(
+            channel: channel,
+            slots: slots,
+            outcome: FavoriteSlotPlanOutcome.applied,
+          ),
+    ];
+    _requireDistinctFavoriteWaveforms(plans.expand((plan) => plan.slots));
+    await _favoriteSlotPlanApplier.applyAllInTransaction(plans);
   }
 
   void _requireDistinctFavoriteWaveforms(Iterable<FavoriteSlot> slots) {

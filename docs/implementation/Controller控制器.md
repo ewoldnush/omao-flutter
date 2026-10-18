@@ -330,10 +330,171 @@ ControllerConfigurationResetCoordinator.reset(request)
 
 当前 `WaveformConfigSyncCoordinator.restoreFactoryDefaultsAndFetchRemote()` 是迁移前实现：它直接调用 Repository 写 bundled，再自动逐频道应用远端常用配置。迁移后由 `ControllerConfigurationResetCoordinator` 取代其“恢复默认”职责；`WaveformConfigSyncCoordinator` 仅保留在重置提交后的独立远程常用配置拉取、比较、暂存和用户选择职责。
 
+
 <br>
 <br>
 
-### 1.5 波形选择、强度和蓝牙播放
+### 1.5 远程配置同步与冲突处理
+
+远程常用配置同步采用“初始化成功后后台检查 + 控制器页按需确认”的方式。它同步的是用户的常用槽位布局及被槽位引用的 custom 波形内容；它不拉取、不修改官方 Authority，也不参与控制器目录初始化事务。
+
+`waveformConfigSyncLauncherProvider` 先等待当前 `controllerCatalogInitializationProvider` 返回 `Succeeded`，再按当前 `SessionLease generation` 启动协调器；初始化为 `Failed` 或 `Stale` 时不启动远程 GET。账号切换、登出或 lease 失效时，旧操作静默丢弃，不能写入新用户库。
+
+远端快照不在初始化前单独拉取或缓存。初始化成功后，Launcher 才启动 `WaveformConfigSyncCoordinator`；Fetcher 返回的原始快照只在本次协调过程中短暂存在于内存。只有经规整、校验和比较确认的“不同远端配置”，才会作为 pending/deferred 快照写入用户库的同步状态。
+
+**总流程与职责边界**
+
+```text
+App 根节点 / 会话变化
+    │
+    ▼
+waveformConfigSyncLauncherProvider
+    │ 等待 controllerCatalogInitializationProvider = Succeeded
+    ▼
+WaveformConfigSyncCoordinator.startForActiveSession()
+    │
+    ├─ 后台检查：GET → 规整/校验 → 与本地比较
+    │       ├─ 等价 / 失败 ─────────────► 记录检查结果或错误；本地配置不变
+    │       └─ 不同 ───────────────────► Repository 写 pending/deferred 远端快照
+    │
+    ▼
+ControllerScreen
+    │ 只读取同步状态；在页面可见、未编辑等条件满足时显示选择弹窗
+    │
+    ├─ 用户选择“保留本地” ────────────► WaveformConfigSyncCoordinator.keepLatestLocal()
+    │                                      │
+    │                                      └─ Repository 入本地 outbox → POST → 成功后清理 pending/outbox
+    │
+    └─ 用户选择“使用云端” ────────────► WaveformConfigSyncCoordinator.useLatestCloud()
+                                           │
+                                           ├─ 重新 GET → 规整/校验
+                                           ├─ 核对本地 hash + revision guard
+                                           └─ Repository 事务应用该频道快照、清除 pending
+```
+
+UI 不直接请求远端接口、不直接写常用槽位或波形；它只呈现 pending 状态、收集用户选择，并调用协调器。协调器决定是否重新拉取、是否可应用以及如何处理失败；Repository 是持久化事务边界。
+
+
+**A1. 后台检查与待处理快照**
+
+```text
+应用启动 / 登录 / 账号切换
+    │（会话激活、用户库就绪、目录初始化 = Succeeded）
+    ▼
+Launcher 按 SessionLease generation 启动一次
+    │
+    ├─ 清除两频道上个会话的远端检查缓存
+    ├─ 重试两频道已有的本地上传 outbox
+    └─ RemoteWaveformConfigFetcher.fetch(swing, vibration)
+             │
+             ▼（逐频道独立处理）
+       传输解码成功？
+        │否 ─────────────────────────────► 记录该频道同步失败；保持本地数据
+        ▼是
+ RemoteWaveformConfigNormalizer
+  - 解析完整 key / 历史无 key 模式
+  - 将官方引用关联到当前本地官方目录
+        │
+        ▼
+ WaveformContentValidator
+ WaveformCollectionValidator
+ FavoriteSlotValidator
+        │否 ─────────────────────────────► 拒绝该频道；不比较、不写 pending
+        ▼是
+ WaveformConfigSnapshotComparator.compare(local, remote)
+        │
+   ┌────┴───────────────┐
+   ▼                    ▼
+ 等价                  不同
+   │                    │
+   ▼                    ├─ 编辑中且本地已保存：丢弃旧远端结果
+ 记录已检查             ├─ 编辑中：记录 deferred remote snapshot
+                        └─ 未编辑：写入 pending remote snapshot
+                                             │（本地波形、槽位不变）
+                                             ▼
+                       控制器页可展示时提供“使用云端 / 保留本地”
+```
+
+- 触发时机：
+    - 应用根节点常驻 Launcher；登录成功、账号切换、重新建立会话且用户库就绪后，先等待初始化成功，再执行一次后台检查。
+    - 同一会话 generation 内并发调用会合并；不会周期性轮询，也不会因网络恢复重新 GET。
+    - 网络恢复、控制器页面进入、以及本地保存后，触发的是“待上传本地配置”的重试，**不会重新拉取远端**。
+    - 控制器页首次展示、同步状态变化、或遮挡弹窗关闭后，会检查是否有“待处理远端快照”；有才展示“常用配置更新”弹窗。
+    - 编辑波形期间，远端检查结果只暂存，不弹窗；若用户在编辑期间成功保存该频道，本地保存优先，之前的远端待处理记录会被丢弃。
+    - 待处理远端配置只在控制页前台、当前路由可见、未编辑、未显示设备选择/搜索界面且未处理其他远端操作时弹窗；暂时不能展示时不会丢弃，条件恢复后再次尝试。
+
+**A2. 用户选择与应用**
+
+- 用户在弹窗选择：
+    - “保留当前配置”
+        - 以当前数据库中的最新频道快照入本地上传队列。
+        - 立即尝试 POST。
+        - POST 当前而非弹窗出现时的本地快照。
+        - 上传完成只会清除对应 revision/hash 的 outbox；网络失败、离线或服务端失败会保留 outbox，等待后续重试。
+    - “使用云端”
+        - 再次 GET 用户所选频道，而不直接使用旧弹窗快照。
+        - 再次经过 Fetcher、Normalizer、内容/集合/槽位校验和本地 guard 校验；新响应非法时不覆盖本地。
+        - 在同一事务内核对本地 hash + revision 未变化后才应用；若本地已改变，保留本地、将远端继续标记待处理，并为本地生成待上传任务。
+        - 某个频道失败不会影响另一个频道，页面显示现有的“配置同步失败”Toast。
+
+<br>
+
+**A3. Repository 应用边界**
+
+系统会对用户选择的每个频道重新 GET 最新快照；重新拉取、规整/校验失败，或本地 `hash + revision` 已在弹窗打开后改变时，都不会覆盖本地。只有候选快照有效且 guard 仍一致时，Repository 才在该频道的一笔事务中应用。
+
+```text
+用户在弹窗选择“使用云端”（按所选频道分别执行）
+    │
+    ▼
+重新 GET 最新远端配置 → Fetcher / Normalizer / 共用校验
+    │失败（网络、全空、字段、内容、集合或槽位非法）
+    ├─────────────────────────────► 记录同步失败，保留本地
+    │成功
+    ▼
+同一事务内核对弹窗时的本地 hash + revision
+    │已变化
+    ├─────────────────────────────► 不覆盖；远端继续待处理，本地入 outbox
+    │一致
+    ▼
+Repository 按 key/名称关联 custom、仅按本地 officialKey 关联官方行
+    │（不覆盖官方目录内容）
+    ▼
+替换该频道的 favorite_slots → 清除待处理远端快照 → 提交事务
+    │
+    └─ 任一校验或写入失败：本频道整体回滚；另一频道不受影响
+```
+
+远端候选在写入前遵循以下边界：
+
+- Fetcher 拒绝无法解码、超过 12 项、整频道全空、非法 `kind` 或时间字段的响应；不足 12 项时补为后续空槽。
+- Normalizer 要求非空槽位的 key 模式一致：要么全部有 `waveformKey`，要么全部无；完整 key 的官方项必须能按当前频道的本地官方 `waveformKey` 解析，custom 不得冒用本地官方 key；历史无 key 模式才允许按官方名称兼容解析。
+- 内容、集合和槽位校验会拒绝不可播放 custom、重复 custom key/规范化名称，以及同一波形重复占用多个槽位等候选。校验失败不会写 pending 或进入应用事务。
+- 官方槽位始终只引用已初始化的本地官方行，远端配置不能覆盖 Authority 的内容。custom 的实际原地更新、新建或替换由 Repository 在频道事务内完成；数据库约束仍是最终兜底。
+- 两个频道的 GET、校验、pending 和应用彼此独立：一个频道失败不会回滚另一个频道已经提交的应用。
+
+
+<br>
+
+**B. 波形同步** 当前已接入的网络同步只处理用户配置，不同步非常用槽的自定义波形，官方槽位只能引用本地已有的官方 key，不能覆盖官方内容。
+- 代码预留了经校验的官方目录 `upsert` / `delete` 应用入口，但当前尚未连接独立远端目录接口。
+    - `OfficialWaveformSyncService` / `OfficialWaveformChange.upsert/delete` 是未来已校验官方目录接口的本地应用入口：upsert 按 key 原地更新或新建、delete 会先清理其槽位。
+    - 同一 key 不允许改频道。
+
+远端官方目录与用户配置使用独立接口和模型。远端官方目录响应至少需要 `catalogRevision` 或 `catalogHash`、完整/增量变更列表、稳定官方 `waveformKey`、频道、内容版本、波形参数和关键帧；用户配置响应的槽位和自定义波形也使用 `waveformKey`。网络层完成鉴权、签名/完整性及 schema 校验后，才调用对应服务。
+
+- 比较 revision/hash；未变化直接结束。
+- 在一个事务内按 `waveform_key` 原地 `upsert`，保留已有行 ID；禁止同 key 改频道。
+- 对远端明确 `delete` 的 key，删除该波形及其槽位引用；随后按既定规则补默认槽位。
+- 写入新的 catalog 元数据；网络或校验失败时不改当前目录、不影响控制器可用性。
+
+最终优先级应明确为：**有已验证远端目录时使用远端；无远端目录或离线时保留上次成功缓存；只有新用户/缓存为空时使用 bundled。** bundled 内容更新只能作为应用升级时的 fallback 更新来源，不能无条件覆盖已验证的远端目录。
+
+
+<br>
+<br>
+
+### 1.6 波形选择、强度和蓝牙播放
 
 - 控制页每频道显示 3 页 × 4 个常用位置。点击非空位置仅改变当前选中波形；切换页面会记住最后选中的页码。
 - 强度档位为 `0 / 33 / 66 / 100`。强度为 0 或没有选中波形时，该频道输出为 0；两频道均为 0 时停止定时器并释放“预设控制”蓝牙信号源。
@@ -351,9 +512,9 @@ ControllerConfigurationResetCoordinator.reset(request)
 
     - 波形变换公式
     $$
-    f(x,i)= \begin{cases} 0, & n(x)=0 \text{ 或 } i=0 \\ 
-    \operatorname{round}(15+0.53(n(x)-15)), &  i = \text{（弱）} \\ 
-    \operatorname{round}(15+0.76(n(x)-15)), & i = \text{（中）} \\ 
+    f(x,i)= \begin{cases} 0, & n(x)=0 \text{ 或 } i=0 \\
+    \operatorname{round}(15+0.53(n(x)-15)), &  i = \text{（弱）} \\
+    \operatorname{round}(15+0.76(n(x)-15)), & i = \text{（中）} \\
     n(x), & i = \text{（强）} \end{cases}
     $$
 
@@ -362,34 +523,177 @@ ControllerConfigurationResetCoordinator.reset(request)
 <br>
 <br>
 
-### 1.6 常用波形配置
+### 1.7 常用波形配置
 
+常用波形配置不负责创建、编辑或删除波形内容。编辑页、远端应用和初始化修复最终都使用 `FavoriteSlotPlan`，但只有用户编辑路径会将用户的点击转为编辑命令。
 
-**槽位处理通用规则**
+**槽位通用规则**
 
-- 单频道最多 12 个常用位置（3 页 × 每页 4 个）。
-- 同一个波形只能占用一个常用槽位，已加入的波形不能再次选择。
-- 移除时每个频道至少保留 1 个常用波形。
-- 移除波形后，当前页面（每页 4 个槽）后面有波形的槽位向前移动补齐，保证页面 4 个槽位中有波形的操作，从 0 开始且连续。
+- 每频道最多 12 格（3 页 × 每页 4 格）；每页有内容的位置从 `0` 起连续。
+- 同一 `waveformId` 在全部常用槽位中只能出现一次，不能跨频道重复引用。
+- 用户删除最后一个有效常用槽位时拒绝该编辑；初始化/远端修复的空频道规则另由其显式策略决定，不能复用为普通编辑的“清空”。
+- 常用槽只能引用当前可用、频道匹配的波形。官方预设可以加入槽位但不能由普通编辑修改或删除；正在播放的波形不能从槽位移除，也不能进入波形内容编辑。
 
+**编辑草稿与即时反馈**
 
-**用户配置规则**
+页面流程通过 `FavoriteSlotConfigurationEditor` 保存候选与草稿、执行用户编辑命令；其组件职责、状态和生命周期见 7.3。
 
-- “配置常用波形”页面为摇摆、震动分别维护内存草稿。可以先修改一个标签页、再切换到另一个标签页继续修改；编辑期间不写入数据库，取消/返回不会保存槽位草稿。
-- 点击一次“保存”会收集两个频道的当前草稿，并在**同一个数据库事务**中分别替换两个频道的全部 `favorite_slots`。任一频道的删除或写入失败，整个事务回滚，因此不会出现一个频道已保存、另一个频道仍为旧配置的半保存状态。
-- 正在播放的波形不能从常用位移除，也不能进入编辑。
-- 官方预设可加入常用位但不可在普通编辑器中修改或删除；自定义预设可以创建、编辑和删除。每频道最多保存 18 个非空自定义波形，名称去首尾空格后不可与同频道已有名称重复。
-- 槽位事务成功即视为本地保存成功：随后为摇摆、震动**各自**生成最新 revision 与快照、写入待上传 outbox，关闭编辑页后分别在后台 POST。每个 POST 只处理本频道：成功清除该频道 outbox，失败只保留该频道 outbox 供稍后重试，不回滚已成功保存的两个频道槽位。
+**常用槽配置链路**
+
+```text
+EditWaveformsMainScreen（UI Widget）
+  │ 订阅候选 / 草稿；转发添加、删除、替换、保存、取消
+  │
+  ├── 进入页面：读取 Provider
+  │     waveformsProvider + favoriteSlotsProvider 初始化
+  │                  │
+  │                  ▼
+  │     FavoriteSlotConfigurationEditor（页面级内存状态）
+  │       ├─ WaveformContentValidator：候选与新增/替换目标的内容校验
+  │       └─ FavoriteSlotNormalizer：将编辑命令计算为双频道 FavoriteSlotPlan
+  │                  │
+  │                  └─ 仅发布内存草稿 / rejection；不读写 DAO、不建 outbox
+  │
+  └── 点击保存：提交 Editor 的双频道草稿
+                    │
+                    ▼
+      ControllerRepository.commitFavoriteSlotConfiguration(request)
+                    │
+                    ▼
+      UserDatabaseWriteCoordinator（本进程普通写入串行化）
+                    │
+                    ▼
+      单个用户库 SQLite 写事务
+        ├─ 重读 Waveform + Keyframe + FavoriteSlot + 同步状态
+        ├─ WaveformContentValidator / FavoriteSlotNormalizer / FavoriteSlotValidator 最终复核
+        ├─ FavoriteSlotPlanApplier 写入有变化的槽位
+        └─ 同事务写 snapshot/hash、local revision、outbox，并清理失效 remote pending
+                    │
+          ┌─────────┴──────────┐
+          ▼                    ▼
+        失败：全部回滚       成功：提交后发布数据版本
+                                 │
+                                 ▼
+                  WaveformConfigSyncCoordinator 后台发送 durable outbox
+                  （网络失败保留 outbox，不回滚本地提交）
+```
+
+草稿阶段只有页面级内存状态；保存阶段进入上述用户库写队列与 SQLite 事务。写入协调器防止同一 App 进程内的普通写操作交错，SQLite 写事务保证关联的波形、关键帧、槽位和同步状态不会以半完成状态提交。
+
+#### 1.7.1 进入配置页面：建立候选与草稿
+
+“配置常用波形”页面由页面级 `FavoriteSlotConfigurationEditor`（Notifier/应用服务）维护摇摆、震动两份内存草稿。进入页面时，它等待已经通过初始化屏障的 `waveformsProvider`、`favoriteSlotsProvider`；读取完成后，对当前波形逐行执行 `WaveformContentValidator(persistedAudit)`。只有内容合法、属于当前频道的波形才转换为 `FavoriteSlotEligibleWaveform` 并展示给用户。初始化已负责清理历史坏行；这里是普通编辑入口的防御性复用，不允许将内容异常的行重新加入常用槽。
+
+```text
+进入“配置常用波形”页面
+          │
+          ▼
+等待初始化成功后的 waveformsProvider / favoriteSlotsProvider
+          │
+          ▼
+对读取到的每个 Waveform 执行 WaveformContentValidator(persistedAudit)
+          │
+          ▼
+建立双频道 FavoriteSlotEligibleWaveform 集合
+以及双频道初始槽位草稿
+          │
+          ▼
+显示编辑页面
+```
+
+切换标签页不丢失另一频道草稿；取消或返回只丢弃草稿，不写用户库。此阶段只在进入页面、页面重新加载，或波形内容在编辑期间已发生变化时重建候选集合；不因每次槽位点击重新读库或校验全部波形。
 
 <br>
 
+#### 1.7.2 用户每次操作：只计算内存草稿
 
+页面不自行实现“已添加”“本页已满”“至少一格”或页内压缩等规则。每次添加、替换都先对用户本次要引用的目标 `Waveform` 再次执行 `WaveformContentValidator(persistedAudit)`；内容异常立即提示“波形内容异常，不能加入常用配置”，草稿不变。通过后才把“当前频道草稿 + 已建立的 `eligibleWaveforms` + 用户编辑命令”转换为 `FavoriteSlotEditRequest`。移除和纯重排不引入新的波形引用，因此直接进入 Normalizer。`FavoriteSlotNormalizer` 产出新草稿 `FavoriteSlotPlan`：
 
+```text
+用户点击添加 / 替换
+        │
+        ▼
+WaveformContentValidator(persistedAudit)
+        │内容异常
+        ├──────────────────────► 显示“不能加入常用配置”；草稿不变
+        │通过
+        ▼
+┌─────────────────────────────────────────────────────────────┐
+│ 添加 / 替换：携带已校验目标波形的编辑命令                      │
+│ 删除 / 重排：直接使用当前草稿的编辑命令                        │
+└─────────────────────────────────────────────────────────────┘
+        │
+        ▼
+FavoriteSlotConfigurationEditor
+        │
+        ▼
+FavoriteSlotNormalizer.plan(FavoriteSlotEditRequest)
+        │
+┌───────┴────────────────────────────────┐
+▼                                        ▼
+outcome=applied                    拒绝或无法保证最小槽位
+更新内存草稿与页面                 UI 将 rejection 映射为提示；草稿不变
+```
+
+`FavoriteSlotNormalizer` 不是波形内容校验器：它只负责布局、页内连续位置、频道匹配、重复引用和最少一格规则。页面只将其 `editRejection` / `lastSlotRemovalRejected` 映射为提示文案。若以后开放拖拽重排，应先在 Normalizer 增加对应编辑命令，而不是在 Widget 内重排 `index`。此阶段不写数据库、不生成 outbox、不发布数据版本。
+
+<br>
+
+#### 1.7.3 点击保存：事务内最终复核与原子提交
+
+点击“保存”调用语义化的 `ControllerRepository.commitFavoriteSlotConfiguration(request)`；Repository 是普通用户编辑的唯一持久化入口，持有该用户库的 `UserDatabaseWriteCoordinator` 与事务边界。
+
+```text
+编辑器提交双频道草稿
+          │
+          ▼
+ControllerRepository.commitFavoriteSlotConfiguration(request)
+          │
+          ▼
+用户库写入队列
+          │
+          ▼
+一个 DAO 事务内读取当前槽位、可用波形与同步 state
+          │
+          ▼
+对最终被草稿引用的 Waveform
+逐个执行 WaveformContentValidator(persistedAudit)
+          │
+          ▼
+再次执行 FavoriteSlotNormalizer ，合并双频道最终计划
+          │
+          ▼
+FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
+          │
+     ┌────┴───────────────────────────────────────────────────────┐
+     ▼                                                            ▼
+校验/guard 失败                                                校验通过
+不写入，抛出可由 UI 映射的失败                                FavoriteSlotPlanApplier
+                                                               写入有逻辑变更的频道
+                                                                    │
+                                                                    ▼
+                                                   从最终槽位生成 snapshot/hash
+                                                   写 local revision、outbox，清除
+                                                   同频道过期 remote pending
+                                                                    │
+                                                                    ▼
+                                                               提交事务
+```
+
+- 事务内必须重新读取并复核，而不能只相信打开编辑页时的草稿；这避免编辑期间其他本地写入、波形删除、波形内容变坏或槽位变更被静默覆盖。若最终被引用波形的内容校验不通过，本次保存拒绝并提示刷新，不在普通编辑保存中擅自删除历史波形。
+- `FavoriteSlotPlanApplier` 只执行已经通过最终校验的计划；它不读取 UI 草稿、不决定保留规则、不生成同步快照或 outbox。
+- 槽位、该槽位最终配置的 snapshot/hash、`localRevision`、待上传 outbox、以及失效的远端 pending 是同一提交边界：任一步失败则全部回滚。没有逻辑变化的频道不得重写槽位、递增 revision 或新建 outbox。
+- 数据版本只在事务提交成功后发布；随后 `WaveformConfigSyncCoordinator` 仅后台发送 durable outbox。上传成功仅清除对应 `revision + hash` 的 outbox；网络失败保留 outbox，不回滚本地配置。
+- 远端 pending/outbox 的持久化属于 Repository；远端 GET、比较、弹窗与后台 POST 属于 `WaveformConfigSyncCoordinator`。编辑 Widget 不直接拼接这些读写步骤。
+
+**与波形内容编辑的边界**
+
+自定义波形的新建、内容编辑和删除属于 **1.8 波形编辑**，不是槽位草稿的一部分；保留“取消常用槽编辑不回滚已经完成的自定义波形内容保存”的产品语义。若已被常用槽引用的 custom 内容发生变化，内容保存完成后也必须通过同一配置提交边界生成该频道的最新快照与 outbox，不能由 UI 另行分步写同步状态。
 
 <br>
 <br>
 
-### 1.7 波形编辑
+### 1.8 波形编辑
 
 官方与自定义的日常身份由 `kind` 和稳定的 `waveform_key` 判断；`is_built_in` 仅保留给历史迁移、未来修复/对账以及数据库行级一致性约束，不参与普通编辑权限判断。普通 UI 和 `saveWaveform()` 只允许写入 `kind=custom`：官方项不可在普通编辑器编辑或删除，只能由官方目录同步入口变更。
 
@@ -412,178 +716,6 @@ ControllerConfigurationResetCoordinator.reset(request)
 <br>
 <br>
 
-### 1.8 远程配置同步与冲突处理
-
-**A1. 常用配置同步流程** 远程常用配置同步：“登录后后台检查 + 进入控制器页时由用户确认”。
-
-```text
-应用启动 / 登录 / 账号切换
-    │（会话已激活，且该用户库已打开）
-    ▼
-每个 SessionLease generation 一次后台同步
-    │
-    ├─ 清除两频道上个会话的远端检查缓存
-    ├─ 初始化本地官方目录与默认槽位
-    ├─ 重试两频道已有的本地上传 outbox
-    └─ 并发 GET：摇摆配置、震动配置
-            │
-            ▼（逐频道解析并与当前本地 canonical JSON 的 SHA-256 比较）
-    ┌───────┼───────────────────────────────────────────────────────────────┐
-    │       │                                                               │
-请求失败、响应非法或整频道全空                                           远端快照有效
-    │                                                                       │
-记录该频道可重试错误，保留本地                                             编辑中？
-                                                                            │
-                                                              ┌─────────────┴─────────────┐
-                                                             是                           否
-                                                              │                           │
-                                             已有本次编辑的本地保存？                     hash 是否相同？
-                                             │                    │                     │            │
-                                            是                   否                     是           否
-                                             │                    │                     │            │
-                                    不再保存旧远端结果      暂存延迟对账快照       记录已检查      写入“待处理远端快照”
-                                                                                                 │（本地槽位不变）
-                                                                                                 ▼
-                                                                     控制器页可见且未编辑时显示“常用配置更新”弹窗
-                                                                                     │
-                                                               ┌─────────────────────┴─────────────────────┐
-                                                           使用云端                                      保留本地
-                                                               │                                             │
-                                              再次 GET 所选频道，核对本地 hash/revision，          将当前本地快照入队并 POST
-                                              在事务中应用最新远端快照                              成功清该频道 outbox；失败保留重试
-```
-
-- 触发时机：
-    - 应用根节点常驻监听会话与用户库状态；登录成功、账号切换、重新建立会话且用户库就绪后，执行一次检查。启动同步每个登录会话仅执行一次；登录切换、登出或用户库未就绪时，旧会话网络结果会因 lease 失效被丢弃，不能写入新账号。
-    - 同一会话 generation 内并发调用会合并；不会周期性轮询，也不会因网络恢复重新 GET。
-    - 网络恢复、控制器页面进入、以及本地保存后，触发的是“待上传本地配置”的重试，**不会重新拉取远端**。
-    - 控制器页首次展示、同步状态变化、或遮挡弹窗关闭后，会检查是否有“待处理远端快照”；有才展示“常用配置更新”弹窗。
-    - 编辑波形期间，远端检查结果只暂存，不弹窗；若用户在编辑期间成功保存该频道，本地保存优先，之前的远端待处理记录会被丢弃。
-    - 待处理远端配置只在控制页前台、当前路由可见、未编辑、未显示设备选择/搜索界面且未处理其他远端操作时弹窗；暂时不能展示时不会丢弃，条件恢复后再次尝试。
-
-- 用户在弹窗选择
-    - “保留当前配置”
-        - 以当前数据库中的最新频道快照入本地上传队列。
-        - 立即尝试 POST。
-        - POST 当前而非弹窗出现时的本地快照。
-        - 上传完成只会清除对应 revision/hash 的 outbox；网络失败、离线或服务端失败会保留 outbox，等待后续重试。
-    - “使用自定义记录”
-        - 再次 GET 用户所选频道，而不直接使用旧弹窗快照。
-        - 校验远端数据（包括拒绝整频道全空、混合 key、错误官方 key、频道不符等）。
-        - 在同一事务内核对本地 hash + revision 未变化后才应用；若本地已改变，保留本地、将远端继续标记待处理，并为本地生成待上传任务。
-        - 某个频道失败不会影响另一个频道，页面显示现有的“配置同步失败”Toast。
-
-<br>
-
-**A2. 配置同步处理逻辑** 
-
-系统会对用户选择的每个频道重新 GET 最新快照；重新拉取、解码失败，或本地 `hash + revision` 已在弹窗打开后改变时，都不会覆盖本地。只有校验通过且 guard 仍一致时，才在一个数据库事务中处理该频道。
-
-```text
-用户在弹窗选择“使用自定义记录”（按所选频道分别执行）
-    │
-    ▼
-重新 GET 最新远端配置 → 解码与基础校验
-    │失败（网络、全空、字段或时间非法）
-    ├─────────────────────────────► 记录同步失败，保留本地
-    │成功
-    ▼
-同一事务内核对弹窗时的本地 hash + revision
-    │已变化
-    ├─────────────────────────────► 不覆盖；远端继续待处理，本地入 outbox
-    │一致
-    ▼
-按整份远端非空槽位判定协议模式（官方/custom 分流之前）
-    ├─ 全部有 waveformKey ─────────► 完整 key 模式
-    ├─ 全部无 waveformKey ─────────► 旧服务端无 key 模式
-    └─ 混合 key ───────────────────► 整个频道事务回滚，保留本地
-                                      
-逐槽位解析
-    │
-    ├─ 官方项 ────────────────────► 仅映射本地同频道 official_key 的 ID
-    │                                 （不覆盖官方目录内容）
-    │
-    ├─ custom，完整 key 模式
-    │      ├─ 同 key ──────────────► 原地更新 custom 内容，保留 ID/key
-    │      ├─ 无同 key、无同名 ────► 用远端 key 新建 custom
-    │      └─ 无同 key、有同名 ────► 删除本地同名 custom，再用远端 key 新建
-    │
-    └─ custom，无 key 模式
-           ├─ 同名 ───────────────► 原地更新，保留本地 ID/key
-           └─ 无同名 ─────────────► 新建 custom，生成本地 UUID key
-    │
-    ▼
-替换该频道全部 favorite_slots → 清除待处理远端快照 → 提交事务
-    │
-    └─ 任一校验或写入失败：本频道整体回滚；另一频道不受影响
-```
-
-- 处理顺序
-    - 先处理官方槽位。
-        - 远端官方引用必须能映射到本地同频道的官方 `official_key`，有 `official_key` 根据 key 映射，无 key 则匹配本地官方名称，因此官方匹配优先于同名 custom。
-        - 只把槽位指向本地官方行；不会以远端名称、关键帧或时间覆盖官方目录内容。
-    - 再处理远端 custom 槽位。
-- `kind`、`createdAt`、`updatedAt` 可缺省：缺省 `kind` 按 custom 解析；新建时缺省时间使用当前时间，原地更新时缺省 `createdAt` 保留本地创建时间、`updatedAt` 使用当前时间。
-- **完整 key 模式**（全部非空槽位都有 `waveformKey`）：
-    - 本地同频道存在相同 custom key：原地更新该波形的名称、时长、关键帧和远端时间，保留其数据库 `id` 与 `waveform_key`；槽位随后指向该 ID。
-    - 本地不存在该 key、且不存在同名 custom：以远端 key 新建 custom 波形，再由新槽位引用。
-    - 本地不存在该 key、但有同名 custom 且 key 不同：删除本地同名 custom（以及它的关键帧、原有槽位引用），以远端 key 新建波形；新槽位引用新 ID。这是用户已经选择云端后的“远端身份优先”替换，不会在用户选择前发生。
-- **旧服务端无 key 模式**（全部非空槽位都没有 `waveformKey`）：
-    - 同名 custom 直接原地更新为远端名称、关键帧和时长，保留本地生成的 `waveform_key` 与 ID。
-    - 没有同名 custom 时新建一个本地 `custom:<UUID v4>` key 的波形。这样兼容旧服务端不会凭名称制造第二条 custom。
-- 一次性替换**该频道**全部 `favorite_slots`：远端空位不写槽位，非空位置只写已解析的官方/自定义波形 ID；同时清除该频道的待处理远端快照。两个频道在协调器中独立执行，所以摇摆失败不会回滚已经成功应用的震动，反之亦然。
-
-
-**身份校验在写入前完成**
-
-- 远端 custom key 必须以 `custom:` 开头、不得在同一频道响应中重复，也不得属于另一频道或本地非 custom 波形。
-- 远端 custom 的规范化名称同样不得在同一频道响应中重复。违反时会以明确的 `StateError` 拒绝该频道，协调器记录具体原因到日志和同步错误状态，页面仍使用通用“配置同步失败”提示并保留本地。
-- 数据库的唯一/`CHECK` 约束继续作为最终兜底。
-
-
-**异常处理**
-
-- 本地历史异常：若同频道存在多个同规范化名称的 custom，按初始化同逻辑处理保留一条数据：槽位重定向到同名中 updated_at 倒序、id 倒序最新，删除其余及关键帧（确保 custom 名称局部唯一索引），再使用远程覆盖。
-- 同名位置若被本地官方占用也拒绝作为 custom 覆盖。
-- 远端整频道全空、custom key 命名空间非法、未知官方 key、混合 key、非法 kind 或非法时间也在写入前拒绝。
-- custom key 已属于另一频道，或已属于非 custom 波形拒绝。
-- 远程数据有重复同名、重复同 key 均拒绝。
-- 远端不足 12 个数组项会由解码器补成后续空位。
-- 超过 12 个槽位返回无效。
-- 编辑期间收到远端配置时先延迟对账；若编辑器已保存本地配置，则本地优先，旧远端结果不会重新成为待处理项。
-- 同名异 key 的多槽位：本地 key - name 映射与远程交叉冲突
-  - 先完成远端 key 的全量预校验与身份规划。
-  - 若本地同名旧 custom 的 key 仍出现在远端，则认定为“改名/移动”，保留该 ID 与 key。
-  - 仅删除整份远端未再引用的同名旧 key。
-  - 对所有需要改名的既有 key 先写入事务内临时名称，避免触发 custom 名称唯一索引的中间态。
-  - 写入最终名称、内容与新 key 波形。
-  - 最后一次性替换频道槽位。
-  - 任一步失败，整个事务回滚。
-
-
-
-**改造计划**：1.远程接口改造，带时间；2.拉取与本地上传触发
-
-<br>
-
-**B. 波形同步** 当前已接入的网络同步只处理用户配置，不同步自定义波形，官方槽位只能引用本地已有的官方 key，不能覆盖官方内容。
-- 代码预留了经校验的官方目录 `upsert` / `delete` 应用入口，但当前尚未连接独立远端目录接口。
-    - `OfficialWaveformSyncService` / `OfficialWaveformChange.upsert/delete` 是未来已校验官方目录接口的本地应用入口：upsert 按 key 原地更新或新建、delete 会先清理其槽位。
-    - 同一 key 不允许改频道。
-
-远端官方目录与用户配置使用独立接口和模型。远端官方目录响应至少需要 `catalogRevision` 或 `catalogHash`、完整/增量变更列表、稳定官方 `waveformKey`、频道、内容版本、波形参数和关键帧；用户配置响应的槽位和自定义波形也使用 `waveformKey`。网络层完成鉴权、签名/完整性及 schema 校验后，才调用对应服务。
-
-- 比较 revision/hash；未变化直接结束。
-- 在一个事务内按 `waveform_key` 原地 `upsert`，保留已有行 ID；禁止同 key 改频道。
-- 对远端明确 `delete` 的 key，删除该波形及其槽位引用；随后按既定规则补默认槽位。
-- 写入新的 catalog 元数据；网络或校验失败时不改当前目录、不影响控制器可用性。
-
-最终优先级应明确为：**有已验证远端目录时使用远端；无远端目录或离线时保留上次成功缓存；只有新用户/缓存为空时使用 bundled。** bundled 内容更新只能作为应用升级时的 fallback 更新来源，不能无条件覆盖已验证的远端目录。
-
-
-<br>
-<br>
-
 
 ### 1.9 使用记录
 
@@ -595,7 +727,7 @@ ControllerConfigurationResetCoordinator.reset(request)
 <br>
 
 
-## 1.9 账号租约
+### 1.10 账号租约
 
 账号登出、账号切换或用户库重开后，旧会话发出的 GET/POST 请求即使稍后返回，也不得继续读取、写入、清理或更新新会话的控制器数据。远端响应只属于发起请求时捕获的 `SessionLease`。
 
@@ -640,7 +772,7 @@ ControllerConfigurationResetCoordinator.reset(request)
 <br>
 
 
-## 2. 服务说明
+## 2. 服务层
 
 ### 2.1 官方权威预设处理 `OfficialCatalogAuthorityResolver`
 
@@ -668,7 +800,7 @@ OfficialCatalogAuthorityResolution
 
 - 依赖 `OfficialCatalogCacheStore`：只读获取最近一次**完整写入且已通过目录校验**的远程目录缓存与元数据；Resolver 不直接读用户 `waveforms` 表。
 - 依赖 `BundledOfficialCatalogSource`：返回 App 内置的完整官方目录（当前可由 `BundledOfficialWaveformCatalog.buildAll()` 适配）。
-- 可依赖诊断/日志接口；不得依赖网络客户端、`ControllerConfigurationRepairCoordinator`、`WaveformConfigSnapshotComparator` 或页面状态。
+- 可依赖诊断/日志接口。
 - `storageEpoch` 不作为缓存 key 的替代品。远程官方目录缓存是 App 级 Authority 缓存；用户库仍按账号隔离。该字段只用于日志关联和防止调用方将过期会话结果发布到当前会话。
 
 **Authority 选择流程**
@@ -711,7 +843,9 @@ OfficialCatalogAuthorityResolver.resolve(request)
 
 ### 2.2 配置修复与重置协调器 `ControllerConfigurationRepairCoordinator`
 
-`ControllerConfigurationRepairCoordinator` 是通用的用户控制器配置事务编排服务，负责按输入策略编排校验、计划和数据库写入。它在一个事务内读取用户快照，分别得到 official/custom 的波形变更与槽位影响候选，**由 Coordinator 自身汇总一次**并计算唯一的 `FavoriteSlotPlan`，校验通过后才统一 apply；初始化协调器不直接清理任何波形。
+`ControllerConfigurationRepairCoordinator` 是通用的用户控制器配置写入入口，负责按输入策略编排校验、计划和数据库写入。其公开 `repair(request)` 必须先进入当前用户库的 `UserDatabaseWriteCoordinator`，再开启唯一的 DAO 事务；它在该事务内读取用户快照，分别得到 official/custom 的波形变更与槽位影响候选，**由 Coordinator 自身汇总一次**并计算唯一的 `FavoriteSlotPlan`，校验通过后才统一 apply；初始化协调器不直接清理任何波形。
+
+`FavoriteSlotPlanApplier` 和 `WaveformTableComponent` 是共享的事务内执行器：它们直接使用事务中的 DAO，但不能作为 Provider、UI 或其他业务服务的独立写入入口。Repair Coordinator 与 ControllerRepository 都可在各自已获取同一 `UserDatabaseWriteCoordinator`、已开启的事务中复用它们；两条路径因此不会重复实现槽位替换或波形表写入。
 
 
 **输入、输出与策略**
@@ -762,7 +896,16 @@ ControllerConfigurationRepairSummary
 **事务内流程**
 
 ```text
-                repairInTransaction(request)
+repair(request)
+  │
+  ▼
+UserDatabaseWriteCoordinator.run('controller.configuration.repair')
+  │
+  ▼
+ControllerDao.runInTransaction(...)
+  │
+  ▼
+                repairInTransaction(request)（仅内部事务步骤）
                              │
                              ▼
 读取 RepairSnapshot（waveforms + keyframes + favorite_slots + catalog state）
@@ -835,6 +978,7 @@ FavoriteSlotValidator.validate(FavoriteSlotPlan)
 
 **调用边界**
 
+- 调用方只能使用公开的 `repair(request)`；不得自行包裹 `writeCoordinator.run(...)`，也不得调用仅供 Coordinator 内部使用的 `repairInTransaction(...)`。这样初始化、重置、编辑保存和远程同步都会进入同一用户库写队列。
 - 初始化：`ControllerCatalogInitializationCoordinator` 使用 `catalogReconciliation=enabled + customIntegrityAudit=enabled + ensureAuthorityDefaultsWhenEmpty`。
 - 远程官方目录成功写入缓存后：使用 `catalogReconciliation=enabled`；槽位策略按产品明确选择，不能隐式当作用户常用配置云端覆盖。
 - 普通异常槽位修复：使用 `catalogReconciliation=disabled + preserveIfPossible` 或 `failWhenEmpty`。
@@ -937,7 +1081,7 @@ ValidOfficialCatalogSnapshot
 构造初始化专用 ControllerConfigurationRepairRequest ：有异常构造变更请求，无修改构造无变更请求
       │
       ▼
-ControllerConfigurationRepairCoordinator.repairInTransaction(...)
+ControllerConfigurationRepairCoordinator.repair(...)
       │
       ├─ 写入/约束失败 ──────────────────────► failure(storageFailure)
       │                                        事务完整回滚；不发布版本
@@ -969,7 +1113,7 @@ success(authority source/revision/hash, repairSummary, dataVersion)
 **明确不负责的事项**
 
 - 不管理远程目录下载、缓存写入、TTL 或重试。
-- 不读取 pending 常用配置，不调用 `WaveformConfigSnapshotComparator`，不处理本地/云端选择。
+- 不读取 pending 常用配置，不处理本地/云端选择。
 - 不显示 UI，不持有 Provider in-flight 状态，不直接读写 `waveforms`、`waveform_keyframes`、`favorite_slots` 或 `official_catalog_state`。
 
 
@@ -1031,7 +1175,7 @@ Authority metadata guard + OfficialCatalogSnapshotValidator
   resetAuthorized: true
      │
      ▼
-ControllerConfigurationRepairCoordinator.repairInTransaction(...)
+ControllerConfigurationRepairCoordinator.repair(...)
      │
      ├─ 失败 ─────────────────────────────────► storageFailure；整个事务回滚
      ▼
@@ -1089,7 +1233,7 @@ success
 | Provider 其余未预期异常 | 记录日志后返回 `Failed(unexpected, resolvingAuthority)` |
 
 1. 先读取当前 `storageEpoch`，再等待当前账号的 `UserStorageService`：已有 `AsyncData` 直接使用，已有 `AsyncError` 立即映射失败，`AsyncLoading` 则监听到首次 data/error 为止；失败时不得读取协调器。
-2. 存储可用后才读取当前 `SessionLease`，经该用户库的 `writeCoordinator` 串行调用 `ControllerCatalogInitializationCoordinator.initialize()`；同一 epoch 由 Riverpod 合并 in-flight，epoch 变化后的旧结果只可映射为 `Stale` 或被丢弃。
+2. 存储可用后才读取当前 `SessionLease`，调用 `ControllerCatalogInitializationCoordinator.initialize()`；其中的 Repair Coordinator 自行进入该用户库的 `writeCoordinator`。同一 epoch 由 Riverpod 合并 in-flight，epoch 变化后的旧结果只可映射为 `Stale` 或被丢弃。
 3. 将协调器内部 Outcome 映射为 3.17 的稳定契约：成功清除当前 epoch 的 retry gate 失败记录；各类可分类失败写入对应失败码；`Stale` 不记为失败。协调器外抛的异常尚不能可靠定位到内部步骤，统一以 `unexpected + resolvingAuthority` 返回并记录日志。
 4. 不决定是否显示“重置控制器配置”。页面或独立纯 `ControllerCatalogInitializationRecoveryPolicy` 消费 Result 后决定“仅重试 / 重试加重置 / 刷新读取 / 上层存储恢复 / 静默”。
 
@@ -1102,7 +1246,7 @@ success
 <br>
 <br>
 
-### 2.6 远程常用配置协调器 `WaveformConfigSyncCoordinator`（重构目标）
+### 2.6 远程常用配置协调器 `WaveformConfigSyncCoordinator`
 
 `WaveformConfigSyncCoordinator` 是当前会话中远程常用配置的应用层编排服务。它复用现有协调器的 pending、outbox、用户决策与事务应用职责，但重构后**不再持有或调用** `ControllerCatalogInitializationCoordinator`；初始化成功是由 Provider/Launcher 提供的外部前置条件。
 
@@ -1132,9 +1276,20 @@ success
   syncFailure（按频道，仅供日志或非阻塞同步提示）
 
 用户动作
-  useLatestCloud(channels, localGuards)
+  captureLocalGuards(channels) → Map<channel, hash + revision>
+  useLatestCloud(channels, expectedLocalGuards)
   keepLatestLocal(channels)
 ```
+
+**用户决策可调用方法**
+
+- `captureLocalGuards(channels)`：控制器页准备展示确认弹窗时调用，捕获每个频道当前本地快照的 `hash + revision`。该 guard 随“使用云端”选择传回，防止弹窗停留期间的新本地编辑被远端覆盖。
+- `useLatestCloud(channels, expectedLocalGuards)`：用户选择“使用云端”后执行。协调器不复用旧 pending 载荷，而是对所选频道重新 GET，并依次完成规整、内容/集合/槽位校验，再调用 Repository 在同一事务中复核 guard 并应用。
+    - guard 一致时，Repository 应用最新远端快照并清除该频道 pending；若最新本地已经与远端等价，则只清 pending，结果为 `alreadyMatched`。
+    - guard 不一致时，Repository 返回 `localChanged`：不覆盖本地，保留最新远端为 pending，并将当前本地快照放入 outbox，供后续上传。
+    - 远端请求、规整/校验或写入失败仅记录该频道同步失败；其他频道仍可独立完成。
+- `keepLatestLocal(channels)`：用户选择“保留当前配置”后执行。协调器先从数据库读取**当前**本地快照进入 outbox，再尝试 POST；只有上传成功后才清除对应 pending。网络或服务端失败会保留 outbox 与 pending，供后续重试。
+- 两个方法均检查当前 `SessionLease` 和编辑状态；旧会话返回 `cancelled`，编辑中拒绝执行，避免跨账号写入或在编辑期间覆盖配置。它们只返回 `WaveformConfigResolutionResult` 给 UI 决定 Toast、关闭弹窗和刷新时机，不展示 UI。
 
 **启动、缓存与后台检查时序**
 
@@ -1145,28 +1300,27 @@ controllerCatalogInitializationProvider = Succeeded
 Launcher / Provider（同 lease + storageEpoch 仅启动一次）
     │
     ▼
-WaveformConfigSyncCoordinator.startForInitializedSession()
+WaveformConfigSyncCoordinator.startForActiveSession()
     │
-    ├─ 读取已持久化的 validated pending remote snapshot
-    │      │
-    │      ├─ 有 ───────────────────────────────► 发布 pending 状态给 UI；本次不使用旧载荷自动覆盖本地
-    │      │
-    │      └─ 无 ───────────────────────────────► RemoteWaveformConfigFetcher.fetch(双频道)
-    │                                                   │
-    │                                                   ├─ 频道失败/无网络 ─► 记录非阻塞同步失败；本地页面照常加载
-    │                                                   ▼
-    │                                      Normalizer → 共用业务校验 → Comparator
-    │                                                   │
-    │                                      ├─ equivalent ─► 记录 checkedEquivalent
-    │                                      └─ different ──► 持久化 validated pending，发布给 UI
+    ├─ 清除当前用户库遗留的远端检查缓存
+    ├─ 重试已有本地上传 outbox
+    └─ RemoteWaveformConfigFetcher.fetch(双频道)
+            │
+            ├─ 频道失败/无网络 ────────────────► 记录非阻塞同步失败；本地页面照常加载
+            ▼
+       Normalizer → 共用业务校验 → Comparator
+            │
+            ├─ equivalent ─────────────────────► 记录 checkedEquivalent
+            ├─ 编辑中 ─────────────────────────► 记录 deferred（或本地已保存时丢弃）
+            └─ different ──────────────────────► 持久化 validated pending，发布给 UI
     │
     ▼
 页面仅在控制器页可见、未编辑且无更高优先级弹窗时，展示远程配置选项
 ```
 
 - App 启动、登录成功、账号切换后的新会话中，Launcher 在初始化 `Succeeded` 后后台启动一次检查；不要求用户先进入控制器页。
-- “缓存”仅指已通过完整校验并持久化的 pending Snapshot 或已记录的同步状态；不得把 Fetcher 的原始 DTO 持久化为可供 UI/应用直接使用的缓存。
-- 没有 pending 时才执行本次会话的 GET；无网络、超时或服务端失败只结束该频道检查。页面继续展示健康本地配置，不显示初始化失败或重置入口。
+- Fetcher 的原始 DTO 只存在于本次调用内，不会被持久化为可供 UI/应用直接使用的缓存；只有通过完整校验且不同的快照才会成为 pending/deferred 状态。
+- 每个新会话 generation 都会重新 GET；无网络、超时或服务端失败只结束该频道检查。页面继续展示健康本地配置，不显示初始化失败或重置入口。
 - 初始化 `Failed` / `Stale`、账号切换、登出或 storage epoch 改变时，Launcher 不启动或协调器立即丢弃旧会话结果；不得向新账号库写 pending、outbox 或同步错误。
 
 **远端合法性、比较与用户决策**
@@ -1189,7 +1343,8 @@ WaveformConfigSyncCoordinator.startForInitializedSession()
 
 <br>
 
-### 3.1 组件列表
+### 3.1 组件总览
+
 下列工具应由迁移、登录后初始化、远程目录刷新、恢复默认设置复用。它们应接受数据和权威快照，返回纯结果对象；数据库写入由唯一的事务编排器完成。
 
 ```text
@@ -1249,6 +1404,10 @@ ControllerCatalogInitializationResult
   输入：初始化协调器 Outcome、用户库存储结果和当前会话上下文
   输出：成功、带 code/phase/diagnostics 的失败，或 stale 结果
 
+FavoriteSlotConfigurationEditor
+  输入：读取到的波形、槽位与页面编辑命令
+  输出：不可变编辑草稿、候选与提交请求
+
 RemoteWaveformConfigFetcher
   输入：目标频道集合与远程配置 API
   输出：逐频道成功的原始远程常用配置载荷，或独立的拉取/解码失败
@@ -1273,51 +1432,16 @@ RemoteWaveformConfigNormalizer
 - FavoriteSlotNormalizer：规整合法槽位，并为完全为空的频道生成默认槽位建议。
 - ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
 - ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
+- FavoriteSlotConfigurationEditor：页面路由生命周期内的草稿状态与编辑命令适配器；不读写数据库、不请求网络，也不承载领域校验规则。
 - RemoteWaveformConfigFetcher：只负责按频道请求、解码并完成传输层形状校验；不读取本地库、不比较快照、不暂存 pending 状态，也不应用云端配置。
 - RemoteWaveformConfigNormalizer：将 Fetcher DTO 关联到调用方提供的官方身份索引；不自行读库、不请求网络、不比较本地/远端 hash，也不写同步状态。
 
 <br>
 
 
-### 3.2 波形编辑数据 `WaveformTableComponent`
+### 3.2 业务规则层
 
-`WaveformTableComponent` 是波形主表和关键帧表的写入组件。它只负责把已经决定好的波形变更写入 `waveforms`、`waveform_keyframes`；不负责判断编辑是否合理、目录权威性，也不处理常用槽位关联。
-
-**输入、输出与事务边界**
-
-入口仅为 `applyInTransaction(WaveformTablePlan plan)`：
-
-| 对象 | 内容 | 约束 |
-| --- | --- | --- |
-| `WaveformTableUpsert` | 一个完整的领域 `Waveform`（包含关键帧） | `id == 0` 表示新增；非 0 表示按该 ID 更新。`waveformKey` 必须为非空稳定 key。 |
-| `WaveformTablePlan` | `upserts` 与 `deleteWaveformIds` | 两个集合在构造后不可变；计划不包含任何 `favorite_slots` 操作。 |
-| `WaveformTableWriteResult` | `idsByWaveformKey` | 返回本次新增或更新后的 `waveformKey → 数据库 id` 映射；映射不可变，供 Coordinator 后续创建或重定向槽位。 |
----
-
-组件**不自行开启、提交或回滚事务**。调用方必须已经持有同一个数据库事务；任一步写入或数据库约束失败时，由该外层事务整体回滚。
-
-正常业务页面不应直接调用它，后续统一由 Repository/Coordinator 编排。
-
-**固定写入规则**
-
-- 每个 upsert 先校验 `waveformKey.trim()` 非空；空 key 在任何表写入前报错。
-- 新增时插入 `waveforms`；更新时以既有 ID 覆盖波形主记录，并更新 `updatedAt`。未提供创建/更新时间时使用当前时间。
-- 每次新增或更新都先删除该波形的全部旧 `waveform_keyframes`，再插入本次完整关键帧集合，因此关键帧是**整体替换**，不是增量合并。
-- 关键帧按 `timeMs` 升序写入；同一波形内重复 `timeMs` 在写入前报错，避免依赖数据库唯一约束留下部分数据。
-- 所有 upsert 完成后，才依次执行 `deleteWaveformIds`，删除时只删除关键帧和波形主行。
-- `waveform_key` 的唯一性、官方/自定义身份字段等最终一致性仍由数据库 schema 约束保证；重复 key 或不合法字段导致的数据库错误同样由外层事务回滚。
-- 自定义波形 `UNIQUE(channel, trim(name)) WHERE kind = 'custom'` 由数据库约束。
-
-**与常用槽位的边界**
-
-- 组件不读取、不新增、不删除，也不重定向 `favorite_slots`。
-- `favorite_slots.waveform_id` 使用 `ON DELETE RESTRICT`。若待删波形仍被槽位引用，数据库拒绝删除，组件不会偷偷清理槽位；波形、关键帧、槽位随外层事务一起保持原状。
-- 因此 Coordinator 必须先决定槽位的最终去向：新增波形时可先调用本组件取得 ID，再写槽位；删除或合并波形时，必须先重定向/替换相关槽位，再提交不含引用的删除计划。需要“先新增、再改槽位、再删除”时，在同一个总事务中分阶段调用即可。
-
-<br>
-
-
-### 3.3 槽位规则 `FavoriteSlotNormalizer`
+#### 3.2.1 槽位规则 `FavoriteSlotNormalizer`
 
 `FavoriteSlotNormalizer` 是独立的纯领域槽位规划组件。它按单一频道生成最终槽位计划，不读取或写入数据库，也不决定任何波形的新增、更新、删除。任何只修改常用槽位的业务都可以单独使用它，不依赖 `WaveformTableComponent`。
 
@@ -1390,7 +1514,7 @@ RemoteWaveformConfigNormalizer
 
 <br>
 
-### 3.4 官方预设匹配判定 `OfficialIdentityClassifier`
+#### 3.2.2 官方预设匹配判定 `OfficialIdentityClassifier`
 
 只返回身份分类和判定原因，不查询、写入或删除数据库；后续由 `OfficialCatalogDiffPlanner` 消费该结果。
 
@@ -1445,7 +1569,7 @@ RemoteWaveformConfigNormalizer
 <br>
 
 
-### 3.5 对账处理生成器 `OfficialCatalogDiffPlanner`
+#### 3.2.3 对账处理生成器 `OfficialCatalogDiffPlanner`
 
 官方目录对账有按 key 分组、重复行合并、内容原地修复和未知行清理等多个分支，应单独维护为纯计划生成器。它不写数据库，只生成官方目录波形和关联槽位修改计划。
 
@@ -1536,44 +1660,7 @@ RemoteWaveformConfigNormalizer
 
 <br>
 
-### 3.6 常用槽执行器 `FavoriteSlotPlanApplier`
-
-`FavoriteSlotPlanApplier` 定位为“槽位计划的纯持久化执行器”
-- 接收已经由 `FavoriteSlotNormalizer` 生成、或由调用方为受控清空场景显式构造的 `outcome=applied` 最终槽位计划。
-- 在调用方已有的 DB 事务中，按频道整体替换 favorite_slots。
-- 支持一次应用一个或多个频道的计划；批量模式应先校验全部计划，再写任一频道。
-- 不查询波形表、不调用 WaveformTableComponent、不重新判断波形是否存在或是否属于频道。
-- 不重新规整页码、位置、重复项；这些是 FavoriteSlotNormalizer 的职责。
-- 不负责删除波形。涉及波形删除的目录修复由 RepairCoordinator 按“先写槽位、后删波形”的顺序调度。
-
-`FavoriteSlotPlan` 已携带必填 `channel`。即使 `slots` 为空，Applier 也能确定唯一要 replace 的频道：
-
-```dart
-Future<void> applyInTransaction(FavoriteSlotPlan plan);
-
-Future<void> applyAllInTransaction(
-  Iterable<FavoriteSlotPlan> plans,
-);
-```
-
-执行前的最小保护：
-
-- 只接受 `outcome == applied` 的计划；
-- 拒绝同一批次中两个计划对应同一频道；
-- 防御性确认计划内槽位频道都等于 `plan.channel`；
-- 其他完整性由 Normalizer 和数据库约束（外键与唯一约束）负责。
-
-对于 `lastSlotRemovalRejected`、`editRejected`、`minimumSlotUnresolved`，Applier 会直接拒绝执行，不能把它们误写成空频道。若业务明确要求清空频道，应传入 `outcome=applied`、`slots=[]` 且带目标 `channel` 的显式计划。
-
-写入策略复用 DAO 的“整频道 replace”：先删除该频道旧槽位，再批量插入计划中的最终槽位。组件自身不启动事务；普通编辑或 RepairCoordinator 必须持有外层事务，因此任一写入失败都会整体回滚。
-
-空批次合法且是 no-op，不写入任何频道；适用于上层计算后没有受影响频道的情况。
-
-输出为 `Future<void>`；它不生成新 ID，也不做业务决策。
-
-<br>
-
-### 3.7 权威数据校验 `OfficialCatalogSnapshotValidator`
+#### 3.2.4 权威数据校验 `OfficialCatalogSnapshotValidator`
 
 `OfficialCatalogSnapshotValidator` 只校验候选官方目录快照自身，不读取用户数据库、不查询槽位、不决定本地数据是否删除。bundled 目录、远程目录缓存都必须先通过它，才能成为后续 Classifier 与 Planner 使用的 Authority。
 
@@ -1601,7 +1688,7 @@ Future<void> applyAllInTransaction(
 
 <br>
 
-### 3.8 常用槽校验 `FavoriteSlotValidator`
+#### 3.2.5 常用槽校验 `FavoriteSlotValidator`
 
 `FavoriteSlotValidator` 是常用槽修复链路的**只读最终计划校验器**。它可由初始化修复、远程配置应用、重置前检查等流程复用；调用方必须先建立“本次事务完成后可被槽位引用”的波形索引，并先由 `FavoriteSlotNormalizer` 计算 `FavoriteSlotPlan`。
 
@@ -1671,7 +1758,7 @@ FavoriteSlotPlanApplier     返回 violations；
 
 <br>
 
-### 3.9 常用配置比较器 `WaveformConfigSnapshotComparator`
+#### 3.2.6 常用配置比较器 `WaveformConfigSnapshotComparator`
 
 `WaveformConfigSnapshotComparator` 是远程常用配置同步的纯比较组件，回答“同一频道的本地快照与远程快照在用户可见配置语义上是否一致、差异属于什么类别”。
 
@@ -1723,8 +1810,16 @@ local / remote 已验证 WaveformConfigSnapshot
 - hash 是规范化快照的快速等价判断，不是对原始数据库 ID 或原始接口 JSON 的直接哈希。
     - hash 数据包含：
 - 槽位比较以 `(page, index)` 为位置键：空位与非空位不同、位置不同均为 `slotLayoutChanged`。
-- 官方槽位以 `officialKey` 比较；同一位置的官方 key 改变，或官方与自定义身份互换，标记 `officialReferenceChanged`。
-- 自定义槽位以规范化名称和关键帧（`sliderValues`）比较；内容不同标记 `customWaveformChanged`。不以本地 waveform ID、创建时间、更新时间作为差异依据。
+- 官方槽位比较 `officialKey` ；同一位置的官方 key 改变，或槽位身份从官方变为自定义，或从自定义变为官方，都标记 `officialReferenceChanged`。
+- 自定义槽位比较规范化名称和关键帧（`sliderValues`）；内容不同标记 `customWaveformChanged`。不以本地 waveform ID、创建时间、更新时间作为差异依据。
+
+
+返回语义：
+
+- `officialReferenceChanged`：改变的是对权威目录中某个稳定 officialKey 的引用；官方内容本身不属于远程常用配置可覆盖的对象。
+- `customWaveformChanged`：两边都确实是用户波形，才有“同一位置的自定义内容是否不同”的可比性。
+- `slotLayoutChanged`：只表示槽位占用/位置发生变化，不把“删除一个槽位”误判成“官方引用或自定义内容更新”。
+
 
 **在同步链路中的位置**
 
@@ -1748,7 +1843,7 @@ local / remote 已验证 WaveformConfigSnapshot
 
 <br>
 
-### 3.10 波形内容校验 `WaveformContentValidator`
+#### 3.2.7 波形内容校验 `WaveformContentValidator`
 
 `WaveformContentValidator` 是无状态、纯内存的单波形校验器。它只回答“一条波形本身是否可保存、可播放、可被常用槽引用”，不读写数据库、不查询同频道其他波形、不读取或修改常用槽。
 
@@ -1807,7 +1902,7 @@ WaveformContentValidationResult
 
 <br>
 
-### 3.11 波形关联校验 `WaveformCollectionValidator`
+#### 3.2.8 波形关联校验 `WaveformCollectionValidator`
 
 `WaveformCollectionValidator` 是无状态、纯内存的集合关系校验器。它建立在内容校验之后，只判断候选波形放入某频道集合后是否冲突；不重复校验关键帧、不读写数据库、不产生槽位计划，也不执行删除或改名。
 
@@ -1865,7 +1960,7 @@ FavoriteSlotNormalizer        → 将有效槽位规整为连续布局；空频�
 
 <br>
 
-### 3.12 重复波形保留选择器 `WaveformDuplicateSurvivorSelector`
+#### 3.2.9 重复波形保留选择器 `WaveformDuplicateSurvivorSelector`
 
 `WaveformDuplicateSurvivorSelector` 是无状态、纯内存的排序选择器。从输入组内选出唯一 survivor。zai 
 
@@ -1903,7 +1998,7 @@ WaveformDuplicateSurvivorSelection
 
 <br>
 
-### 3.13 重复波形清理计划生成器 `WaveformDuplicateResolutionPlanner`
+#### 3.2.10 重复波形清理计划生成器 `WaveformDuplicateResolutionPlanner`
 
 `WaveformDuplicateResolutionPlanner` 消费已经选出的 survivor，并把“删除 loser 后槽位如何保持安全”转换为纯计划。它不写数据库、不直接替换槽位，也不决定槽位最终页码；最终布局仍由 `FavoriteSlotValidator` 与 `FavoriteSlotNormalizer` 统一决定。
 
@@ -1929,7 +2024,7 @@ WaveformDuplicateResolutionPlan
 
 <br>
 
-### 3.14 自定义波形完整性规划器 `CustomWaveformIntegrityPlanner`
+#### 3.2.11 自定义波形完整性规划器 `CustomWaveformIntegrityPlanner`
 
 `CustomWaveformIntegrityPlanner` 是初始化/历史审计使用的纯计划生成器。它只处理本地 custom 行及其与**最终已确认官方行**的集合冲突；不选择 Authority、不修改官方目录、不写数据库。
 
@@ -1964,7 +2059,9 @@ CustomWaveformIntegrityPlan
 输出计划只描述删除、候选重定向和诊断；它不直接生成 `FavoriteSlotPlan`，也不把任何行变更为 official。
 
 
-### 3.15 持久化波形行安全审计 `PersistedWaveformRowAuditor`
+### 3.3 数据适配与审计层
+
+#### 3.3.1 持久化波形行安全审计 `PersistedWaveformRowAuditor`
 
 `PersistedWaveformRowAuditor` 是读取用户库后的第一道纯解码边界。它接收仍保留数据库字符串字段的 waveform 原始行，避免在调用 `WaveformChannel.values.byName()` 或 `WaveformKind.values.byName()` 时因历史未知枚举让整个初始化失败。
 
@@ -2019,7 +2116,7 @@ PersistedWaveformRowAuditor
 `favorite_slots.channel` 同样可能出现未知枚举；它不应由本组件兼管，后续应以对应的 `PersistedFavoriteSlotRowAuditor` 在槽位映射前处理。
 
 
-### 3.16 持久化常用槽行安全审计 `PersistedFavoriteSlotRowAuditor`
+#### 3.3.2 持久化常用槽行安全审计 `PersistedFavoriteSlotRowAuditor`
 
 `PersistedFavoriteSlotRowAuditor` 是槽位映射前的纯解码边界。它接收保留数据库字符串频道字段的原始槽位行，防止历史未知 `channel` 在转换 `WaveformChannel` 时让整个初始化失败。
 
@@ -2060,7 +2157,122 @@ PersistedFavoriteSlotRowAuditor
                                 剩余 decodedSlots 进入后续规整与校验
 ```
 
-### 3.17 初始化结果契约 `ControllerCatalogInitializationResult`
+#### 3.3.3 远程常用配置规整器 `RemoteWaveformConfigNormalizer`
+
+`RemoteWaveformConfigNormalizer` 将 Fetcher 已完成传输层解码的 `DecodedWaveformSlot` 规整为可比较的 `WaveformConfigSnapshot`。它解决的是“远端某一槽位在当前用户库的官方目录里究竟是 official 还是 custom”的关联问题；不是 `FavoriteSlotNormalizer`，不会重排、补齐或写入用户的常用槽位。
+
+```text
+输入
+  channel
+  slots: Fetcher 返回的固定 12 槽位 DTO
+  officialKeysByWaveformKey: 当前频道本地 official waveformKey → officialKey
+  officialKeysByName: 仅兼容旧 keyless 协议的名称 → officialKey
+
+输出
+  ValidRemoteWaveformConfigNormalization
+    snapshot: WaveformConfigSnapshot
+  或
+  InvalidRemoteWaveformConfigNormalization
+    diagnostics
+```
+
+- 完整 key 模式下，official 只能由当前频道 `waveformKey` 映射到本地 official；远端把官方 key 伪装为 custom、未知官方 key、或同时携带冲突 `officialKey` 均拒绝。
+- 旧 keyless 模式仅可用 `officialKey` / 名称兼容映射；不得把该兼容规则扩展到完整 key 模式，以免同名 custom 覆盖官方身份。
+- 输出 Snapshot 保留固定槽位位置、official 引用和 custom 内容；它只做身份归类，不执行 custom 去重、最终槽位计划或数据库 ID 分配。
+- 组件不持有 DAO。调用方先读取当前频道的官方行构造两个索引，再调用本组件；因此它可在 Repository、后续同步协调器或导入边界复用。
+
+规整成功后的远端 Snapshot 与本地 Snapshot 一并交给`WaveformConfigSnapshotComparator`：
+
+```text
+RemoteWaveformConfigFetcher
+  → RemoteWaveformConfigNormalizer
+  → WaveformConfigSnapshotComparator
+  → equivalent / different(localHash, remoteHash, 差异分类)
+```
+
+<br>
+<br>
+
+### 3.4 持久化执行层
+
+#### 3.4.1 波形编辑数据 `WaveformTableComponent`
+
+`WaveformTableComponent` 是波形主表和关键帧表的写入组件。它只负责把已经决定好的波形变更写入 `waveforms`、`waveform_keyframes`；不负责判断编辑是否合理、目录权威性，也不处理常用槽位关联。
+
+**输入、输出与事务边界**
+
+入口仅为 `applyInTransaction(WaveformTablePlan plan)`：
+
+| 对象 | 内容 | 约束 |
+| --- | --- | --- |
+| `WaveformTableUpsert` | 一个完整的领域 `Waveform`（包含关键帧） | `id == 0` 表示新增；非 0 表示按该 ID 更新。`waveformKey` 必须为非空稳定 key。 |
+| `WaveformTablePlan` | `upserts` 与 `deleteWaveformIds` | 两个集合在构造后不可变；计划不包含任何 `favorite_slots` 操作。 |
+| `WaveformTableWriteResult` | `idsByWaveformKey` | 返回本次新增或更新后的 `waveformKey → 数据库 id` 映射；映射不可变，供 Coordinator 后续创建或重定向槽位。 |
+---
+
+组件**不自行开启、提交或回滚事务**。它仅由 Repair Coordinator 或 ControllerRepository 在已获取用户库写入队列、已开启的同一个数据库事务中调用；任一步写入或数据库约束失败时，由该外层事务整体回滚。
+
+正常业务页面不应直接调用它，后续统一由 Repository/Coordinator 编排。
+
+**固定写入规则**
+
+- 每个 upsert 先校验 `waveformKey.trim()` 非空；空 key 在任何表写入前报错。
+- 新增时插入 `waveforms`；更新时以既有 ID 覆盖波形主记录，并更新 `updatedAt`。未提供创建/更新时间时使用当前时间。
+- 每次新增或更新都先删除该波形的全部旧 `waveform_keyframes`，再插入本次完整关键帧集合，因此关键帧是**整体替换**，不是增量合并。
+- 关键帧按 `timeMs` 升序写入；同一波形内重复 `timeMs` 在写入前报错，避免依赖数据库唯一约束留下部分数据。
+- 所有 upsert 完成后，才依次执行 `deleteWaveformIds`，删除时只删除关键帧和波形主行。
+- `waveform_key` 的唯一性、官方/自定义身份字段等最终一致性仍由数据库 schema 约束保证；重复 key 或不合法字段导致的数据库错误同样由外层事务回滚。
+- 自定义波形 `UNIQUE(channel, trim(name)) WHERE kind = 'custom'` 由数据库约束。
+
+**与常用槽位的边界**
+
+- 组件不读取、不新增、不删除，也不重定向 `favorite_slots`。
+- `favorite_slots.waveform_id` 使用 `ON DELETE RESTRICT`。若待删波形仍被槽位引用，数据库拒绝删除，组件不会偷偷清理槽位；波形、关键帧、槽位随外层事务一起保持原状。
+- 因此 Coordinator 必须先决定槽位的最终去向：新增波形时可先调用本组件取得 ID，再写槽位；删除或合并波形时，必须先重定向/替换相关槽位，再提交不含引用的删除计划。需要“先新增、再改槽位、再删除”时，在同一个总事务中分阶段调用即可。
+
+<br>
+
+
+#### 3.4.2 常用槽执行器 `FavoriteSlotPlanApplier`
+
+`FavoriteSlotPlanApplier` 定位为“槽位计划的纯持久化执行器”
+- 接收已经由 `FavoriteSlotNormalizer` 生成、或由调用方为受控清空场景显式构造的 `outcome=applied` 最终槽位计划。
+- 在 Repair Coordinator 或 ControllerRepository 已开启的 DB 事务中，按频道整体替换 favorite_slots。
+- 支持一次应用一个或多个频道的计划；批量模式应先校验全部计划，再写任一频道。
+- 不查询波形表、不调用 WaveformTableComponent、不重新判断波形是否存在或是否属于频道。
+- 不重新规整页码、位置、重复项；这些是 FavoriteSlotNormalizer 的职责。
+- 不负责删除波形。涉及波形删除的目录修复由 RepairCoordinator 按“先写槽位、后删波形”的顺序调度。
+
+`FavoriteSlotPlan` 已携带必填 `channel`。即使 `slots` 为空，Applier 也能确定唯一要 replace 的频道：
+
+```dart
+Future<void> applyInTransaction(FavoriteSlotPlan plan);
+
+Future<void> applyAllInTransaction(
+  Iterable<FavoriteSlotPlan> plans,
+);
+```
+
+执行前的最小保护：
+
+- 只接受 `outcome == applied` 的计划；
+- 拒绝同一批次中两个计划对应同一频道；
+- 防御性确认计划内槽位频道都等于 `plan.channel`；
+- 其他完整性由 Normalizer 和数据库约束（外键与唯一约束）负责。
+
+对于 `lastSlotRemovalRejected`、`editRejected`、`minimumSlotUnresolved`，Applier 会直接拒绝执行，不能把它们误写成空频道。若业务明确要求清空频道，应传入 `outcome=applied`、`slots=[]` 且带目标 `channel` 的显式计划。
+
+写入策略复用 DAO 的“整频道 replace”：先删除该频道旧槽位，再批量插入计划中的最终槽位。组件自身不启动事务；Repair Coordinator 或 ControllerRepository 必须持有外层事务，因此任一写入失败都会整体回滚。
+
+空批次合法且是 no-op，不写入任何频道；适用于上层计算后没有受影响频道的情况。
+
+输出为 `Future<void>`；它不生成新 ID，也不做业务决策。
+
+<br>
+
+### 3.5 应用契约与恢复策略
+
+#### 3.5.1 初始化结果契约 `ControllerCatalogInitializationResult`
 
 `ControllerCatalogInitializationResult` 定义控制器初始化在应用层对外可观察的稳定结果。它位于 `application/models/controller_catalog_initialization_result.dart`，不是协调器的内部 Outcome，也不包含 UI 文案、数据库操作或恢复动作。
 
@@ -2105,7 +2317,7 @@ ControllerCatalogInitializationPhase
 <br>
 <br>
 
-### 3.18 初始化恢复策略 `ControllerCatalogInitializationRecoveryPolicy`
+#### 3.5.2 初始化恢复策略 `ControllerCatalogInitializationRecoveryPolicy`
 
 这是不读写数据库、不发请求、不执行重置的纯应用层策略。它只将 3.17 的 Result 归约为页面可理解的建议动作；页面仍负责是否展示入口、何时发起重试，以及经二次确认后是否调用重置协调器。
 
@@ -2131,47 +2343,80 @@ ControllerCatalogInitializationPhase
 <br>
 <br>
 
+## 4. 基础设施层
 
-### 3.19 远程常用配置规整器 `RemoteWaveformConfigNormalizer`
+### 4.1 用户库写入协调器 `UserDatabaseWriteCoordinator`
 
-`RemoteWaveformConfigNormalizer` 将 Fetcher 已完成传输层解码的 `DecodedWaveformSlot` 规整为可比较的 `WaveformConfigSnapshot`。它解决的是“远端某一槽位在当前用户库的官方目录里究竟是 official 还是 custom”的关联问题；不是 `FavoriteSlotNormalizer`，不会重排、补齐或写入用户的常用槽位。
-
-```text
-输入
-  channel
-  slots: Fetcher 返回的固定 12 槽位 DTO
-  officialKeysByWaveformKey: 当前频道本地 official waveformKey → officialKey
-  officialKeysByName: 仅兼容旧 keyless 协议的名称 → officialKey
-
-输出
-  ValidRemoteWaveformConfigNormalization
-    snapshot: WaveformConfigSnapshot
-  或
-  InvalidRemoteWaveformConfigNormalization
-    diagnostics
-```
-
-- 完整 key 模式下，official 只能由当前频道 `waveformKey` 映射到本地 official；远端把官方 key 伪装为 custom、未知官方 key、或同时携带冲突 `officialKey` 均拒绝。
-- 旧 keyless 模式仅可用 `officialKey` / 名称兼容映射；不得把该兼容规则扩展到完整 key 模式，以免同名 custom 覆盖官方身份。
-- 输出 Snapshot 保留固定槽位位置、official 引用和 custom 内容；它只做身份归类，不执行 custom 去重、最终槽位计划或数据库 ID 分配。
-- 组件不持有 DAO。调用方先读取当前频道的官方行构造两个索引，再调用本组件；因此它可在 Repository、后续同步协调器或导入边界复用。
-
-规整成功后的远端 Snapshot 与本地 Snapshot 一并交给`WaveformConfigSnapshotComparator`：
+`UserDatabaseWriteCoordinator` 是每个已打开用户库共享的一把异步写锁。它不理解控制器业务，也不持有 DAO 或数据库连接；职责仅是让同一用户库的写入区段顺序执行，并在存储失效或 SQLite 短暂锁定时提供统一处理。
 
 ```text
-RemoteWaveformConfigFetcher
-  → RemoteWaveformConfigNormalizer
-  → WaveformConfigSnapshotComparator
-  → equivalent / different(localHash, remoteHash, 差异分类)
+ControllerRepository 的普通写入 ──┐
+Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(...)
+其他同一用户库写入 ────────────────┘              │
+                                                 ▼
+                                      调用方各自的 DAO transaction / DAO write
 ```
 
+**负责的能力**
+
+- 对同一已打开用户库的写入任务 FIFO 串行化；失败任务不会阻断队列中后续任务。
+- 用户库关闭、登出或 storage epoch 失效后拒绝尚未开始的写入，并等待进行中的写入安全结束。
+- 仅对 `SQLITE_BUSY`、`SQLITE_LOCKED` 进行有限退避重试；超过次数后将错误交回调用方映射为业务失败。
+
+**不负责的能力**
+
+- 不开启、提交或回滚数据库事务；原子范围由 `ControllerDao.runInTransaction(...)` 的调用方决定。
+- 不读取、不修改波形、槽位、同步状态或 Authority；不包含任何控制器业务规则。
+- 不管理网络、UI、SessionLease 的业务语义，也不替代 Repository 或 Repair Coordinator。
+
+调用方只能把短暂的数据库写区段放入 `run(...)`；网络请求、文件操作与长时间计算必须在入队前完成，避免无关工作阻塞同一用户库的后续写入。
 
 <br>
 <br>
 
-## 4. 客户端接口
+### 4.2 控制器数据仓储 `ControllerRepository`
 
-### 4.1 远程常用配置拉取器 `RemoteWaveformConfigFetcher`
+`ControllerRepository`（实现为 `ControllerRepositoryImpl`）是控制器模块的常规用户库访问入口。它将领域模型与 Drift/DAO 行互转，并为编辑页、控制器读取 Provider 与远程常用配置同步提供稳定的数据操作语义。
+
+```text
+读取 Provider / 编辑页 / WaveformConfigSyncCoordinator
+                    │
+                    ▼
+          ControllerRepository
+          - 查询波形、槽位与同步状态
+          - 保存 custom 波形及常用槽位
+          - 维护 pending remote snapshot 与 local upload outbox
+          - 复核远端应用的 hash + revision guard
+                    │
+                    ▼
+       UserDatabaseWriteCoordinator.run(...)     // 仅写入操作
+                    │
+                    ▼
+            ControllerDao / UserDao
+                    │
+                    ▼
+              用户 SQLite（Drift）
+```
+
+**负责的能力**
+
+- 读取领域对象：波形、关键帧、常用槽位、频道本地快照/guard，以及远程同步状态。
+- 日常 custom 波形和常用配置编辑的保存、删除与读取；为远程同步提供 canonical snapshot、上传 payload、pending snapshot 与 outbox 的读写。
+- `applyLatestRemoteChannelConfig()` 在 Repository 自己的写入队列和事务中复核本地 `hash + revision`，再执行远端 custom/槽位的频道级原子应用。
+- 所有普通写入通过 `_runWrite()` 进入当前 `UserDatabaseWriteCoordinator`；该队列与 Repair Coordinator 使用的是同一个用户库级实例。
+
+**不负责的能力**
+
+- 不决定初始化、Authority 选择、目录对账、历史数据审计或完整重置策略；这些属于各应用层 Coordinator。
+- 不直接展示 UI、管理会话 lease 或决定何时拉取远端。
+- 不要求 `WaveformTableComponent` 或 `FavoriteSlotPlanApplier` 回调 Repository；它们是由 Repository 或 Repair Coordinator 在各自受控事务内部调用的共享执行器，不能反向依赖 Repository。
+
+初始化与显式重置不经由 Repository 逐项写入：它们调用 Repair Coordinator 的公开 `repair()`，由 Repair Coordinator 进入**同一个** `UserDatabaseWriteCoordinator` 并开启完整修复事务。这样 Repository 保持常规数据访问边界，Repair Coordinator 保持完整修复边界，同时仍不会发生同一用户库的并发写入。
+
+<br>
+<br>
+
+### 4.3 远程常用配置拉取器 `RemoteWaveformConfigFetcher`
 
 `RemoteWaveformConfigFetcher` 是面向远程常用配置接口的无状态拉取组件。它把当前散落在 `WaveformConfigSyncCoordinator` 中的“按频道 GET + 响应解码”抽出，使同步协调器只编排会话、初始化门控、pending 状态、比较、用户选择和上传 outbox。
 
@@ -2474,6 +2719,60 @@ Controller UI / Sync coordinator / Usage-log service
 - 正在编辑波形、选择设备、请求权限或处理远程配置确认时，不叠加远程配置选择弹窗。
 - 初始化失败时设备连接状态仍可保留；控制器配置加载失败不应主动断开已连接设备。
 
+<br>
+<br>
+
+### 7.2 常用波形配置页 `EditWaveformsMainScreen`
+
+`EditWaveformsMainScreen` 是“配置常用波形”路由的 UI 编排组件。它订阅初始化完成后的 `waveformsProvider`、`favoriteSlotsProvider` 和 `FavoriteSlotConfigurationEditorState`，展示频道标签、三页常用槽位、官方/自定义候选以及保存、取消操作。
+
+页面只负责将用户的添加、删除、替换和切页操作转发给 Editor，并将 Editor 的候选、草稿和拒绝结果映射为界面状态或提示；它不自行规整槽位、不校验波形内容，也不直接调用 DAO。取消或返回仅结束该路由并丢弃 Editor 草稿。保存动作收集 Editor 的双频道草稿并交给 Repository 持久化入口；远端上传由提交后的同步协调器后台处理。
+
+<br>
+<br>
+
+### 7.3 常用波形配置页状态 `FavoriteSlotConfigurationEditor`
+
+`FavoriteSlotConfigurationEditor` 是与“配置常用波形”路由同生命周期的 Riverpod Notifier，负责把页面读到的 waveforms + favoriteSlots 转成可供 UI 编辑的状态。它不是渲染 Widget，也不是领域规则组件：Widget 只订阅不可变状态并转发用户点击。
+
+它不直接调用 `ControllerRepository`、DAO、写入队列、远端 API、outbox 或蓝牙服务。保存动作由页面把 Editor 已形成的草稿提交给 Repository 的语义化提交入口；Editor 本身只生成提交请求，不执行提交。
+
+```text
+EditWaveformsMainScreen（Widget）
+  - watch FavoriteSlotConfigurationEditorState，显示候选、草稿、提示和保存中状态
+  - 将用户点击转交给 Editor 命令
+                 │
+                 ▼
+FavoriteSlotConfigurationEditor（页面级 Notifier）
+  - 初始化候选与双频道草稿
+  - 逐次调用 ContentValidator / FavoriteSlotNormalizer
+  - 输出不可变 FavoriteSlotConfigurationEditorState 与提交草稿
+                 │                    │
+                 │                    └── 不读写数据库、不请求网络
+                 ▼
+领域纯组件：ContentValidator / FavoriteSlotNormalizer
+```
+
+**输入模型。** Editor 初始化接收一次不可变的 `FavoriteSlotConfigurationEditorSeed`：当前 `Iterable<Waveform>`、当前 `Iterable<FavoriteSlot>`，以及当前路由需要的频道信息；构造时复制输入，避免 Provider 后续列表变动直接改写草稿。
+
+**状态模型 `FavoriteSlotConfigurationEditorState`。** 这是 Provider 对 Widget 发布的独立不可变数据模型，不是 enum，也不保存数据库实体的可变引用。它至少包含：
+
+- 双频道的已规范化草稿 `Map<WaveformChannel, FavoriteSlotPlan>`；
+- 按频道划分的有效候选 `Map<WaveformChannel, List<Waveform>>`，以及供 Normalizer 使用的 `eligibleWaveforms` 索引；
+- 每个不进入候选的波形内容诊断，供日志、刷新提示或未来的禁用项 UI 使用；
+- `isDirty`、最近一次编辑拒绝结果，以及 `FavoriteSlotEditorLoadStatus` 初始化/刷新状态。
+
+`FavoriteSlotEditorLoadStatus` 是状态模型内部使用的离散 enum，只表达页面数据准备过程，例如 `initializing`、`ready`、`refreshing`、`failed`；具体失败诊断仍放在 State 的诊断字段，不能仅用 enum 丢失原因。保存中的短暂交互状态若不影响草稿语义，也可由 State 单独以 `isSaving` 表示。
+
+选中的标签页、每页滚动位置、动画等纯视觉状态可继续由 Widget 持有；它们不属于可保存的常用槽配置草稿。
+
+**公开命令。** Editor 提供 `initialize(seed)`、`refreshCandidates(waveforms)`、`add(channel, waveformId, page)`、`remove(channel, page, index)`、`replace(channel, page, index, waveformId)` 和 `buildCommitRequest()`。未来启用拖拽时再增加 `reorder`；该命令必须先由 `FavoriteSlotNormalizer` 获得支持。添加或替换先按 `waveformId` 取得候选原始 `Waveform` 并执行内容校验，随后才调用 Normalizer；删除和重排只调用 Normalizer。所有命令同步更新内存 `FavoriteSlotConfigurationEditorState`，不产生数据库副作用。
+
+**刷新与路由生命周期。** 页面首次得到两个读取 Provider 的 data 时调用 `initialize`。Provider 在草稿干净时刷新，可用新 seed 重新初始化；草稿已修改时不得被异步 Provider 覆盖，而是只调用 `refreshCandidates` 更新候选并将不再可引用的草稿项标记为待保存复核。路由销毁后 `AutoDispose` 释放 Editor；取消编辑不需要额外回滚，因为草稿从未写库。
+
+
+<br>
+<br>
 
 
 ## 8. 待办

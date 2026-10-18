@@ -2,8 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/data/bundled_official_waveform_catalog.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
+import 'package:omao_app/features/controller/domain/models/favorite_slot_configuration_commit.dart';
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/favorite_slot_normalizer.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -125,8 +127,8 @@ void main() {
           "DELETE FROM favorite_slots WHERE channel = 'vibration'",
         );
         await database.db.customStatement(
-          "DELETE FROM waveform_keyframes WHERE waveform_id IN "
-          "(SELECT id FROM waveforms WHERE channel = 'vibration')",
+          '''DELETE FROM waveform_keyframes WHERE waveform_id IN
+          (SELECT id FROM waveforms WHERE channel = 'vibration')''',
         );
         await database.db.customStatement(
           "DELETE FROM waveforms WHERE channel = 'vibration'",
@@ -343,6 +345,17 @@ void main() {
             page: 0,
             index: 0,
             waveformId: keyedRebuilt.id,
+          ),
+        ],
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: vibrationId,
           ),
         ],
       );
@@ -1989,7 +2002,532 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
       ],
     );
   });
+
+  test(
+    'controller.favorite-slot.reorder-page-preserves-other-pages-through-channel-plan',
+    () async {
+      final firstId = await repository.saveWaveform(_customWaveform(name: '甲'));
+      final secondId = await repository.saveWaveform(
+        _customWaveform(name: '乙'),
+      );
+      final thirdId = await repository.saveWaveform(_customWaveform(name: '丙'));
+
+      await repository
+          .replaceFavoriteSlotsForChannel(WaveformChannel.vibration, [
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 0,
+              index: 0,
+              waveformId: firstId,
+            ),
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 1,
+              index: 0,
+              waveformId: secondId,
+            ),
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 1,
+              index: 1,
+              waveformId: thirdId,
+            ),
+          ]);
+
+      await repository
+          .reorderFavoriteSlotsOnPage(WaveformChannel.vibration, 1, [
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 1,
+              index: 0,
+              waveformId: thirdId,
+            ),
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 1,
+              index: 1,
+              waveformId: secondId,
+            ),
+          ]);
+
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: firstId,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 1,
+            index: 0,
+            waveformId: thirdId,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 1,
+            index: 1,
+            waveformId: secondId,
+          ),
+        ],
+      );
+    },
+  );
+
+  test(
+    'controller.favorite-slot.replace-channel-rejects-cross-channel-plan-without-writing',
+    () async {
+      final vibrationId = await repository.saveWaveform(
+        _customWaveform(name: '震动原配置'),
+      );
+      final original = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: vibrationId,
+      );
+      await repository.replaceFavoriteSlotsForChannel(
+        WaveformChannel.vibration,
+        [original],
+      );
+
+      await expectLater(
+        repository.replaceFavoriteSlotsForChannel(WaveformChannel.vibration, [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: vibrationId,
+          ),
+        ]),
+        throwsArgumentError,
+      );
+
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        [original],
+      );
+    },
+  );
+
+  test(
+    'controller.favorite-slot.commit-persists-changed-plans-and-durable-outbox',
+    () async {
+      final swingId = await repository.saveWaveform(
+        _customWaveform(name: '摇摆提交项', channel: WaveformChannel.swing),
+      );
+      final vibrationId = await repository.saveWaveform(
+        _customWaveform(name: '震动提交项'),
+      );
+
+      final result = await repository.commitFavoriteSlotConfiguration(
+        FavoriteSlotConfigurationCommitRequest(
+          plansByChannel: {
+            WaveformChannel
+                .swing: _appliedFavoriteSlotPlan(WaveformChannel.swing, [
+              FavoriteSlot(
+                channel: WaveformChannel.swing,
+                page: 0,
+                index: 0,
+                waveformId: swingId,
+              ),
+            ]),
+            WaveformChannel.vibration:
+                _appliedFavoriteSlotPlan(WaveformChannel.vibration, [
+                  FavoriteSlot(
+                    channel: WaveformChannel.vibration,
+                    page: 0,
+                    index: 0,
+                    waveformId: vibrationId,
+                  ),
+                ]),
+          },
+        ),
+      );
+
+      expect(result.changedChannels, {
+        WaveformChannel.swing,
+        WaveformChannel.vibration,
+      });
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: swingId,
+          ),
+        ],
+      );
+      final swingState = await database.db.controllerDao
+          .getWaveformConfigSyncState(WaveformChannel.swing.name);
+      final vibrationState = await database.db.controllerDao
+          .getWaveformConfigSyncState(WaveformChannel.vibration.name);
+      expect(swingState?.localRevision, 1);
+      expect(swingState?.pendingLocalUploadSnapshot, isNotEmpty);
+      expect(swingState?.pendingLocalUploadHash, isNotEmpty);
+      expect(swingState?.pendingLocalUploadRevision, 1);
+      expect(vibrationState?.localRevision, 1);
+      expect(vibrationState?.pendingLocalUploadSnapshot, isNotEmpty);
+      expect(vibrationState?.pendingLocalUploadHash, isNotEmpty);
+      expect(vibrationState?.pendingLocalUploadRevision, 1);
+    },
+  );
+
+  test(
+    'controller.favorite-slot.commit-no-logical-change-does-not-increment-revision-or-requeue',
+    () async {
+      final waveformId = await repository.saveWaveform(
+        _customWaveform(name: '无变化提交项', channel: WaveformChannel.swing),
+      );
+      final request = FavoriteSlotConfigurationCommitRequest(
+        plansByChannel: {
+          WaveformChannel
+              .swing: _appliedFavoriteSlotPlan(WaveformChannel.swing, [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: waveformId,
+            ),
+          ]),
+        },
+      );
+      await repository.commitFavoriteSlotConfiguration(request);
+      final stateAfterFirstSave = await database.db.controllerDao
+          .getWaveformConfigSyncState(WaveformChannel.swing.name);
+
+      final result = await repository.commitFavoriteSlotConfiguration(request);
+      final stateAfterSecondSave = await database.db.controllerDao
+          .getWaveformConfigSyncState(WaveformChannel.swing.name);
+
+      expect(result.changedChannels, isEmpty);
+      expect(
+        stateAfterSecondSave?.localRevision,
+        stateAfterFirstSave?.localRevision,
+      );
+      expect(
+        stateAfterSecondSave?.pendingLocalUploadRevision,
+        stateAfterFirstSave?.pendingLocalUploadRevision,
+      );
+      expect(
+        stateAfterSecondSave?.pendingLocalUploadHash,
+        stateAfterFirstSave?.pendingLocalUploadHash,
+      );
+    },
+  );
+
+  test(
+    'controller.favorite-slot.commit-final-validation-failure-rolls-back-all-channels',
+    () async {
+      final originalSwingId = await repository.saveWaveform(
+        _customWaveform(name: '原摇摆', channel: WaveformChannel.swing),
+      );
+      final replacementSwingId = await repository.saveWaveform(
+        _customWaveform(name: '新摇摆', channel: WaveformChannel.swing),
+      );
+      final vibrationId = await repository.saveWaveform(
+        _customWaveform(name: '原震动'),
+      );
+      final originalSwingSlot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: originalSwingId,
+      );
+      await repository.replaceFavoriteSlotsForChannels({
+        WaveformChannel.swing: [originalSwingSlot],
+        WaveformChannel.vibration: [
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: vibrationId,
+          ),
+        ],
+      });
+
+      await expectLater(
+        repository.commitFavoriteSlotConfiguration(
+          FavoriteSlotConfigurationCommitRequest(
+            plansByChannel: {
+              WaveformChannel
+                  .swing: _appliedFavoriteSlotPlan(WaveformChannel.swing, [
+                FavoriteSlot(
+                  channel: WaveformChannel.swing,
+                  page: 0,
+                  index: 0,
+                  waveformId: replacementSwingId,
+                ),
+              ]),
+              WaveformChannel.vibration:
+                  _appliedFavoriteSlotPlan(WaveformChannel.vibration, [
+                    FavoriteSlot(
+                      channel: WaveformChannel.vibration,
+                      page: 0,
+                      index: 0,
+                      waveformId: replacementSwingId,
+                    ),
+                  ]),
+            },
+          ),
+        ),
+        throwsStateError,
+      );
+
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [originalSwingSlot],
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.swing.name,
+        ),
+        isNull,
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.vibration.name,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'controller.favorite-slot.commit-rechecks-waveform-content-inside-transaction',
+    () async {
+      final originalId = await repository.saveWaveform(
+        _customWaveform(name: '当前可用波形', channel: WaveformChannel.swing),
+      );
+      final invalidatedId = await repository.saveWaveform(
+        _customWaveform(name: '编辑期间损坏波形', channel: WaveformChannel.swing),
+      );
+      final originalSlot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: originalId,
+      );
+      await repository.replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+        originalSlot,
+      ]);
+      await database.db.controllerDao.deleteKeyframesForWaveform(invalidatedId);
+
+      await expectLater(
+        repository.commitFavoriteSlotConfiguration(
+          FavoriteSlotConfigurationCommitRequest(
+            plansByChannel: {
+              WaveformChannel
+                  .swing: _appliedFavoriteSlotPlan(WaveformChannel.swing, [
+                FavoriteSlot(
+                  channel: WaveformChannel.swing,
+                  page: 0,
+                  index: 0,
+                  waveformId: invalidatedId,
+                ),
+              ]),
+            },
+          ),
+        ),
+        throwsStateError,
+      );
+
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [originalSlot],
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.swing.name,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'controller.favorite-slot.commit-clears-only-changed-channel-remote-pending',
+    () async {
+      final swingOriginalId = await repository.saveWaveform(
+        _customWaveform(name: '摇摆原项', channel: WaveformChannel.swing),
+      );
+      final swingReplacementId = await repository.saveWaveform(
+        _customWaveform(name: '摇摆新项', channel: WaveformChannel.swing),
+      );
+      final vibrationId = await repository.saveWaveform(
+        _customWaveform(name: '震动原项'),
+      );
+      await repository.replaceFavoriteSlotsForChannels({
+        WaveformChannel.swing: [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: swingOriginalId,
+          ),
+        ],
+        WaveformChannel.vibration: [
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: vibrationId,
+          ),
+        ],
+      });
+      final pendingSwing = await repository.getLocalChannelConfigSnapshot(
+        WaveformChannel.swing,
+      );
+      final pendingVibration = await repository.getLocalChannelConfigSnapshot(
+        WaveformChannel.vibration,
+      );
+      await repository.recordDeferredRemoteChannelCheck(
+        channel: WaveformChannel.swing,
+        remoteSnapshot: pendingSwing,
+      );
+      await repository.recordDeferredRemoteChannelCheck(
+        channel: WaveformChannel.vibration,
+        remoteSnapshot: pendingVibration,
+      );
+
+      await repository.commitFavoriteSlotConfiguration(
+        FavoriteSlotConfigurationCommitRequest(
+          plansByChannel: {
+            WaveformChannel
+                .swing: _appliedFavoriteSlotPlan(WaveformChannel.swing, [
+              FavoriteSlot(
+                channel: WaveformChannel.swing,
+                page: 0,
+                index: 0,
+                waveformId: swingReplacementId,
+              ),
+            ]),
+          },
+        ),
+      );
+
+      final swingState = await database.db.controllerDao
+          .getWaveformConfigSyncState(WaveformChannel.swing.name);
+      final vibrationState = await database.db.controllerDao
+          .getWaveformConfigSyncState(WaveformChannel.vibration.name);
+      expect(swingState?.lastSeenRemoteHash, pendingSwing.hash);
+      expect(swingState?.pendingRemoteHash, isNull);
+      expect(swingState?.pendingRemoteSnapshot, isNull);
+      expect(swingState?.pendingRemoteFetchedAt, isNull);
+      expect(swingState?.pendingNeedsReconciliation, isFalse);
+      expect(vibrationState?.pendingRemoteHash, pendingVibration.hash);
+      expect(
+        vibrationState?.pendingRemoteSnapshot,
+        pendingVibration.canonicalJson,
+      );
+      expect(vibrationState?.pendingNeedsReconciliation, isTrue);
+    },
+  );
+
+  test(
+    'controller.favorite-slot.commit-storage-failure-rolls-back-slots-and-outbox',
+    () async {
+      final swingOriginalId = await repository.saveWaveform(
+        _customWaveform(name: '摇摆原保存项', channel: WaveformChannel.swing),
+      );
+      final swingReplacementId = await repository.saveWaveform(
+        _customWaveform(name: '摇摆新保存项', channel: WaveformChannel.swing),
+      );
+      final vibrationOriginalId = await repository.saveWaveform(
+        _customWaveform(name: '震动原保存项'),
+      );
+      final vibrationReplacementId = await repository.saveWaveform(
+        _customWaveform(name: '震动新保存项'),
+      );
+      final swingOriginal = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: swingOriginalId,
+      );
+      final vibrationOriginal = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: vibrationOriginalId,
+      );
+      await repository.replaceFavoriteSlotsForChannels({
+        WaveformChannel.swing: [swingOriginal],
+        WaveformChannel.vibration: [vibrationOriginal],
+      });
+      await database.db.customStatement('''
+        CREATE TRIGGER abort_commit_vibration_slot
+        BEFORE INSERT ON favorite_slots
+        WHEN NEW.channel = 'vibration' AND NEW.waveform_id = $vibrationReplacementId
+        BEGIN
+          SELECT RAISE(ABORT, 'injected favorite-slot commit failure');
+        END
+      ''');
+
+      await expectLater(
+        repository.commitFavoriteSlotConfiguration(
+          FavoriteSlotConfigurationCommitRequest(
+            plansByChannel: {
+              WaveformChannel
+                  .swing: _appliedFavoriteSlotPlan(WaveformChannel.swing, [
+                FavoriteSlot(
+                  channel: WaveformChannel.swing,
+                  page: 0,
+                  index: 0,
+                  waveformId: swingReplacementId,
+                ),
+              ]),
+              WaveformChannel.vibration:
+                  _appliedFavoriteSlotPlan(WaveformChannel.vibration, [
+                    FavoriteSlot(
+                      channel: WaveformChannel.vibration,
+                      page: 0,
+                      index: 0,
+                      waveformId: vibrationReplacementId,
+                    ),
+                  ]),
+            },
+          ),
+        ),
+        throwsA(anything),
+      );
+
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [swingOriginal],
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        [vibrationOriginal],
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.swing.name,
+        ),
+        isNull,
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.vibration.name,
+        ),
+        isNull,
+      );
+    },
+  );
 }
+
+FavoriteSlotPlan _appliedFavoriteSlotPlan(
+  WaveformChannel channel,
+  List<FavoriteSlot> slots,
+) => FavoriteSlotPlan(
+  channel: channel,
+  slots: slots,
+  outcome: FavoriteSlotPlanOutcome.applied,
+);
 
 Waveform _customWaveform({
   int id = 0,

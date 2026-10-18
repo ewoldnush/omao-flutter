@@ -19,6 +19,14 @@
 | `controller.favorite-slot.save-persists` | 设置后再移出槽位时，保留槽位的页码、序号和波形 id 正确持久化并重新编号 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 | `controller.favorite-slot.remove-compacts-page-and-keeps-other-channel` | 移除某频道页内的中间槽位后，后续槽位前移压缩；另一频道的槽位完全不变 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.reorder-persists-page-order` | Repository 页内重排后，波形 id 与位置顺序可完整持久化读回 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.reorder-page-preserves-other-pages-through-channel-plan` | Repository 将页内重排转换为该频道的完整 `FavoriteSlotPlan` 后，目标页按新顺序写入，其他页槽位不得丢失或改写。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.replace-channel-rejects-cross-channel-plan-without-writing` | Repository 交给共享执行器的计划若含目标频道之外的槽位，必须在写入前拒绝，原频道布局保持不变。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.commit-persists-changed-plans-and-durable-outbox` | 编辑保存入口在同一事务内提交双频道最终计划、槽位快照、递增 revision 与 durable outbox；提交返回后两频道均可立即读取。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.commit-no-logical-change-does-not-increment-revision-or-requeue` | 提交与数据库逻辑布局相同的计划不得重写槽位、递增 revision 或创建新的 outbox。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.commit-final-validation-failure-rolls-back-all-channels` | 双频道提交中任一频道最终复核失败时，另一频道的槽位和两边同步状态都不得留下部分提交。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.commit-rechecks-waveform-content-inside-transaction` | 打开编辑页后目标波形的关键帧被删坏时，保存事务必须重新执行内容校验，拒绝引用该波形且保留原槽位/同步状态。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.commit-clears-only-changed-channel-remote-pending` | 本地保存成功时只清除发生逻辑变更频道的远端 pending；另一频道的 deferred remote snapshot 必须完整保留。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.commit-storage-failure-rolls-back-slots-and-outbox` | 槽位实际写入在第二频道失败时，事务必须回滚两个频道的槽位和本次应产生的 outbox/sync state。 | Repository + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
 | `controller.config.remote-custom-response-persists-slots-and-waveform` | 无本地同名项的有效远端自定义配置，写入自定义波形、关键帧和常用槽位 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-existing-custom-keeps-local-content` | 远端自定义项与本地同名时复用本地行，不以远端关键帧覆盖本地内容 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.config.remote-invalid-response-keeps-local-config` | 业务失败或结构无效的远程响应返回失败且不得改写原有本地波形、槽位 | Repository + 内存 Drift | ✅ | 同上 |
@@ -35,6 +43,7 @@
 | `controller.favorite-slot.save-persists-config-changes.vibration` | 摇摆与震动配置页保存后，新增槽位的波形、页码与位置和草稿修改一致 | Widget + 内存 Drift + fake API | ✅ | 同上 |
 | `controller.favorite-slot.replace-channels.rolls-back-on-second-channel-failure` | 双频道替换事务中，若震动频道写入失败，已开始替换的摇摆频道也必须回滚；两个频道原槽位均保持完整，不能留下半保存状态。 | Repository + 内存 Drift + SQLite failure trigger | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 | `controller.favorite-slot.save-both-channels.enqueues-and-uploads-each-latest-snapshot` | 双标签页保存成功后，摇摆、震动都必须各自产生最新 revision/outbox，并分别向对应保存接口发送包含该频道最新槽位的 payload；任一 POST 失败仅保留该频道的 outbox。 | Widget + recording fake API + 内存 Drift | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
+| `controller.favorite-slot.save-unchanged.does-not-upload-or-requeue` | 用户直接保存未修改草稿时，不得重写槽位、创建 outbox 或发起远端 POST。 | Widget + recording fake API + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-original-config.swing` | 摇摆与震动配置页取消后，数据库槽位保持修改前的波形、页码与位置 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-original-config.vibration` | 摇摆与震动配置页取消后，数据库槽位保持修改前的波形、页码与位置 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-custom-waveform-create-and-edit.swing` | 摇摆与震动配置页取消时只丢弃槽位草稿，不回滚其中完成的自定义波形新建或编辑 | Widget + 内存 Drift | ✅ | 同上 |
@@ -61,6 +70,29 @@
 | `controller.waveform.config-channel-full.disables-candidates` | 当前频道 12 格满时，未加入的自定义候选不可添加 | Widget | ✅ | 同上 |
 | `controller.waveform.config-page-switch.refreshes-candidates` | 从满页切换到有空位的页后，自定义候选立即恢复可添加状态 | Widget | ✅ | 同上 |
 | `controller.config.remote-partial-failure-falls-back-per-channel` | 摇摆同步成功而震动请求失败时，成功频道保留远端配置，失败频道仍独立回填本地配置 | Provider + fake API + 内存 Drift | ✅ | `test/features/controller/application/controller_waveform_sync_test.dart` |
+| `controller.favorite-slot-editor.starts-uninitialized-without-any-draft-or-candidates` | 路由级 Editor 在未收到页面读取数据前只发布无草稿、无候选的初始状态。 | Presentation state / Riverpod | ✅ | `test/features/controller/presentation/controllers/favorite_slot_configuration_editor_test.dart` |
+| `controller.favorite-slot-editor.ignores-edit-commands-before-initialization` | 页面数据尚未建立草稿时，添加、删除、替换、刷新命令不得创建半成品草稿或拒绝提示。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.favorite-slot-editor.freezes-seed-input-and-published-state-collections` | Seed 必须复制输入集合；发布给 Widget 的计划、候选和失效引用集合均不可由调用方改写。 | Presentation state / pure unit | ✅ | 同上 |
+| `controller.favorite-slot-editor.initializes-normalized-drafts-and-filters-invalid-candidates` | Seed 初始化必须按频道建立候选和规整草稿；内容非法波形不得进入候选或槽位，并保留内容诊断。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.add-validates-the-target-then-updates-only-the-memory-draft` | 添加有效波形先经过内容校验，再仅更新目标频道内存草稿；另一频道保持不变。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.can-add-to-page-probes-the-normalizer-without-mutating-the-draft` | 候选区启用状态必须由 Editor 试算 Normalizer：未初始化、满页、无未配置候选或非法页不可添加，空页可添加，且试算不得改变草稿。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.add-rejects-content-invalid-waveform-without-changing-draft` | 添加内容非法波形必须保留草稿并发布内容校验拒绝结果。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.add-delegates-normalizer-rejections-without-changing-the-draft` | 添加遇到非法页、重复波形或满页时必须保留草稿，并原样发布 Normalizer 的拒绝原因。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.remove-delegates-minimum-slot-rejection-to-normalizer` | 删除最后一个有效槽位必须复用 Normalizer 的最少一格拒绝，不由 Widget 自行判定。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.remove-delegates-invalid-or-missing-position-rejections-without-changing-the-draft` | 删除的页码非法或位置不存在时必须保留草稿，并原样发布 Normalizer 拒绝。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.remove-compacts-a-nonfinal-slot-in-the-draft` | 删除非最后一个槽位后，Editor 必须采用 Normalizer 的连续位置计划更新内存草稿。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.replace-updates-a-valid-same-channel-target-in-the-draft` | 替换为同频道、内容有效且未配置的波形时，只更新该频道草稿并标记 dirty。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.replace-rejects-a-waveform-from-the-other-channel` | 替换为另一频道波形必须被 Normalizer 拒绝，原草稿不变。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.replace-delegates-duplicate-or-missing-position-rejections-without-changing-the-draft` | 替换到已配置波形或不存在的位置必须由 Normalizer 拒绝，草稿不得改变。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.replace-rejects-content-invalid-target-without-changing-draft` | 替换目标即使来自正确频道，只要内容非法也必须在 Normalizer 前拒绝，原草稿不变。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.add-delegates-an-unknown-waveform-to-normalizer` | 未知波形不伪造内容诊断，必须以 Normalizer 的 `waveformUnavailable` 拒绝。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.successful-edit-clears-the-previous-rejection` | 后续有效编辑成功后，页面不得继续显示上一条已处理的编辑拒绝。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.favorite-slot-editor.reinitializing-discards-the-old-draft-and-rejection` | 页面源数据在草稿未修改时重建 Editor，必须丢弃旧草稿和旧拒绝，重新以新 Seed 作为干净基线。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.favorite-slot-editor.refresh-candidates-keeps-a-dirty-draft-and-marks-lost-references` | 刷新候选时不得覆盖未保存草稿；已不可引用的草稿波形必须标记，且禁止构建提交请求。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.restoring-the-baseline-makes-the-draft-clean-and-builds-a-request` | 编辑回到基线后 `isDirty` 必须复位，提交请求只暴露不可变的双频道槽位计划。 | Presentation state / pure unit | ✅ | 同上 |
+| `controller.favorite-slot-editor.build-request-rejects-uninitialized-and-unresolved-drafts` | 未初始化，或任一频道无法满足最少一格规则时，Editor 不得生成可提交请求。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.page-entry.excludes-content-invalid-candidate` | 编辑页读取波形与槽位后必须经 Editor 建立候选；内容异常波形不得展示为可添加预设，健康波形及其初始槽位正常显示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
+| `controller.favorite-slot-editor.page-removal-rejection-keeps-draft-and-storage` | 页面删除唯一常用槽位必须由 Editor/Normalizer 拒绝，显示最少一格提示；草稿与用户库均不得改变，即使随后点击保存。 | Widget + Riverpod + 内存 Drift | ✅ | 同上 |
 
 #### 备注：远程常用配置同步
 

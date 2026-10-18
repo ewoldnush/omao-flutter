@@ -457,16 +457,22 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     const custom = Waveform(
       id: 91,
+      waveformKey: 'custom:91',
       name: '雨夜脉冲',
       channel: WaveformChannel.vibration,
+      kind: WaveformKind.custom,
       isBuiltIn: false,
       keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
     );
     const official = Waveform(
       id: 92,
+      waveformKey: 'official:vibration:92',
       name: '官方波形',
       channel: WaveformChannel.vibration,
+      kind: WaveformKind.official,
+      officialKey: 'official.vibration.92',
       isBuiltIn: true,
+      keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
     );
 
     await tester.pumpWidget(
@@ -498,6 +504,113 @@ void main() {
     expect(find.text('雨夜脉冲'), findsNWidgets(2));
     expect(find.text('官方波形'), findsOneWidget);
   });
+
+  testWidgets(
+    'controller.favorite-slot-editor.page-removal-rejection-keeps-draft-and-storage',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final harness = await _createHarness();
+      final waveform = await harness.saveCustom(
+        '唯一常用波形',
+        WaveformChannel.vibration,
+      );
+      final slot = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: waveform.id,
+      );
+      await harness.repository.replaceFavoriteSlotsForChannel(
+        WaveformChannel.vibration,
+        [slot],
+      );
+
+      await _pumpConfiguration(
+        tester,
+        repository: harness.repository,
+        waveforms: [waveform],
+        slots: [slot],
+        apiClient: _SuccessfulApiClient(),
+        initialChannel: WaveformChannel.vibration,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(
+          'controller.waveform.common.remove.${waveform.id}',
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('至少添加1个波形预设'), findsOneWidget);
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.vibration,
+        ),
+        [slot],
+      );
+
+      await tester.tap(find.bySemanticsLabel('保存'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.vibration,
+        ),
+        [slot],
+      );
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'controller.favorite-slot-editor.page-entry.excludes-content-invalid-candidate',
+    (tester) async {
+      const valid = Waveform(
+        id: 101,
+        waveformKey: 'custom:101',
+        name: '可用波形',
+        channel: WaveformChannel.vibration,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+      );
+      const invalid = Waveform(
+        id: 102,
+        waveformKey: 'custom:102',
+        name: '异常波形',
+        channel: WaveformChannel.vibration,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: [],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            waveformsProvider.overrideWith((ref) async => [valid, invalid]),
+            favoriteSlotsProvider.overrideWith(
+              (ref) async => const [
+                FavoriteSlot(
+                  channel: WaveformChannel.vibration,
+                  page: 0,
+                  index: 0,
+                  waveformId: 101,
+                ),
+              ],
+            ),
+          ],
+          child: const MaterialApp(
+            home: EditWaveformsMainScreen(
+              initialChannel: WaveformChannel.vibration,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('可用波形'), findsNWidgets(2));
+      expect(find.text('异常波形'), findsNothing);
+    },
+  );
 
   testWidgets(
     'controller.favorite-slot.save-both-channels.enqueues-and-uploads-each-latest-snapshot',
@@ -619,6 +732,49 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
     },
   );
+
+  testWidgets(
+    'controller.favorite-slot.save-unchanged.does-not-upload-or-requeue',
+    (tester) async {
+      final harness = await _createHarness();
+      final apiClient = _RecordingPartialFailureApiClient();
+      final waveform = await harness.saveCustom('未修改常用', WaveformChannel.swing);
+      final initialSlot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: waveform.id,
+      );
+      await harness.repository.replaceFavoriteSlotsForChannel(
+        WaveformChannel.swing,
+        [initialSlot],
+      );
+
+      await _pumpConfiguration(
+        tester,
+        repository: harness.repository,
+        waveforms: [waveform],
+        slots: [initialSlot],
+        apiClient: apiClient,
+        initialChannel: WaveformChannel.swing,
+      );
+      await tester.tap(find.bySemanticsLabel('保存'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        ),
+        [initialSlot],
+      );
+      expect(apiClient.postPaths, isEmpty);
+      expect(
+        await harness.repository.getPendingLocalUpload(WaveformChannel.swing),
+        isNull,
+      );
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
 }
 
 class _ConfigurationHarness {
@@ -635,6 +791,7 @@ class _ConfigurationHarness {
         channel: channel,
         kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: const [WaveformKeyframe(timeMs: 0, value: 50)],
       ),
     );
     return (await repository.getWaveformById(id))!;

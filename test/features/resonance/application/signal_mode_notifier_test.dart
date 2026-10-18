@@ -269,6 +269,10 @@ void main() {
   );
 
   test('signal.mode.anonymous-session-rejects-user-output', () async {
+    // This case needs a differently configured harness. Dispose the default
+    // setUp harness first so two AppDatabase instances are never alive in the
+    // same test isolate at once.
+    await harness.dispose();
     final anonymousHarness = _SignalModeHarness(activateSessionOutput: false);
     addTearDown(anonymousHarness.dispose);
     final mode = anonymousHarness.mode;

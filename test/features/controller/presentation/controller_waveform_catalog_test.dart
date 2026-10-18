@@ -16,15 +16,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   const official = Waveform(
     id: 1,
+    waveformKey: 'official:vibration:remote',
     name: '远程官方波形',
     channel: WaveformChannel.vibration,
+    kind: WaveformKind.official,
+    officialKey: 'remote.vibration',
     isBuiltIn: true,
+    keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
   );
   const custom = Waveform(
     id: 2,
+    waveformKey: 'custom:vibration:mine',
     name: '我的自定义波形',
     channel: WaveformChannel.vibration,
+    kind: WaveformKind.custom,
     isBuiltIn: false,
+    keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
   );
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -100,9 +107,12 @@ void main() {
   testWidgets('controller.waveform.catalog.respects-channel', (tester) async {
     const swingCustom = Waveform(
       id: 3,
+      waveformKey: 'custom:swing:mine',
       name: '摇摆自定义波形',
       channel: WaveformChannel.swing,
+      kind: WaveformKind.custom,
       isBuiltIn: false,
+      keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
     );
     await _pumpConfigurationScreen(
       tester,
@@ -394,9 +404,12 @@ void main() {
 
 Waveform _waveform(int id) => Waveform(
   id: id,
+  waveformKey: 'custom:vibration:$id',
   name: '常用$id',
   channel: WaveformChannel.vibration,
+  kind: WaveformKind.custom,
   isBuiltIn: false,
+  keyframes: const [WaveformKeyframe(timeMs: 0, value: 50)],
 );
 
 Widget _panel({
