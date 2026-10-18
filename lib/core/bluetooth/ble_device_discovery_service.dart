@@ -15,9 +15,31 @@ class BleDiscoveredDevice {
   final BleDevice device;
   final BleScanAdvertisement advertisement;
   final List<BleDeviceProfile> candidateProfiles;
+
+  /// Presentation-safe projection for a feature-facing connection gateway.
+  ///
+  /// The complete advertisement and profile candidates stay in Core BLE for
+  /// post-connect validation; they must not be used by a feature to choose a
+  /// device protocol.
+  BleDeviceCandidate get candidate => BleDeviceCandidate(device: device);
 }
 
-/// Converts raw scan observations into product-independent profile candidates.
+/// A scan candidate that a feature may display and select.
+///
+/// It deliberately excludes advertisement facts and profile candidates. A
+/// connection manager retains the matching [BleDiscoveredDevice] and uses it
+/// when establishing the selected device session.
+class BleDeviceCandidate {
+  const BleDeviceCandidate({required this.device});
+
+  final BleDevice device;
+}
+
+/// Converts raw scan observations into Core BLE discovery records.
+///
+/// This service is a dependency of the connection manager, not a
+/// feature-facing scanner. The manager projects [BleDiscoveredDevice] into
+/// [BleDeviceCandidate] before returning candidates to a feature.
 class BleDeviceDiscoveryService {
   BleDeviceDiscoveryService({
     required BleScanSource scanner,

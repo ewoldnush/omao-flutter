@@ -72,11 +72,53 @@ void main() {
       await source.close();
       expect((await values).single.single.candidateProfiles, hasLength(2));
     });
-    test('lifecycle.releases-scanner-on-cancel-error-and-complete', () async {
+    test('candidate.excludes-core-discovery-details', () async {
       final source = _Source();
-      await _service(source).stop();
+      final values =
+          _service(source).discover(const BleScanRequest()).take(1).toList();
+      await Future<void>.delayed(Duration.zero);
+      source.add(_ad('a', 'OMAO-ONE', rssi: -31));
+      await source.close();
+
+      final discovered = (await values).single.single;
+      final candidate = discovered.candidate;
+
+      expect(candidate.device, same(discovered.device));
+      expect(candidate.device.id, 'a');
+      expect(candidate.device.name, 'OMAO-ONE');
+      expect(candidate.device.rssi, -31);
+    });
+
+    test('lifecycle.releases-scanner-on-normal-completion', () async {
+      final source = _Source();
+      final values = _service(source).discover(const BleScanRequest()).toList();
+      await Future<void>.delayed(Duration.zero);
+      await source.close();
+      await values;
+
+      expect(source.stopCalls, 1);
+    });
+
+    test('lifecycle.releases-scanner-on-cancel', () async {
+      final source = _Source();
+      final values =
+          _service(source).discover(const BleScanRequest()).take(1).toList();
+      await Future<void>.delayed(Duration.zero);
+      source.add(_ad('a', 'OMAO-ONE'));
+      await values;
+
       expect(source.stopCalls, 1);
       await source.close();
+    });
+
+    test('lifecycle.releases-scanner-on-error', () async {
+      final source = _Source();
+      final values = _service(source).discover(const BleScanRequest()).toList();
+      await Future<void>.delayed(Duration.zero);
+      source.addError(StateError('scan failed'));
+
+      await expectLater(values, throwsStateError);
+      expect(source.stopCalls, 1);
     });
   });
 }
@@ -120,7 +162,9 @@ class _Source implements BleScanSource {
   Future<void> stop() async => stopCalls++;
   Future<void> close() =>
       _controller.isClosed ? Future<void>.value() : _controller.close();
+
   void add(BleScanAdvertisement value) => _controller.add(value);
+  void addError(Object error) => _controller.addError(error);
 }
 
 class _Profile implements BleDeviceProfile {

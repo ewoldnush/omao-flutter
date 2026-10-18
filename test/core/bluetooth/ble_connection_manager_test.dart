@@ -658,6 +658,160 @@ void main() {
     },
   );
 
+  test(
+    'core.bluetooth.connection.discovery.projects-feature-candidates',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final profile = _ConfiguredProfile(
+        BleDeviceProfileConfig(
+          id: 'test.discovery.profile',
+          modelName: 'Discovery profile',
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: 'service',
+            writeCharacteristicUuid: 'write',
+          ),
+          matchRule: BleDeviceMatchRule(deviceNames: const ['TEST-DEVICE']),
+        ),
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(_FakeBlePlatformDevice()),
+        profiles: <BleDeviceProfile>[profile],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+
+      final snapshots =
+          manager.discoverDevices(const BleScanRequest()).take(1).toList();
+      await Future<void>.delayed(Duration.zero);
+      source.add(
+        BleScanAdvertisement(
+          deviceId: 'candidate-device',
+          name: 'TEST-DEVICE',
+          rssi: -32,
+        ),
+      );
+
+      final candidate = (await snapshots).single.single;
+
+      expect(candidate.device.id, 'candidate-device');
+      expect(candidate.device.name, 'TEST-DEVICE');
+      expect(candidate.device.rssi, -32);
+      // One stop clears a possible previous scan; a second one runs when the
+      // consumer completes after receiving its first snapshot.
+      expect(source.stopCalls, 2);
+    },
+  );
+
+  test('core.bluetooth.connection.discovery.clears-prior-candidates', () async {
+    final source = _FakeDiscoveryScanSource();
+    final manager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(_FakeBlePlatformDevice()),
+      profiles: <BleDeviceProfile>[_discoveryProfile],
+      scanSource: source,
+    );
+    addTearDown(manager.dispose);
+    addTearDown(source.close);
+
+    final firstScan =
+        manager.discoverDevices(const BleScanRequest()).take(1).toList();
+    await Future<void>.delayed(Duration.zero);
+    source.add(
+      BleScanAdvertisement(
+        deviceId: 'first-device',
+        name: 'TEST-DEVICE',
+        rssi: -40,
+      ),
+    );
+    expect((await firstScan).single.single.device.id, 'first-device');
+
+    final secondScan =
+        manager.discoverDevices(const BleScanRequest()).take(1).toList();
+    await Future<void>.delayed(Duration.zero);
+    source.add(
+      BleScanAdvertisement(
+        deviceId: 'second-device',
+        name: 'TEST-DEVICE',
+        rssi: -24,
+      ),
+    );
+
+    final candidates = (await secondScan).single;
+    expect(candidates.map((candidate) => candidate.device.id), <String>[
+      'second-device',
+    ]);
+  });
+
+  test('core.bluetooth.connection.discovery.stop-delegates', () async {
+    final source = _FakeDiscoveryScanSource(stopClosesActiveScan: true);
+    final manager = BleConnectionManager(
+      platform: _FakeBlePlatformAdapter(_FakeBlePlatformDevice()),
+      profiles: <BleDeviceProfile>[_discoveryProfile],
+      scanSource: source,
+    );
+    addTearDown(manager.dispose);
+    addTearDown(source.close);
+
+    final completed = manager.discoverDevices(const BleScanRequest()).drain();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(source.scanCalls, 1);
+    expect(source.stopCalls, 1);
+
+    await manager.stopDiscovery();
+    await completed;
+
+    // The explicit stop delegates once; the discovery generator then runs
+    // its own finalizer after the source closes.
+    expect(source.stopCalls, 3);
+  });
+
+  test(
+    'core.bluetooth.connection.discovery.propagates-errors-and-cleans',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(_FakeBlePlatformDevice()),
+        profiles: <BleDeviceProfile>[_discoveryProfile],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+
+      final completed =
+          manager.discoverDevices(const BleScanRequest()).toList();
+      await Future<void>.delayed(Duration.zero);
+      final error = StateError('scan failed');
+      source.addError(error);
+
+      await expectLater(completed, throwsA(same(error)));
+      expect(source.stopCalls, 2);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.discovery.dispose-releases-active-scan',
+    () async {
+      final source = _FakeDiscoveryScanSource(stopClosesActiveScan: true);
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(_FakeBlePlatformDevice()),
+        profiles: <BleDeviceProfile>[_discoveryProfile],
+        scanSource: source,
+      );
+      addTearDown(source.close);
+
+      final completed = manager.discoverDevices(const BleScanRequest()).drain();
+      await Future<void>.delayed(Duration.zero);
+
+      manager.dispose();
+      await completed;
+
+      // One stop clears a possible previous scan; dispose stops the active
+      // source and the discovery finalizer completes its resource cleanup.
+      expect(source.stopCalls, 3);
+    },
+  );
+
   test('core.bluetooth.connection.scan.error-stops-and-propagates', () async {
     final adapter = _FakeBlePlatformAdapter(_FakeBlePlatformDevice());
     final manager = BleConnectionManager(platform: adapter);
@@ -1389,6 +1543,38 @@ class _ProfileConnectionFixture {
   final BleDeviceOutput output;
 }
 
+class _FakeDiscoveryScanSource implements BleScanSource {
+  _FakeDiscoveryScanSource({this.stopClosesActiveScan = false});
+
+  final StreamController<BleScanAdvertisement> _controller =
+      StreamController<BleScanAdvertisement>.broadcast();
+  final bool stopClosesActiveScan;
+  var stopCalls = 0;
+  var scanCalls = 0;
+
+  @override
+  Stream<BleScanAdvertisement> scan(BleScanRequest request) {
+    scanCalls++;
+    return _controller.stream;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+    if (stopClosesActiveScan && scanCalls > 0 && !_controller.isClosed) {
+      await close();
+    }
+  }
+
+  void add(BleScanAdvertisement advertisement) =>
+      _controller.add(advertisement);
+
+  void addError(Object error) => _controller.addError(error);
+
+  Future<void> close() =>
+      _controller.isClosed ? Future<void>.value() : _controller.close();
+}
+
 class _FakeBlePlatformAdapter implements BlePlatformAdapter {
   _FakeBlePlatformAdapter(
     this.device, {
@@ -1609,6 +1795,18 @@ class _ConfiguredProfile implements BleDeviceProfile {
   @override
   final BleSignalFrameEncoder signalFrameEncoder = const _NoopFrameEncoder();
 }
+
+final _discoveryProfile = _ConfiguredProfile(
+  BleDeviceProfileConfig(
+    id: 'test.discovery.profile',
+    modelName: 'Discovery profile',
+    signalEndpoints: const BleSignalEndpoints(
+      serviceUuid: 'service',
+      writeCharacteristicUuid: 'write',
+    ),
+    matchRule: BleDeviceMatchRule(deviceNames: const ['TEST-DEVICE']),
+  ),
+);
 
 class _NoopFrameEncoder implements BleSignalFrameEncoder {
   const _NoopFrameEncoder();

@@ -16,6 +16,7 @@ import 'ble_device_output_encoder.dart';
 import 'ble_device_protocol.dart';
 import 'ble_gatt_session.dart';
 import 'ble_platform_adapter.dart';
+import 'ble_scanner.dart';
 import 'ble_signal_transport.dart';
 import 'gatt_command_queue.dart';
 import 'models/ble_device.dart';
@@ -76,6 +77,7 @@ class BleConnectionManager
     Duration? gattOperationTimeout,
     Duration? serviceDiscoveryTimeout,
     bool Function(int sessionGeneration)? isSessionGenerationActive,
+    BleScanSource? scanSource,
   }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
        _profiles = List<BleDeviceProfile>.unmodifiable(
          profiles ?? <BleDeviceProfile>[LegacyDualMotorBleDeviceProfile()],
@@ -86,7 +88,12 @@ class BleConnectionManager
        _recoveryDelayOverride = recoveryDelay,
        _gattOperationTimeoutOverride = gattOperationTimeout,
        _serviceDiscoveryTimeoutOverride = serviceDiscoveryTimeout,
-       _isSessionGenerationActive = isSessionGenerationActive;
+       _isSessionGenerationActive = isSessionGenerationActive {
+    _discoveryService = BleDeviceDiscoveryService(
+      scanner: scanSource ?? BleScanner(platform: _platform),
+      resolver: BleDeviceProfileResolver(_profiles),
+    );
+  }
 
   final BlePlatformAdapter _platform;
   final List<BleDeviceProfile> _profiles;
@@ -95,6 +102,9 @@ class BleConnectionManager
   final Duration? _gattOperationTimeoutOverride;
   final Duration? _serviceDiscoveryTimeoutOverride;
   final bool Function(int sessionGeneration)? _isSessionGenerationActive;
+  late final BleDeviceDiscoveryService _discoveryService;
+  final Map<String, BleDiscoveredDevice> _discoveredDevices =
+      <String, BleDiscoveredDevice>{};
 
   Duration get _effectiveGattOperationTimeout =>
       _gattOperationTimeoutOverride ?? _gattOperationTimeout;
@@ -186,6 +196,31 @@ class BleConnectionManager
 
   Map<String, dynamic> get lastDeviceInfo =>
       Map<String, dynamic>.unmodifiable(_lastDeviceInfo);
+
+  /// Discovers feature-safe device candidates through the Profile-aware path.
+  ///
+  /// The complete [BleDiscoveredDevice] records remain private to Core BLE so
+  /// a later connection can validate their candidate profiles against GATT.
+  Stream<List<BleDeviceCandidate>> discoverDevices(
+    BleScanRequest request,
+  ) async* {
+    await _discoveryService.stop();
+    _discoveredDevices.clear();
+    await for (final discovered in _discoveryService.discover(request)) {
+      for (final device in discovered) {
+        _discoveredDevices[device.device.id] = device;
+      }
+      yield List<BleDeviceCandidate>.unmodifiable(
+        _discoveredDevices.values.map((device) => device.candidate),
+      );
+    }
+  }
+
+  /// Stops the active Profile-aware discovery task.
+  ///
+  /// Cached discovery records intentionally remain available until a new
+  /// discovery begins, so a selected candidate can be connected afterwards.
+  Future<void> stopDiscovery() => _discoveryService.stop();
 
   // /// 扫描附近的 OMAO 设备
   // Stream<List<BleDevice>> scanDevices({
@@ -926,6 +961,7 @@ class BleConnectionManager
     _intentGeneration++;
     _connectionGeneration++;
     _gattQueue.cancelPending();
+    unawaited(_discoveryService.stop());
     final session = _deviceSession;
     _deviceSession = null;
     _deviceSessionSub?.cancel();

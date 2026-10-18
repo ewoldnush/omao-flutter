@@ -38,7 +38,7 @@ ControllerConnectionFlow
 BleConnectionManager
   ├─ BlePlatformAdapter：检查适配器、扫描、连接、断开
   ├─ BleDeviceProfileResolver：扫描候选、服务/身份识别
-  ├─ 旧兼容回退：名称精确匹配及宽松 GATT 路径
+  ├─ 旧兼容回退：名称前缀及宽松 GATT 路径
   └─ 保存 activeProfile、写特征、通知及设备信息
 
 【当前生产：信号输出】
@@ -71,15 +71,116 @@ BleScanner → BleDeviceDiscoveryService → BleDiscoveredDevice
 
 | 当前调用关系 | 状态 | 说明 |
 |---|---|---|
-| `ControllerConnectionFlow → BleConnectionManager.scanDevices/requestConnect` | 生产使用中 | 保留 OMAO-ONE 的精确名称匹配与宽松 GATT 行为。 |
+| `ControllerConnectionFlow → BleConnectionManager.scanDevices/requestConnect` | 生产使用中 | 保留 OMAO-ONE 的名称前缀兼容回退与宽松 GATT 行为；这是待迁移的旧实现。 |
 | `BleSignalArbitrator → BleSignalSender.forProfile → writeOutput` | 生产使用中 | 已经使用 Legacy Profile 完成编码和端点校验。 |
-| `BleScanner → BleDeviceDiscoveryService → BleDeviceSession` | 已实现，未接入现有 UI | 是新设备及未来多设备的严格确认路径。 |
+| `BleConnectionManager → BleDeviceDiscoveryService → BleDeviceSession` | 发现入口已接入，候选连接待接入 | Manager 已委托发现服务并向 Feature 投影候选；严格连接确认仍由已有 `connectDiscoveredDevice` 承担，等待候选连接入口统一。 |
 | `BleConnectionRegistry` | 规划中 | 当前仍由单实例 Manager 管理一个活动连接。 |
 
+<br>
 <br>
 
 ### 2.2 扫描连接
 
+新架构中，Feature 只表达“开始发现”“选择这台设备候选”“断开连接”的意图，并只消费 `BleDeviceCandidate` 与连接状态。它不直接依赖 `BleScanner`、`BleDeviceDiscoveryService`、`BleDeviceSession` 或 GATT 数据；`BleConnectionManager` 是 Feature 的统一 Core BLE 入口。
+
+```text
+【发现：不连接、不读 GATT】
+业务层连接流 ControllerConnectionFlow（或未来 Feature 连接协调器）
+  │ BleConnectionManager.discoverDevices(request)
+  ▼
+BleConnectionManager
+  │ 委托发现并协调“停止扫描 → 连接”的切换
+  ▼
+BleDeviceDiscoveryService
+  ├─ BleScanner：平台扫描及不可变广播事实
+  └─ BleDeviceProfileResolver.matchAdvertisement(...)：广播候选筛选
+  ▼
+Stream<List<BleDeviceCandidate>>
+  │ UI 展示候选；用户选择一台
+  ▼
+【连接确认：不依赖广播 Service UUID 完整性】
+BleConnectionManager.connectDiscoveredDevice(discoveredDevice)
+  │ 管理连接状态、用户连接意图及断连清理
+  ▼
+BleDeviceSession
+  ├─ BlePlatformDevice.connect(...)
+  ├─ BleGattSession.discover()：取得实际 BleGattFacts
+  ├─ BleDeviceProfileResolver.validateGattStructure(...)：校验必需服务/特征/权限
+  ├─ BleGattSession.read(...)：读取 matchRule.readExpectations
+  └─ BleDeviceProfileResolver.confirmUnique(...)：只接受唯一确认的 Profile
+  ▼
+confirmedProfile + ready BleGattSession
+  │ Manager 保存活动会话与 Profile，开放 writeOutput
+  ▼
+BleConnectionState.ready
+```
+
+`BleDeviceCandidate` 是 Feature 可见的**待验证设备候选**，不是“可用设备”或“已确认型号”。Manager 在内部保留与之对应的 `BleDiscoveredDevice`，后者携带完整广告事实和 `candidateProfiles`，仅供 Core BLE 连接确认使用。Feature 只能根据名称、RSSI 等展示信息选择哪一台物理设备，不能选择 Profile，也不能在此阶段保存绑定、显示已连接或开放控制输出。
+
+| 组件 | 新架构中的边界 |
+|---|---|
+| `ControllerConnectionFlow` | 维护 Controller UI 状态、会话租约和设备绑定；只调用 Manager 的发现、连接、断开 API。 |
+| `BleDeviceDiscoveryService` | 仅由 Manager 调用；从广播产生带候选 Profile 的 Core 内部 `BleDiscoveredDevice`，候选不等于已确认型号。 |
+| `BleScanner` | 只扫描及停止扫描；不筛选型号、不连接、不读服务。 |
+| `BleConnectionManager` | Feature 的统一 BLE 门面；委托发现，接收完整发现上下文，管理扫描/连接切换、连接生命周期、断连与后续输出路由；不重复实现发现或 GATT 确认规则。 |
+| `BleDeviceSession` | 一次物理连接的确认事务；任一必需结构或身份校验失败即关闭 GATT/物理连接，不能产生可写会话。 |
+| `BleGattSession` | 封装单台已连接设备的 discover/read/write/subscribe 与资源释放。 |
+| `BleDeviceProfileResolver` | 纯匹配与校验；扫描阶段仅产生候选，连接后才按 GATT 事实与读取值唯一确认。 |
+
+目标 Manager API 如下。当前 `discoverDevices(...)` 和 `stopDiscovery()` 已接入 `BleDeviceDiscoveryService`：Manager 缓存内部发现记录并仅输出 `BleDeviceCandidate`。`connectCandidate(...)`、显式 `BleConnectionRequest` 和结构化连接结果仍待接入；Controller 仍使用旧 `scanDevices()`。
+
+```dart
+class BleConnectionManager {
+  Stream<List<BleDeviceCandidate>> discoverDevices(BleScanRequest request);
+  Future<void> stopDiscovery();
+
+  Future<BleConnectionResult> connectCandidate(
+    BleDeviceCandidate candidate,
+    BleConnectionRequest request,
+  );
+  Future<void> disconnect();
+}
+```
+
+```dart
+sealed class BleConnectionResult {}
+
+class BleConnectionSucceeded extends BleConnectionResult {
+  final BleDevice device;
+  final BleDeviceProfile confirmedProfile;
+  final int sessionId;
+}
+
+class BleConnectionFailed extends BleConnectionResult {
+  final BleDevice device;
+  final BleConnectionFailureReason reason;
+}
+
+enum BleConnectionFailureReason {
+  linkFailed,
+  gattDiscoveryFailed,
+  incompatibleProfile,
+  ambiguousProfile,
+  identityReadFailed,
+  cancelled,
+}
+```
+
+调用规则：
+
+1. `discoverDevices()` 委托 `BleDeviceDiscoveryService.discover()`；Manager 在内部缓存每个 `BleDiscoveredDevice`，再只向 Feature 返回不含广告/Profile 细节的 `BleDeviceCandidate`。
+2. Feature 选择设备后进入 `connecting`，调用 `connectCandidate(candidate, request)`；Manager 从当前发现缓存取回对应的 `BleDiscoveredDevice`，先停止发现，再开始连接确认，避免同一适配器并发扫描与建链。
+3. 只有得到 `BleConnectionSucceeded` 后，Feature 才可更新为 `connected`、保存设备绑定并允许控制输出；`confirmedProfile` 由 Core BLE 保存和消费，Feature 不应据此做协议分支。
+4. 得到 `BleConnectionFailed` 时，Feature 保持或重新展示候选列表并显示失败原因；不得保存绑定、标记已连接或开放 `writeOutput`。
+5. `BleConnectionRequest` 由 Feature 创建，声明本次连接的重连策略；Manager 持有并执行它，但不推断业务是否仍需要连接。
+6. 用户主动断开、登出或 Feature 撤销请求时，Manager 清除 Request，关闭 Session，并禁止后续自动恢复。
+7. 链路丢失时，Manager 仅在 Request 仍有效且策略允许时重连；否则转为 `disconnected`。
+
+连接失败时，`BleDeviceSession` 必须清理已经建立的物理连接和 GATT 资源，并将结构化失败结果交回 Manager；Manager 转为 `disconnected`，而不是把未确认设备留在可写状态。未来同时连接多个外设时，应由 `BleConnectionRegistry`（或 `BleConnectionCoordinator`）持有共享的 DiscoveryService/Scanner，并为每台设备维护独立的 Manager/Session；Feature 仍只面对同一套发现和连接接口。
+
+迁移 Controller UI 时，应将 `startScan()` 替换为订阅 `BleConnectionManager.discoverDevices(...)`，并将 `connectDevice(BleDevice)` 替换为 `connectCandidate(BleDeviceCandidate, request)`；完成前必须保留旧路径，避免影响已连接的 OMAO-ONE。
+
+<br>
 <br>
 
 ### 2.3 控制信号写入
@@ -284,13 +385,35 @@ abstract interface class BleScanner {
 
 ## 5. 设备发现与连接会话
 
-### 5.1 `BleDeviceDiscoveryService`
+### 5.1 ble设备发现服务 `BleDeviceDiscoveryService`
 
-DiscoveryService 订阅 Scanner 原始广播，调用 Resolver 的广告规则筛选候选，按 `deviceId` 合并重复广播并输出 `Stream<List<BleDiscoveredDevice>>`。
+DiscoveryService 是 Manager 的内部发现依赖：它订阅 Scanner 原始广播，调用 Resolver 的广告规则筛选候选，按 `deviceId` 合并重复广播并输出 `Stream<List<BleDiscoveredDevice>>`。Feature 不直接创建或订阅该 Service。
 
-扫描阶段只产生候选，不确认型号：广播缺少 Service UUID 时仍可按名称保留；多个 Profile 命中时保留全部候选；连接后再校验 GATT。`BleDiscoveredDevice` 必须携带展示用 `BleDevice`、完整广告事实和候选 Profile 进入连接入口，不能只传 `deviceId`。
+扫描阶段只产生候选，不确认型号：广播缺少 Service UUID 时仍可按名称保留；多个 Profile 命中时保留全部候选；连接后再校验 GATT。`BleDiscoveredDevice` 必须携带展示用 `BleDevice`、完整广告事实和候选 Profile 进入 Manager 的连接入口，不能只传 `deviceId`。Manager 将其投影为仅含展示数据的 `BleDeviceCandidate` 后才返回给 Feature，并保留 `deviceId → BleDiscoveredDevice` 映射以完成后续连接。
 
-### 5.2 `BleDeviceSession`
+```dart
+class BleDeviceDiscoveryService {
+  Stream<List<BleDiscoveredDevice>> discover(BleScanRequest request);
+  Future<void> stop();
+}
+```
+
+| 方法 | 输入 | 返回 | 调用方 |
+|---|---|---|---|
+| `discover` | `BleScanRequest`：扫描超时、平台扫描选项 | `Stream<List<BleDiscoveredDevice>>`：每次广播合并后的 Core 内部发现记录快照 | 仅 `BleConnectionManager`；它缓存完整记录，并向 Feature 投影为 `Stream<List<BleDeviceCandidate>>`。 |
+| `stop` | 无 | `Future<void>` | Manager 在开始连接、用户取消发现、登出或释放资源时调用。 |
+
+`BleDiscoveredDevice` 的内容为：
+
+```text
+BleDiscoveredDevice
+  ├─ device: BleDevice                    // 展示及后续连接所需的 ID、名称、RSSI
+  ├─ advertisement: BleScanAdvertisement  // 原始广播事实，仅 Core BLE 使用
+  ├─ candidateProfiles                    // 暂定 Profile 列表，仅 Core BLE 使用
+  └─ candidate: BleDeviceCandidate        // 不含 GATT/Profile 细节的 Feature 投影
+```
+
+### 5.2 ble设备会话 `BleDeviceSession`
 
 Session 编排一台设备从选择到确认可用：
 

@@ -155,6 +155,11 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.connection.recovery.respects-user-intent-limit` | 连续三次写失败且平台链路仍在时进入 degraded 并串行重发现；连续恢复达到当前用户连接意图的次数上限后清除意图并断开 | Connection manager + fake platform BLE + fake clock | ✅ | 同上 |
 | `core.bluetooth.connection.user-disconnect.blocks-stale-reconnect` | 用户主动断开后清除内存连接意图；随后旧平台断开事件不得触发自动重连 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.scan.filters-deduplicates-and-cleans` | fake 扫描结果仅保留目标名称设备、按设备 id 去重并更新 RSSI；订阅取消、扫描结束及错误时均取消订阅、停止扫描并关闭流 | Connection manager + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.discovery.projects-feature-candidates` | Manager 必须委托 Profile 感知的 DiscoveryService，将内部发现记录缓存后仅投影设备展示信息给 Feature；开始前与订阅结束后均停止底层扫描 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.discovery.clears-prior-candidates` | 开始新一轮发现时必须清空上一轮内部候选；新一轮输出不得混入已结束扫描的设备 | Connection manager + fake discovery source/profile | ✅ | 同上 |
+| `core.bluetooth.connection.discovery.stop-delegates` | Feature 请求停止发现时，Manager 必须委托 DiscoveryService 停止活跃扫描；底层流结束后发现任务必须完成释放 | Connection manager + controllable fake discovery source | ✅ | 同上 |
+| `core.bluetooth.connection.discovery.propagates-errors-and-cleans` | DiscoveryService/Scanner 上报错误时，Manager 必须原样透传错误，并释放本次发现任务及底层扫描 | Connection manager + fake discovery source/profile | ✅ | 同上 |
+| `core.bluetooth.connection.discovery.dispose-releases-active-scan` | Manager 销毁时必须停止活跃发现，等待发现任务完成其 finally 清理，不能遗留扫描资源或订阅 | Connection manager + controllable fake discovery source | ✅ | 同上 |
 | `core.bluetooth.connection.profile-scan-retains-legacy-name-compatibility` | 平台扫描结果缺少旧设备厂商数据时，已扫描的 OMAO 旧名称前缀设备仍可解析并连接到 Legacy Profile；兼容回退不得扩展到新 Profile | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.scan.error-stops-and-propagates` | fake 扫描错误后停止活跃扫描，并将原始错误透出给调用方 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.scanner.emits-immutable-raw-advertisement-facts` | scanner 必须无筛选地保留设备 ID、名称、RSSI、厂商数据、广播服务与 service data，并冻结嵌套集合，供后续 discovery/profile 解析使用 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
@@ -173,6 +178,7 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.discovery.advertisement.enforces-required-manufacturer-evidence` | Profile 明确要求厂商 ID 或厂商数据前缀时，缺失或不匹配的广播不得成为该 Profile 候选；未声明该约束的 OMAO One 不得被厂商数据缺失排除 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
 | `core.bluetooth.discovery.devices.deduplicates-and-updates-observation` | 同一 `deviceId` 多次广播时列表只能保留一个设备，并更新其最新 RSSI、名称与完整广告事实 | Core service + fake scanner | ✅ | 同上 |
 | `core.bluetooth.discovery.candidates.preserves-ambiguous-profiles` | 同一广播同时命中多个 Profile 时必须保留完整候选列表，不能按注册顺序在连接前选定型号 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
+| `core.bluetooth.discovery.candidate.excludes-core-discovery-details` | Core 内部发现记录投影为 Feature 候选时，只能暴露设备展示信息；完整广播事实和候选 Profile 必须保留给 Manager/Session 的连接确认流程 | Core service / Domain | ✅ | 同上 |
 | `core.bluetooth.discovery.lifecycle.releases-scanner-on-cancel-error-and-complete` | 发现订阅取消、scanner 报错或正常完成后，必须停止/释放本次发现任务且不再向调用方发送旧设备列表 | Core service + controllable fake scanner | ✅ | 同上 |
 | `core.bluetooth.gatt-session.discover.exposes-immutable-structure` | 已连接设备的服务发现必须转换为不可变的 service / characteristic / access 事实，且不向 resolver 泄漏插件对象 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
 | `core.bluetooth.gatt-session.io.routes-by-service-and-characteristic` | 读、写和订阅必须使用 service UUID 与 characteristic UUID 的组合端点；不同 service 下同 UUID 特征不得误路由 | Core service + fake platform device | ⬜ | 同上 |
