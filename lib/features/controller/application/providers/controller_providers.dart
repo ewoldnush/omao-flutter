@@ -24,6 +24,7 @@ import '../services/waveform_player_service.dart';
 import '../services/waveform_usage_log_service.dart';
 import '../services/waveform_config_editing_session.dart';
 import '../services/waveform_config_sync_coordinator.dart';
+import '../services/waveform_mutation_coordinator.dart';
 import '../services/controller_sync_presentation_gate.dart';
 import '../services/controller_catalog_initialization_coordinator.dart';
 import '../services/controller_configuration_reset_coordinator.dart';
@@ -84,6 +85,20 @@ final waveformConfigSyncVersionProvider = StateProvider<int>((ref) => 0);
 /// Data providers below depend on it, so every write entry point refreshes the
 /// same set of cards without presentation code having to know that set.
 final waveformConfigDataVersionProvider = StateProvider<int>((ref) => 0);
+
+/// UI mutation boundary for controller configuration writes. Playback leases
+/// will be introduced by [WaveformMutationCoordinator] separately; this
+/// provider currently owns the commit-to-read-refresh handoff only.
+final waveformMutationCoordinatorProvider =
+    Provider<WaveformMutationCoordinator>((ref) {
+      return WaveformMutationCoordinator(
+        repository: ref.watch(controllerRepositoryProvider),
+        publishDataVersion: () {
+          final version = ref.read(waveformConfigDataVersionProvider.notifier);
+          return ++version.state;
+        },
+      );
+    });
 
 /// Limits retry noise for deterministic historical-data conflicts while still
 /// allowing a repaired database to be retried after its storage epoch changes.

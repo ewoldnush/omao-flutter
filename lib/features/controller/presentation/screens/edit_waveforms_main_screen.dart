@@ -6,13 +6,13 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/logging/app_logger.dart';
-import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
+import '../../application/services/waveform_mutation_coordinator.dart';
 import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/favorite_slot_configuration_commit.dart';
 import '../../domain/models/waveform.dart';
@@ -471,22 +471,30 @@ class _EditWaveformsMainScreenState
     });
 
     try {
-      final repo = ref.read(controllerRepositoryProvider);
-      final editLease = ref.read(sessionLifecycleProvider).activeLease;
       final draft = ref.read(favoriteSlotConfigurationEditorProvider);
-      final result = await repo.commitFavoriteSlotConfiguration(
-        FavoriteSlotConfigurationCommitRequest(
-          plansByChannel: {
-            for (final entry in draft.plansByChannel.entries)
-              if (entry.value.outcome == FavoriteSlotPlanOutcome.applied)
-                entry.key: entry.value,
-          },
-        ),
-      );
-      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
-      if (result.changedChannels.isNotEmpty) {
-        coordinator.notifyLocalConfigDataChanged(editLease: editLease);
+      final mutation = await ref
+          .read(waveformMutationCoordinatorProvider)
+          .commitFavoriteSlotConfiguration(
+            FavoriteSlotConfigurationCommitRequest(
+              plansByChannel: {
+                for (final entry in draft.plansByChannel.entries)
+                  if (entry.value.outcome == FavoriteSlotPlanOutcome.applied)
+                    entry.key: entry.value,
+              },
+            ),
+          );
+
+      if (mutation case WaveformMutationFailed(:final error)) {
+        throw error;
       }
+      if (mutation case WaveformMutationCommittedButUnpublished()) {
+        if (mounted) {
+          OmaoToast.show(context, '已保存到本地，请重新加载配置', isSuccess: false);
+        }
+        return;
+      }
+      final result = (mutation as WaveformMutationSucceeded).commitResult;
+      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
 
       if (!mounted) {
         return;

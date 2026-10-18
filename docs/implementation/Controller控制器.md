@@ -695,14 +695,149 @@ FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
 
 ### 1.8 波形编辑
 
-官方与自定义的日常身份由 `kind` 和稳定的 `waveform_key` 判断；`is_built_in` 仅保留给历史迁移、未来修复/对账以及数据库行级一致性约束，不参与普通编辑权限判断。普通 UI 和 `saveWaveform()` 只允许写入 `kind=custom`：官方项不可在普通编辑器编辑或删除，只能由官方目录同步入口变更。
+#### 1.8.1 自定义波形编辑提交链路
+
+自定义波形的新建、内容编辑和删除不属于常用槽草稿；取消 1.7 的常用槽编辑也不回滚已完成的波形编辑。它们仍必须使用与 1.7.3 相同的写入原则：**所有会影响频道配置快照的波形、关键帧、常用槽和同步状态，在一个用户库写队列任务及一个 SQLite 事务内完成。**
+
+旧的 `NewWaveformScreen` 不再自行串联“写波形 → 查询槽位 → 入队上传 → 清除 remote pending”这类跨表步骤。页面只维护编辑草稿、提供即时反馈和删除二次确认；最终提交统一进入 `ControllerRepository` 的语义化入口：
+
+```text
+波形编辑页内存草稿
+    │
+    ├─ 输入/点击保存前：
+    │    WaveformContentValidator + WaveformCollectionValidator
+    │    （即时反馈；不是最终写入依据）
+    │
+    ▼
+ControllerRepository.commitCustomWaveformEdit(request)
+或 ControllerRepository.deleteCustomWaveform(request)
+    │
+    ▼
+UserDatabaseWriteCoordinator.run(...)
+    │
+    ▼
+一个 DAO SQLite 事务
+    │
+    ├─ 重读 waveform、keyframe、favorite slot、sync state
+    ├─ 最终执行 WaveformContentValidator
+    ├─ 最终执行 WaveformCollectionValidator
+    ├─ 新建 / 更新：WaveformTableComponent
+    │    写入 custom waveform + keyframe；若它已被常用槽引用，
+    │    槽位布局不变，只把最终波形内容纳入后续频道 snapshot
+    ├─ 删除且存在槽位引用：先按“删除后的候选槽位”
+    │    FavoriteSlotNormalizer → FavoriteSlotValidator →
+    │    FavoriteSlotPlanApplier，再由 WaveformTableComponent 删除
+    │    custom waveform + keyframe
+    ├─ 删除但无槽位引用：WaveformTableComponent 直接删除
+    └─ 若频道实际配置内容变化：
+         从最终状态生成 snapshot/hash，递增 local revision，
+         写 durable outbox，并仅清除该频道 remote pending
+    │
+    ▼
+事务提交
+    │
+    ▼
+UI 按结果发布数据版本；WaveformConfigSyncCoordinator 后台发送 outbox
+（网络失败只保留 outbox，不回滚本地提交）
+```
+
+`ControllerRepository` 提供下列最终持久化入口，并逐步取代普通 UI 对 `saveWaveform()`、`deleteWaveform()` 的直接调用：
+
+```text
+commitCustomWaveformEdit(CustomWaveformEditRequest)
+  -> CustomWaveformEditCommitResult
+
+deleteCustomWaveform(DeleteCustomWaveformRequest)
+  -> CustomWaveformDeleteCommitResult
+
+CommitResult
+  waveform / deletedWaveformId
+  changedConfigurationChannels       // 提交后应刷新、后台上传的频道
+  favoriteSlotLayoutsChanged         // 仅删除引用时可能为 true
+```
+
+请求模型只承载 UI 草稿和用户意图；不能包含 caller 计算出的 outbox、revision、snapshot 或远端 pending。Repository 从事务内最终数据库状态计算这些数据，避免过期草稿覆盖并发本地写入。
+
+**新建和更新规则。**
+
+- 新建 custom 时，Repository 生成 `custom:<UUID v4>`；调用方给出的空/临时 key 不持久化。更新只能保留数据库中原有的 `waveformKey` 与频道，不能通过普通编辑改写身份或跨频道移动。
+- 事务内对候选执行 `WaveformContentValidator(draftCreate | draftUpdate)`；随后将候选与同频道最终集合交给 `WaveformCollectionValidator`。新建或改名 custom 不得与同频道官方或 custom 显示名称冲突，也不得形成正式 `waveformKey` 重复。
+- custom 数量上限为 18：只在**新建**时最终拒绝第 19 条。历史库已经超限时，既有 custom 仍可编辑、删除；不能因一次内容编辑使用户无法修复历史数据。
+- 若被修改的 custom 已被常用槽引用，槽位位置虽然不变，频道快照中的波形内容仍已改变；该频道必须在同一事务内产生新 revision/outbox。未被任何常用槽引用的波形编辑只写波形及关键帧，不产生常用配置上传。
+
+**删除规则。**
+
+- 删除入口只接受现存 custom；official 仍只能由 Authority 目录流程修改。事务先取得引用该波形的频道槽位。
+- 若有引用，先将其从候选槽位中移除，再用 `FavoriteSlotNormalizer` 规整并以 `FavoriteSlotValidator` 复核。可执行时先应用最终槽位计划，随后删除 keyframe 与 waveform，最后从最终槽位/波形状态生成 snapshot 与 outbox。
+- 若删除会让该频道没有任何有效常用槽位，返回“最少一格无法保证”的可展示失败；整个事务不写入。用户应先添加或替换其他常用波形，不能以删除操作静默留下空频道。
+- 无引用 custom 的删除不触及常用槽或同步状态；只原子删除其关键帧与主记录。
+
+**UI 与同步边界。**
+
+- `NewWaveformScreen` 只做草稿页的即时校验、错误提示、确认对话框和提交状态；它不直接调用 `enqueueLatestLocalUpload()`、`discardRemotePendingAfterLocalEdit()` 或拼接 DAO 写入。
+- Repository 返回成功后，页面对 `changedConfigurationChannels` 调用数据版本发布、标记编辑会话本地优先，并交由 `WaveformConfigSyncCoordinator` 异步 flush。没有配置频道变化时，不刷新配置卡片、不上传。
+- 事务校验或存储失败时，页面保留编辑草稿、展示错误；不得关闭页面或发布数据版本。网络上传失败不属于编辑保存失败，页面可正常返回，durable outbox 留待后续重试。
+
+**实施与测试顺序。**
+
+1. 增加编辑/删除 request、result 模型及 Repository 事务入口；保留旧 CRUD 供迁移和非 UI 内部调用，直到调用点全部替换。
+2. 在 Repository 事务内接入 `WaveformContentValidator`、`WaveformCollectionValidator`、槽位规整/校验及 outbox 写入。
+3. 将 `NewWaveformScreen` 迁移为只调用新入口；提交后按 result 发布刷新与后台上传。
+4. 覆盖新建/更新内容与集合校验、18 条边界、被引用/未引用编辑、引用删除后的槽位压缩、删除最后常用项拒绝、事务写失败回滚、outbox/remote pending 隔离，以及页面成功/失败反馈。
+
+<br>
+
+#### 1.8.2 运行中波形修改保护
+
+“正在播放”是跨控制器与共鸣等功能的运行时事实，不能再由各个页面各自读取 `ControllerStateNotifier` 的选中项和强度后猜测。页面选择了波形但输出未启动，不构成修改阻塞；反之，只要某个实际输出来源正在播放**同一条可识别波形**，编辑、删除或移除其常用槽位就必须被统一拒绝。
+
+```text
+控制器预设播放 / 共鸣播放 / 后续其他播放入口
+    │  start / update / stop（携带 source、channel、waveform identity、outputActive）
+    ▼
+WaveformPlaybackRegistry
+    │
+    │  当前活动播放事实 + 短时 mutation lease
+    │
+用户点击保存波形 / 删除波形 / 移除或替换常用槽
+    ▼
+WaveformMutationCoordinator
+    │
+    ├─ Registry 判定目标波形正在实际输出
+    │       └─ 返回 blocked(waveformPlaying) ───► UI 提示“当前波形正在播放，请先停止后再操作”
+    │
+    └─ 获取 mutation lease
+            │
+            ▼
+       ControllerRepository 语义化提交入口
+            │
+            ▼
+       用户库写队列 + SQLite 事务 + 最终校验/提交
+            │
+            ▼
+       释放 lease，返回 succeeded / rejected / failed
+```
+
+**保护范围与边界。**
+
+- 保护目标是确定的 `waveformId` 或稳定 `waveformKey`；槽位替换/移除时，目标包含被移除的旧波形。添加、编辑或移除与当前播放波形无关的内容不应被阻塞。
+- 共鸣等来源若正在输出的是无法关联到某条波形的通用信号，Registry 只记录其活动状态，不应据此阻塞某一条具体波形的编辑；将来能关联时再上报对应身份。
+- 修改协调器取得 lease 后，播放入口在启动或把输出切换到某条波形前也必须向 Registry 检查 lease。这样“刚完成播放判定、写库尚未开始”与“刚准备开始播放”的竞争只有一个方向能成功。
+- lease 只保护短暂的用户修改窗口，必须在成功、拒绝、异常和取消路径中释放；它不是数据库锁。真正的跨表原子性、写入串行化与回滚仍由 `UserDatabaseWriteCoordinator` 和 Repository 事务负责。
+- 初始化修复、远程同步、完全重置仍遵循各自的会话/事务规则；本节只定义用户从 UI 发起的波形与常用槽修改保护。Repository 不读取播放状态，也不依赖任一 Widget 或 Notifier。
+
+页面只消费 `WaveformMutationCoordinator` 的类型化结果，不再自行调用 `isWaveformPlaying` 或散落地弹 Toast。现有“保存已有波形时阻止、删除时遗漏阻止”等不一致行为，应随入口迁移一并消除。
+
+<br>
+
+官方与自定义的日常身份由 `kind` 和稳定的 `waveform_key` 判断；`is_built_in` 仅保留给历史迁移、未来修复/对账以及数据库行级一致性约束，不参与普通编辑权限判断。普通 UI 只能通过上述 custom 编辑提交入口写入 `kind=custom`；官方项不可在普通编辑器编辑或删除，只能由官方目录同步入口变更。
 
 **新建时的 key 与持久化。** 新建自定义波形（`id=0`）时，Repository 忽略调用方传入的空/临时 key，生成 `custom:<UUID v4>` 作为 `waveform_key`；这个 key 一经写入即为该波形的稳定身份，不从名称、用户 ID 或时间戳推导。新建波形主记录与其关键帧在同一个事务内写入，并写入当前创建时间；数据库再以 `waveform_key NOT NULL UNIQUE` 和 custom 身份 `CHECK` 保证 key 唯一且不带官方身份字段。
 
 **新建的代码约束。**
 
-- 配置页入口按频道最多允许创建 18 个非空自定义波形；该数量限制是 UI 规则，Repository 的通用写入口不依赖此上限。
-- 页面保存时名称会 `trim()`，空名称直接拒绝；UI 会拒绝同频道、不同 ID 的同名波形（包含官方名称冲突）。Repository 也会在事务内按“同频道 + `trim(name)` + 同 kind”复核重复 custom 名称，防止绕过 UI 的并发或直接调用写入。
+- 配置页会在创建入口提示每频道最多 18 个非空自定义波形；Repository 在新建事务内再次执行该上限。历史库已超限时不阻止既有 custom 的编辑或删除。
+- 页面保存时名称会 `trim()`，空名称直接拒绝；UI 会即时提示同频道、不同 ID 的同名波形（包含官方名称冲突）。Repository 再以 `WaveformCollectionValidator` 对同频道最终集合复核，防止绕过 UI 的并发或直接调用写入。
 - 编辑器最多 4 页；每页固定 8 秒、8 个按秒采样点。第 1 页始终启用，关闭的页面不保存；启用页按启用顺序重新拼为连续时间轴，因此生成 8–32 个关键帧和 8–32 秒时长。
 - 保存的强度先限制在 0–100：`≤7` 归零、`8–15` 提升为 15、其余保留。Repository 对所有 custom 关键帧再次执行相同归一化；若外部调用提交了重复时间点，保留该时间点最后一个值，再按时间升序写入。
 
@@ -711,7 +846,7 @@ FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
 - 编辑页从已有关键帧恢复页面数据；保存时必须传入存在的 `id`，否则 Repository 拒绝更新。普通 UI 固定原频道，编辑不会让用户切换频道。
 - 更新保留数据库中原有的 `waveform_key`，不会因改名、改时长或替换关键帧而生成新 key；主记录更新、删除旧关键帧、写入规范化后的新关键帧处于同一事务，不会暴露半更新波形。
 - 保存仍需通过名称去重与 custom 身份校验；正在播放的已有波形不能保存编辑。删除需二次确认，Repository 同样拒绝删除官方项。
-- 若该自定义波形已被当前频道常用位引用，保存后会标记该频道“本地优先”、丢弃旧的待展示远端冲突、入队上传最新配置；未被常用位引用的波形编辑不会产生配置上传。
+- 若该自定义波形已被当前频道常用位引用，保存事务会标记该频道产生新的本地配置 revision、丢弃该频道旧的待展示远端冲突并写入最新 outbox；提交后页面才标记编辑会话“本地优先”并后台上传。未被常用位引用的波形编辑不会产生配置上传。
 
 <br>
 <br>
@@ -1336,6 +1471,45 @@ WaveformConfigSyncCoordinator.startForActiveSession()
 - 不触发、等待或重试控制器初始化；不读取 `controllerCatalogInitializationProvider`，由 Launcher 将成功前置条件传入。
 - 不展示弹窗、Toast 或错误页面；UI 只消费已校验 pending 状态和用户动作结果。
 - 不直接执行 SQL；用户库读写仍通过 Repository，并由 Repository 的写入队列和事务边界保证安全。
+
+<br>
+
+### 2.7 波形播放注册 `WaveformPlaybackRegistry`
+
+`WaveformPlaybackRegistry` 是进程内、跨功能的播放活动登记服务。它是“哪一条波形正在被实际输出”的唯一事实来源，不负责播放、不读写用户库、不持有 Widget 状态，也不产生提示文案。
+
+播放生产者（控制器预设播放器、共鸣播放器及后续来源）以各自的 `source + channel` 维护一条活动记录：开始输出时登记、波形/强度变化时更新、停止、模式切换、会话释放或播放器销毁时清除。每条活动记录至少包含：`source`、`channel`、可空的 `waveformId`/`waveformKey`、`outputActive` 与 `intensity`。只有 `outputActive=true`、`intensity>0` 且能匹配目标身份的记录才阻塞对应波形修改；无具体波形身份的通用输出不阻塞某一明确 waveform。
+
+Registry 同时提供短时 `tryAcquireMutationLease(targetWaveforms)`：
+
+- 目标正被活动记录播放时，返回不可获取及冲突活动；调用方不得启动数据库写入。
+- 没有冲突时，返回必须显式释放的 lease；同一目标在 lease 存续期间不能启动新的播放，也不能取得第二个互斥修改 lease。
+- 新建等没有既有波形目标的调用可获取空目标 lease；它只是统一调用形态，不锁定任何播放活动。
+- 不同波形可以并行；source 的清除只能移除自身记录，不影响其他来源。所有异常、取消、成功与失败路径都在 `finally` 释放 lease。
+
+Registry 只处理内存中的运行时竞争，不替代数据库的写队列、事务或持久化锁。它可向 Provider 暴露只读活动快照，供播放控件展示状态；其他业务组件不得自行查询页面 Notifier 来判断播放保护。
+
+### 2.8 波形修改协调器 `WaveformMutationCoordinator`
+
+`WaveformMutationCoordinator` 是 UI 发起的波形/常用槽修改的应用层入口。目标设计依赖 `WaveformPlaybackRegistry`、`ControllerRepository` 及必要的数据版本发布/编辑会话适配器；不直接执行 SQL，也不实现内容、集合或槽位业务规则。
+
+目标职责覆盖保存 custom 波形、删除 custom 波形、移除常用槽位，以及替换常用槽位中原有波形。当前第一阶段已接入 `commitFavoriteSlotConfiguration`：Coordinator 调用 Repository 提交最终槽位计划，并只在实际变更提交后发布数据版本；custom 的语义化 Repository 入口完成后再迁入同一 Coordinator。播放 Registry/lease 尚未接入前，不在当前实现中推断或阻止播放状态。
+
+```text
+UI command
+    ▼
+解析受影响的既有 waveform identity
+    ▼
+Registry.tryAcquireMutationLease(...)
+    ├─ conflict ──► WaveformMutationOutcome.blocked(waveformPlaying)
+    └─ lease ──► Repository transaction
+                     ├─ 业务校验拒绝 ──► rejected(reason)
+                     ├─ 事务/存储失败 ──► failed(storageFailure)
+                     └─ 提交成功 ──► succeeded(commit result)
+                 finally：release lease
+```
+
+对外返回统一的 `WaveformMutationOutcome`。当前已实现 `succeeded`、`failed` 与 `committedButUnpublished`：后者表示数据库已经提交、但数据版本发布失败，UI 必须重新读取，不能把它作为可安全重试的保存失败。接入播放 Registry 后再扩展 `blocked(waveformPlaying)`；接入 custom 语义化入口后再映射 `rejected`（如内容无效、重名、最少常用槽位无法保证）。
 
 ## 3. 控制器组件说明
 

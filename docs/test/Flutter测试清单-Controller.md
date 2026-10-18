@@ -754,6 +754,47 @@
 <br>
 <br>
 
+### 4.5 波形播放注册 `WaveformPlaybackRegistry`
+
+以下用例覆盖跨功能播放事实、按目标波形的 mutation lease 与播放/修改竞争；当前仅验证独立 Registry，不接入具体播放器或 UI。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-playback.identity-requires-a-usable-id-or-key` | 播放/修改目标必须至少提供正数 waveform id 或非空 stable key；空、空白和非正 id 在构造期拒绝。 | Application service | ✅ | `test/features/controller/application/services/waveform_playback_registry_test.dart` |
+| `controller.waveform-playback.activity-rejects-out-of-range-intensity` | 活动强度不在 0–100 时拒绝登记，避免非法运行时事实进入 Registry。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.active-matching-waveform-denies-mutation-lease` | 正在实际输出的同一波形拒绝 mutation lease，并返回冲突活动。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.all-matching-activities-are-returned-as-mutation-blockers` | 多个来源/频道同时输出同一波形时，拒绝结果必须完整包含全部冲突活动，供后续 UI 或诊断准确说明。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.key-or-id-match-denies-mutation-lease` | 播放方和修改方分别只持有 id 或 stable key 时，只要身份可重叠就必须互斥。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.zero-or-inactive-output-does-not-lock-mutation` | 选中但强度为零或输出未启动的活动不锁定修改；已有 lease 也不阻止其记录非输出状态。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.unidentified-output-does-not-lock-specific-mutation` | 无法关联具体波形的通用输出可登记，但不得阻止某一明确 waveform 的修改。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.lease-blocks-matching-playback-and-release-restores-it` | 已获取 mutation lease 时同一波形不能启动输出；lease 释放幂等，释放后可重新播放。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.lease-rejected-playback-update-preserves-the-old-activity` | 同一来源/频道尝试切换到被 lease 锁定的波形时，登记失败且既有活动不得被覆盖或丢失。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.empty-mutation-target-is-a-no-op-lease` | 新建等没有既有波形目标的修改可取得空 lease；它不阻塞任何播放活动。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.disjoint-mutations-and-playback-can-proceed-in-parallel` | 不同波形的 mutation lease 与播放可并行；只阻止与现有 lease 重叠的播放。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.overlapping-mutations-are-serialized` | 相同 waveform 的 id/key 表示方式不同仍视作同一目标，第二个 mutation lease 必须拒绝。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.stop-and-clear-source-are-isolated` | 停止单一 source/channel 或清理一个 source 时，不得删除其他频道或其他来源的活动。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.updating-the-same-source-channel-replaces-the-old-activity` | 同一来源和频道更新波形时覆盖旧活动，不能残留两条过时输出事实。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.activity-snapshot-cannot-be-mutated` | 对外活动快照不可写，调用方不能篡改 Registry 内部运行时状态。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.reports-activity-changes-to-listeners` | 有效登记与停止活动必须通知监听者；无变化的 source 清理不产生伪刷新。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.disposed-registry-rejects-new-work` | 服务销毁后拒绝播放登记和 lease 请求，不抛出或复活旧会话状态。 | Application service | ✅ | 同上 |
+
+<br>
+
+### 4.6 用户修改协调器 `WaveformMutationCoordinator`
+
+第一阶段覆盖常用槽最终提交与数据版本发布边界；播放 Registry/lease 与 custom 波形命令尚未接入本协调器。
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-mutation.favorite-slots.changed-commit-publishes-data-version-once` | Repository 成功提交一个或多个频道的实际变更时，Coordinator 仅在提交返回后发布一次数据版本，并返回提交结果与版本号。 | Application service + Repository stub | ✅ | `test/features/controller/application/services/waveform_mutation_coordinator_test.dart` |
+| `controller.waveform-mutation.favorite-slots.waits-for-async-publication-before-success` | 数据版本发布器异步未完成时不得提前返回成功；完成后才携带发布版本返回。 | Application service + controllable async publisher | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.no-change-does-not-publish-data-version` | 最终计划无逻辑变更时返回成功但不得发布数据版本，避免无意义读取刷新。 | Application service + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.commit-failure-is-not-published` | Repository 事务失败时返回 `failed`，不得执行数据版本发布。 | Application service + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.publication-failure-keeps-committed-result` | 数据库提交后版本发布失败时返回 `committedButUnpublished` 并保留原提交结果；调用方不得将其当作未提交失败重试。 | Application service + Repository stub | ✅ | 同上 |
+
+<br>
+<br>
+
 ## 五、基础流程测试
 
 ### 5.1 建库与升级
