@@ -93,6 +93,8 @@
 | `controller.favorite-slot-editor.build-request-rejects-uninitialized-and-unresolved-drafts` | 未初始化，或任一频道无法满足最少一格规则时，Editor 不得生成可提交请求。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.favorite-slot-editor.page-entry.excludes-content-invalid-candidate` | 编辑页读取波形与槽位后必须经 Editor 建立候选；内容异常波形不得展示为可添加预设，健康波形及其初始槽位正常显示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot-editor.page-removal-rejection-keeps-draft-and-storage` | 页面删除唯一常用槽位必须由 Editor/Normalizer 拒绝，显示最少一格提示；草稿与用户库均不得改变，即使随后点击保存。 | Widget + Riverpod + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-editor.read-refresh.reseeds-clean-page-from-committed-data` | 常用配置页保持打开且草稿未修改时，外部事务提交并发布 `ControllerConfigurationReadRefresh` 后，页面必须重新读取波形和槽位，以新的已提交布局及候选集合重建 Editor；不得继续展示旧数据。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
+| `controller.favorite-slot-editor.read-refresh.preserves-dirty-draft-and-marks-lost-reference` | 常用配置页存在未保存草稿时，外部提交删除或失效草稿引用波形并发布读取刷新；页面不得覆盖草稿，必须在 Editor 状态标记失效引用并禁止构建提交请求。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | 同上 |
 
 #### 备注：远程常用配置同步
 
@@ -133,6 +135,8 @@
 | `controller.custom-waveform-editor.invalid-ready-commands-are-noops` | 已初始化后传入越界页、点位或目标页的命令必须保持分页、强度、当前页和 dirty 不变；`isSaving` 与 `isDeleting` 都要阻止重复提交。 | Presentation state / Riverpod | ✅ | 同上 |
 | `controller.custom-waveform-editor.rejects-mixed-channel-collection` | 错误传入另一频道的已内容合格波形时，必须透传集合校验的 `mixedChannelInput` 并阻止保存，不能静默过滤。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.custom-waveform-editor.invalid-historical-mapping-variants-block-save` | 非整页时长、强度越界、重复时间点、超出四页范围等历史 keyframe 映射异常均须被显式标记并阻止保存。 | Presentation state / Riverpod | ✅ | 同上 |
+| `controller.custom-waveform-editor.read-refresh.revalidates-open-page-against-latest-collection` | 波形编辑页保持打开时，外部事务新增同频道同名或冲突稳定 key 波形并发布 `ControllerConfigurationReadRefresh`；页面必须将最新 `waveformsProvider` 集合回灌 Editor，立即显示冲突并禁用保存。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
+| `controller.custom-waveform-editor.read-refresh.keeps-unsaved-draft-values` | 波形编辑页已有未保存名称、分页或强度修改时，外部数据刷新只更新集合校验依据；当前草稿、当前页和 dirty 状态不得被覆盖，冲突消失后可恢复保存。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | 同上 |
 | `controller.waveform.playing.edit-save-is-blocked.swing` | 摇摆与震动中正在播放的既有自定义波形，即使已处于编辑页，点击保存也不得覆盖数据库内容并提示先停止 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.playing.edit-save-is-blocked.vibration` | 摇摆与震动中正在播放的既有自定义波形，即使已处于编辑页，点击保存也不得覆盖数据库内容并提示先停止 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.editor.boundary-pages.disable-navigation` | 第 1 页上一段、第 4 页下一段均不可操作，并使用禁用箭头视觉；点击后仍停留原页 | Widget | ✅ | 同上 |
@@ -163,11 +167,11 @@
 | `controller.screen.authority-initialization-failure.offers-retry-only` | `authorityUnavailable` 与 `invalidAuthority` 分别显示“官方目录暂不可用”和初始化重试入口；不得展示重置，也不得直接读取波形/槽位。点击重试只重跑目录初始化。 | Widget + Provider override | ✅ | 同上 |
 | `controller.screen.storage-initialization-failure.shows-storage-recovery-only` | `userStorageUnavailable`、`unexpected` 及初始化 Provider 的未分类 async error 均展示上层用户库恢复提示；不得提供控制器重试、局部重置或波形/槽位读取。 | Widget + Provider override | ✅ | 同上 |
 | `controller.screen.stale-initialization-result.is-silent` | 初始化结果因会话或 storage epoch 过期时，页面保持中性等待态，不展示错误、重试或重置，也不得读取旧用户的波形与槽位。 | Widget + Provider override + `SessionLifecycle` | ✅ | 同上 |
-| `controller.screen.committed-catalog-publication-failure.refreshes-readable-data` | `dataVersionPublicationFailed` 表示数据库已提交：页面仍可读取并展示波形/槽位，且仅自动触发一次下游重新读取；不得展示重置或再次执行初始化事务。 | Widget + Provider override | ✅ | 同上 |
+| `controller.screen.committed-catalog-publication-failure.refreshes-readable-data` | `readRefreshPublicationFailed` 表示数据库已提交：页面仍可读取并展示波形/槽位，且仅自动触发一次下游重新读取；不得展示重置或再次执行初始化事务。 | Widget + Provider override | ✅ | 同上 |
 | `controller.screen.read-retry.does-not-rerun-catalog-initialization` | 普通波形/槽位读取失败后点击“重新读取”只失效下游读取 Provider，已成功的目录初始化调用次数保持不变。 | Widget + Provider override | ✅ | 同上 |
 | `controller.screen.configuration-reset.account-switch-during-confirmation.is-silent` | 用户打开局部重置确认框后切换账号或 storage epoch，再确认旧对话框时不得进入写入队列、不得调用重置协调器、不得显示成功/失败 toast。 | Widget + 真实 `UserStorageNotifier` + `SessionLifecycle` | ✅ | 同上 |
 | `controller.screen.configuration-reset.rebuilds-through-reset-coordinator` | 修复失败经一次初始化重试后，用户确认重置必须通过当前用户库写入队列和 `ControllerConfigurationResetCoordinator` 重建 Authority 默认配置；成功后重新初始化并刷新页面，且不得调用远程常用配置同步。 | Widget + `UserStorageNotifier` + 内存 Drift + `SessionLifecycle` | ✅ | 同上 |
-| `controller.screen.configuration-reset.committed-but-unpublished.refreshes-without-second-reset` | 重置事务已提交但数据版本发布失败时，页面提示正在刷新并重新初始化/读取；不得再次执行重置、不得把已提交状态显示为可重置失败。 | Widget + reset coordinator override | ✅ | 同上 |
+| `controller.screen.configuration-reset.committed-but-unpublished.refreshes-without-second-reset` | 重置事务已提交但读取刷新发布失败时，页面提示正在刷新并重新初始化/读取；不得再次执行重置、不得把已提交状态显示为可重置失败。 | Widget + reset coordinator override | ✅ | 同上 |
 | `controller.screen.configuration-reset.failure-keeps-recoverable-state` | 重置返回 Authority 不可用、Authority 非法或存储失败时，页面保留原修复失败态并给出对应失败提示；不得误报成功、自动重复重置或跳转远程同步流程。 | Widget + reset coordinator override | ✅ | 同上 |
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |
@@ -266,10 +270,10 @@
 | `controller.config.screen.account-switch-dismisses-stale-confirmation` | 已显示远端配置确认框时账号切换：必须主动关闭旧账号弹窗；不得继续进入“使用云端”或“保留本地”流程，也不得刷新旧页面卡片或显示同步结果。 | Widget + controllable future + `SessionLifecycle` + Provider override | ✅ | 同上 |
 | `controller.config.screen.account-switch-during-confirmation-preparation-is-silent` | 待处理远端快照/本地 guard 尚在读取时账号切换：旧读取即使随后完成，也不得再显示确认框、刷新旧页面或显示同步结果。 | Widget + 可控 Repository future + `SessionLifecycle` + Provider override | ✅ | 同上 |
 | `controller.config.screen.keep-local-cancelled-by-account-switch-is-silent` | 用户已点击“保留本地”、首个 POST 尚未返回时切换账号；进度框必须关闭且页面保留，不得显示成功/失败、刷新旧页面或继续上传另一频道。 | Widget + 可控 POST + `SessionLifecycle` + Provider override | ✅ | 同上 |
-| `controller.config.screen.partial-result-refreshes-success-only` | 两频道处理时一成功一失败：处理弹窗关闭后仅成功频道的数据版本刷新，失败频道保留出站队列，并展示明确的部分失败提示 | Widget + fake API + 内存 Drift | ✅ | 同上 |
-| `controller.config.data-version.cloud-apply-refreshes-providers` | 云端事务成功提交后发布 `ControllerConfigurationReadRefresh`，`waveforms`、全量/按频道常用槽 Provider 自动重新读取；事务失败时 revision 和读取结果不变 | Provider + 内存 Drift + provider listener | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
-| `controller.config.data-version.local-edit-refreshes-providers` | 常用槽编辑或自定义波形保存成功后发布 `ControllerConfigurationReadRefresh`，相关 Provider 刷新；上传失败不改变已提交卡片数据 | Provider + 内存 Drift + provider listener | ✅ | 同上 |
-| `controller.config.data-version.legacy-sync-refreshes-only-on-success` | 旧远端同步入口仅在至少一个频道实际同步成功时发布 `ControllerConfigurationReadRefresh`；双频道失败时不刷新 | Provider + fake API + 内存 Drift + provider listener | ✅ | 同上 |
+| `controller.config.screen.partial-result-refreshes-success-only` | 两频道处理时一成功一失败：处理弹窗关闭后仅成功频道发布读取刷新，失败频道保留出站队列，并展示明确的部分失败提示 | Widget + fake API + 内存 Drift | ✅ | 同上 |
+| `controller.config.read-refresh.cloud-apply-refreshes-providers` | 云端事务成功提交后发布 `ControllerConfigurationReadRefresh`，`waveforms`、全量/按频道常用槽 Provider 自动重新读取；事务失败时 revision 和读取结果不变 | Provider + 内存 Drift + provider listener | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
+| `controller.config.read-refresh.local-edit-refreshes-providers` | 常用槽编辑或自定义波形保存成功后发布 `ControllerConfigurationReadRefresh`，相关 Provider 刷新；上传失败不改变已提交卡片数据 | Provider + 内存 Drift + provider listener | ✅ | 同上 |
+| `controller.config.read-refresh.legacy-sync-refreshes-only-on-success` | 旧远端同步入口仅在至少一个频道实际同步成功时发布 `ControllerConfigurationReadRefresh`；双频道失败时不刷新 | Provider + fake API + 内存 Drift + provider listener | ✅ | 同上 |
 | `controller.configuration-read-refresh.starts-at-zero-and-publishes-monotonically` | `ControllerConfigurationReadRefresh` 在每个 ProviderContainer 内从 `0` 开始；每次显式的提交后发布都只递增一次并返回相同 revision。事务是否已提交由调用方边界测试保证，组件本身不伪造数据库事务状态。 | ProviderContainer + Notifier | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
 | `controller.configuration-read-refresh.notifies-listeners-once-per-publication` | 每次 `publishCommittedChange()` 必须恰好向订阅者发布一个连续 revision；初始订阅、连续两次发布的序列为 `[0, 1, 2]`，不得跳号或重复通知。 | ProviderContainer + provider listener | ✅ | 同上 |
 | `controller.configuration-read-refresh.is-isolated-per-provider-container` | 不同 ProviderContainer 的刷新 revision 彼此隔离；一个容器提交后另一个容器仍保持自己的初始 revision，避免跨会话/测试容器串扰。 | 两个 ProviderContainer + Notifier | ✅ | 同上 |
@@ -723,27 +727,27 @@
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.catalog-initialization.repairs-empty-database-and-publishes-after-commit` | 已验证 Authority 初始化空用户库后写入官方目录和双频道 Authority 默认布局，并返回发布的数据版本。 | Application service + 内存 Drift | ✅ | `test/features/controller/application/services/controller_catalog_initialization_coordinator_test.dart` |
+| `controller.catalog-initialization.repairs-empty-database-and-publishes-after-commit` | 已验证 Authority 初始化空用户库后写入官方目录和双频道 Authority 默认布局，并返回发布的读取刷新 revision。 | Application service + 内存 Drift | ✅ | `test/features/controller/application/services/controller_catalog_initialization_coordinator_test.dart` |
 | `controller.catalog-initialization.invalid-authority-does-not-open-repair-transaction` | Authority 快照校验失败时不进入 Repair Coordinator，用户库保持为空。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.invalid-lease-does-not-read-or-write` | Provider 捕获的 SessionLease 已失效时直接返回 `staleSession`，不读写控制器用户库。 | Application service + 内存 Drift + SessionLifecycle | ✅ | 同上 |
-| `controller.catalog-initialization.publication-failure-does-not-roll-back-committed-repair` | 数据版本发布在 DB 提交后失败时返回独立失败，已提交目录与槽位不得被宣称或尝试回滚。 | Application service + 内存 Drift | ✅ | 同上 |
-| `controller.catalog-initialization.authority-unavailable-does-not-open-repair-or-publish` | 远程缓存不可用且 bundled 读取失败时返回 `authorityUnavailable`，保留 Resolver 诊断；不得开启用户库修复事务或发布数据版本。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.publication-failure-does-not-roll-back-committed-repair` | 读取刷新发布在 DB 提交后失败时返回独立失败，已提交目录与槽位不得被宣称或尝试回滚。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.authority-unavailable-does-not-open-repair-or-publish` | 远程缓存不可用且 bundled 读取失败时返回 `authorityUnavailable`，保留 Resolver 诊断；不得开启用户库修复事务或发布读取刷新。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.falls-back-to-bundled-and-persists-authority-metadata` | 缓存缺失、不可用或不兼容时使用合法 bundled 目录完成修复；成功结果和 `official_catalog_state` 均写入 bundled 的 source/revision/hash。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
-| `controller.catalog-initialization.rejects-invalid-bundled-authority-metadata-before-repair` | bundled 的 revision 非正或 hash 空白时，在内容校验和 Repair 事务前返回 `invalidAuthority`；不得误报 `storageFailure`、写用户库或发布数据版本。 | Application service + fake bundled source + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.rejects-invalid-bundled-authority-metadata-before-repair` | bundled 的 revision 非正或 hash 空白时，在内容校验和 Repair 事务前返回 `invalidAuthority`；不得误报 `storageFailure`、写用户库或发布读取刷新。 | Application service + fake bundled source + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.rejects-invalid-selected-remote-metadata-before-repair` | 即使上游适配器错误地返回了元数据异常的已选 remote Authority，初始化协调器仍必须统一拦截，确保未来 Authority 来源扩展不把输入问题带入用户库事务。 | Application service + fake Authority resolver + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.rejects-each-invalid-authority-metadata-field-independently` | `revision ≤ 0` 且 hash 合法、以及 revision 合法但 hash 空白必须分别被拒绝；诊断只能包含实际失效字段，防止“任一字段异常就虚报全部元数据异常”。 | Application service + fake Authority resolver + 内存 Drift | ✅ | 同上 |
-| `controller.catalog-initialization.metadata-guard-precedes-content-validation` | 同一 Authority 同时具有非法 revision/hash 与非法波形内容时，必须优先返回元数据诊断，且不进入快照内容校验、Repair 事务或数据版本发布。 | Application service + fake Authority resolver + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.metadata-guard-precedes-content-validation` | 同一 Authority 同时具有非法 revision/hash 与非法波形内容时，必须优先返回元数据诊断，且不进入快照内容校验、Repair 事务或读取刷新发布。 | Application service + fake Authority resolver + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.remote-cache-persists-authority-metadata` | 合格远程缓存优先于 bundled；成功结果及 `official_catalog_state` 精确携带 remoteCache 的 revision/hash，不误用 bundled 元数据。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.success-exposes-committed-repair-summary` | 成功结果中的 `repairSummary` 与实际已提交的 CatalogRepairPlan、最终槽位计划和 catalog-state 写入结果一致；不得返回事务中间态或可被外部修改的集合。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.forwards-storage-epoch-to-authority-resolution` | 初始化请求仅以 `storageEpoch` 作为本次解析的会话/诊断上下文并原样传给 Authority Resolver；不携带未参与行为决策的触发来源，也不把 epoch 当作用户库写入的替代身份。 | Application service + recording Authority cache port + SessionLifecycle | ✅ | 同上 |
-| `controller.catalog-initialization.invalid-authority-returns-validation-issues-and-does-not-publish` | 快照校验失败时返回 `invalidAuthority` 及不可变的具体校验问题；不进入 Repair Coordinator，也不发布数据版本。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.invalid-authority-returns-validation-issues-and-does-not-publish` | 快照校验失败时返回 `invalidAuthority` 及不可变的具体校验问题；不进入 Repair Coordinator，也不发布读取刷新。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.empty-channel-restores-authority-default-layout-per-channel` | 每个频道存在多个 Authority 波形而本地槽位为空时，初始化按已校验目录顺序补齐该频道默认布局；另一频道独立处理。 | Application service + 内存 Drift | ✅ | 同上 |
-| `controller.catalog-initialization.healthy-local-catalog-accepts-no-change-repair-and-publishes` | 本地目录、槽位及 catalog state 已完全健康时仍可提交无变更 Repair；不得重复插入、重排、删除或覆盖 catalog state，也不得整体重写槽位行，并只发布一次新数据版本。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.healthy-local-catalog-accepts-no-change-repair-and-publishes` | 本地目录、槽位及 catalog state 已完全健康时仍可提交无变更 Repair；不得重复插入、重排、删除或覆盖 catalog state，也不得整体重写槽位行，并只发布一次新的读取刷新 revision。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.storage-failure-rolls-back-and-does-not-publish` | Repair 事务任一写入阶段发生数据库错误时映射为 `storageFailure` 并携带异常诊断；所有目录、关键帧、槽位及 catalog state 回滚，且不发布版本。 | Application service + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
 | `controller.catalog-initialization.publishes-only-after-repair-commit` | 发布回调执行时已能从独立读取中观察到完整的目录、槽位和 catalog state；不得在 Repair 事务尚未提交时发布版本。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.lease-invalidated-after-authority-resolution-stops-before-repair` | Authority 异步解析完成后 SessionLease 失效时返回 `staleSession`；不得开始 Repair 或发布版本。 | Application service + controllable Authority port + 内存 Drift + SessionLifecycle | ✅ | 同上 |
-| `controller.catalog-initialization.lease-invalidated-during-repair-does-not-publish-stale-result` | Repair 异步完成前后 lease 已失效时不得把旧会话结果发布为成功或调用数据版本发布器；返回 `staleSession`。 | Application service + controllable SQLite/Repair boundary + SessionLifecycle | ✅ | 同上 |
-| `controller.catalog-initialization.lease-invalidated-during-publication-does-not-return-success` | 数据版本发布回调期间 lease 失效时，即使回调返回版本号也只能返回 `staleSession`，不得向新会话暴露旧初始化成功结果。 | Application service + controllable publisher + SessionLifecycle | ✅ | 同上 |
+| `controller.catalog-initialization.lease-invalidated-during-repair-does-not-publish-stale-result` | Repair 异步完成前后 lease 已失效时不得把旧会话结果发布为成功或调用读取刷新发布器；返回 `staleSession`。 | Application service + controllable SQLite/Repair boundary + SessionLifecycle | ✅ | 同上 |
+| `controller.catalog-initialization.lease-invalidated-during-publication-does-not-return-success` | 读取刷新发布回调期间 lease 失效时，即使回调返回 revision 也只能返回 `staleSession`，不得向新会话暴露旧初始化成功结果。 | Application service + controllable publisher + SessionLifecycle | ✅ | 同上 |
 
 <br>
 
@@ -754,18 +758,18 @@
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.configuration-reset.rebuilds-all-controller-configuration-from-resolved-authority` | 合格 remote Authority 下，重置必须清空旧 custom、槽位与同步状态，写入 Authority 波形、默认槽位和准确 catalog state；发布仅在提交后发生。 | Application service + 内存 Drift + SessionLifecycle | ✅ | `test/features/controller/application/services/controller_configuration_reset_coordinator_test.dart` |
-| `controller.configuration-reset.authority-unavailable-keeps-existing-configuration` | Resolver 无可用 Authority 时返回 `authorityUnavailable`；不删除既有配置、不发布数据版本。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-reset.authority-unavailable-keeps-existing-configuration` | Resolver 无可用 Authority 时返回 `authorityUnavailable`；不删除既有配置、不发布读取刷新。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-reset.invalid-authority-metadata-keeps-existing-configuration` | 已选 Authority 的 revision 非正或 hash 空白时，在 Repair 事务前返回 `invalidAuthority` 及实际元数据问题。 | Application service + fake Authority resolver + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-reset.invalid-authority-content-keeps-existing-configuration` | Authority 波形快照内容不合法时不进入重建事务，旧配置原样保留。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-reset.storage-failure-rolls-back-and-does-not-publish` | 重置事务内 Authority 写入失败时返回 `storageFailure`；此前删除的旧配置必须回滚且不发布版本。 | Application service + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
-| `controller.configuration-reset.publication-failure-keeps-committed-reset` | 数据库提交后发布数据版本失败时返回 `committedButUnpublished`；新官方配置仍可从库中读取，调用方不得把它当作可直接重试的失败。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.configuration-reset.publication-failure-keeps-committed-reset` | 数据库提交后读取刷新发布失败时返回 `committedButUnpublished`；新官方配置仍可从库中读取，调用方不得把它当作可直接重试的失败。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-reset.stale-lease-does-not-read-or-write` | 调用前 lease 已失效时直接返回 `staleSession`，不解析 Authority、不写用户库。 | Application service + 内存 Drift + SessionLifecycle | ✅ | 同上 |
 | `controller.configuration-reset.request-requires-explicit-authorization` | `resetAuthorized=false` 的请求不能构造，避免普通初始化或后台任务误触发全量清空。 | Application service | ✅ | 同上 |
 | `controller.configuration-reset.falls-back-to-bundled-and-persists-applied-identity` | 没有远程缓存时，重置可使用 Resolver 选出的 bundled Authority，并把 bundled 的 source/revision/hash 写入成功结果与 catalog state。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-reset.forwards-storage-epoch-to-authority-resolution` | 重置请求的 `storageEpoch` 必须原样传入 Authority Resolver，作为当前用户库存储上下文。 | Application service + recording Authority resolver + SessionLifecycle | ✅ | 同上 |
 | `controller.configuration-reset.lease-invalidated-after-authority-resolution-does-not-repair` | Authority 异步解析后 lease 失效时停止在事务前；不得写入或发布。 | Application service + controllable Authority resolver + 内存 Drift + SessionLifecycle | ✅ | 同上 |
 | `controller.configuration-reset.lease-invalidated-during-repair-does-not-publish-stale-result` | Repair 返回前后 lease 失效时，旧库事务虽可完成，但不得发布版本或返回成功给新会话。 | Application service + controllable Repair boundary + 内存 Drift + SessionLifecycle | ✅ | 同上 |
-| `controller.configuration-reset.lease-invalidated-during-publication-does-not-return-success` | 版本发布回调期间 lease 失效时，即使回调成功返回也只能返回 `staleSession`，不得暴露旧会话 success。 | Application service + controllable publisher + 内存 Drift + SessionLifecycle | ✅ | 同上 |
+| `controller.configuration-reset.lease-invalidated-during-publication-does-not-return-success` | 读取刷新发布回调期间 lease 失效时，即使回调成功返回 revision 也只能返回 `staleSession`，不得暴露旧会话 success。 | Application service + controllable publisher + 内存 Drift + SessionLifecycle | ✅ | 同上 |
 
 <br>
 <br>
@@ -798,15 +802,15 @@
 
 ### 4.6 用户修改协调器 `WaveformMutationCoordinator`
 
-第一阶段覆盖常用槽最终提交与数据版本发布边界；播放 Registry/lease 与 custom 波形命令尚未接入本协调器。
+第一阶段覆盖常用槽最终提交与读取刷新发布边界；播放 Registry/lease 与 custom 波形命令尚未接入本协调器。
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.waveform-mutation.favorite-slots.changed-commit-publishes-data-version-once` | Repository 成功提交一个或多个频道的实际变更时，Coordinator 仅在提交返回后发布一次数据版本，并返回提交结果与版本号。 | Application service + Repository stub | ✅ | `test/features/controller/application/services/waveform_mutation_coordinator_test.dart` |
-| `controller.waveform-mutation.favorite-slots.waits-for-async-publication-before-success` | 数据版本发布器异步未完成时不得提前返回成功；完成后才携带发布版本返回。 | Application service + controllable async publisher | ✅ | 同上 |
-| `controller.waveform-mutation.favorite-slots.no-change-does-not-publish-data-version` | 最终计划无逻辑变更时返回成功但不得发布数据版本，避免无意义读取刷新。 | Application service + Repository stub | ✅ | 同上 |
-| `controller.waveform-mutation.favorite-slots.commit-failure-is-not-published` | Repository 事务失败时返回 `failed`，不得执行数据版本发布。 | Application service + Repository stub | ✅ | 同上 |
-| `controller.waveform-mutation.favorite-slots.publication-failure-keeps-committed-result` | 数据库提交后版本发布失败时返回 `committedButUnpublished` 并保留原提交结果；调用方不得将其当作未提交失败重试。 | Application service + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.changed-commit-publishes-read-refresh-once` | Repository 成功提交一个或多个频道的实际变更时，Coordinator 仅在提交返回后发布一次读取刷新 revision，并返回提交结果与 revision。 | Application service + Repository stub | ✅ | `test/features/controller/application/services/waveform_mutation_coordinator_test.dart` |
+| `controller.waveform-mutation.favorite-slots.waits-for-async-publication-before-success` | 读取刷新发布器异步未完成时不得提前返回成功；完成后才携带发布 revision 返回。 | Application service + controllable async publisher | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.no-change-does-not-publish-read-refresh` | 最终计划无逻辑变更时返回成功但不得发布读取刷新，避免无意义读取刷新。 | Application service + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.commit-failure-is-not-published` | Repository 事务失败时返回 `failed`，不得执行读取刷新发布。 | Application service + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.publication-failure-keeps-committed-result` | 数据库提交后读取刷新发布失败时返回 `committedButUnpublished` 并保留原提交结果；调用方不得将其当作未提交失败重试。 | Application service + Repository stub | ✅ | 同上 |
 
 <br>
 <br>
@@ -821,31 +825,31 @@
 | `controller.catalog-init.default-slots-are-isolated-per-channel` | 摇摆已有槽位、震动无槽位时，只初始化震动默认槽位；摇摆的槽位、顺序与引用不得重写，反向情形同理。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.database.v15.favorite-slot-restricts-waveform-delete-after-migration` | 旧版用户库升级到 v15 后，常用槽位仍保留，且删除被引用波形受 `RESTRICT` 外键阻止。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `controller.catalog-init.recovers-keyed-channel-mismatch` | `officialKey` 可确认但频道错误的历史官方行必须由目录初始化修复；波形和常用槽位 Provider 返回修复后的正确频道数据，不能进入失败降级态。 | Provider + 内存 Drift | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
-| `controller.catalog-init.fresh-user-database-uses-initialization-coordinator` | 新安装或新用户首次打开的空控制器库必须经 `ControllerCatalogInitializationCoordinator` 初始化；读回 bundled 的完整官方 `officialKey` 集合、双频道各 12 格默认槽位、`catalog_state.source=bundled`，并在提交后发布一次数据版本。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database-uses-initialization-coordinator` | 新安装或新用户首次打开的空控制器库必须经 `ControllerCatalogInitializationCoordinator` 初始化；读回 bundled 的完整官方 `officialKey` 集合、双频道各 12 格默认槽位、`catalog_state.source=bundled`，并在提交后发布一次读取刷新。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
 | `controller.catalog-init.storage-error-is-returned-as-initialization-failure` | 新协调器的目录/槽位事务发生 SQLite 写入错误时，Provider 必须映射为 `Failed(configurationRepairFailed, repairingConfiguration)`，完整回滚且不得把失败降级为可用旧数据或抛出未分类错误。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite trigger | ✅ | 同上 |
 | `controller.catalog-init.user-storage-error-is-mapped-without-starting-repair` | 用户库打开、迁移或 schema 初始化已报错时，Provider 必须立刻返回 `Failed(userStorageUnavailable, awaitingUserStorage)` 并保留原始诊断；不得等待不到状态变更，也不得调用初始化协调器或写库。 | Provider + 可控 `UserStorageNotifier` | ✅ | 同上 |
 | `controller.catalog-init.user-storage-loading-then-error-is-mapped` | 用户库尚为 loading 时 Provider 可以等待；随后变为 error 必须立即完成为 `Failed(userStorageUnavailable, awaitingUserStorage)`，不能永久 pending。 | Provider + 可控 `UserStorageNotifier` | ✅ | 同上 |
-| `controller.catalog-init.maps-each-coordinator-failure-and-success-identity` | Provider 必须分别映射 Authority 不可用、Authority 非法、修复失败、版本发布失败和未预期异常的 code/phase，并在成功时原样公开实际应用 Authority 的 source/revision/hash 和发布后的 dataVersion。 | Provider + fake Authority ports + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.maps-each-coordinator-failure-and-success-identity` | Provider 必须分别映射 Authority 不可用、Authority 非法、修复失败、读取刷新发布失败和未预期异常的 code/phase，并在成功时原样公开实际应用 Authority 的 source/revision/hash 和发布后的 read refresh revision。 | Provider + fake Authority ports + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-init.retry-gate-backs-off-per-storage-epoch` | 同一用户存储 epoch 的已知目录冲突在 30 秒退避内不重复重试；epoch 改变或退避到期后允许新尝试。 | Domain | ✅ | 同上 |
 | `controller.catalog-init.fresh-user-database-persists-complete-bundled-authority-state` | 新用户建库成功后 `official_catalog_state` 的 source、revision、hash 和成功时间必须与 bundled Authority 完全一致；两频道各有 12 个连续默认槽位（第 0～2 页、每页 0～3 位），分别引用本频道官方波形。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
-| `controller.catalog-init.fresh-user-database.concurrent-first-reads-share-one-initialization` | 同一 storage epoch 内同时读取 `waveformsProvider` 与 `favoriteSlotsProvider` 时只执行一次建库事务；官方行、默认槽位和 catalog state 不重复写入，数据版本仅发布一次。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database.concurrent-first-reads-share-one-initialization` | 同一 storage epoch 内同时读取 `waveformsProvider` 与 `favoriteSlotsProvider` 时只执行一次建库事务；官方行、默认槽位和 catalog state 不重复写入，读取刷新仅发布一次。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
 | `controller.catalog-init.favorite-slots-by-channel-awaits-shared-initialization` | `favoriteSlotsByChannelProvider` 与全量波形/槽位 Provider 一样必须等待共享目录初始化完成；初始化未完成时保持 loading，完成后才查询指定频道槽位，不能绕过目录修复屏障。 | Provider + 内存 Drift + controllable initialization Future | ✅ | 同上 |
 | `controller.catalog-init.read-providers-block-on-non-success-result` | `waveforms`、全量槽位和按频道槽位 Provider 在初始化返回未提交的 `Failed` 或 `Stale` 时，必须抛出携带 Result 的受控阻断错误，且不得查询 Repository 把历史行伪装成成功。 | Provider + 内存 Drift + initialization Result override | ✅ | 同上 |
-| `controller.catalog-init.read-providers-allow-committed-catalog-when-version-publication-fails` | 初始化事务已提交但数据版本发布失败时，三个读取 Provider 必须允许重新从数据库读取健康的波形与槽位；不得把该状态误作可重置的未提交失败。 | Provider + 内存 Drift + initialization Result override | ✅ | 同上 |
+| `controller.catalog-init.read-providers-allow-committed-catalog-when-version-publication-fails` | 初始化事务已提交但读取刷新发布失败时，三个读取 Provider 必须允许重新从数据库读取健康的波形与槽位；不得把该状态误作可重置的未提交失败。 | Provider + 内存 Drift + initialization Result override | ✅ | 同上 |
 | `controller.catalog-init.remote-sync-launcher-does-not-start-on-non-success-result` | 外层远程同步启动器收到初始化 `Failed` 或 `Stale` 时不得启动协调器、不得发起远程请求；初始化/重试 UI 保留其自身的结果处理权。 | Provider helper / initialization Result override | ✅ | 同上 |
 | `controller.catalog-init.remote-sync-launcher-starts-after-success` | 外层远程同步启动器仅在初始化返回 `Succeeded` 后启动一次协调器。 | Provider helper / initialization Result override | ✅ | 同上 |
-| `controller.catalog-init.recovery-policy-maps-failure-codes` | 纯恢复策略必须把 Authority 失败映射为仅重试、修复事务失败映射为重试加重置、版本发布失败映射为刷新读取、存储/未知失败映射为上层存储恢复；成功与 stale 静默。 | Application service / pure unit | ✅ | 同上 |
+| `controller.catalog-init.recovery-policy-maps-failure-codes` | 纯恢复策略必须把 Authority 失败映射为仅重试、修复事务失败映射为重试加重置、读取刷新发布失败映射为刷新读取、存储/未知失败映射为上层存储恢复；成功与 stale 静默。 | Application service / pure unit | ✅ | 同上 |
 | `controller.catalog-init.result-diagnostics-are-immutable` | `Failed` 构造后必须复制并冻结 diagnostics；外部继续修改输入集合或返回集合均不得影响已发布 Result。 | Application model / pure unit | ✅ | 同上 |
-| `controller.catalog-init.fresh-user-database.storage-failure-rolls-back-and-keeps-load-failed` | 新用户建库事务发生 SQLite 写入/约束失败时，waveforms、keyframes、slots 与 catalog state 均回滚为空；不得发布数据版本，初始化状态必须可被页面识别为失败而非把空列表当成功。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite failure trigger | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database.storage-failure-rolls-back-and-keeps-load-failed` | 新用户建库事务发生 SQLite 写入/约束失败时，waveforms、keyframes、slots 与 catalog state 均回滚为空；不得发布读取刷新，初始化状态必须可被页面识别为失败而非把空列表当成功。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite failure trigger | ✅ | 同上 |
 | `controller.catalog-init.fresh-user-database.retry-after-storage-failure-commits-once` | 首次建库失败并清除故障触发条件后，页面显式重试在同一 epoch 能完成一笔完整建库事务；不遗留首次失败的部分数据，版本只在最终成功提交后增加。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + SQLite failure trigger | ✅ | 同上 |
-| `controller.catalog-init.history-with-custom-row-uses-new-repair-and-preserves-custom-row` | 含自定义波形的历史库也必须进入新初始化协调器：补齐 Authority 官方目录与双频道槽位，但保留既有 custom 行及其 ID，并在提交后发布一次数据版本。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
-| `controller.catalog-init.healthy-history-uses-no-change-repair` | 已有完整健康目录、槽位和 catalog state 的历史库必须仍走新协调器的无变更 RepairPlan；不得重写官方行 ID 或槽位布局，仅发布本次已确认的数据版本。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.history-with-custom-row-uses-new-repair-and-preserves-custom-row` | 含自定义波形的历史库也必须进入新初始化协调器：补齐 Authority 官方目录与双频道槽位，但保留既有 custom 行及其 ID，并在提交后发布一次读取刷新。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
+| `controller.catalog-init.healthy-history-uses-no-change-repair` | 已有完整健康目录、槽位和 catalog state 的历史库必须仍走新协调器的无变更 RepairPlan；不得重写官方行 ID 或槽位布局，仅发布本次已确认的读取刷新 revision。 | Provider + `UserStorageNotifier` + `SessionLifecycle` + 隔离内存 Drift | ✅ | 同上 |
 | `controller.config.startup.fetches-channels-before-comparing` | 已由外层确认目录初始化成功后，协调器必须经 `RemoteWaveformConfigFetcher` 并行拉取双频道，再规整、校验和比较；不得自行调用目录初始化。 | Application service + fake API + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.startup.rejects-content-invalid-remote-custom-before-pending` | 传输层可解码、但自定义波形关键帧为空/时长无效的远端配置必须被 `WaveformContentValidator` 拒绝；不得进入比较、pending 或应用流程，另一频道健康结果仍可独立保存。 | Application service + fake API + 内存 Drift | ✅ | 同上 |
 | `controller.config.startup.rejects-collection-conflicting-remote-custom-before-pending` | 同一远端频道内 custom 的规范化名称冲突（即使稳定 `waveformKey` 不同）时，协调器必须经 `WaveformCollectionValidator` 拒绝该频道；不得任意选择一个候选或写入 pending，另一频道仍独立完成。 | Application service + fake API + 内存 Drift | ✅ | 同上 |
 | `controller.config.startup.rejects-duplicate-remote-slot-reference-before-pending` | 同一远端频道把一个官方波形重复放入两个槽位时，协调器必须经 `FavoriteSlotValidator` 拒绝；不得进入比较或 pending，另一频道仍独立完成。 | Application service + fake API + 内存 Drift | ✅ | 同上 |
 | `controller.config.use-cloud.revalidates-invalid-content-before-apply` | 用户点击“使用远端”后的重新拉取必须再次走内容校验；若新响应内容非法，返回该频道失败、保留原本地配置，不能复用旧 pending 或写入部分远端数据。 | Application service + fake API + 内存 Drift | ✅ | 同上 |
-| `controller.catalog-init.fresh-user-database.stale-session-does-not-publish-or-affect-next-user` | 新用户建库尚未结束时 SessionLease 因退出/切换账号失效，旧任务不得发布数据版本或向新账号 Provider 返回成功；新账号库保持未被旧任务写入。 | Provider + `UserStorageNotifier` + 可控初始化边界 + `SessionLifecycle` + 两个隔离内存 Drift 用户库 | ✅ | 同上 |
+| `controller.catalog-init.fresh-user-database.stale-session-does-not-publish-or-affect-next-user` | 新用户建库尚未结束时 SessionLease 因退出/切换账号失效，旧任务不得发布读取刷新或向新账号 Provider 返回成功；新账号库保持未被旧任务写入。 | Provider + `UserStorageNotifier` + 可控初始化边界 + `SessionLifecycle` + 两个隔离内存 Drift 用户库 | ✅ | 同上 |
 
 <br>
 

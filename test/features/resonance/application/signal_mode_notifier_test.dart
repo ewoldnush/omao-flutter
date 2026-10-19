@@ -550,7 +550,7 @@ class _SignalModeHarness {
             authoritySource: OfficialCatalogAuthoritySource.bundled,
             authorityRevision: 1,
             authorityHash: 'test-authority',
-            dataVersion: 0,
+            readRefreshRevision: 0,
           );
         }),
         bleConnectionManagerProvider.overrideWithValue(manager),

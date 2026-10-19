@@ -109,7 +109,7 @@ final waveformMutationCoordinatorProvider =
     Provider<WaveformMutationCoordinator>((ref) {
       return WaveformMutationCoordinator(
         repository: ref.watch(controllerRepositoryProvider),
-        publishDataVersion: () {
+        publishReadRefresh: () {
           return ref
               .read(controllerConfigurationReadRefreshProvider.notifier)
               .publishCommittedChange();
@@ -173,7 +173,7 @@ final controllerCatalogInitializationCoordinatorProvider =
         repairCoordinator: ControllerConfigurationRepairCoordinator(
           storage.db.controllerDao,
         ),
-        publishDataVersion: () {
+        publishReadRefresh: () {
           return ref
               .read(controllerConfigurationReadRefreshProvider.notifier)
               .publishCommittedChange();
@@ -198,7 +198,7 @@ final controllerConfigurationResetCoordinatorProvider =
         repairCoordinator: ControllerConfigurationRepairCoordinator(
           storage.db.controllerDao,
         ),
-        publishDataVersion: () {
+        publishReadRefresh: () {
           return ref
               .read(controllerConfigurationReadRefreshProvider.notifier)
               .publishCommittedChange();
@@ -287,7 +287,7 @@ _mapControllerCatalogInitializationOutcome({
       authoritySource: outcome.authoritySource,
       authorityRevision: outcome.authorityRevision,
       authorityHash: outcome.authorityHash,
-      dataVersion: outcome.dataVersion,
+      readRefreshRevision: outcome.readRefreshRevision,
     );
   }
 
@@ -305,10 +305,10 @@ _mapControllerCatalogInitializationOutcome({
       ControllerCatalogInitializationFailureCode.configurationRepairFailed,
       ControllerCatalogInitializationPhase.repairingConfiguration,
     ),
-    ControllerCatalogInitializationFailureKind.dataVersionPublicationFailure =>
+    ControllerCatalogInitializationFailureKind.readRefreshPublicationFailure =>
       (
-        ControllerCatalogInitializationFailureCode.dataVersionPublicationFailed,
-        ControllerCatalogInitializationPhase.publishingDataVersion,
+        ControllerCatalogInitializationFailureCode.readRefreshPublicationFailed,
+        ControllerCatalogInitializationPhase.publishingReadRefresh,
       ),
     ControllerCatalogInitializationFailureKind.staleSession => null,
   };
@@ -544,7 +544,7 @@ void _requireSuccessfulCatalogInitialization(
       result is ControllerCatalogInitializationFailed &&
           result.code ==
               ControllerCatalogInitializationFailureCode
-                  .dataVersionPublicationFailed) {
+                  .readRefreshPublicationFailed) {
     return;
   }
   throw ControllerCatalogInitializationReadBlocked(result);

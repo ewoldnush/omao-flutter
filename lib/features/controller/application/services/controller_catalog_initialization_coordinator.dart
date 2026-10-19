@@ -20,7 +20,7 @@ enum ControllerCatalogInitializationFailureKind {
   authorityUnavailable,
   invalidAuthority,
   storageFailure,
-  dataVersionPublicationFailure,
+  readRefreshPublicationFailure,
   staleSession,
 }
 
@@ -39,14 +39,14 @@ class ControllerCatalogInitializationSuccess
     required this.authorityRevision,
     required this.authorityHash,
     required this.repairSummary,
-    required this.dataVersion,
+    required this.readRefreshRevision,
   });
 
   final OfficialCatalogAuthoritySource authoritySource;
   final int authorityRevision;
   final String authorityHash;
   final ControllerConfigurationRepairSummary repairSummary;
-  final int dataVersion;
+  final int readRefreshRevision;
 }
 
 class ControllerCatalogInitializationFailure
@@ -60,7 +60,7 @@ class ControllerCatalogInitializationFailure
   final List<Object> diagnostics;
 }
 
-typedef ControllerCatalogDataVersionPublisher = FutureOr<int> Function();
+typedef ControllerCatalogReadRefreshPublisher = FutureOr<int> Function();
 
 /// Session-scoped orchestration for the first safe controller-data read.
 ///
@@ -71,16 +71,16 @@ class ControllerCatalogInitializationCoordinator {
     required OfficialCatalogAuthorityResolver authorityResolver,
     required OfficialCatalogSnapshotValidator snapshotValidator,
     required ControllerConfigurationRepairCoordinator repairCoordinator,
-    required ControllerCatalogDataVersionPublisher publishDataVersion,
+    required ControllerCatalogReadRefreshPublisher publishReadRefresh,
   }) : _authorityResolver = authorityResolver,
        _snapshotValidator = snapshotValidator,
        _repairCoordinator = repairCoordinator,
-       _publishDataVersion = publishDataVersion;
+       _publishReadRefresh = publishReadRefresh;
 
   final OfficialCatalogAuthorityResolver _authorityResolver;
   final OfficialCatalogSnapshotValidator _snapshotValidator;
   final ControllerConfigurationRepairCoordinator _repairCoordinator;
-  final ControllerCatalogDataVersionPublisher _publishDataVersion;
+  final ControllerCatalogReadRefreshPublisher _publishReadRefresh;
 
   Future<ControllerCatalogInitializationOutcome> initialize(
     ControllerCatalogInitializationRequest request,
@@ -148,20 +148,20 @@ class ControllerCatalogInitializationCoordinator {
     }
     if (!request.lease.isCurrent) return _stale();
     try {
-      final dataVersion = await _publishDataVersion();
+      final readRefreshRevision = await _publishReadRefresh();
       if (!request.lease.isCurrent) return _stale();
       return ControllerCatalogInitializationSuccess(
         authoritySource: resolved.source,
         authorityRevision: resolved.catalogRevision,
         authorityHash: resolved.catalogHash,
         repairSummary: repairSummary,
-        dataVersion: dataVersion,
+        readRefreshRevision: readRefreshRevision,
       );
     } catch (error) {
       return ControllerCatalogInitializationFailure(
         kind:
             ControllerCatalogInitializationFailureKind
-                .dataVersionPublicationFailure,
+                .readRefreshPublicationFailure,
         diagnostics: [error],
       );
     }

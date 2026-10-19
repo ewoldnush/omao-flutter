@@ -21,7 +21,7 @@ void main() {
   tearDown(() => resources.dispose());
 
   test(
-    'controller.waveform-mutation.favorite-slots.changed-commit-publishes-data-version-once',
+    'controller.waveform-mutation.favorite-slots.changed-commit-publishes-read-refresh-once',
     () async {
       final repository = _RepositoryStub(
         database,
@@ -32,7 +32,7 @@ void main() {
       var publications = 0;
       final coordinator = WaveformMutationCoordinator(
         repository: repository,
-        publishDataVersion: () => ++publications,
+        publishReadRefresh: () => ++publications,
       );
 
       final outcome = await coordinator.commitFavoriteSlotConfiguration(
@@ -44,7 +44,7 @@ void main() {
         WaveformChannel.swing,
         WaveformChannel.vibration,
       });
-      expect(success.dataVersion, 1);
+      expect(success.readRefreshRevision, 1);
       expect(publications, 1);
       expect(repository.commitRequests, hasLength(1));
     },
@@ -62,7 +62,7 @@ void main() {
       final publication = Completer<int>();
       final coordinator = WaveformMutationCoordinator(
         repository: repository,
-        publishDataVersion: () => publication.future,
+        publishReadRefresh: () => publication.future,
       );
 
       var completed = false;
@@ -75,12 +75,12 @@ void main() {
 
       final outcome = await future;
       expect(outcome, isA<WaveformMutationSucceeded>());
-      expect((outcome as WaveformMutationSucceeded).dataVersion, 9);
+      expect((outcome as WaveformMutationSucceeded).readRefreshRevision, 9);
     },
   );
 
   test(
-    'controller.waveform-mutation.favorite-slots.no-change-does-not-publish-data-version',
+    'controller.waveform-mutation.favorite-slots.no-change-does-not-publish-read-refresh',
     () async {
       final repository = _RepositoryStub(
         database,
@@ -91,7 +91,7 @@ void main() {
       var publications = 0;
       final coordinator = WaveformMutationCoordinator(
         repository: repository,
-        publishDataVersion: () => ++publications,
+        publishReadRefresh: () => ++publications,
       );
 
       final outcome = await coordinator.commitFavoriteSlotConfiguration(
@@ -99,7 +99,7 @@ void main() {
       );
 
       final success = outcome as WaveformMutationSucceeded;
-      expect(success.dataVersion, isNull);
+      expect(success.readRefreshRevision, isNull);
       expect(publications, 0);
     },
   );
@@ -112,7 +112,7 @@ void main() {
       var publications = 0;
       final coordinator = WaveformMutationCoordinator(
         repository: repository,
-        publishDataVersion: () => ++publications,
+        publishReadRefresh: () => ++publications,
       );
 
       final outcome = await coordinator.commitFavoriteSlotConfiguration(
@@ -135,7 +135,7 @@ void main() {
       final repository = _RepositoryStub(database, result: result);
       final coordinator = WaveformMutationCoordinator(
         repository: repository,
-        publishDataVersion: () => throw publicationFailure,
+        publishReadRefresh: () => throw publicationFailure,
       );
 
       final outcome = await coordinator.commitFavoriteSlotConfiguration(

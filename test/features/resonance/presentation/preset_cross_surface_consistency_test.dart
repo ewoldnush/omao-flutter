@@ -322,7 +322,7 @@ class _CrossSurfaceHarness {
             authoritySource: OfficialCatalogAuthoritySource.bundled,
             authorityRevision: 1,
             authorityHash: 'cross-surface-test-catalog',
-            dataVersion: 1,
+            readRefreshRevision: 1,
           ),
         ),
         waveformsProvider.overrideWith(

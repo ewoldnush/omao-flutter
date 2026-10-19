@@ -1,7 +1,7 @@
+import 'dart:ui' show Tristate;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
@@ -12,9 +12,12 @@ import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/theme/app_colors.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
+import 'package:omao_app/features/controller/presentation/controllers/custom_waveform_editor.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -677,6 +680,138 @@ void main() {
     player.dispose();
     arbitrator.dispose();
   });
+
+  testWidgets(
+    'controller.custom-waveform-editor.read-refresh.revalidates-open-page-against-latest-collection',
+    (tester) async {
+      final repository = await _createLiveReadRepository();
+      final container = _liveReadContainer(repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadEditor(
+        tester,
+        container: container,
+        initialName: '待校验波形',
+      );
+      expect(find.text('名称已存在'), findsNothing);
+      expect(container.read(customWaveformEditorProvider).canSave, isTrue);
+
+      await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          waveformKey: 'custom:external-name-conflict',
+          name: '待校验波形',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      expect(find.text('名称已存在'), findsOneWidget);
+      expect(container.read(customWaveformEditorProvider).canSave, isFalse);
+    },
+  );
+
+  testWidgets(
+    'controller.custom-waveform-editor.read-refresh.keeps-unsaved-draft-values',
+    (tester) async {
+      final repository = await _createLiveReadRepository();
+      final container = _liveReadContainer(repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadEditor(
+        tester,
+        container: container,
+        initialName: '初始名称',
+      );
+      await tester.tap(find.bySemanticsLabel('清除名称'));
+      await tester.enterText(find.byType(TextField), '未保存名称');
+      await _setPointToMaximum(tester, second: 1);
+      await tester.tap(find.bySemanticsLabel('下一段波形'));
+      await tester.pump();
+      final beforeRefresh = container.read(customWaveformEditorProvider);
+      expect(beforeRefresh.currentPage, 1);
+      expect(beforeRefresh.isDirty, isTrue);
+
+      await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          waveformKey: 'custom:external-collection-update',
+          name: '外部更新波形',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      final afterRefresh = container.read(customWaveformEditorProvider);
+      expect(afterRefresh.candidate?.name, '未保存名称');
+      expect(afterRefresh.currentPage, 1);
+      expect(afterRefresh.isDirty, isTrue);
+      expect(afterRefresh.canSave, isTrue);
+      expect(find.text('9s~16s'), findsOneWidget);
+    },
+  );
+}
+
+Future<ControllerRepositoryImpl> _createLiveReadRepository() async {
+  SharedPreferences.setMockInitialValues({});
+  final resources = TestResources();
+  final database = resources.own(
+    TestDatabase(),
+    (database) => database.close(),
+  );
+  addTearDown(resources.dispose);
+  return ControllerRepositoryImpl(
+    database.db.controllerDao,
+    database.db.userDao,
+  );
+}
+
+ProviderContainer _liveReadContainer(ControllerRepositoryImpl repository) =>
+    ProviderContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        controllerCatalogInitializationProvider.overrideWith(
+          (ref) async => const ControllerCatalogInitializationSucceeded(
+            authoritySource: OfficialCatalogAuthoritySource.bundled,
+            authorityRevision: 1,
+            authorityHash: 'test-authority',
+            readRefreshRevision: 0,
+          ),
+        ),
+      ],
+    );
+
+Future<void> _pumpLiveReadEditor(
+  WidgetTester tester, {
+  required ProviderContainer container,
+  required String initialName,
+}) async {
+  await tester.binding.setSurfaceSize(const Size(800, 900));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: NewWaveformScreen(
+          initialName: initialName,
+          channel: WaveformChannel.swing,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 Future<ControllerRepositoryImpl> _pumpEditor(WidgetTester tester) async {
@@ -750,7 +885,7 @@ Future<void> _setPointToMaximum(
 }
 
 bool _isSemanticsEnabled(WidgetTester tester, Finder finder) =>
-    tester.getSemantics(finder).hasFlag(SemanticsFlag.isEnabled);
+    tester.getSemantics(finder).flagsCollection.isEnabled == Tristate.isTrue;
 
 class _FixedControllerStateNotifier extends ControllerStateNotifier {
   _FixedControllerStateNotifier(this._state);

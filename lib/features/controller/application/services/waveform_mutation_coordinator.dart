@@ -3,10 +3,10 @@ import 'dart:async';
 import '../../domain/models/favorite_slot_configuration_commit.dart';
 import '../../domain/repositories/controller_repository.dart';
 
-/// Publishes the committed controller configuration version used by read
-/// providers. Publication happens only after the repository transaction has
+/// Publishes the committed controller configuration read-refresh revision used
+/// by read providers. Publication happens only after the repository transaction has
 /// succeeded.
-typedef WaveformMutationDataVersionPublisher = FutureOr<int> Function();
+typedef WaveformMutationReadRefreshPublisher = FutureOr<int> Function();
 
 sealed class WaveformMutationOutcome {
   const WaveformMutationOutcome();
@@ -15,14 +15,14 @@ sealed class WaveformMutationOutcome {
 class WaveformMutationSucceeded extends WaveformMutationOutcome {
   const WaveformMutationSucceeded({
     required this.commitResult,
-    this.dataVersion,
+    this.readRefreshRevision,
   });
 
   final FavoriteSlotConfigurationCommitResult commitResult;
 
   /// Null when the transaction made no configuration change, so no provider
   /// reload was required.
-  final int? dataVersion;
+  final int? readRefreshRevision;
 }
 
 /// The database commit succeeded, but refreshing in-memory readers failed.
@@ -50,17 +50,17 @@ class WaveformMutationFailed extends WaveformMutationOutcome {
 /// Application boundary for UI-initiated controller configuration mutations.
 ///
 /// Playback registry/lease checks will be added here later. Until then this
-/// coordinator owns only the repository commit and post-commit data-version
+/// coordinator owns only the repository commit and post-commit read-refresh
 /// publication boundary; it deliberately does not infer playback state.
 class WaveformMutationCoordinator {
   const WaveformMutationCoordinator({
     required ControllerRepository repository,
-    required WaveformMutationDataVersionPublisher publishDataVersion,
+    required WaveformMutationReadRefreshPublisher publishReadRefresh,
   }) : _repository = repository,
-       _publishDataVersion = publishDataVersion;
+       _publishReadRefresh = publishReadRefresh;
 
   final ControllerRepository _repository;
-  final WaveformMutationDataVersionPublisher _publishDataVersion;
+  final WaveformMutationReadRefreshPublisher _publishReadRefresh;
 
   Future<WaveformMutationOutcome> commitFavoriteSlotConfiguration(
     FavoriteSlotConfigurationCommitRequest request,
@@ -77,10 +77,10 @@ class WaveformMutationCoordinator {
     }
 
     try {
-      final dataVersion = await _publishDataVersion();
+      final readRefreshRevision = await _publishReadRefresh();
       return WaveformMutationSucceeded(
         commitResult: commitResult,
-        dataVersion: dataVersion,
+        readRefreshRevision: readRefreshRevision,
       );
     } catch (error, stackTrace) {
       return WaveformMutationCommittedButUnpublished(

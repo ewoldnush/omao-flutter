@@ -7,11 +7,14 @@ import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
+import 'package:omao_app/features/controller/presentation/controllers/favorite_slot_configuration_editor.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -775,6 +778,115 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
     },
   );
+
+  testWidgets(
+    'controller.favorite-slot-editor.read-refresh.reseeds-clean-page-from-committed-data',
+    (tester) async {
+      final harness = await _createHarness();
+      final original = await harness.saveCustom('原常用', WaveformChannel.swing);
+      final replacement = await harness.saveCustom(
+        '最新常用',
+        WaveformChannel.swing,
+      );
+      await harness.repository
+          .replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: original.id,
+            ),
+          ]);
+      final container = _liveReadContainer(harness.repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadConfiguration(tester, container);
+      expect(find.text('原常用'), findsWidgets);
+
+      await harness.repository
+          .replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: replacement.id,
+            ),
+          ]);
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      final plan = container
+          .read(favoriteSlotConfigurationEditorProvider)
+          .planFor(WaveformChannel.swing);
+      expect(plan?.slots.single.waveformId, replacement.id);
+      expect(find.text('最新常用'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'controller.favorite-slot-editor.read-refresh.preserves-dirty-draft-and-marks-lost-reference',
+    (tester) async {
+      final harness = await _createHarness();
+      final original = await harness.saveCustom('原常用', WaveformChannel.swing);
+      final draftOnly = await harness.saveCustom('草稿引用', WaveformChannel.swing);
+      await harness.repository
+          .replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: original.id,
+            ),
+          ]);
+      final container = _liveReadContainer(harness.repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadConfiguration(tester, container);
+      await tester.tap(find.bySemanticsLabel('常用波形第2页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('添加预设草稿引用'));
+      await tester.pumpAndSettle();
+
+      expect(
+        container
+            .read(favoriteSlotConfigurationEditorProvider)
+            .planFor(WaveformChannel.swing)
+            ?.slots
+            .map((slot) => slot.waveformId),
+        contains(draftOnly.id),
+      );
+
+      await harness.repository.deleteWaveform(draftOnly.id);
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      final state = container.read(favoriteSlotConfigurationEditorProvider);
+      expect(state.isDirty, isTrue);
+      expect(
+        state
+            .planFor(WaveformChannel.swing)
+            ?.slots
+            .map((slot) => slot.waveformId),
+        contains(draftOnly.id),
+      );
+      expect(
+        state.unavailableDraftWaveformIds[WaveformChannel.swing],
+        contains(draftOnly.id),
+      );
+      expect(
+        () =>
+            container
+                .read(favoriteSlotConfigurationEditorProvider.notifier)
+                .buildCommitRequest(),
+        throwsStateError,
+      );
+      expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
+    },
+  );
 }
 
 class _ConfigurationHarness {
@@ -843,6 +955,38 @@ Future<void> _pumpConfiguration(
       ],
       child: MaterialApp(
         home: EditWaveformsMainScreen(initialChannel: initialChannel),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+ProviderContainer _liveReadContainer(ControllerRepositoryImpl repository) =>
+    ProviderContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        controllerCatalogInitializationProvider.overrideWith(
+          (ref) async => const ControllerCatalogInitializationSucceeded(
+            authoritySource: OfficialCatalogAuthoritySource.bundled,
+            authorityRevision: 1,
+            authorityHash: 'test-authority',
+            readRefreshRevision: 0,
+          ),
+        ),
+      ],
+    );
+
+Future<void> _pumpLiveReadConfiguration(
+  WidgetTester tester,
+  ProviderContainer container,
+) async {
+  await tester.binding.setSurfaceSize(const Size(800, 900));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        home: EditWaveformsMainScreen(initialChannel: WaveformChannel.swing),
       ),
     ),
   );

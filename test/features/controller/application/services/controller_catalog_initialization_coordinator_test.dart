@@ -34,7 +34,7 @@ void main() {
       ).initialize(_request(lifecycle));
       expect(result, isA<ControllerCatalogInitializationSuccess>());
       final success = result as ControllerCatalogInitializationSuccess;
-      expect(success.dataVersion, 1);
+      expect(success.readRefreshRevision, 1);
       expect(
         success.authoritySource,
         OfficialCatalogAuthoritySource.remoteCache,
@@ -495,7 +495,7 @@ void main() {
       expect(
         (result as ControllerCatalogInitializationFailure).kind,
         ControllerCatalogInitializationFailureKind
-            .dataVersionPublicationFailure,
+            .readRefreshPublicationFailure,
       );
       expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
     },
@@ -578,7 +578,7 @@ void main() {
 ControllerCatalogInitializationCoordinator _coordinator(
   TestDatabase database,
   List<Waveform> catalog,
-  ControllerCatalogDataVersionPublisher publish, {
+  ControllerCatalogReadRefreshPublisher publish, {
   OfficialCatalogAuthorityResolver? authorityResolver,
   ControllerConfigurationRepairCoordinator? repairCoordinator,
   OfficialCatalogCacheStore? cacheStore,
@@ -595,7 +595,7 @@ ControllerCatalogInitializationCoordinator _coordinator(
   repairCoordinator:
       repairCoordinator ??
       ControllerConfigurationRepairCoordinator(database.db.controllerDao),
-  publishDataVersion: publish,
+  publishReadRefresh: publish,
 );
 
 ControllerCatalogInitializationRequest _request(SessionLifecycle lifecycle) =>

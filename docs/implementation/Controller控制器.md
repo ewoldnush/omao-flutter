@@ -30,7 +30,7 @@
  ControllerCatalogInitializationCoordinator.initialize()
   - 校验并选择 Authority
   - 在一个用户库事务中审计、修复或确认控制器配置
-  - 提交后发布数据版本；异步边界确认 lease / epoch 仍有效
+  - 提交后发布读取刷新；异步边界确认 lease / epoch 仍有效
                 │
                 ▼
           初始化结果回到 Provider
@@ -100,7 +100,7 @@ UI 因 Provider 状态更新自动重建并显示数据
  Authority 不可用 / 无效               初始化事务提交成功
        │                                  │
        ▼                                  ▼
- 返回 authorityUnavailable /           发布已提交的数据版本
+ 返回 authorityUnavailable /           发布已提交的读取刷新
  invalidAuthority；不写用户库               │
                                            ▼
                                     返回 success
@@ -109,7 +109,7 @@ UI 因 Provider 状态更新自动重建并显示数据
                            Provider 读回本地数据；UI 显示
                            官方波形与双频道默认常用槽位
 
-初始化事务写入或约束失败：完整回滚，返回 storageFailure，且不发布数据版本。
+初始化事务写入或约束失败：完整回滚，返回 storageFailure，且不发布读取刷新。
 发布失败或 SessionLease 在异步边界失效：返回相应失败/staleSession；已提交的用户库事务不回滚。
 ```
 
@@ -167,7 +167,7 @@ UI 因 Provider 状态更新自动重建并显示数据
                         写入/约束失败                    事务提交成功
                               │                           │
                               ▼                           ▼
-               failure(storageFailure)；完整回滚    发布已提交的数据版本
+               failure(storageFailure)；完整回滚    发布已提交的读取刷新
                                                           │
                               ┌───────────────────────────┴──────────────────────┐
                               ▼                                                  ▼
@@ -175,15 +175,15 @@ UI 因 Provider 状态更新自动重建并显示数据
                               │                                                  │
                               ▼                                                  ▼
                          success；Provider 读回数据                    返回 staleSession /
-                         并刷新 UI                                   dataVersionPublicationFailure
+                         并刷新 UI                                   readRefreshPublicationFailure
 ```
 
 该图描述重构完成后的目标流程与失败语义：
 
 - `ControllerCatalogInitializationCoordinator` 是所有初始化入口的唯一协调器；空库、历史库及健康库均进入同一套修复配置。区别只在官方、custom 和槽位 Planner 基于本地快照产出的变更是否为空，不应再分叉到不同的初始化实现。
 - Authority 配置只读取当前可用的权威目录，不负责发起网络请求。远程官方目录缓存由独立后台流程维护；没有合格缓存即使用 bundled 目录，绝不把未经确认的远程目录直接写入用户波形表。
-- 目录对账、官方身份判定、custom 内容/集合审计，以及合并影响后的槽位校验与按频道补齐均属于协调器配置的单个用户库事务；写入或约束失败会整体回滚并返回 `storageFailure`，不会发布数据版本。
-- 数据版本发布失败或 SessionLease 在提交后的异步边界失效时，已提交的数据库事务不回滚；Provider 丢弃旧会话结果。远程常用配置的拉取、比较和“本地/云端”选择属于同步流程，不是目录初始化的时序步骤。
+- 目录对账、官方身份判定、custom 内容/集合审计，以及合并影响后的槽位校验与按频道补齐均属于协调器配置的单个用户库事务；写入或约束失败会整体回滚并返回 `storageFailure`，不会发布读取刷新。
+- 读取刷新发布失败或 SessionLease 在提交后的异步边界失效时，已提交的数据库事务不回滚；Provider 丢弃旧会话结果。远程常用配置的拉取、比较和“本地/云端”选择属于同步流程，不是目录初始化的时序步骤。
 
 <br>
 
@@ -264,7 +264,7 @@ UI 因 Provider 状态更新自动重建并显示数据
 
 **F. 初始化结果模型与 Provider 映射。**
 
-初始化协调器的 `ControllerCatalogInitializationOutcome` 是服务内部 Outcome；Provider 对外使用独立的 `ControllerCatalogInitializationResult` 契约。该模型见 **4.17**，Provider 映射边界见 **2.5**。`Succeeded` 表示初始化完整成功；`dataVersionPublicationFailed` 则表示用户库事务已提交、仅内存数据版本通知失败，波形和槽位读取 Provider 可安全重新读取数据库。其余失败结果不得绕过初始化直接查询 Repository。
+初始化协调器的 `ControllerCatalogInitializationOutcome` 是服务内部 Outcome；Provider 对外使用独立的 `ControllerCatalogInitializationResult` 契约。该模型见 **4.17**，Provider 映射边界见 **2.5**。`Succeeded` 表示初始化完整成功；`readRefreshPublicationFailed` 则表示用户库事务已提交、仅内存读取刷新通知失败，波形和槽位读取 Provider 可安全重新读取数据库。其余失败结果不得绕过初始化直接查询 Repository。
 
 **恢复逻辑。**
 
@@ -273,7 +273,7 @@ UI 因 Provider 状态更新自动重建并显示数据
   - 若已确认官方目录可用，但在修复控制器波形、槽位或其关联数据时仍无法完成写入，先向用户提供“重试”。重试后仍失败时，才提供“重置控制器配置”；重置前须明确说明会清空该账号的控制器官方/自定义波形、关键帧与常用槽位，并以当前有效官方目录重新建立默认配置。
   - 若问题是官方目录暂不可用或其内容无效，只提供“重试”，不提供重置。重置同样依赖有效官方目录，不能解决该类问题。
 - 若用户库无法打开、迁移失败、数据库不可写或结构不可用，应进入更高层的用户库恢复流程；不在控制器页面提供局部重置。
-- 若配置已成功提交，仅页面数据版本发布或读取刷新失败，则UI重新读取或刷新页面，不提供重置。
+- 若配置已成功提交，仅页面读取刷新发布或读取失败，则UI重新读取或刷新页面，不提供重置。
 - 账号切换、退出登录或存储代际变化使本次初始化结果过期时，静默丢弃旧结果；不向用户展示失败或重置入口。
 
 
@@ -324,9 +324,9 @@ ControllerConfigurationResetCoordinator.reset(request)
 - 重置事务内先删除全部槽位，再删除关键帧和波形，最后写入 Authority 波形和默认槽位；以适配 `favorite_slots.waveform_id` 的 `RESTRICT` 外键。任一步失败必须回滚，不能保留半套默认配置。
 - 这是完整重建，不保留 custom 波形、旧波形 ID、旧槽位引用、pending remote snapshot、待上传 outbox 或旧 `official_catalog_state`；提交时以实际应用的 Authority 身份写入新的 catalog state。
 - 重置只接受显式授权的 `resetAuthorized=true`；普通初始化、目录对账、后台同步都不得传入该策略。
-- 权威目录选择、快照校验、重置数据库事务和数据版本发布属于一条有顺序的恢复链；每个异步边界检查 `SessionLease`。租约失效后不再启动后续写入或发布，绝不把旧会话结果应用到新账号库。
+- 权威目录选择、快照校验、重置数据库事务和读取刷新发布属于一条有顺序的恢复链；每个异步边界检查 `SessionLease`。租约失效后不再启动后续写入或发布，绝不把旧会话结果应用到新账号库。
 - 重置成功只代表本地已恢复为健康的 Authority 默认配置。远程**常用配置**是独立的用户配置同步：可在重置完成后异步拉取、比较并按既有交互让用户选择本地/云端；网络失败、远端数据非法或用户不选择云端，都不得回滚或再次清空本次成功的本地重置。
-- 若数据库事务已经提交、但数据版本发布失败，结果必须明确为“已提交但未发布”，页面应直接失效并重新读取本地波形/槽位，而不是把它当作可安全重复执行的重置失败。
+- 若数据库事务已经提交、但读取刷新发布失败，结果必须明确为“已提交但未发布”，页面应直接失效并重新读取本地波形/槽位，而不是把它当作可安全重复执行的重置失败。
 
 当前 `WaveformConfigSyncCoordinator.restoreFactoryDefaultsAndFetchRemote()` 是迁移前实现：它直接调用 Repository 写 bundled，再自动逐频道应用远端常用配置。迁移后由 `ControllerConfigurationResetCoordinator` 取代其“恢复默认”职责；`WaveformConfigSyncCoordinator` 仅保留在重置提交后的独立远程常用配置拉取、比较、暂存和用户选择职责。
 
@@ -571,7 +571,7 @@ EditWaveformsMainScreen（UI Widget）
                     │
           ┌─────────┴──────────┐
           ▼                    ▼
-        失败：全部回滚       成功：提交后发布数据版本
+        失败：全部回滚       成功：提交后发布读取刷新
                                  │
                                  ▼
                   WaveformConfigSyncCoordinator 后台发送 durable outbox
@@ -635,7 +635,7 @@ outcome=applied                    拒绝或无法保证最小槽位
 更新内存草稿与页面                 UI 将 rejection 映射为提示；草稿不变
 ```
 
-`FavoriteSlotNormalizer` 不是波形内容校验器：它只负责布局、页内连续位置、频道匹配、重复引用和最少一格规则。页面只将其 `editRejection` / `lastSlotRemovalRejected` 映射为提示文案。若以后开放拖拽重排，应先在 Normalizer 增加对应编辑命令，而不是在 Widget 内重排 `index`。此阶段不写数据库、不生成 outbox、不发布数据版本。
+`FavoriteSlotNormalizer` 不是波形内容校验器：它只负责布局、页内连续位置、频道匹配、重复引用和最少一格规则。页面只将其 `editRejection` / `lastSlotRemovalRejected` 映射为提示文案。若以后开放拖拽重排，应先在 Normalizer 增加对应编辑命令，而不是在 Widget 内重排 `index`。此阶段不写数据库、不生成 outbox、不发布读取刷新。
 
 <br>
 
@@ -683,7 +683,7 @@ FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
 - 事务内必须重新读取并复核，而不能只相信打开编辑页时的草稿；这避免编辑期间其他本地写入、波形删除、波形内容变坏或槽位变更被静默覆盖。若最终被引用波形的内容校验不通过，本次保存拒绝并提示刷新，不在普通编辑保存中擅自删除历史波形。
 - `FavoriteSlotPlanApplier` 只执行已经通过最终校验的计划；它不读取 UI 草稿、不决定保留规则、不生成同步快照或 outbox。
 - 槽位、该槽位最终配置的 snapshot/hash、`localRevision`、待上传 outbox、以及失效的远端 pending 是同一提交边界：任一步失败则全部回滚。没有逻辑变化的频道不得重写槽位、递增 revision 或新建 outbox。
-- 数据版本只在事务提交成功后发布；随后 `WaveformConfigSyncCoordinator` 仅后台发送 durable outbox。上传成功仅清除对应 `revision + hash` 的 outbox；网络失败保留 outbox，不回滚本地配置。
+- 读取刷新只在事务提交成功后发布；随后 `WaveformConfigSyncCoordinator` 仅后台发送 durable outbox。上传成功仅清除对应 `revision + hash` 的 outbox；网络失败保留 outbox，不回滚本地配置。
 - 远端 pending/outbox 的持久化属于 Repository；远端 GET、比较、弹窗与后台 POST 属于 `WaveformConfigSyncCoordinator`。编辑 Widget 不直接拼接这些读写步骤。
 
 **与波形内容编辑的边界**
@@ -699,7 +699,7 @@ FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
 
 自定义波形的新建、内容编辑和删除不属于常用槽草稿；在用户在波形编辑页保存/取消时完成实际，后续常用槽编辑也不影响已完成的波形编辑。它们仍必须使用与常用槽的写入原则：**所有会影响频道配置快照的波形、关键帧、常用槽和同步状态，在一个用户库写队列任务及一个 SQLite 事务内完成。**
 
-页面只维护编辑草稿、提供即时反馈和删除二次确认；最终提交统一进入 `WaveformMutationCoordinator`。Coordinator 是用户修改的唯一应用层入口：它负责播放保护、调用 Repository 的语义化事务入口、在提交后发布数据版本，并把结果转为稳定的 UI 契约。
+页面只维护编辑草稿、提供即时反馈和删除二次确认；最终提交统一进入 `WaveformMutationCoordinator`。Coordinator 是用户修改的唯一应用层入口：它负责播放保护、调用 Repository 的语义化事务入口、在提交后发布读取刷新，并把结果转为稳定的 UI 契约。
 
 ```text
 波形编辑页内存草稿
@@ -752,9 +752,9 @@ UserDatabaseWriteCoordinator.run(...)
 事务提交
     │
     ▼
-WaveformMutationCoordinator 发布数据版本
+WaveformMutationCoordinator 发布读取刷新
     │
-    ├─ 发布成功 ──► succeeded(commit result, dataVersion)
+    ├─ 发布成功 ──► succeeded(commit result, readRefreshRevision)
     ├─ 发布失败 ──► committedButUnpublished(commit result)
     │                 （不得把已提交写入作为可安全重试的失败）
     └─ finally：释放 mutation lease
@@ -800,13 +800,13 @@ CommitResult
 **UI 与同步边界。**
 
 - `NewWaveformScreen` 只做草稿页的即时校验、错误提示、确认对话框和提交状态；它不直接读取播放 Notifier、调用 `enqueueLatestLocalUpload()`、`discardRemotePendingAfterLocalEdit()` 或拼接 DAO 写入。
-- `blocked(waveformPlaying)` 映射为“当前波形正在播放，请先停止后再操作”；`rejected` 映射为可恢复业务提示；`failed` 保留草稿并展示存储/未知失败。三者都不得发布数据版本或关闭页面。
-- `succeeded` 才由页面根据 `changedConfigurationChannels` 标记编辑会话本地优先，并交由 `WaveformConfigSyncCoordinator` 异步 flush。没有配置频道变化时，Coordinator 不发布数据版本，页面不刷新配置卡片、不上传。
+- `blocked(waveformPlaying)` 映射为“当前波形正在播放，请先停止后再操作”；`rejected` 映射为可恢复业务提示；`failed` 保留草稿并展示存储/未知失败。三者都不得发布读取刷新或关闭页面。
+- `succeeded` 才由页面根据 `changedConfigurationChannels` 标记编辑会话本地优先，并交由 `WaveformConfigSyncCoordinator` 异步 flush。没有配置频道变化时，Coordinator 不发布读取刷新，页面不刷新配置卡片、不上传。
 - `committedButUnpublished` 表示数据库已写入但读取版本未发布；页面不得重新提交同一草稿，应重新读取配置并提示用户。网络上传失败不属于编辑保存失败，页面可正常返回，durable outbox 留待后续重试。
 
 **实施与测试顺序。**
 
-1. 已完成：建立 `WaveformMutationCoordinator` 的常用槽提交与“提交后发布数据版本”边界；该阶段尚不接入播放 Registry。
+1. 已完成：建立 `WaveformMutationCoordinator` 的常用槽提交与“提交后发布读取刷新”边界；该阶段尚不接入播放 Registry。
 2. 增加 custom 编辑/删除 request、result 模型及 Repository 事务入口；在 Coordinator 接入 `WaveformPlaybackRegistry` 后，再将 `NewWaveformScreen` 迁移为只调用 Coordinator。
 3. 在 Repository 事务内接入 `WaveformContentValidator`、`WaveformCollectionValidator`、槽位规整/校验及 outbox 写入。
 4. 覆盖播放阻塞与 lease 竞争、新建空目标、更新/删除内容与集合校验、18 条边界、被引用/未引用编辑、引用删除后的槽位压缩、删除最后常用项拒绝、事务写失败回滚、outbox/remote pending 隔离，以及页面成功/失败反馈。
@@ -917,7 +917,7 @@ WaveformMutationCoordinator
 **租约覆盖范围**
 
 - 启动后台 GET（`startForActiveSession` / `_run`：已在请求返回、解码及写同步状态前检查 lease。
-- 显式重置（`ControllerConfigurationResetCoordinator.reset`）：在 Authority 选择、快照校验、Repair 事务返回及数据版本发布前后检查 lease。失效后不再启动后续写入或发布；已开始的旧库事务由其原子边界自行完成/回滚，绝不重定向到新账号库。重置完成后的远程常用配置检查仍由其独立流程携带 lease。
+- 显式重置（`ControllerConfigurationResetCoordinator.reset`）：在 Authority 选择、快照校验、Repair 事务返回及读取刷新发布前后检查 lease。失效后不再启动后续写入或发布；已开始的旧库事务由其原子边界自行完成/回滚，绝不重定向到新账号库。重置完成后的远程常用配置检查仍由其独立流程携带 lease。
 - 弹窗选择“使用自定义记录”（`useLatestCloud`）：捕获 lease；GET 返回、解码后、应用远端前及记录失败前检查。失效即返回取消，不写波形、槽位、pending 或错误状态。
 - 弹窗选择“保留当前配置”（`keepLatestLocal`）：捕获 lease；入队前、POST 返回、完成 outbox 前检查。失效时不清除旧 outbox、不触发状态回调。
 - 网络恢复/启动重试 outbox（`flushPendingLocalUpload`）：将同一 lease 递传至内部上传方法；POST 返回后、完成/递归发送下一 revision 前检查。
@@ -1160,7 +1160,7 @@ FavoriteSlotValidator.validate(FavoriteSlotPlan)
 
 ### 2.3 初始化协调器 `ControllerCatalogInitializationCoordinator`
 
-`ControllerCatalogInitializationCoordinator` 是“用户库已可用后，控制器配置首次可以安全读取”的**应用层编排入口**。它只负责选择并验证 Authority、构造初始化专用修复请求、在提交后发布数据版本；不保存本地快照、不实现目录/槽位规则，也不发起网络请求。
+`ControllerCatalogInitializationCoordinator` 是“用户库已可用后，控制器配置首次可以安全读取”的**应用层编排入口**。它只负责选择并验证 Authority、构造初始化专用修复请求、在提交后发布读取刷新；不保存本地快照、不实现目录/槽位规则，也不发起网络请求。
 
 ```text
 ControllerCatalogInitializationCoordinator
@@ -1171,7 +1171,7 @@ ControllerCatalogInitializationCoordinator
        (catalogReconciliation=enabled,
         customIntegrityAudit=enabled,
         slotPolicy=ensureAuthorityDefaultsWhenEmpty)
-  → dataVersionPublisher
+  → readRefreshPublisher
 ```
 
 
@@ -1186,15 +1186,15 @@ ControllerCatalogInitializationSuccess
   authoritySource: remoteCache | bundled
   authorityRevision / authorityHash
   repairSummary: ControllerConfigurationRepairSummary
-  dataVersion
+  readRefreshRevision
 
 ControllerCatalogInitializationFailure
   kind: authorityUnavailable | invalidAuthority | storageFailure
-      | dataVersionPublicationFailure | staleSession
+      | readRefreshPublicationFailure | staleSession
   diagnostics
 ```
 
-- 依赖：`OfficialCatalogAuthorityResolver`、`OfficialCatalogSnapshotValidator`、`ControllerConfigurationRepairCoordinator`、数据版本发布器。
+- 依赖：`OfficialCatalogAuthorityResolver`、`OfficialCatalogSnapshotValidator`、`ControllerConfigurationRepairCoordinator`、读取刷新发布回调。
 - `storageEpoch` 仅用于调用上下文、日志和结果有效性判断；本协调器不以它缓存 Future。同 epoch 合并并发、epoch 失效后丢弃迟到结果、显式重试使 Provider 失效，均属于 `controllerCatalogInitializationProvider`。
 - 不传入本地波形、关键帧或槽位；唯一的用户库快照由 Repair Coordinator 在其单个 DB 事务中读取。
 
@@ -1254,10 +1254,10 @@ ControllerConfigurationRepairCoordinator.repair(...)
 事务提交成功
       │
       ▼
-dataVersionPublisher.publishCommittedVersion()
+注入的 publishReadRefresh 回调
       │
       ▼
-success(authority source/revision/hash, repairSummary, dataVersion)
+success(authority source/revision/hash, repairSummary, readRefreshRevision)
 ```
 
 **步骤与责任边界**
@@ -1265,12 +1265,12 @@ success(authority source/revision/hash, repairSummary, dataVersion)
 1. **选择候选**：Resolver 读取已持久化的远程官方目录缓存；仅当完整、已验证、schema 兼容且元数据完整时使用它，否则选择 bundled。Resolver 不联网、不校验目录内容、不写用户库。
 2. **验证候选**：Validator 校验官方 key、频道、身份字段、revision、时序与关键帧，并将合法目录规范为 `ValidOfficialCatalogSnapshot`。失败时保留本地用户配置原样。
 3. **原子修复**：只把已验证快照交给 Repair Coordinator。目录身份分类、Diff Plan、波形/槽位写入顺序、外键安全删除及 Authority 默认槽位布局都是 Repair Coordinator 的内部职责；初始化协调器不得重复计算。
-4. **提交后刷新**：仅 DB 事务成功提交后发布数据版本；发布失败时不得伪造 success 或返回部分 `repairSummary`。此时 Provider 可将“事务已提交”的结果暴露给 UI，由 UI 重新读取波形和槽位，而不能把它当作未提交的修复失败再次执行重置。
+4. **提交后刷新**：仅 DB 事务成功提交后调用 `publishReadRefresh`；发布失败时不得伪造 success 或返回部分 `repairSummary`。此时 Provider 可将“事务已提交”的结果暴露给 UI，由 UI 重新读取波形和槽位，而不能把它当作未提交的修复失败再次执行重置。
 
 **失败、同步与重置的边界**
 
 - `authorityUnavailable` 与 `invalidAuthority` 都不允许清空、覆盖或“用 bundled 波形直接写表”作为补救；Resolver 的 bundled 回退已经发生在验证前。若 bundled 也不可用或不合法，只能失败并等待重试/后续缓存更新。
-- `storageFailure` 包含 Repair Coordinator 的任何波形、关键帧、槽位或 catalog state 写入/约束异常；其事务回滚后，本地数据保持进入初始化前的状态。`dataVersionPublicationFailure` 发生在事务提交之后，因此不得声称数据库会回滚。
+- `storageFailure` 包含 Repair Coordinator 的任何波形、关键帧、槽位或 catalog state 写入/约束异常；其事务回滚后，本地数据保持进入初始化前的状态。`readRefreshPublicationFailure` 发生在事务提交之后，因此不得声称数据库会回滚。
 - 每个异步边界均检查 request 中的 `SessionLease`。租约失效返回 `staleSession`，不再开启后续修复或发布版本；Provider 负责忽略该结果并维持新会话状态。
 - 初始化成功只说明**本地目录和常用槽位已健康可读**。它不拉取、不比较也不应用远程常用配置；`WaveformConfigSyncCoordinator` 在独立时序中完成这些工作和用户选择。
 - “恢复默认”不是初始化失败的隐式补救。用户确认后由 `ControllerConfigurationResetCoordinator` 选择并校验 Authority，再以另一请求调用 Repair Coordinator：`resetMode=rebuildAllToAuthorityDefaults + explicitResetToAuthorityDefaults + resetAuthorized=true`。
@@ -1288,7 +1288,7 @@ success(authority source/revision/hash, repairSummary, dataVersion)
 
 ### 2.4 显式重置协调器 `ControllerConfigurationResetCoordinator`
 
-`ControllerConfigurationResetCoordinator` 是用户确认“重置控制器配置”后的应用层入口。它与初始化协调器共用 Authority 选择、Authority 校验、Repair Coordinator 和数据版本发布器，但它的语义是**授权的全量重建**，不是历史数据对账；它不拉取、不解码、不应用远程常用配置。
+`ControllerConfigurationResetCoordinator` 是用户确认“重置控制器配置”后的应用层入口。它与初始化协调器共用 Authority 选择、Authority 校验、Repair Coordinator 和读取刷新发布回调，但它的语义是**授权的全量重建**，不是历史数据对账；它不拉取、不解码、不应用远程常用配置。
 
 **输入与输出**
 
@@ -1302,11 +1302,11 @@ ControllerConfigurationResetSuccess
   authoritySource: remoteCache | bundled
   authorityRevision / authorityHash
   repairSummary: ControllerConfigurationRepairSummary
-  dataVersion: int
+  readRefreshRevision: int
 
 ControllerConfigurationResetCommittedButUnpublished
   repairSummary: ControllerConfigurationRepairSummary
-  diagnostics                                   // DB 已提交；仅版本发布失败
+  diagnostics                                   // DB 已提交；仅读取刷新发布失败
 
 ControllerConfigurationResetFailure
   kind: authorityUnavailable | invalidAuthority | storageFailure | staleSession
@@ -1344,7 +1344,7 @@ ControllerConfigurationRepairCoordinator.repair(...)
      │
      ├─ 失败 ─────────────────────────────────► storageFailure；整个事务回滚
      ▼
-发布 dataVersion
+发布 read refresh revision
      │
      ├─ 失败 ─────────────────────────────────► committedButUnpublished；不得重复重置
      ▼
@@ -1392,7 +1392,7 @@ success
 | `authorityUnavailable` | `Failed(authorityUnavailable, resolvingAuthority)` |
 | `invalidAuthority` | `Failed(invalidAuthority, validatingAuthority)` |
 | `storageFailure` | `Failed(configurationRepairFailed, repairingConfiguration)` |
-| `dataVersionPublicationFailure` | `Failed(dataVersionPublicationFailed, publishingDataVersion)` |
+| `readRefreshPublicationFailure` | `Failed(readRefreshPublicationFailed, publishingReadRefresh)` |
 | 协调器 `staleSession` | `Stale` |
 | `UserStorageService` 打开、迁移或 schema 初始化失败 | `Failed(userStorageUnavailable, awaitingUserStorage)` |
 | Provider 其余未预期异常 | 记录日志后返回 `Failed(unexpected, resolvingAuthority)` |
@@ -1434,7 +1434,6 @@ AsyncValue<List<Waveform>>
 <br>
 
 ### 2.7 读取刷新 `controllerConfigurationReadRefreshProvider`
-
 
 `ControllerConfigurationReadRefresh` 是控制器服务层的目标 Riverpod `Notifier`。它用一个仅内存的递增 `revision` 广播“控制器配置已经成功提交，读取视图需要失效并重新读库”。用于生命周期内的数据刷新，状态只属于**当前应用进程、当前 ProviderContainer**，进程或容器重建后可从 `0` 重新开始。
 
@@ -1579,9 +1578,9 @@ Registry 只处理内存中的运行时竞争，不替代数据库的写队列�
 
 ### 2.10 波形修改协调器 `WaveformMutationCoordinator`
 
-`WaveformMutationCoordinator` 是 UI 发起的波形/常用槽修改的应用层入口。目标设计依赖 `WaveformPlaybackRegistry`、`ControllerRepository` 及必要的数据版本发布/编辑会话适配器；不直接执行 SQL，也不实现内容、集合或槽位业务规则。
+`WaveformMutationCoordinator` 是 UI 发起的波形/常用槽修改的应用层入口。目标设计依赖 `WaveformPlaybackRegistry`、`ControllerRepository` 及必要的读取刷新发布/编辑会话适配器；不直接执行 SQL，也不实现内容、集合或槽位业务规则。
 
-目标职责覆盖保存 custom 波形、删除 custom 波形、移除常用槽位，以及替换常用槽位中原有波形。当前第一阶段已接入 `commitFavoriteSlotConfiguration`：Coordinator 调用 Repository 提交最终槽位计划，并只在实际变更提交后发布数据版本；custom 的语义化 Repository 入口完成后再迁入同一 Coordinator。播放 Registry/lease 尚未接入前，不在当前实现中推断或阻止播放状态。
+目标职责覆盖保存 custom 波形、删除 custom 波形、移除常用槽位，以及替换常用槽位中原有波形。当前第一阶段已接入 `commitFavoriteSlotConfiguration`：Coordinator 调用 Repository 提交最终槽位计划，并只在实际变更提交后发布读取刷新；custom 的语义化 Repository 入口完成后再迁入同一 Coordinator。播放 Registry/lease 尚未接入前，不在当前实现中推断或阻止播放状态。
 
 ```text
 UI command
@@ -1597,7 +1596,7 @@ Registry.tryAcquireMutationLease(...)
                  finally：release lease
 ```
 
-对外返回统一的 `WaveformMutationOutcome`。当前已实现 `succeeded`、`failed` 与 `committedButUnpublished`：后者表示数据库已经提交、但数据版本发布失败，UI 必须重新读取，不能把它作为可安全重试的保存失败。接入播放 Registry 后再扩展 `blocked(waveformPlaying)`；接入 custom 语义化入口后再映射 `rejected`（如内容无效、重名、最少常用槽位无法保证）。
+对外返回统一的 `WaveformMutationOutcome`。当前已实现 `succeeded`、`failed` 与 `committedButUnpublished`：后者表示数据库已经提交、但读取刷新发布失败，UI 必须重新读取，不能把它作为可安全重试的保存失败。接入播放 Registry 后再扩展 `blocked(waveformPlaying)`；接入 custom 语义化入口后再映射 `rejected`（如内容无效、重名、最少常用槽位无法保证）。
 
 <br>
 <br>
@@ -1872,7 +1871,7 @@ ControllerCatalogInitializationResult
   输出：成功、带 code/phase/diagnostics 的失败，或 stale 结果
 
 waveformsProvider
-  输入：当前初始化结果、数据版本与 ControllerRepository
+  输入：当前初始化结果、读取刷新 revision 与 ControllerRepository
   输出：当前用户库全部 Waveform 的 AsyncValue 读取视图
 
 ControllerConfigurationReadRefresh
@@ -1916,7 +1915,7 @@ RemoteWaveformConfigNormalizer
 - ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
 - ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
 - FavoriteSlotConfigurationEditor：页面路由生命周期内的草稿状态与编辑命令适配器；不读写数据库、不请求网络，也不承载领域校验规则。
-- CustomWaveformEditor / customWaveformEditorProvider：页面路由生命周期内的 custom 波形草稿、候选组装与即时校验适配器及其 Riverpod 发布入口；它调用内容/集合 Validator，但不直接读写数据库、不查询播放 Notifier，也不自行生成 outbox 或数据版本。
+- CustomWaveformEditor / customWaveformEditorProvider：页面路由生命周期内的 custom 波形草稿、候选组装与即时校验适配器及其 Riverpod 发布入口；它调用内容/集合 Validator，但不直接读写数据库、不查询播放 Notifier，也不自行生成 outbox 或读取刷新。
 - RemoteWaveformConfigFetcher：只负责按频道请求、解码并完成传输层形状校验；不读取本地库、不比较快照、不暂存 pending 状态，也不应用云端配置。
 - RemoteWaveformConfigNormalizer：将 Fetcher DTO 关联到调用方提供的官方身份索引；不自行读库、不请求网络、不比较本地/远端 hash，也不写同步状态。
 
@@ -2763,7 +2762,7 @@ Future<void> applyAllInTransaction(
 ```text
 sealed ControllerCatalogInitializationResult
   ├─ ControllerCatalogInitializationSucceeded
-  │    authoritySource / authorityRevision / authorityHash / dataVersion
+  │    authoritySource / authorityRevision / authorityHash / readRefreshRevision
   ├─ ControllerCatalogInitializationFailed
   │    code / phase / immutable diagnostics
   └─ ControllerCatalogInitializationStale
@@ -2778,7 +2777,7 @@ ControllerCatalogInitializationFailureCode
   authorityUnavailable          // 无可用 Authority
   invalidAuthority              // Authority 元数据或目录内容非法
   configurationRepairFailed     // 控制器配置修复事务失败且已回滚
-  dataVersionPublicationFailed  // 事务已提交，仅内存数据版本发布失败
+  readRefreshPublicationFailed  // 事务已提交，仅内存读取刷新发布失败
   userStorageUnavailable        // 用户库打开、迁移、schema 或基础存储不可用
   unexpected                    // 未分类运行时异常
 
@@ -2787,15 +2786,15 @@ ControllerCatalogInitializationPhase
   resolvingAuthority
   validatingAuthority
   repairingConfiguration
-  publishingDataVersion
+  publishingReadRefresh
 ```
 
 **语义与边界**
 
-- `Succeeded` 是正常读取 `waveforms`、`favorite_slots` 的放行结果。`Failed(dataVersionPublicationFailed)` 明确表示事务已提交，读取 Provider 可重新从数据库取数以恢复页面；其余 Result 不得以“库中仍有旧行”为由绕过初始化直接查询 Repository。
+- `Succeeded` 是正常读取 `waveforms`、`favorite_slots` 的放行结果。`Failed(readRefreshPublicationFailed)` 明确表示事务已提交，读取 Provider 可重新从数据库取数以恢复页面；其余 Result 不得以“库中仍有旧行”为由绕过初始化直接查询 Repository。
 - `Failed` 的 `diagnostics` 为不可变原始诊断快照，供日志、错误上报和测试断言使用；页面只能根据 `code` 和恢复策略决定交互，不能解析异常文本。
 - `Stale` 表示 SessionLease 已失效或 storage epoch 已变化。它不属于用户可见失败，旧页面不得显示重试、重置或错误提示。
-- 恢复策略消费该契约，但不属于该模型：`authorityUnavailable`、`invalidAuthority` 对应仅重试；`configurationRepairFailed` 对应重试与二次确认后的重置；`dataVersionPublicationFailed` 对应失效读取并重读；`userStorageUnavailable`、`unexpected` 交给上层用户库恢复。
+- 恢复策略消费该契约，但不属于该模型：`authorityUnavailable`、`invalidAuthority` 对应仅重试；`configurationRepairFailed` 对应重试与二次确认后的重置；`readRefreshPublicationFailed` 对应失效读取并重读；`userStorageUnavailable`、`unexpected` 交给上层用户库恢复。
 - `ControllerCatalogInitializationReadBlocked` 只在读取 Provider 或远程常用配置同步的初始化前置条件未满足时抛出；它完整保留 Result，禁止调用方退回 Repository 直接查询。
 
 <br>
@@ -2819,7 +2818,7 @@ ControllerCatalogInitializationPhase
 | `Succeeded` / `Stale` | `none` |
 | `Failed(authorityUnavailable)` / `Failed(invalidAuthority)` | `retryOnly` |
 | `Failed(configurationRepairFailed)` | `retryAndReset` |
-| `Failed(dataVersionPublicationFailed)` | `refreshReadsOnly` |
+| `Failed(readRefreshPublicationFailed)` | `refreshReadsOnly` |
 | `Failed(userStorageUnavailable)` / `Failed(unexpected)` | `storageRecovery` |
 
 该策略不解析 `diagnostics` 文本，也不因 `Stale` 展示错误或恢复入口。

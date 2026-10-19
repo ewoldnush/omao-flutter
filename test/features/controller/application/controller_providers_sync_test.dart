@@ -35,7 +35,7 @@ const _initializationSucceeded = ControllerCatalogInitializationSucceeded(
   authoritySource: OfficialCatalogAuthoritySource.bundled,
   authorityRevision: 1,
   authorityHash: 'test-authority',
-  dataVersion: 0,
+  readRefreshRevision: 0,
 );
 
 void main() {
@@ -443,8 +443,8 @@ void main() {
       final committedButUnpublished = ControllerCatalogInitializationFailed(
         code:
             ControllerCatalogInitializationFailureCode
-                .dataVersionPublicationFailed,
-        phase: ControllerCatalogInitializationPhase.publishingDataVersion,
+                .readRefreshPublicationFailed,
+        phase: ControllerCatalogInitializationPhase.publishingReadRefresh,
       );
       final readableContainer = resources.providerContainer(
         overrides: [
@@ -546,7 +546,7 @@ void main() {
         ControllerCatalogInitializationFailed(
           code:
               ControllerCatalogInitializationFailureCode
-                  .dataVersionPublicationFailed,
+                  .readRefreshPublicationFailed,
           phase: phase,
         ),
       ),
@@ -682,12 +682,12 @@ void main() {
               (result) => result.code,
               'code',
               ControllerCatalogInitializationFailureCode
-                  .dataVersionPublicationFailed,
+                  .readRefreshPublicationFailed,
             )
             .having(
               (result) => result.phase,
               'phase',
-              ControllerCatalogInitializationPhase.publishingDataVersion,
+              ControllerCatalogInitializationPhase.publishingReadRefresh,
             ),
       );
 
@@ -715,13 +715,17 @@ void main() {
               'authorityHash',
               BundledOfficialWaveformCatalog.catalogHash,
             )
-            .having((result) => result.dataVersion, 'dataVersion', 1),
+            .having(
+              (result) => result.readRefreshRevision,
+              'readRefreshRevision',
+              1,
+            ),
       );
     },
   );
 
   test(
-    'controller.config.data-version.cloud-apply-refreshes-providers',
+    'controller.config.read-refresh.cloud-apply-refreshes-providers',
     () async {
       final observations = _observeConfigProviders(container);
       await observations.settle(container);
@@ -747,7 +751,7 @@ void main() {
       expect(
         container.read(controllerConfigurationReadRefreshProvider),
         1,
-        reason: '云端事务成功后必须发布一次配置数据版本变更',
+        reason: '云端事务成功后必须发布一次读取刷新变更',
       );
       observations.expectAllRecomputedAfter(before);
       expect(
@@ -761,7 +765,7 @@ void main() {
   );
 
   test(
-    'controller.config.data-version.cloud-apply-failure-does-not-refresh-providers',
+    'controller.config.read-refresh.cloud-apply-failure-does-not-refresh-providers',
     () async {
       final observations = _observeConfigProviders(container);
       await observations.settle(container);
@@ -780,7 +784,7 @@ void main() {
   );
 
   test(
-    'controller.config.data-version.local-edit-refreshes-providers',
+    'controller.config.read-refresh.local-edit-refreshes-providers',
     () async {
       final observations = _observeConfigProviders(container);
       await observations.settle(container);
@@ -814,7 +818,7 @@ void main() {
   );
 
   test(
-    'controller.config.data-version.failed-local-upload-does-not-refresh-providers',
+    'controller.config.read-refresh.failed-local-upload-does-not-refresh-providers',
     () async {
       final observations = _observeConfigProviders(container);
       await observations.settle(container);
@@ -833,7 +837,7 @@ void main() {
   );
 
   test(
-    'controller.config.data-version.legacy-sync-refreshes-only-on-success',
+    'controller.config.read-refresh.legacy-sync-refreshes-only-on-success',
     () async {
       final failureContainer = resources.providerContainer(
         overrides: [
@@ -1291,7 +1295,7 @@ void main() {
               repairCoordinator: ControllerConfigurationRepairCoordinator(
                 storage.db.controllerDao,
               ),
-              publishDataVersion: () {
+              publishReadRefresh: () {
                 final version = ref.read(
                   controllerConfigurationReadRefreshProvider.notifier,
                 );
@@ -1462,7 +1466,7 @@ Override _coordinatorOverride(
     repairCoordinator: ControllerConfigurationRepairCoordinator(
       storage.db.controllerDao,
     ),
-    publishDataVersion: () {
+    publishReadRefresh: () {
       if (failPublication) throw StateError('publication failed');
       return ref
           .read(controllerConfigurationReadRefreshProvider.notifier)

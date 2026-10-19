@@ -357,13 +357,13 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     if (result is! ControllerCatalogInitializationFailed ||
         result.code !=
             ControllerCatalogInitializationFailureCode
-                .dataVersionPublicationFailed) {
+                .readRefreshPublicationFailed) {
       _publicationRefreshScheduled = false;
     }
     if (result is! ControllerCatalogInitializationFailed ||
         result.code !=
             ControllerCatalogInitializationFailureCode
-                .dataVersionPublicationFailed ||
+                .readRefreshPublicationFailed ||
         _publicationRefreshScheduled) {
       return;
     }
@@ -470,7 +470,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
         result is ControllerCatalogInitializationFailed &&
             result.code ==
                 ControllerCatalogInitializationFailureCode
-                    .dataVersionPublicationFailed) {
+                    .readRefreshPublicationFailed) {
       return _buildWaveformReadContent(isConnected);
     }
     if (result is ControllerCatalogInitializationStale) {

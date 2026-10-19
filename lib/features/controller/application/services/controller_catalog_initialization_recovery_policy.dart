@@ -27,7 +27,7 @@ class ControllerCatalogInitializationRecoveryPolicy {
         ControllerCatalogInitializationRecoveryAction.retryAndReset,
       ControllerCatalogInitializationFailed(
         code: ControllerCatalogInitializationFailureCode
-            .dataVersionPublicationFailed,
+            .readRefreshPublicationFailed,
       ) =>
         ControllerCatalogInitializationRecoveryAction.refreshReadsOnly,
       ControllerCatalogInitializationFailed() =>

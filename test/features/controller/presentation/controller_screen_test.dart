@@ -444,7 +444,7 @@ void main() {
                         authorityRevision: 1,
                         authorityHash: 'read-failure-cancel',
                         repairSummary: _emptyRepairSummary(),
-                        dataVersion: 1,
+                        readRefreshRevision: 1,
                       ),
                 );
               }),
@@ -602,7 +602,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 1,
               authorityHash: 'read-failure-reset-success',
-              dataVersion: 1,
+              readRefreshRevision: 1,
             );
           }),
           waveformsProvider.overrideWith((ref) async {
@@ -624,7 +624,7 @@ void main() {
                         authorityRevision: 1,
                         authorityHash: 'read-failure-reset-success',
                         repairSummary: _emptyRepairSummary(),
-                        dataVersion: 2,
+                        readRefreshRevision: 2,
                       ),
                 );
               }),
@@ -730,7 +730,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 1,
               authorityHash: 'test-authority',
-              dataVersion: 0,
+              readRefreshRevision: 0,
             );
           }),
           waveformsProvider.overrideWith((ref) async => const [resetWaveform]),
@@ -949,8 +949,8 @@ void main() {
             return ControllerCatalogInitializationFailed(
               code:
                   ControllerCatalogInitializationFailureCode
-                      .dataVersionPublicationFailed,
-              phase: ControllerCatalogInitializationPhase.publishingDataVersion,
+                      .readRefreshPublicationFailed,
+              phase: ControllerCatalogInitializationPhase.publishingReadRefresh,
             );
           }),
           waveformsProvider.overrideWith((ref) async {
@@ -999,7 +999,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 1,
               authorityHash: 'read-retry',
-              dataVersion: 1,
+              readRefreshRevision: 1,
             );
           }),
           waveformsProvider.overrideWith((ref) async {
@@ -1109,7 +1109,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 2,
               authorityHash: 'reset-success',
-              dataVersion: 1,
+              readRefreshRevision: 1,
             );
           }),
         ],
@@ -1128,7 +1128,7 @@ void main() {
                         authorityRevision: 2,
                         authorityHash: 'reset-success',
                         repairSummary: _emptyRepairSummary(),
-                        dataVersion: 1,
+                        readRefreshRevision: 1,
                       ),
                 );
               }),
@@ -1200,7 +1200,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 2,
               authorityHash: 'reset-committed',
-              dataVersion: 0,
+              readRefreshRevision: 0,
             );
           }),
         ],
@@ -2215,7 +2215,7 @@ Override _catalogAlreadyInitializedOverride() =>
         authoritySource: OfficialCatalogAuthoritySource.bundled,
         authorityRevision: 1,
         authorityHash: 'test-authority',
-        dataVersion: 0,
+        readRefreshRevision: 0,
       ),
     );
 
@@ -2342,7 +2342,7 @@ class _RecordingResetCoordinator
            supportedCacheSchemaVersion: 1,
          ),
          snapshotValidator: const OfficialCatalogSnapshotValidator(),
-         publishDataVersion: () => 1,
+         publishReadRefresh: () => 1,
        );
 
   final FutureOr<ControllerConfigurationResetOutcome> Function(
