@@ -1691,7 +1691,7 @@ void main() {
       addTearDown(resources.dispose);
       final dataVersions = <int>[];
       container.listen<int>(
-        waveformConfigDataVersionProvider,
+        controllerConfigurationReadRefreshProvider,
         (_, next) => dataVersions.add(next),
         fireImmediately: true,
       );
@@ -1834,7 +1834,7 @@ void main() {
       addTearDown(resources.dispose);
       final dataVersions = <int>[];
       container.listen<int>(
-        waveformConfigDataVersionProvider,
+        controllerConfigurationReadRefreshProvider,
         (_, next) => dataVersions.add(next),
         fireImmediately: true,
       );
@@ -1941,7 +1941,7 @@ void main() {
       addTearDown(resources.dispose);
       final dataVersions = <int>[];
       container.listen<int>(
-        waveformConfigDataVersionProvider,
+        controllerConfigurationReadRefreshProvider,
         (_, next) => dataVersions.add(next),
         fireImmediately: true,
       );
@@ -2043,7 +2043,7 @@ void main() {
       addTearDown(resources.dispose);
       final dataVersions = <int>[];
       container.listen<int>(
-        waveformConfigDataVersionProvider,
+        controllerConfigurationReadRefreshProvider,
         (_, next) => dataVersions.add(next),
         fireImmediately: true,
       );

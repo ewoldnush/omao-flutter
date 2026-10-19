@@ -249,7 +249,7 @@
 | `controller.config.keep-local.discards-post-completion-after-account-switch` | 用户选择保留本地后 POST 迟到，账号切换使 lease 失效；不得完成/清除旧 outbox，结果标记为取消。 | Service + controllable fake API + `SessionLifecycle` | ✅ | 同上 |
 | `controller.config.keep-local.cancelled-keeps-pending-remote-and-is-silent` | 保留本地 POST 等待期间账号切换时，除 outbox 外，原待确认远端快照也必须保留；不得触发状态回调或被页面展示为同步失败。 | Service + controllable fake API + `SessionLifecycle` + callback spy | ✅ | 同上 |
 | `controller.config.local-edit.does-not-clear-remote-pending-after-account-switch` | 编辑开始时捕获的 lease 在保存完成前失效后，不得清理旧账号的待确认远端快照，也不得发布同步状态变更。 | Service + `SessionLifecycle` + 内存 Drift + callback spy | ✅ | 同上 |
-| `controller.config.local-edit.does-not-refresh-data-after-account-switch` | 编辑开始时捕获的 lease 在保存完成前失效后，不得递增控制器数据版本或刷新旧页面 Provider。 | Service + `SessionLifecycle` + callback spy | ✅ | 同上 |
+| `controller.config.local-edit.does-not-refresh-data-after-account-switch` | 编辑开始时捕获的 lease 在保存完成前失效后，不得发布 `ControllerConfigurationReadRefresh` 或刷新旧页面 Provider。 | Service + `SessionLifecycle` + callback spy | ✅ | 同上 |
 | `controller.config.upload.coalesces-latest-local-revision` | 同频道连续修改只保留最终 revision；旧请求迟到返回不得清除最新待上传状态 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `controller.config.upload.restores-pending-after-restart` | 重建 Repository/协调器后，持久化的本地出站快照与 revision 仍被读取，并在新会话启动时继续尝试上传 | Service + fake API + 两阶段内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.upload.retries-after-network-recovery` | 首次 POST 网络失败后保留队列；同一会话后续显式 flush 或下一会话启动在网络恢复后上传成功并清空队列 | Service + 可切换 fake API + 内存 Drift | ✅ | 同上 |
@@ -267,9 +267,13 @@
 | `controller.config.screen.account-switch-during-confirmation-preparation-is-silent` | 待处理远端快照/本地 guard 尚在读取时账号切换：旧读取即使随后完成，也不得再显示确认框、刷新旧页面或显示同步结果。 | Widget + 可控 Repository future + `SessionLifecycle` + Provider override | ✅ | 同上 |
 | `controller.config.screen.keep-local-cancelled-by-account-switch-is-silent` | 用户已点击“保留本地”、首个 POST 尚未返回时切换账号；进度框必须关闭且页面保留，不得显示成功/失败、刷新旧页面或继续上传另一频道。 | Widget + 可控 POST + `SessionLifecycle` + Provider override | ✅ | 同上 |
 | `controller.config.screen.partial-result-refreshes-success-only` | 两频道处理时一成功一失败：处理弹窗关闭后仅成功频道的数据版本刷新，失败频道保留出站队列，并展示明确的部分失败提示 | Widget + fake API + 内存 Drift | ✅ | 同上 |
-| `controller.config.data-version.cloud-apply-refreshes-providers` | 云端事务成功提交后递增配置数据版本，`waveforms`、全量/按频道常用槽 Provider 自动重新读取；事务失败时版本和读取结果不变 | Provider + 内存 Drift + provider listener | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
-| `controller.config.data-version.local-edit-refreshes-providers` | 常用槽编辑或自定义波形保存成功后递增配置数据版本，相关 Provider 刷新；上传失败不改变已提交卡片数据 | Provider + 内存 Drift + provider listener | ✅ | 同上 |
-| `controller.config.data-version.legacy-sync-refreshes-only-on-success` | 旧远端同步入口仅在至少一个频道实际同步成功时递增配置数据版本；双频道失败时不刷新 | Provider + fake API + 内存 Drift + provider listener | ✅ | 同上 |
+| `controller.config.data-version.cloud-apply-refreshes-providers` | 云端事务成功提交后发布 `ControllerConfigurationReadRefresh`，`waveforms`、全量/按频道常用槽 Provider 自动重新读取；事务失败时 revision 和读取结果不变 | Provider + 内存 Drift + provider listener | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
+| `controller.config.data-version.local-edit-refreshes-providers` | 常用槽编辑或自定义波形保存成功后发布 `ControllerConfigurationReadRefresh`，相关 Provider 刷新；上传失败不改变已提交卡片数据 | Provider + 内存 Drift + provider listener | ✅ | 同上 |
+| `controller.config.data-version.legacy-sync-refreshes-only-on-success` | 旧远端同步入口仅在至少一个频道实际同步成功时发布 `ControllerConfigurationReadRefresh`；双频道失败时不刷新 | Provider + fake API + 内存 Drift + provider listener | ✅ | 同上 |
+| `controller.configuration-read-refresh.starts-at-zero-and-publishes-monotonically` | `ControllerConfigurationReadRefresh` 在每个 ProviderContainer 内从 `0` 开始；每次显式的提交后发布都只递增一次并返回相同 revision。事务是否已提交由调用方边界测试保证，组件本身不伪造数据库事务状态。 | ProviderContainer + Notifier | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
+| `controller.configuration-read-refresh.notifies-listeners-once-per-publication` | 每次 `publishCommittedChange()` 必须恰好向订阅者发布一个连续 revision；初始订阅、连续两次发布的序列为 `[0, 1, 2]`，不得跳号或重复通知。 | ProviderContainer + provider listener | ✅ | 同上 |
+| `controller.configuration-read-refresh.is-isolated-per-provider-container` | 不同 ProviderContainer 的刷新 revision 彼此隔离；一个容器提交后另一个容器仍保持自己的初始 revision，避免跨会话/测试容器串扰。 | 两个 ProviderContainer + Notifier | ✅ | 同上 |
+| `controller.configuration-read-refresh.mutation-provider-publishes-after-changed-commit` | `waveformMutationCoordinatorProvider` 必须将实际发生频道变更的提交结果接到当前 Container 的 refresh notifier；Coordinator 成功返回后 revision 恰为 `1`。 | Provider override + Repository stub + Notifier | ✅ | 同上 |
 
 ### 备注：当前实现
 

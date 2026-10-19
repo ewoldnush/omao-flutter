@@ -18,10 +18,12 @@ import 'package:omao_app/features/controller/application/services/waveform_confi
 import 'package:omao_app/features/controller/data/bundled_official_waveform_catalog.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
+import 'package:omao_app/features/controller/domain/models/favorite_slot_configuration_commit.dart';
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_snapshot_validator.dart';
+import 'package:omao_app/features/controller/application/services/waveform_mutation_coordinator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/test_database.dart';
@@ -76,12 +78,91 @@ void main() {
           lifecycle: lifecycle,
           editingSession: editingSession,
           onConfigDataChanged: () {
-            container.read(waveformConfigDataVersionProvider.notifier).state++;
+            container
+                .read(controllerConfigurationReadRefreshProvider.notifier)
+                .publishCommittedChange();
           },
         );
   });
 
   tearDown(() => resources.dispose());
+
+  test(
+    'controller.configuration-read-refresh.starts-at-zero-and-publishes-monotonically',
+    () {
+      final refresh = container.read(
+        controllerConfigurationReadRefreshProvider.notifier,
+      );
+
+      expect(container.read(controllerConfigurationReadRefreshProvider), 0);
+      expect(refresh.publishCommittedChange(), 1);
+      expect(container.read(controllerConfigurationReadRefreshProvider), 1);
+      expect(refresh.publishCommittedChange(), 2);
+      expect(container.read(controllerConfigurationReadRefreshProvider), 2);
+    },
+  );
+
+  test(
+    'controller.configuration-read-refresh.notifies-listeners-once-per-publication',
+    () {
+      final observedRevisions = <int>[];
+      final subscription = container.listen<int>(
+        controllerConfigurationReadRefreshProvider,
+        (_, next) => observedRevisions.add(next),
+        fireImmediately: true,
+      );
+      addTearDown(subscription.close);
+
+      final refresh = container.read(
+        controllerConfigurationReadRefreshProvider.notifier,
+      );
+      refresh.publishCommittedChange();
+      refresh.publishCommittedChange();
+
+      expect(observedRevisions, [0, 1, 2]);
+    },
+  );
+
+  test(
+    'controller.configuration-read-refresh.is-isolated-per-provider-container',
+    () {
+      final first = ProviderContainer();
+      final second = ProviderContainer();
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+
+      first
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+
+      expect(first.read(controllerConfigurationReadRefreshProvider), 1);
+      expect(second.read(controllerConfigurationReadRefreshProvider), 0);
+    },
+  );
+
+  test(
+    'controller.configuration-read-refresh.mutation-provider-publishes-after-changed-commit',
+    () async {
+      final mutationRepository = _ChangedCommitRepository(database);
+      final mutationContainer = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(mutationRepository),
+        ],
+      );
+
+      final outcome = await mutationContainer
+          .read(waveformMutationCoordinatorProvider)
+          .commitFavoriteSlotConfiguration(
+            FavoriteSlotConfigurationCommitRequest(plansByChannel: const {}),
+          );
+
+      expect(outcome, isA<WaveformMutationSucceeded>());
+      expect(
+        mutationContainer.read(controllerConfigurationReadRefreshProvider),
+        1,
+      );
+    },
+  );
 
   test(
     'controller.catalog-init.clears-cross-channel-official-history',
@@ -156,7 +237,10 @@ void main() {
             .valueOrNull,
         isA<ControllerCatalogInitializationSucceeded>(),
       );
-      expect(production.container.read(waveformConfigDataVersionProvider), 1);
+      expect(
+        production.container.read(controllerConfigurationReadRefreshProvider),
+        1,
+      );
     },
   );
 
@@ -653,7 +737,7 @@ void main() {
       final result = await coordinator.useLatestCloud([WaveformChannel.swing]);
       expect(result.failed, isEmpty);
       expect(
-        container.read(waveformConfigDataVersionProvider),
+        container.read(controllerConfigurationReadRefreshProvider),
         0,
         reason: '协调器不得在处理中的逐通道事务后提前刷新页面数据',
       );
@@ -661,7 +745,7 @@ void main() {
 
       await observations.settle(container);
       expect(
-        container.read(waveformConfigDataVersionProvider),
+        container.read(controllerConfigurationReadRefreshProvider),
         1,
         reason: '云端事务成功后必须发布一次配置数据版本变更',
       );
@@ -689,7 +773,7 @@ void main() {
 
       expect(result.succeeded, isEmpty);
       expect(result.failed.keys, [WaveformChannel.swing]);
-      expect(container.read(waveformConfigDataVersionProvider), 0);
+      expect(container.read(controllerConfigurationReadRefreshProvider), 0);
       await observations.settle(container);
       observations.expectNoRecomputeAfter(before);
     },
@@ -723,7 +807,7 @@ void main() {
       ).notifyLocalConfigDataChanged(editLease: lifecycle.activeLease);
 
       await observations.settle(container);
-      expect(container.read(waveformConfigDataVersionProvider), 1);
+      expect(container.read(controllerConfigurationReadRefreshProvider), 1);
       observations.expectAllRecomputedAfter(before);
       expect(observations.vibrationSlots.last.valueOrNull, isNotEmpty);
     },
@@ -742,7 +826,7 @@ void main() {
 
       expect(result.succeeded, isEmpty);
       expect(result.failed.keys, [WaveformChannel.swing]);
-      expect(container.read(waveformConfigDataVersionProvider), 0);
+      expect(container.read(controllerConfigurationReadRefreshProvider), 0);
       await observations.settle(container);
       observations.expectNoRecomputeAfter(before);
     },
@@ -765,7 +849,10 @@ void main() {
       final beforeFailure = failedObservations.completedCounts;
       expect(await failureContainer.read(_legacySyncProvider), isFalse);
       await failedObservations.settle(failureContainer);
-      expect(failureContainer.read(waveformConfigDataVersionProvider), 0);
+      expect(
+        failureContainer.read(controllerConfigurationReadRefreshProvider),
+        0,
+      );
       failedObservations.expectNoRecomputeAfter(beforeFailure);
 
       final successContainer = resources.providerContainer(
@@ -787,7 +874,10 @@ void main() {
       final beforeSuccess = successObservations.completedCounts;
       expect(await successContainer.read(_legacySyncProvider), isTrue);
       await successObservations.settle(successContainer);
-      expect(successContainer.read(waveformConfigDataVersionProvider), 1);
+      expect(
+        successContainer.read(controllerConfigurationReadRefreshProvider),
+        1,
+      );
       successObservations.expectAllRecomputedAfter(beforeSuccess);
     },
   );
@@ -898,7 +988,10 @@ void main() {
       );
       expect(slots, hasLength(_bundledDefaultSlotCount));
       expect(state!.source, 'bundled');
-      expect(productionContainer.read(waveformConfigDataVersionProvider), 1);
+      expect(
+        productionContainer.read(controllerConfigurationReadRefreshProvider),
+        1,
+      );
       expect(
         productionContainer.read(controllerCatalogInitializationProvider),
         isA<AsyncData<ControllerCatalogInitializationResult>>().having(
@@ -992,7 +1085,10 @@ void main() {
         await production.storage.db.controllerDao.getAllFavoriteSlots(),
         hasLength(_bundledDefaultSlotCount),
       );
-      expect(production.container.read(waveformConfigDataVersionProvider), 1);
+      expect(
+        production.container.read(controllerConfigurationReadRefreshProvider),
+        1,
+      );
     },
   );
 
@@ -1025,7 +1121,10 @@ void main() {
         await production.storage.db.controllerDao.getOfficialCatalogState(),
         isNull,
       );
-      expect(production.container.read(waveformConfigDataVersionProvider), 0);
+      expect(
+        production.container.read(controllerConfigurationReadRefreshProvider),
+        0,
+      );
     },
   );
 
@@ -1064,7 +1163,10 @@ void main() {
         await production.storage.db.controllerDao.getAllFavoriteSlots(),
         hasLength(_bundledDefaultSlotCount),
       );
-      expect(production.container.read(waveformConfigDataVersionProvider), 1);
+      expect(
+        production.container.read(controllerConfigurationReadRefreshProvider),
+        1,
+      );
     },
   );
 
@@ -1108,7 +1210,10 @@ void main() {
         await production.storage.db.controllerDao.getAllFavoriteSlots(),
         hasLength(_bundledDefaultSlotCount),
       );
-      expect(production.container.read(waveformConfigDataVersionProvider), 1);
+      expect(
+        production.container.read(controllerConfigurationReadRefreshProvider),
+        1,
+      );
     },
   );
 
@@ -1157,7 +1262,10 @@ void main() {
               .toList(),
         ),
       );
-      expect(production.container.read(waveformConfigDataVersionProvider), 1);
+      expect(
+        production.container.read(controllerConfigurationReadRefreshProvider),
+        1,
+      );
     },
   );
 
@@ -1185,10 +1293,9 @@ void main() {
               ),
               publishDataVersion: () {
                 final version = ref.read(
-                  waveformConfigDataVersionProvider.notifier,
+                  controllerConfigurationReadRefreshProvider.notifier,
                 );
-                version.state += 1;
-                return version.state;
+                return version.publishCommittedChange();
               },
             );
           }),
@@ -1213,7 +1320,10 @@ void main() {
       );
       resolver.release.complete();
       expect(await initializing, isA<ControllerCatalogInitializationStale>());
-      expect(productionContainer.read(waveformConfigDataVersionProvider), 0);
+      expect(
+        productionContainer.read(controllerConfigurationReadRefreshProvider),
+        0,
+      );
       lifecycle.completeTermination(termination);
       await storageNotifier.switchUser('next-user');
       lifecycle.beginSession(
@@ -1354,9 +1464,9 @@ Override _coordinatorOverride(
     ),
     publishDataVersion: () {
       if (failPublication) throw StateError('publication failed');
-      final version = ref.read(waveformConfigDataVersionProvider.notifier);
-      version.state += 1;
-      return version.state;
+      return ref
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
     },
   );
 });
@@ -1507,6 +1617,18 @@ class _ConfigProviderObservations {
 _ConfigProviderObservations _observeConfigProviders(
   ProviderContainer container,
 ) => _ConfigProviderObservations(container);
+
+class _ChangedCommitRepository extends ControllerRepositoryImpl {
+  _ChangedCommitRepository(TestDatabase database)
+    : super(database.db.controllerDao, database.db.userDao);
+
+  @override
+  Future<FavoriteSlotConfigurationCommitResult> commitFavoriteSlotConfiguration(
+    FavoriteSlotConfigurationCommitRequest request,
+  ) async => FavoriteSlotConfigurationCommitResult(
+    changedChannels: {WaveformChannel.swing},
+  );
+}
 
 class _ConfigApiClient extends ApiClient {
   _ConfigApiClient({

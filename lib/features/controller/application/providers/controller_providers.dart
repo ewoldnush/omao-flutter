@@ -67,7 +67,9 @@ final waveformConfigSyncCoordinatorProvider =
           ref.read(waveformConfigSyncVersionProvider.notifier).state++;
         },
         onConfigDataChanged: () {
-          ref.read(waveformConfigDataVersionProvider.notifier).state++;
+          ref
+              .read(controllerConfigurationReadRefreshProvider.notifier)
+              .publishCommittedChange();
         },
       );
     });
@@ -81,10 +83,24 @@ final networkAvailabilityServiceProvider = Provider<NetworkAvailabilityService>(
 /// the screen has already been displayed.
 final waveformConfigSyncVersionProvider = StateProvider<int>((ref) => 0);
 
-/// Changes only after local waveform data or favorite slots have committed.
-/// Data providers below depend on it, so every write entry point refreshes the
-/// same set of cards without presentation code having to know that set.
-final waveformConfigDataVersionProvider = StateProvider<int>((ref) => 0);
+/// Broadcasts a committed controller-configuration change to local read
+/// providers. This is deliberately only an in-memory invalidation revision:
+/// it is neither a database version nor a remote synchronization revision.
+///
+/// Call [publishCommittedChange] only after the database transaction has
+/// returned successfully. Transaction rollback, validation rejection and
+/// in-memory draft changes must not publish a new revision.
+class ControllerConfigurationReadRefresh extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  int publishCommittedChange() => state = state + 1;
+}
+
+final controllerConfigurationReadRefreshProvider =
+    NotifierProvider<ControllerConfigurationReadRefresh, int>(
+      ControllerConfigurationReadRefresh.new,
+    );
 
 /// UI mutation boundary for controller configuration writes. Playback leases
 /// will be introduced by [WaveformMutationCoordinator] separately; this
@@ -94,8 +110,9 @@ final waveformMutationCoordinatorProvider =
       return WaveformMutationCoordinator(
         repository: ref.watch(controllerRepositoryProvider),
         publishDataVersion: () {
-          final version = ref.read(waveformConfigDataVersionProvider.notifier);
-          return ++version.state;
+          return ref
+              .read(controllerConfigurationReadRefreshProvider.notifier)
+              .publishCommittedChange();
         },
       );
     });
@@ -157,9 +174,9 @@ final controllerCatalogInitializationCoordinatorProvider =
           storage.db.controllerDao,
         ),
         publishDataVersion: () {
-          final version = ref.read(waveformConfigDataVersionProvider.notifier);
-          version.state += 1;
-          return version.state;
+          return ref
+              .read(controllerConfigurationReadRefreshProvider.notifier)
+              .publishCommittedChange();
         },
       );
     });
@@ -182,9 +199,9 @@ final controllerConfigurationResetCoordinatorProvider =
           storage.db.controllerDao,
         ),
         publishDataVersion: () {
-          final version = ref.read(waveformConfigDataVersionProvider.notifier);
-          version.state += 1;
-          return version.state;
+          return ref
+              .read(controllerConfigurationReadRefreshProvider.notifier)
+              .publishCommittedChange();
         },
       );
     });
@@ -438,7 +455,7 @@ final controllerSyncPresentationGateProvider =
 
 @riverpod
 Future<List<Waveform>> waveforms(Ref ref) async {
-  ref.watch(waveformConfigDataVersionProvider);
+  ref.watch(controllerConfigurationReadRefreshProvider);
   final initialization = await ref.watch(
     controllerCatalogInitializationProvider.future,
   );
@@ -487,7 +504,9 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
   ]);
 
   if (anyChannelSynced) {
-    ref.read(waveformConfigDataVersionProvider.notifier).state++;
+    ref
+        .read(controllerConfigurationReadRefreshProvider.notifier)
+        .publishCommittedChange();
   }
 
   return anyChannelSynced;
@@ -495,7 +514,7 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
 
 @riverpod
 Future<List<domain.FavoriteSlot>> favoriteSlots(Ref ref) async {
-  ref.watch(waveformConfigDataVersionProvider);
+  ref.watch(controllerConfigurationReadRefreshProvider);
   final initialization = await ref.watch(
     controllerCatalogInitializationProvider.future,
   );
@@ -508,7 +527,7 @@ Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
   Ref ref,
   WaveformChannel channel,
 ) async {
-  ref.watch(waveformConfigDataVersionProvider);
+  ref.watch(controllerConfigurationReadRefreshProvider);
   final initialization = await ref.watch(
     controllerCatalogInitializationProvider.future,
   );
