@@ -25,6 +25,7 @@ import 'package:omao_app/features/resonance/application/providers/player_provide
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
+import 'package:omao_app/features/story/application/services/story_control_lease_coordinator.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
@@ -150,6 +151,73 @@ void main() {
       );
     },
   );
+
+  testWidgets('story.control.return.restores-controller-output', (
+    tester,
+  ) async {
+    final mode = harness.mode;
+    final coordinator = StoryControlLeaseCoordinator(
+      sessionLifecycle: harness.lifecycle,
+      enterStoryControl: mode.enterStoryControl,
+      exitStoryControl: mode.exitStoryControl,
+    );
+    addTearDown(coordinator.dispose);
+
+    final lease = await coordinator.acquire();
+    expect(lease, isNotNull);
+    expect(
+      harness.container.read(signalModeNotifierProvider),
+      SignalMode.story,
+    );
+    expect(harness.arbitrator.exclusiveSource, SignalSource.story);
+
+    // This is the same durable release invoked by Unity requestExit. The
+    // controller must be able to acquire normal preset ownership afterwards,
+    // rather than merely showing a changed strength in Flutter state.
+    expect(
+      await coordinator.releaseCurrent(reason: 'unity-request-exit'),
+      isTrue,
+    );
+    expect(harness.arbitrator.exclusiveSource, isNull);
+    expect(harness.arbitrator.authorizedSource, isNull);
+
+    final controller = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
+    controller.selectSwingWaveform(
+      const Waveform(
+        id: 901,
+        name: '剧情返回后的摇摆',
+        channel: WaveformChannel.swing,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
+      ),
+    );
+    expect(mode.setPresetSwingIntensity(66), isTrue);
+    expect(
+      harness.container.read(signalModeNotifierProvider),
+      SignalMode.preset,
+    );
+    expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+
+    // The player and sender have independent periodic timers. Advancing two
+    // intervals proves that a non-zero preset leaves Flutter through the
+    // session-aware transport, not just that UI state changed.
+    await tester.pump(BleSignalSender.sendInterval * 2);
+
+    expect(
+      harness.manager.payloads,
+      contains(
+        predicate<Uint8List>(
+          (payload) =>
+              payload.length >= 2 && (payload[0] > 0 || payload[1] > 0),
+        ),
+      ),
+    );
+    // The harness intentionally uses periodic production timers. Stop them
+    // within the widget test rather than relying on asynchronous tearDown.
+    harness.player.stop();
+    harness.arbitrator.sender.stop();
+  });
 
   test('signal.mode.audio-playback-only-controls-sync-mode', () async {
     final mode = harness.mode;
@@ -529,6 +597,8 @@ class _SignalModeHarness {
   SignalModeNotifier get mode =>
       container.read(signalModeNotifierProvider.notifier);
 
+  SessionLifecycle get lifecycle => container.read(sessionLifecycleProvider);
+
   _TestPlayerStateNotifier get playerState =>
       container.read(playerStateNotifierProvider.notifier)
           as _TestPlayerStateNotifier;
@@ -596,6 +666,7 @@ class _MutableControllerConnectionFlow
 
 class _TestBleConnectionManager extends BleConnectionManager {
   final _states = StreamController<BleConnectionState>.broadcast();
+  final payloads = <Uint8List>[];
 
   @override
   bool get isConnected => true;
@@ -612,7 +683,17 @@ class _TestBleConnectionManager extends BleConnectionManager {
   Future<bool> writePayload(
     Uint8List payload, {
     bool isSafetyStop = false,
-  }) async => true;
+  }) async {
+    payloads.add(Uint8List.fromList(payload));
+    return true;
+  }
+
+  @override
+  Future<bool> writePayloadForSession(
+    Uint8List payload, {
+    required int sessionGeneration,
+    bool isSafetyStop = false,
+  }) => writePayload(payload, isSafetyStop: isSafetyStop);
 
   @override
   void dispose() {
