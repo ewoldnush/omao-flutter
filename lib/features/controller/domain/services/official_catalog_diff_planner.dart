@@ -1,6 +1,11 @@
 import '../models/favorite_slot.dart';
 import '../models/waveform.dart';
+import 'favorite_slot_remap_candidate.dart';
 import 'official_identity_classifier.dart';
+import 'waveform_duplicate_resolution_planner.dart';
+import 'waveform_duplicate_survivor_selector.dart';
+
+export 'favorite_slot_remap_candidate.dart';
 
 /// A local waveform together with the identity decided by
 /// [OfficialIdentityClassifier].
@@ -24,23 +29,6 @@ class OfficialCatalogUpdate {
 
   final int waveformId;
   final Waveform authorityWaveform;
-}
-
-/// A slot reference that can be redirected after the waveform writes finish.
-///
-/// [targetWaveformKey] is stable across the transaction. In particular, it
-/// also works when the target is an [CatalogRepairPlan.insertOfficial] row and
-/// therefore has no database id yet.
-class FavoriteSlotRemapCandidate {
-  const FavoriteSlotRemapCandidate({
-    required this.sourceWaveformId,
-    required this.targetWaveformKey,
-    required this.channel,
-  });
-
-  final int sourceWaveformId;
-  final String targetWaveformKey;
-  final WaveformChannel channel;
 }
 
 enum OfficialCatalogDiagnosticKind {
@@ -104,7 +92,16 @@ class CatalogRepairPlan {
 
 /// Produces an official-catalog repair plan without reading or writing storage.
 class OfficialCatalogDiffPlanner {
-  const OfficialCatalogDiffPlanner();
+  const OfficialCatalogDiffPlanner({
+    WaveformDuplicateSurvivorSelector survivorSelector =
+        const WaveformDuplicateSurvivorSelector(),
+    WaveformDuplicateResolutionPlanner duplicateResolutionPlanner =
+        const WaveformDuplicateResolutionPlanner(),
+  }) : _survivorSelector = survivorSelector,
+       _duplicateResolutionPlanner = duplicateResolutionPlanner;
+
+  final WaveformDuplicateSurvivorSelector _survivorSelector;
+  final WaveformDuplicateResolutionPlanner _duplicateResolutionPlanner;
 
   CatalogRepairPlan plan({
     required Iterable<Waveform> authority,
@@ -113,8 +110,9 @@ class OfficialCatalogDiffPlanner {
   }) {
     final authorityByKey = _indexAuthority(authority);
     final rows = List<OfficialCatalogLocalRow>.unmodifiable(localRows);
+    final slots = List<FavoriteSlot>.unmodifiable(favoriteSlots);
     final slotsByWaveformId = <int, List<FavoriteSlot>>{};
-    for (final slot in favoriteSlots) {
+    for (final slot in slots) {
       slotsByWaveformId.putIfAbsent(slot.waveformId, () => []).add(slot);
     }
 
@@ -175,12 +173,33 @@ class OfficialCatalogDiffPlanner {
     for (final entry in authorityByKey.entries) {
       final authorityWaveform = entry.value;
       final candidates = candidatesByKey.remove(entry.key) ?? const [];
-      final sameChannel =
-          candidates
-              .where((row) => row.waveform.channel == authorityWaveform.channel)
-              .toList()
-            ..sort(_compareSurvivorCandidates(authorityWaveform));
-      final survivor = sameChannel.isEmpty ? null : sameChannel.first;
+      final sameChannel = candidates
+          .where((row) => row.waveform.channel == authorityWaveform.channel)
+          .toList(growable: false);
+      final survivorSelection =
+          sameChannel.isEmpty
+              ? null
+              : _survivorSelector.select(
+                WaveformDuplicateSurvivorSelectionRequest(
+                  conflictKind: WaveformDuplicateConflictKind.officialKey,
+                  channel: authorityWaveform.channel,
+                  candidates: sameChannel.map(
+                    (row) => WaveformDuplicateCandidate(
+                      waveform: row.waveform,
+                      priority:
+                          _contentEquals(row.waveform, authorityWaveform)
+                              ? WaveformDuplicateCandidatePriority.preferred
+                              : WaveformDuplicateCandidatePriority.normal,
+                    ),
+                  ),
+                ),
+              );
+      final survivor =
+          survivorSelection == null
+              ? null
+              : sameChannel.singleWhere(
+                (row) => row.waveform.id == survivorSelection.survivorId,
+              );
 
       if (survivor == null) {
         inserts.add(authorityWaveform);
@@ -190,10 +209,27 @@ class OfficialCatalogDiffPlanner {
             officialKey: entry.key,
           ),
         );
+        _planDuplicateCleanup(
+          survivorSelection: WaveformDuplicateSurvivorSelection(
+            survivorId: null,
+            survivorWaveformKey: authorityWaveform.waveformKey.trim(),
+            discardedIds: candidates.map((candidate) => candidate.waveform.id),
+            reason: WaveformDuplicateSurvivorReason.authorityConfirmedOfficial,
+          ),
+          target: authorityWaveform.copyWith(id: -1),
+          discardedRows: candidates,
+          slots: slots,
+          deleteWaveformIds: deletes,
+          deleteFavoriteSlotById: deleteSlots,
+          remapCandidates: remaps,
+        );
         for (final candidate in candidates) {
-          deleteRow(
-            candidate,
-            reason: OfficialCatalogDiagnosticKind.deletedWrongChannel,
+          diagnostics.add(
+            OfficialCatalogDiagnostic(
+              kind: OfficialCatalogDiagnosticKind.deletedWrongChannel,
+              waveformId: candidate.waveform.id,
+              officialKey: candidate.identity.authorityOfficialKey,
+            ),
           );
         }
         continue;
@@ -227,15 +263,33 @@ class OfficialCatalogDiffPlanner {
           ),
         );
       }
-      for (final candidate in candidates) {
-        if (identical(candidate, survivor)) continue;
-        deleteRow(
-          candidate,
-          reason:
-              candidate.waveform.channel == authorityWaveform.channel
-                  ? OfficialCatalogDiagnosticKind.deletedDuplicate
-                  : OfficialCatalogDiagnosticKind.deletedWrongChannel,
-          remapTarget: authorityWaveform,
+      final discardedRows = candidates
+          .where((candidate) => candidate.waveform.id != survivor.waveform.id)
+          .toList(growable: false);
+      _planDuplicateCleanup(
+        survivorSelection: WaveformDuplicateSurvivorSelection(
+          survivorId: survivor.waveform.id,
+          survivorWaveformKey: authorityWaveform.waveformKey.trim(),
+          discardedIds: discardedRows.map((candidate) => candidate.waveform.id),
+          reason: survivorSelection!.reason,
+        ),
+        target: authorityWaveform.copyWith(id: survivor.waveform.id),
+        discardedRows: discardedRows,
+        slots: slots,
+        deleteWaveformIds: deletes,
+        deleteFavoriteSlotById: deleteSlots,
+        remapCandidates: remaps,
+      );
+      for (final candidate in discardedRows) {
+        diagnostics.add(
+          OfficialCatalogDiagnostic(
+            kind:
+                candidate.waveform.channel == authorityWaveform.channel
+                    ? OfficialCatalogDiagnosticKind.deletedDuplicate
+                    : OfficialCatalogDiagnosticKind.deletedWrongChannel,
+            waveformId: candidate.waveform.id,
+            officialKey: candidate.identity.authorityOfficialKey,
+          ),
         );
       }
     }
@@ -284,23 +338,31 @@ class OfficialCatalogDiffPlanner {
     return Map.unmodifiable(indexed);
   }
 
-  Comparator<OfficialCatalogLocalRow> _compareSurvivorCandidates(
-    Waveform authority,
-  ) => (left, right) {
-    final leftMatches = _contentEquals(left.waveform, authority);
-    final rightMatches = _contentEquals(right.waveform, authority);
-    if (leftMatches != rightMatches) return leftMatches ? -1 : 1;
-    final leftUpdated = left.waveform.updatedAt;
-    final rightUpdated = right.waveform.updatedAt;
-    final updatedCompare = switch ((leftUpdated, rightUpdated)) {
-      (final DateTime left, final DateTime right) => right.compareTo(left),
-      (null, null) => 0,
-      (null, _) => 1,
-      (_, null) => -1,
-    };
-    if (updatedCompare != 0) return updatedCompare;
-    return right.waveform.id.compareTo(left.waveform.id);
-  };
+  void _planDuplicateCleanup({
+    required WaveformDuplicateSurvivorSelection survivorSelection,
+    required Waveform target,
+    required Iterable<OfficialCatalogLocalRow> discardedRows,
+    required Iterable<FavoriteSlot> slots,
+    required Set<int> deleteWaveformIds,
+    required Set<int> deleteFavoriteSlotById,
+    required List<FavoriteSlotRemapCandidate> remapCandidates,
+  }) {
+    final discarded = List<OfficialCatalogLocalRow>.of(discardedRows);
+    if (discarded.isEmpty) return;
+    final resolution = _duplicateResolutionPlanner.plan(
+      WaveformDuplicateResolutionRequest(
+        selection: survivorSelection,
+        survivor: target,
+        discarded: discarded.map((row) => row.waveform),
+        favoriteSlots: slots,
+      ),
+    );
+    deleteWaveformIds.addAll(resolution.deleteWaveformIds);
+    deleteFavoriteSlotById.addAll(
+      resolution.invalidateFavoriteSlotByWaveformId,
+    );
+    remapCandidates.addAll(resolution.remapCandidates);
+  }
 
   bool _contentEquals(Waveform local, Waveform authority) =>
       local.waveformKey == authority.waveformKey &&

@@ -21,6 +21,9 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
+import '../../application/models/controller_catalog_initialization_result.dart';
+import '../../application/services/controller_catalog_initialization_recovery_policy.dart';
+import '../../application/services/controller_configuration_reset_coordinator.dart';
 import '../../application/services/controller_sync_presentation_gate.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
@@ -62,6 +65,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   late final StreamSubscription<SessionSnapshot> _sessionSubscription;
   Timer? _connectRequiredToastTimer;
   late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
+  bool _hasRetriedConfigurationRepair = false;
+  bool _hasRetriedWaveformRead = false;
+  bool _publicationRefreshScheduled = false;
 
   @override
   void initState() {
@@ -76,6 +82,11 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     _editingSession.addListener(_onEditingSessionChanged);
     _backgroundControlNotifier = ref.read(
       backgroundDeviceControlProvider.notifier,
+    );
+    ref.listenManual<AsyncValue<ControllerCatalogInitializationResult>>(
+      controllerCatalogInitializationProvider,
+      (_, next) => _handleCatalogInitializationStateChanged(next),
+      fireImmediately: true,
     );
     // 每次进入控制页都关闭开关与悬浮框，需重新打开才能后台控制。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -318,8 +329,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     // Do not re-run healthy catalog work when entering or returning to this
     // page. A known historical-data conflict is retried only after its
     // per-storage backoff window has elapsed.
-    if (ref.read(controllerCatalogInitializationProvider).valueOrNull !=
-        ControllerCatalogInitializationResult.failed) {
+    if (ref.read(controllerCatalogInitializationProvider).valueOrNull
+        is! ControllerCatalogInitializationFailed) {
       return;
     }
     final storageEpoch = ref.read(userStorageEpochProvider);
@@ -329,6 +340,38 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       return;
     }
     ref.invalidate(controllerCatalogInitializationProvider);
+  }
+
+  void _handleCatalogInitializationStateChanged(
+    AsyncValue<ControllerCatalogInitializationResult> state,
+  ) {
+    final result = state.valueOrNull;
+    if (result is ControllerCatalogInitializationSucceeded ||
+        result is ControllerCatalogInitializationStale ||
+        result is ControllerCatalogInitializationFailed &&
+            result.code !=
+                ControllerCatalogInitializationFailureCode
+                    .configurationRepairFailed) {
+      _hasRetriedConfigurationRepair = false;
+    }
+    if (result is! ControllerCatalogInitializationFailed ||
+        result.code !=
+            ControllerCatalogInitializationFailureCode
+                .dataVersionPublicationFailed) {
+      _publicationRefreshScheduled = false;
+    }
+    if (result is! ControllerCatalogInitializationFailed ||
+        result.code !=
+            ControllerCatalogInitializationFailureCode
+                .dataVersionPublicationFailed ||
+        _publicationRefreshScheduled) {
+      return;
+    }
+    _publicationRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _refreshWaveformReads();
+    });
   }
 
   Future<void> _handleAppResumed() async {
@@ -375,7 +418,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                     title: '控制',
                     backStyle: OmaoBackStyle.white,
                     foregroundColor: Colors.white,
-                    titleTextStyle: TextStyle(
+                    titleTextStyle: const TextStyle(
                       color: Colors.white,
                       fontSize: 18,
                       fontWeight: FontWeight.w500,
@@ -407,31 +450,132 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   }
 
   Widget _buildWaveformContent(bool isConnected) {
+    final initialization = ref.watch(controllerCatalogInitializationProvider);
+    return initialization.when(
+      loading: () => const Center(),
+      error: (_, __) => _buildStorageRecoveryFailure(),
+      data:
+          (result) => _buildInitializedWaveformContent(
+            result: result,
+            isConnected: isConnected,
+          ),
+    );
+  }
+
+  Widget _buildInitializedWaveformContent({
+    required ControllerCatalogInitializationResult result,
+    required bool isConnected,
+  }) {
+    if (result is ControllerCatalogInitializationSucceeded ||
+        result is ControllerCatalogInitializationFailed &&
+            result.code ==
+                ControllerCatalogInitializationFailureCode
+                    .dataVersionPublicationFailed) {
+      return _buildWaveformReadContent(isConnected);
+    }
+    if (result is ControllerCatalogInitializationStale) {
+      return const Center();
+    }
+    final failure = result as ControllerCatalogInitializationFailed;
+    return switch (const ControllerCatalogInitializationRecoveryPolicy()
+        .actionFor(failure)) {
+      ControllerCatalogInitializationRecoveryAction.retryOnly =>
+        _buildWaveformLoadFailure(
+          message: '控制器官方目录暂不可用',
+          retryLabel: '重试',
+          onRetry: _retryCatalogInitialization,
+        ),
+      ControllerCatalogInitializationRecoveryAction.retryAndReset =>
+        _buildWaveformLoadFailure(
+          message: '控制器配置修复失败',
+          retryLabel: '重试',
+          onRetry: _retryCatalogInitialization,
+          showReset: _hasRetriedConfigurationRepair,
+        ),
+      ControllerCatalogInitializationRecoveryAction.storageRecovery =>
+        _buildStorageRecoveryFailure(),
+      ControllerCatalogInitializationRecoveryAction.none ||
+      ControllerCatalogInitializationRecoveryAction
+          .refreshReadsOnly => const Center(),
+    };
+  }
+
+  Widget _buildWaveformReadContent(bool isConnected) {
     final uiState = ref.watch(controllerStateNotifierProvider);
     final favoriteSlotsAsync = ref.watch(favoriteSlotsProvider);
     final waveformsAsync = ref.watch(waveformsProvider);
     return favoriteSlotsAsync.when(
       data:
           (slots) => waveformsAsync.when(
-            data:
-                (waveforms) => _buildControlContent(
-                  slots,
-                  waveforms,
-                  uiState,
-                  isConnected,
-                ),
+            data: (waveforms) {
+              _clearWaveformReadFailureRecoveryAfterSuccess();
+              return _buildControlContent(
+                slots,
+                waveforms,
+                uiState,
+                isConnected,
+              );
+            },
             loading: () => const Center(),
-            error: (error, _) => _buildWaveformLoadFailure(),
+            error:
+                (error, _) => _buildWaveformLoadFailure(
+                  onRetry: _retryWaveformReads,
+                  retryLabel: '重新加载',
+                  showReset: _hasRetriedWaveformRead,
+                ),
           ),
       loading: () => const Center(),
-      error: (error, _) => _buildWaveformLoadFailure(),
+      error:
+          (error, _) => _buildWaveformLoadFailure(
+            onRetry: _retryWaveformReads,
+            retryLabel: '重新加载',
+            showReset: _hasRetriedWaveformRead,
+          ),
     );
   }
 
-  /// Retries only the data that backs the controller setting cards. The
+  /// A first transient DAO/read failure is retried without interruption. If
+  /// the explicit retry also fails, offer the same user-confirmed, scoped
+  /// controller reset used for an initialization repair failure.
+  void _retryWaveformReads() {
+    if (!_hasRetriedWaveformRead) {
+      setState(() {
+        _hasRetriedWaveformRead = true;
+      });
+    }
+    _refreshWaveformReads();
+  }
+
+  void _clearWaveformReadFailureRecoveryAfterSuccess() {
+    if (!_hasRetriedWaveformRead) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_hasRetriedWaveformRead) return;
+      setState(() {
+        _hasRetriedWaveformRead = false;
+      });
+    });
+  }
+
+  void _refreshWaveformReads() {
+    ref
+      ..invalidate(waveformsProvider)
+      ..invalidate(favoriteSlotsProvider);
+  }
+
+  /// Re-runs catalog initialization after an initialization failure. The
   /// connection flow remains intact, so an already connected device is not
-  /// disconnected merely because local catalog initialization failed.
-  void _retryWaveformLoad() {
+  /// disconnected merely because local configuration recovery is retried.
+  void _retryCatalogInitialization() {
+    final result =
+        ref.read(controllerCatalogInitializationProvider).valueOrNull;
+    if (result is ControllerCatalogInitializationFailed &&
+        result.code ==
+            ControllerCatalogInitializationFailureCode
+                .configurationRepairFailed) {
+      setState(() {
+        _hasRetriedConfigurationRepair = true;
+      });
+    }
     ref
       ..invalidate(controllerCatalogInitializationProvider)
       ..invalidate(waveformsProvider)
@@ -439,6 +583,12 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   }
 
   Future<void> _restoreWaveformConfiguration() async {
+    // Capture the target before the confirmation dialog awaits. A confirmation
+    // that belongs to an old account must never reset the account selected
+    // while the dialog was open.
+    final lease = _sessionLifecycle.activeLease;
+    final storageEpoch = ref.read(userStorageEpochProvider);
+    if (lease == null) return;
     final confirmed = await showOmaoConfirmDialog(
       context,
       title: '重置控制器配置',
@@ -449,7 +599,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       cancelSemanticsIdentifier: 'controller.waveform-reset.cancel',
       confirmSemanticsIdentifier: 'controller.waveform-reset.confirm',
     );
-    if (!mounted || confirmed != true) return;
+    if (!mounted || confirmed != true || !lease.isCurrent) return;
+    if (ref.read(userStorageEpochProvider) != storageEpoch) return;
 
     final progress = showOmaoTaskProgressDialog(
       context,
@@ -458,12 +609,21 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       canCancel: false,
       blockBackNavigation: true,
     );
-    WaveformConfigFactoryResetResult? result;
+    ControllerConfigurationResetOutcome? result;
     try {
-      result =
-          await ref
-              .read(waveformConfigSyncCoordinatorProvider)
-              .restoreFactoryDefaultsAndFetchRemote();
+      final storage = ref.read(userStorageNotifierProvider).requireValue;
+      result = await storage.writeCoordinator.run(
+        'controller.catalog.reset',
+        () => ref
+            .read(controllerConfigurationResetCoordinatorProvider)
+            .reset(
+              ControllerConfigurationResetRequest(
+                lease: lease,
+                storageEpoch: storageEpoch,
+                resetAuthorized: true,
+              ),
+            ),
+      );
     } catch (error, stackTrace) {
       AppLogger().error(
         '[Controller] waveform configuration reset failed',
@@ -478,45 +638,82 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
       TopBannerToast.show(context, message: '重置失败，请稍后重试');
       return;
     }
-    _retryWaveformLoad();
     final message = switch (result) {
-      WaveformConfigFactoryResetResult.remoteConfigurationApplied =>
-        '已恢复控制器配置并同步远端配置',
-      WaveformConfigFactoryResetResult.officialDefaultsRetained => '已恢复官方默认预设',
-      WaveformConfigFactoryResetResult.officialDefaultsAfterRemoteFailure =>
-        '远端配置无效，已恢复官方默认预设',
-      WaveformConfigFactoryResetResult.cancelled => '账号已切换，未修改当前配置',
+      ControllerConfigurationResetSuccess() => '已恢复官方默认预设',
+      ControllerConfigurationResetCommittedButUnpublished() =>
+        '已恢复官方默认预设，正在刷新页面',
+      ControllerConfigurationResetFailure(
+        kind: ControllerConfigurationResetFailureKind.staleSession,
+      ) =>
+        null,
+      ControllerConfigurationResetFailure(
+        kind: ControllerConfigurationResetFailureKind.authorityUnavailable,
+      ) =>
+        '无法获取官方配置，请稍后重试',
+      ControllerConfigurationResetFailure(
+        kind: ControllerConfigurationResetFailureKind.invalidAuthority,
+      ) =>
+        '官方配置无效，请稍后重试',
+      ControllerConfigurationResetFailure() => '重置失败，请稍后重试',
     };
-    TopBannerToast.show(context, message: message, isError: false);
+    if (result is ControllerConfigurationResetSuccess ||
+        result is ControllerConfigurationResetCommittedButUnpublished) {
+      _retryCatalogInitialization();
+    }
+    if (message != null) {
+      TopBannerToast.show(
+        context,
+        message: message,
+        isError: result is ControllerConfigurationResetFailure,
+      );
+    }
   }
 
-  Widget _buildWaveformLoadFailure() {
+  Widget _buildStorageRecoveryFailure() {
     return Center(
       child: Semantics(
         container: true,
+        identifier: 'controller.waveform-load.storage-recovery',
+        child: const Text('用户数据暂不可用，请重新登录或稍后重试'),
+      ),
+    );
+  }
+
+  Widget _buildWaveformLoadFailure({
+    required VoidCallback onRetry,
+    String message = '控制器配置加载失败',
+    String retryLabel = '重试',
+    bool showReset = false,
+  }) {
+    return Center(
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
         identifier: 'controller.waveform-load.error',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('控制器配置加载失败'),
+            Text(message),
             const SizedBox(height: 8),
             SizedBox(
               width: 220,
               child: OmaoPrimaryButton(
-                label: '重试',
+                label: retryLabel,
                 semanticsIdentifier: 'controller.waveform-load.retry',
-                onTap: _retryWaveformLoad,
+                onTap: onRetry,
               ),
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: 220,
-              child: OmaoPrimaryButton(
-                label: '重置控制器配置',
-                semanticsIdentifier: 'controller.waveform-load.reinitialize',
-                onTap: _restoreWaveformConfiguration,
+            if (showReset) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: 220,
+                child: OmaoPrimaryButton(
+                  label: '重置控制器配置',
+                  semanticsIdentifier: 'controller.waveform-load.reinitialize',
+                  onTap: _restoreWaveformConfiguration,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

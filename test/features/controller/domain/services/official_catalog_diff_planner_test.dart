@@ -3,6 +3,8 @@ import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_diff_planner.dart';
 import 'package:omao_app/features/controller/domain/services/official_identity_classifier.dart';
+import 'package:omao_app/features/controller/domain/services/waveform_duplicate_resolution_planner.dart';
+import 'package:omao_app/features/controller/domain/services/waveform_duplicate_survivor_selector.dart';
 
 void main() {
   const planner = OfficialCatalogDiffPlanner();
@@ -199,6 +201,37 @@ void main() {
       expect(plan.deleteWaveformIds, {72});
     });
 
+    test(
+      'delegates same-channel candidates to survivor selector with Authority priority',
+      () {
+        final selector = _RecordingSurvivorSelector();
+        final plan = OfficialCatalogDiffPlanner(
+          survivorSelector: selector,
+        ).plan(
+          authority: [swing],
+          localRows: [
+            _row(swing.copyWith(id: 74)),
+            _row(swing.copyWith(id: 75, name: 'damaged')),
+          ],
+          favoriteSlots: const [],
+        );
+
+        final request = selector.request!;
+        expect(request.conflictKind, WaveformDuplicateConflictKind.officialKey);
+        expect(request.channel, WaveformChannel.swing);
+        expect(
+          request.candidates.map(
+            (candidate) => (candidate.waveform.id, candidate.priority),
+          ),
+          [
+            (74, WaveformDuplicateCandidatePriority.preferred),
+            (75, WaveformDuplicateCandidatePriority.normal),
+          ],
+        );
+        expect(plan.retainedOfficialIds, {74});
+      },
+    );
+
     test('remaps same-channel duplicate slots to the retained row key', () {
       final retained = swing.copyWith(id: 9);
       final duplicate = swing.copyWith(id: 10, name: 'damaged');
@@ -218,6 +251,37 @@ void main() {
       );
     });
 
+    test('delegates known candidate cleanup to resolution planner', () {
+      final resolutionPlanner = _RecordingResolutionPlanner();
+      final plan = OfficialCatalogDiffPlanner(
+        duplicateResolutionPlanner: resolutionPlanner,
+      ).plan(
+        authority: [swing],
+        localRows: [
+          _row(swing.copyWith(id: 90)),
+          _row(swing.copyWith(id: 91, name: 'duplicate')),
+          _row(
+            swing.copyWith(
+              id: 92,
+              name: 'wrong channel',
+              channel: WaveformChannel.vibration,
+            ),
+          ),
+        ],
+        favoriteSlots: [
+          _slot(91, WaveformChannel.swing),
+          _slot(92, WaveformChannel.vibration),
+        ],
+      );
+
+      final request = resolutionPlanner.request!;
+      expect(request.selection.survivorId, 90);
+      expect(request.survivor.id, 90);
+      expect(request.discarded.map((waveform) => waveform.id), [91, 92]);
+      expect(request.favoriteSlots, hasLength(2));
+      expect(plan.deleteWaveformIds, {91, 92});
+    });
+
     test('never makes a cross-channel remap candidate for a wrong row', () {
       final retained = swing.copyWith(id: 16);
       final wrongChannel = swing.copyWith(
@@ -235,6 +299,28 @@ void main() {
       expect(plan.deleteFavoriteSlotById, {17});
       expect(plan.remapFavoriteSlotByKeyNChannel, isEmpty);
     });
+
+    test(
+      'uses a virtual Authority target for wrong-channel-only candidates',
+      () {
+        final resolutionPlanner = _RecordingResolutionPlanner();
+        OfficialCatalogDiffPlanner(
+          duplicateResolutionPlanner: resolutionPlanner,
+        ).plan(
+          authority: [swing],
+          localRows: [
+            _row(swing.copyWith(id: 93, channel: WaveformChannel.vibration)),
+          ],
+          favoriteSlots: [_slot(93, WaveformChannel.vibration)],
+        );
+
+        final request = resolutionPlanner.request!;
+        expect(request.selection.survivorId, isNull);
+        expect(request.selection.survivorWaveformKey, swing.waveformKey);
+        expect(request.survivor.id, -1);
+        expect(request.survivor.channel, WaveformChannel.swing);
+      },
+    );
 
     test(
       'keeps Authority channels in mixed insert update and remap outputs',
@@ -372,6 +458,38 @@ void main() {
       expect(plan.insertOfficial, [swing]);
       expect(plan.deleteWaveformIds, {12});
       expect(plan.deleteFavoriteSlotById, {12});
+      expect(plan.remapFavoriteSlotByKeyNChannel, isEmpty);
+    });
+
+    test('does not delegate unrecognized history to duplicate components', () {
+      final selector = _RecordingSurvivorSelector();
+      final resolutionPlanner = _RecordingResolutionPlanner();
+      final historical = swing.copyWith(
+        id: 94,
+        officialKey: 'official.swing.retired',
+      );
+
+      final plan = OfficialCatalogDiffPlanner(
+        survivorSelector: selector,
+        duplicateResolutionPlanner: resolutionPlanner,
+      ).plan(
+        authority: [swing],
+        localRows: [
+          OfficialCatalogLocalRow(
+            waveform: historical,
+            identity: const OfficialIdentityClassification(
+              waveformId: 94,
+              kind: OfficialIdentityKind.unrecognizedHistoricalOfficial,
+              reason: OfficialIdentityReason.officialHistoryEvidence,
+            ),
+          ),
+        ],
+        favoriteSlots: [_slot(94, WaveformChannel.swing)],
+      );
+
+      expect(selector.request, isNull);
+      expect(resolutionPlanner.request, isNull);
+      expect(plan.deleteWaveformIds, {94});
       expect(plan.remapFavoriteSlotByKeyNChannel, isEmpty);
     });
 
@@ -524,6 +642,26 @@ void main() {
       expect(() => plan.diagnostics.clear(), throwsUnsupportedError);
     });
 
+    test(
+      'supports a single-pass favorite-slot iterable during duplicate resolution',
+      () {
+        final plan = planner.plan(
+          authority: [swing],
+          localRows: [
+            _row(swing.copyWith(id: 95)),
+            _row(swing.copyWith(id: 96, name: 'duplicate')),
+          ],
+          favoriteSlots: _SinglePassIterable([
+            _slot(96, WaveformChannel.swing),
+          ]),
+        );
+
+        expect(plan.deleteFavoriteSlotById, {96});
+        expect(plan.remapFavoriteSlotByKeyNChannel, hasLength(1));
+        expect(plan.remapFavoriteSlotByKeyNChannel.single.sourceWaveformId, 96);
+      },
+    );
+
     test('plans every authority key independently', () {
       final plan = planner.plan(
         authority: [swing, vibration],
@@ -569,3 +707,40 @@ Waveform _authority({
 
 FavoriteSlot _slot(int waveformId, WaveformChannel channel) =>
     FavoriteSlot(channel: channel, page: 0, index: 0, waveformId: waveformId);
+
+class _RecordingSurvivorSelector extends WaveformDuplicateSurvivorSelector {
+  WaveformDuplicateSurvivorSelectionRequest? request;
+
+  @override
+  WaveformDuplicateSurvivorSelection select(
+    WaveformDuplicateSurvivorSelectionRequest request,
+  ) {
+    this.request = request;
+    return super.select(request);
+  }
+}
+
+class _RecordingResolutionPlanner extends WaveformDuplicateResolutionPlanner {
+  WaveformDuplicateResolutionRequest? request;
+
+  @override
+  WaveformDuplicateResolutionPlan plan(
+    WaveformDuplicateResolutionRequest request,
+  ) {
+    this.request = request;
+    return super.plan(request);
+  }
+}
+
+class _SinglePassIterable<T> extends Iterable<T> {
+  _SinglePassIterable(Iterable<T> values) : _remaining = List<T>.of(values);
+
+  List<T>? _remaining;
+
+  @override
+  Iterator<T> get iterator {
+    final values = _remaining ?? <T>[];
+    _remaining = null;
+    return values.iterator;
+  }
+}

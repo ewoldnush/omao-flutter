@@ -24,9 +24,12 @@ import '../services/waveform_player_service.dart';
 import '../services/waveform_usage_log_service.dart';
 import '../services/waveform_config_editing_session.dart';
 import '../services/waveform_config_sync_coordinator.dart';
+import '../services/waveform_mutation_coordinator.dart';
 import '../services/controller_sync_presentation_gate.dart';
 import '../services/controller_catalog_initialization_coordinator.dart';
+import '../services/controller_configuration_reset_coordinator.dart';
 import '../services/controller_configuration_repair_coordinator.dart';
+import '../models/controller_catalog_initialization_result.dart';
 import '../../domain/services/official_catalog_authority_resolver.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
 part 'controller_providers.g.dart';
@@ -60,14 +63,6 @@ final waveformConfigSyncCoordinatorProvider =
         apiClient: ref.watch(apiClientProvider),
         lifecycle: ref.watch(sessionLifecycleProvider),
         editingSession: ref.watch(waveformConfigEditingSessionProvider),
-        ensureCatalogInitialized: () async {
-          final result = await ref.read(
-            controllerCatalogInitializationProvider.future,
-          );
-          if (result != ControllerCatalogInitializationResult.initialized) {
-            throw StateError('Controller catalog initialization failed');
-          }
-        },
         onStateChanged: () {
           ref.read(waveformConfigSyncVersionProvider.notifier).state++;
         },
@@ -91,10 +86,19 @@ final waveformConfigSyncVersionProvider = StateProvider<int>((ref) => 0);
 /// same set of cards without presentation code having to know that set.
 final waveformConfigDataVersionProvider = StateProvider<int>((ref) => 0);
 
-/// The result is deliberately distinct from a successful initialization.
-/// Consumers may keep showing readable local rows after a catalog-content
-/// failure, but the failed state remains retryable and observable.
-enum ControllerCatalogInitializationResult { initialized, failed }
+/// UI mutation boundary for controller configuration writes. Playback leases
+/// will be introduced by [WaveformMutationCoordinator] separately; this
+/// provider currently owns the commit-to-read-refresh handoff only.
+final waveformMutationCoordinatorProvider =
+    Provider<WaveformMutationCoordinator>((ref) {
+      return WaveformMutationCoordinator(
+        repository: ref.watch(controllerRepositoryProvider),
+        publishDataVersion: () {
+          final version = ref.read(waveformConfigDataVersionProvider.notifier);
+          return ++version.state;
+        },
+      );
+    });
 
 /// Limits retry noise for deterministic historical-data conflicts while still
 /// allowing a repaired database to be retried after its storage epoch changes.
@@ -160,6 +164,31 @@ final controllerCatalogInitializationCoordinatorProvider =
       );
     });
 
+/// Builds the explicitly-authorized reset coordinator for the currently
+/// opened user database. It deliberately shares the same Authority and repair
+/// dependencies as normal initialization, but callers must still provide a
+/// current session lease and explicit user authorization.
+final controllerConfigurationResetCoordinatorProvider =
+    Provider<ControllerConfigurationResetCoordinator>((ref) {
+      final storage = ref.watch(userStorageNotifierProvider).requireValue;
+      return ControllerConfigurationResetCoordinator(
+        authorityResolver: const OfficialCatalogAuthorityResolver(
+          cacheStore: _NoRemoteOfficialCatalogCacheStore(),
+          bundledSource: _BundledOfficialCatalogSource(),
+          supportedCacheSchemaVersion: 1,
+        ),
+        snapshotValidator: const OfficialCatalogSnapshotValidator(),
+        repairCoordinator: ControllerConfigurationRepairCoordinator(
+          storage.db.controllerDao,
+        ),
+        publishDataVersion: () {
+          final version = ref.read(waveformConfigDataVersionProvider.notifier);
+          version.state += 1;
+          return version.state;
+        },
+      );
+    });
+
 /// Initializes controller data for one opened user database.
 ///
 /// [userStorageEpochProvider] is a hard dependency: a login, account switch,
@@ -171,12 +200,31 @@ final controllerCatalogInitializationProvider =
     FutureProvider<ControllerCatalogInitializationResult>((ref) async {
       final storageEpoch = ref.watch(userStorageEpochProvider);
       final retryGate = ref.read(controllerCatalogRetryGateProvider);
+      late final UserStorageService storage;
       try {
-        final lifecycle = ref.read(sessionLifecycleProvider);
         // The controller page can be built while the per-user database is
         // still opening. Wait for that normal loading state rather than
         // asserting it has a value.
-        final storage = await _awaitUserStorage(ref);
+        storage = await _awaitUserStorage(ref);
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '[ControllerCatalog] user storage unavailable '
+          '(storageEpoch=$storageEpoch)',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        return _initializationFailure(
+          retryGate: retryGate,
+          storageEpoch: storageEpoch,
+          code:
+              ControllerCatalogInitializationFailureCode.userStorageUnavailable,
+          phase: ControllerCatalogInitializationPhase.awaitingUserStorage,
+          diagnostics: [error],
+        );
+      }
+
+      try {
+        final lifecycle = ref.read(sessionLifecycleProvider);
         final outcome = await storage.writeCoordinator.run(
           'controller.catalog.initialize',
           () => ref
@@ -188,13 +236,11 @@ final controllerCatalogInitializationProvider =
                 ),
               ),
         );
-        if (outcome is! ControllerCatalogInitializationSuccess) {
-          final failure = outcome as ControllerCatalogInitializationFailure;
-          retryGate.recordFailure(storageEpoch, failure.kind);
-          return ControllerCatalogInitializationResult.failed;
-        }
-        retryGate.recordSuccess(storageEpoch);
-        return ControllerCatalogInitializationResult.initialized;
+        return _mapControllerCatalogInitializationOutcome(
+          outcome: outcome,
+          retryGate: retryGate,
+          storageEpoch: storageEpoch,
+        );
       } catch (error, stackTrace) {
         AppLogger().error(
           '[ControllerCatalog] unexpected initialization failure '
@@ -202,14 +248,89 @@ final controllerCatalogInitializationProvider =
           error: error,
           stackTrace: stackTrace,
         );
-        rethrow;
+        return _initializationFailure(
+          retryGate: retryGate,
+          storageEpoch: storageEpoch,
+          code: ControllerCatalogInitializationFailureCode.unexpected,
+          phase: ControllerCatalogInitializationPhase.resolvingAuthority,
+          diagnostics: [error],
+        );
       }
     });
+
+ControllerCatalogInitializationResult
+_mapControllerCatalogInitializationOutcome({
+  required ControllerCatalogInitializationOutcome outcome,
+  required ControllerCatalogRetryGate retryGate,
+  required int storageEpoch,
+}) {
+  if (outcome is ControllerCatalogInitializationSuccess) {
+    retryGate.recordSuccess(storageEpoch);
+    return ControllerCatalogInitializationSucceeded(
+      authoritySource: outcome.authoritySource,
+      authorityRevision: outcome.authorityRevision,
+      authorityHash: outcome.authorityHash,
+      dataVersion: outcome.dataVersion,
+    );
+  }
+
+  final failure = outcome as ControllerCatalogInitializationFailure;
+  final mapped = switch (failure.kind) {
+    ControllerCatalogInitializationFailureKind.authorityUnavailable => (
+      ControllerCatalogInitializationFailureCode.authorityUnavailable,
+      ControllerCatalogInitializationPhase.resolvingAuthority,
+    ),
+    ControllerCatalogInitializationFailureKind.invalidAuthority => (
+      ControllerCatalogInitializationFailureCode.invalidAuthority,
+      ControllerCatalogInitializationPhase.validatingAuthority,
+    ),
+    ControllerCatalogInitializationFailureKind.storageFailure => (
+      ControllerCatalogInitializationFailureCode.configurationRepairFailed,
+      ControllerCatalogInitializationPhase.repairingConfiguration,
+    ),
+    ControllerCatalogInitializationFailureKind.dataVersionPublicationFailure =>
+      (
+        ControllerCatalogInitializationFailureCode.dataVersionPublicationFailed,
+        ControllerCatalogInitializationPhase.publishingDataVersion,
+      ),
+    ControllerCatalogInitializationFailureKind.staleSession => null,
+  };
+  if (mapped == null) return const ControllerCatalogInitializationStale();
+
+  return _initializationFailure(
+    retryGate: retryGate,
+    storageEpoch: storageEpoch,
+    code: mapped.$1,
+    phase: mapped.$2,
+    diagnostics: failure.diagnostics,
+  );
+}
+
+ControllerCatalogInitializationFailed _initializationFailure({
+  required ControllerCatalogRetryGate retryGate,
+  required int storageEpoch,
+  required ControllerCatalogInitializationFailureCode code,
+  required ControllerCatalogInitializationPhase phase,
+  Iterable<Object> diagnostics = const [],
+}) {
+  retryGate.recordFailure(storageEpoch, code);
+  return ControllerCatalogInitializationFailed(
+    code: code,
+    phase: phase,
+    diagnostics: diagnostics,
+  );
+}
 
 Future<UserStorageService> _awaitUserStorage(Ref ref) {
   final current = ref.read(userStorageNotifierProvider);
   if (current.hasValue) {
     return Future<UserStorageService>.value(current.requireValue);
+  }
+  if (current.hasError) {
+    return Future<UserStorageService>.error(
+      current.error!,
+      current.stackTrace!,
+    );
   }
 
   final completer = Completer<UserStorageService>();
@@ -257,11 +378,18 @@ final waveformConfigSyncLauncherProvider = Provider<WaveformConfigSyncLauncher>(
           (userId) =>
               ref.read(userStorageNotifierProvider).valueOrNull?.userId ==
               userId,
-      startCoordinator:
-          () =>
-              ref
-                  .read(waveformConfigSyncCoordinatorProvider)
-                  .startForActiveSession(),
+      startCoordinator: () async {
+        await startWaveformConfigSyncAfterCatalogInitialization(
+          initialization: ref.read(
+            controllerCatalogInitializationProvider.future,
+          ),
+          startCoordinator:
+              () =>
+                  ref
+                      .read(waveformConfigSyncCoordinatorProvider)
+                      .startForActiveSession(),
+        );
+      },
       retryPendingUploads:
           () =>
               ref
@@ -281,6 +409,18 @@ final waveformConfigSyncLauncherProvider = Provider<WaveformConfigSyncLauncher>(
   },
 );
 
+/// Starts the non-blocking remote check only after the current user database
+/// successfully finished controller catalog initialization. A failed or stale
+/// result is handled by the initialization/retry UI and does not start sync.
+Future<void> startWaveformConfigSyncAfterCatalogInitialization({
+  required Future<ControllerCatalogInitializationResult> initialization,
+  required Future<void> Function() startCoordinator,
+}) async {
+  final result = await initialization;
+  if (result is! ControllerCatalogInitializationSucceeded) return;
+  await startCoordinator();
+}
+
 /// Shared editing guard for nested waveform editor routes.
 final waveformConfigEditingSessionProvider =
     Provider<WaveformConfigEditingSession>((ref) {
@@ -297,12 +437,13 @@ final controllerSyncPresentationGateProvider =
     );
 
 @riverpod
-Future<List<Waveform>> waveforms(Ref ref) {
+Future<List<Waveform>> waveforms(Ref ref) async {
   ref.watch(waveformConfigDataVersionProvider);
-  final repository = ref.watch(controllerRepositoryProvider);
-  return ref
-      .watch(controllerCatalogInitializationProvider.future)
-      .then((_) => repository.getAllWaveforms());
+  final initialization = await ref.watch(
+    controllerCatalogInitializationProvider.future,
+  );
+  _requireSuccessfulCatalogInitialization(initialization);
+  return ref.read(controllerRepositoryProvider).getAllWaveforms();
 }
 
 /// Sync waveform presets from remote API, then refresh local provider.
@@ -353,24 +494,41 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
 }
 
 @riverpod
-Future<List<domain.FavoriteSlot>> favoriteSlots(Ref ref) {
+Future<List<domain.FavoriteSlot>> favoriteSlots(Ref ref) async {
   ref.watch(waveformConfigDataVersionProvider);
-  final repository = ref.watch(controllerRepositoryProvider);
-  return ref
-      .watch(controllerCatalogInitializationProvider.future)
-      .then((_) => repository.getAllFavoriteSlots());
+  final initialization = await ref.watch(
+    controllerCatalogInitializationProvider.future,
+  );
+  _requireSuccessfulCatalogInitialization(initialization);
+  return ref.read(controllerRepositoryProvider).getAllFavoriteSlots();
 }
 
 @riverpod
 Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
   Ref ref,
   WaveformChannel channel,
-) {
+) async {
   ref.watch(waveformConfigDataVersionProvider);
-  final repository = ref.watch(controllerRepositoryProvider);
+  final initialization = await ref.watch(
+    controllerCatalogInitializationProvider.future,
+  );
+  _requireSuccessfulCatalogInitialization(initialization);
   return ref
-      .watch(controllerCatalogInitializationProvider.future)
-      .then((_) => repository.getFavoriteSlotsByChannel(channel));
+      .read(controllerRepositoryProvider)
+      .getFavoriteSlotsByChannel(channel);
+}
+
+void _requireSuccessfulCatalogInitialization(
+  ControllerCatalogInitializationResult result,
+) {
+  if (result is ControllerCatalogInitializationSucceeded ||
+      result is ControllerCatalogInitializationFailed &&
+          result.code ==
+              ControllerCatalogInitializationFailureCode
+                  .dataVersionPublicationFailed) {
+    return;
+  }
+  throw ControllerCatalogInitializationReadBlocked(result);
 }
 
 @riverpod

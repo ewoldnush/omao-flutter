@@ -99,6 +99,143 @@ void main() {
   );
 
   test(
+    'controller.catalog-initialization.rejects-invalid-bundled-authority-metadata-before-repair',
+    () async {
+      var publishCount = 0;
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+        cacheStore: _NullCache(),
+        bundledSource: _Bundled(_catalog(), revision: 0, hash: '  '),
+      ).initialize(_request(lifecycle));
+
+      final failure = result as ControllerCatalogInitializationFailure;
+      expect(
+        failure.kind,
+        ControllerCatalogInitializationFailureKind.invalidAuthority,
+      );
+      expect(failure.diagnostics, {
+        ControllerCatalogAuthorityMetadataIssue.nonPositiveRevision,
+        ControllerCatalogAuthorityMetadataIssue.blankHash,
+      });
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.rejects-invalid-selected-remote-metadata-before-repair',
+    () async {
+      var publishCount = 0;
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+        authorityResolver: _ResolvedAuthorityResolver(
+          catalog: _catalog(),
+          source: OfficialCatalogAuthoritySource.remoteCache,
+          revision: -1,
+          hash: '',
+        ),
+      ).initialize(_request(lifecycle));
+
+      final failure = result as ControllerCatalogInitializationFailure;
+      expect(
+        failure.kind,
+        ControllerCatalogInitializationFailureKind.invalidAuthority,
+      );
+      expect(failure.diagnostics, {
+        ControllerCatalogAuthorityMetadataIssue.nonPositiveRevision,
+        ControllerCatalogAuthorityMetadataIssue.blankHash,
+      });
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.rejects-each-invalid-authority-metadata-field-independently',
+    () async {
+      final cases = [
+        (
+          revision: 0,
+          hash: 'valid-hash',
+          expected: const {
+            ControllerCatalogAuthorityMetadataIssue.nonPositiveRevision,
+          },
+        ),
+        (
+          revision: 1,
+          hash: '  ',
+          expected: const {ControllerCatalogAuthorityMetadataIssue.blankHash},
+        ),
+      ];
+      var publishCount = 0;
+
+      for (final testCase in cases) {
+        final result = await _coordinator(
+          database,
+          _catalog(),
+          () => ++publishCount,
+          authorityResolver: _ResolvedAuthorityResolver(
+            catalog: _catalog(),
+            source: OfficialCatalogAuthoritySource.remoteCache,
+            revision: testCase.revision,
+            hash: testCase.hash,
+          ),
+        ).initialize(_request(lifecycle));
+
+        final failure = result as ControllerCatalogInitializationFailure;
+        expect(
+          failure.kind,
+          ControllerCatalogInitializationFailureKind.invalidAuthority,
+        );
+        expect(failure.diagnostics, testCase.expected);
+      }
+
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.metadata-guard-precedes-content-validation',
+    () async {
+      var publishCount = 0;
+      final result = await _coordinator(
+        database,
+        _catalog(),
+        () => ++publishCount,
+        authorityResolver: _ResolvedAuthorityResolver(
+          catalog: const [
+            Waveform(id: 0, name: '', channel: WaveformChannel.swing),
+          ],
+          source: OfficialCatalogAuthoritySource.bundled,
+          revision: 0,
+          hash: '',
+        ),
+      ).initialize(_request(lifecycle));
+
+      final failure = result as ControllerCatalogInitializationFailure;
+      expect(
+        failure.kind,
+        ControllerCatalogInitializationFailureKind.invalidAuthority,
+      );
+      expect(failure.diagnostics, {
+        ControllerCatalogAuthorityMetadataIssue.nonPositiveRevision,
+        ControllerCatalogAuthorityMetadataIssue.blankHash,
+      });
+      expect(publishCount, 0);
+      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+    },
+  );
+
+  test(
     'controller.catalog-initialization.remote-cache-persists-authority-metadata',
     () async {
       final result = await _coordinator(
@@ -531,6 +668,35 @@ class _RecordingAuthorityResolver extends OfficialCatalogAuthorityResolver {
     storageEpoch = request.storageEpoch;
     return super.resolve(request);
   }
+}
+
+class _ResolvedAuthorityResolver extends OfficialCatalogAuthorityResolver {
+  _ResolvedAuthorityResolver({
+    required this.catalog,
+    required this.source,
+    required this.revision,
+    required this.hash,
+  }) : super(
+         cacheStore: _NullCache(),
+         bundledSource: _Bundled(catalog),
+         supportedCacheSchemaVersion: 1,
+       );
+
+  final List<Waveform> catalog;
+  final OfficialCatalogAuthoritySource source;
+  final int revision;
+  final String hash;
+
+  @override
+  Future<OfficialCatalogAuthorityResolution> resolve(
+    OfficialCatalogAuthorityResolutionRequest request,
+  ) async => ResolvedOfficialCatalogAuthority(
+    source: source,
+    catalog: catalog,
+    catalogRevision: revision,
+    catalogHash: hash,
+    diagnostics: const [],
+  );
 }
 
 class _BlockingAuthorityResolver extends OfficialCatalogAuthorityResolver {

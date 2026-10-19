@@ -14,11 +14,13 @@ import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
@@ -267,6 +269,10 @@ void main() {
   );
 
   test('signal.mode.anonymous-session-rejects-user-output', () async {
+    // This case needs a differently configured harness. Dispose the default
+    // setUp harness first so two AppDatabase instances are never alive in the
+    // same test isolate at once.
+    await harness.dispose();
     final anonymousHarness = _SignalModeHarness(activateSessionOutput: false);
     addTearDown(anonymousHarness.dispose);
     final mode = anonymousHarness.mode;
@@ -472,7 +478,12 @@ class _SignalModeHarness {
         userStorageNotifierProvider.overrideWith(_TestUserStorageNotifier.new),
         controllerCatalogInitializationProvider.overrideWith((ref) async {
           await repository.initializeOfficialCatalog();
-          return ControllerCatalogInitializationResult.initialized;
+          return const ControllerCatalogInitializationSucceeded(
+            authoritySource: OfficialCatalogAuthoritySource.bundled,
+            authorityRevision: 1,
+            authorityHash: 'test-authority',
+            dataVersion: 0,
+          );
         }),
         bleConnectionManagerProvider.overrideWithValue(manager),
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/favorite_slot_normalizer.dart';
+import 'package:omao_app/features/controller/domain/services/favorite_slot_remap_candidate.dart';
 
 void main() {
   const normalizer = FavoriteSlotNormalizer();
@@ -506,6 +507,35 @@ void main() {
         expect(plan.channel, WaveformChannel.vibration);
       }
     });
+
+    test(
+      'reconciliation-applies-unified-waveform-slot-impacts-before-layout',
+      () {
+        final plan = normalizer.plan(
+          _reconciliation(
+            [_slot(1), _slot(2, index: 1), _slot(3, index: 2)],
+            eligibleWaveforms: [
+              _eligibleWaveform(2, WaveformChannel.swing),
+              _eligibleWaveform(4, WaveformChannel.swing),
+            ],
+            invalidatedWaveformIds: const {1, 3},
+            remapCandidates: const [
+              FavoriteSlotRemapCandidate(
+                sourceWaveformId: 1,
+                targetWaveformKey: 'custom:4',
+                channel: WaveformChannel.swing,
+              ),
+            ],
+          ),
+        );
+
+        expect(plan.slots, [_slot(4), _slot(2, index: 1)]);
+        expect(
+          plan.discardedCandidates.single.reason,
+          FavoriteSlotDiscardReason.waveformInvalidated,
+        );
+      },
+    );
   });
 }
 
@@ -525,6 +555,8 @@ FavoriteSlotReconciliationRequest _reconciliation(
   Iterable<FavoriteSlot> candidateSlots, {
   Set<int> eligibleWaveformIds = const {1, 2, 3, 4},
   Iterable<FavoriteSlotEligibleWaveform>? eligibleWaveforms,
+  Iterable<int> invalidatedWaveformIds = const [],
+  Iterable<FavoriteSlotRemapCandidate> remapCandidates = const [],
   FavoriteSlotEmptyResolution emptyResolution =
       const FavoriteSlotFailWhenEmpty(),
 }) => FavoriteSlotReconciliationRequest(
@@ -532,6 +564,8 @@ FavoriteSlotReconciliationRequest _reconciliation(
   eligibleWaveforms: eligibleWaveforms ?? _eligible(eligibleWaveformIds),
   candidateSlots: candidateSlots,
   emptyResolution: emptyResolution,
+  invalidatedWaveformIds: invalidatedWaveformIds,
+  remapCandidates: remapCandidates,
 );
 
 FavoriteSlot _slot(

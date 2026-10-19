@@ -1,5 +1,6 @@
 import '../models/favorite_slot.dart';
 import '../models/waveform.dart';
+import 'favorite_slot_normalizer.dart' show FavoriteSlotPlan;
 
 /// Minimal immutable waveform metadata needed to validate a slot reference.
 class FavoriteSlotEligibleWaveform {
@@ -67,12 +68,71 @@ class FavoriteSlotValidationResult {
   final List<FavoriteSlotInvalidCandidate> invalidCandidates;
 }
 
+/// Validates a normalized final plan immediately before persistence.
+class FavoriteSlotPlanValidationRequest {
+  FavoriteSlotPlanValidationRequest({
+    required this.plan,
+    required Iterable<FavoriteSlotEligibleWaveform> eligibleWaveforms,
+    required this.pageCount,
+    required this.slotsPerPage,
+  }) : eligibleWaveforms = _indexEligibleWaveforms(eligibleWaveforms) {
+    if (pageCount <= 0 || slotsPerPage <= 0) {
+      throw ArgumentError('pageCount and slotsPerPage must both be positive');
+    }
+  }
+
+  final FavoriteSlotPlan plan;
+  final Map<int, FavoriteSlotEligibleWaveform> eligibleWaveforms;
+  final int pageCount;
+  final int slotsPerPage;
+}
+
+class FavoriteSlotPlanValidationResult {
+  FavoriteSlotPlanValidationResult({
+    required this.plan,
+    required Iterable<FavoriteSlotInvalidCandidate> violations,
+  }) : violations = List.unmodifiable(violations);
+
+  final FavoriteSlotPlan plan;
+  final List<FavoriteSlotInvalidCandidate> violations;
+  bool get isValid => violations.isEmpty;
+}
+
 /// Validates a raw favorite-slot snapshot against final eligible waveforms.
 ///
 /// This class neither reads nor writes storage and never chooses a survivor
 /// from a duplicate group. All colliding input slots are reported as invalid.
 class FavoriteSlotValidator {
   const FavoriteSlotValidator();
+
+  /// The final gate before [FavoriteSlotPlan] is persisted. It intentionally
+  /// reuses the raw structural rules but never chooses or rewrites slots.
+  FavoriteSlotPlanValidationResult validatePlan(
+    FavoriteSlotPlanValidationRequest request,
+  ) {
+    final result = validate(
+      FavoriteSlotValidationRequest(
+        candidateSlots: request.plan.slots,
+        eligibleWaveforms: request.eligibleWaveforms.values,
+        pageCount: request.pageCount,
+        slotsPerPage: request.slotsPerPage,
+      ),
+    );
+    final wrongChannel = [
+      for (final slot in request.plan.slots)
+        if (slot.channel != request.plan.channel)
+          FavoriteSlotInvalidCandidate(
+            slot: slot,
+            reasons: const {
+              FavoriteSlotValidationReason.waveformChannelMismatch,
+            },
+          ),
+    ];
+    return FavoriteSlotPlanValidationResult(
+      plan: request.plan,
+      violations: [...result.invalidCandidates, ...wrongChannel],
+    );
+  }
 
   FavoriteSlotValidationResult validate(FavoriteSlotValidationRequest request) {
     final reasonsByIndex = List<Set<FavoriteSlotValidationReason>>.generate(

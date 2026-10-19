@@ -1,6 +1,7 @@
 import '../models/waveform.dart';
 import '../models/official_waveform_change.dart';
 import '../models/favorite_slot.dart';
+import '../models/favorite_slot_configuration_commit.dart';
 import '../models/device_binding.dart';
 import '../models/usage_log.dart';
 import '../models/waveform_config_snapshot.dart';
@@ -38,6 +39,9 @@ abstract class ControllerRepository {
   );
   Future<void> replaceFavoriteSlotsForChannels(
     Map<WaveformChannel, List<FavoriteSlot>> slotsByChannel,
+  );
+  Future<FavoriteSlotConfigurationCommitResult> commitFavoriteSlotConfiguration(
+    FavoriteSlotConfigurationCommitRequest request,
   );
   Future<bool> syncChannelConfigFromRemoteResponse(
     WaveformChannel channel,

@@ -8,6 +8,7 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../shared/widgets/omao_toast.dart';
 import '../../application/providers/story_providers.dart';
 import '../../application/services/story_bridge_service.dart';
+import '../../application/services/story_control_lease_coordinator.dart';
 import '../../application/services/story_entry_gate.dart';
 import '../../application/services/story_unity_sync_coordinator.dart';
 import '../../domain/models/story_catalog.dart';
@@ -39,6 +40,8 @@ class StoryScreen extends ConsumerStatefulWidget {
 
 class _StoryScreenState extends ConsumerState<StoryScreen> {
   late final StoryBridgeService _bridge;
+  late final StoryControlLeaseCoordinator _controlLeaseCoordinator;
+  StoryControlLease? _controlLease;
   bool _launching = true;
   bool _checkingGate = true;
   String? _errorText;
@@ -50,6 +53,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     super.initState();
 
     _bridge = ref.read(storyBridgeServiceProvider);
+    _controlLeaseCoordinator = ref.read(storyControlLeaseCoordinatorProvider);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_enterWithGate());
@@ -58,8 +62,14 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
 
   @override
   void dispose() {
-    if (_unityVisible) {
-      unawaited(_bridge.exitScene(notifyUnity: true));
+    final lease = _controlLease;
+    _controlLease = null;
+    if (lease != null) {
+      unawaited(_releaseLeaseAndReturnToFlutter(lease));
+    } else if (_unityVisible) {
+      unawaited(
+        _bridge.exitScene(notifyUnity: true, releaseStoryControl: false),
+      );
     }
     super.dispose();
   }
@@ -99,7 +109,13 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
       _errorText = null;
     });
 
+    StoryControlLease? lease;
     try {
+      lease = await _controlLeaseCoordinator.acquire();
+      if (lease == null) {
+        throw StateError('当前账号会话不可用，无法进入剧情');
+      }
+      _controlLease = lease;
       if (entry != null) {
         // Deep link with specific story — enter directly
         await _bridge.enterScene(
@@ -113,12 +129,32 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
         // Default entry — show Unity story main page (hero + chapter menu)
         await _bridge.showStoryMenu();
       }
-      if (!mounted) return;
+      final markedShown = await _controlLeaseCoordinator.markUnityShown(
+        lease.token,
+      );
+      if (!markedShown) {
+        throw StateError('剧情控制租约在 Unity 显示期间失效');
+      }
+      if (!mounted) {
+        await _releaseLeaseAndReturnToFlutter(lease);
+        return;
+      }
       setState(() {
         _launching = false;
         _unityVisible = true;
       });
     } catch (error, stackTrace) {
+      if (lease != null) {
+        try {
+          await _releaseLeaseAndReturnToFlutter(lease);
+        } catch (cleanupError, cleanupStackTrace) {
+          AppLogger().error(
+            '[Story] launch cleanup failed',
+            error: cleanupError,
+            stackTrace: cleanupStackTrace,
+          );
+        }
+      }
       AppLogger().error(
         '[Story] launch failed',
         error: error,
@@ -134,6 +170,15 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     }
   }
 
+  Future<void> _releaseLeaseAndReturnToFlutter(StoryControlLease lease) async {
+    if (_controlLease?.token == lease.token) _controlLease = null;
+    await _controlLeaseCoordinator.release(
+      lease.token,
+      reason: 'flutter-story-route-exit',
+    );
+    await _bridge.exitScene(notifyUnity: true, releaseStoryControl: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     // Keep the app-level Unity coordinator alive for this route. The route
@@ -143,6 +188,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     ref.listen<int>(storyUnityExitRequestProvider, (previous, next) {
       if (previous == next || _exitRequested || !mounted) return;
       _exitRequested = true;
+      _controlLease = null;
       setState(() => _unityVisible = false);
       if (context.mounted && context.canPop()) {
         context.pop();

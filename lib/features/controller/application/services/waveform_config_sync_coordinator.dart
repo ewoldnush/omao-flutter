@@ -3,35 +3,47 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import '../../data/remote_waveform_config_normalizer.dart';
+import '../../domain/models/favorite_slot.dart';
+import '../../domain/services/favorite_slot_validator.dart';
+import '../../domain/services/waveform_collection_validator.dart';
+import '../../domain/services/waveform_content_validator.dart';
+import '../../domain/services/waveform_config_snapshot_comparator.dart';
+import 'remote_waveform_config_fetcher.dart';
 import 'waveform_config_editing_session.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/models/waveform_config_snapshot.dart';
 import '../../domain/repositories/controller_repository.dart';
 
-/// Performs the non-UI startup phase of waveform configuration sync.
+/// Performs remote controller-config synchronization after catalog initialization.
 ///
-/// It fetches both remote channels first, then compares and persists results.
-/// User-facing conflict resolution intentionally belongs to a later phase.
+/// The caller is responsible for starting this only after a successful catalog
+/// initialization for the active storage/session. This coordinator never
+/// repairs or initializes the catalog itself.
 class WaveformConfigSyncCoordinator {
   WaveformConfigSyncCoordinator({
     required ControllerRepository repository,
     required ApiClient apiClient,
     required SessionLifecycle lifecycle,
     required WaveformConfigEditingSession editingSession,
-    required Future<void> Function() ensureCatalogInitialized,
+    RemoteWaveformConfigFetcher? fetcher,
+    WaveformConfigSnapshotComparator comparator =
+        const WaveformConfigSnapshotComparator(),
     this.onStateChanged,
     this.onConfigDataChanged,
   }) : _repository = repository,
        _apiClient = apiClient,
        _lifecycle = lifecycle,
        _editingSession = editingSession,
-       _ensureCatalogInitialized = ensureCatalogInitialized;
+       _fetcher = fetcher ?? RemoteWaveformConfigFetcher(apiClient: apiClient),
+       _comparator = comparator;
 
   final ControllerRepository _repository;
   final ApiClient _apiClient;
   final SessionLifecycle _lifecycle;
   final WaveformConfigEditingSession _editingSession;
-  final Future<void> Function() _ensureCatalogInitialized;
+  final RemoteWaveformConfigFetcher _fetcher;
+  final WaveformConfigSnapshotComparator _comparator;
   final void Function()? onStateChanged;
   final void Function()? onConfigDataChanged;
   Future<void>? _inFlight;
@@ -65,16 +77,7 @@ class WaveformConfigSyncCoordinator {
     if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
 
     final responses = await Future.wait(
-      WaveformChannel.values
-          .map(
-            (channel) => _fetch(
-              channel,
-              channel == WaveformChannel.swing
-                  ? ApiEndpoints.querySwing
-                  : ApiEndpoints.queryVibration,
-            ),
-          )
-          .toList(growable: false),
+      WaveformChannel.values.map(_fetch).toList(growable: false),
     );
     if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
 
@@ -111,12 +114,15 @@ class WaveformConfigSyncCoordinator {
         // A timeout, offline state, or a missing response preserves the
         // official defaults. Only an actual response that fails validation or
         // application is considered corrupt remote configuration.
-        final response = result.response;
-        if (response == null) continue;
-        final snapshot = await _repository.decodeRemoteChannelConfigSnapshot(
-          result.channel,
-          response,
-        );
+        final payload = result.payload;
+        // Offline/transport failures retain the freshly restored defaults,
+        // while a server response that cannot be decoded is a rejected cloud
+        // configuration and must restore the whole factory-reset result.
+        if (payload == null) {
+          if (result.isInvalidRemotePayload) throw result.error!;
+          continue;
+        }
+        final snapshot = await _normalizeRemotePayload(payload);
         if (!lease.isCurrent) {
           return cancelWithOfficialDefaults();
         }
@@ -267,16 +273,7 @@ class WaveformConfigSyncCoordinator {
       }
     }
     final responses = await Future.wait(
-      requested
-          .map(
-            (channel) => _fetch(
-              channel,
-              channel == WaveformChannel.swing
-                  ? ApiEndpoints.querySwing
-                  : ApiEndpoints.queryVibration,
-            ),
-          )
-          .toList(growable: false),
+      requested.map(_fetch).toList(growable: false),
     );
     if (!lease.isCurrent) {
       return const WaveformConfigResolutionResult.cancelled();
@@ -294,11 +291,8 @@ class WaveformConfigSyncCoordinator {
         if (_editingSession.isEditing) {
           throw StateError('Cannot apply remote config while editing');
         }
-        if (result.response == null) throw result.error!;
-        final latest = await _repository.decodeRemoteChannelConfigSnapshot(
-          channel,
-          result.response!,
-        );
+        if (result.payload == null) throw result.error!;
+        final latest = await _normalizeRemotePayload(result.payload!);
         if (!lease.isCurrent) {
           return const WaveformConfigResolutionResult.cancelled();
         }
@@ -551,10 +545,6 @@ class WaveformConfigSyncCoordinator {
       await _repository.clearRemoteChannelCheckCache(channel);
       if (!lease.isCurrent) return;
     }
-    // The caller owns the session-scoped initialization entry. Requiring this
-    // dependency prevents sync from retaining a second catalog-repair path.
-    await _ensureCatalogInitialized();
-    if (!lease.isCurrent) return;
     try {
       await _retryPendingLocalUploads(lease);
     } catch (error, stackTrace) {
@@ -567,16 +557,7 @@ class WaveformConfigSyncCoordinator {
     // and suppress the first check of a newly authenticated session.
     const channels = WaveformChannel.values;
     final responses = await Future.wait(
-      channels
-          .map(
-            (channel) => _fetch(
-              channel,
-              channel == WaveformChannel.swing
-                  ? ApiEndpoints.querySwing
-                  : ApiEndpoints.queryVibration,
-            ),
-          )
-          .toList(growable: false),
+      channels.map(_fetch).toList(growable: false),
     );
     if (!lease.isCurrent) return;
 
@@ -584,12 +565,9 @@ class WaveformConfigSyncCoordinator {
       if (!lease.isCurrent) return;
       final channel = result.channel;
       try {
-        final response = result.response;
-        if (response == null) throw result.error!;
-        final remote = await _repository.decodeRemoteChannelConfigSnapshot(
-          channel,
-          response,
-        );
+        final payload = result.payload;
+        if (payload == null) throw result.error!;
+        final remote = await _normalizeRemotePayload(payload);
         if (!lease.isCurrent) return;
         if (remote == null) {
           throw StateError('Remote waveform configuration is invalid');
@@ -610,10 +588,17 @@ class WaveformConfigSyncCoordinator {
           onStateChanged?.call();
           continue;
         }
+        final comparison = _comparator.compare(
+          WaveformConfigSnapshotComparisonRequest(local: local, remote: remote),
+        );
         await _repository.recordRemoteChannelCheck(
           channel: channel,
           remoteSnapshot: remote,
-          localHash: local.hash,
+          localHash: switch (comparison) {
+            EquivalentWaveformConfigSnapshot(:final canonicalHash) =>
+              canonicalHash,
+            DifferentWaveformConfigSnapshot(:final localHash) => localHash,
+          },
         );
         if (!lease.isCurrent) return;
         onStateChanged?.call();
@@ -630,18 +615,167 @@ class WaveformConfigSyncCoordinator {
     }
   }
 
-  Future<_ChannelResponse> _fetch(
-    WaveformChannel channel,
-    String endpoint,
-  ) async {
-    try {
-      return _ChannelResponse(
+  Future<_ChannelResponse> _fetch(WaveformChannel channel) async {
+    final outcome = await _fetcher.fetch(
+      RemoteWaveformConfigFetchRequest(channels: [channel]),
+    );
+    return switch (outcome[channel]) {
+      RemoteWaveformConfigFetchSuccess(:final payload) => _ChannelResponse(
         channel,
-        response: await _apiClient.get(endpoint),
+        payload: payload,
+      ),
+      RemoteWaveformConfigFetchFailure(:final diagnostics, :final kind) =>
+        _ChannelResponse(
+          channel,
+          error: StateError(diagnostics.join('; ')),
+          isInvalidRemotePayload:
+              kind == RemoteWaveformConfigFetchFailureKind.invalidPayload ||
+              kind == RemoteWaveformConfigFetchFailureKind.malformedResponse,
+        ),
+    };
+  }
+
+  Future<WaveformConfigSnapshot?> _normalizeRemotePayload(
+    RemoteWaveformConfigPayload payload,
+  ) async {
+    final waveforms = await _repository.getWaveformsByChannel(payload.channel);
+    final normalized = const RemoteWaveformConfigNormalizer().normalize(
+      RemoteWaveformConfigNormalizationRequest(
+        channel: payload.channel,
+        slots: payload.slots,
+        officialKeysByWaveformKey: {
+          for (final waveform in waveforms)
+            if (waveform.effectiveKind == WaveformKind.official &&
+                waveform.officialKey != null)
+              waveform.waveformKey: waveform.officialKey!,
+        },
+        officialKeysByName: {
+          for (final waveform in waveforms)
+            if (waveform.effectiveKind == WaveformKind.official &&
+                waveform.officialKey != null)
+              waveform.name.trim(): waveform.officialKey!,
+        },
+      ),
+    );
+    return switch (normalized) {
+      ValidRemoteWaveformConfigNormalization(:final snapshot)
+          when _isValidRemoteConfiguration(payload, snapshot, waveforms) =>
+        snapshot,
+      InvalidRemoteWaveformConfigNormalization() => null,
+      _ => null,
+    };
+  }
+
+  /// Applies the same intrinsic, collection, and slot invariants used by the
+  /// controller domain before a remote snapshot is comparable or persistable.
+  /// Remote custom entries do not yet have database IDs, so this validation
+  /// uses deterministic ephemeral IDs only within this candidate snapshot.
+  bool _isValidRemoteConfiguration(
+    RemoteWaveformConfigPayload payload,
+    WaveformConfigSnapshot snapshot,
+    List<Waveform> localWaveforms,
+  ) {
+    const contentValidator = WaveformContentValidator();
+    const collectionValidator = WaveformCollectionValidator();
+    const slotValidator = FavoriteSlotValidator();
+    final localOfficialByKey = {
+      for (final waveform in localWaveforms)
+        if (waveform.effectiveKind == WaveformKind.official &&
+            waveform.officialKey != null)
+          waveform.officialKey!: waveform,
+    };
+    final accepted = <ValidatedWaveformCandidate>[];
+
+    // Official candidates come from the already-validated initialized catalog.
+    // Do not re-audit their persisted content here: the Authority/init flow is
+    // the single owner of that validation boundary.
+    for (final waveform in localOfficialByKey.values) {
+      accepted.add(
+        ValidatedWaveformCandidate(
+          waveform: waveform,
+          contentValidation: WaveformContentValidationResult(
+            issues: const [],
+            normalizedName: waveform.name.trim(),
+          ),
+        ),
       );
-    } catch (error) {
-      return _ChannelResponse(channel, error: error);
     }
+
+    final customIdByIdentity = <String, int>{};
+    var nextEphemeralId = -1;
+    for (final slot in payload.slots) {
+      if (slot.isEmpty || slot.kind == WaveformKind.official) continue;
+      final waveform = slot.waveform;
+      final identity =
+          waveform.waveformKey.trim().isNotEmpty
+              ? 'key:${waveform.waveformKey.trim()}'
+              : 'legacy:${waveform.name.trim()}';
+      if (customIdByIdentity.containsKey(identity)) continue;
+      final content = contentValidator.validate(
+        WaveformContentValidationRequest(
+          candidate: waveform,
+          // Configuration transport represents the first frame at the first
+          // slider interval rather than t=0. Authority-candidate mode keeps
+          // the shared content rules while accepting that wire convention.
+          context: WaveformContentValidationContext.authorityCandidate,
+          expectedKind: WaveformKind.custom,
+        ),
+      );
+      if (!content.isValid) return false;
+      final candidate = ValidatedWaveformCandidate(
+        waveform: waveform.copyWith(id: nextEphemeralId),
+        contentValidation: content,
+      );
+      final collection = collectionValidator.validate(
+        WaveformCollectionValidationRequest(
+          candidate: candidate,
+          channelWaveforms: accepted,
+          operation: WaveformCollectionValidationOperation.create,
+        ),
+      );
+      if (!collection.isValid) return false;
+      customIdByIdentity[identity] = nextEphemeralId--;
+      accepted.add(candidate);
+    }
+
+    final slotCandidates = <FavoriteSlot>[];
+    for (final slot in snapshot.slots) {
+      final waveformId = switch (slot) {
+        WaveformConfigSlotSnapshot(:final officialKey?) =>
+          localOfficialByKey[officialKey]?.id,
+        WaveformConfigSlotSnapshot(:final name?) =>
+          customIdByIdentity[slot.waveformKey?.trim().isNotEmpty == true
+              ? 'key:${slot.waveformKey!.trim()}'
+              : 'legacy:${name.trim()}'],
+        _ => null,
+      };
+      if (waveformId == null) continue;
+      slotCandidates.add(
+        FavoriteSlot(
+          channel: snapshot.channel,
+          page: slot.page,
+          index: slot.index,
+          waveformId: waveformId,
+        ),
+      );
+    }
+    final slotResult = slotValidator.validate(
+      FavoriteSlotValidationRequest(
+        candidateSlots: slotCandidates,
+        eligibleWaveforms: accepted
+            .map(
+              (candidate) => FavoriteSlotEligibleWaveform(
+                id: candidate.waveform.id,
+                waveformKey: candidate.waveform.waveformKey,
+                channel: candidate.waveform.channel,
+              ),
+            )
+            .toList(growable: false),
+        pageCount: 3,
+        slotsPerPage: 4,
+      ),
+    );
+    return slotResult.invalidCandidates.isEmpty;
   }
 }
 
@@ -733,11 +867,17 @@ class WaveformConfigSyncLauncher {
 }
 
 class _ChannelResponse {
-  const _ChannelResponse(this.channel, {this.response, this.error});
+  const _ChannelResponse(
+    this.channel, {
+    this.payload,
+    this.error,
+    this.isInvalidRemotePayload = false,
+  });
 
   final WaveformChannel channel;
-  final Map<String, dynamic>? response;
+  final RemoteWaveformConfigPayload? payload;
   final Object? error;
+  final bool isInvalidRemotePayload;
 }
 
 class WaveformConfigResolutionResult {

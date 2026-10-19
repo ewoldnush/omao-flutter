@@ -13,6 +13,7 @@ import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
+import '../controllers/custom_waveform_editor.dart';
 import '../../../../shared/widgets/omao_app_bar.dart';
 import '../widgets/new_waveform_editor_card.dart';
 import '../widgets/waveform_editor_page_background.dart';
@@ -35,36 +36,21 @@ class NewWaveformScreen extends ConsumerStatefulWidget {
 
 class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   static const _pageCount = 4;
-  static const _pageSeconds = 8;
-  static const _controllerCount = 8;
 
-  late final TextEditingController _nameController;
   late final WaveformConfigEditingSession _editingSession;
   late final int _editingToken;
-
-  final List<List<int>> _pageValues = List.generate(
-    _pageCount,
-    (_) => List<int>.filled(_controllerCount, 0),
-  );
-  final List<bool> _pageEnabled = [true, false, false, false];
-
-  int _currentPage = 0;
+  bool _editorInitialized = false;
 
   @override
   void initState() {
     super.initState();
     _editingSession = ref.read(waveformConfigEditingSessionProvider);
     _editingToken = _editingSession.begin();
-    _nameController = TextEditingController(text: widget.initialName);
-    if (widget.existingWaveform != null) {
-      _restoreExistingWaveform(widget.existingWaveform!);
-    }
   }
 
   @override
   void dispose() {
     _editingSession.end(_editingToken);
-    _nameController.dispose();
     super.dispose();
   }
 
@@ -72,8 +58,38 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   Widget build(BuildContext context) {
     final allWaveforms =
         ref.watch(waveformsProvider).valueOrNull ?? const <Waveform>[];
-    final name = _nameController.text.trim();
-    final duplicateName = _isDuplicateName(name, allWaveforms);
+    final editor = ref.read(customWaveformEditorProvider.notifier);
+    final editorState = ref.watch(customWaveformEditorProvider);
+    if (!_editorInitialized) {
+      _editorInitialized = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final seed = CustomWaveformEditorSeed(
+          initialName: widget.initialName,
+          channel: widget.channel,
+          channelWaveforms:
+              ref.read(waveformsProvider).valueOrNull ?? const <Waveform>[],
+          existingWaveform: widget.existingWaveform,
+        );
+        if (widget.existingWaveform == null) {
+          editor.initializeNew(seed);
+        } else {
+          editor.initializeExisting(seed);
+        }
+      });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          editor.refreshCollection(allWaveforms);
+        }
+      });
+    }
+    final duplicateName =
+        editorState.hasHistoricalDuplicateDisplayName ||
+        (editorState.collectionValidation?.issues.any(
+              (issue) => issue.kind.name == 'duplicateDisplayName',
+            ) ??
+            false);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -85,7 +101,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
             children: [
               _buildTopBar(),
               const SizedBox(height: 10),
-              _buildNameField(),
+              _buildNameField(editorState, editor),
               if (duplicateName) ...[
                 const SizedBox(height: 8),
                 const Padding(
@@ -107,18 +123,19 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
                 child: NewWaveformEditorCard(
-                  pageIndex: _currentPage,
-                  isEnabled: _pageEnabled[_currentPage],
-                  values: _pageValues[_currentPage],
+                  pageIndex: editorState.currentPage,
+                  isEnabled: editorState.isCurrentPageEnabled,
+                  values: editorState.pageValues[editorState.currentPage],
                   onToggleEnabled: _toggleCurrentPageEnabled,
                   onReset: _resetCurrentPage,
                   onPreviousPage: _goPreviousPage,
                   onNextPage: _goNextPage,
-                  onValueChanged: (index, value) {
-                    setState(() {
-                      _pageValues[_currentPage][index] = value;
-                    });
-                  },
+                  onValueChanged:
+                      (index, value) => editor.updateValue(
+                        page: editorState.currentPage,
+                        index: index,
+                        value: value,
+                      ),
                 ),
               ),
               const Spacer(),
@@ -184,7 +201,10 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     );
   }
 
-  Widget _buildNameField() {
+  Widget _buildNameField(
+    CustomWaveformEditorState state,
+    CustomWaveformEditor editor,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Container(
@@ -200,7 +220,16 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
               child: Semantics(
                 identifier: 'controller.waveform.editor.name',
                 child: TextField(
-                  controller: _nameController,
+                  key: const Key('controller.waveform.editor.name-input'),
+                  controller: TextEditingController.fromValue(
+                    TextEditingValue(
+                      text: state.name,
+                      selection: TextSelection.collapsed(
+                        offset: state.name.length,
+                      ),
+                    ),
+                  ),
+                  onChanged: editor.updateName,
                   maxLength: 10,
                   maxLengthEnforcement: MaxLengthEnforcement.enforced,
                   style: const TextStyle(
@@ -217,49 +246,44 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                 ),
               ),
             ),
-            AnimatedBuilder(
-              animation: _nameController,
-              builder: (context, _) {
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '${_nameController.text.length}/10',
-                      style: const TextStyle(
-                        color: Color(0xFFC0C0C0),
-                        fontSize: 13,
-                      ),
-                    ),
-                    if (_nameController.text.isNotEmpty) ...[
-                      const SizedBox(width: 12),
-                      Semantics(
-                        button: true,
-                        label: '清除名称',
-                        identifier: 'controller.waveform.editor.clear-name',
-                        onTap: () => setState(_nameController.clear),
-                        child: ExcludeSemantics(
-                          child: GestureDetector(
-                            onTap: () => setState(_nameController.clear),
-                            child: Container(
-                              width: 20,
-                              height: 20,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFB9B9BF),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.close,
-                                size: 12,
-                                color: Colors.white,
-                              ),
-                            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${state.name.length}/10',
+                  style: const TextStyle(
+                    color: Color(0xFFC0C0C0),
+                    fontSize: 13,
+                  ),
+                ),
+                if (state.name.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  Semantics(
+                    button: true,
+                    label: '清除名称',
+                    identifier: 'controller.waveform.editor.clear-name',
+                    onTap: () => editor.updateName(''),
+                    child: ExcludeSemantics(
+                      child: GestureDetector(
+                        onTap: () => editor.updateName(''),
+                        child: Container(
+                          width: 20,
+                          height: 20,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFB9B9BF),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.close,
+                            size: 12,
+                            color: Colors.white,
                           ),
                         ),
                       ),
-                    ],
-                  ],
-                );
-              },
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
         ),
@@ -268,46 +292,37 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   }
 
   void _toggleCurrentPageEnabled() {
-    if (_currentPage == 0 && !_pageEnabled[_currentPage]) {
-      return;
-    }
-
-    if (_currentPage == 0) {
-      return;
-    }
-
-    setState(() {
-      _pageEnabled[_currentPage] = !_pageEnabled[_currentPage];
-    });
+    final state = ref.read(customWaveformEditorProvider);
+    ref
+        .read(customWaveformEditorProvider.notifier)
+        .togglePage(state.currentPage);
   }
 
   void _resetCurrentPage() {
-    if (!_pageEnabled[_currentPage]) {
-      return;
-    }
-    setState(() {
-      _pageValues[_currentPage] = List<int>.filled(_controllerCount, 0);
-    });
+    final state = ref.read(customWaveformEditorProvider);
+    ref
+        .read(customWaveformEditorProvider.notifier)
+        .resetPage(state.currentPage);
   }
 
   void _goPreviousPage() {
-    if (_currentPage == 0) {
+    final state = ref.read(customWaveformEditorProvider);
+    if (state.currentPage == 0) {
       return;
     }
-    _switchToPage(_currentPage - 1);
+    _switchToPage(state.currentPage - 1);
   }
 
   void _goNextPage() {
-    if (_currentPage >= _pageCount - 1 || !_pageEnabled[_currentPage]) {
+    final state = ref.read(customWaveformEditorProvider);
+    if (state.currentPage >= _pageCount - 1 || !state.isCurrentPageEnabled) {
       return;
     }
-    _switchToPage(_currentPage + 1);
+    _switchToPage(state.currentPage + 1);
   }
 
   void _switchToPage(int targetPage) {
-    setState(() {
-      _currentPage = targetPage;
-    });
+    ref.read(customWaveformEditorProvider.notifier).switchPage(targetPage);
   }
 
   Future<void> _save() async {
@@ -317,74 +332,48 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
       return;
     }
 
-    final name = _nameController.text.trim();
-    if (name.isEmpty) {
+    final editorState = ref.read(customWaveformEditorProvider);
+    if (editorState.contentValidation?.normalizedName.isEmpty ?? true) {
       OmaoToast.show(context, '请输入波形名称', isSuccess: false);
       return;
     }
-
-    final waveforms =
-        ref.read(waveformsProvider).valueOrNull ?? const <Waveform>[];
-    if (_isDuplicateName(name, waveforms)) {
+    if (editorState.hasHistoricalDuplicateDisplayName ||
+        editorState.collectionValidation?.isValid == false) {
       _showDuplicateNameSnackBar();
       return;
     }
-
-    final enabledPages = <int>[];
-    for (var page = 0; page < _pageCount; page++) {
-      if (_pageEnabled[page]) {
-        enabledPages.add(page);
-      }
-    }
-
-    final keyframes = <WaveformKeyframe>[];
-    for (
-      var enabledPageIndex = 0;
-      enabledPageIndex < enabledPages.length;
-      enabledPageIndex++
-    ) {
-      final page = enabledPages[enabledPageIndex];
-      for (var second = 0; second < _controllerCount; second++) {
-        keyframes.add(
-          WaveformKeyframe(
-            timeMs: enabledPageIndex * _pageSeconds * 1000 + second * 1000,
-            value: _normalizeSavedWaveformValue(_pageValues[page][second]),
-          ),
-        );
-      }
-    }
-
-    final waveform = Waveform(
-      id: widget.existingWaveform?.id ?? 0,
-      name: name,
-      channel: widget.channel,
-      durationMs: enabledPages.length * _pageSeconds * 1000,
-      kind: WaveformKind.custom,
-      isBuiltIn: false,
-      keyframes: keyframes,
-    );
+    final waveform = editorState.candidate;
+    if (waveform == null || !editorState.canSave) return;
 
     final repo = ref.read(controllerRepositoryProvider);
     final editLease = ref.read(sessionLifecycleProvider).activeLease;
-    final waveformId = await repo.saveWaveform(waveform);
-    final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
-    coordinator.notifyLocalConfigDataChanged(editLease: editLease);
+    final notifier = ref.read(customWaveformEditorProvider.notifier);
+    notifier.setSaving(true);
+    try {
+      final waveformId = await repo.saveWaveform(waveform);
+      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+      coordinator.notifyLocalConfigDataChanged(editLease: editLease);
 
-    final isUsedByFavoriteSlot = (await repo.getFavoriteSlotsByChannel(
-      widget.channel,
-    )).any((slot) => slot.waveformId == waveformId);
-    if (isUsedByFavoriteSlot) {
-      _editingSession.markLocalSave(_editingToken, widget.channel);
-      await repo.enqueueLatestLocalUpload(widget.channel);
-      await coordinator.discardRemotePendingAfterLocalEdit(
+      final isUsedByFavoriteSlot = (await repo.getFavoriteSlotsByChannel(
         widget.channel,
-        editLease: editLease,
-      );
-      unawaited(_flushLocalUploadInBackground(coordinator, widget.channel));
-    }
+      )).any((slot) => slot.waveformId == waveformId);
+      if (isUsedByFavoriteSlot) {
+        _editingSession.markLocalSave(_editingToken, widget.channel);
+        await repo.enqueueLatestLocalUpload(widget.channel);
+        await coordinator.discardRemotePendingAfterLocalEdit(
+          widget.channel,
+          editLease: editLease,
+        );
+        unawaited(_flushLocalUploadInBackground(coordinator, widget.channel));
+      }
 
-    if (mounted) {
-      Navigator.of(context).pop();
+      if (mounted) {
+        notifier.setSaving(false);
+        Navigator.of(context).pop();
+      }
+    } catch (_) {
+      if (mounted) notifier.setSaving(false);
+      rethrow;
     }
   }
 
@@ -402,17 +391,6 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     }
   }
 
-  int _normalizeSavedWaveformValue(int rawValue) {
-    final clampedValue = rawValue.clamp(0, 100);
-    if (clampedValue <= 7) {
-      return 0;
-    }
-    if (clampedValue <= 15) {
-      return 15;
-    }
-    return clampedValue;
-  }
-
   bool _isWaveformPlaying(Waveform waveform) {
     final state = ref.read(controllerStateNotifierProvider);
     return (state.selectedSwingWaveform?.id == waveform.id &&
@@ -421,52 +399,8 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
             state.vibrationIntensity > 0);
   }
 
-  bool _isDuplicateName(String name, List<Waveform> waveforms) {
-    if (name.isEmpty) {
-      return false;
-    }
-
-    return waveforms.any(
-      (waveform) =>
-          waveform.name.trim() == name &&
-          waveform.channel == widget.channel &&
-          waveform.id != (widget.existingWaveform?.id ?? 0),
-    );
-  }
-
   void _showDuplicateNameSnackBar() {
     OmaoToast.show(context, '名称已存在，请换一个名字', isSuccess: false);
-  }
-
-  void _restoreExistingWaveform(Waveform waveform) {
-    final pageValues = List.generate(
-      _pageCount,
-      (_) => List<int>.filled(_controllerCount, 0),
-    );
-    final pageEnabled = [true, false, false, false];
-    final enabledPageCount = (waveform.durationMs / (_pageSeconds * 1000))
-        .ceil()
-        .clamp(1, _pageCount);
-    for (var page = 0; page < enabledPageCount; page++) {
-      pageEnabled[page] = true;
-    }
-
-    for (final keyframe in waveform.keyframes) {
-      final pageIndex = keyframe.timeMs ~/ (_pageSeconds * 1000);
-      final secondIndex = (keyframe.timeMs % (_pageSeconds * 1000)) ~/ 1000;
-      if (pageIndex < 0 || pageIndex >= _pageCount) {
-        continue;
-      }
-      if (secondIndex < 0 || secondIndex >= _controllerCount) {
-        continue;
-      }
-      pageValues[pageIndex][secondIndex] = keyframe.value;
-    }
-
-    for (var i = 0; i < _pageCount; i++) {
-      _pageValues[i] = pageValues[i];
-      _pageEnabled[i] = i == 0 ? true : pageEnabled[i];
-    }
   }
 
   Future<void> _delete() async {

@@ -19,8 +19,29 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../services/story_bridge_service.dart';
+import '../services/story_control_lease_coordinator.dart';
 
 part 'story_providers.g.dart';
+
+/// App-lifetime owner of the Story BLE control lease.
+///
+/// This provider deliberately does not watch user storage, repositories, or
+/// route state. Those scopes can rebuild while Unity remains alive in the
+/// background, whereas the control lease must retain its identity until the
+/// application/session lifecycle explicitly releases it.
+final storyControlLeaseCoordinatorProvider =
+    Provider<StoryControlLeaseCoordinator>((ref) {
+      final signalMode = ref.read(signalModeNotifierProvider.notifier);
+      final coordinator = StoryControlLeaseCoordinator(
+        sessionLifecycle: ref.read(sessionLifecycleProvider),
+        enterStoryControl: signalMode.enterStoryControl,
+        exitStoryControl: signalMode.exitStoryControl,
+      );
+      ref.onDispose(() {
+        unawaited(coordinator.dispose());
+      });
+      return coordinator;
+    });
 
 @riverpod
 StoryRepository storyRepository(Ref ref) {
@@ -60,7 +81,6 @@ StoryBridgeService storyBridgeService(Ref ref) {
   // notifier，后续长生命周期回调不得再读取本 provider 的 ref。
   final unitySurfaceVisibility = ref.read(unitySurfaceVisibleProvider.notifier);
   final playerStateNotifier = ref.read(playerStateNotifierProvider.notifier);
-  final signalModeNotifier = ref.read(signalModeNotifierProvider.notifier);
 
   late final StoryBridgeService service;
 
@@ -185,8 +205,6 @@ StoryBridgeService storyBridgeService(Ref ref) {
       if (!playerStateNotifier.isPlaying) return;
       await playerStateNotifier.pause();
     },
-    enterStoryControl: () => signalModeNotifier.enterStoryControl(),
-    exitStoryControl: () => signalModeNotifier.exitStoryControl(),
     invalidateStoryProgress:
         (characterId, storyId) => ref.invalidate(
           storyProgressProvider(characterId: characterId, storyId: storyId),

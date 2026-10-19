@@ -300,6 +300,16 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
       ..where((t) => t.waveformId.equals(waveformId))).go();
   }
 
+  /// Deletes persisted slots selected by their primary IDs while the caller
+  /// owns the surrounding transaction. This is used for rows whose channel is
+  /// no longer safe to decode, so deleting by `(channel, page, slotIndex)`
+  /// would be unsafe.
+  Future<void> deleteFavoriteSlotsByIdsInTransaction(Iterable<int> ids) async {
+    final validIds = ids.where((id) => id > 0).toSet();
+    if (validIds.isEmpty) return;
+    await (delete(favoriteSlots)..where((slot) => slot.id.isIn(validIds))).go();
+  }
+
   Future<void> updateSlotsOnPage(
     String channel,
     int page,

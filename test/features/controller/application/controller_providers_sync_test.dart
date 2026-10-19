@@ -9,8 +9,10 @@ import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/application/services/controller_catalog_initialization_coordinator.dart';
 import 'package:omao_app/features/controller/application/services/controller_configuration_repair_coordinator.dart';
+import 'package:omao_app/features/controller/application/services/controller_catalog_initialization_recovery_policy.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_editing_session.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_sync_coordinator.dart';
 import 'package:omao_app/features/controller/data/bundled_official_waveform_catalog.dart';
@@ -27,6 +29,12 @@ import '../../../support/fake_user_storage.dart';
 import '../../../support/test_resources.dart';
 
 const _bundledDefaultSlotCount = 24;
+const _initializationSucceeded = ControllerCatalogInitializationSucceeded(
+  authoritySource: OfficialCatalogAuthoritySource.bundled,
+  authorityRevision: 1,
+  authorityHash: 'test-authority',
+  dataVersion: 0,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -57,7 +65,7 @@ void main() {
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
         controllerCatalogInitializationProvider.overrideWith(
-          (ref) async => ControllerCatalogInitializationResult.initialized,
+          (ref) async => _initializationSucceeded,
         ),
       ],
     );
@@ -67,7 +75,6 @@ void main() {
           apiClient: api,
           lifecycle: lifecycle,
           editingSession: editingSession,
-          ensureCatalogInitialized: repository.initializeOfficialCatalog,
           onConfigDataChanged: () {
             container.read(waveformConfigDataVersionProvider.notifier).state++;
           },
@@ -147,7 +154,7 @@ void main() {
         production.container
             .read(controllerCatalogInitializationProvider)
             .valueOrNull,
-        ControllerCatalogInitializationResult.initialized,
+        isA<ControllerCatalogInitializationSucceeded>(),
       );
       expect(production.container.read(waveformConfigDataVersionProvider), 1);
     },
@@ -171,7 +178,18 @@ void main() {
         await production.container.read(
           controllerCatalogInitializationProvider.future,
         ),
-        ControllerCatalogInitializationResult.failed,
+        isA<ControllerCatalogInitializationFailed>()
+            .having(
+              (result) => result.code,
+              'code',
+              ControllerCatalogInitializationFailureCode
+                  .configurationRepairFailed,
+            )
+            .having(
+              (result) => result.phase,
+              'phase',
+              ControllerCatalogInitializationPhase.repairingConfiguration,
+            ),
       );
       expect(
         await production.storage.db.controllerDao.getAllWaveforms(),
@@ -198,9 +216,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(delayedContainer.read(provider).isLoading, isTrue);
 
-      initialization.complete(
-        ControllerCatalogInitializationResult.initialized,
-      );
+      initialization.complete(_initializationSucceeded);
       expect(await result, isNotEmpty);
     },
   );
@@ -221,6 +237,404 @@ void main() {
     gate.recordSuccess(3);
     expect(gate.shouldRetry(3), isTrue);
   });
+
+  test(
+    'controller.catalog-init.user-storage-error-is-mapped-without-starting-repair',
+    () async {
+      final storageError = StateError('database migration failed');
+      final unavailableContainer = resources.providerContainer(
+        overrides: [
+          userStorageNotifierProvider.overrideWith(
+            () => _FailingUserStorageNotifier(storageError),
+          ),
+        ],
+      );
+
+      expect(
+        await unavailableContainer.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        isA<ControllerCatalogInitializationFailed>()
+            .having(
+              (result) => result.code,
+              'code',
+              ControllerCatalogInitializationFailureCode.userStorageUnavailable,
+            )
+            .having(
+              (result) => result.phase,
+              'phase',
+              ControllerCatalogInitializationPhase.awaitingUserStorage,
+            )
+            .having(
+              (result) => result.diagnostics.single,
+              'diagnostic',
+              same(storageError),
+            ),
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-init.user-storage-loading-then-error-is-mapped',
+    () async {
+      final storageError = StateError('delayed schema initialization failed');
+      final notifier = _DeferredFailingUserStorageNotifier();
+      final unavailableContainer = resources.providerContainer(
+        overrides: [userStorageNotifierProvider.overrideWith(() => notifier)],
+      );
+
+      final result = unavailableContainer.read(
+        controllerCatalogInitializationProvider.future,
+      );
+      await Future<void>.delayed(Duration.zero);
+      notifier.fail(storageError);
+
+      expect(
+        await result,
+        isA<ControllerCatalogInitializationFailed>()
+            .having(
+              (result) => result.code,
+              'code',
+              ControllerCatalogInitializationFailureCode.userStorageUnavailable,
+            )
+            .having(
+              (result) => result.phase,
+              'phase',
+              ControllerCatalogInitializationPhase.awaitingUserStorage,
+            )
+            .having(
+              (result) => result.diagnostics.single,
+              'diagnostic',
+              same(storageError),
+            ),
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-init.read-providers-block-on-non-success-result',
+    () async {
+      final failed = ControllerCatalogInitializationFailed(
+        code: ControllerCatalogInitializationFailureCode.invalidAuthority,
+        phase: ControllerCatalogInitializationPhase.validatingAuthority,
+      );
+      for (final result in <ControllerCatalogInitializationResult>[
+        failed,
+        const ControllerCatalogInitializationStale(),
+      ]) {
+        final blockedContainer = resources.providerContainer(
+          overrides: [
+            controllerRepositoryProvider.overrideWith(
+              (ref) => throw StateError('repository must not be read'),
+            ),
+            controllerCatalogInitializationProvider.overrideWith(
+              (ref) async => result,
+            ),
+          ],
+        );
+
+        for (final provider in [
+          waveformsProvider,
+          favoriteSlotsProvider,
+          favoriteSlotsByChannelProvider(WaveformChannel.swing),
+        ]) {
+          await expectLater(
+            blockedContainer.read(provider.future),
+            throwsA(
+              isA<ControllerCatalogInitializationReadBlocked>().having(
+                (error) => error.result,
+                'result',
+                same(result),
+              ),
+            ),
+          );
+        }
+      }
+    },
+  );
+
+  test(
+    'controller.catalog-init.read-providers-allow-committed-catalog-when-version-publication-fails',
+    () async {
+      final committedButUnpublished = ControllerCatalogInitializationFailed(
+        code:
+            ControllerCatalogInitializationFailureCode
+                .dataVersionPublicationFailed,
+        phase: ControllerCatalogInitializationPhase.publishingDataVersion,
+      );
+      final readableContainer = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          controllerCatalogInitializationProvider.overrideWith(
+            (ref) async => committedButUnpublished,
+          ),
+        ],
+      );
+
+      expect(
+        await readableContainer.read(waveformsProvider.future),
+        isNotEmpty,
+      );
+      expect(
+        await readableContainer.read(favoriteSlotsProvider.future),
+        isNotEmpty,
+      );
+      expect(
+        await readableContainer.read(
+          favoriteSlotsByChannelProvider(WaveformChannel.swing).future,
+        ),
+        isNotEmpty,
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-init.remote-sync-launcher-does-not-start-on-non-success-result',
+    () async {
+      final failed = ControllerCatalogInitializationFailed(
+        code: ControllerCatalogInitializationFailureCode.invalidAuthority,
+        phase: ControllerCatalogInitializationPhase.validatingAuthority,
+      );
+      var starts = 0;
+      await startWaveformConfigSyncAfterCatalogInitialization(
+        initialization: Future.value(failed),
+        startCoordinator: () async => starts++,
+      );
+      expect(starts, 0);
+    },
+  );
+
+  test(
+    'controller.catalog-init.remote-sync-launcher-starts-after-success',
+    () async {
+      var starts = 0;
+      await startWaveformConfigSyncAfterCatalogInitialization(
+        initialization: Future.value(_initializationSucceeded),
+        startCoordinator: () async => starts++,
+      );
+      expect(starts, 1);
+    },
+  );
+
+  test('controller.catalog-init.recovery-policy-maps-failure-codes', () {
+    const policy = ControllerCatalogInitializationRecoveryPolicy();
+    const phase = ControllerCatalogInitializationPhase.resolvingAuthority;
+
+    expect(
+      policy.actionFor(_initializationSucceeded),
+      ControllerCatalogInitializationRecoveryAction.none,
+    );
+    expect(
+      policy.actionFor(const ControllerCatalogInitializationStale()),
+      ControllerCatalogInitializationRecoveryAction.none,
+    );
+    expect(
+      policy.actionFor(
+        ControllerCatalogInitializationFailed(
+          code: ControllerCatalogInitializationFailureCode.authorityUnavailable,
+          phase: phase,
+        ),
+      ),
+      ControllerCatalogInitializationRecoveryAction.retryOnly,
+    );
+    expect(
+      policy.actionFor(
+        ControllerCatalogInitializationFailed(
+          code: ControllerCatalogInitializationFailureCode.invalidAuthority,
+          phase: phase,
+        ),
+      ),
+      ControllerCatalogInitializationRecoveryAction.retryOnly,
+    );
+    expect(
+      policy.actionFor(
+        ControllerCatalogInitializationFailed(
+          code:
+              ControllerCatalogInitializationFailureCode
+                  .configurationRepairFailed,
+          phase: phase,
+        ),
+      ),
+      ControllerCatalogInitializationRecoveryAction.retryAndReset,
+    );
+    expect(
+      policy.actionFor(
+        ControllerCatalogInitializationFailed(
+          code:
+              ControllerCatalogInitializationFailureCode
+                  .dataVersionPublicationFailed,
+          phase: phase,
+        ),
+      ),
+      ControllerCatalogInitializationRecoveryAction.refreshReadsOnly,
+    );
+    for (final code in [
+      ControllerCatalogInitializationFailureCode.userStorageUnavailable,
+      ControllerCatalogInitializationFailureCode.unexpected,
+    ]) {
+      expect(
+        policy.actionFor(
+          ControllerCatalogInitializationFailed(code: code, phase: phase),
+        ),
+        ControllerCatalogInitializationRecoveryAction.storageRecovery,
+      );
+    }
+  });
+
+  test('controller.catalog-init.result-diagnostics-are-immutable', () {
+    final source = <Object>[StateError('source diagnostic')];
+    final result = ControllerCatalogInitializationFailed(
+      code: ControllerCatalogInitializationFailureCode.invalidAuthority,
+      phase: ControllerCatalogInitializationPhase.validatingAuthority,
+      diagnostics: source,
+    );
+
+    source.add(StateError('later mutation'));
+    expect(result.diagnostics, hasLength(1));
+    expect(
+      () => result.diagnostics.add(StateError('external mutation')),
+      throwsUnsupportedError,
+    );
+  });
+
+  test(
+    'controller.catalog-init.maps-each-coordinator-failure-and-success-identity',
+    () async {
+      final unexpected = await _openFreshProductionContainer(
+        resources,
+        userId: 'unexpected-initialization-error',
+        overrides: [
+          controllerCatalogInitializationCoordinatorProvider.overrideWith(
+            (ref) => throw StateError('unexpected coordinator construction'),
+          ),
+        ],
+      );
+      expect(
+        await unexpected.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        isA<ControllerCatalogInitializationFailed>()
+            .having(
+              (result) => result.code,
+              'code',
+              ControllerCatalogInitializationFailureCode.unexpected,
+            )
+            .having(
+              (result) => result.phase,
+              'phase',
+              ControllerCatalogInitializationPhase.resolvingAuthority,
+            )
+            .having(
+              (result) => result.diagnostics.single,
+              'diagnostic',
+              isA<StateError>(),
+            ),
+      );
+
+      final unavailable = await _openFreshProductionContainer(
+        resources,
+        userId: 'authority-unavailable',
+        overrides: [
+          _coordinatorOverride(const _ThrowingBundledCatalogSource()),
+        ],
+      );
+      expect(
+        await unavailable.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        isA<ControllerCatalogInitializationFailed>()
+            .having(
+              (result) => result.code,
+              'code',
+              ControllerCatalogInitializationFailureCode.authorityUnavailable,
+            )
+            .having(
+              (result) => result.phase,
+              'phase',
+              ControllerCatalogInitializationPhase.resolvingAuthority,
+            ),
+      );
+
+      final invalid = await _openFreshProductionContainer(
+        resources,
+        userId: 'authority-invalid',
+        overrides: [
+          _coordinatorOverride(const _MetadataInvalidBundledCatalogSource()),
+        ],
+      );
+      expect(
+        await invalid.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        isA<ControllerCatalogInitializationFailed>()
+            .having(
+              (result) => result.code,
+              'code',
+              ControllerCatalogInitializationFailureCode.invalidAuthority,
+            )
+            .having(
+              (result) => result.phase,
+              'phase',
+              ControllerCatalogInitializationPhase.validatingAuthority,
+            ),
+      );
+
+      final publicationFailure = await _openFreshProductionContainer(
+        resources,
+        userId: 'publication-failure',
+        overrides: [
+          _coordinatorOverride(
+            const _TestBundledOfficialCatalogSource(),
+            failPublication: true,
+          ),
+        ],
+      );
+      expect(
+        await publicationFailure.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        isA<ControllerCatalogInitializationFailed>()
+            .having(
+              (result) => result.code,
+              'code',
+              ControllerCatalogInitializationFailureCode
+                  .dataVersionPublicationFailed,
+            )
+            .having(
+              (result) => result.phase,
+              'phase',
+              ControllerCatalogInitializationPhase.publishingDataVersion,
+            ),
+      );
+
+      final success = await _openFreshProductionContainer(
+        resources,
+        userId: 'success-identity',
+      );
+      expect(
+        await success.container.read(
+          controllerCatalogInitializationProvider.future,
+        ),
+        isA<ControllerCatalogInitializationSucceeded>()
+            .having(
+              (result) => result.authoritySource,
+              'authoritySource',
+              OfficialCatalogAuthoritySource.bundled,
+            )
+            .having(
+              (result) => result.authorityRevision,
+              'authorityRevision',
+              BundledOfficialWaveformCatalog.bundledContentRevision,
+            )
+            .having(
+              (result) => result.authorityHash,
+              'authorityHash',
+              BundledOfficialWaveformCatalog.catalogHash,
+            )
+            .having((result) => result.dataVersion, 'dataVersion', 1),
+      );
+    },
+  );
 
   test(
     'controller.config.data-version.cloud-apply-refreshes-providers',
@@ -342,7 +756,7 @@ void main() {
           controllerRepositoryProvider.overrideWithValue(repository),
           apiClientProvider.overrideWithValue(_ConfigApiClient(failGets: true)),
           controllerCatalogInitializationProvider.overrideWith(
-            (ref) async => ControllerCatalogInitializationResult.initialized,
+            (ref) async => _initializationSucceeded,
           ),
         ],
       );
@@ -364,7 +778,7 @@ void main() {
             ),
           ),
           controllerCatalogInitializationProvider.overrideWith(
-            (ref) async => ControllerCatalogInitializationResult.initialized,
+            (ref) async => _initializationSucceeded,
           ),
         ],
       );
@@ -487,7 +901,11 @@ void main() {
       expect(productionContainer.read(waveformConfigDataVersionProvider), 1);
       expect(
         productionContainer.read(controllerCatalogInitializationProvider),
-        const AsyncData(ControllerCatalogInitializationResult.initialized),
+        isA<AsyncData<ControllerCatalogInitializationResult>>().having(
+          (value) => value.value,
+          'value',
+          isA<ControllerCatalogInitializationSucceeded>(),
+        ),
       );
     },
   );
@@ -504,7 +922,7 @@ void main() {
         await production.container.read(
           controllerCatalogInitializationProvider.future,
         ),
-        ControllerCatalogInitializationResult.initialized,
+        isA<ControllerCatalogInitializationSucceeded>(),
       );
       final state =
           await production.storage.db.controllerDao.getOfficialCatalogState();
@@ -593,7 +1011,7 @@ void main() {
         await production.container.read(
           controllerCatalogInitializationProvider.future,
         ),
-        ControllerCatalogInitializationResult.failed,
+        isA<ControllerCatalogInitializationFailed>(),
       );
       expect(
         await production.storage.db.controllerDao.getAllWaveforms(),
@@ -625,7 +1043,7 @@ void main() {
         await production.container.read(
           controllerCatalogInitializationProvider.future,
         ),
-        ControllerCatalogInitializationResult.failed,
+        isA<ControllerCatalogInitializationFailed>(),
       );
       await production.storage.db.customStatement(
         'DROP TRIGGER reject_initial_retry_slot',
@@ -636,7 +1054,7 @@ void main() {
         await production.container.read(
           controllerCatalogInitializationProvider.future,
         ),
-        ControllerCatalogInitializationResult.initialized,
+        isA<ControllerCatalogInitializationSucceeded>(),
       );
       expect(
         await production.storage.db.controllerDao.getAllWaveforms(),
@@ -676,7 +1094,7 @@ void main() {
         await production.container.read(
           controllerCatalogInitializationProvider.future,
         ),
-        ControllerCatalogInitializationResult.initialized,
+        isA<ControllerCatalogInitializationSucceeded>(),
       );
       final custom = await production.storage.db.controllerDao.getWaveformById(
         customId,
@@ -714,7 +1132,7 @@ void main() {
         await production.container.read(
           controllerCatalogInitializationProvider.future,
         ),
-        ControllerCatalogInitializationResult.initialized,
+        isA<ControllerCatalogInitializationSucceeded>(),
       );
 
       final waveformsAfter =
@@ -794,7 +1212,7 @@ void main() {
         SessionTerminationReason.accountSwitch,
       );
       resolver.release.complete();
-      expect(await initializing, ControllerCatalogInitializationResult.failed);
+      expect(await initializing, isA<ControllerCatalogInitializationStale>());
       expect(productionContainer.read(waveformConfigDataVersionProvider), 0);
       lifecycle.completeTermination(termination);
       await storageNotifier.switchUser('next-user');
@@ -877,9 +1295,26 @@ class _FreshProductionContext {
   final UserStorageService storage;
 }
 
+class _FailingUserStorageNotifier extends UserStorageNotifier {
+  _FailingUserStorageNotifier(this.error);
+
+  final Object error;
+
+  @override
+  AsyncValue<UserStorageService> build() => AsyncError(error, StackTrace.empty);
+}
+
+class _DeferredFailingUserStorageNotifier extends UserStorageNotifier {
+  @override
+  AsyncValue<UserStorageService> build() => const AsyncLoading();
+
+  void fail(Object error) => state = AsyncError(error, StackTrace.empty);
+}
+
 Future<_FreshProductionContext> _openFreshProductionContainer(
   TestResources resources, {
   required String userId,
+  List<Override> overrides = const [],
 }) async {
   SharedPreferences.setMockInitialValues({});
   final storageFixture = resources.own(
@@ -887,7 +1322,7 @@ Future<_FreshProductionContext> _openFreshProductionContainer(
     (value) => value.dispose(),
   );
   final container = resources.providerContainer(
-    overrides: [storageFixture.providerOverride],
+    overrides: [storageFixture.providerOverride, ...overrides],
   );
   final storageNotifier = container.read(userStorageNotifierProvider.notifier);
   await storageNotifier.switchUser(userId);
@@ -901,6 +1336,30 @@ Future<_FreshProductionContext> _openFreshProductionContainer(
     storage: container.read(userStorageNotifierProvider).requireValue,
   );
 }
+
+Override _coordinatorOverride(
+  BundledOfficialCatalogSource bundledSource, {
+  bool failPublication = false,
+}) => controllerCatalogInitializationCoordinatorProvider.overrideWith((ref) {
+  final storage = ref.watch(userStorageNotifierProvider).requireValue;
+  return ControllerCatalogInitializationCoordinator(
+    authorityResolver: OfficialCatalogAuthorityResolver(
+      cacheStore: const _EmptyOfficialCatalogCacheStore(),
+      bundledSource: bundledSource,
+      supportedCacheSchemaVersion: 1,
+    ),
+    snapshotValidator: const OfficialCatalogSnapshotValidator(),
+    repairCoordinator: ControllerConfigurationRepairCoordinator(
+      storage.db.controllerDao,
+    ),
+    publishDataVersion: () {
+      if (failPublication) throw StateError('publication failed');
+      final version = ref.read(waveformConfigDataVersionProvider.notifier);
+      version.state += 1;
+      return version.state;
+    },
+  );
+});
 
 class _BlockingBundledAuthorityResolver
     extends OfficialCatalogAuthorityResolver {
@@ -939,6 +1398,26 @@ class _TestBundledOfficialCatalogSource
   BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
     catalog: BundledOfficialWaveformCatalog.buildAll(),
     catalogRevision: BundledOfficialWaveformCatalog.bundledContentRevision,
+    catalogHash: BundledOfficialWaveformCatalog.catalogHash,
+  );
+}
+
+class _ThrowingBundledCatalogSource implements BundledOfficialCatalogSource {
+  const _ThrowingBundledCatalogSource();
+
+  @override
+  BundledOfficialCatalogSnapshot read() =>
+      throw StateError('bundled catalog unavailable');
+}
+
+class _MetadataInvalidBundledCatalogSource
+    implements BundledOfficialCatalogSource {
+  const _MetadataInvalidBundledCatalogSource();
+
+  @override
+  BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
+    catalog: BundledOfficialWaveformCatalog.buildAll(),
+    catalogRevision: 0,
     catalogHash: BundledOfficialWaveformCatalog.catalogHash,
   );
 }
@@ -1101,7 +1580,12 @@ Map<String, dynamic> _response(String name) => {
   'code': 200,
   'data': {
     'optionalWaveformsData': [
-      {'waveformName': name, 'sliderValue': []},
+      {
+        'waveformName': name,
+        'sliderValue': [
+          {'value1': 50},
+        ],
+      },
     ],
   },
 };

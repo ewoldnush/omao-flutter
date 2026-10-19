@@ -1,5 +1,6 @@
 import '../models/favorite_slot.dart';
 import '../models/waveform.dart';
+import 'favorite_slot_remap_candidate.dart';
 import 'favorite_slot_validator.dart';
 
 export 'favorite_slot_validator.dart' show FavoriteSlotEligibleWaveform;
@@ -69,10 +70,30 @@ class FavoriteSlotReconciliationRequest extends FavoriteSlotRequest {
     required super.eligibleWaveforms,
     required Iterable<FavoriteSlot> candidateSlots,
     required this.emptyResolution,
-  }) : candidateSlots = List.unmodifiable(candidateSlots);
+    Iterable<int> invalidatedWaveformIds = const [],
+    Iterable<FavoriteSlotRemapCandidate> remapCandidates = const [],
+  }) : candidateSlots = List.unmodifiable(candidateSlots),
+       invalidatedWaveformIds = Set.unmodifiable(invalidatedWaveformIds),
+       remapCandidates = List.unmodifiable(remapCandidates) {
+    final remapTargets = <int, String>{};
+    for (final candidate in this.remapCandidates) {
+      if (candidate.channel != channel) continue;
+      final previous = remapTargets[candidate.sourceWaveformId];
+      if (previous != null && previous != candidate.targetWaveformKey) {
+        throw ArgumentError.value(
+          candidate.sourceWaveformId,
+          'remapCandidates',
+          'A source waveform may have only one target per channel.',
+        );
+      }
+      remapTargets[candidate.sourceWaveformId] = candidate.targetWaveformKey;
+    }
+  }
 
   final List<FavoriteSlot> candidateSlots;
   final FavoriteSlotEmptyResolution emptyResolution;
+  final Set<int> invalidatedWaveformIds;
+  final List<FavoriteSlotRemapCandidate> remapCandidates;
 }
 
 sealed class FavoriteSlotEmptyResolution {
@@ -116,6 +137,7 @@ enum FavoriteSlotDiscardReason {
   waveformMissing,
   waveformChannelMismatch,
   duplicateWaveform,
+  waveformInvalidated,
 }
 
 /// An input slot omitted from the normalized plan, with its deterministic
@@ -315,12 +337,17 @@ class FavoriteSlotNormalizer {
   FavoriteSlotPlan _planReconciliation(
     FavoriteSlotReconciliationRequest request,
   ) {
-    final normalized = _normalizeSlots(request, request.candidateSlots);
+    final impacted = _applySlotImpacts(request);
+    final normalized = _normalizeSlots(request, impacted.slots);
+    final discardedCandidates = [
+      ...impacted.discardedCandidates,
+      ...normalized.discardedCandidates,
+    ];
     if (normalized.slots.isNotEmpty) {
       return _applied(
         request.channel,
         normalized.slots,
-        discardedCandidates: normalized.discardedCandidates,
+        discardedCandidates: discardedCandidates,
       );
     }
 
@@ -331,13 +358,50 @@ class FavoriteSlotNormalizer {
           request.channel,
           _authorityDefaultSlots(request.channel, waveformIds),
           usedAuthorityDefaults: true,
-          discardedCandidates: normalized.discardedCandidates,
+          discardedCandidates: discardedCandidates,
         ),
       _ => _minimumSlotUnresolved(
         request.channel,
-        discardedCandidates: normalized.discardedCandidates,
+        discardedCandidates: discardedCandidates,
       ),
     };
+  }
+
+  _NormalizedSlots _applySlotImpacts(
+    FavoriteSlotReconciliationRequest request,
+  ) {
+    final remaps = <(int, WaveformChannel), FavoriteSlotRemapCandidate>{
+      for (final candidate in request.remapCandidates)
+        (candidate.sourceWaveformId, candidate.channel): candidate,
+    };
+    final targetIdByKey = <String, int>{
+      for (final waveform in request.eligibleWaveforms.values)
+        if (waveform.channel == request.channel)
+          waveform.waveformKey: waveform.id,
+    };
+    final slots = <FavoriteSlot>[];
+    final discarded = <FavoriteSlotDiscardedCandidate>[];
+    for (final slot in request.candidateSlots) {
+      final remap = remaps[(slot.waveformId, slot.channel)];
+      if (remap != null) {
+        final targetId = targetIdByKey[remap.targetWaveformKey];
+        if (targetId != null && remap.channel == slot.channel) {
+          slots.add(slot.copyWith(waveformId: targetId));
+          continue;
+        }
+      }
+      if (request.invalidatedWaveformIds.contains(slot.waveformId)) {
+        discarded.add(
+          FavoriteSlotDiscardedCandidate(
+            slot: slot,
+            reason: FavoriteSlotDiscardReason.waveformInvalidated,
+          ),
+        );
+        continue;
+      }
+      slots.add(slot);
+    }
+    return _NormalizedSlots(slots: slots, discardedCandidates: discarded);
   }
 
   FavoriteSlotPlan _applied(

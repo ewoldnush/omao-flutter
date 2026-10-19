@@ -6,15 +6,17 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/logging/app_logger.dart';
-import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_scope.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
+import '../../application/services/waveform_mutation_coordinator.dart';
 import '../../domain/models/favorite_slot.dart';
+import '../../domain/models/favorite_slot_configuration_commit.dart';
 import '../../domain/models/waveform.dart';
+import '../../domain/services/favorite_slot_normalizer.dart';
 import '../../domain/services/waveform_policy.dart';
 import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_toast.dart';
@@ -23,6 +25,7 @@ import '../widgets/edit_waveforms_common_waveforms_section.dart';
 import '../widgets/edit_waveforms_preset_panel.dart';
 import '../widgets/new_waveform_dialog.dart';
 import '../widgets/waveform_editor_page_background.dart';
+import '../controllers/favorite_slot_configuration_editor.dart';
 // import 'new_waveform_screen.dart';
 
 /// 配置常用波形页面，点击摇摆设置进入
@@ -48,8 +51,9 @@ class _EditWaveformsMainScreenState
   bool _isSaving = false;
   late final WaveformConfigEditingSession _editingSession;
   late final int _editingToken;
-  final Map<WaveformChannel, List<FavoriteSlot>> _draftFavoriteSlotsByChannel =
-      {};
+  var _editorInitializationQueued = false;
+  List<Waveform>? _lastEditorWaveforms;
+  List<FavoriteSlot>? _lastEditorFavoriteSlots;
 
   @override
   void initState() {
@@ -68,6 +72,7 @@ class _EditWaveformsMainScreenState
   Widget build(BuildContext context) {
     final favoriteSlotsAsync = ref.watch(favoriteSlotsProvider);
     final waveformsAsync = ref.watch(waveformsProvider);
+    final editorState = ref.watch(favoriteSlotConfigurationEditorProvider);
     final appearanceMode = ref.watch(appAppearanceProvider);
     final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
 
@@ -106,7 +111,23 @@ class _EditWaveformsMainScreenState
                         ),
                       ),
                   data: (waveforms) {
-                    _seedDraftFavoriteSlotsIfNeeded(favoriteSlots);
+                    if (editorState.status ==
+                        FavoriteSlotEditorLoadStatus.uninitialized) {
+                      _initializeEditorAfterBuild(
+                        waveforms: waveforms,
+                        favoriteSlots: favoriteSlots,
+                      );
+                      return const SafeArea(child: Center());
+                    }
+
+                    _refreshEditorAfterBuildIfNeeded(
+                      waveforms: waveforms,
+                      favoriteSlots: favoriteSlots,
+                      editorState: editorState,
+                    );
+
+                    final eligibleWaveforms =
+                        editorState.waveformsById.values.toList();
 
                     final currentChannel =
                         _selectedChannelIndex == 0
@@ -114,25 +135,30 @@ class _EditWaveformsMainScreenState
                             : WaveformChannel.vibration;
                     final currentCommonPageIndex =
                         _selectedCommonPageIndices[_selectedChannelIndex];
-                    final currentChannelSlots = _draftFavoriteSlotsForChannel(
-                      currentChannel,
-                    );
-                    final allDraftFavoriteSlots = _allDraftFavoriteSlots();
+                    final currentChannelSlots =
+                        editorState.planFor(currentChannel)?.slots ??
+                        const <FavoriteSlot>[];
+                    final allDraftFavoriteSlots =
+                        editorState.plansByChannel.values
+                            .expand((plan) => plan.slots)
+                            .toList();
                     final configuredWaveformIds =
                         currentChannelSlots
                             .map((slot) => slot.waveformId)
                             .toSet();
                     final officialPresets = _buildOfficialPresets(
                       currentChannel,
-                      waveforms,
+                      editorState.eligibleWaveformsByChannel[currentChannel] ??
+                          const <Waveform>[],
                     );
                     final customPresets = _buildCustomPresets(
                       currentChannel,
-                      waveforms,
+                      editorState.eligibleWaveformsByChannel[currentChannel] ??
+                          const <Waveform>[],
                     );
                     final pages = _buildCurrentCommonWaveformPages(
                       allDraftFavoriteSlots,
-                      waveforms,
+                      eligibleWaveforms,
                     );
 
                     return SafeArea(
@@ -197,9 +223,15 @@ class _EditWaveformsMainScreenState
                                       customPresets: customPresets,
                                       configuredWaveformIds:
                                           configuredWaveformIds,
-                                      canAddToCurrentPage: _canAddToCurrentPage(
-                                        currentChannel,
-                                      ),
+                                      canAddToCurrentPage: ref
+                                          .read(
+                                            favoriteSlotConfigurationEditorProvider
+                                                .notifier,
+                                          )
+                                          .canAddToPage(
+                                            channel: currentChannel,
+                                            page: currentCommonPageIndex,
+                                          ),
                                       onOfficialPresetTap:
                                           (waveform) =>
                                               _addWaveformToCurrentPage(
@@ -286,53 +318,69 @@ class _EditWaveformsMainScreenState
     );
   }
 
-  void _seedDraftFavoriteSlotsIfNeeded(List<FavoriteSlot> favoriteSlots) {
-    if (_draftFavoriteSlotsByChannel.isNotEmpty) {
+  void _initializeEditorAfterBuild({
+    required List<Waveform> waveforms,
+    required List<FavoriteSlot> favoriteSlots,
+  }) {
+    if (_editorInitializationQueued) return;
+    _editorInitializationQueued = true;
+    final seed = FavoriteSlotConfigurationEditorSeed(
+      waveforms: waveforms,
+      favoriteSlots: favoriteSlots,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _editorInitializationQueued = false;
+      if (!mounted ||
+          ref.read(favoriteSlotConfigurationEditorProvider).status !=
+              FavoriteSlotEditorLoadStatus.uninitialized) {
+        return;
+      }
+      ref
+          .read(favoriteSlotConfigurationEditorProvider.notifier)
+          .initialize(seed);
+      _lastEditorWaveforms = List.of(waveforms);
+      _lastEditorFavoriteSlots = List.of(favoriteSlots);
+    });
+  }
+
+  void _refreshEditorAfterBuildIfNeeded({
+    required List<Waveform> waveforms,
+    required List<FavoriteSlot> favoriteSlots,
+    required FavoriteSlotConfigurationEditorState editorState,
+  }) {
+    if (_sameList(_lastEditorWaveforms, waveforms) &&
+        _sameList(_lastEditorFavoriteSlots, favoriteSlots)) {
       return;
     }
 
-    for (final channel in WaveformChannel.values) {
-      _draftFavoriteSlotsByChannel[channel] = _sortedFavoriteSlots(
-        favoriteSlots.where((slot) => slot.channel == channel),
-      );
-    }
-  }
-
-  List<FavoriteSlot> _draftFavoriteSlotsForChannel(WaveformChannel channel) {
-    return List<FavoriteSlot>.from(
-      _draftFavoriteSlotsByChannel[channel] ?? const <FavoriteSlot>[],
+    final hasDirtyDraft = _hasDirtyLocalDraft(editorState);
+    final seed = FavoriteSlotConfigurationEditorSeed(
+      waveforms: waveforms,
+      favoriteSlots: favoriteSlots,
     );
-  }
-
-  List<FavoriteSlot> _allDraftFavoriteSlots() {
-    return WaveformChannel.values
-        .expand(_draftFavoriteSlotsForChannel)
-        .toList();
-  }
-
-  List<FavoriteSlot> _sortedFavoriteSlots(Iterable<FavoriteSlot> slots) {
-    final sorted = slots.toList();
-    sorted.sort((a, b) {
-      final channelComparison = a.channel.index.compareTo(b.channel.index);
-      if (channelComparison != 0) {
-        return channelComparison;
+    _lastEditorWaveforms = List.of(waveforms);
+    _lastEditorFavoriteSlots = List.of(favoriteSlots);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final editor = ref.read(favoriteSlotConfigurationEditorProvider.notifier);
+      if (hasDirtyDraft) {
+        editor.refreshCandidates(waveforms);
+      } else {
+        editor.initialize(seed);
       }
-
-      final pageComparison = a.page.compareTo(b.page);
-      if (pageComparison != 0) {
-        return pageComparison;
-      }
-
-      return a.index.compareTo(b.index);
     });
-    return sorted;
   }
 
-  void _setDraftFavoriteSlotsForChannel(
-    WaveformChannel channel,
-    Iterable<FavoriteSlot> slots,
-  ) {
-    _draftFavoriteSlotsByChannel[channel] = _sortedFavoriteSlots(slots);
+  bool _hasDirtyLocalDraft(FavoriteSlotConfigurationEditorState editorState) {
+    return editorState.isDirty;
+  }
+
+  bool _sameList<T>(List<T>? left, List<T> right) {
+    if (left == null || left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (left[index] != right[index]) return false;
+    }
+    return true;
   }
 
   List<List<Waveform>> _buildCurrentCommonWaveformPages(
@@ -423,18 +471,30 @@ class _EditWaveformsMainScreenState
     });
 
     try {
-      final repo = ref.read(controllerRepositoryProvider);
-      final editLease = ref.read(sessionLifecycleProvider).activeLease;
-      final slotsByChannel = {
-        for (final channel in WaveformChannel.values)
-          channel: _draftFavoriteSlotsForChannel(channel),
-      };
-      await repo.replaceFavoriteSlotsForChannels(slotsByChannel);
-      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
-      coordinator.notifyLocalConfigDataChanged(editLease: editLease);
-      for (final channel in WaveformChannel.values) {
-        await repo.enqueueLatestLocalUpload(channel);
+      final draft = ref.read(favoriteSlotConfigurationEditorProvider);
+      final mutation = await ref
+          .read(waveformMutationCoordinatorProvider)
+          .commitFavoriteSlotConfiguration(
+            FavoriteSlotConfigurationCommitRequest(
+              plansByChannel: {
+                for (final entry in draft.plansByChannel.entries)
+                  if (entry.value.outcome == FavoriteSlotPlanOutcome.applied)
+                    entry.key: entry.value,
+              },
+            ),
+          );
+
+      if (mutation case WaveformMutationFailed(:final error)) {
+        throw error;
       }
+      if (mutation case WaveformMutationCommittedButUnpublished()) {
+        if (mounted) {
+          OmaoToast.show(context, '已保存到本地，请重新加载配置', isSuccess: false);
+        }
+        return;
+      }
+      final result = (mutation as WaveformMutationSucceeded).commitResult;
+      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
 
       if (!mounted) {
         return;
@@ -443,18 +503,18 @@ class _EditWaveformsMainScreenState
       // Local persistence is the save boundary. Do not keep the editor open
       // for network requests: each channel uploads the newest revision in the
       // background and retains its outbox entry if that request fails.
-      for (final channel in WaveformChannel.values) {
+      for (final channel in result.changedChannels) {
         _editingSession.markLocalSave(_editingToken, channel);
-        await coordinator.discardRemotePendingAfterLocalEdit(
-          channel,
-          editLease: editLease,
-        );
       }
       if (!mounted) return;
-      for (final channel in WaveformChannel.values) {
+      for (final channel in result.changedChannels) {
         unawaited(_flushLocalUploadInBackground(coordinator, channel));
       }
-      OmaoToast.show(context, '已保存到本地，正在同步', isSuccess: true);
+      OmaoToast.show(
+        context,
+        result.changedChannels.isEmpty ? '没有需要保存的修改' : '已保存到本地，正在同步',
+        isSuccess: true,
+      );
 
       Navigator.of(context).maybePop();
     } catch (error) {
@@ -489,43 +549,14 @@ class _EditWaveformsMainScreenState
     required WaveformChannel channel,
     required Waveform waveform,
   }) async {
-    final channelSlots = _draftFavoriteSlotsForChannel(channel);
-    if (channelSlots.any((slot) => slot.waveformId == waveform.id)) {
-      OmaoToast.show(context, '该波形已添加到常用位置', isSuccess: false);
-      return;
-    }
     final currentPageIndex = _selectedCommonPageIndices[_selectedChannelIndex];
-    final totalCount = channelSlots.length;
-    if (totalCount >= 12) {
-      OmaoToast.show(context, '本页位置已满', isSuccess: false);
-      return;
-    }
-    final currentPageSlots =
-        channelSlots.where((slot) => slot.page == currentPageIndex).toList();
-    if (currentPageSlots.length >= 4) {
-      OmaoToast.show(context, '本页位置已满', isSuccess: false);
-      return;
-    }
-
-    final updatedSlots = [
-      ...channelSlots,
-      FavoriteSlot(
-        channel: channel,
-        page: currentPageIndex,
-        index: currentPageSlots.length,
-        waveformId: waveform.id,
-      ),
-    ];
-    setState(() {
-      _setDraftFavoriteSlotsForChannel(channel, updatedSlots);
-    });
-  }
-
-  bool _canAddToCurrentPage(WaveformChannel channel) {
-    final slots = _draftFavoriteSlotsForChannel(channel);
-    final currentPageIndex = _selectedCommonPageIndices[_selectedChannelIndex];
-    return slots.length < 12 &&
-        slots.where((slot) => slot.page == currentPageIndex).length < 4;
+    final editor = ref.read(favoriteSlotConfigurationEditorProvider.notifier);
+    editor.add(
+      channel: channel,
+      waveformId: waveform.id,
+      page: currentPageIndex,
+    );
+    _showEditorRejectionIfAny();
   }
 
   void _removeCurrentPageSlot({
@@ -538,38 +569,31 @@ class _EditWaveformsMainScreenState
       OmaoToast.show(context, '当前波形正在播放，请先停止后再操作', isSuccess: false);
       return;
     }
-    final channelSlots = _draftFavoriteSlotsForChannel(channel);
-    if (channelSlots.length <= 1) {
-      OmaoToast.show(context, '至少添加1个波形预设', isSuccess: false);
-      return;
-    }
+    ref
+        .read(favoriteSlotConfigurationEditorProvider.notifier)
+        .remove(channel: channel, page: pageIndex, index: itemIndex);
+    _showEditorRejectionIfAny();
+  }
 
-    final pageSlots =
-        channelSlots.where((slot) => slot.page == pageIndex).toList()
-          ..sort((a, b) => a.index.compareTo(b.index));
+  void _showEditorRejectionIfAny() {
+    final rejection =
+        ref.read(favoriteSlotConfigurationEditorProvider).lastRejection;
+    if (rejection == null) return;
 
-    final remainingPageSlots = <FavoriteSlot>[];
-    for (var i = 0; i < pageSlots.length; i++) {
-      if (i == itemIndex) {
-        continue;
-      }
-      remainingPageSlots.add(
-        FavoriteSlot(
-          channel: channel,
-          page: pageIndex,
-          index: remainingPageSlots.length,
-          waveformId: pageSlots[i].waveformId,
-        ),
-      );
-    }
-
-    final otherSlots = channelSlots.where((slot) => slot.page != pageIndex);
-    setState(() {
-      _setDraftFavoriteSlotsForChannel(channel, [
-        ...otherSlots,
-        ...remainingPageSlots,
-      ]);
-    });
+    final message = switch (rejection.slotPlan?.outcome) {
+      FavoriteSlotPlanOutcome.lastSlotRemovalRejected => '至少添加1个波形预设',
+      FavoriteSlotPlanOutcome.editRejected => switch (rejection
+          .slotPlan
+          ?.editRejection) {
+        FavoriteSlotEditRejection.pageFull => '本页位置已满',
+        FavoriteSlotEditRejection.waveformAlreadyConfigured => '该波形已添加到常用位置',
+        FavoriteSlotEditRejection.waveformUnavailable => '波形内容异常，不能加入常用配置',
+        _ => '无法调整常用配置',
+      },
+      _ when rejection.contentValidation != null => '波形内容异常，不能加入常用配置',
+      _ => '无法调整常用配置',
+    };
+    OmaoToast.show(context, message, isSuccess: false);
   }
 
   Future<void> _openCustomWaveformEditor(Waveform waveform) async {
