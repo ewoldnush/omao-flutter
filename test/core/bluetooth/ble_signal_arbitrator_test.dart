@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
@@ -98,6 +99,60 @@ void main() {
       expect(arbitrator.activeSource, isNull);
       expect(sender.isRunning, isFalse);
       expect(sender.currentSignal, isNull);
+    });
+
+    test(
+      'connection.ready-binds-confirmed-profile-and-disconnect-unbinds',
+      () async {
+        final manager =
+            _FakeBleConnectionManager()
+              ..profile = LegacyDualMotorBleDeviceProfile();
+        final sender = BleSignalSender.unbound(manager);
+        final arbitrator = BleSignalArbitrator(sender, manager);
+        addTearDown(() {
+          arbitrator.dispose();
+          manager.dispose();
+        });
+
+        arbitrator.activateSessionOutput();
+        manager.emit(BleConnectionState.ready);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(sender.isProfileBound, isTrue);
+        arbitrator.authorizeSource(SignalSource.preset);
+        arbitrator.submitSignal(
+          const BleSignal(
+            swing: 10,
+            vibration: 20,
+            source: SignalSource.preset,
+          ),
+        );
+        expect(
+          sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing),
+          10,
+        );
+
+        manager.emit(BleConnectionState.disconnected);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(sender.isProfileBound, isFalse);
+        expect(sender.currentDeviceSignal, isNull);
+      },
+    );
+
+    test('connection.initial-ready-binds-confirmed-profile', () {
+      final manager =
+          _FakeBleConnectionManager()
+            ..profile = LegacyDualMotorBleDeviceProfile()
+            ..state = BleConnectionState.ready;
+      final sender = BleSignalSender.unbound(manager);
+      final arbitrator = BleSignalArbitrator(sender, manager);
+      addTearDown(() {
+        arbitrator.dispose();
+        manager.dispose();
+      });
+
+      expect(sender.isProfileBound, isTrue);
     });
 
     test(
@@ -713,6 +768,14 @@ class _FakeBleConnectionManager extends BleConnectionManager {
   var connected = true;
   var activeLink = true;
   var writeSucceeds = true;
+  BleDeviceProfile? profile;
+  var state = BleConnectionState.disconnected;
+
+  @override
+  BleDeviceProfile? get activeProfile => profile;
+
+  @override
+  BleConnectionState get connectionState => state;
 
   @override
   bool get isConnected => connected;
@@ -740,7 +803,10 @@ class _FakeBleConnectionManager extends BleConnectionManager {
     return writeSucceeds;
   }
 
-  void emit(BleConnectionState state) => _states.add(state);
+  void emit(BleConnectionState state) {
+    this.state = state;
+    _states.add(state);
+  }
 
   @override
   void dispose() {

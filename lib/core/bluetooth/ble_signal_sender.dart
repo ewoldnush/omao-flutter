@@ -16,7 +16,7 @@ class BleSignalSender {
 
   final BleSignalTransport _connectionManager;
   final BleDeviceProtocol? _protocol;
-  final BleDeviceOutputEncoder? _outputEncoder;
+  BleDeviceOutputEncoder? _outputEncoder;
 
   Timer? _timer;
   BleSignal? _currentSignal;
@@ -48,6 +48,13 @@ class BleSignalSender {
       _protocol = null,
       _outputEncoder = BleDeviceOutputEncoder(profile);
 
+  /// Profile-aware sender that remains inert until a confirmed device session
+  /// binds its Profile after GATT verification.
+  BleSignalSender.unbound(BleDeviceOutputTransport transport)
+    : _connectionManager = transport,
+      _protocol = null,
+      _outputEncoder = null;
+
   bool get isRunning => _timer != null;
 
   Uint8List? get lastPayload => _lastPayload;
@@ -62,6 +69,24 @@ class BleSignalSender {
   /// Whether this sender translates [DeviceSignal] through a confirmed device
   /// profile instead of using the legacy OMAO-ONE protocol directly.
   bool get isProfileAware => _outputEncoder != null;
+
+  /// Whether this sender currently has a confirmed Profile output binding.
+  bool get isProfileBound => _outputEncoder != null;
+
+  /// Binds the encoder for a newly confirmed device session.
+  ///
+  /// Buffered values are intentionally discarded: no output from a previous
+  /// device/session may be emitted through a newly confirmed Profile.
+  void bindProfile(BleDeviceProfile profile) {
+    stop();
+    _outputEncoder = BleDeviceOutputEncoder(profile);
+  }
+
+  /// Removes the current Session's Profile and clears pending output.
+  void unbindProfile() {
+    stop();
+    _outputEncoder = null;
+  }
 
   /// Reopens normal signal output for a newly initialized account session.
   void activateSessionOutput({int? sessionGeneration}) {
@@ -87,7 +112,14 @@ class BleSignalSender {
   }
 
   void updateSignal(BleSignal signal) {
-    if (_outputEncoder != null) {
+    final outputEncoder = _outputEncoder;
+    if (_protocol == null) {
+      if (outputEncoder == null) {
+        AppLogger().info(
+          '$_tag: rejected signal without a confirmed profile binding',
+        );
+        return;
+      }
       // Feature producers still emit BleSignal. Keep this adapter at the
       // sender boundary during migration, without leaking protocol details
       // back into controller/resonance/Story code.
@@ -126,8 +158,14 @@ class BleSignalSender {
 
   /// Updates the newest logical signal for a profile-aware sender.
   void updateDeviceSignal(DeviceSignal signal) {
-    if (_outputEncoder == null) {
+    if (_protocol != null) {
       throw StateError('Legacy sender requires updateSignal');
+    }
+    if (_outputEncoder == null) {
+      AppLogger().info(
+        '$_tag: rejected device signal without a confirmed profile binding',
+      );
+      return;
     }
     if (!_sessionOutputEnabled) {
       AppLogger().info(
@@ -179,6 +217,7 @@ class BleSignalSender {
     _hasLoggedDisconnectedSkip = false;
     try {
       final outputEncoder = _outputEncoder;
+      if (outputEncoder == null && _protocol == null) return;
       final payload =
           outputEncoder == null
               ? _protocol!.encodeSignal(signal!)
@@ -272,6 +311,7 @@ class BleSignalSender {
 
     try {
       final outputEncoder = _outputEncoder;
+      if (outputEncoder == null && _protocol == null) return false;
       if (outputEncoder != null) {
         final transport = _connectionManager;
         if (transport is! BleDeviceOutputTransport) return false;

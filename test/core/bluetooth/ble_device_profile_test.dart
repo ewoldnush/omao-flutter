@@ -2,8 +2,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
@@ -55,57 +53,54 @@ void main() {
       );
     });
 
-    test('legacy-dual-motor.matches-legacy-protocol-byte-for-byte', () {
+    test('legacy-dual-motor.matches-fixed-wire-byte-baselines', () {
       final profile = LegacyDualMotorBleDeviceProfile();
-      final protocol = BleDeviceProtocol();
-      final cases =
-          <({int swing, int vibration, int? durationMs, int? delayMs})>[
-            (swing: 0, vibration: 0, durationMs: null, delayMs: null),
-            (swing: 26, vibration: 58, durationMs: null, delayMs: null),
-            (swing: 100, vibration: 1, durationMs: 0x1234, delayMs: 100),
-            (swing: -1, vibration: 101, durationMs: -1, delayMs: 101),
-            (swing: 44, vibration: 0, durationMs: 0x1FFFF, delayMs: 42),
-          ];
-
-      for (final input in cases) {
-        final legacy = protocol.encodeSignal(
-          BleSignal(
-            swing: input.swing,
-            vibration: input.vibration,
-            source: SignalSource.preset,
-            durationMs: input.durationMs,
-            delayMs: input.delayMs,
-          ),
-        );
-        final profilePayload = profile.signalFrameEncoder.encode(
-          DeviceSignal(
-            levels: {
-              DeviceSignalOutput.swing: input.swing,
-              DeviceSignalOutput.vibration: input.vibration,
+      final cases = <({DeviceSignal signal, List<int> bytes})>[
+        (signal: DeviceSignal(levels: const {}), bytes: <int>[0, 0, 0, 200, 0]),
+        (
+          signal: DeviceSignal(
+            levels: const {
+              DeviceSignalOutput.swing: 26,
+              DeviceSignalOutput.vibration: 58,
             },
-            durationMs: input.durationMs,
-            delayMs: input.delayMs,
           ),
-        );
+          bytes: <int>[26, 58, 0, 200, 0],
+        ),
+        (
+          signal: DeviceSignal(
+            levels: const {
+              DeviceSignalOutput.swing: 100,
+              DeviceSignalOutput.vibration: 1,
+            },
+            durationMs: 0x1234,
+            delayMs: 100,
+          ),
+          bytes: <int>[100, 1, 0x12, 0x34, 100],
+        ),
+        (
+          signal: DeviceSignal(
+            levels: const {
+              DeviceSignalOutput.swing: -1,
+              DeviceSignalOutput.vibration: 101,
+            },
+            durationMs: -1,
+            delayMs: 101,
+          ),
+          bytes: <int>[0, 100, 0, 0, 100],
+        ),
+        (
+          signal: DeviceSignal(
+            levels: const {DeviceSignalOutput.swing: 44},
+            durationMs: 0x1FFFF,
+            delayMs: 42,
+          ),
+          bytes: <int>[44, 0, 0xFF, 0xFF, 42],
+        ),
+      ];
 
-        expect(
-          profilePayload,
-          legacy,
-          reason:
-              'swing=${input.swing}, vibration=${input.vibration}, '
-              'durationMs=${input.durationMs}, delayMs=${input.delayMs}',
-        );
+      for (final entry in cases) {
+        expect(profile.signalFrameEncoder.encode(entry.signal), entry.bytes);
       }
-
-      expect(
-        profile.signalFrameEncoder.encode(
-          DeviceSignal(levels: const {DeviceSignalOutput.swing: 47}),
-        ),
-        protocol.encodeSignal(
-          const BleSignal(swing: 47, vibration: 0, source: SignalSource.preset),
-        ),
-        reason: 'missing vibration output must remain legacy idle',
-      );
     });
 
     test('gatt-semantics.resolves-roles-and-signal-endpoints', () {

@@ -764,23 +764,13 @@ class BleConnectionManager
     }
     final session = _deviceSession;
     if (session == null) {
-      // OMAO-ONE still uses the established manager connection path during
-      // migration. That path has nevertheless resolved an active Profile, so
-      // it may use Profile output only for its exact declared endpoint.
-      final profile = _activeProfile;
-      if (profile == null ||
-          profile.id != output.profileId ||
-          !_sameEndpoint(profile.signalEndpoints, output.signalEndpoints)) {
-        AppLogger().info(
-          '$_tag: rejected output for inactive or mismatched legacy profile',
-        );
-        return false;
-      }
-      return _writePayload(
-        output.payload,
-        isSafetyStop: isSafetyStop,
-        sessionGeneration: sessionGeneration,
-      );
+      // A payload is writable only after BleDeviceSession has confirmed both
+      // the profile and its GATT endpoints.  In particular, do not fall back
+      // to a characteristic retained by the deprecated bare-device path:
+      // that path has no session-level proof that this output belongs to the
+      // connected device.
+      AppLogger().info('$_tag: rejected output without a ready device session');
+      return false;
     }
     final profile = session.confirmedProfile;
     final gatt = session.gattSession;

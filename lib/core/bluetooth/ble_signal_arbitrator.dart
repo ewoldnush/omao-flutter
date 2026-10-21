@@ -8,7 +8,6 @@ import 'ble_connection_manager.dart';
 import 'ble_signal_sender.dart';
 import 'models/ble_signal.dart';
 import 'models/device_signal.dart';
-import 'profiles/legacy_dual_motor_ble_device_profile.dart';
 
 part 'ble_signal_arbitrator.g.dart';
 
@@ -175,7 +174,9 @@ class BleSignalArbitrator {
                 : BleSessionInvalidation.disconnected,
           ),
         );
+        _sender.unbindProfile();
       } else if (state == BleConnectionState.ready) {
+        _bindConfirmedProfile();
         // Every new/recovered connection session starts from zero. This avoids
         // replaying a stale non-zero signal after a link loss.
         _activeSource = null;
@@ -184,6 +185,18 @@ class BleSignalArbitrator {
         );
       }
     });
+    if (_connectionManager.connectionState == BleConnectionState.ready) {
+      _bindConfirmedProfile();
+    }
+  }
+
+  void _bindConfirmedProfile() {
+    final profile = _connectionManager.activeProfile;
+    if (profile != null) {
+      _sender.bindProfile(profile);
+    } else {
+      _sender.unbindProfile();
+    }
   }
 
   SignalSource? get activeSource => _activeSource;
@@ -627,10 +640,7 @@ class BleSignalArbitrator {
 @Riverpod(keepAlive: true)
 BleSignalArbitrator bleSignalArbitrator(Ref ref) {
   final connectionManager = ref.watch(bleConnectionManagerProvider);
-  final sender = BleSignalSender.forProfile(
-    connectionManager,
-    LegacyDualMotorBleDeviceProfile(),
-  );
+  final sender = BleSignalSender.unbound(connectionManager);
   final arbitrator = BleSignalArbitrator(sender, connectionManager);
   ref.onDispose(arbitrator.dispose);
   return arbitrator;
