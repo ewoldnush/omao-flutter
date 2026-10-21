@@ -11,7 +11,10 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
+import '../../application/services/waveform_mutation_coordinator.dart';
+import '../../application/services/waveform_playback_registry.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../domain/models/favorite_slot_configuration_commit.dart';
 import '../../domain/models/waveform.dart';
 import '../controllers/custom_waveform_editor.dart';
 import '../../../../shared/widgets/omao_app_bar.dart';
@@ -60,6 +63,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
         ref.watch(waveformsProvider).valueOrNull ?? const <Waveform>[];
     final editor = ref.read(customWaveformEditorProvider.notifier);
     final editorState = ref.watch(customWaveformEditorProvider);
+    final isPersisting = editorState.isSaving || editorState.isDeleting;
     if (!_editorInitialized) {
       _editorInitialized = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -101,7 +105,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
             children: [
               _buildTopBar(),
               const SizedBox(height: 10),
-              _buildNameField(editorState, editor),
+              _buildNameField(editorState),
               if (duplicateName) ...[
                 const SizedBox(height: 8),
                 const Padding(
@@ -131,7 +135,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                   onPreviousPage: _goPreviousPage,
                   onNextPage: _goNextPage,
                   onValueChanged:
-                      (index, value) => editor.updateValue(
+                      (index, value) => _updateCurrentPageValue(
                         page: editorState.currentPage,
                         index: index,
                         value: value,
@@ -159,7 +163,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                             'controller.waveform.editor.delete',
                         backgroundColor: const Color(0xFFD9D9DA),
                         textColor: const Color(0xFF777777),
-                        onTap: _delete,
+                        onTap: isPersisting ? null : _delete,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -175,7 +179,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                           transform: GradientRotation(4.314),
                         ),
                         textColor: Colors.white,
-                        onTap: _save,
+                        onTap: isPersisting ? null : _save,
                       ),
                     ),
                   ],
@@ -201,10 +205,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     );
   }
 
-  Widget _buildNameField(
-    CustomWaveformEditorState state,
-    CustomWaveformEditor editor,
-  ) {
+  Widget _buildNameField(CustomWaveformEditorState state) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Container(
@@ -229,7 +230,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                       ),
                     ),
                   ),
-                  onChanged: editor.updateName,
+                  onChanged: _updateName,
                   maxLength: 10,
                   maxLengthEnforcement: MaxLengthEnforcement.enforced,
                   style: const TextStyle(
@@ -262,10 +263,10 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
                     button: true,
                     label: '清除名称',
                     identifier: 'controller.waveform.editor.clear-name',
-                    onTap: () => editor.updateName(''),
+                    onTap: () => _updateName(''),
                     child: ExcludeSemantics(
                       child: GestureDetector(
-                        onTap: () => editor.updateName(''),
+                        onTap: () => _updateName(''),
                         child: Container(
                           width: 20,
                           height: 20,
@@ -292,6 +293,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   }
 
   void _toggleCurrentPageEnabled() {
+    if (!_canMutateExistingWaveformDraft()) return;
     final state = ref.read(customWaveformEditorProvider);
     ref
         .read(customWaveformEditorProvider.notifier)
@@ -299,6 +301,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   }
 
   void _resetCurrentPage() {
+    if (!_canMutateExistingWaveformDraft()) return;
     final state = ref.read(customWaveformEditorProvider);
     ref
         .read(customWaveformEditorProvider.notifier)
@@ -325,9 +328,38 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     ref.read(customWaveformEditorProvider.notifier).switchPage(targetPage);
   }
 
+  void _updateName(String name) {
+    if (!_canMutateExistingWaveformDraft()) return;
+    ref.read(customWaveformEditorProvider.notifier).updateName(name);
+  }
+
+  void _updateCurrentPageValue({
+    required int page,
+    required int index,
+    required int value,
+  }) {
+    if (!_canMutateExistingWaveformDraft()) return;
+    ref
+        .read(customWaveformEditorProvider.notifier)
+        .updateValue(page: page, index: index, value: value);
+  }
+
+  bool _canMutateExistingWaveformDraft() {
+    final existing = widget.existingWaveform;
+    if (existing == null || !_isWaveformActuallyOutputting(existing)) {
+      return true;
+    }
+    OmaoToast.show(context, '当前波形正在播放，请先停止后再操作', isSuccess: false);
+    // A TextField has already accepted its temporary input by the time its
+    // onChanged callback runs. Rebuilding restores the Editor's unchanged
+    // draft value instead of leaving that unaccepted text on screen.
+    setState(() {});
+    return false;
+  }
+
   Future<void> _save() async {
     final existing = widget.existingWaveform;
-    if (existing != null && _isWaveformPlaying(existing)) {
+    if (existing != null && _isWaveformActuallyOutputting(existing)) {
       OmaoToast.show(context, '当前波形正在播放，请先停止后再操作', isSuccess: false);
       return;
     }
@@ -345,21 +377,52 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     final waveform = editorState.candidate;
     if (waveform == null || !editorState.canSave) return;
 
-    final repo = ref.read(controllerRepositoryProvider);
     final editLease = ref.read(sessionLifecycleProvider).activeLease;
     final notifier = ref.read(customWaveformEditorProvider.notifier);
     notifier.setSaving(true);
     try {
-      final waveformId = await repo.saveWaveform(waveform);
+      final mutation = await ref
+          .read(waveformMutationCoordinatorProvider)
+          .commitCustomWaveform(waveform);
+      if (mutation case CustomWaveformMutationBlocked(:final reason)) {
+        if (!mounted) return;
+        OmaoToast.show(
+          context,
+          _customMutationBlockedMessage(reason),
+          isSuccess: false,
+        );
+        return;
+      }
+      if (mutation case CustomWaveformMutationRejected(:final reason)) {
+        if (!mounted) return;
+        OmaoToast.show(
+          context,
+          _customMutationRejectedMessage(reason),
+          isSuccess: false,
+        );
+        return;
+      }
+      if (mutation case CustomWaveformMutationFailed(:final error)) {
+        AppLogger().warning(
+          '[WaveformMutation] custom waveform save failed: $error',
+        );
+        if (mounted) {
+          OmaoToast.show(context, '保存失败，请稍后重试', isSuccess: false);
+        }
+        return;
+      }
+      if (mutation case CustomWaveformMutationCommittedButUnpublished()) {
+        if (!mounted) return;
+        OmaoToast.show(context, '已保存到本地，请重新加载配置', isSuccess: false);
+        return;
+      }
+      final commitResult =
+          (mutation as CustomWaveformMutationSucceeded).commitResult;
       final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
-      coordinator.notifyLocalConfigDataChanged(editLease: editLease);
 
-      final isUsedByFavoriteSlot = (await repo.getFavoriteSlotsByChannel(
-        widget.channel,
-      )).any((slot) => slot.waveformId == waveformId);
-      if (isUsedByFavoriteSlot) {
+      if (commitResult.changedConfigurationChannels.contains(widget.channel)) {
+        coordinator.notifyLocalConfigDataChanged(editLease: editLease);
         _editingSession.markLocalSave(_editingToken, widget.channel);
-        await repo.enqueueLatestLocalUpload(widget.channel);
         await coordinator.discardRemotePendingAfterLocalEdit(
           widget.channel,
           editLease: editLease,
@@ -367,13 +430,17 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
         unawaited(_flushLocalUploadInBackground(coordinator, widget.channel));
       }
 
+      if (mounted) Navigator.of(context).pop();
+    } catch (error, stackTrace) {
+      AppLogger().warning(
+        '[WaveformMutation] custom waveform save follow-up failed: $error',
+      );
+      AppLogger().debug('$stackTrace');
       if (mounted) {
-        notifier.setSaving(false);
-        Navigator.of(context).pop();
+        OmaoToast.show(context, '保存失败，请稍后重试', isSuccess: false);
       }
-    } catch (_) {
+    } finally {
       if (mounted) notifier.setSaving(false);
-      rethrow;
     }
   }
 
@@ -391,16 +458,41 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     }
   }
 
-  bool _isWaveformPlaying(Waveform waveform) {
-    final state = ref.read(controllerStateNotifierProvider);
-    return (state.selectedSwingWaveform?.id == waveform.id &&
-            state.swingIntensity > 0) ||
-        (state.selectedVibrationWaveform?.id == waveform.id &&
-            state.vibrationIntensity > 0);
+  bool _isWaveformActuallyOutputting(Waveform waveform) {
+    return ref
+        .read(waveformPlaybackRegistryProvider)
+        .isActuallyOutputting(
+          WaveformPlaybackIdentity(
+            waveformId: waveform.id,
+            waveformKey: waveform.waveformKey,
+          ),
+        );
   }
 
   void _showDuplicateNameSnackBar() {
     OmaoToast.show(context, '名称已存在，请换一个名字', isSuccess: false);
+  }
+
+  String _customMutationBlockedMessage(WaveformMutationLeaseDenial reason) {
+    return switch (reason) {
+      WaveformMutationLeaseDenial.playbackActive => '当前波形正在播放，请先停止后再操作',
+      WaveformMutationLeaseDenial.mutationInProgress => '当前波形正在保存或删除，请稍后重试',
+      WaveformMutationLeaseDenial.disposed => '控制器配置不可用，请重新加载后再试',
+    };
+  }
+
+  String _customMutationRejectedMessage(
+    CustomWaveformConfigurationRejection reason,
+  ) {
+    return switch (reason) {
+      CustomWaveformConfigurationRejection.invalidContent => '波形内容异常，请检查后重试',
+      CustomWaveformConfigurationRejection.invalidCollection =>
+        '名称、波形标识或自定义数量不符合要求',
+      CustomWaveformConfigurationRejection.minimumFavoriteSlotUnresolved =>
+        '请先保留至少一个可用常用波形',
+      CustomWaveformConfigurationRejection.targetMissingOrChanged =>
+        '波形已变化，请重新加载后再试',
+    };
   }
 
   Future<void> _delete() async {
@@ -416,12 +508,70 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     }
     final existing = widget.existingWaveform;
     if (existing != null) {
-      final repo = ref.read(controllerRepositoryProvider);
+      if (!_canMutateExistingWaveformDraft()) return;
       final editLease = ref.read(sessionLifecycleProvider).activeLease;
-      await repo.deleteWaveform(existing.id);
-      ref
-          .read(waveformConfigSyncCoordinatorProvider)
-          .notifyLocalConfigDataChanged(editLease: editLease);
+      final notifier = ref.read(customWaveformEditorProvider.notifier);
+      notifier.setDeleting(true);
+      try {
+        final mutation = await ref
+            .read(waveformMutationCoordinatorProvider)
+            .deleteCustomWaveform(existing);
+        if (mutation case CustomWaveformMutationBlocked(:final reason)) {
+          if (!mounted) return;
+          OmaoToast.show(
+            context,
+            _customMutationBlockedMessage(reason),
+            isSuccess: false,
+          );
+          return;
+        }
+        if (mutation case CustomWaveformMutationRejected(:final reason)) {
+          if (!mounted) return;
+          OmaoToast.show(
+            context,
+            _customMutationRejectedMessage(reason),
+            isSuccess: false,
+          );
+          return;
+        }
+        if (mutation case CustomWaveformMutationFailed(:final error)) {
+          AppLogger().warning(
+            '[WaveformMutation] custom waveform delete failed: $error',
+          );
+          if (mounted) {
+            OmaoToast.show(context, '删除失败，请稍后重试', isSuccess: false);
+          }
+          return;
+        }
+        if (mutation case CustomWaveformMutationCommittedButUnpublished()) {
+          if (!mounted) return;
+          OmaoToast.show(context, '已删除本地波形，请重新加载配置', isSuccess: false);
+          return;
+        }
+        final success = mutation as CustomWaveformMutationSucceeded;
+        final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+        if (success.commitResult.changedConfigurationChannels.contains(
+          widget.channel,
+        )) {
+          coordinator.notifyLocalConfigDataChanged(editLease: editLease);
+          _editingSession.markLocalSave(_editingToken, widget.channel);
+          await coordinator.discardRemotePendingAfterLocalEdit(
+            widget.channel,
+            editLease: editLease,
+          );
+          unawaited(_flushLocalUploadInBackground(coordinator, widget.channel));
+        }
+      } catch (error, stackTrace) {
+        AppLogger().warning(
+          '[WaveformMutation] custom waveform delete follow-up failed: $error',
+        );
+        AppLogger().debug('$stackTrace');
+        if (mounted) {
+          OmaoToast.show(context, '删除失败，请稍后重试', isSuccess: false);
+        }
+      } finally {
+        if (mounted) notifier.setDeleting(false);
+      }
     }
 
     if (mounted) {
@@ -622,7 +772,7 @@ class _ActionButton extends StatelessWidget {
   final Color? backgroundColor;
   final Gradient? backgroundGradient;
   final Color textColor;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final String? semanticsIdentifier;
 
   @override
@@ -631,6 +781,7 @@ class _ActionButton extends StatelessWidget {
       button: true,
       label: label,
       identifier: semanticsIdentifier,
+      enabled: onTap != null,
       onTap: onTap,
       child: ExcludeSemantics(
         child: Material(

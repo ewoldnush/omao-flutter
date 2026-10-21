@@ -141,6 +141,20 @@ class WaveformPlaybackRegistry extends ChangeNotifier {
     );
   }
 
+  /// Whether [identity] is currently being physically output by any source.
+  ///
+  /// This is the read-only query used for immediate UI feedback. Persistent
+  /// mutations must still perform their own final check immediately before
+  /// writing, because activity can change after this result is read.
+  bool isActuallyOutputting(WaveformPlaybackIdentity identity) {
+    return _activities.values.any(
+      (activity) =>
+          activity.isActuallyOutputting &&
+          activity.identity != null &&
+          activity.identity!.overlaps(identity),
+    );
+  }
+
   /// Registers or updates a source/channel activity.
   ///
   /// Returns false when a matching mutation lease is active. In that case the

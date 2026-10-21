@@ -6,12 +6,14 @@ import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/services/waveform_strength_policy.dart';
+import 'waveform_playback_registry.dart';
 
 class WaveformPlayerService {
   static const _tag = 'WaveformPlayerService';
   static const _defaultTickInterval = Duration(milliseconds: 200);
 
   final BleSignalArbitrator _arbitrator;
+  final WaveformPlaybackRegistry? _playbackRegistry;
   BleOutputLease? _outputLease;
   bool _requiresOutputLease = false;
 
@@ -22,7 +24,10 @@ class WaveformPlayerService {
   int _swingIntensity = 0;
   int _vibrationIntensity = 0;
 
-  WaveformPlayerService(this._arbitrator);
+  WaveformPlayerService(
+    this._arbitrator, {
+    WaveformPlaybackRegistry? playbackRegistry,
+  }) : _playbackRegistry = playbackRegistry;
 
   bool get isPlaying => _timer != null;
 
@@ -45,6 +50,7 @@ class WaveformPlayerService {
     _vibrationWaveform = vibrationWaveform;
     _swingIntensity = swingIntensity.clamp(0, 100);
     _vibrationIntensity = vibrationIntensity.clamp(0, 100);
+    _syncPlaybackRegistry();
 
     AppLogger().debug(
       '$_tag: update '
@@ -71,6 +77,7 @@ class WaveformPlayerService {
     _elapsedMs = 0;
     _swingIntensity = 0;
     _vibrationIntensity = 0;
+    _playbackRegistry?.clearSource(WaveformPlaybackSource.controllerPreset);
     _releaseLegacySourceIfNeeded();
     AppLogger().debug('$_tag: stopped');
   }
@@ -121,6 +128,47 @@ class WaveformPlayerService {
     if (!_requiresOutputLease) {
       _arbitrator.releaseSource(SignalSource.preset);
     }
+  }
+
+  void _syncPlaybackRegistry() {
+    _syncChannelPlayback(
+      channel: WaveformChannel.swing,
+      waveform: _swingWaveform,
+      intensity: _swingIntensity,
+    );
+    _syncChannelPlayback(
+      channel: WaveformChannel.vibration,
+      waveform: _vibrationWaveform,
+      intensity: _vibrationIntensity,
+    );
+  }
+
+  void _syncChannelPlayback({
+    required WaveformChannel channel,
+    required Waveform? waveform,
+    required int intensity,
+  }) {
+    final registry = _playbackRegistry;
+    if (registry == null) return;
+    if (waveform == null || intensity <= 0) {
+      registry.stop(
+        source: WaveformPlaybackSource.controllerPreset,
+        channel: channel,
+      );
+      return;
+    }
+    registry.tryRegister(
+      WaveformPlaybackActivity(
+        source: WaveformPlaybackSource.controllerPreset,
+        channel: channel,
+        identity: WaveformPlaybackIdentity(
+          waveformId: waveform.id,
+          waveformKey: waveform.waveformKey,
+        ),
+        outputActive: true,
+        intensity: intensity,
+      ),
+    );
   }
 
   int _computeChannelValue(Waveform? waveform, int intensity) {

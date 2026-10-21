@@ -48,12 +48,14 @@
 | `controller.favorite-slot.cancel-keeps-original-config.vibration` | 摇摆与震动配置页取消后，数据库槽位保持修改前的波形、页码与位置 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-custom-waveform-create-and-edit.swing` | 摇摆与震动配置页取消时只丢弃槽位草稿，不回滚其中完成的自定义波形新建或编辑 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-custom-waveform-create-and-edit.vibration` | 摇摆与震动配置页取消时只丢弃槽位草稿，不回滚其中完成的自定义波形新建或编辑 | Widget + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.playing.cannot-remove-from-favorites.swing` | 摇摆与震动中正在播放的自定义波形不可从常用槽位移除；提示错误后保存，持久化槽位保持不变 | Widget + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.playing.cannot-remove-from-favorites.vibration` | 摇摆与震动中正在播放的自定义波形不可从常用槽位移除；提示错误后保存，持久化槽位保持不变 | Widget + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.playing.other-waveform-does-not-lock-removal.swing` | 摇摆与震动中仅当前播放的波形被锁定；同频道其他常用波形仍可正常移除并保存 | Widget + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.playing.other-waveform-does-not-lock-removal.vibration` | 摇摆与震动中仅当前播放的波形被锁定；同频道其他常用波形仍可正常移除并保存 | Widget + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.playing.cannot-open-editor.swing` | 摇摆与震动中正在播放的自定义波形不可进入编辑页，并显示需先停止的错误提示 | Widget | ✅ | 同上 |
-| `controller.waveform.playing.cannot-open-editor.vibration` | 摇摆与震动中正在播放的自定义波形不可进入编辑页，并显示需先停止的错误提示 | Widget | ✅ | 同上 |
+| `controller.waveform.playing.cannot-remove-from-favorites.swing` | 摇摆与震动中正在播放的自定义波形不可从常用槽位移除；页面经 Registry 即时提示错误后保存，持久化槽位保持不变 | Widget + Registry + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.cannot-remove-from-favorites.vibration` | 摇摆与震动中正在播放的自定义波形不可从常用槽位移除；页面经 Registry 即时提示错误后保存，持久化槽位保持不变 | Widget + Registry + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.save-blocks-removal-registered-after-draft.swing` | 用户已在内存草稿中移除波形后，若该波形在点击保存前才登记为实际输出，保存必须被 Coordinator 阻止、显示停止播放提示并保留数据库布局。 | Widget + Registry + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.save-blocks-removal-registered-after-draft.vibration` | 同上，覆盖震动频道，确保双频道最终计划均经过实际播放事实保护。 | Widget + Registry + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.other-waveform-does-not-lock-removal.swing` | 摇摆与震动中仅 Registry 所报告的当前播放波形被锁定；同频道其他常用波形仍可正常移除并保存 | Widget + Registry + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.other-waveform-does-not-lock-removal.vibration` | 摇摆与震动中仅 Registry 所报告的当前播放波形被锁定；同频道其他常用波形仍可正常移除并保存 | Widget + Registry + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.cannot-open-editor.swing` | 摇摆与震动中 Registry 报告正在实际输出的自定义波形不可进入编辑页，并显示需先停止的错误提示 | Widget + Registry | ✅ | 同上 |
+| `controller.waveform.playing.cannot-open-editor.vibration` | 摇摆与震动中 Registry 报告正在实际输出的自定义波形不可进入编辑页，并显示需先停止的错误提示 | Widget + Registry | ✅ | 同上 |
 | `controller.waveform.custom.displays-as-custom` | 自定义波形在震动频道的“自定义预设”区域展示；非内置波形不会混入官方预设 | Widget | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.waveform.catalog.separates-official-and-custom` | 官方波形只显示在官方区，自定义波形只显示在自定义区；分类不依赖本地预设名称白名单 | Widget | ✅ | `test/features/controller/presentation/controller_waveform_catalog_test.dart` |
 | `controller.waveform.catalog.respects-channel` | 切换摇摆/震动频道后，只显示当前频道的候选波形 | Widget | ✅ | 同上 |
@@ -137,8 +139,9 @@
 | `controller.custom-waveform-editor.invalid-historical-mapping-variants-block-save` | 非整页时长、强度越界、重复时间点、超出四页范围等历史 keyframe 映射异常均须被显式标记并阻止保存。 | Presentation state / Riverpod | ✅ | 同上 |
 | `controller.custom-waveform-editor.read-refresh.revalidates-open-page-against-latest-collection` | 波形编辑页保持打开时，外部事务新增同频道同名或冲突稳定 key 波形并发布 `ControllerConfigurationReadRefresh`；页面必须将最新 `waveformsProvider` 集合回灌 Editor，立即显示冲突并禁用保存。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
 | `controller.custom-waveform-editor.read-refresh.keeps-unsaved-draft-values` | 波形编辑页已有未保存名称、分页或强度修改时，外部数据刷新只更新集合校验依据；当前草稿、当前页和 dirty 状态不得被覆盖，冲突消失后可恢复保存。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | 同上 |
-| `controller.waveform.playing.edit-save-is-blocked.swing` | 摇摆与震动中正在播放的既有自定义波形，即使已处于编辑页，点击保存也不得覆盖数据库内容并提示先停止 | Widget + 内存 Drift | ✅ | 同上 |
-| `controller.waveform.playing.edit-save-is-blocked.vibration` | 摇摆与震动中正在播放的既有自定义波形，即使已处于编辑页，点击保存也不得覆盖数据库内容并提示先停止 | Widget + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.edit-save-is-blocked.swing` | 摇摆中 Registry 报告正在实际输出的既有 custom 时，草稿阶段不能改名、改点位、重置或启用新页；每次操作提示后 Editor 草稿保持原值，保存仍再次阻止写库。 | Widget + Registry + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.edit-save-is-blocked.vibration` | 同上，覆盖震动频道的草稿阶段即时保护与保存阶段复核。 | Widget + Registry + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.playing.delete-is-blocked-after-confirmation` | 已确认删除后若 Registry 报告该 custom 正在实际输出，必须保留编辑页与数据库记录并提示先停止；确认框不能绕过播放保护。 | Widget + Registry + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.editor.boundary-pages.disable-navigation` | 第 1 页上一段、第 4 页下一段均不可操作，并使用禁用箭头视觉；点击后仍停留原页 | Widget | ✅ | 同上 |
 | `controller.waveform.editor.next-requires-current-page-enabled` | 仅当前页已启用时可进入下一页；未启用时下一段箭头禁用且保持当前页 | Widget | ✅ | 同上 |
 | `controller.waveform.editor.disable-follows-page-enabled-state` | 仅已启用页的停用按钮可用且为有效视觉；停用后恢复禁用视觉 | Widget | ✅ | 同上 |
@@ -776,7 +779,7 @@
 
 ### 4.5 波形播放注册 `WaveformPlaybackRegistry`
 
-以下用例覆盖跨功能播放事实、按目标波形的 mutation lease 与播放/修改竞争；当前仅验证独立 Registry，不接入具体播放器或 UI。
+以下用例覆盖跨功能播放事实、按目标波形的 mutation lease 与播放/修改竞争；并覆盖预设播放器向 Registry 登记实际输出。UI 对保存阻止的映射见 2.1 与 4.6。
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -785,6 +788,7 @@
 | `controller.waveform-playback.active-matching-waveform-denies-mutation-lease` | 正在实际输出的同一波形拒绝 mutation lease，并返回冲突活动。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.all-matching-activities-are-returned-as-mutation-blockers` | 多个来源/频道同时输出同一波形时，拒绝结果必须完整包含全部冲突活动，供后续 UI 或诊断准确说明。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.key-or-id-match-denies-mutation-lease` | 播放方和修改方分别只持有 id 或 stable key 时，只要身份可重叠就必须互斥。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.reports-only-matching-actual-output-for-immediate-ui-guards` | 页面即时保护查询只对相同 id/key 的实际输出返回真；无关波形与强度为零活动不阻止草稿操作。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.zero-or-inactive-output-does-not-lock-mutation` | 选中但强度为零或输出未启动的活动不锁定修改；已有 lease 也不阻止其记录非输出状态。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.unidentified-output-does-not-lock-specific-mutation` | 无法关联具体波形的通用输出可登记，但不得阻止某一明确 waveform 的修改。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.lease-blocks-matching-playback-and-release-restores-it` | 已获取 mutation lease 时同一波形不能启动输出；lease 释放幂等，释放后可重新播放。 | Application service | ✅ | 同上 |
@@ -797,12 +801,13 @@
 | `controller.waveform-playback.activity-snapshot-cannot-be-mutated` | 对外活动快照不可写，调用方不能篡改 Registry 内部运行时状态。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.reports-activity-changes-to-listeners` | 有效登记与停止活动必须通知监听者；无变化的 source 清理不产生伪刷新。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.disposed-registry-rejects-new-work` | 服务销毁后拒绝播放登记和 lease 请求，不抛出或复活旧会话状态。 | Application service | ✅ | 同上 |
+| `controller.waveform-player.registers-and-clears-actual-preset-output` | 预设播放器更新双频道强度时必须登记各自 waveform identity；频道归零仅清除该频道，停止时清除全部预设来源活动。 | Application service + Registry + fake BLE | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
 
 <br>
 
 ### 4.6 用户修改协调器 `WaveformMutationCoordinator`
 
-第一阶段覆盖常用槽最终提交与读取刷新发布边界；播放 Registry/lease 与 custom 波形命令尚未接入本协调器。
+当前覆盖常用槽最终提交、读取刷新发布边界，以及“正在实际输出的具名波形必须保留在其被改写频道最终计划中”的提交前保护；custom 保存/删除的过渡 CRUD 适配、mutation lease 与读取刷新结果也已接入本协调器。
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -811,6 +816,37 @@
 | `controller.waveform-mutation.favorite-slots.no-change-does-not-publish-read-refresh` | 最终计划无逻辑变更时返回成功但不得发布读取刷新，避免无意义读取刷新。 | Application service + Repository stub | ✅ | 同上 |
 | `controller.waveform-mutation.favorite-slots.commit-failure-is-not-published` | Repository 事务失败时返回 `failed`，不得执行读取刷新发布。 | Application service + Repository stub | ✅ | 同上 |
 | `controller.waveform-mutation.favorite-slots.publication-failure-keeps-committed-result` | 数据库提交后读取刷新发布失败时返回 `committedButUnpublished` 并保留原提交结果；调用方不得将其当作未提交失败重试。 | Application service + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.blocks-removal-of-an-actively-playing-waveform` | 活动播放波形若会被本次频道最终计划移除，Coordinator 返回 `blocked(waveformPlaying)`；不得调用 Repository 或发布读取刷新。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.allows-an-actively-playing-waveform-that-remains-referenced` | 活动波形仍位于最终计划中（即使位置已重排）时允许提交，避免把播放保护错误扩大为禁止全部常用槽编辑。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.ignores-active-waveform-in-a-channel-not-written-by-the-request` | request 未改写的频道保持原布局，活动波形不应导致另一频道的提交被误阻止。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.resolves-a-key-only-active-waveform-before-protecting-the-plan` | 活动记录仅有稳定 `waveformKey` 时，Coordinator 必须从当前波形集合解析其 ID 后参与最终计划保护，不能因缺少 id 放行移除。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.blocks-an-unresolved-key-only-active-waveform` | 具名活动的 key 已无法在当前用户库解析时，Coordinator 必须保守阻止提交，避免无法确认引用仍存在时删除播放目标。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.allows-a-key-only-active-waveform-that-remains-referenced` | key 解析为当前波形 ID 且该 ID 仍在最终计划中时，允许提交，避免 key-only 来源被保守逻辑错误锁死。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.blocks-an-ambiguous-key-only-active-waveform` | 历史坏数据造成同一 key 对应多条波形时，Coordinator 不得任意选择一条；必须保守阻止而非放行。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.key-resolution-failure-is-not-committed-or-published` | 为 key-only 活动读取当前波形集合失败时返回 `failed`，不得调用槽位提交或发布读取刷新。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.ignores-zero-strength-and-unidentified-activity` | 强度为零的选中项及无具体 waveform 身份的通用输出并非实际可识别播放，不得阻止常用槽保存。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.favorite-slots.reports-every-active-waveform-removed-by-the-plan` | 同一频道多个来源的活动波形都被计划移除时，阻止结果必须返回完整活动列表，且不得产生部分提交。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.existing-active-is-blocked-without-write-or-publication` | 已持久化 custom 正在实际输出时，保存必须因 lease 拒绝返回带 `playbackActive` 原因的 `blocked`；不得调用 Repository custom 配置提交入口或发布读取刷新。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.save-success-publishes-refresh-and-releases-lease` | 非播放中的既有 custom 保存成功后必须返回写入 ID 与读取 revision，并在结束后释放 lease，使同一目标可继续操作。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.new-save-uses-no-existing-waveform-lease` | 新建 custom 没有既有持久化目标；保存不得因不存在的 mutation target 被阻止，仍须发布读取刷新。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.delete-success-publishes-refresh-and-releases-lease` | 删除既有 custom 必须走 Coordinator、调用删除 CRUD、发布读取刷新，并在返回前释放目标 lease。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.write-failure-is-not-published-and-releases-lease` | custom CRUD 写入失败时返回 `failed`、不得发布读取刷新，且必须释放 lease，避免将该波形永久锁住。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.delete-failure-is-not-published-and-releases-lease` | custom 删除 CRUD 失败时同样返回 `failed`、不得发布读取刷新，且必须释放 lease。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.publication-failure-keeps-commit-and-releases-lease` | custom 已写入而读取刷新发布失败时必须返回 `committedButUnpublished`，不得伪装成未提交失败，并释放 lease。 | Application service + Registry + Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.concurrent-mutation-is-blocked-until-the-first-write-finishes` | 同一既有 custom 的第一笔写入尚未完成时，第二笔保存或删除必须以 `mutationInProgress` 被 lease 阻止，不能并发进入 Repository custom 配置提交入口。 | Application service + Registry + controllable Repository stub | ✅ | 同上 |
+| `controller.waveform-mutation.custom.disposed-registry-is-blocked-without-write` | Registry 已销毁时既有 custom 的提交必须以 `disposed` 原因返回 `blocked`，不得触发 Repository custom 配置提交入口或读取刷新。 | Application service + disposed Registry + Repository stub | ✅ | 同上 |
+| `controller.repository.custom-config.save-referenced-waveform-atomically-updates-sync-state` | 保存已被常用槽引用的 custom 时，波形/关键帧更新、频道 snapshot、local revision、pending local upload 与 remote pending 清除必须同一事务提交；任一步失败全部回滚。 | Repository + 内存 Drift + SQLite failure trigger | ✅ | `test/features/controller/data/controller_repository_test.dart` |
+| `controller.repository.custom-config.save-revalidates-content-and-collection-in-transaction` | 新建/更新 custom 必须在事务内重新执行内容和集合校验；名称、关键帧、频道、正式 key 或同频道重名任一非法时不得写入，也不得更新同步 state。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.repository.custom-config.create-rejects-the-nineteenth-custom-but-allows-historical-overlimit-update` | 第 19 条新 custom 必须被拒绝；历史已超限时，既有 custom 的更新与删除仍可完成，不能把历史数据修复锁死。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.repository.custom-config.save-unreferenced-waveform-does-not-create-configuration-upload` | 未被任何常用槽引用的 custom 内容更新只写波形/关键帧，不得产生频道 revision、outbox 或清除 remote pending。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.repository.custom-config.delete-referenced-waveform-normalizes-slots-before-delete` | 删除被常用槽引用的 custom 时，Repository 必须先生成并校验最终槽位计划，再删除波形；若无法保留至少一个有效槽位则整体拒绝且保持原数据。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.repository.custom-config.delete-referenced-waveform-compacts-slots-and-isolates-channel-sync-state` | 删除有替代候选的引用 custom 后，槽位必须连续压缩、不得再引用已删波形；仅该频道产生新的 snapshot/revision/outbox 并清除其 remote pending，另一频道完全不变。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.repository.custom-config.delete-last-effective-slot-is-rejected-without-partial-write` | 删除会使频道没有任何有效槽位时，必须拒绝；波形、关键帧、槽位、revision、outbox 与 remote pending 均保持删除前状态。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.repository.custom-config.transaction-write-failure-rolls-back-waveform-slots-and-sync-state` | 在波形、槽位或同步 state 任一物理写入步骤注入失败时，整笔自定义波形提交必须回滚，不能残留已删波形、半套槽位或孤立 outbox。 | Repository + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
+| `controller.waveform-mutation.custom.repository-rejection-is-not-published-and-preserves-draft` | Repository 的内容/集合/最少槽位拒绝必须映射为可展示的 `rejected`；Coordinator 不发布读取刷新，页面保留 Editor 草稿与编辑页。 | Application service + Repository stub + Widget | ✅ | `test/features/controller/application/services/waveform_mutation_coordinator_test.dart`、`test/features/controller/presentation/new_waveform_screen_test.dart` |
+| `controller.waveform.custom.persistence-failure-keeps-editor-actionable` | 波形事务写入失败时页面显示失败提示、保留编辑页与数据库原数据，并恢复保存按钮可操作状态；不得把预期失败抛成测试框架异常。 | Widget + 内存 Drift + SQLite failure trigger | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
+| `controller.waveform.custom.referenced-save-flushes-only-after-commit` | 已引用 custom 成功事务提交、Coordinator 已发布读取刷新后，页面才标记本地优先并触发对应频道的后台上传。 | Widget + 内存 Drift + active session + recording API client | ✅ | 同上 |
+| `controller.waveform.custom.unreferenced-save-does-not-flush-configuration` | 未引用 custom 的内容保存虽成功，但不改变常用配置 snapshot；页面不得创建/发送配置上传请求。 | Widget + 内存 Drift + active session + recording API client | ✅ | 同上 |
 
 <br>
 <br>

@@ -21,6 +21,7 @@ import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
 import 'controller_connection_flow.dart';
 import '../services/waveform_player_service.dart';
+import '../services/waveform_playback_registry.dart';
 import '../services/waveform_usage_log_service.dart';
 import '../services/waveform_config_editing_session.dart';
 import '../services/waveform_config_sync_coordinator.dart';
@@ -102,13 +103,23 @@ final controllerConfigurationReadRefreshProvider =
       ControllerConfigurationReadRefresh.new,
     );
 
-/// UI mutation boundary for controller configuration writes. Playback leases
-/// will be introduced by [WaveformMutationCoordinator] separately; this
-/// provider currently owns the commit-to-read-refresh handoff only.
+/// Process-wide playback facts used by mutation coordinators to protect active
+/// waveform references. Output producers register their own source/channel
+/// activity; UI widgets do not infer this state from selection state.
+final waveformPlaybackRegistryProvider = Provider<WaveformPlaybackRegistry>((
+  ref,
+) {
+  final registry = WaveformPlaybackRegistry();
+  ref.onDispose(registry.dispose);
+  return registry;
+});
+
+/// UI mutation boundary for controller configuration writes.
 final waveformMutationCoordinatorProvider =
     Provider<WaveformMutationCoordinator>((ref) {
       return WaveformMutationCoordinator(
         repository: ref.watch(controllerRepositoryProvider),
+        playbackRegistry: ref.watch(waveformPlaybackRegistryProvider),
         publishReadRefresh: () {
           return ref
               .read(controllerConfigurationReadRefreshProvider.notifier)
@@ -560,7 +571,10 @@ WaveformPlayerService waveformPlayerService(Ref ref) {
   ref.keepAlive();
 
   final arbitrator = ref.watch(bleSignalArbitratorProvider);
-  final service = WaveformPlayerService(arbitrator);
+  final service = WaveformPlayerService(
+    arbitrator,
+    playbackRegistry: ref.watch(waveformPlaybackRegistryProvider),
+  );
   ref.onDispose(service.dispose);
   return service;
 }

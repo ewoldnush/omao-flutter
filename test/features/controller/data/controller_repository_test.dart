@@ -2518,6 +2518,321 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
       );
     },
   );
+
+  test(
+    'controller.repository.custom-config.save-referenced-waveform-atomically-updates-sync-state',
+    () async {
+      final waveformId = await repository.saveWaveform(
+        _customWaveform(name: '提交前内容', channel: WaveformChannel.swing),
+      );
+      await repository.replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: waveformId,
+        ),
+      ]);
+      final before = await repository.getLocalChannelConfigSnapshot(
+        WaveformChannel.swing,
+      );
+      await repository.recordDeferredRemoteChannelCheck(
+        channel: WaveformChannel.swing,
+        remoteSnapshot: before,
+      );
+      final existing = (await repository.getWaveformById(waveformId))!;
+
+      final result = await repository.commitCustomWaveformConfiguration(
+        existing.copyWith(name: '提交后内容'),
+      );
+
+      expect(result.changedConfigurationChannels, {WaveformChannel.swing});
+      expect((await repository.getWaveformById(waveformId))!.name, '提交后内容');
+      final state = await database.db.controllerDao.getWaveformConfigSyncState(
+        WaveformChannel.swing.name,
+      );
+      expect(state?.localRevision, 1);
+      expect(state?.pendingLocalUploadSnapshot, isNotNull);
+      expect(state?.pendingRemoteHash, isNull);
+      expect(state?.pendingNeedsReconciliation, isFalse);
+    },
+  );
+
+  test(
+    'controller.repository.custom-config.save-revalidates-content-and-collection-in-transaction',
+    () async {
+      final official = await _saveOfficialWaveform(
+        repository,
+        _officialWaveform(
+          name: '不可重名官方项',
+          officialKey: 'official.swing.no-duplicate',
+          channel: WaveformChannel.swing,
+        ),
+      );
+      final invalidContent = _customWaveform(
+        name: '非法内容',
+        channel: WaveformChannel.swing,
+        keyframes: const [],
+      );
+      await expectLater(
+        repository.commitCustomWaveformConfiguration(invalidContent),
+        throwsA(
+          isA<CustomWaveformConfigurationRejected>().having(
+            (error) => error.reason,
+            'reason',
+            CustomWaveformConfigurationRejection.invalidContent,
+          ),
+        ),
+      );
+      await expectLater(
+        repository.commitCustomWaveformConfiguration(
+          _customWaveform(name: official.name, channel: WaveformChannel.swing),
+        ),
+        throwsA(
+          isA<CustomWaveformConfigurationRejected>().having(
+            (error) => error.reason,
+            'reason',
+            CustomWaveformConfigurationRejection.invalidCollection,
+          ),
+        ),
+      );
+      expect(await repository.getWaveformsByChannel(WaveformChannel.swing), [
+        official,
+      ]);
+    },
+  );
+
+  test(
+    'controller.repository.custom-config.delete-referenced-waveform-normalizes-slots-before-delete',
+    () async {
+      final deletedId = await repository.saveWaveform(
+        _customWaveform(name: '待删除', channel: WaveformChannel.swing),
+      );
+      final survivorId = await repository.saveWaveform(
+        _customWaveform(name: '保留项', channel: WaveformChannel.swing),
+      );
+      await repository.replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: deletedId,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 1,
+          waveformId: survivorId,
+        ),
+      ]);
+      final vibrationId = await repository.saveWaveform(
+        _customWaveform(name: '另一频道保留项'),
+      );
+      await repository
+          .replaceFavoriteSlotsForChannel(WaveformChannel.vibration, [
+            FavoriteSlot(
+              channel: WaveformChannel.vibration,
+              page: 0,
+              index: 0,
+              waveformId: vibrationId,
+            ),
+          ]);
+      final vibrationSnapshot = await repository.getLocalChannelConfigSnapshot(
+        WaveformChannel.vibration,
+      );
+      await repository.recordDeferredRemoteChannelCheck(
+        channel: WaveformChannel.vibration,
+        remoteSnapshot: vibrationSnapshot,
+      );
+      final target = (await repository.getWaveformById(deletedId))!;
+
+      final result = await repository.deleteCustomWaveformConfiguration(target);
+
+      expect(result.changedConfigurationChannels, {WaveformChannel.swing});
+      expect(await repository.getWaveformById(deletedId), isNull);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: survivorId,
+          ),
+        ],
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.swing.name,
+        ),
+        isNotNull,
+      );
+      final vibrationState = await database.db.controllerDao
+          .getWaveformConfigSyncState(WaveformChannel.vibration.name);
+      expect(vibrationState?.pendingRemoteHash, vibrationSnapshot.hash);
+      expect(
+        vibrationState?.pendingRemoteSnapshot,
+        vibrationSnapshot.canonicalJson,
+      );
+    },
+  );
+
+  test(
+    'controller.repository.custom-config.delete-last-effective-slot-is-rejected-without-partial-write',
+    () async {
+      final waveformId = await repository.saveWaveform(
+        _customWaveform(name: '唯一常用项', channel: WaveformChannel.swing),
+      );
+      final originalSlot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: waveformId,
+      );
+      await repository.replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+        originalSlot,
+      ]);
+
+      await expectLater(
+        repository.deleteCustomWaveformConfiguration(
+          (await repository.getWaveformById(waveformId))!,
+        ),
+        throwsA(
+          isA<CustomWaveformConfigurationRejected>().having(
+            (error) => error.reason,
+            'reason',
+            CustomWaveformConfigurationRejection.minimumFavoriteSlotUnresolved,
+          ),
+        ),
+      );
+
+      expect(await repository.getWaveformById(waveformId), isNotNull);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        [originalSlot],
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.swing.name,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'controller.repository.custom-config.create-rejects-the-nineteenth-custom-but-allows-historical-overlimit-update',
+    () async {
+      for (var index = 0; index < 18; index++) {
+        await repository.saveWaveform(
+          _customWaveform(
+            name: '已有 custom $index',
+            channel: WaveformChannel.swing,
+          ),
+        );
+      }
+      await expectLater(
+        repository.commitCustomWaveformConfiguration(
+          _customWaveform(name: '第十九条', channel: WaveformChannel.swing),
+        ),
+        throwsA(
+          isA<CustomWaveformConfigurationRejected>().having(
+            (error) => error.reason,
+            'reason',
+            CustomWaveformConfigurationRejection.invalidCollection,
+          ),
+        ),
+      );
+      final existing =
+          (await repository.getWaveformsByChannel(WaveformChannel.swing)).first;
+      await repository.commitCustomWaveformConfiguration(
+        existing.copyWith(name: '超限历史项仍可编辑'),
+      );
+      expect(
+        (await repository.getWaveformById(existing.id))!.name,
+        '超限历史项仍可编辑',
+      );
+    },
+  );
+
+  test(
+    'controller.repository.custom-config.save-unreferenced-waveform-does-not-create-configuration-upload',
+    () async {
+      final waveformId = await repository.saveWaveform(
+        _customWaveform(name: '未引用项', channel: WaveformChannel.vibration),
+      );
+      final existing = (await repository.getWaveformById(waveformId))!;
+
+      final result = await repository.commitCustomWaveformConfiguration(
+        existing.copyWith(name: '未引用项已更新'),
+      );
+
+      expect(result.changedConfigurationChannels, isEmpty);
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.vibration.name,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'controller.repository.custom-config.transaction-write-failure-rolls-back-waveform-slots-and-sync-state',
+    () async {
+      final deletedId = await repository.saveWaveform(
+        _customWaveform(name: '回滚删除项', channel: WaveformChannel.swing),
+      );
+      final survivorId = await repository.saveWaveform(
+        _customWaveform(name: '回滚保留项', channel: WaveformChannel.swing),
+      );
+      final originalSlots = [
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: deletedId,
+        ),
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 1,
+          waveformId: survivorId,
+        ),
+      ];
+      await repository.replaceFavoriteSlotsForChannel(
+        WaveformChannel.swing,
+        originalSlots,
+      );
+      await database.db.customStatement('''
+        CREATE TRIGGER abort_custom_configuration_delete
+        BEFORE DELETE ON waveforms
+        WHEN OLD.id = $deletedId
+        BEGIN
+          SELECT RAISE(ABORT, 'injected custom configuration delete failure');
+        END
+      ''');
+
+      await expectLater(
+        repository.deleteCustomWaveformConfiguration(
+          (await repository.getWaveformById(deletedId))!,
+        ),
+        throwsA(anything),
+      );
+
+      expect(await repository.getWaveformById(deletedId), isNotNull);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        originalSlots,
+      );
+      expect(
+        await database.db.controllerDao.getWaveformConfigSyncState(
+          WaveformChannel.swing.name,
+        ),
+        isNull,
+      );
+    },
+  );
 }
 
 FavoriteSlotPlan _appliedFavoriteSlotPlan(

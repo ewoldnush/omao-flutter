@@ -13,6 +13,10 @@ abstract class ControllerRepository {
   Future<Waveform?> getWaveformById(int id);
   Future<int> saveWaveform(Waveform waveform);
   Future<void> deleteWaveform(int id);
+  Future<CustomWaveformConfigurationCommitResult>
+  commitCustomWaveformConfiguration(Waveform waveform);
+  Future<CustomWaveformConfigurationCommitResult>
+  deleteCustomWaveformConfiguration(Waveform waveform);
 
   Future<void> resetWaveformConfigurationToOfficialDefaults();
   Future<void> applyOfficialCatalogChanges(
