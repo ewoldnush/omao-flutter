@@ -864,6 +864,7 @@ void main() {
       expect(success.candidate, same(candidate));
       expect(success.device.id, candidate.device.id);
       expect(success.sessionId, greaterThan(0));
+      expect(manager.connectionSessionId, success.sessionId);
       expect(manager.activeProfile, same(profile));
       expect(manager.connectionState, BleConnectionState.ready);
     },

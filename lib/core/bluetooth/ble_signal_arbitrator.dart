@@ -94,9 +94,25 @@ enum BleOutputReleaseResult { released, alreadyInvalid, safetyStopFailed }
 
 enum BleSessionInvalidation { disconnected, degraded, replaced, terminated }
 
+/// Why a previously granted output lease can no longer submit signals.
+///
+/// This is a BLE-Core fact. Application code may translate it into product
+/// state such as a disabled control surface, but must not infer it from a
+/// rejected write after the fact.
+enum BleOutputLeaseRevocationReason {
+  replaced,
+  released,
+  stopped,
+  disconnected,
+  degraded,
+  sessionReplaced,
+  sessionTerminated,
+}
+
 enum BleOutputArbitrationEventType {
   leaseGranted,
   leaseRejected,
+  leaseRevoked,
   leaseReleased,
   sessionInvalidated,
   safetyStopFailed,
@@ -107,11 +123,17 @@ class BleOutputArbitrationEvent {
     required this.type,
     this.owner,
     this.generation,
+    this.lease,
+    this.revocationReason,
+    this.invalidationReason,
   });
 
   final BleOutputArbitrationEventType type;
   final BleOutputOwner? owner;
   final int? generation;
+  final BleOutputLease? lease;
+  final BleOutputLeaseRevocationReason? revocationReason;
+  final BleSessionInvalidation? invalidationReason;
 }
 
 /// Serializes signal writes from preset, resonance, and story sources.
@@ -233,7 +255,7 @@ class BleSignalArbitrator {
     }
 
     final requestGeneration = ++_outputGeneration;
-    _activeLease = null;
+    _revokeActiveLease(BleOutputLeaseRevocationReason.replaced);
     // The lease API is replacing the former source-based API incrementally.
     // A source may therefore still be producing when a feature first moves to
     // leases. Revoke it before the barrier so it cannot write during handoff.
@@ -338,6 +360,8 @@ class BleSignalArbitrator {
       BleOutputArbitrationEventType.leaseReleased,
       owner: lease.owner,
       generation: lease.generation,
+      lease: lease,
+      revocationReason: BleOutputLeaseRevocationReason.released,
     );
     return BleOutputReleaseResult.released;
   }
@@ -352,7 +376,7 @@ class BleSignalArbitrator {
         _activeLease != null ||
         _activeSource != null ||
         _exclusiveSource != null;
-    _activeLease = null;
+    _revokeActiveLease(BleOutputLeaseRevocationReason.stopped);
     _leaseHandoffInProgress = false;
     _activeSource = null;
     _authorizedSource = null;
@@ -534,10 +558,13 @@ class BleSignalArbitrator {
   }
 
   void _invalidateLeaseState(BleSessionInvalidation reason) {
-    _activeLease = null;
+    _revokeActiveLease(_revocationReasonForSessionInvalidation(reason));
     _leaseHandoffInProgress = false;
     _outputGeneration += 1;
-    _emit(BleOutputArbitrationEventType.sessionInvalidated);
+    _emit(
+      BleOutputArbitrationEventType.sessionInvalidated,
+      invalidationReason: reason,
+    );
     AppLogger().info(
       '$_tag: invalidated output leases reason=${reason.name} '
       'ts=${DateTime.now().toIso8601String()}',
@@ -548,6 +575,9 @@ class BleSignalArbitrator {
     BleOutputArbitrationEventType type, {
     BleOutputOwner? owner,
     int? generation,
+    BleOutputLease? lease,
+    BleOutputLeaseRevocationReason? revocationReason,
+    BleSessionInvalidation? invalidationReason,
   }) {
     if (_events.isClosed) return;
     _events.add(
@@ -555,9 +585,37 @@ class BleSignalArbitrator {
         type: type,
         owner: owner,
         generation: generation,
+        lease: lease,
+        revocationReason: revocationReason,
+        invalidationReason: invalidationReason,
       ),
     );
   }
+
+  void _revokeActiveLease(BleOutputLeaseRevocationReason reason) {
+    final lease = _activeLease;
+    _activeLease = null;
+    if (lease == null) return;
+    _emit(
+      BleOutputArbitrationEventType.leaseRevoked,
+      owner: lease.owner,
+      generation: lease.generation,
+      lease: lease,
+      revocationReason: reason,
+    );
+  }
+
+  BleOutputLeaseRevocationReason _revocationReasonForSessionInvalidation(
+    BleSessionInvalidation reason,
+  ) => switch (reason) {
+    BleSessionInvalidation.disconnected =>
+      BleOutputLeaseRevocationReason.disconnected,
+    BleSessionInvalidation.degraded => BleOutputLeaseRevocationReason.degraded,
+    BleSessionInvalidation.replaced =>
+      BleOutputLeaseRevocationReason.sessionReplaced,
+    BleSessionInvalidation.terminated =>
+      BleOutputLeaseRevocationReason.sessionTerminated,
+  };
 
   void dispose() {
     _connectionSub?.cancel();

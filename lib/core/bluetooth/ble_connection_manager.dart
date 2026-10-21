@@ -223,6 +223,12 @@ class BleConnectionManager
   /// existing platform/GATT fields until their migration is complete.
   BleDeviceSession? get activeSession => _deviceSession;
 
+  /// Monotonically increasing identifier for the current BLE connection.
+  ///
+  /// This scopes in-memory output ownership to one physical connection. It is
+  /// not a persistent hardware identifier.
+  int get connectionSessionId => _connectionSessionId;
+
   /// 物理链路是否仍在。仅供内部恢复流程判断，不代表可以发信。
   @override
   bool get hasActiveLink =>

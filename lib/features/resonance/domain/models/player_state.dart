@@ -7,7 +7,7 @@ part 'player_state.freezed.dart';
 /// The effective Bluetooth control owner.
 ///
 /// `story` is an exclusive overlay while Unity's story surface is active; it
-/// is intentionally not a user-selectable option in [SignalModeToggle].
+/// is intentionally not a directly user-selectable mode.
 enum SignalMode { off, resonance, preset, story }
 
 @freezed

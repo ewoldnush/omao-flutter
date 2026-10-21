@@ -39,6 +39,7 @@
 | `core.bluetooth.arbitrator.lease.acquire.reuses-same-owner-without-an-extra-safety-stop` | owner 与独占属性未变化时重复申请必须复用原 lease，不额外写入全零安全包 | 单元 / 仲裁器 | ✅ | 同上 |
 | `core.bluetooth.arbitrator.lease.submit.rejects-after-session-termination` | 账户控制会话结束后，曾获准的 lease 必须以 sessionOutputInactive 被拒绝 | 单元 / 仲裁器 | ✅ | 同上 |
 | `core.bluetooth.arbitrator.lease.events.publish-grant-and-release-lifecycle` | 仲裁器必须在授权与释放后发布可订阅的生命周期事件，事件仅用于诊断而不构成授权 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.lease.events.identify-revoked-lease-and-reason-during-handoff` | 新 owner 取代旧 owner 时，仲裁器必须发布指向旧 lease 的 `leaseRevoked` 事件，并给出 `replaced` 原因；业务层不得靠迟到 submit 被拒绝猜测失权 | 单元 / 仲裁器 | ✅ | 同上 |
 | `signal.policy.preset-stops-and-clears-resonance` | 策略决定进入预设时停止并清零共振，保留预设控制上下文 | 单元 / 纯业务规则 | ✅ | `test/features/resonance/application/signal_arbitration_policy_test.dart` |
 | `signal.policy.story-is-exclusive-and-clears-normal-controls` | 策略决定进入剧情时建立独占并要求停止、清零全部普通控制 | 单元 / 纯业务规则 | ✅ | 同上 |
 | `signal.policy-rejects-normal-switch-during-story` | 剧情独占期间策略拒绝预设/共振等普通模式切换 | 单元 / 纯业务规则 | ✅ | 同上 |
@@ -50,11 +51,15 @@
 | `resonance.signal-control-coordinator.maps-safety-stop-failure-without-binding-new-owner` | 切换中的安全停止失败必须映射为 safetyStopFailed，目标生产者不得获得 lease | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
 | `resonance.signal-control-coordinator.story-binds-exclusive-lease-only-to-story-producer` | 剧情意图必须停止/清零普通控制，并仅向剧情生产者绑定独占 lease | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
 | `resonance.signal-control-coordinator.newer-off-intent-supersedes-pending-mode-handoff` | 安全停止等待中收到更新的关闭意图时，旧模式切换必须返回 superseded，且不得迟到绑定目标生产者 | 单元 / 业务协调器 + 可控 transport fake | ✅ | 同上 |
+| `resonance.device-signal-control-registry.handoff.publishes-granted-target-state-after-replacing-old-owner` | 单设备 Registry 处理模式切换时，必须先发布 `transitioning`，成功后仅发布目标设备的 `granted` 状态；旧 owner 的撤销事件不得覆盖新 owner 状态 | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | `test/features/resonance/application/device_signal_control_registry_test.dart` |
+| `resonance.device-signal-control-registry.lease-revocation.stops-old-producer-and-publishes-unavailable` | 已授权设备发生断连撤销时，Registry 必须停止/解绑旧生产者，并将该设备状态更新为 `off + unavailable + disconnected`，供 UI 刷新 | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.rejects-session-mismatch-instead-of-routing-to-old-context` | 同一平台设备 ID 但 `connectionSessionId` 已替换的控制请求不得路由到旧 Coordinator 或旧 lease | 单元 / 业务状态路由 | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.keeps-different-platform-devices-in-independent-slots` | 不同 `platformDeviceId` 即使连接代次相同，也必须维护独立控制状态与 Coordinator；设备 A 的控制不得停止或改写设备 B | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | 同上 |
+| `signal.mode.ready-connection-registers-real-device-session-target` | 账户会话激活本身不得注册临时设备 key；连接进入 ready 后，Notifier 必须以 Manager 提供的 `platformDeviceId + connectionSessionId` 注册 Registry，后续控制状态只写入该真实连接 target | Provider / 状态机 + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `controller.mode.resonance-leaves-controller-defaults-and-intensities-off` | 当前为同步共鸣时进入控制器，两个频道仍显示各自默认选中波形，但摇摆、震动强度均为 0，不启动预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `controller.screen.strength-change-activates-preset-mode` | 当前为同步共鸣时，在控制器页打开任一电机强度，必须停止同步、清零同步强度，并切换为预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `resonance.player.preset-strength-change-activates-preset-mode` | 当前为同步共鸣时，在共鸣页切到预设并打开任一电机强度，必须停止同步、清零同步强度，并使用全局已选预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `controller.waveform.story-lock-exposes-disabled-hint` | 剧情独占时，控制器强度滑杆必须禁用，并向辅助功能暴露不可操作原因 | Widget / Semantics | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
-| `resonance.signal-mode.story-lock-disables-all-segments` | 剧情独占时，共鸣页关闭、同步共鸣、预设三个模式入口必须全部禁用，并具备稳定语义标识 | Widget / Semantics | ✅ | `test/features/resonance/presentation/signal_mode_toggle_test.dart` |
 | `story.entry.interrupts-preset-before-first-story-signal` | 从预设波形进入剧情选择/剧情会话时，路由事件即清零预设、停止预设输出并授予剧情独占；不等待 Unity 首包 | Story service | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
 | `story.exit.unity-request-releases-exclusive-control` | Unity 发出 `requestExit` 后，Flutter 切回自身界面但不回发退出消息；剧情仲裁独占与授权必须释放 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.flutter-return-releases-exclusive-control` | Flutter 主动返回时，向 Unity 发送 `exitScene`、切回 Flutter，并释放剧情仲裁独占与授权 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
@@ -168,7 +173,7 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.connection.profile-session.disconnect-closes-session-and-rejects-output` | Manager 主动断开新 Session 时必须关闭 Session、断开底层设备、清空 active session，并拒绝迟到的 Profile 输出 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
 | `core.bluetooth.connection.profile-session.incompatible-device-cleans-manager-state` | 连接后缺少 Profile 所需 GATT 结构时，Manager 必须透出失败、断开底层设备、清空 active session/Profile 并拒绝后续 Profile 输出 | Connection manager + incompatible fake platform BLE + custom Profile | ✅ | 同上 |
 | `core.bluetooth.connection.candidate-connect.rejects-unavailable-candidate` | Feature 交回已失效或不属于当前发现轮次的候选时，Manager 必须返回 `candidateUnavailable`，且不得发起平台连接 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.confirms-profile-and-returns-session` | 候选经扫描缓存、GATT 确认后，Manager 必须返回结构化成功结果（候选、设备、sessionId），保存确认 Profile 并进入 ready | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | 同上 |
+| `core.bluetooth.connection.candidate-connect.confirms-profile-and-returns-session` | 候选经扫描缓存、GATT 确认后，Manager 必须返回结构化成功结果（候选、设备、sessionId），并在 ready 后公开同一 `connectionSessionId`；保存确认 Profile 并进入 ready | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.candidate-connect.maps-structural-rejection` | 必需 GATT 服务缺失时，Manager 必须将 Session 的结构校验失败映射为 `incompatibleDevice`，并保持不可写、已断开状态 | Connection manager + fake discovery source/profile + incompatible fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.candidate-connect.maps-identity-rejection` | 身份特征读取值不匹配时，Manager 必须映射为 `identityVerificationFailed`，不得以 Profile 或 UUID 细节泄漏给 Feature | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.candidate-connect.maps-gatt-discovery-failure` | GATT 服务发现失败时，Manager 必须返回 `gattDiscoveryFailed`，并完成 Session/物理链路清理 | Connection manager + fake discovery source/profile + failing fake platform BLE | ✅ | 同上 |

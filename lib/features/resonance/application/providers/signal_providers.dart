@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
@@ -18,6 +19,7 @@ import '../../domain/models/signal_timeline.dart';
 import '../services/signal_sync_service.dart';
 import '../services/signal_control_coordinator.dart';
 import '../services/signal_arbitration_policy.dart';
+import '../services/device_signal_control_registry.dart';
 import 'audio_analysis_providers.dart';
 import 'player_providers.dart';
 import 'resonance_providers.dart';
@@ -80,12 +82,26 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
   );
 });
 
+/// Application-owned state and routing for the currently active device.
+///
+/// The current UI only registers one target. Keeping the Registry in this
+/// path prevents the global mode notifier from becoming BLE ownership state
+/// when multiple device sessions are introduced.
+final deviceSignalControlRegistryProvider =
+    Provider<DeviceSignalControlRegistry>((ref) {
+      final registry = DeviceSignalControlRegistry();
+      ref.onDispose(registry.dispose);
+      return registry;
+    });
+
 @Riverpod(keepAlive: true)
 class SignalModeNotifier extends _$SignalModeNotifier {
   SignalMode _requestedMode = SignalMode.off;
   // User-scoped output is closed until AuthNotifier activates a new session.
   bool _sessionOutputEnabled = false;
   SessionLease? _sessionLease;
+  DeviceSignalControlTarget? _controlTarget;
+  StreamSubscription<DeviceControlState>? _controlStateSubscription;
 
   /// The mode last chosen by the user. During a story, [state] becomes
   /// [SignalMode.story] while this value preserves the mode whose controls the
@@ -123,6 +139,15 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     }
     _sessionOutputEnabled = false;
     _sessionLease = null;
+    final target = _controlTarget;
+    _controlTarget = null;
+    unawaited(_controlStateSubscription?.cancel());
+    _controlStateSubscription = null;
+    if (target != null) {
+      unawaited(
+        ref.read(deviceSignalControlRegistryProvider).removeTarget(target),
+      );
+    }
     _requestedMode = SignalMode.off;
     ref.read(signalSyncServiceProvider).stop();
     ref.read(waveformPlayerServiceProvider).stop();
@@ -150,6 +175,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(bleSignalArbitratorProvider)
         .activateSessionOutput(sessionGeneration: lease.generation);
+    _registerDeviceControlTarget();
     ref
         .read(playerStateNotifierProvider.notifier)
         .setSignalMode(SignalMode.off);
@@ -161,6 +187,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // migrated to this dependency incrementally as producers gain lease
     // binding support.
     ref.watch(signalControlCoordinatorProvider);
+    ref.watch(deviceSignalControlRegistryProvider);
     _authorizeMode(SignalMode.off);
     ref.listen(playerStateNotifierProvider, (prev, next) {
       if (prev?.currentEntry?.id != next.currentEntry?.id) {
@@ -174,6 +201,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // 连接 flow 已处理底层 degraded/disconnected 及会话租约；信号状态
     // 只响应其归一化后的断连，避免绕过连接状态边界。
     ref.listen(controllerConnectionFlowProvider, (prev, next) {
+      if (next.isConnected) {
+        _registerDeviceControlTarget();
+      }
       if (!next.isConnected && state != SignalMode.off) {
         unawaited(
           _coordinate(
@@ -187,6 +217,11 @@ class SignalModeNotifier extends _$SignalModeNotifier {
             .read(playerStateNotifierProvider.notifier)
             .setSignalMode(SignalMode.off);
       }
+    });
+
+    ref.onDispose(() {
+      unawaited(_controlStateSubscription?.cancel());
+      _controlStateSubscription = null;
     });
 
     return SignalMode.off;
@@ -333,6 +368,15 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     SignalControlIntent intent, {
     required SignalMode currentMode,
   }) {
+    final target = _controlTarget;
+    if (target != null) {
+      return ref
+          .read(deviceSignalControlRegistryProvider)
+          .handle(target, intent);
+    }
+    // Session activation registers the normal path above. Retain this
+    // fallback for teardown ordering only; it must not become a second UI
+    // ownership model.
     return ref
         .read(signalControlCoordinatorProvider)
         .handle(
@@ -344,6 +388,61 @@ class SignalModeNotifier extends _$SignalModeNotifier {
           ),
           intent: intent,
         );
+  }
+
+  void _registerDeviceControlTarget() {
+    final manager = ref.read(bleConnectionManagerProvider);
+    final device = manager.connectedDevice;
+    final connectionSessionId = manager.connectionSessionId;
+    if (device == null || connectionSessionId <= 0) return;
+    final target = DeviceSignalControlTarget(
+      platformDeviceId: device.id,
+      connectionSessionId: connectionSessionId,
+    );
+    final previousTarget = _controlTarget;
+    if (previousTarget?.key == target.key) return;
+    final registry = ref.read(deviceSignalControlRegistryProvider);
+    if (previousTarget != null) {
+      unawaited(registry.removeTarget(previousTarget));
+    }
+    registry.register(
+      target: target,
+      coordinator: ref.read(signalControlCoordinatorProvider),
+      arbitrator: ref.read(bleSignalArbitratorProvider),
+      isSessionOutputEnabled: () => _hasActiveSessionLease,
+      isDeviceReady: () => ref.read(bleConnectionManagerProvider).isConnected,
+    );
+    unawaited(_controlStateSubscription?.cancel());
+    _controlTarget = target;
+    _controlStateSubscription = registry
+        .watch(target)
+        .listen(_onDeviceControlStateChanged);
+  }
+
+  void _onDeviceControlStateChanged(DeviceControlState controlState) {
+    switch (controlState.status) {
+      case DeviceControlStatus.granted:
+        state = controlState.effectiveMode;
+        ref
+            .read(playerStateNotifierProvider.notifier)
+            .setSignalMode(controlState.effectiveMode);
+      case DeviceControlStatus.idle:
+        state = SignalMode.off;
+        ref
+            .read(playerStateNotifierProvider.notifier)
+            .setSignalMode(SignalMode.off);
+      case DeviceControlStatus.revoked:
+      case DeviceControlStatus.unavailable:
+        _requestedMode = SignalMode.off;
+        state = SignalMode.off;
+        ref
+            .read(playerStateNotifierProvider.notifier)
+            .setSignalMode(SignalMode.off);
+      case DeviceControlStatus.transitioning:
+        // The caller has already synchronously exposed the target UI mode.
+        // Do not flicker to off while the BLE safety-stop barrier is pending.
+        break;
+    }
   }
 
   Future<void> _startSync(int entryId) async {

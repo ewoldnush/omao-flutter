@@ -657,6 +657,49 @@ void main() {
         ]),
       );
     });
+
+    test(
+      'lease.events.identify-revoked-lease-and-reason-during-handoff',
+      () async {
+        final manager = _FakeBleConnectionManager();
+        final arbitrator = BleSignalArbitrator(
+          BleSignalSender.forProfile(
+            manager,
+            LegacyDualMotorBleDeviceProfile(),
+          ),
+          manager,
+        )..activateSessionOutput();
+        final events = <BleOutputArbitrationEvent>[];
+        final subscription = arbitrator.events.listen(events.add);
+        addTearDown(() async {
+          await subscription.cancel();
+          arbitrator.dispose();
+          manager.dispose();
+        });
+
+        final first =
+            await arbitrator.acquire(
+                  const BleOutputOwner('preset'),
+                  exclusive: false,
+                )
+                as BleOutputLeaseGranted;
+        await arbitrator.acquire(
+          const BleOutputOwner('resonance'),
+          exclusive: false,
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        final revoked = events.singleWhere(
+          (event) => event.type == BleOutputArbitrationEventType.leaseRevoked,
+        );
+        expect(revoked.lease, same(first.lease));
+        expect(revoked.owner, const BleOutputOwner('preset'));
+        expect(
+          revoked.revocationReason,
+          BleOutputLeaseRevocationReason.replaced,
+        );
+      },
+    );
   });
 }
 

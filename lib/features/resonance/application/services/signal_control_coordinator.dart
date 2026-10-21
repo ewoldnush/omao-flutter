@@ -118,6 +118,20 @@ class SignalControlCoordinator {
     intent: const SelectSignalMode(SignalMode.off),
   );
 
+  /// Stops every local producer after its current lease was revoked outside a
+  /// normal UI hand-off (for example by a link loss or another control entry).
+  ///
+  /// This deliberately does not call the arbitrator: the caller is reacting
+  /// to an arbitration fact that has already made the lease invalid.
+  void revokeOutput() {
+    _transitionGeneration += 1;
+    _stopPreset();
+    _stopResonance();
+    _clearPreset();
+    _clearResonance();
+    _unbindAll();
+  }
+
   void _applyBusinessHandoff(ArbitrationDecision decision) {
     if (decision.stopPreset) _stopPreset();
     if (decision.stopResonance) _stopResonance();

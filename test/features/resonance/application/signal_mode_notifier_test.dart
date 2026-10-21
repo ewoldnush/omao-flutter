@@ -8,6 +8,7 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -24,6 +25,7 @@ import 'package:omao_app/features/controller/domain/services/official_catalog_au
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
+import 'package:omao_app/features/resonance/application/services/device_signal_control_registry.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/story/application/services/story_control_lease_coordinator.dart';
 import 'package:riverpod/riverpod.dart';
@@ -100,6 +102,36 @@ void main() {
         swing: 0,
         vibration: 33,
       ));
+    },
+  );
+
+  test(
+    'signal.mode.ready-connection-registers-real-device-session-target',
+    () async {
+      harness.manager.setConnectionTarget(
+        const BleDevice(
+          id: 'ios-peripheral-identifier',
+          name: 'OMAO-ONE',
+          rssi: -42,
+          isConnected: true,
+        ),
+        connectionSessionId: 41,
+      );
+      harness.updateConnection(DeviceConnectionStatus.connected);
+      await _flush();
+
+      const target = DeviceSignalControlTarget(
+        platformDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      final registry = harness.container.read(
+        deviceSignalControlRegistryProvider,
+      );
+      expect(registry.stateOf(target), isNotNull);
+
+      await harness.mode.setMode(SignalMode.preset);
+      expect(registry.stateOf(target)!.effectiveMode, SignalMode.preset);
+      expect(registry.stateOf(target)!.status, DeviceControlStatus.granted);
     },
   );
 
@@ -667,6 +699,8 @@ class _MutableControllerConnectionFlow
 class _TestBleConnectionManager extends BleConnectionManager {
   final _states = StreamController<BleConnectionState>.broadcast();
   final payloads = <Uint8List>[];
+  BleDevice? _connectedDevice;
+  var _connectionSessionId = 0;
 
   @override
   bool get isConnected => true;
@@ -675,9 +709,23 @@ class _TestBleConnectionManager extends BleConnectionManager {
   bool get hasActiveLink => true;
 
   @override
+  BleDevice? get connectedDevice => _connectedDevice;
+
+  @override
+  int get connectionSessionId => _connectionSessionId;
+
+  @override
   Stream<BleConnectionState> get connectionStateStream => _states.stream;
 
   void emit(BleConnectionState state) => _states.add(state);
+
+  void setConnectionTarget(
+    BleDevice device, {
+    required int connectionSessionId,
+  }) {
+    _connectedDevice = device;
+    _connectionSessionId = connectionSessionId;
+  }
 
   @override
   Future<bool> writePayload(

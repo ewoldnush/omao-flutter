@@ -245,51 +245,87 @@ BlePlatformCharacteristic.write(...)
         - BleDeviceProfileConfig 派生的 signalEndpoints 确定写入位置；
         - Profile ID 标记输出属于哪个型号协议。
     - 生成 BleDeviceOutput。
+
 <br>
 <br>
 
-### 2.4 仲裁
+### 2.4 信号仲裁
 
-仲裁核心组件为 `BleSignalArbitrator` ，每个蓝牙设备(处于 ready 状态、已确认 Profile 的 `BleDeviceSession` )持有其专属 `BleSignalArbitrator` ， 业务流程中发送控制信号只能通过 `BleSignalArbitrator` 调用设备对应的专属 ` BleSignalSender` 。
+仲裁核心组件为 `DeviceSignalControlRegistry`、`SignalControlCoordinator` 和 `BleSignalArbitrator`。每个蓝牙设备（处于 ready 状态、已确认 Profile 的 `BleDeviceSession`）有独立的控制域：业务 UI 通过 `SignalModeNotifier` 将控制意图交给 Registry；Registry 路由到该设备的 Coordinator；Coordinator 作出业务决策并申请 `BleSignalArbitrator` 的输出控制权；Arbitrator 确认设备可用后，调用该设备专属的 `BleSignalSender`。
 
-`BleSignalArbitrator` 校验是否具有信号控制权和 Session 有效性；只有获准信号才由仲裁器交给 BleSignalSender 编码并写入设备。
+`SignalControlCoordinator` 负责管理业务层调用仲裁，`SignalControlCoordinator` 通过 `SignalArbitrationPolicy` 判断请求是否有权获取控制，执行停止播放器/同步任务、清强度、解绑旧 lease、请新 lease。
+
+`BleSignalArbitrator` 负责校验是否具有信号控制权和 Session 有效性：
+- 当前账户输出门禁是否开启；
+- 蓝牙连接是否 ready；
+- 是否需要撤销旧 lease；
+- 全零安全停止是否成功；
+- 是否被更晚的请求取代；
+- 成功后签发新 lease。
+
+只有获准信号才由仲裁器交给 BleSignalSender 编码并写入设备。
 
 ```text
-业务模块
-  │ 产生新的控制意图或逻辑强度
+控制器 / 共振 / 剧情 UI
+  │ 调用 SignalModeNotifier，产生控制意图
   ▼
-SignalControlCoordinator（业务层）
-  ├─ 读取当前全局控制状态
+SignalModeNotifier（Feature UI 状态入口）
+  │ handle(target, intent)
+  ▼
+DeviceSignalControlRegistry（业务状态与按设备路由）
+  ├─ 先发布 DeviceControlState.transitioning
+  ├─ 读取该设备当前控制状态
+  ▼
+SignalControlCoordinator（该设备业务层）
   ├─ 调用 SignalArbitrationPolicy 得到切换决策
   ├─ 停止应停止的旧生产者、清零应清零的业务状态
-  └─ 向当前已确认设备会话申请/释放输出控制权
+  ├─ 向当前已确认设备会话申请/释放输出控制权
   ▼
 BleSignalArbitrator
   ├─ 立即废弃旧 lease，拒绝旧业务的迟到信号
   ├─ 通过 Sender 写入全零安全停止包
   ├─ 停止成功后签发新 lease
-  └─ 只接受新 lease 提交的 DeviceSignal
+  ├─ 只接受新 lease 提交的 DeviceSignal
   ▼
 新业务生产者持有新 lease
   │ submit(lease, DeviceSignal)
   ▼
 BleSignalSender → BleDeviceOutputEncoder → BleConnectionManager / BleGattSession
+
+状态返回（不经 GATT）
+BleSignalArbitrator 的 lease 撤销 / Session 失效事实
+  → DeviceSignalControlRegistry 转换并发布 DeviceControlState
+  → SignalModeNotifier 订阅该 target 的状态流并更新 Provider 状态
+  → UI 使用 ref.watch(...) 重建、显示模式/禁用状态/失权原因
 ```
 
-从产品行为看，仲裁规则如下：
+业务仲裁规则如下：
 
-- 用户进入控制会话后，设备输出才可以开启；退出登录、退出控制会话或控制权限失效后，设备立即停止输出。
 - 用户选择“常用波形”时，只有常用波形的强度变化能够驱动设备；共振同步即使仍在后台计算，也不会改变设备状态。
 - 用户选择“共振”时，只有共振同步的强度变化能够驱动设备；常用波形播放器不再影响设备。
-- 用户关闭输出时，任何来源都不能继续控制设备。
 - 用户在常用波形、共振和关闭之间切换时，系统先停止上一种控制，再启用下一种控制。用户不会看到上一模式的非零强度被带入新模式。
 - 用户进入剧情时，剧情控制独占设备：进入瞬间停止常用波形或共振的现有输出；剧情期间，其他页面或后台任务的强度变化都不会抢走控制权。
 - 用户退出剧情后，系统只恢复原本的界面控制上下文，不恢复进入剧情前的非零强度；是否再次输出、输出多大强度，仍由用户后续操作决定。
+
+arbitrator 保证：
+
+- 用户进入控制会话后，设备输出才可以开启；退出登录、退出控制会话或控制权限失效后，设备立即停止输出。
 - 蓝牙断开、连接降级或设备会话失效时，系统停止当前输出。重新连接后也先保持停止状态，不能自动重放断开前的强度，必须产生新的有效控制操作后才可重新输出。
 
-因此，业务生产者只向协调器表达“希望控制设备”或“强度发生变化”，不直接写 Sender、Manager 或 GATT；仲裁器负责拒绝已经失去控制权、已经结束或属于失效连接的信号。模式切换和停止均经过安全停止屏障，确保设备先收到全零输出，再接受下一控制权的输出。
+业务之间不直接相互调用或订阅 BLE Core；UI 刷新的唯一业务返回通道是 **`DeviceSignalControlRegistry.watch(target)` → `SignalModeNotifier` → Riverpod Provider 状态 → `ref.watch(...)` 的页面**。UI 不订阅 `BleOutputLease` 或 `BleOutputArbitrationEvent`。
 
-旧业务不需要、也不应该感知新业务发起了控制请求。Coordinator 负责停止旧业务的播放器、同步任务等资源；但即使旧业务因定时器、异步回调或页面生命周期仍然提交信号，仲裁器也已经废弃其 lease，因此不会再向设备写入。新旧业务之间唯一的同步边界是当前设备 Session 的 `BleSignalArbitrator`。
+正常切换时，Registry 先发布 `transitioning`；Coordinator 在安全停止屏障开始前同步停止旧生产者、清理相应强度；成功授予新 lease 后，Registry 再发布新业务的 `granted`。为避免界面等待 BLE 写入，Notifier 可以立刻更新用户所选的模式上下文；但设备是否真的可输出、是否失权，必须以后续的 `DeviceControlState` 为准。断连、会话终止或来自其他入口的 lease 撤销时，Arbitrator 发布结构化撤销事实，Registry 将其翻译为 `revoked` 或 `unavailable`，调用 Coordinator 停止原生产者，再将新状态推送给 Notifier 和 UI。仲裁器仍会拒绝旧 lease 的迟到信号，这是最后一道安全边界，而不是 UI 刷新的来源。
+
+每个已确认的 BLE 连接会话维护独立的 `DeviceControlState`：
+
+| 字段 | 语义 |
+|---|---|
+| `requestedMode` | 用户上次选择的普通模式；用于恢复 UI 上下文，不能据此恢复旧的非零输出。 |
+| `effectiveMode` | 当前真正持有该设备输出控制权的业务模式；失权后必须变为 `off`。 |
+| `status` | `idle`、`transitioning`、`granted`、`revoked`、`unavailable`；UI 据此显示、禁用或提示。 |
+| `revocationReason` | `replaced`、`released`、`disconnected`、`degraded`、`sessionTerminated`、`safetyStopFailed` 等业务可读原因。 |
+
+UI 只监听 `DeviceControlState`，不得监听 `BleOutputLease` 或 `BleOutputArbitrationEvent`。预设播放器、共振同步和剧情桥接只接收 Coordinator 的绑定/撤销命令；没有有效 lease 时必须静默。
 
 <br>
 <br>
@@ -541,11 +577,9 @@ Resolver 是纯组件：不扫描、不连接、不读写。
 
 ## 4. 平台 BLE I/O 基础设施
 
-### 4.1 `BlePlatformAdapter` 与 `GattCommandQueue`
+### 4.1 平台适配器 `BlePlatformAdapter`
 
 `BlePlatformAdapter` 是 `flutter_blue_plus` 的窄适配边界，提供适配器状态、扫描、设备、连接和服务发现。Core 上层不能直接调用插件静态 API。
-
-`GattCommandQueue` 串行化同一设备的发现、读、写和订阅。普通周期信号繁忙时可丢弃；零强度安全停止可提高优先级排队。断开/销毁取消尚未执行的命令。
 
 ### 4.2 扫描服务 `BleScanner`
 
@@ -735,6 +769,12 @@ Manager 自身产生的“候选不在当前缓存”“新请求替换旧请求
 <br>
 <br>
 
+#### 6.1.1 GATT 串行队列 `GattCommandQueue`
+
+`GattCommandQueue` 不对 Feature 或其他 BLE 组件开放；它由 `BleConnectionManager` 持有，作为同一活动连接的内部 I/O 串行器。Manager、其 `BleDeviceSession` 和输出路径只通过该队列执行发现、读、写与订阅。
+
+普通周期信号在队列繁忙时可丢弃；零强度安全停止可提高优先级排队。断开、会话替换或 Manager 销毁时取消尚未执行的命令，但不强行中断已经开始的底层操作。
+
 ### 6.2 多设备 `BleConnectionRegistry`
 
 当前 Manager 可作为单活动 Session 实现。未来不应增加 `deviceA/deviceB` 字段，而应按 deviceId 或序列号管理多个独立 Session：
@@ -774,7 +814,7 @@ Registry
 | `submit(lease, signal)` | 已取得 lease 的生产者在强度或时序变化时调用。 | `BleOutputSubmitResult`：`accepted`、`buffered`、`rejected(reason)`。 | `accepted` 表示当前信号已交给 Sender；`buffered` 表示 Sender 正在等待其固定发送周期或在途写入完成，只保留最新值；两者都**不表示** BLE 已实际写入。安全停止屏障未成功前不会向业务暴露 lease。无效/过期 lease、非独占来源、非 ready Session 等返回 `rejected`。 |
 | `release(lease)` | 协调器在用户关闭输出、离开一种普通模式或结束剧情时调用。 | `Future<BleOutputReleaseResult>`：`released`、`alreadyInvalid`、`safetyStopFailed`。 | 先让 lease 立即失效，再为仍活动的输出写入全零安全停止。`alreadyInvalid` 是幂等成功；`safetyStopFailed` 必须触发协调器停止该控制路径，并由 Manager 处理链路降级。 |
 | `invalidateSession(reason)` | `BleConnectionManager` 在断连、降级、Session 替换、账户控制会话结束时调用。 | `Future<void>`，只等待本地清理与可执行的停止收尾；不得因为外设无响应无限等待。 | 调用的同步部分立即废弃全部 lease、拒绝后续 `submit` 并停止 Sender。链接已消失时允许无法写入全零，但绝不能保留旧信号以待重连。 |
-| `events` | `SignalControlCoordinator`、诊断/日志模块订阅。 | `Stream<BleOutputArbitrationEvent>`。 | 发布 `leaseGranted`、`leaseRejected`、`leaseReleased`、`sessionInvalidated`、`safetyStopFailed` 等状态变化；事件用于同步 UI/日志，不能作为授权本身。 |
+| `events` | `DeviceSignalControlRegistry`/Coordinator、诊断/日志模块订阅。 | `Stream<BleOutputArbitrationEvent>`。 | 发布 `leaseGranted`、`leaseRevoked`、`leaseReleased`、`sessionInvalidated`、`safetyStopFailed` 等事实；撤销事件必须携带被撤销的 lease 和机器可读原因。Registry/Coordinator 将其翻译为业务状态；事件不能作为授权本身。 |
 
 `BleOutputAcquireResult`、`BleOutputSubmitResult` 与 `BleOutputReleaseResult` 都是 sealed 结果对象，包含机器可读 `reason`（例如 `sessionNotReady`、`leaseInvalid`、`exclusiveConflict`、`safetyStopFailed`）以及用于诊断的 `sessionId/generation`。预期运行期失败通过结果返回，不以异常作为普通控制流；编程错误和违反不变量仍可抛出。
 
@@ -800,16 +840,6 @@ Registry
 **Session、Profile 与多设备**
 
 仲裁域以 `BleDeviceSession` 为边界，而不是应用全局单例：每个已确认且 `ready` 的 Session 创建一套 `BleSignalArbitrator + BleSignalSender`。Sender 从该 Session 的 `confirmedProfile` 创建 `BleDeviceOutputEncoder`，从而使用正确的帧编码和 GATT 端点。
-
-```text
-BleDeviceSession A (profile A) ──► Arbitrator A ──► Sender A
-BleDeviceSession B (profile B) ──► Arbitrator B ──► Sender B
-```
-
-单设备产品流程只持有活动 Session 的仲裁器；未来业务同时控制两台外设时，协调器分别取得两套 lease。不同 Session 不互相抢占，是否并行发送由业务策略决定。`BleConnectionManager` 在 Profile 确认后暴露 Session 输出绑定，在 Session 失效时调用 `invalidateSession`，并继续拒绝 profileId、端点或 generation 不匹配的写入。
-
-**迁移顺序**
-
 1. 修正现有仲裁器：断连/降级时清空授权与独占状态；结束独占时不保留旧 owner；将模式 handoff 拆为同步步骤与异步后续工作。
 2. 为 Sender/Manager 实现并测试安全停止屏障，确保零包实际先写出，而不只是被 latest signal 覆盖。
 3. 引入 `BleOutputOwner`、`BleOutputLease` 与 Session 级仲裁器；业务协调器可暂时把现有 `BleSignal` 适配为 `DeviceSignal`。
@@ -819,17 +849,11 @@ BleDeviceSession B (profile B) ──► Arbitrator B ──► Sender B
 <br>
 <br>
 
-### 7.2 业务信号协调 `SignalModeNotifier`、`SignalControlCoordinator` 与 `SignalArbitrationPolicy`
+### 7.2 UI 信号入口 `SignalModeNotifier`
 
-> **实现状态：部分完成。** `SignalArbitrationPolicy`、`SignalControlCoordinator` 与 `SignalModeNotifier` 的模式切换委托已经实现；预设播放器与共振同步已通过 lease 提交。`StoryBridgeService` 的 lease 回调注入尚待迁移，目前只保留受当前 story lease 限制的兼容提交路径。
+> **实现状态：部分完成。** `SignalArbitrationPolicy`、`SignalControlCoordinator`、单设备 `DeviceSignalControlRegistry` 与 `SignalModeNotifier` 的模式切换/失权状态委托已经实现；预设播放器与共振同步已通过 lease 提交。Registry 在连接 ready 后以真实 `platformDeviceId + connectionSessionId` 注册当前控制域；尚未接入持久硬件档案的 `logicalDeviceId` 与并行多设备连接管理。`StoryBridgeService` 的 lease 回调注入也尚待迁移，目前只保留受当前 story lease 限制的兼容提交路径。
 
-三者的分工如下：
-
-| 组件 | 所属层 | 负责什么 | 不负责什么 |
-|---|---|---|---|
-| `SignalModeNotifier` | resonance/application | 向 UI 暴露 `off / preset / resonance / story`、`requestedMode` 与稳定动作入口，例如修改强度、切换模式、进入/退出剧情。 | 不直接申请/释放 BLE lease，不直接停止 Sender、写 GATT 或决定仲裁细则。 |
-| `SignalControlCoordinator` | application，跨 controller/resonance/story 的协调组件 | 执行一次完整模式切换：调用规则、停止旧生产者、清零应清零的业务状态、申请/释放 lease、把 lease 绑定到对应生产者，并返回结果。 | 不编码 Profile 帧、不读写 UUID、不自行决定扫描、连接或重连。 |
-| `SignalArbitrationPolicy` | application/domain 纯规则组件 | 根据当前控制状态、用户/剧情意图与设备能力，给出允许、拒绝、替换、独占和清理要求。 | 不访问 Riverpod、BLE、播放器、数据库、定时器或网络。 |
+`SignalModeNotifier` 是当前单设备 UI 对信号控制的稳定入口。它向 UI、音频播放状态和 Story Bridge 暴露 `off / preset / resonance / story`、`requestedMode` 及修改强度、切换模式、进入/退出剧情等动作；它把意图交给 Registry，并订阅该 target 的 `DeviceControlState`。调用方不访问 Coordinator、Policy、Arbitrator、Sender 或 GATT。
 
 调用关系：
 
@@ -837,10 +861,13 @@ BleDeviceSession B (profile B) ──► Arbitrator B ──► Sender B
 UI / 音频播放状态 / Story Bridge
              │
              ▼
-      SignalModeNotifier
+      SignalModeNotifier（对外入口）
              │ SignalControlIntent
              ▼
-    SignalControlCoordinator
+    DeviceSignalControlRegistry（按 target 状态/路由）
+             │
+             ▼
+    SignalControlCoordinator（单设备）
       ├─ SignalArbitrationPolicy.decide(...)
       ├─ 停止/启动 WaveformPlayer、SignalSync、Story forwarding
       └─ BleSignalArbitrator.acquire/release(...)
@@ -849,11 +876,57 @@ UI / 音频播放状态 / Story Bridge
 各生产者仅以 lease 提交 DeviceSignal
 ```
 
-`SignalModeNotifier` 保留现有 UI 可调用入口：`setPresetSwingIntensity`、`setPresetVibrationIntensity`、`setResonanceSwingIntensity`、`setResonanceVibrationIntensity`、`setMode`、`enterStoryControl` 与 `exitStoryControl`。这些方法构造当前状态和业务意图并委托 Coordinator；因此 UI 不需要理解 lease、Profile 或 GATT。
+`SignalModeNotifier` 保留现有 UI 可调用入口：`setPresetSwingIntensity`、`setPresetVibrationIntensity`、`setResonanceSwingIntensity`、`setResonanceVibrationIntensity`、`setMode`、`enterStoryControl` 与 `exitStoryControl`。这些方法构造业务意图并委托当前 target 的 Registry；因此 UI 不需要理解 lease、Profile 或 GATT。
 
 普通模式切换采用两阶段：Coordinator 在第一个 `await` 前同步停止旧生产者、清理业务状态并撤回生产者绑定；Notifier 随后立刻更新 UI 的模式上下文。Coordinator 异步等待仲裁器写完安全停止包，只有取得新 lease 后才重新绑定目标生产者。因此 UI 不会因为 BLE 写入等待而卡住，且等待期间任何定时器都不能输出。剧情进入等待 lease 成功后才进入独占 UI 状态；退出剧情仍同步恢复 UI 上下文，但不会恢复旧强度。
 
-Coordinator 对外的目标接口：
+#### 7.2.1 多设备信号控制路由 `DeviceSignalControlRegistry`
+
+`DeviceSignalControlRegistry` 是业务/application 层的独立路由组件，不属于 BLE Core，也不替代 `BleConnectionManager`。当产品需要同时控制多个已确认设备时，业务模块以目标逻辑设备或当前 `BleDeviceSession` 标识向它提交控制意图；Registry 将请求路由到该设备专属的 Coordinator。
+
+```text
+业务模块（指定 targetDevice）
+  → DeviceSignalControlRegistry
+    ├─ Device A / Session A → SignalControlCoordinator A → Arbitrator A
+    └─ Device B / Session B → SignalControlCoordinator B → Arbitrator B
+```
+
+它负责：
+
+- 以 `platformDeviceId + connectionSessionId` 作为当前连接控制域，查找或创建该设备的 `SignalControlCoordinator`。`platformDeviceId` 在单次连接内用于区分外设，`connectionSessionId` 用于拒绝断开重连后的旧 lease、旧事件和迟到回调。
+- 后续设备档案完成后，可额外关联稳定 `logicalDeviceId`，用于跨重连归并设备记录与恢复 UI 上下文；它不是当前连接期仲裁、状态刷新或写入安全的前提。
+- 仅将意图路由给目标设备；设备 A 的模式切换、关闭或剧情独占不得停止设备 B 的生产者或废弃其 lease。
+- 订阅连接 Session 的 ready / replacement / invalidation 生命周期：Session 替换时丢弃旧 Coordinator；断开、登出或移除设备时终止并释放对应控制域。
+- 向业务返回目标设备对应的 `SignalControlResult`，并提供按设备读取/订阅的 `DeviceControlState`；不返回 GATT、Profile UUID、lease 或平台设备对象。
+- 订阅该设备仲裁器的结构化撤销事件：仅当事件中的 lease 与该设备当前控制上下文一致时，停止生产者、解绑 lease，并将 `effectiveMode` 更新为 `off`。设备 A 的撤销事件绝不能影响设备 B。
+
+它不决定预设/共振/剧情规则，不申请 BLE lease，不编码信号，也不扫描、连接或重连；这些分别仍由 Coordinator、Arbitrator/Sender 与 Manager 负责。
+
+建议接口如下：
+
+```dart
+abstract interface class DeviceSignalControlRegistry {
+  Future<SignalControlResult> handle(
+    DeviceSignalControlTarget target,
+    SignalControlIntent intent,
+  );
+
+  DeviceControlState? stateOf(DeviceSignalControlTarget target);
+  Stream<DeviceControlState> watch(DeviceSignalControlTarget target);
+  Future<void> invalidateSession(int connectionSessionId);
+  Future<void> removeTarget(DeviceSignalControlTarget target);
+}
+```
+
+单设备阶段 Registry 在 `BleConnectionManager` 进入 ready 后登记当前 `platformDeviceId + connectionSessionId`，因此不会改变既有页面交互；`SignalModeNotifier` 只是当前连接目标的 UI 门面。引入多设备连接注册表后，页面显式传入目标设备，Registry 再路由至各自 Coordinator；Notifier 不再隐式代表全局唯一设备。
+
+#### 7.2.2 模式切换协调器 `SignalControlCoordinator`
+
+`SignalControlCoordinator` 是单台设备的业务编排组件，不作为 UI、Story 或播放器的接入点。Registry/Notifier 将当前 `SignalControlState` 和意图传给它；Coordinator 调用 Policy、停止旧生产者、清理强度、撤回/绑定 lease，并将结构化结果交回 Registry。
+
+它不编码 Profile 帧、不读写 UUID、不自行决定扫描、连接或重连。
+
+Coordinator 的内部接口：
 
 ```dart
 Future<SignalControlResult> handle({
@@ -863,7 +936,11 @@ Future<SignalControlResult> handle({
 Future<SignalControlResult> terminateForSession();
 ```
 
-`SignalControlResult` 至少包含 `applied`、`rejected(reason)`、`connectionUnavailable`、`safetyStopFailed`。只有 Coordinator 成功取得 `BleOutputLease` 后，才把 lease 交给 `WaveformPlayerService`、`SignalSyncService` 或 `StoryBridgeService`；切换/退出时先从生产者撤回 lease，再调用仲裁器的 handoff/stop API 建立安全停止屏障。当前 StoryBridgeService 仍处于受限兼容提交阶段，尚未接收该回调。
+`SignalControlResult` 至少包含 `applied`、`rejected(reason)`、`connectionUnavailable`、`safetyStopFailed`。只有 Coordinator 成功取得 `BleOutputLease` 后，才把 lease 交给 `WaveformPlayerService`、`SignalSyncService` 或 `StoryBridgeService`；切换/退出时先从生产者撤回 lease，再调用仲裁器的 handoff/stop API 建立安全停止屏障。Coordinator 还必须提供 `revokeOutput()`：Registry 接到当前 lease 的撤销事件后调用它，确保断连或旁路抢占也能停止本地任务；撤销原因仍由 Registry 保存到 `DeviceControlState`。当前 StoryBridgeService 仍处于受限兼容提交阶段，尚未接收该回调。
+
+##### 7.2.2.1 仲裁规则 `SignalArbitrationPolicy`
+
+`SignalArbitrationPolicy` 只隶属于 Coordinator：它不持有 Riverpod、BLE、播放器、数据库、定时器或网络，也不提供 Feature 接入入口。Coordinator 将当前状态、意图与设备能力传给它，消费其纯计算结果 `ArbitrationDecision`。
 
 规则组件保持纯函数形式：
 
@@ -879,7 +956,7 @@ ArbitrationDecision decide(
 
 设备差异优先通过 `DeviceOutputCapability` 声明，例如可用逻辑通道、是否支持定时控制、是否允许剧情控制、强度范围或组合限制。默认策略复用全部产品规则；只有确有型号专属的产品行为时，才由 application 层的 policy resolver 追加或替换规则，不能把型号判断放入 `BleSignalArbitrator`。
 
-**`SignalArbitrationPolicy` 业务规则**
+**业务规则**
 
 - 初始状态、用户主动关闭输出、账户控制会话未开启、设备未确认可用时，当前模式为关闭。关闭状态下不允许任何普通控制信号驱动设备。
 - 用户选择常用波形，或在常用波形控制面修改任一非零强度时，系统进入预设控制。共振同步必须停止，共振强度清零；常用波形保留用户选中的波形和新的强度。
@@ -892,9 +969,9 @@ ArbitrationDecision decide(
 - 设备能力不支持某个逻辑通道、时序控制或剧情控制时，策略必须在写入前拒绝相应意图，并给出可展示的拒绝原因；不得通过把不支持的通道强制置零来伪装为已成功执行。
 - 当两个意图在同一时刻到达时，以已经进入的剧情独占为最高排他状态；除此以外，后到的明确用户意图替换当前普通控制意图。音频播放/暂停等自动事件只能影响已经处于共振模式的同步任务，不能自行取得控制权。
 
-### 7.3 `BleSignalSender` 与 transport
+### 7.3 信号发送器 `BleSignalSender`
 
-Sender 是已确认设备会话上的输出调度服务：保留一条最新待发送信号、固定周期节流、避免重叠写入，并在断连、会话结束与安全停止时收敛输出。
+Sender 是已确认设备会话上的输出调度服务：保留一条最新待发送信号、固定周期节流、避免重叠写入，并在断连、会话结束与安全停止时收敛输出。`BleSignalTransport` / `BleDeviceOutputTransport` 是它依赖的写入契约，不是与 Sender 并列、可由 Feature 接入的组件；当前由 `BleConnectionManager` 实现。
 
 ```text
 Feature → Arbitrator → Sender → DeviceSignal → OutputEncoder
