@@ -814,6 +814,326 @@ void main() {
       expect(manager.connectionSessionId, success.sessionId);
       expect(manager.activeProfile, same(profile));
       expect(manager.connectionState, BleConnectionState.ready);
+      expect(manager.hasConnectionIntent, isTrue);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.none-policy-does-not-recover-link-loss',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final device = _candidateDevice();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[_candidateProfile()],
+        scanSource: source,
+        signalPathRecoveryDelays: const <Duration>[],
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      expect(
+        await manager.connectCandidate(candidate, const BleConnectionRequest()),
+        isA<BleConnectionSucceeded>(),
+      );
+      device.emitConnectionState(false);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(device.connectCalls, 1);
+      expect(manager.connectionState, BleConnectionState.disconnected);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.while-active-recovers-link-loss-with-confirmed-session',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final profile = _candidateProfile();
+      final device = _candidateDevice();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[profile],
+        scanSource: source,
+        signalPathRecoveryDelays: const <Duration>[],
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      expect(
+        await manager.connectCandidate(
+          candidate,
+          const BleConnectionRequest(
+            reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+          ),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+      final firstSessionId = manager.connectionSessionId;
+      device.emitConnectionState(false);
+      await _waitFor(
+        () =>
+            manager.connectionState == BleConnectionState.ready &&
+            manager.connectionSessionId > firstSessionId,
+      );
+
+      expect(device.connectCalls, 2);
+      expect(manager.activeProfile, same(profile));
+      expect(manager.connectionSessionId, greaterThan(firstSessionId));
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.user-disconnect-cancels-profile-recovery',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final device = _candidateDevice();
+      final retryWaitStarted = Completer<void>();
+      final releaseRetryWait = Completer<void>();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[_candidateProfile()],
+        scanSource: source,
+        signalPathRecoveryDelays: const <Duration>[Duration.zero],
+        recoveryDelay: (_) {
+          retryWaitStarted.complete();
+          return releaseRetryWait.future;
+        },
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      expect(
+        await manager.connectCandidate(
+          candidate,
+          const BleConnectionRequest(
+            reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+          ),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+      device.connectError = StateError('recovery link failed');
+      device.emitConnectionState(false);
+      await retryWaitStarted.future;
+
+      await manager.requestDisconnect();
+      releaseRetryWait.complete();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(device.connectCalls, 2);
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(manager.hasConnectionIntent, isFalse);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.recovery-exhaustion-keeps-output-unavailable',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final device = _candidateDevice();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[_candidateProfile()],
+        scanSource: source,
+        signalPathRecoveryDelays: const <Duration>[],
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      expect(
+        await manager.connectCandidate(
+          candidate,
+          const BleConnectionRequest(
+            reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+          ),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+      device.connectError = StateError('recovery link failed');
+      device.emitConnectionState(false);
+      await _waitFor(() => device.connectCalls == 2);
+
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(manager.activeSession, isNull);
+      expect(manager.activeProfile, isNull);
+      expect(manager.isConnected, isFalse);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.replacement-cancels-stale-profile-recovery',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final device = _candidateDevice();
+      final retryWaitStarted = Completer<void>();
+      final releaseRetryWait = Completer<void>();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[_candidateProfile()],
+        scanSource: source,
+        signalPathRecoveryDelays: const <Duration>[Duration.zero],
+        recoveryDelay: (_) {
+          retryWaitStarted.complete();
+          return releaseRetryWait.future;
+        },
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      expect(
+        await manager.connectCandidate(
+          candidate,
+          const BleConnectionRequest(
+            reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+          ),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+      device.connectError = StateError('first recovery attempt fails');
+      device.emitConnectionState(false);
+      await retryWaitStarted.future;
+
+      device.connectError = null;
+      expect(
+        await manager.connectCandidate(candidate, const BleConnectionRequest()),
+        isA<BleConnectionSucceeded>(),
+      );
+      releaseRetryWait.complete();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(device.connectCalls, 3);
+      expect(manager.connectionState, BleConnectionState.ready);
+      expect(manager.hasConnectionIntent, isTrue);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.dispose-cancels-profile-recovery',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final device = _candidateDevice();
+      final retryWaitStarted = Completer<void>();
+      final releaseRetryWait = Completer<void>();
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[_candidateProfile()],
+        scanSource: source,
+        signalPathRecoveryDelays: const <Duration>[Duration.zero],
+        recoveryDelay: (_) {
+          retryWaitStarted.complete();
+          return releaseRetryWait.future;
+        },
+      );
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      expect(
+        await manager.connectCandidate(
+          candidate,
+          const BleConnectionRequest(
+            reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+          ),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+      device.connectError = StateError('first recovery attempt fails');
+      device.emitConnectionState(false);
+      await retryWaitStarted.future;
+
+      manager.dispose();
+      releaseRetryWait.complete();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(device.connectCalls, 2);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.cancellation-returns-cancelled',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final discoveryGate = Completer<List<BlePlatformService>>();
+      final device = _FakeBlePlatformDevice(
+        discoverServicesFuture: discoveryGate.future,
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[_candidateProfile()],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      final connection = manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      await _waitFor(() => device.connectCalls == 1);
+      final disconnect = manager.requestDisconnect();
+      discoveryGate.complete(<BlePlatformService>[
+        _FakeBlePlatformService('signal-service', <BlePlatformCharacteristic>[
+          _FakeBlePlatformCharacteristic(
+            uuid: 'signal-write',
+            properties: const BlePlatformCharacteristicProperties(
+              read: false,
+              writeWithoutResponse: true,
+              notify: false,
+            ),
+          ),
+        ]),
+      ]);
+
+      final result = await connection;
+      await disconnect;
+
+      expect(result, isA<BleConnectionFailed>());
+      expect(
+        (result as BleConnectionFailed).reason,
+        BleConnectionFailureReason.cancelled,
+      );
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(manager.activeSession, isNull);
+      expect(manager.hasConnectionIntent, isFalse);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.maps-operation-failure',
+    () async {
+      final source = _FakeDiscoveryScanSource();
+      final device = _candidateDevice(
+        connectionStateError: StateError('connection stream failed'),
+      );
+      final manager = BleConnectionManager(
+        platform: _FakeBlePlatformAdapter(device),
+        profiles: <BleDeviceProfile>[_candidateProfile()],
+        scanSource: source,
+      );
+      addTearDown(manager.dispose);
+      addTearDown(source.close);
+      final candidate = await _discoverCandidate(manager, source);
+
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(result, isA<BleConnectionFailed>());
+      expect(
+        (result as BleConnectionFailed).reason,
+        BleConnectionFailureReason.operationFailed,
+      );
+      expect(manager.connectionState, BleConnectionState.disconnected);
+      expect(manager.activeSession, isNull);
+      expect(manager.activeProfile, isNull);
+      expect(device.disconnectCalls, 1);
     },
   );
 
@@ -1716,6 +2036,14 @@ Future<BleDeviceCandidate> _discoverCandidate(
   return (await snapshots).single.single;
 }
 
+Future<void> _waitFor(bool Function() condition) async {
+  for (var attempt = 0; attempt < 20; attempt++) {
+    if (condition()) return;
+    await Future<void>.delayed(Duration.zero);
+  }
+  fail('condition was not met');
+}
+
 _ConfiguredProfile _candidateProfile({
   String id = 'test.candidate.profile',
   Map<BleCharacteristicRole, BleCharacteristicDefinition> characteristics =
@@ -1742,7 +2070,9 @@ _ConfiguredProfile _candidateProfile({
 
 _FakeBlePlatformDevice _candidateDevice({
   List<BlePlatformService> extraServices = const <BlePlatformService>[],
+  Object? connectionStateError,
 }) => _FakeBlePlatformDevice(
+  connectionStateError: connectionStateError,
   services: <BlePlatformService>[
     _FakeBlePlatformService('signal-service', <BlePlatformCharacteristic>[
       _FakeBlePlatformCharacteristic(
@@ -1829,13 +2159,15 @@ class _FakeBlePlatformDevice implements BlePlatformDevice {
     Future<List<BlePlatformService>>? discoverServicesFuture,
     this.connectError,
     this.discoverError,
+    this.connectionStateError,
   }) : _services = services ?? const <BlePlatformService>[],
        _discoverServicesFuture = discoverServicesFuture;
 
   final List<BlePlatformService> _services;
   final Future<List<BlePlatformService>>? _discoverServicesFuture;
-  final Object? connectError;
+  Object? connectError;
   final Object? discoverError;
+  Object? connectionStateError;
   final StreamController<bool> _connectionStates =
       StreamController<bool>.broadcast();
   var _isConnected = false;
@@ -1846,7 +2178,10 @@ class _FakeBlePlatformDevice implements BlePlatformDevice {
   Duration? lastConnectTimeout;
 
   @override
-  Stream<bool> get connectionState => _connectionStates.stream;
+  Stream<bool> get connectionState {
+    if (connectionStateError case final Object error) throw error;
+    return _connectionStates.stream;
+  }
 
   @override
   bool get isConnected => _isConnected;

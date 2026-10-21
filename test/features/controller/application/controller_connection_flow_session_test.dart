@@ -156,7 +156,65 @@ void main() {
   );
 
   test(
-    'controller-connection.uses-profile-candidates-and-structured-failure',
+    'controller-connection.projects-profile-recovery-lifecycle-to-ui',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      // Even a failed initial attempt establishes the active UI/session lease;
+      // subsequent Manager lifecycle events must then be projected to UI.
+      await flow.connectCandidate(candidate);
+      manager.emitConnectionState(BleConnectionState.reconnecting);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        container.read(controllerConnectionFlowProvider).connectionStatus,
+        DeviceConnectionStatus.connecting,
+      );
+
+      manager.emitConnectionState(BleConnectionState.disconnected);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        container.read(controllerConnectionFlowProvider).connectionStatus,
+        DeviceConnectionStatus.disconnected,
+      );
+
+      manager.emitConnectionState(BleConnectionState.ready);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        container.read(controllerConnectionFlowProvider).connectionStatus,
+        DeviceConnectionStatus.connected,
+      );
+    },
+  );
+
+  test(
+    'controller-connection.uses-profile-candidates-structured-failure-and-active-request-reconnect-policy',
     () async {
       final resources = TestResources();
       final database = resources.own(
@@ -194,6 +252,10 @@ void main() {
       expect(manager.discoverDevicesCalls, 1);
       expect(manager.lastConnectedCandidate, same(candidate));
       expect(
+        manager.lastConnectionRequest?.reconnectPolicy,
+        BleReconnectPolicy.whileRequestIsActive,
+      );
+      expect(
         container.read(controllerConnectionFlowProvider).errorMessage,
         '设备识别失败，请重新搜索',
       );
@@ -214,6 +276,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   var discoverDevicesCalls = 0;
   var connectCandidateCalls = 0;
   BleDeviceCandidate? lastConnectedCandidate;
+  BleConnectionRequest? lastConnectionRequest;
   BleConnectionFailureReason? nextConnectionFailure;
   final List<String> disconnectAndScanEvents = <String>[];
 
@@ -237,6 +300,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   ) async {
     connectCandidateCalls += 1;
     lastConnectedCandidate = candidate;
+    lastConnectionRequest = request;
     connectStarted.complete();
     final blocker = _connectBlocker;
     if (blocker != null) return blocker.future;

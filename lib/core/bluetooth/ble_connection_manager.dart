@@ -7,6 +7,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../logging/app_logger.dart';
 import '../session/session_lifecycle.dart';
+import 'ble_connection_recovery_coordinator.dart';
 import 'ble_device_profile.dart';
 import 'ble_device_profile_resolver.dart';
 import 'ble_device_discovery_service.dart';
@@ -133,6 +134,11 @@ class BleConnectionManager
       scanner: scanSource ?? BleScanner(platform: _platform),
       resolver: BleDeviceProfileResolver(_profiles),
     );
+    _recoveryCoordinator = BleConnectionRecoveryCoordinator(
+      attemptRecovery: _recoverDiscoveredDevice,
+      retryDelays: _signalPathRecoveryDelays,
+      wait: (_, attempt) => _recoveryDelay(attempt - 1),
+    );
   }
 
   final BlePlatformAdapter _platform;
@@ -143,6 +149,7 @@ class BleConnectionManager
   final Duration? _serviceDiscoveryTimeoutOverride;
   final bool Function(int sessionGeneration)? _isSessionGenerationActive;
   late final BleDeviceDiscoveryService _discoveryService;
+  late final BleConnectionRecoveryCoordinator _recoveryCoordinator;
   final Map<String, BleDiscoveredDevice> _discoveredDevices =
       <String, BleDiscoveredDevice>{};
 
@@ -180,6 +187,7 @@ class BleConnectionManager
   /// 连接代数，用于让上一轮连接残留的平台事件失效。
   int _connectionGeneration = 0;
   int _connectionSessionId = 0;
+  int _profileRequestGeneration = 0;
   int _intentGeneration = 0;
   _ConnectionIntent? _connectionIntent;
   BleConnectionState _state = BleConnectionState.disconnected;
@@ -205,7 +213,10 @@ class BleConnectionManager
   /// container switches that drop the GATT session.
   BleDevice? get lastKnownDevice => _lastKnownDevice;
 
-  bool get hasConnectionIntent => _connectionIntent != null;
+  /// Whether either connection path currently has in-memory recovery
+  /// authorization. Persisted device bindings never count as user intent.
+  bool get hasConnectionIntent =>
+      _connectionIntent != null || _recoveryCoordinator.hasActiveRequest;
 
   /// 已连接设备的序列号（如 DVS251NRWWST20250930001）
   String? get deviceSerialNumber => _deviceSerialNumber;
@@ -269,9 +280,8 @@ class BleConnectionManager
   ///
   /// Expected connection failures are represented by [BleConnectionFailed],
   /// so feature code never has to parse an exception or inspect GATT state.
-  /// The current implementation accepts the request as the explicit origin of
-  /// a connection attempt; automatic recovery for profile sessions is added
-  /// separately from this one-shot operation result.
+  /// A successful connection activates [request] as the in-memory recovery
+  /// authorization for this confirmed Profile session.
   Future<BleConnectionResult> connectCandidate(
     BleDeviceCandidate candidate,
     BleConnectionRequest request,
@@ -284,9 +294,19 @@ class BleConnectionManager
       );
     }
 
+    // A selected, currently discoverable candidate is a new user request.
+    // Invalidate any earlier Profile-session recovery before starting it.
+    final requestGeneration = ++_profileRequestGeneration;
+    _recoveryCoordinator.revokeRequest();
     await stopDiscovery();
     try {
       await connectDiscoveredDevice(discovered);
+      if (requestGeneration != _profileRequestGeneration) {
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.cancelled,
+        );
+      }
       final device = _currentDevice;
       if (device == null) {
         return BleConnectionFailed(
@@ -294,6 +314,7 @@ class BleConnectionManager
           reason: BleConnectionFailureReason.cancelled,
         );
       }
+      _recoveryCoordinator.activate(device: discovered, request: request);
       return BleConnectionSucceeded(
         candidate: candidate,
         device: device,
@@ -309,8 +330,16 @@ class BleConnectionManager
         candidate: candidate,
         reason: BleConnectionFailureReason.cancelled,
       );
-    } catch (_) {
-      rethrow;
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        '$_tag: candidate connection failed unexpectedly',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.operationFailed,
+      );
     }
   }
 
@@ -346,10 +375,13 @@ class BleConnectionManager
   /// normal signal output is enabled.
   Future<BleDeviceProfile> connectDiscoveredDevice(
     BleDiscoveredDevice discoveredDevice,
-  ) async {
-    await _runSupervisor(() async {
-      await _disconnectLocked(BleDisconnectReason.recoveryReset);
-    });
+  ) => _runSupervisor(() => _connectDiscoveredDeviceLocked(discoveredDevice));
+
+  Future<BleDeviceProfile> _connectDiscoveredDeviceLocked(
+    BleDiscoveredDevice discoveredDevice, {
+    bool isRecovery = false,
+  }) async {
+    await _disconnectLocked(BleDisconnectReason.recoveryReset);
 
     final session = BleDeviceSession(
       discoveredDevice: discoveredDevice,
@@ -360,7 +392,12 @@ class BleConnectionManager
     await _deviceSessionSub?.cancel();
     _deviceSessionSub = session.states.listen(_onDeviceSessionSnapshot);
 
-    _transition(BleConnectionState.connecting, reason: 'discoveredDevice');
+    _transition(
+      isRecovery
+          ? BleConnectionState.reconnecting
+          : BleConnectionState.connecting,
+      reason: isRecovery ? 'authorizedProfileRecovery' : 'discoveredDevice',
+    );
     try {
       final profile = await session.connect();
       if (!identical(_deviceSession, session)) {
@@ -410,6 +447,42 @@ class BleConnectionManager
           BleConnectionState.disconnected,
           reason: snapshot.state.name,
         );
+        if (snapshot.state == BleDeviceSessionState.failed &&
+            snapshot.failureReason == BleDeviceSessionFailureReason.linkLost &&
+            _recoveryCoordinator.hasActiveRequest) {
+          final requestGeneration = _profileRequestGeneration;
+          unawaited(
+            _recoverProfileSessionAfterLinkLoss(session, requestGeneration),
+          );
+        }
+    }
+  }
+
+  Future<void> _recoverProfileSessionAfterLinkLoss(
+    BleDeviceSession failedSession,
+    int requestGeneration,
+  ) async {
+    if (!identical(_deviceSession, failedSession) ||
+        requestGeneration != _profileRequestGeneration) {
+      return;
+    }
+
+    await _disconnectLocked(BleDisconnectReason.recoveryReset);
+    if (requestGeneration != _profileRequestGeneration) return;
+    await _recoveryCoordinator.ensureReady(isReady: false);
+  }
+
+  Future<bool> _recoverDiscoveredDevice(BleDiscoveredDevice discovered) async {
+    try {
+      return await _runSupervisor(() async {
+        await _connectDiscoveredDeviceLocked(discovered, isRecovery: true);
+        return _deviceSession?.state == BleDeviceSessionState.ready;
+      });
+    } catch (error) {
+      AppLogger().warning(
+        '$_tag: Profile-session recovery attempt failed: $error',
+      );
+      return false;
     }
   }
 
@@ -562,6 +635,10 @@ class BleConnectionManager
   Future<bool> ensureReadyForSignals() async {
     if (isConnected) return true;
 
+    if (_recoveryCoordinator.hasActiveRequest) {
+      return _recoveryCoordinator.ensureReady(isReady: false);
+    }
+
     final intent = _connectionIntent;
     if (intent == null) {
       AppLogger().info(
@@ -589,6 +666,8 @@ class BleConnectionManager
   }) {
     if (reason == BleDisconnectReason.userDisconnect ||
         reason == BleDisconnectReason.dispose) {
+      _profileRequestGeneration++;
+      _recoveryCoordinator.revokeRequest();
       _connectionIntent = null;
       _intentGeneration++;
     }
@@ -903,6 +982,8 @@ class BleConnectionManager
   }
 
   void dispose() {
+    _profileRequestGeneration++;
+    _recoveryCoordinator.revokeRequest();
     _connectionIntent = null;
     _intentGeneration++;
     _connectionGeneration++;
@@ -1380,7 +1461,7 @@ class BleConnectionManager
     AppLogger().info(
       '$_tag: [BT-Sync] state ${previous.name}->${next.name} '
       'reason=$reason session=$_connectionSessionId '
-      'generation=$_connectionGeneration intent=${_connectionIntent != null}',
+      'generation=$_connectionGeneration intent=$hasConnectionIntent',
     );
     if (!_connectionStateController.isClosed) {
       _connectionStateController.add(next);

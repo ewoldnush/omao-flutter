@@ -103,8 +103,8 @@
 | `BLE output cleanup continues to core safety stop after earlier errors` | 停止信号模式或隐藏悬浮控制抛错时，仍继续执行核心 BLE 安全停止步骤 | Application service | ✅ | `test/features/controller/application/ble_output_session_participant_test.dart` |
 | `BLE output cleanup isolates a core BLE failure` | 核心 BLE 步骤自身抛错时被隔离并记录，不能中断会话终止协调流程 | Application service | ✅ | 同上 |
 | `BLE-participant-disconnects-when-safety-stop-throws` | 零强度安全包写入出现非超时异常时，仍在 `finally` 执行用户主动断连 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_session_participant_test.dart` |
-| `BLE-participant-disconnects-when-stop-scan-throws` | 退出时先停止 BLE 扫描；即使 `stopScan()` 异常仍继续断开连接 | Service + fake BLE | ✅ | 同上 |
-| `BLE-participant-closes-output-before-disconnecting` | BLE participant 先撤销输出、发送安全零包、停止扫描，再执行断连 | Service + fake BLE | ✅ | 同上 |
+| `BLE-participant-disconnects-when-stop-discovery-throws` | 退出时连接意图先被撤销；即使 `stopDiscovery()` 异常仍继续完成物理断连 | Service + fake BLE | ✅ | 同上 |
+| `BLE-participant-closes-output-before-disconnecting` | BLE participant 先撤销输出、发送安全零包并撤销连接意图；随后尽力停止发现任务且完成物理断连 | Service + fake BLE | ✅ | 同上 |
 | `anonymous-session-rejects-normal-output-until-explicitly-activated` | 发送端在未显式激活会话时拒绝普通信号；显式激活后才允许输出 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 | `core.bluetooth.sender.forwards-captured-session-generation` | 普通 BLE 包将激活时捕获的 generation 传入最终 session-aware transport | Service + fake BLE | ✅ | 同上 |
 | `core.bluetooth.sender.termination-rejects-late-output` | 终止后 timer 停止、仅发送一次安全零包，后续普通信号不再写入 | Service + fake BLE | ✅ | 同上 |
@@ -129,7 +129,8 @@
 | `controller-connection.termination-rejects-late-scan-and-connect` | 会话终止后旧扫描结果和连接请求均被 Lease 拒绝，匿名 UI 不保留候选设备 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller-connection.stale-connect-failure-does-not-update-ui` | 旧连接失败、ready 状态和设备信息晚到时，连接状态、设备名、电量不得污染匿名会话 | Provider + fake BLE | ✅ | 同上 |
 | `controller-connection.termination-rejects-late-scan-and-connect` | 终止后旧扫描、连接状态和设备信息不得改写匿名连接 UI | Provider + fake BLE | ✅ | 同上 |
-| `controller-connection.uses-profile-candidates-and-structured-failure` | Flow 仅订阅 Profile 候选并经 `connectCandidate` 建链；结构化不兼容失败映射为断连状态与可展示提示 | Provider + fake BLE | ✅ | 同上 |
+| `controller-connection.projects-profile-recovery-lifecycle-to-ui` | Profile 自动恢复期间 `reconnecting` 必须投影为连接中；恢复失败投影为断开；新 Session `ready` 后恢复为已连接，页面不直接读取 BLE/GATT 状态 | Provider + fake BLE manager state stream | ✅ | 同上 |
+| `controller-connection.uses-profile-candidates-structured-failure-and-active-request-reconnect-policy` | Flow 仅订阅 Profile 候选并经 `connectCandidate` 建链；结构化不兼容失败映射为断连状态与可展示提示；并且必须显式声明 `whileRequestIsActive`，以便意外断链进入 Core 自动恢复路径 | Provider + fake BLE | ✅ | 同上 |
 | `core.network.session-heartbeat.lifecycle-termination-cancels-timer-before-auth-state-changes` | lifecycle 先进入 terminating 时，心跳 timer 立即停止，即使认证 UI 状态尚未切换 | Provider + fake API | ✅ | `test/core/network/session_heartbeat_test.dart` |
 | `core.network.session-heartbeat.login-starts-and-logout-cancels-timer` | active 会话启动心跳，退出后取消 timer；网络错误不错误强退 | Provider + fake API | ✅ | 同上 |
 | `story-sync.flush-failure-after-termination-does-not-start-pull` | 旧会话 flush 在终止后抛错时，不得继续 pull/同步剧情；取消异常被隔离 | Provider + fake story repository | ✅ | `test/features/story/application/story_account_sync_test.dart` |

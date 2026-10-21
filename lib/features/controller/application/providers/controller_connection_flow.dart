@@ -319,7 +319,9 @@ class ControllerConnectionFlowController
     try {
       final result = await manager.connectCandidate(
         candidate,
-        const BleConnectionRequest(),
+        const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
       );
       if (!lease.isCurrent) {
         // Session shutdown already owns invalidating the old connection intent

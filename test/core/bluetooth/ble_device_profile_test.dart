@@ -29,7 +29,7 @@ void main() {
         profile.configuration.matchRule.readExpectations.single.expectedValue,
         OmaoOneBleProfileConfiguration.modelIdentityValue,
       );
-      expect(profile.configuration.matchRule.manufacturerId, 511);
+      expect(profile.configuration.matchRule.manufacturerId, isNull);
       expect(
         profile.signalEndpoints.serviceUuid,
         '0000F004-0000-1000-8000-00805F9B34FB',

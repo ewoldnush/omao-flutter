@@ -59,8 +59,8 @@ void main() {
     expect(manager.disconnectReasons, [BleDisconnectReason.userDisconnect]);
   });
 
-  test('BLE-participant-disconnects-when-stop-scan-throws', () async {
-    final manager = _RecordingBleConnectionManager()..stopScanError = true;
+  test('BLE-participant-disconnects-when-stop-discovery-throws', () async {
+    final manager = _RecordingBleConnectionManager()..stopDiscoveryError = true;
     final arbitrator = BleSignalArbitrator(
       BleSignalSender(manager, BleDeviceProtocol()),
       manager,
@@ -100,12 +100,12 @@ class _ThrowingBleSignalArbitrator extends BleSignalArbitrator {
 class _RecordingBleConnectionManager extends BleConnectionManager {
   final List<BleDisconnectReason> disconnectReasons = [];
   final List<String> events = [];
-  bool stopScanError = false;
+  bool stopDiscoveryError = false;
 
   @override
-  Future<void> stopScan() async {
+  Future<void> stopDiscovery() async {
     events.add('scanStopped');
-    if (stopScanError) throw StateError('scan stop failed');
+    if (stopDiscoveryError) throw StateError('scan stop failed');
   }
 
   @override
