@@ -348,14 +348,6 @@ void main() {
 
       expect(await manager.writePayload(Uint8List.fromList([10])), isTrue);
       expect(characteristic.lastWithoutResponse, isTrue);
-
-      final subscription = manager
-          .scanDevices(timeout: const Duration(seconds: 7))
-          .listen((_) {});
-      await adapter.startScanStarted.future;
-      expect(adapter.startScanTimeout, const Duration(seconds: 7));
-      expect(adapter.lastAndroidUsesFineLocation, isTrue);
-      await subscription.cancel();
     },
   );
 
@@ -610,51 +602,6 @@ void main() {
       expect(manager.hasConnectionIntent, isFalse);
       expect(manager.connectionState, BleConnectionState.disconnected);
       expect(device.disconnectCalls, 1);
-    },
-  );
-
-  test(
-    'core.bluetooth.connection.scan.filters-deduplicates-and-cleans',
-    () async {
-      final adapter = _FakeBlePlatformAdapter(_FakeBlePlatformDevice());
-      final manager = BleConnectionManager(platform: adapter);
-      addTearDown(manager.dispose);
-
-      final subscription = manager.scanDevices().listen((_) {});
-      await adapter.startScanStarted.future;
-      // Production clears any previous plugin scan before starting this one.
-      expect(adapter.stopScanCalls, 1);
-      adapter.emitScanResults(<ScanResult>[
-        _scanResult(id: 'target', name: 'OMAO One', rssi: -60),
-        _scanResult(id: 'other', name: 'Unrelated', rssi: -40),
-        _scanResult(id: 'target', name: 'OMAO One', rssi: -30),
-      ]);
-      await Future<void>.delayed(Duration.zero);
-      await subscription.cancel();
-
-      expect(adapter.stopScanCalls, 2);
-
-      final emissions = <List<BleDevice>>[];
-      final collectingAdapter = _FakeBlePlatformAdapter(
-        _FakeBlePlatformDevice(),
-      );
-      final collectingManager = BleConnectionManager(
-        platform: collectingAdapter,
-      );
-      addTearDown(collectingManager.dispose);
-      final collected = collectingManager.scanDevices().toList();
-      await collectingAdapter.startScanStarted.future;
-      collectingAdapter.emitScanResults(<ScanResult>[
-        _scanResult(id: 'target', name: 'OMAO One', rssi: -60),
-        _scanResult(id: 'other', name: 'Unrelated', rssi: -40),
-        _scanResult(id: 'target', name: 'OMAO One', rssi: -30),
-      ]);
-      collectingAdapter.emitScanning(false);
-      emissions.addAll(await collected);
-
-      expect(emissions.last, [
-        const BleDevice(id: 'target', name: 'OMAO One', rssi: -30),
-      ]);
     },
   );
 
@@ -1046,48 +993,6 @@ void main() {
       expect(
         (result as BleConnectionFailed).reason,
         BleConnectionFailureReason.linkFailed,
-      );
-    },
-  );
-
-  test('core.bluetooth.connection.scan.error-stops-and-propagates', () async {
-    final adapter = _FakeBlePlatformAdapter(_FakeBlePlatformDevice());
-    final manager = BleConnectionManager(platform: adapter);
-    addTearDown(manager.dispose);
-
-    final completed = manager.scanDevices().drain<void>();
-    await adapter.startScanStarted.future;
-    final error = StateError('scan failed');
-    adapter.emitScanError(error);
-
-    await expectLater(completed, throwsA(same(error)));
-    expect(adapter.stopScanCalls, 2);
-  });
-
-  test(
-    'core.bluetooth.connection.profile-scan-retains-legacy-name-compatibility',
-    () async {
-      final adapter = _FakeBlePlatformAdapter(
-        _readyDevice(_FakeBlePlatformCharacteristic()),
-      );
-      final manager = BleConnectionManager(platform: adapter);
-      addTearDown(manager.dispose);
-
-      final subscription = manager.scanDevices().listen((_) {});
-      await adapter.startScanStarted.future;
-      adapter.emitScanResults(<ScanResult>[
-        _scanResult(id: 'legacy-device', name: 'OMAO One', rssi: -42),
-      ]);
-      await Future<void>.delayed(Duration.zero);
-      await subscription.cancel();
-
-      await manager.requestConnect(
-        const BleDevice(id: 'legacy-device', name: 'OMAO One', rssi: -42),
-      );
-
-      expect(
-        manager.activeProfile?.id,
-        LegacyDualMotorBleDeviceProfile.profileId,
       );
     },
   );
@@ -1599,25 +1504,6 @@ void main() {
     },
   );
 }
-
-ScanResult _scanResult({
-  required String id,
-  required String name,
-  required int rssi,
-}) => ScanResult(
-  device: BluetoothDevice.fromId(id),
-  advertisementData: AdvertisementData(
-    advName: name,
-    txPowerLevel: null,
-    appearance: null,
-    connectable: true,
-    manufacturerData: const <int, List<int>>{},
-    serviceData: const <Guid, List<int>>{},
-    serviceUuids: const <Guid>[],
-  ),
-  rssi: rssi,
-  timeStamp: DateTime(2026),
-);
 
 _FakeBlePlatformCharacteristic _infoCharacteristic(
   String uuid,

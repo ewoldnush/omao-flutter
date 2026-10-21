@@ -194,7 +194,6 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `core.bluetooth.connection.write-failure.rediscovers-signal-path` | 连续三次写失败且平台链路仍在时进入 degraded 并串行重发现；连续恢复达到当前用户连接意图的次数上限后清除意图并断开 | Connection manager + fake platform BLE + fake clock | ✅ | 同上 |
 | `core.bluetooth.connection.recovery.respects-user-intent-limit` | 连续三次写失败且平台链路仍在时进入 degraded 并串行重发现；连续恢复达到当前用户连接意图的次数上限后清除意图并断开 | Connection manager + fake platform BLE + fake clock | ✅ | 同上 |
 | `core.bluetooth.connection.user-disconnect.blocks-stale-reconnect` | 用户主动断开后清除内存连接意图；随后旧平台断开事件不得触发自动重连 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.scan.filters-deduplicates-and-cleans` | fake 扫描结果仅保留目标名称设备、按设备 id 去重并更新 RSSI；订阅取消、扫描结束及错误时均取消订阅、停止扫描并关闭流 | Connection manager + fake platform BLE | ✅ | 同上 |
 | `core.bluetooth.connection.discovery.projects-feature-candidates` | Manager 必须委托 Profile 感知的 DiscoveryService，将内部发现记录缓存后仅投影设备展示信息给 Feature；开始前与订阅结束后均停止底层扫描 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.discovery.clears-prior-candidates` | 开始新一轮发现时必须清空上一轮内部候选；新一轮输出不得混入已结束扫描的设备 | Connection manager + fake discovery source/profile | ✅ | 同上 |
 | `core.bluetooth.connection.discovery.stop-delegates` | Feature 请求停止发现时，Manager 必须委托 DiscoveryService 停止活跃扫描；底层流结束后发现任务必须完成释放 | Connection manager + controllable fake discovery source | ✅ | 同上 |

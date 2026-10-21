@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -13,7 +12,6 @@ import 'ble_device_profile_resolver.dart';
 import 'ble_device_discovery_service.dart';
 import 'ble_device_session.dart';
 import 'ble_device_output_encoder.dart';
-import 'ble_device_protocol.dart';
 import 'ble_gatt_session.dart';
 import 'ble_platform_adapter.dart';
 import 'ble_scanner.dart';
@@ -160,10 +158,6 @@ class BleConnectionManager
   BlePlatformCharacteristic? _writeCharacteristic;
   BlePlatformCharacteristic? _notifyCharacteristic;
   BleDeviceProfile? _activeProfile;
-  final Map<String, BleDeviceProfileResolutionInput> _scanInputs =
-      <String, BleDeviceProfileResolutionInput>{};
-  final Map<String, List<BleDeviceProfile>> _scanCandidates =
-      <String, List<BleDeviceProfile>>{};
 
   final _connectionStateController =
       StreamController<BleConnectionState>.broadcast();
@@ -343,176 +337,6 @@ class BleConnectionManager
     BleDeviceSessionFailureReason.operationFailed =>
       BleConnectionFailureReason.operationFailed,
   };
-
-  // /// 扫描附近的 OMAO 设备
-  // Stream<List<BleDevice>> scanDevices({
-  //   Duration timeout = const Duration(seconds: 10),
-  // }) {
-  //   final discoveredDevices = <String, BleDevice>{};
-  //   final controller = StreamController<List<BleDevice>>();
-  //
-  //   FlutterBluePlus.startScan(
-  //     timeout: timeout,
-  //     androidUsesFineLocation: true,
-  //   );
-  //
-  //   final scanSub = FlutterBluePlus.scanResults.listen((results) {
-  //     for (final r in results) {
-  //       if (!_isTargetDevice(r)) continue;
-  //
-  //       final deviceName = r.advertisementData.advName.isNotEmpty
-  //           ? r.advertisementData.advName
-  //           : r.device.platformName;
-  //
-  //       if (deviceName.isEmpty) continue;
-  //
-  //       discoveredDevices[r.device.remoteId.str] = BleDevice(
-  //         id: r.device.remoteId.str,
-  //         name: deviceName,
-  //         rssi: r.rssi,
-  //       );
-  //       controller.add(discoveredDevices.values.toList());
-  //     }
-  //   });
-  //
-  //   FlutterBluePlus.isScanning.listen((scanning) {
-  //     if (!scanning) {
-  //       scanSub.cancel();
-  //       controller.close();
-  //     }
-  //   });
-  //
-  //   return controller.stream;
-  // }
-
-  /// 扫描附近的 OMAO 设备,修复首次无法连接蓝牙
-  Stream<List<BleDevice>> scanDevices({
-    Duration timeout = const Duration(seconds: 10),
-  }) async* {
-    final discoveredDevices = <String, BleDevice>{};
-    final controller = StreamController<List<BleDevice>>();
-    StreamSubscription<List<ScanResult>>? scanSub;
-    StreamSubscription<bool>? scanStateSub;
-
-    Future<void> cancelSubscriptions() async {
-      await scanSub?.cancel();
-      await scanStateSub?.cancel();
-      scanSub = null;
-      scanStateSub = null;
-    }
-
-    Future<void> closeController() async {
-      if (!controller.isClosed) {
-        await controller.close();
-      }
-    }
-
-    controller.onCancel = () async {
-      await cancelSubscriptions();
-      if (_platform.isScanningNow) {
-        await _platform.stopScan();
-      }
-    };
-
-    try {
-      final isSupported = await _platform.isSupported;
-      if (!isSupported) {
-        throw const BleScanException('当前设备不支持蓝牙');
-      }
-
-      // iOS CoreBluetooth 冷启动时首个状态是 unknown，需等其过渡到确定状态
-      final adapterState = await _platform.adapterState
-          .where((s) => s != BluetoothAdapterState.unknown)
-          .first
-          .timeout(
-            const Duration(seconds: 5),
-            onTimeout: () => BluetoothAdapterState.off,
-          );
-      if (adapterState != BluetoothAdapterState.on) {
-        throw const BleScanException('请先开启蓝牙');
-      }
-
-      await _platform.stopScan();
-
-      scanSub = _platform.scanResults.listen(
-        (results) {
-          for (final result in results) {
-            if (!_isTargetDevice(result)) {
-              continue;
-            }
-
-            final deviceName =
-                result.advertisementData.advName.isNotEmpty
-                    ? result.advertisementData.advName
-                    : result.device.platformName;
-
-            if (deviceName.isEmpty) {
-              continue;
-            }
-
-            discoveredDevices[result.device.remoteId.str] = BleDevice(
-              id: result.device.remoteId.str,
-              name: deviceName,
-              rssi: result.rssi,
-            );
-            controller.add(discoveredDevices.values.toList());
-          }
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          AppLogger().error(
-            '$_tag: scan stream failed',
-            error: error,
-            stackTrace: stackTrace,
-          );
-          controller.addError(error, stackTrace);
-          unawaited(() async {
-            await _platform.stopScan();
-            await closeController();
-          }());
-        },
-      );
-
-      var hasStartedScanning = false;
-      scanStateSub = _platform.isScanning.listen((scanning) {
-        if (scanning) {
-          hasStartedScanning = true;
-          return;
-        }
-
-        if (!hasStartedScanning) {
-          return;
-        }
-
-        unawaited(cancelSubscriptions());
-        unawaited(closeController());
-      });
-
-      await _platform.startScan(
-        timeout: timeout,
-        androidUsesFineLocation: true,
-      );
-    } catch (error, stackTrace) {
-      AppLogger().error(
-        '$_tag: start scan failed',
-        error: error,
-        stackTrace: stackTrace,
-      );
-      controller.addError(error, stackTrace);
-      await cancelSubscriptions();
-      await closeController();
-    }
-
-    try {
-      yield* controller.stream;
-    } finally {
-      await cancelSubscriptions();
-    }
-  }
-
-  /// 停止扫描
-  Future<void> stopScan() async {
-    await _platform.stopScan();
-  }
 
   /// Connects a discovery result through the profile-confirming session path.
   ///
@@ -1097,64 +921,6 @@ class BleConnectionManager
     _deviceInfoController.close();
   }
 
-  bool _isTargetDevice(ScanResult result) {
-    final name =
-        result.advertisementData.advName.isNotEmpty
-            ? result.advertisementData.advName
-            : result.device.platformName;
-
-    if (name.isEmpty) return false;
-
-    final input = BleDeviceProfileResolutionInput(
-      name: name,
-      manufacturerData: result.advertisementData.manufacturerData,
-      serviceUuids: result.advertisementData.serviceUuids.map(
-        (uuid) => uuid.str128,
-      ),
-    );
-    final candidates = BleDeviceProfileResolver(
-      _profiles,
-    ).candidatesForAdvertisement(input);
-    final compatibleLegacyProfile = _legacyScanCompatibilityProfile(input);
-    final resolvedCandidates = <BleDeviceProfile>[
-      ...candidates,
-      if (compatibleLegacyProfile != null &&
-          !candidates.contains(compatibleLegacyProfile))
-        compatibleLegacyProfile,
-    ];
-    if (resolvedCandidates.isEmpty) return false;
-
-    final deviceId = result.device.remoteId.str;
-    _scanInputs[deviceId] = input;
-    _scanCandidates[deviceId] = List<BleDeviceProfile>.unmodifiable(
-      resolvedCandidates,
-    );
-    return true;
-  }
-
-  /// The previous scanner accepted a legacy device based on its known name
-  /// prefix even when Android/iOS omitted manufacturer data from an
-  /// advertisement. Retain that behaviour while all new profiles use their
-  /// declared match rules exclusively.
-  BleDeviceProfile? _legacyScanCompatibilityProfile(
-    BleDeviceProfileResolutionInput input,
-  ) {
-    BleDeviceProfile? legacyProfile;
-    for (final profile in _profiles) {
-      if (profile.id == LegacyDualMotorBleDeviceProfile.profileId) {
-        legacyProfile = profile;
-        break;
-      }
-    }
-    if (legacyProfile == null) return null;
-
-    final trimmedName = input.name.trim();
-    final nameMatch = BleDeviceProtocol.targetNamePrefixes.any(
-      (prefix) => trimmedName.startsWith(prefix),
-    );
-    return nameMatch ? legacyProfile : null;
-  }
-
   Future<void> _discoverAndSetupServices(
     BlePlatformDevice device,
     int generation,
@@ -1318,8 +1084,16 @@ class BleConnectionManager
     if (device == null) {
       throw StateError('Cannot resolve a profile without a connected device');
     }
-    final scanInput = _scanInputs[device.id];
-    final candidates = _scanCandidates[device.id] ?? _profiles;
+    final discovered = _discoveredDevices[device.id];
+    final scanInput =
+        discovered == null
+            ? null
+            : BleDeviceProfileResolutionInput(
+              name: discovered.advertisement.name,
+              manufacturerData: discovered.advertisement.manufacturerData,
+              serviceUuids: discovered.advertisement.serviceUuids,
+            );
+    final candidates = discovered?.candidateProfiles ?? _profiles;
     final characteristicValues = <String, List<int>>{};
     final expectedUuids =
         candidates
@@ -1357,12 +1131,15 @@ class BleConnectionManager
     final resolved = BleDeviceProfileResolver(candidates).resolve(input);
     if (resolved != null) return resolved;
 
-    // Preserve the pre-Profile legacy contract: some platforms do not expose
-    // manufacturer data during scanning, yet the old OMAO prefixes were a
-    // supported way to connect. New profiles never use this fallback.
-    final legacyFallback = _legacyScanCompatibilityProfile(input);
-    if (legacyFallback != null && candidates.contains(legacyFallback)) {
-      return legacyFallback;
+    // `requestConnect(BleDevice)` is a deprecated compatibility API and has
+    // no retained advertisement facts. Its callers cannot be migrated to the
+    // strict candidate path implicitly, so keep the historical single-profile
+    // fallback here only. Discovery itself never uses name prefixes or this
+    // fallback: it must pass Profile matching before producing a candidate.
+    if (discovered == null &&
+        candidates.length == 1 &&
+        candidates.single.id == LegacyDualMotorBleDeviceProfile.profileId) {
+      return candidates.single;
     }
 
     throw StateError('No compatible BLE device profile was resolved');

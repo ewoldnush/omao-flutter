@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/bluetooth/ble_device_discovery_service.dart';
+import '../../../../core/bluetooth/ble_scanner.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -30,7 +32,8 @@ class ControllerConnectionFlowState {
     this.isAwaitingDeviceSelection = false,
   });
 
-  final List<BleDevice> devices;
+  /// Feature-visible, yet-to-be-confirmed BLE candidates.
+  final List<BleDeviceCandidate> devices;
   final String deviceName;
   final int batteryLevel;
   final DeviceConnectionStatus connectionStatus;
@@ -39,7 +42,7 @@ class ControllerConnectionFlowState {
   final String? errorMessage;
   final String? infoMessage;
   final BleDevice? connectedDevice;
-  final BleDevice? pendingSingleDevice;
+  final BleDeviceCandidate? pendingSingleDevice;
   final String? connectingDeviceId;
   final int deviceSheetRequestToken;
   final bool isAwaitingDeviceSelection;
@@ -62,7 +65,7 @@ class ControllerConnectionFlowState {
       isAwaitingDeviceSelection;
 
   ControllerConnectionFlowState copyWith({
-    List<BleDevice>? devices,
+    List<BleDeviceCandidate>? devices,
     String? deviceName,
     int? batteryLevel,
     DeviceConnectionStatus? connectionStatus,
@@ -98,7 +101,7 @@ class ControllerConnectionFlowState {
       pendingSingleDevice:
           identical(pendingSingleDevice, _sentinel)
               ? this.pendingSingleDevice
-              : pendingSingleDevice as BleDevice?,
+              : pendingSingleDevice as BleDeviceCandidate?,
       connectingDeviceId:
           identical(connectingDeviceId, _sentinel)
               ? this.connectingDeviceId
@@ -120,7 +123,7 @@ final controllerConnectionFlowProvider = NotifierProvider<
 
 class ControllerConnectionFlowController
     extends Notifier<ControllerConnectionFlowState> {
-  StreamSubscription<List<BleDevice>>? _scanSub;
+  StreamSubscription<List<BleDeviceCandidate>>? _scanSub;
   StreamSubscription<BleConnectionState>? _connectionSub;
   StreamSubscription<Map<String, dynamic>>? _deviceInfoSub;
   StreamSubscription<SessionSnapshot>? _sessionSub;
@@ -228,7 +231,7 @@ class ControllerConnectionFlowController
     });
 
     _scanSub = manager
-        .scanDevices(timeout: timeout)
+        .discoverDevices(BleScanRequest(timeout: timeout))
         .listen(
           (devices) {
             if (lease.isCurrent) {
@@ -238,7 +241,7 @@ class ControllerConnectionFlowController
           onError: (Object error, StackTrace stackTrace) {
             if (!lease.isCurrent) return;
             final errorMessage =
-                error is BleScanException ? error.message : '扫描失败，请重试';
+                error is BleScannerException ? error.message : '扫描失败，请重试';
             state = state.copyWith(
               isSearching: false,
               connectionStatus: DeviceConnectionStatus.disconnected,
@@ -249,11 +252,11 @@ class ControllerConnectionFlowController
   }
 
   Future<void> connectPendingSingleDevice() async {
-    final device = state.pendingSingleDevice;
-    if (device == null) {
+    final candidate = state.pendingSingleDevice;
+    if (candidate == null) {
       return;
     }
-    await connectDevice(device);
+    await connectCandidate(candidate);
   }
 
   Future<void> stopScan({bool clearDevices = true}) {
@@ -282,9 +285,10 @@ class ControllerConnectionFlowController
     });
   }
 
-  Future<void> connectDevice(BleDevice device) async {
+  Future<void> connectCandidate(BleDeviceCandidate candidate) async {
     final lease = _activeSessionLease;
     if (lease == null) return;
+    final device = candidate.device;
     if (state.isConnecting && state.connectingDeviceId == device.id) {
       return;
     }
@@ -313,19 +317,32 @@ class ControllerConnectionFlowController
         .register(lease, label: 'ble-connect');
 
     try {
-      await manager.requestConnect(device);
+      final result = await manager.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
       if (!lease.isCurrent) {
         // Session shutdown already owns invalidating the old connection intent
         // and disconnecting BLE. Do not issue a second, unscoped disconnect
         // here: this delayed callback may run after a new account reconnects.
         return;
       }
+      if (result case BleConnectionFailed(:final reason)) {
+        state = state.copyWith(
+          isSearching: false,
+          connectionStatus: DeviceConnectionStatus.disconnected,
+          connectingDeviceId: null,
+          errorMessage: _connectionFailureMessage(reason),
+        );
+        return;
+      }
+      final connectedDevice = (result as BleConnectionSucceeded).device;
 
       final repository = ref.read(controllerRepositoryProvider);
       await repository.saveDeviceBinding(
         DeviceBinding(
-          deviceId: device.id,
-          deviceName: device.name,
+          deviceId: connectedDevice.id,
+          deviceName: connectedDevice.name,
           boundAt: DateTime.now(),
         ),
       );
@@ -337,15 +354,15 @@ class ControllerConnectionFlowController
         return;
       }
       ref.invalidate(activeDeviceBindingProvider);
-      await _recordDeviceConnectionToBackend(ref, manager, device);
+      await _recordDeviceConnectionToBackend(ref, manager, connectedDevice);
       if (!lease.isCurrent) return;
       ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
 
       state = state.copyWith(
         isSearching: false,
         connectionStatus: DeviceConnectionStatus.connected,
-        connectedDevice: device,
-        deviceName: device.name,
+        connectedDevice: connectedDevice,
+        deviceName: connectedDevice.name,
         devices: const [],
         connectingDeviceId: null,
         pendingSingleDevice: null,
@@ -383,7 +400,7 @@ class ControllerConnectionFlowController
 
     try {
       await localScanCleanup;
-      await manager.stopScan();
+      await manager.stopDiscovery();
     } finally {
       // Even if scan shutdown fails, wait for the physical disconnect that
       // was already initiated above.
@@ -412,9 +429,12 @@ class ControllerConnectionFlowController
     state = state.copyWith(infoMessage: null);
   }
 
-  void _handleDiscoveredDevices(List<BleDevice> devices, SessionLease lease) {
+  void _handleDiscoveredDevices(
+    List<BleDeviceCandidate> devices,
+    SessionLease lease,
+  ) {
     final sortedDevices = [...devices]
-      ..sort((a, b) => b.rssi.compareTo(a.rssi));
+      ..sort((a, b) => b.device.rssi.compareTo(a.device.rssi));
     state = state.copyWith(devices: sortedDevices, isSearching: true);
 
     if (sortedDevices.isEmpty) {
@@ -445,7 +465,7 @@ class ControllerConnectionFlowController
       return;
     }
 
-    unawaited(connectDevice(state.devices.first));
+    unawaited(connectCandidate(state.devices.first));
   }
 
   SessionLease? get _activeSessionLease =>
@@ -477,14 +497,14 @@ class ControllerConnectionFlowController
     );
   }
 
-  void _presentMultipleDeviceSelection(List<BleDevice> devices) {
+  void _presentMultipleDeviceSelection(List<BleDeviceCandidate> devices) {
     _firstDeviceWindowTimer?.cancel();
     _firstDeviceWindowTimer = null;
     _timeoutTimer?.cancel();
     _timeoutTimer = null;
     _scanSub?.cancel();
     _scanSub = null;
-    unawaited(ref.read(bleConnectionManagerProvider).stopScan());
+    unawaited(ref.read(bleConnectionManagerProvider).stopDiscovery());
 
     state = state.copyWith(
       devices: devices,
@@ -594,7 +614,7 @@ class ControllerConnectionFlowController
     _timeoutTimer = null;
 
     if (stopManagerScan) {
-      await ref.read(bleConnectionManagerProvider).stopScan();
+      await ref.read(bleConnectionManagerProvider).stopDiscovery();
     }
 
     state = state.copyWith(
@@ -610,6 +630,18 @@ class ControllerConnectionFlowController
     );
   }
 }
+
+String _connectionFailureMessage(BleConnectionFailureReason reason) =>
+    switch (reason) {
+      BleConnectionFailureReason.candidateUnavailable => '设备已离开扫描范围，请重新搜索',
+      BleConnectionFailureReason.incompatibleDevice ||
+      BleConnectionFailureReason.identityVerificationFailed ||
+      BleConnectionFailureReason.ambiguousProfile => '设备识别失败，请重新搜索',
+      BleConnectionFailureReason.cancelled => '连接已取消',
+      BleConnectionFailureReason.linkFailed ||
+      BleConnectionFailureReason.gattDiscoveryFailed ||
+      BleConnectionFailureReason.operationFailed => '连接失败，请重试',
+    };
 
 Future<void> _recordDeviceConnectionToBackend(
   Ref ref,

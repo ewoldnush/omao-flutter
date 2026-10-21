@@ -129,6 +129,7 @@
 | `controller-connection.termination-rejects-late-scan-and-connect` | 会话终止后旧扫描结果和连接请求均被 Lease 拒绝，匿名 UI 不保留候选设备 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller-connection.stale-connect-failure-does-not-update-ui` | 旧连接失败、ready 状态和设备信息晚到时，连接状态、设备名、电量不得污染匿名会话 | Provider + fake BLE | ✅ | 同上 |
 | `controller-connection.termination-rejects-late-scan-and-connect` | 终止后旧扫描、连接状态和设备信息不得改写匿名连接 UI | Provider + fake BLE | ✅ | 同上 |
+| `controller-connection.uses-profile-candidates-and-structured-failure` | Flow 仅订阅 Profile 候选并经 `connectCandidate` 建链；结构化不兼容失败映射为断连状态与可展示提示 | Provider + fake BLE | ✅ | 同上 |
 | `core.network.session-heartbeat.lifecycle-termination-cancels-timer-before-auth-state-changes` | lifecycle 先进入 terminating 时，心跳 timer 立即停止，即使认证 UI 状态尚未切换 | Provider + fake API | ✅ | `test/core/network/session_heartbeat_test.dart` |
 | `core.network.session-heartbeat.login-starts-and-logout-cancels-timer` | active 会话启动心跳，退出后取消 timer；网络错误不错误强退 | Provider + fake API | ✅ | 同上 |
 | `story-sync.flush-failure-after-termination-does-not-start-pull` | 旧会话 flush 在终止后抛错时，不得继续 pull/同步剧情；取消异常被隔离 | Provider + fake story repository | ✅ | `test/features/story/application/story_account_sync_test.dart` |
@@ -143,4 +144,3 @@
 
 
  
-

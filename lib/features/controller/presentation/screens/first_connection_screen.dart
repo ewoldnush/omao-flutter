@@ -345,7 +345,8 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
                       itemCount: connectionFlow.devices.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
-                        final device = connectionFlow.devices[index];
+                        final candidate = connectionFlow.devices[index];
+                        final device = candidate.device;
                         return ControllerDeviceConnectItem(
                           device: device,
                           isConnecting:
@@ -355,7 +356,7 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
                                   .read(
                                     controllerConnectionFlowProvider.notifier,
                                   )
-                                  .connectDevice(device),
+                                  .connectCandidate(candidate),
                         );
                       },
                     ),

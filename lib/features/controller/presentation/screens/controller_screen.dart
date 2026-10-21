@@ -1247,7 +1247,8 @@ class _ControllerDeviceSheetState
                   itemCount: connectionFlow.devices.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
-                    final device = connectionFlow.devices[index];
+                    final candidate = connectionFlow.devices[index];
+                    final device = candidate.device;
                     return ControllerDeviceConnectItem(
                       device: device,
                       isConnecting:
@@ -1255,7 +1256,7 @@ class _ControllerDeviceSheetState
                       onConnect:
                           () => ref
                               .read(controllerConnectionFlowProvider.notifier)
-                              .connectDevice(device),
+                              .connectCandidate(candidate),
                     );
                   },
                 ),

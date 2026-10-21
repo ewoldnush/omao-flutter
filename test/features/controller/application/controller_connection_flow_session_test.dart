@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
+import 'package:omao_app/core/bluetooth/ble_scanner.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
@@ -41,21 +43,22 @@ void main() {
       lifecycle.beginSession('controller-user');
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       const device = BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40);
+      const candidate = BleDeviceCandidate(device: device);
 
       await flow.startScan();
-      manager.emitScanResult([device]);
+      manager.emitScanResult([candidate]);
       await Future<void>.delayed(Duration.zero);
       expect(container.read(controllerConnectionFlowProvider).devices, [
-        device,
+        candidate,
       ]);
 
       lifecycle.beginTermination(SessionTerminationReason.userLogout);
       await Future<void>.delayed(Duration.zero);
-      manager.emitScanResult([device]);
+      manager.emitScanResult([candidate]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectDevice(device);
+      await flow.connectCandidate(candidate);
 
-      expect(manager.requestConnectCalls, 0);
+      expect(manager.connectCandidateCalls, 0);
       expect(container.read(controllerConnectionFlowProvider).devices, isEmpty);
     },
   );
@@ -87,13 +90,14 @@ void main() {
       final lifecycle = container.read(sessionLifecycleProvider);
       lifecycle.beginSession('controller-user');
       const device = BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40);
+      const candidate = BleDeviceCandidate(device: device);
       final connect = container
           .read(controllerConnectionFlowProvider.notifier)
-          .connectDevice(device);
+          .connectCandidate(candidate);
       await manager.connectStarted.future;
 
       lifecycle.beginTermination(SessionTerminationReason.userLogout);
-      manager.failConnect(StateError('link closed'));
+      manager.failConnect(candidate);
       await connect;
       manager.emitConnectionState(BleConnectionState.ready);
       manager.emitDeviceInfo(<String, dynamic>{
@@ -150,21 +154,74 @@ void main() {
       expect(manager.disconnectAndScanEvents, ['disconnect', 'stopScan']);
     },
   );
+
+  test(
+    'controller-connection.uses-profile-candidates-and-structured-failure',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager()
+          ..nextConnectionFailure =
+              BleConnectionFailureReason.incompatibleDevice,
+        (manager) => manager.dispose(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const device = BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40);
+      const candidate = BleDeviceCandidate(device: device);
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+
+      await flow.startScan();
+      manager.emitScanResult([candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+
+      expect(manager.discoverDevicesCalls, 1);
+      expect(manager.lastConnectedCandidate, same(candidate));
+      expect(
+        container.read(controllerConnectionFlowProvider).errorMessage,
+        '设备识别失败，请重新搜索',
+      );
+      expect(
+        container.read(controllerConnectionFlowProvider).connectionStatus,
+        DeviceConnectionStatus.disconnected,
+      );
+    },
+  );
 }
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
-  final _scanResults = StreamController<List<BleDevice>>.broadcast();
+  final _scanResults = StreamController<List<BleDeviceCandidate>>.broadcast();
   final _connectionStates = StreamController<BleConnectionState>.broadcast();
   final _deviceInfo = StreamController<Map<String, dynamic>>.broadcast();
-  Completer<void>? _connectBlocker;
+  Completer<BleConnectionResult>? _connectBlocker;
   final connectStarted = Completer<void>();
-  var requestConnectCalls = 0;
+  var discoverDevicesCalls = 0;
+  var connectCandidateCalls = 0;
+  BleDeviceCandidate? lastConnectedCandidate;
+  BleConnectionFailureReason? nextConnectionFailure;
   final List<String> disconnectAndScanEvents = <String>[];
 
   @override
-  Stream<List<BleDevice>> scanDevices({
-    Duration timeout = const Duration(seconds: 10),
-  }) => _scanResults.stream;
+  Stream<List<BleDeviceCandidate>> discoverDevices(BleScanRequest request) {
+    discoverDevicesCalls += 1;
+    return _scanResults.stream;
+  }
 
   @override
   Stream<BleConnectionState> get connectionStateStream =>
@@ -174,10 +231,23 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   Stream<Map<String, dynamic>> get deviceInfoStream => _deviceInfo.stream;
 
   @override
-  Future<void> requestConnect(BleDevice device) async {
-    requestConnectCalls += 1;
+  Future<BleConnectionResult> connectCandidate(
+    BleDeviceCandidate candidate,
+    BleConnectionRequest request,
+  ) async {
+    connectCandidateCalls += 1;
+    lastConnectedCandidate = candidate;
     connectStarted.complete();
-    await _connectBlocker?.future;
+    final blocker = _connectBlocker;
+    if (blocker != null) return blocker.future;
+    final failure = nextConnectionFailure;
+    if (failure != null) {
+      return BleConnectionFailed(candidate: candidate, reason: failure);
+    }
+    return BleConnectionFailed(
+      candidate: candidate,
+      reason: BleConnectionFailureReason.operationFailed,
+    );
   }
 
   @override
@@ -188,11 +258,11 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   }
 
   @override
-  Future<void> stopScan() async {
+  Future<void> stopDiscovery() async {
     disconnectAndScanEvents.add('stopScan');
   }
 
-  void emitScanResult(List<BleDevice> devices) {
+  void emitScanResult(List<BleDeviceCandidate> devices) {
     _scanResults.add(devices);
   }
 
@@ -205,11 +275,16 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   }
 
   void blockConnect() {
-    _connectBlocker = Completer<void>();
+    _connectBlocker = Completer<BleConnectionResult>();
   }
 
-  void failConnect(Object error) {
-    _connectBlocker?.completeError(error);
+  void failConnect(BleDeviceCandidate candidate) {
+    _connectBlocker?.complete(
+      BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.linkFailed,
+      ),
+    );
   }
 
   @override

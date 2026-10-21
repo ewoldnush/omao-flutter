@@ -49,7 +49,7 @@ class BleSessionParticipant implements SessionParticipant {
         reason: BleDisconnectReason.userDisconnect,
       );
       try {
-        await _connectionManager.stopScan();
+        await _connectionManager.stopDiscovery();
       } catch (error, stackTrace) {
         // Scan cleanup is best effort; it must not prevent the physical link
         // from being closed below.

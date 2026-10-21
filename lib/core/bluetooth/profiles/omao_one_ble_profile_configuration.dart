@@ -35,7 +35,6 @@ class OmaoOneBleProfileConfiguration {
       '0000F006-0000-1000-8000-00805F9B34FB';
 
   static const targetDeviceNames = <String>['OMAO-ONE'];
-  static const targetManufacturerId = 511;
 
   static final profile = BleDeviceProfileConfig(
     id: profileId,
@@ -136,7 +135,6 @@ class OmaoOneBleProfileConfiguration {
     },
     matchRule: BleDeviceMatchRule(
       deviceNames: targetDeviceNames,
-      manufacturerId: targetManufacturerId,
       requiredServiceUuids: const <String>[
         deviceInformationServiceUuid,
         signalServiceUuid,
