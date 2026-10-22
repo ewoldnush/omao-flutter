@@ -59,6 +59,7 @@ class BleDeviceOutputRouter {
     if (existing != null) {
       await existing.sender.terminateSessionOutput();
       existing.sender.unbindProfile();
+      _publish(existing.target, DeviceOutputAvailability.unavailable);
     }
     final sender = BleSignalSender.forProfile(transport, profile)
       ..activateSessionOutput(sessionGeneration: sessionGeneration);
