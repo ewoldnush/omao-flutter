@@ -5,7 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
@@ -550,7 +551,7 @@ class _SignalModeHarness {
     );
     arbitrator = resources.own(
       BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       ),
       (arbitrator) => arbitrator.dispose(),
@@ -728,20 +729,20 @@ class _TestBleConnectionManager extends BleConnectionManager {
   }
 
   @override
-  Future<bool> writePayload(
-    Uint8List payload, {
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async {
-    payloads.add(Uint8List.fromList(payload));
+    payloads.add(Uint8List.fromList(output.payload));
     return true;
   }
 
   @override
-  Future<bool> writePayloadForSession(
-    Uint8List payload, {
+  Future<bool> writeOutputForSession(
+    BleDeviceOutput output, {
     required int sessionGeneration,
     bool isSafetyStop = false,
-  }) => writePayload(payload, isSafetyStop: isSafetyStop);
+  }) => writeOutput(output, isSafetyStop: isSafetyStop);
 
   @override
   void dispose() {

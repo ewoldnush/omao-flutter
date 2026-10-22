@@ -85,6 +85,25 @@ void main() {
       );
       expect(d.connected, isFalse);
     });
+    test('connect.accepts-required-write-with-response', () async {
+      final p = _P();
+      final d = _D(
+        properties: const BlePlatformCharacteristicProperties(
+          read: true,
+          write: true,
+          writeWithoutResponse: false,
+          notify: false,
+        ),
+      );
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: d,
+        resolver: BleDeviceProfileResolver([p]),
+      );
+
+      expect(await s.connect(), same(p));
+      expect(s.state, BleDeviceSessionState.ready);
+    });
     test('close.disconnects-and-clears-profile', () async {
       final p = _P();
       final d = _D();

@@ -7,11 +7,13 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../logging/app_logger.dart';
 import '../session/session_lifecycle.dart';
 import 'ble_connection_recovery_coordinator.dart';
+import 'ble_connection_registry.dart';
 import 'ble_device_profile.dart';
 import 'ble_device_profile_resolver.dart';
 import 'ble_device_discovery_service.dart';
 import 'ble_device_session.dart';
 import 'ble_device_output_encoder.dart';
+import 'ble_device_output_router.dart';
 import 'ble_gatt_session.dart';
 import 'ble_platform_adapter.dart';
 import 'ble_scanner.dart';
@@ -53,10 +55,15 @@ class BleConnectionSucceeded extends BleConnectionResult {
     required super.candidate,
     required this.device,
     required this.sessionId,
+    this.logicalDeviceId,
   });
 
   final BleDevice device;
   final int sessionId;
+
+  /// Set by the multi-device registry after stable identity resolution.
+  /// The single-device manager intentionally leaves it null.
+  final String? logicalDeviceId;
 }
 
 class BleConnectionFailed extends BleConnectionResult {
@@ -73,6 +80,10 @@ enum BleConnectionFailureReason {
   incompatibleDevice,
   identityVerificationFailed,
   ambiguousProfile,
+  profileConnectionLimitReached,
+  identityResolutionFailed,
+  routerRegistrationFailed,
+  logicalDeviceAlreadyManaged,
   operationFailed,
 }
 
@@ -104,6 +115,7 @@ class BleConnectionManager
     Future<void> Function(int attempt)? recoveryDelay,
     bool Function(int sessionGeneration)? isSessionGenerationActive,
     BleScanSource? scanSource,
+    BleDeviceOutputRouter? outputRouter,
   }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
        _profiles = List<BleDeviceProfile>.unmodifiable(
          profiles ?? <BleDeviceProfile>[LegacyDualMotorBleDeviceProfile()],
@@ -112,7 +124,8 @@ class BleConnectionManager
            signalPathRecoveryDelays ?? _defaultSignalPathRecoveryDelays,
        _recoveryJitter = recoveryJitter ?? Random(),
        _recoveryDelayOverride = recoveryDelay,
-       _isSessionGenerationActive = isSessionGenerationActive {
+       _isSessionGenerationActive = isSessionGenerationActive,
+       _outputRouter = outputRouter ?? BleDeviceOutputRouter() {
     _discoveryService = BleDeviceDiscoveryService(
       scanner: scanSource ?? BleScanner(platform: _platform),
       resolver: BleDeviceProfileResolver(_profiles),
@@ -129,6 +142,7 @@ class BleConnectionManager
   final List<Duration> _signalPathRecoveryDelays;
   final Future<void> Function(int attempt)? _recoveryDelayOverride;
   final bool Function(int sessionGeneration)? _isSessionGenerationActive;
+  final BleDeviceOutputRouter _outputRouter;
   late final BleDeviceDiscoveryService _discoveryService;
   late final BleConnectionRecoveryCoordinator _recoveryCoordinator;
   final Map<String, BleDiscoveredDevice> _discoveredDevices =
@@ -137,6 +151,7 @@ class BleConnectionManager
   BleDeviceSession? _deviceSession;
   StreamSubscription<BleDeviceSessionSnapshot>? _deviceSessionSub;
   BleDeviceProfile? _activeProfile;
+  BleDeviceOutputTarget? _activeOutputTarget;
 
   final _connectionStateController =
       StreamController<BleConnectionState>.broadcast();
@@ -193,6 +208,17 @@ class BleConnectionManager
   /// This scopes in-memory output ownership to one physical connection. It is
   /// not a persistent hardware identifier.
   int get connectionSessionId => _connectionSessionId;
+
+  /// The current session-scoped output target, if its Profile was confirmed.
+  BleDeviceOutputTarget? get activeOutputTarget => _activeOutputTarget;
+
+  /// Core-owned router registered from the active Session lifecycle.
+  BleDeviceOutputRouter get outputRouter => _outputRouter;
+
+  /// Internal discovery boundary shared with the Registry during the
+  /// single-manager migration. Feature code must use the Registry/Manager
+  /// discovery APIs rather than this service directly.
+  BleDeviceDiscovery get discoveryService => _discoveryService;
 
   /// 物理链路是否仍在。仅供内部恢复流程判断，不代表可以发信。
   @override
@@ -366,6 +392,16 @@ class BleConnectionManager
       _lastDeviceInfo = {'deviceName': discoveredDevice.device.name};
       await _startSessionTelemetry(session, profile);
       _connectionSessionId++;
+      final target = BleDeviceOutputTarget(
+        logicalDeviceId: discoveredDevice.device.id,
+        connectionSessionId: _connectionSessionId,
+      );
+      await _outputRouter.registerReadySession(
+        target: target,
+        profile: profile,
+        transport: this,
+      );
+      _activeOutputTarget = target;
       _transition(BleConnectionState.ready, reason: 'profileConfirmed');
       return profile;
     } catch (_) {
@@ -374,6 +410,9 @@ class BleConnectionManager
         await _deviceSessionSub?.cancel();
         _deviceSessionSub = null;
         _activeProfile = null;
+        final target = _activeOutputTarget;
+        _activeOutputTarget = null;
+        if (target != null) unawaited(_outputRouter.invalidate(target));
         _currentDevice = null;
         _transition(BleConnectionState.disconnected, reason: 'sessionFailed');
       }
@@ -396,9 +435,17 @@ class BleConnectionManager
         );
       case BleDeviceSessionState.ready:
         _activeProfile = snapshot.confirmedProfile;
-        _transition(BleConnectionState.ready, reason: 'sessionReady');
+        // The Session reports ready before Manager has registered its
+        // session-scoped output domain. Publish connection ready only after
+        // _connectDiscoveredDeviceLocked completes that registration.
+        return;
       case BleDeviceSessionState.failed:
       case BleDeviceSessionState.closed:
+        final target = _activeOutputTarget;
+        _activeOutputTarget = null;
+        if (target != null) {
+          unawaited(_outputRouter.invalidate(target));
+        }
         _activeProfile = null;
         _currentDevice = null;
         _transition(
@@ -546,6 +593,11 @@ class BleConnectionManager
 
   Future<void> _disconnectLocked(BleDisconnectReason reason) async {
     _connectionGeneration++;
+    final target = _activeOutputTarget;
+    _activeOutputTarget = null;
+    if (target != null) {
+      await _outputRouter.invalidate(target);
+    }
     final session = _deviceSession;
     if (session != null) {
       _deviceSession = null;
@@ -682,6 +734,7 @@ class BleConnectionManager
     _deviceSessionSub?.cancel();
     _deviceSessionSub = null;
     if (session != null) unawaited(session.close());
+    unawaited(_outputRouter.dispose());
     unawaited(_cancelDeviceInfoSubs());
     _connectionStateController.close();
     _deviceInfoController.close();
@@ -807,4 +860,32 @@ BleConnectionManager bleConnectionManager(Ref ref) {
   );
   ref.onDispose(manager.dispose);
   return manager;
+}
+
+/// Migration entry point for feature scanning and candidate connection.
+///
+/// It deliberately adapts the existing single-device manager, so its logical
+/// id is only the current platform device id. A persistent device-identity
+/// resolver and per-device manager factory will replace this wiring before
+/// multi-device UI is enabled.
+final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
+  final manager = ref.watch(bleConnectionManagerProvider);
+  final registry = BleConnectionRegistry(
+    discoveryService: manager.discoveryService,
+    managerFactory: () => BleConnectionManagerRegistryAdapter(manager),
+    identityResolver: const _CurrentConnectionIdentityResolver(),
+    outputRouter: manager.outputRouter,
+  );
+  ref.onDispose(registry.dispose);
+  return registry;
+});
+
+class _CurrentConnectionIdentityResolver
+    implements BleLogicalDeviceIdentityResolver {
+  const _CurrentConnectionIdentityResolver();
+
+  @override
+  Future<String> resolveLogicalDeviceId(
+    BleConfirmedDeviceConnection connection,
+  ) async => connection.device.id;
 }

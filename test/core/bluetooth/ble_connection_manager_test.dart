@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_platform_adapter.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
@@ -89,6 +90,47 @@ void main() {
       expect(fixture.manager.isConnected, isFalse);
       expect(await fixture.manager.writeOutput(fixture.output), isFalse);
       expect(fixture.device.disconnectCalls, 1);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.registers-and-invalidates-output-router-target',
+    () async {
+      final fixture = _fixture();
+      addTearDown(fixture.manager.dispose);
+      await fixture.manager.connectDiscoveredDevice(fixture.discovered);
+      final target = fixture.manager.activeOutputTarget;
+
+      expect(target, isNotNull);
+      expect(
+        fixture.manager.outputRouter.availabilityOf(target!),
+        DeviceOutputAvailability.ready,
+      );
+
+      await fixture.manager.requestDisconnect();
+
+      expect(
+        fixture.manager.outputRouter.availabilityOf(target),
+        DeviceOutputAvailability.unavailable,
+      );
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.link-loss-invalidates-output-router-target',
+    () async {
+      final fixture = _fixture();
+      addTearDown(fixture.manager.dispose);
+      await fixture.manager.connectDiscoveredDevice(fixture.discovered);
+      final target = fixture.manager.activeOutputTarget!;
+
+      fixture.device.loseLink();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        fixture.manager.outputRouter.availabilityOf(target),
+        DeviceOutputAvailability.unavailable,
+      );
     },
   );
 }
@@ -208,6 +250,11 @@ class _Device implements BlePlatformDevice {
   @override
   Future<void> disconnect() async {
     disconnectCalls++;
+    connected = false;
+    _states.add(false);
+  }
+
+  void loseLink() {
     connected = false;
     _states.add(false);
   }

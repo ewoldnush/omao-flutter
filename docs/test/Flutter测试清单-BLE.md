@@ -66,61 +66,6 @@
 | `signal.mode.non-story-navigation-keeps-active-output` | 预设或同步共鸣输出中进入任意非剧情页面，不得切换模式、清零强度或停止当前蓝牙输出 | Widget + Provider + fake BLE | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 
 <br>
-
-### 备注：仲裁实现
-
-协调职责收敛在 `SignalModeNotifier`：它持有实际输出模式 `off | preset | resonance | story`，并额外保存用户最近选择的 `requestedMode`。剧情期间实际模式为 `story`；退出剧情后只恢复用户的界面模式上下文，不恢复先前非零强度或蓝牙输出。
-
-```text
-UI 手动强度操作 / 音频播放状态 / 剧情桥接事件
-                    │
-                    ▼
-          SignalModeNotifier
-          ├─ 切换模式时停止旧引擎、清零旧强度
-          ├─ 授权 preset / resonance / none
-          └─ 进入、退出 story 独占
-                    │
-                    ▼
-WaveformPlayerService / SignalSyncService / StoryBridgeService
-                    │
-                    ▼
-          BleSignalArbitrator
-          ├─ 只接受当前已授权来源的普通信号
-          ├─ story 独占时只接受 story 信号
-          └─ 交接、释放时下发安全停止信号；断链时停止发送器
-                    │
-                    ▼
-             BleSignalSender
-             └─ 定时、串行地编码并写入 BLE
-```
-
-仲裁逻辑：普通 `preset`、`resonance` 信号在未被 `SignalModeNotifier` 显式授权时一律拒绝；剧情通过显式独占覆盖其他来源。因此，遗留定时器或旧调用方不能在模式交接后抢回蓝牙控制权。
-
-核心行为如下：
-
-| 事件 | 结果 |
-|---|---|
-| 在任一页面选择预设波形 | 更新全局 ControllerState，两个页面看到相同选中项；不自动启动输出 |
-| 控制器页打开任一强度 | 统一切到 preset；停止同步共鸣；同步共鸣强度归零；预设开始输出 |
-| 共鸣页开启同步共鸣任一强度 | 统一切到 resonance；停止预设播放器；预设强度归零；音频播放时开始同步输出 |
-| 同步共鸣暂停/播放 | 仅在 resonance 模式下暂停/恢复同步蓝牙信号 |
-| 共鸣页切到预设后开启强度 | 同上，进入 preset，使用全局已选预设 |
-| 进入剧情页面/Unity 场景 | 立即停止预设或同步共鸣，清零其强度；剧情取得独占发送权，等待 Unity 剧情信号 |
-| 剧情未结束时 | 预设、同步共鸣的任何提交都不应改变实际蓝牙输出 |
-| 普通页面跳转 | 不改变当前控制模式、不停止蓝牙 |
-| 进入后台 | 不因生命周期事件主动停止蓝牙；是否能持续由真机后台回归验证 |
-
-生产入口已经统一使用 `SignalModeNotifier` 的 `setPresetSwingIntensity`、`setPresetVibrationIntensity`、`setResonanceSwingIntensity`、`setResonanceVibrationIntensity` 和 `enterStoryControl` / `exitStoryControl`；UI 不直接启动另一类引擎或直接授权蓝牙来源。`ControllerStateNotifier` 与共鸣强度状态仍是底层状态写入者，但模式交接由上述入口先完成。
-
-主要边界与安全行为：
-
-- 控制器页、共鸣页“使用预设”和后台悬浮控件修改非零预设强度时，均先切换到 `preset`，停止同步共鸣并清零同步强度。
-- 共鸣页修改非零同步强度时，均先切换到 `resonance`，停止预设播放器并清零预设强度；音频播放/暂停仅在该模式下恢复/暂停同步发送。
-- 两处预设界面复用 `ControllerStateNotifier` 的选中波形与强度；进入或展开共鸣控制面板本身不切换模式、不重启播放器。
-- `StoryBridgeService` 进入 Unity 菜单或场景前调用 `enterStoryControl`：立即停止预设/同步、清零强度，并在 Unity 首包之前建立 `story` 独占。Unity `requestExit` 或 Flutter 主动返回时调用 `exitStoryControl` 释放独占。
-- 蓝牙断开或降级时，仲裁器停止发送；信号模式清零为 `off`，同步服务停止。连接恢复不会重放旧的非零信号。
-- 无用户连接意图时，信号恢复检查不得自行发起蓝牙连接；刚连接后也维持强度为 0，只有用户手动操作或剧情内信号才可开始输出。
-
 <br>
 
 
@@ -135,177 +80,285 @@ WaveformPlayerService / SignalSyncService / StoryBridgeService
 | `controller.resonance.preset-state.cross-surface-observation-preserves-output` | 预设正在输出时，在控制器页与共鸣模块之间往返查看预设设置，授权来源保持 `preset`、强度和选中波形保持不变，且不会额外产生模式切换的停止包 | Widget + Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.selection-is-shared-between-controller-and-resonance` | 用户当前使用预设时，在控制器页或共鸣页切换选中波形后，另一页面读取同一摇摆/震动选中波形与所在常用页 | Provider / 全局状态 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 
-
-
 <br>
 <br>
 
 ## 三、蓝牙功能测试
 
-### 3.1 蓝牙功能测试
+### 3.1 组件测试
 
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `core.bluetooth.gatt-queue.cancel-pending-preserves-active` | 断开/销毁取消排队命令时，排队命令以 `GattCommandCancelled` 完成、正在执行的命令不被中断，随后队列仍可继续接受新命令 | Service | ✅ | `test/core/bluetooth/gatt_command_queue_test.dart` |
-| `core.bluetooth.gatt-queue.failure-releases-next-command` | 单个 GATT 命令异常后，异常正确透出，后续已排队命令仍按顺序执行，不会永久占用队列 | Service | ✅ | 同上 |
-| `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
-| `core.bluetooth.protocol.boundary-payload.matches-baseline` | 边界强度值的双通道 BLE payload 保持字节级基线兼容 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_protocol_golden_test.dart` |
-| `core.bluetooth.connection.coalesces-same-device-requests` | 自动单设备选择与用户点击等并发入口请求同一设备时，复用同一个连接 Future，只能发起一次原生 `connect` | Service + fake BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection-recovery.none-policy-never-starts-recovery` | 未允许自动重连的请求在链路未 ready 时必须直接拒绝，不能调用恢复回调 | Core service + fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
-| `core.bluetooth.connection-recovery.no-active-request-never-starts-recovery` | 尚未成功建链、没有有效连接请求时不得自行开始恢复 | Core service + fake recovery attempt | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.while-active-recovers-retained-device` | `whileRequestIsActive` 必须将完整的已发现设备上下文交给恢复回调，并在成功后返回 ready | Core service + fake recovery attempt | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.ready-session-skips-recovery` | Session 已 ready 时必须直接成功，不能创建新的恢复尝试 | Core service + fake recovery attempt | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.retries-failed-attempts-with-configured-delay` | 失败后必须按配置的退避顺序重试，首次成功后立即停止重试 | Core service + fake recovery attempt + controllable delay | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.retries-thrown-attempt-and-reports-exhaustion` | 原生/Session 恢复抛错应视为失败并继续可用重试；耗尽次数后返回失败而不泄漏异常 | Core service + throwing fake recovery attempt | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.exhausted-recovery-allows-a-fresh-attempt` | 单次恢复耗尽后必须释放单飞状态；同一仍有效请求的后续检查可发起新的恢复 | Core service + fake recovery attempt | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.concurrent-ensure-shares-one-recovery` | 同一有效请求的并发 ensure 必须复用一个恢复 Future，不重复发起 Session 恢复 | Core service + controllable fake recovery attempt | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.revoke-during-backoff-prevents-next-attempt` | 退避期间撤销请求后，不得开始下一次恢复尝试 | Core service + controllable delay | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.revoke-during-attempt-rejects-late-result` | 已开始的恢复在请求撤销后即使迟到成功，也不得重新获得 ready 结果 | Core service + controllable fake recovery attempt | ✅ | 同上 |
-| `core.bluetooth.connection-recovery.replaced-request-rejects-late-result` | 新请求替换旧请求后，旧恢复的迟到成功必须被拒绝，且不能影响新请求的恢复 | Core service + controllable fake recovery attempt | ✅ | 同上 |
-| `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `core.bluetooth.sender.idle-stops-timer` | `BleSignalSender` 收到 idle 信号后停止 200ms 定时发送；断连时 skip/stop 行为符合预期 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
-| `core.bluetooth.sender.disconnected-sends-latest-after-ready` | 链路未就绪时，非 idle 周期信号不调用底层写入；恢复可写后才在后续 tick 继续发送最新信号 | Service + fake transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
-| `core.bluetooth.sender.idle-without-link.stops-without-write` | 已无物理链路时收到 idle 信号，不尝试写入且立即停止定时发送，避免后台空转 | Service + fake transport | ✅ | 同上 |
-| `core.bluetooth.sender.slow-write.sends-latest-next-tick` | 前一包慢写期间更新强度/波形时不重叠写入；写完成后的下一 tick 必须编码并发送最新信号 | Service + fake transport | ✅ | 同上 |
-| `core.bluetooth.sender.profile-output-encodes-and-routes-latest-signal` | Profile-aware sender 必须将最新 `DeviceSignal` 交由已确认 Profile 编码，并把携带 Profile ID、端点及 payload 的 `BleDeviceOutput` 路由给 output transport；sender 不得自行识别 UUID 或型号 | Service + fake profile output transport | ✅ | 同上 |
-| `core.bluetooth.sender.profile-output.waits-for-ready-and-keeps-latest-signal` | Profile-aware sender 在 transport 未就绪时不得输出；恢复可写后只编码并路由最新一条 `DeviceSignal`，不补发过期强度 | Service + controllable fake profile output transport | ✅ | 同上 |
-| `core.bluetooth.sender.profile-output.termination-sends-zero-safety-output` | Profile-aware sender 结束账户会话时，必须经 Profile 编码并路由一次零强度安全输出，随后关闭正常输出门禁 | Service + fake profile output transport | ✅ | 同上 |
-| `core.bluetooth.sender.profile-output.slow-write-keeps-latest-signal` | Profile output 写入未完成时不得发生重叠写；期间更新的逻辑强度在前一写完成后的下一 tick 只发送最新值 | Service + controllable fake profile output transport | ✅ | 同上 |
-| `core.bluetooth.sender.profile-output.requires-active-session` | 未显式激活账户会话时，Profile-aware sender 必须拒绝 `DeviceSignal`，不保存待发信号、不启动定时器且不路由输出 | Service + fake profile output transport | ✅ | 同上 |
-| `core.bluetooth.sender.profile-output.adapts-existing-ble-signal-producers` | 既有业务仍提交 `BleSignal` 时，Profile-aware sender 必须在 sender 边界转换为 `DeviceSignal`，并保持强度、时长和延迟的旧五字节编码结果 | Service + fake profile output transport | ✅ | 同上 |
-| `core.bluetooth.sender.profile-output.forwards-session-generation` | Profile-aware sender 在 transport 支持会话代数校验时，必须将激活时捕获的 generation 透传到最终输出写入，避免已注销会话的迟到包写入 | Service + session-aware fake profile output transport | ✅ | 同上 |
-| `core.bluetooth.sender.unbound-profile-rejects-output-until-bound-and-clears-on-unbind` | 未绑定已确认 Profile 的 Sender 必须拒绝普通输出；绑定后按该 Profile 编码；解绑时必须清空缓存，不能将旧 Session 强度写到后续设备 | Service + fake profile output transport | ✅ | 同上 |
-| `core.bluetooth.output-router.routes-each-target-to-its-own-sender` | 两个 ready 目标提交逻辑信号时，Router 必须只驱动目标设备自己的 Sender/transport，设备 A 不得向设备 B 输出 | BLE Core service + two fake profile transports | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
-| `core.bluetooth.output-router.rejects-stale-or-unregistered-target` | 未登记目标或同一逻辑设备的过期 `connectionSessionId` 必须拒绝，不得启动 Sender 或写入 transport | BLE Core service + fake profile transport | ✅ | 同上 |
-| `core.bluetooth.output-router.replacement-invalidates-old-generation` | 为同一逻辑设备登记新连接代次时，Router 必须先停止/解绑旧 Sender，旧 target 后续提交不得写入新 Session | BLE Core service + two fake profile transports | ✅ | 同上 |
-| `core.bluetooth.output-router.stop-invalidate-and-publish-availability` | 精确目标的停止与失效必须只影响该域、发送安全停止并将 availability 从 ready 发布为 unavailable | BLE Core service + fake profile transport | ✅ | 同上 |
-| `core.bluetooth.output-router.forwards-session-generation-to-transport` | 目标域带有账户 session generation 且 transport 支持校验时，Router 创建的 Sender 必须将 generation 透传到最终 Profile 输出写入 | BLE Core service + session-aware fake profile transport | ✅ | 同上 |
-| `core.bluetooth.output-router.stale-invalidate-does-not-remove-replacement` | 同一逻辑设备已被新连接代次替换后，旧 target 的失效回调不得移除或停止新域 | BLE Core service + replacement fake transport | ✅ | 同上 |
-| `core.bluetooth.output-router.replacement-publishes-old-target-unavailable` | Session 替换时旧 target 的 availability 必须从 ready 变为 unavailable，避免旧页面继续将其显示为可控 | BLE Core service + fake profile transport | ✅ | 同上 |
-| `core.bluetooth.arbitrator.connection.ready-binds-confirmed-profile-and-disconnect-unbinds` | Arbitrator 只消费 Manager 已确认的 active Profile：初始已 ready 或后续进入 ready 时绑定 Sender，断链时解绑；不得自行解析或硬编码设备 Profile | Service + fake manager/profile sender | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `core.bluetooth.connection.profile-output.rejects-without-confirmed-session` | 没有 ready `BleDeviceSession` 时，Manager 必须拒绝普通输出和全零安全停止输出，不得回退到任何旧特征句柄 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.candidate-session.confirms-and-writes-output` | `BleDiscoveredDevice` 经 Candidate → Session 确认 Profile 后，Profile ID 与端点均匹配的 `BleDeviceOutput` 才可写入对应 GATT 特征 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
-| `core.bluetooth.connection.profile-output.rejects-profile-endpoint-and-stale-session` | 已确认 Session 仍必须拒绝错误 Profile、错误端点及失效账户 session generation 的输出 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
-| `core.bluetooth.connection.profile-session.disconnect-closes-session-and-rejects-output` | 主动断开必须关闭 Session、断开底层设备并拒绝后续 Profile 输出 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
-| `core.bluetooth.connection.profile-session.telemetry-reads-and-notifies` | confirmed Session 必须仅通过 Profile 角色从 GATT 读取序列号、电量并订阅后续电量通知，供 Manager 的中立 telemetry 投影使用；不得依赖旧裸连接初始化 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
-| `core.bluetooth.connection.profile-session.link-loss-clears-ready-output-path` | 新 Session ready 后发生底层断链时，Manager 必须投影为 disconnected、清除 active Profile，并拒绝后续 Profile 输出 | Connection manager + controllable fake platform BLE + custom Profile | ⏳ | 同上 |
-| `core.bluetooth.connection.profile-session.incompatible-device-cleans-manager-state` | 连接后缺少 Profile 所需 GATT 结构时，Manager 必须透出失败、断开底层设备、清空 active session/Profile 并拒绝后续 Profile 输出 | Connection manager + incompatible fake platform BLE + custom Profile | ⏳ | 同上 |
-| `core.bluetooth.connection.candidate-connect.rejects-unavailable-candidate` | Feature 交回已失效或不属于当前发现轮次的候选时，Manager 必须返回 `candidateUnavailable`，且不得发起平台连接 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.confirms-profile-and-returns-session` | 候选经扫描缓存、GATT 确认后，Manager 必须返回结构化成功结果（候选、设备、sessionId），并在 ready 后公开同一 `connectionSessionId`；保存确认 Profile 并进入 ready | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.maps-structural-rejection` | 必需 GATT 服务缺失时，Manager 必须将 Session 的结构校验失败映射为 `incompatibleDevice`，并保持不可写、已断开状态 | Connection manager + fake discovery source/profile + incompatible fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.maps-identity-rejection` | 身份特征读取值不匹配时，Manager 必须映射为 `identityVerificationFailed`，不得以 Profile 或 UUID 细节泄漏给 Feature | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.maps-gatt-discovery-failure` | GATT 服务发现失败时，Manager 必须返回 `gattDiscoveryFailed`，并完成 Session/物理链路清理 | Connection manager + fake discovery source/profile + failing fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.maps-ambiguous-profile` | 多个候选 Profile 均通过确认时，Manager 必须返回 `ambiguousProfile`，不能按注册顺序任选一个 | Connection manager + fake discovery source/two profiles + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.maps-link-failure` | 物理建链失败时，Manager 必须返回 `linkFailed`，不抛出供 Feature 解析的底层异常 | Connection manager + fake discovery source/profile + failing fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.cancellation-returns-cancelled` | Feature 撤销仍在进行的候选建链时，Manager 必须停止该次 Session、清理物理链路并返回 `cancelled`；不得由迟到成功结果重新进入 ready | Connection manager + controllable fake discovery source/platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.candidate-connect.maps-operation-failure` | Session 产生未被其他稳定分类覆盖的运行期失败时，Manager 必须返回 `operationFailed` 并清空不可写会话；不得向 Feature 泄漏异常文本 | Connection manager + failing fake session/platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.none-policy-does-not-recover-link-loss` | `BleConnectionRequest.none` 的 Profile Session 意外断链后必须保持 disconnected，不能创建第二次原生连接 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.candidate-connect.while-active-recovers-link-loss-with-confirmed-session` | `whileRequestIsActive` 的 Profile Session 链路丢失后必须经 Coordinator 新建 Session、重新确认 Profile，并进入新的 ready 会话 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.user-disconnect-cancels-profile-recovery` | Profile Session 的恢复退避期间用户主动断开时必须撤销请求，后续不得再创建原生连接 | Connection manager + controllable fake platform BLE + controllable delay | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.recovery-exhaustion-keeps-output-unavailable` | Profile Session 的恢复尝试耗尽后必须清空 Session/Profile 和可写状态，不能遗留旧 ready 输出路径 | Connection manager + failing fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.replacement-cancels-stale-profile-recovery` | 新候选连接请求必须撤销旧请求退避中的恢复；旧回调释放后不得额外建链或覆盖新 ready Session | Connection manager + controllable fake platform BLE + controllable delay | ✅ | 同上 |
-| `core.bluetooth.connection.candidate-connect.dispose-cancels-profile-recovery` | Manager 销毁时必须撤销 Profile Session 的退避恢复；迟到回调不得再创建平台连接 | Connection manager + controllable fake platform BLE + controllable delay | ✅ | 同上 |
-| `core.bluetooth.connection.signal-recovery.requires-user-intent` | 初始未连接且不存在本次进程内的用户连接意图时，信号恢复检查必须返回 `false`，不得调用平台 `connect` 或自行开始重连 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.disconnect-notice.shows-on-flutter-surfaces` | BLE 状态由 `ready` 跃迁至 `disconnected` 时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次“蓝牙已断开”，不依赖控制器页是否已挂载 | Widget + fake BLE manager | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
-| `core.bluetooth.disconnect-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一断开跃迁，根级 Flutter 提示不得创建；Unity 内提示由原生/Unity 层负责 | Widget + fake BLE manager + Unity 可见状态 | ✅ | 同上 |
-| `core.bluetooth.scan-empty-notice.shows-on-flutter-surfaces` | 控制器扫描超时产生“未搜索到设备”信息时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次，不依赖发起扫描的控制器页是否仍挂载 | Widget + mutable connection flow | ✅ | `test/features/controller/presentation/controller_connection_notice_listener_test.dart` |
-| `core.bluetooth.scan-empty-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一扫描超时，信息必须被消费但不得创建 Flutter 提示；Unity 内反馈由原生/Unity 层负责 | Widget + mutable connection flow + Unity 可见状态 | ✅ | 同上 |
-| `core.bluetooth.connection.profile-output.normal-write-drops-while-busy-safety-queues` | 已确认 Session 的 `writeOutput` 在 GATT 忙时丢弃普通帧；安全停止可排队等待当前写入完成，且调用方只得到 `false` 而非队列取消异常 | Connection manager + fake platform BLE | ⏳ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.profile-output.disconnect-cancels-queued-safety-stop` | 断开或 dispose 时取消尚未执行的 Profile 安全停止输出；`writeOutput` 以 `false` 返回，不向调用方泄露取消异常 | Connection manager + fake platform BLE | ⏳ | 同上 |
-| `core.bluetooth.connection.stale-disconnect.preserves-new-ready-session` | 重连/断开后，旧连接代数残留的平台断开事件不得覆盖新会话状态，也不得把旧特征继续用于写入 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.discovery-failure.cleans-session` | 服务发现或必需写特征缺失时，主动断开物理链路、清空特征和当前设备，并最终发布 `disconnected` | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.user-disconnect.blocks-stale-reconnect` | 用户主动断开后清除内存连接意图；随后旧平台断开事件不得触发自动重连 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.discovery.projects-feature-candidates` | Manager 必须委托 Profile 感知的 DiscoveryService，将内部发现记录缓存后仅投影设备展示信息给 Feature；开始前与订阅结束后均停止底层扫描 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.discovery.clears-prior-candidates` | 开始新一轮发现时必须清空上一轮内部候选；新一轮输出不得混入已结束扫描的设备 | Connection manager + fake discovery source/profile | ✅ | 同上 |
-| `core.bluetooth.connection.discovery.stop-delegates` | Feature 请求停止发现时，Manager 必须委托 DiscoveryService 停止活跃扫描；底层流结束后发现任务必须完成释放 | Connection manager + controllable fake discovery source | ✅ | 同上 |
-| `core.bluetooth.connection.discovery.propagates-errors-and-cleans` | DiscoveryService/Scanner 上报错误时，Manager 必须原样透传错误，并释放本次发现任务及底层扫描 | Connection manager + fake discovery source/profile | ✅ | 同上 |
-| `core.bluetooth.connection.discovery.dispose-releases-active-scan` | Manager 销毁时必须停止活跃发现，等待发现任务完成其 finally 清理，不能遗留扫描资源或订阅 | Connection manager + controllable fake discovery source | ✅ | 同上 |
-| `core.bluetooth.scanner.emits-immutable-raw-advertisement-facts` | scanner 必须无筛选地保留设备 ID、名称、RSSI、厂商数据、广播服务与 service data，并冻结嵌套集合，供后续 discovery/profile 解析使用 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
-| `core.bluetooth.scanner.rejects-unsupported-or-disabled-adapter-before-starting` | 适配器不支持 BLE 或未开启时，scanner 必须在调用平台 `startScan` 前失败并给出可识别错误 | Core service + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.closes-when-platform-scan-finishes-and-stop-delegates` | 平台扫描结束必须关闭结果流并更新扫描状态；显式 `stop` 必须只委托给平台停止扫描 | Core service + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.propagates-scan-errors-and-stops-the-active-scan` | 平台扫描流报错时必须保留原始错误给调用方，并停止活跃扫描、释放任务资源 | Core service + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.rejects-a-second-active-scan` | 同一 adapter 已有活跃扫描时，不得启动第二个独立平台扫描；调用方必须显式停止或在上层共享结果流 | Core service + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.forwards-request-options` | 自定义扫描超时与 Android 精确定位选项必须原样传给平台 `startScan`，不得被 scanner 改写为默认值 | Core service + recording fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.waits-for-known-adapter-state` | 适配器初始为 `unknown` 时不得提前启动；状态随后变为 `on` 后才启动，变为非 `on` 则失败且不启动 | Core service + controllable fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.start-failure.propagates-and-releases-resources` | 平台 `startScan` 同步/异步失败时，scanner 必须原样透出错误、取消已建立的结果与状态订阅，且不得留下活跃扫描任务 | Core service + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.stop-active-scan.closes-stream-and-ignores-late-results` | 调用 `stop` 停止仍在进行的扫描后，结果流必须结束、订阅被释放，平台随后迟到的结果不得再交给调用方 | Core service + controllable fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.rejects-overlapping-start-before-platform-state-updates` | 首次 `startScan` 尚未完成、平台也尚未报告 scanning 时，第二次 `scan` 仍必须被拒绝，确保单扫描约束不依赖平台状态更新时序 | Core service + delayed-start fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.scanner.falls-back-to-platform-name-when-advertisement-name-empty` | 广播名称为空时，输出必须采用平台设备名称；非空广播名称仍优先，避免 discovery 因不同外设的命名位置不同而漏识别 | Core service + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.discovery.advertisement.filters-by-profile-name` | discovery 必须以注册 Profile 的广告阶段名称规则筛选原始广播；scanner 自身不应认识任何产品名称或型号 | Core service + fake scanner + fake Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
-| `core.bluetooth.discovery.advertisement.retains-without-service-uuids` | 广播未携带 Service UUID 时，只要名称及其他广告证据命中 Profile，仍必须保留候选；GATT 必需服务只能在连接后校验 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
-| `core.bluetooth.discovery.advertisement.enforces-required-manufacturer-evidence` | Profile 明确要求厂商 ID 或厂商数据前缀时，缺失或不匹配的广播不得成为该 Profile 候选；未声明该约束的 OMAO One 不得被厂商数据缺失排除 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
-| `core.bluetooth.discovery.devices.deduplicates-and-updates-observation` | 同一 `deviceId` 多次广播时列表只能保留一个设备，并更新其最新 RSSI、名称与完整广告事实 | Core service + fake scanner | ✅ | 同上 |
-| `core.bluetooth.discovery.candidates.preserves-ambiguous-profiles` | 同一广播同时命中多个 Profile 时必须保留完整候选列表，不能按注册顺序在连接前选定型号 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
-| `core.bluetooth.discovery.candidate.excludes-core-discovery-details` | Core 内部发现记录投影为 Feature 候选时，只能暴露设备展示信息；完整广播事实和候选 Profile 必须保留给 Manager/Session 的连接确认流程 | Core service / Domain | ✅ | 同上 |
-| `core.bluetooth.discovery.lifecycle.releases-scanner-on-cancel-error-and-complete` | 发现订阅取消、scanner 报错或正常完成后，必须停止/释放本次发现任务且不再向调用方发送旧设备列表 | Core service + controllable fake scanner | ✅ | 同上 |
-| `core.bluetooth.gatt-session.discover.exposes-immutable-structure` | 已连接设备的服务发现必须转换为不可变的 service / characteristic / access 事实，且不向 resolver 泄漏插件对象 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
-| `core.bluetooth.gatt-session.io.routes-by-service-and-characteristic` | 读、写和订阅必须使用 service UUID 与 characteristic UUID 的组合端点；不同 service 下同 UUID 特征不得误路由 | Core service + fake platform device | ⬜ | 同上 |
-| `core.bluetooth.gatt-session.subscribe.close-cancels-all-notifications` | `close` 必须取消本 session 建立的全部通知订阅，且之后不再发布迟到通知 | Core service + controllable fake platform device | ⬜ | 同上 |
-| `core.bluetooth.gatt-session.disconnect.invalidates-operations` | 底层断链后 session 必须失效，后续 read/write/subscribe 不得继续操作旧 GATT 句柄 | Core service + fake platform device | ⬜ | 同上 |
-| `core.bluetooth.gatt-session.failure.propagates-without-profile-decision` | 服务发现、读写或订阅失败必须原样透出；session 不得自行选择 Profile 或将协议不兼容解释为业务结果 | Core service + failing fake platform device | ⬜ | 同上 |
-| `core.bluetooth.device-session.connect.confirms-required-gatt-profile` | 连接后必须发现 GATT、校验候选 Profile 的 required 服务与特征，并仅在唯一兼容时进入 ready、保存确认 Profile | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
-| `core.bluetooth.device-session.connect.rejects-missing-required-gatt-and-cleans` | 缺少必需 GATT 结构时不得建立会话；必须关闭 GATT、断开物理链路并以 `missingRequiredService` 发布失败状态 | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.rejects-missing-required-characteristic-and-cleans` | 必需服务存在但必需 characteristic 缺失时，Session 必须以 `missingRequiredCharacteristic` 失败并断开清理，不能误报为服务缺失 | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.rejects-missing-required-access-and-cleans` | 必需 characteristic 存在但缺少声明的 read/write/notify 权限时，Session 必须以 `missingRequiredAccess` 失败并断开清理，不能建立可写会话 | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.close.disconnects-and-clears-profile` | 主动关闭会话必须断开设备、清空已确认 Profile，并使 Session 进入 closed | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.confirms-identity-read-expectation` | GATT 结构兼容后必须读取 Profile 声明的身份特征值；只有完全匹配时才能确认并进入 ready | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.rejects-ambiguous-profiles-and-cleans` | 多个候选通过相同 GATT/身份校验时必须拒绝歧义并断开清理，不能按候选顺序静默选择 | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.rejects-after-session-closed` | 已关闭的 Session 不得重新建立连接或复用旧会话资源，必须明确失败 | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.state-stream.emits-connection-snapshot` | 建链过程中必须依次发布 connecting、ready 快照；ready 快照携带已确认 Profile，供上层根据结构化状态而非异常文本编排后续动作 | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.gatt-discovery-failure-reports-structured-reason` | 服务发现失败时，Session 必须发布 `failed(gattDiscoveryFailed)`，并清理连接资源 | Core service + failing fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.link-failure-reports-structured-reason` | 物理建链失败时，Session 必须发布 `failed(linkFailed)`，且不得遗留已连接状态或 GATT 会话 | Core service + failing fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.rejects-identity-mismatch-and-cleans` | GATT 结构兼容但身份读取值与 Profile 期望不符时，Session 必须以 `identityMismatch` 失败并断开清理 | Core service + fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.rejects-identity-read-failure-and-cleans` | 身份特征读取失败时，Session 必须以 `identityReadFailed` 失败并断开清理；不能错误归类为不兼容型号 | Core service + failing fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connection.link-loss-reports-terminal-snapshot` | ready 后底层链路意外断开时，Session 必须清理并发布 failed 快照及 `linkLost`；不在 Session 内自行重连 | Core service + controllable fake platform device | ✅ | 同上 |
-| `core.bluetooth.device-session.connect.ready-reuses-confirmed-profile` | 已 ready 的 Session 重复 connect 必须直接复用已确认 Profile，不得再次调用底层 connect 或重新发现 GATT | Core service + recording fake platform device | ✅ | 同上 |
-| `core.bluetooth.connection.device-info.reads-notifies-and-merges` | 设备信息特征的首次读取和后续通知正确解析电量、名称、档位、模式、剩余时间和控制源，并以增量合并形式发布 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.platform-options.preserve-connect-scan-write` | 管理器经适配器发起连接时固定传 `autoConnect: false` 与 15 秒超时；扫描传入调用方 timeout 与 Android 定位参数；写入按特征 `writeWithoutResponse` 属性选择模式 | Connection manager + recording fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.reconnect.cancels-stale-subscriptions` | 断开或重连后，旧信号通知、设备信息通知和旧特征流不得再更新当前会话数据 | Connection manager + fake platform BLE | ✅ | 同上 |
-| `core.bluetooth.connection.profile-resolves-gatt-roles-and-model-read` | manager 使用注入 Profile 时，必须读取 `readExpectations` 完成型号确认，再从 Profile 的 service/characteristic → role 映射定位写特征并解析状态；不得依赖旧设备 UUID 才能连接、读取单电机状态或写入 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
-| `core.bluetooth.connection.profile-rejects-mismatched-model-and-cleans-session` | 候选 Profile 的型号特征读取值不满足 `readExpectations` 时，manager 必须拒绝建立可写会话、主动断开物理链路并清空已选 Profile；不得回退为未知型号继续发送 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
-| `core.bluetooth.connection.profile-prefers-explicit-signal-notify-and-clears-selection` | Profile 同时声明独立 `signalNotify` 时，manager 必须订阅该状态特征而非写特征；用户断开后必须清空 `activeProfile`，避免下个会话复用旧型号 | Connection manager + fake platform BLE + custom Profile | ✅ | 同上 |
-| `core.bluetooth.connection.operation-timeout.releases-queue-and-degrades` | 服务发现、读、订阅或写入超时后，队列不被永久占用；必需通路失败清理会话，可选设备信息失败不阻断可写连接 | Connection manager + fake platform BLE + fake clock | ✅ | 同上 |
-| `core.bluetooth.platform-adapter.scan.forwards-plugin-options` | 真实 adapter 经 `flutter_blue_plus` 静态 API 发起扫描时，插件平台收到预期的 Android 定位选项及默认扫描设置；停止扫描也只转发一次 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | `test/core/bluetooth/ble_platform_adapter_contract_test.dart` |
-| `core.bluetooth.platform-adapter.gatt.forwards-device-characteristic-requests` | 真实 adapter 的连接、服务发现、写入、通知与读取经 `flutter_blue_plus` 到达插件平台时，保留 remoteId、语义等价的 GATT UUID、payload、`withoutResponse` 和通知 enable 参数 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | 同上 |
-| `core.bluetooth.platform-adapter.failure.propagates-plugin-error` | 插件平台扫描调用抛错时，adapter Future 原样以该错误完成，不吞掉或改写异常 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | 同上 |
-| `core.bluetooth.platform-adapter.transient-state.ignores-disconnect` | 平台若异常发出 `connecting` / `disconnecting` 过渡状态，不得被适配器映射为断链；只有明确 `disconnected` 才触发会话清理 | Adapter + mock plugin stream | ✅ | `test/core/bluetooth/ble_platform_adapter_test.dart` |
-| `core.bluetooth.hardware.scan-connect-discover` | 在已开启蓝牙、已授权权限的真机上扫描到目标外设，选择后连接并发现写特征；验证 Android/iOS 系统限制和实际 UUID | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
-| `core.bluetooth.hardware.write-and-stop` | 真机连接后改变摇摆/震动强度、切换波形并归零，确认设备实际响应且最终停止包生效；覆盖 `writeWithoutResponse` 的固件兼容性 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
-| `core.bluetooth.hardware.link-loss-and-recovery` | 外设关机、离开范围或 App 前后台切换导致链路丢失后，界面归零；仍有用户连接意图时按上限恢复，主动断开时绝不重连 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
-| `core.bluetooth.hardware.adapter-off-and-permission-denied` | 蓝牙关闭、权限拒绝/撤销及恢复后，扫描给出可恢复错误，不残留扫描或连接会话 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 同上 |
-
-
-### 3.2 蓝牙设备配置 `BleDeviceProfile`
+#### 3.1.1 逻辑信号 `DeviceSignal`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `core.bluetooth.device-signal.missing-output.defaults-to-idle` | `DeviceSignal` 未声明的逻辑输出必须读取为 0，确保单电机或部分通道 profile 不会因缺失字段发送残留强度 | Domain | ✅ | `test/core/bluetooth/device_signal_test.dart` |
-| `core.bluetooth.device-signal.levels.normalizes-to-common-range` | `DeviceSignal` 中任意越界强度在 Profile 读取前统一限制到 0–100，避免设备 encoder 各自重复处理通用输入边界 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-output-encoder.legacy-profile.returns-transport-ready-output` | 输出边界组件必须以指定 Profile 编码 `DeviceSignal`，并同时返回 Profile 标识、目标写特征和旧协议基线 payload，供未来 sender 直接写入而无需理解协议细节 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_output_encoder_test.dart` |
-| `core.bluetooth.device-output-encoder.custom-profile.uses-configured-identity-and-write-endpoint` | 为同一编码器替换另一份型号配置后，输出必须使用该配置的 Profile ID 与写特征，同时保持该协议 codec 的 payload 规则；防止配置只停留在元数据而 sender 仍写向旧端点 | 输出契约 / Domain | ✅ | 同上 |
-| `core.bluetooth.device-output-encoder.configured-profile.delegates-frame-encoding` | 组合式 Profile 必须将 `DeviceSignal` 委托给自身的 `BleSignalFrameEncoder`，同时由 Profile 配置提供输出 ID 与目标写特征；防止 `BleDeviceOutputEncoder` 自行理解或硬编码具体电机帧协议 | 输出契约 / Domain | ✅ | 同上 |
+| `core.bluetooth.device-signal.levels.normalizes-to-common-range` | `DeviceSignal` 中任意越界强度在 Profile 读取前统一限制到 0–100，避免设备 encoder 各自重复处理通用输入边界 | Domain | ✅ | `test/core/bluetooth/device_signal_test.dart` |
+
+#### 3.1.2 旧协议编码 `BleDeviceProtocol`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.protocol.encodes-payload` | `BleSignal` 的通道值、时长和延迟编码为正确五字节协议包，并处理边界截断与空包兜底 | Domain | ✅ | `test/core/bluetooth/ble_device_protocol_test.dart` |
+| `core.bluetooth.protocol.boundary-payload.matches-baseline` | 边界强度值的双通道 BLE payload 保持字节级基线兼容 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_protocol_golden_test.dart` |
+
+#### 3.1.3 蓝牙设备配置 `BleDeviceProfile` / `BleDeviceProfileConfig`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
 | `core.bluetooth.device-profile.legacy-dual-motor.preserves-endpoints-and-frame` | 旧双电机 Profile 必须从型号配置暴露当前型号名、精确广播名称 `OMAO-ONE`、无厂商 ID 过滤、主服务/写入/通知特征 UUID，并将既有双通道信号编码为与当前五字节协议完全一致的 payload，防止引入 Profile 抽象后破坏已连接设备 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
-| `core.bluetooth.device-profile.legacy-dual-motor.matches-fixed-wire-byte-baselines` | 对普通值、0/100 边界、超范围强度、带时长/延迟、全零及缺失逻辑通道输入，`LegacyDualMotorSignalFrameEncoder.encode(DeviceSignal)` 必须匹配写死的 OMAO-ONE 五字节线上基线；期望值不得调用旧编码器计算 | Golden/Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.gatt-semantics.resolves-roles-and-signal-endpoints` | 旧双电机 Profile 必须将控制写入、电量、剩余时间与双电机震动类型等关键 GATT 语义角色集中声明；角色可按 service/characteristic UUID 反查，信号端点优先由显式 `signalNotify`、否则由支持 notify 的 `signalWrite` 推导 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.gatt-semantics.rejects-service-mismatch` | 特征 UUID 即使匹配，若实际 service UUID 与角色定义不符，`roleFor` 必须返回空；防止不同服务中同 UUID 的特征被错误映射为设备状态或控制端点 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.gatt-semantics.prefers-explicit-signal-notify` | 旧式配置同时声明独立 `signalNotify` 与带 notify 属性的 `signalWrite` 时，兼容视图必须优先返回独立通知特征；未声明独立角色时才回退使用 `signalWrite` | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.gatt-semantics.rejects-invalid-signal-write-definition` | Profile 未声明可写且带 service UUID 的 `signalWrite` 角色时必须拒绝构造，防止错误配置在未来接线后写向未知特征 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.gatt-semantics.isolated-from-input-mutation` | 调用方后续修改原始角色 Map 或操作集合时，Profile 已冻结的 GATT 映射不得变化，也不得通过公开配置修改 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.variant-configuration.exposes-identity-and-endpoints` | 双电机 Profile 使用另一型号配置时，`id`、型号名与三个信号端点必须全部由配置导出，且不得回退到 legacy 常量；证明同一 codec 可安全复用给多个型号 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.match-rule.retains-identification-constraints` | 配置中的名称前缀、厂商 ID、厂商数据前缀、必需/可选服务 UUID 与特征读取期望值必须完整保留并可供 resolver 使用 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.configuration.isolated-from-input-mutation` | 调用方在创建配置后修改原始规则列表或期望字节列表时，已创建 Profile 的型号识别条件不得变化；若配置承诺不可变，必须防止可变集合从构造函数泄漏 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.single-motor.projects-vibration-input` | 单电机 Profile 必须从配置读取型号 ID、型号名、端点与默认 `DeviceSignalOutput.vibration` 输入，完整透传时长和延迟给注入的硬件帧 encoder，并返回该 encoder 生成的 payload | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.single-motor.projects-swing-input-and-clamps-level` | 配置为 `swing` 输入时，单电机 Profile 必须取 `DeviceSignalOutput.swing`；通用 0–100 限幅由 `DeviceSignal` 完成后再交给硬件帧 encoder | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.matches-and-validates-model` | Profile resolver 必须按名称/厂商/服务筛选候选型号，并在声明读取校验时仅接受期望字节完全匹配的设备；不匹配时不给出可发送 Profile | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
-| `core.bluetooth.device-profile.resolver.advertisement-candidates-defer-characteristic-validation` | 扫描阶段只按名称、厂商数据和广播服务保留候选 Profile；带 `readExpectations` 的型号在尚未连接读取特征时不得被直接解析成功，避免扫描层伪造型号确认 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.distinguishes-required-and-optional-services` | 必需服务缺失必须拒绝 Profile；可选服务存在与缺失都应确认同一 Profile，但解析详情必须分别报告可用与缺失集合；同一 UUID 不得同时被声明为必需和可选 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.selects-first-fully-matching-profile-in-configuration-order` | 多个 Profile 同时完整匹配同一设备时，resolver 必须稳定选择配置列表中的第一项；注册顺序是当前唯一的歧义消解规则 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.advertisement-ignores-gatt-requirements` | 广告阶段解析只评估名称及声明的广播证据；缺少广播 Service UUID、必需特征或特征读取值时仍可产生候选，不能提前按 GATT 要求拒绝 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.gatt-validation.rejects-missing-required-structure` | 连接后 GATT 校验必须拒绝缺失的必需 Service、必需 Characteristic 或所需 read/write/notify 属性，并以稳定类型报告不兼容原因 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.identity-validation.matches-read-expectations` | 仅在 GATT 结构兼容后才读取并校验型号特征值；读取值必须完整匹配才能确认具体 Profile | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.gatt-validation.reports-optional-service-branches` | 可选 Service 的存在与缺失必须在 GATT 校验结果中分别报告，且两者都不影响同一 Profile 的兼容结论 | Domain | ✅ | 同上 |
-| `core.bluetooth.device-profile.resolver.confirmation.rejects-ambiguous-profiles` | 多个候选 Profile 在 GATT 及型号值校验后仍同时匹配时，resolver 必须报告歧义，不能再依赖配置注册顺序静默选择第一个 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.legacy-dual-motor.matches-fixed-wire-byte-baselines` | 对普通值、0/100 边界、超范围强度、带时长/延迟、全零及缺失逻辑通道输入，`LegacyDualMotorSignalFrameEncoder.encode(DeviceSignal)` 必须匹配写死的 OMAO-ONE 五字节线上基线；期望值不得调用旧编码器计算 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.gatt-semantics.resolves-roles-and-signal-endpoints` | 旧双电机 Profile 必须将控制写入、电量、剩余时间与双电机震动类型等关键 GATT 语义角色集中声明；角色可按 service/characteristic UUID 反查，信号端点优先由显式 `signalNotify`、否则由支持 notify 的 `signalWrite` 推导 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.gatt-semantics.rejects-service-mismatch` | 特征 UUID 即使匹配，若实际 service UUID 与角色定义不符，`roleFor` 必须返回空；防止不同服务中同 UUID 的特征被错误映射为设备状态或控制端点 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.gatt-semantics.prefers-explicit-signal-notify` | 旧式配置同时声明独立 `signalNotify` 与带 notify 属性的 `signalWrite` 时，兼容视图必须优先返回独立通知特征；未声明独立角色时才回退使用 `signalWrite` | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.gatt-semantics.rejects-invalid-signal-write-definition` | Profile 未声明可写且带 service UUID 的 `signalWrite` 角色时必须拒绝构造，防止错误配置在未来接线后写向未知特征 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.gatt-semantics.isolated-from-input-mutation` | 调用方后续修改原始角色 Map 或操作集合时，Profile 已冻结的 GATT 映射不得变化，也不得通过公开配置修改 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.variant-configuration.exposes-identity-and-endpoints` | 双电机 Profile 使用另一型号配置时，`id`、型号名与三个信号端点必须全部由配置导出，且不得回退到 legacy 常量；证明同一 codec 可安全复用给多个型号 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.match-rule.retains-identification-constraints` | 配置中的名称前缀、厂商 ID、厂商数据前缀、必需/可选服务 UUID 与特征读取期望值必须完整保留并可供 resolver 使用 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.configuration.isolated-from-input-mutation` | 调用方在创建配置后修改原始规则列表或期望字节列表时，已创建 Profile 的型号识别条件不得变化；若配置承诺不可变，必须防止可变集合从构造函数泄漏 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.single-motor.projects-vibration-input` | 单电机 Profile 必须从配置读取型号 ID、型号名、端点与默认 `DeviceSignalOutput.vibration` 输入，完整透传时长和延迟给注入的硬件帧 encoder，并返回该 encoder 生成的 payload | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.device-profile.single-motor.projects-swing-input-and-clamps-level` | 配置为 `swing` 输入时，单电机 Profile 必须取 `DeviceSignalOutput.swing`；通用 0–100 限幅由 `DeviceSignal` 完成后再交给硬件帧 encoder | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
 | `core.bluetooth.mio-profile-configuration.maps-documented-services-and-characteristics` | OMAO-MIO 配置必须映射协议表中的关键服务与特征：`F222` 为震动类型、`F320` 为可写控制特征、`F241` 为剩余时间和 `F260` 的读写通知属性 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
-| `core.bluetooth.mio-profile-configuration.uses-model-number-for-identification-not-legacy-vibration-type` | OMAO-MIO 必须通过 `2A24 = SL261CLWWST` 校验型号，声明协议要求的服务集合；不得把旧型号的 `F221` 误识别为该设备的震动类型；只读 `F220` 不能作为通知端点，控制特征 `F320` 的 notify 属性才可构成信号通知端点 | Domain | ✅ | 同上 |
-| `core.bluetooth.mio-profile-configuration.covers-complete-documented-gatt-contract` | 必须逐项校验《蓝牙协议260923》定义的 180A、180F、1800、F000、F001、F004、F005、F006 服务下全部角色、特征 UUID 与 read/notify/write 属性，防止未抽查的设备信息、出厂校验、待机设置或重置特征发生漂移 | Domain | ✅ | 同上 |
+| `core.bluetooth.mio-profile-configuration.uses-model-number-for-identification-not-legacy-vibration-type` | OMAO-MIO 必须通过 `2A24 = SL261CLWWST` 校验型号，声明协议要求的服务集合；不得把旧型号的 `F221` 误识别为该设备的震动类型；只读 `F220` 不能作为通知端点，控制特征 `F320` 的 notify 属性才可构成信号通知端点 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
+| `core.bluetooth.mio-profile-configuration.covers-complete-documented-gatt-contract` | 必须逐项校验《蓝牙协议260923》定义的 180A、180F、1800、F000、F001、F004、F005、F006 服务下全部角色、特征 UUID 与 read/notify/write 属性，防止未抽查的设备信息、出厂校验、待机设置或重置特征发生漂移 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
 | `core.bluetooth.one-profile-configuration.covers-complete-documented-gatt-contract` | 必须逐项校验 OMAO One 协议表定义的全部标准及 F000–F006 自定义特征的角色、服务 UUID 与访问属性；特别确认双电机为 `F221`、而非 MIO 的 `F222` | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+
+#### 3.1.4 电机信号编码 `BleDeviceOutputEncoder`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.device-output-encoder.legacy-profile.returns-transport-ready-output` | 输出边界组件必须以指定 Profile 编码 `DeviceSignal`，并同时返回 Profile 标识、目标写特征和旧协议基线 payload，供未来 sender 直接写入而无需理解协议细节 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_output_encoder_test.dart` |
+| `core.bluetooth.device-output-encoder.custom-profile.uses-configured-identity-and-write-endpoint` | 为同一编码器替换另一份型号配置后，输出必须使用该配置的 Profile ID 与写特征，同时保持该协议 codec 的 payload 规则；防止配置只停留在元数据而 sender 仍写向旧端点 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_output_encoder_test.dart` |
+| `core.bluetooth.device-output-encoder.configured-profile.delegates-frame-encoding` | 组合式 Profile 必须将 `DeviceSignal` 委托给自身的 `BleSignalFrameEncoder`，同时由 Profile 配置提供输出 ID 与目标写特征；防止 `BleDeviceOutputEncoder` 自行理解或硬编码具体电机帧协议 | 输出契约 / Domain | ✅ | `test/core/bluetooth/ble_device_output_encoder_test.dart` |
+
+#### 3.1.5 型号解析 `BleDeviceProfileResolver`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.device-profile.resolver.matches-and-validates-model` | Profile resolver 必须按名称/厂商/服务筛选候选型号，并在声明读取校验时仅接受期望字节完全匹配的设备；不匹配时不给出可发送 Profile | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.device-profile.resolver.advertisement-candidates-defer-characteristic-validation` | 扫描阶段只按名称、厂商数据和广播服务保留候选 Profile；带 `readExpectations` 的型号在尚未连接读取特征时不得被直接解析成功，避免扫描层伪造型号确认 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.device-profile.resolver.distinguishes-required-and-optional-services` | 必需服务缺失必须拒绝 Profile；可选服务存在与缺失都应确认同一 Profile，但解析详情必须分别报告可用与缺失集合；同一 UUID 不得同时被声明为必需和可选 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.device-profile.resolver.selects-first-fully-matching-profile-in-configuration-order` | 多个 Profile 同时完整匹配同一设备时，resolver 必须稳定选择配置列表中的第一项；注册顺序是当前唯一的歧义消解规则 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.device-profile.resolver.advertisement-ignores-gatt-requirements` | 广告阶段解析只评估名称及声明的广播证据；缺少广播 Service UUID、必需特征或特征读取值时仍可产生候选，不能提前按 GATT 要求拒绝 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.device-profile.resolver.gatt-validation.rejects-missing-required-structure` | 连接后 GATT 校验必须拒绝缺失的必需 Service、必需 Characteristic 或所需 read/write/notify 属性，并以稳定类型报告不兼容原因 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.device-profile.resolver.identity-validation.matches-read-expectations` | 仅在 GATT 结构兼容后才读取并校验型号特征值；读取值必须完整匹配才能确认具体 Profile | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.device-profile.resolver.gatt-validation.reports-optional-service-branches` | 可选 Service 的存在与缺失必须在 GATT 校验结果中分别报告，且两者都不影响同一 Profile 的兼容结论 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+| `core.bluetooth.device-profile.resolver.confirmation.rejects-ambiguous-profiles` | 多个候选 Profile 在 GATT 及型号值校验后仍同时匹配时，resolver 必须报告歧义，不能再依赖配置注册顺序静默选择第一个 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
+
+#### 3.1.6 平台适配器 `BlePlatformAdapter`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.platform-adapter.scan.forwards-plugin-options` | 真实 adapter 经 `flutter_blue_plus` 静态 API 发起扫描时，插件平台收到预期的 Android 定位选项及默认扫描设置；停止扫描也只转发一次 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | `test/core/bluetooth/ble_platform_adapter_contract_test.dart` |
+| `core.bluetooth.platform-adapter.gatt.forwards-device-characteristic-requests` | 真实 adapter 的连接、服务发现、写入、通知与读取经 `flutter_blue_plus` 到达插件平台时，保留 remoteId、语义等价的 GATT UUID、payload、`withoutResponse` 和通知 enable 参数 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | `test/core/bluetooth/ble_platform_adapter_contract_test.dart` |
+| `core.bluetooth.platform-adapter.failure.propagates-plugin-error` | 插件平台扫描调用抛错时，adapter Future 原样以该错误完成，不吞掉或改写异常 | Adapter + recording FlutterBluePlusPlatform fake | ✅ | `test/core/bluetooth/ble_platform_adapter_contract_test.dart` |
+| `core.bluetooth.platform-adapter.transient-state.ignores-disconnect` | 平台若异常发出 `connecting` / `disconnecting` 过渡状态，不得被适配器映射为断链；只有明确 `disconnected` 才触发会话清理 | Adapter + mock plugin stream | ✅ | `test/core/bluetooth/ble_platform_adapter_test.dart` |
+
+#### 3.1.7 扫描服务 `BleScanner`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.scanner.emits-immutable-raw-advertisement-facts` | scanner 必须无筛选地保留设备 ID、名称、RSSI、厂商数据、广播服务与 service data，并冻结嵌套集合，供后续 discovery/profile 解析使用 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.rejects-unsupported-or-disabled-adapter-before-starting` | 适配器不支持 BLE 或未开启时，scanner 必须在调用平台 `startScan` 前失败并给出可识别错误 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.closes-when-platform-scan-finishes-and-stop-delegates` | 平台扫描结束必须关闭结果流并更新扫描状态；显式 `stop` 必须只委托给平台停止扫描 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.propagates-scan-errors-and-stops-the-active-scan` | 平台扫描流报错时必须保留原始错误给调用方，并停止活跃扫描、释放任务资源 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.rejects-a-second-active-scan` | 同一 adapter 已有活跃扫描时，不得启动第二个独立平台扫描；调用方必须显式停止或在上层共享结果流 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.forwards-request-options` | 自定义扫描超时与 Android 精确定位选项必须原样传给平台 `startScan`，不得被 scanner 改写为默认值 | Core service + recording fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.waits-for-known-adapter-state` | 适配器初始为 `unknown` 时不得提前启动；状态随后变为 `on` 后才启动，变为非 `on` 则失败且不启动 | Core service + controllable fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.start-failure.propagates-and-releases-resources` | 平台 `startScan` 同步/异步失败时，scanner 必须原样透出错误、取消已建立的结果与状态订阅，且不得留下活跃扫描任务 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.stop-active-scan.closes-stream-and-ignores-late-results` | 调用 `stop` 停止仍在进行的扫描后，结果流必须结束、订阅被释放，平台随后迟到的结果不得再交给调用方 | Core service + controllable fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.rejects-overlapping-start-before-platform-state-updates` | 首次 `startScan` 尚未完成、平台也尚未报告 scanning 时，第二次 `scan` 仍必须被拒绝，确保单扫描约束不依赖平台状态更新时序 | Core service + delayed-start fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+| `core.bluetooth.scanner.falls-back-to-platform-name-when-advertisement-name-empty` | 广播名称为空时，输出必须采用平台设备名称；非空广播名称仍优先，避免 discovery 因不同外设的命名位置不同而漏识别 | Core service + fake platform BLE | ✅ | `test/core/bluetooth/ble_scanner_test.dart` |
+
+#### 3.1.8 GATT 串行队列 `GattCommandQueue`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.gatt-queue.cancel-pending-preserves-active` | 断开/销毁取消排队命令时，排队命令以 `GattCommandCancelled` 完成、正在执行的命令不被中断，随后队列仍可继续接受新命令 | Service | ✅ | `test/core/bluetooth/gatt_command_queue_test.dart` |
+| `core.bluetooth.gatt-queue.failure-releases-next-command` | 单个 GATT 命令异常后，异常正确透出，后续已排队命令仍按顺序执行，不会永久占用队列 | Service | ✅ | `test/core/bluetooth/gatt_command_queue_test.dart` |
+
+#### 3.1.9 GATT 会话 `BleGattSession`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.gatt-session.discover.exposes-immutable-structure` | 已连接设备的服务发现必须转换为不可变的 service / characteristic / access 事实，且不向 resolver 泄漏插件对象 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.discover.treats-write-with-response-as-write-access` | 仅声明普通 `WRITE`（带响应）的特征必须投影为 `BleGattAccess.write`，以便 Profile 必需写特征校验与实际 BLE 协议一致 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.io.routes-by-service-and-characteristic` | 读、写和订阅必须使用 service UUID 与 characteristic UUID 的组合端点；不同 service 下同 UUID 特征不得误路由 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.subscribe.close-cancels-all-notifications` | `close` 必须取消本 session 建立的全部通知订阅，且之后不再发布迟到通知 | Core service + controllable fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.disconnect.invalidates-operations` | 底层断链后 session 必须失效，后续 read/write/subscribe 不得继续操作旧 GATT 句柄 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.failure.propagates-without-profile-decision` | 服务发现、读写或订阅失败必须原样透出；session 不得自行选择 Profile 或将协议不兼容解释为业务结果 | Core service + failing fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+
+#### 3.1.10 设备发现 `BleDeviceDiscoveryService`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.discovery.advertisement.filters-by-profile-name` | discovery 必须以注册 Profile 的广告阶段名称规则筛选原始广播；scanner 自身不应认识任何产品名称或型号 | Core service + fake scanner + fake Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
+| `core.bluetooth.discovery.advertisement.retains-without-service-uuids` | 广播未携带 Service UUID 时，只要名称及其他广告证据命中 Profile，仍必须保留候选；GATT 必需服务只能在连接后校验 | Core service + fake scanner + Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
+| `core.bluetooth.discovery.advertisement.enforces-required-manufacturer-evidence` | Profile 明确要求厂商 ID 或厂商数据前缀时，缺失或不匹配的广播不得成为该 Profile 候选；未声明该约束的 OMAO One 不得被厂商数据缺失排除 | Core service + fake scanner + Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
+| `core.bluetooth.discovery.devices.deduplicates-and-updates-observation` | 同一 `deviceId` 多次广播时列表只能保留一个设备，并更新其最新 RSSI、名称与完整广告事实 | Core service + fake scanner | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
+| `core.bluetooth.discovery.candidates.preserves-ambiguous-profiles` | 同一广播同时命中多个 Profile 时必须保留完整候选列表，不能按注册顺序在连接前选定型号 | Core service + fake scanner + Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
+| `core.bluetooth.discovery.candidate.excludes-core-discovery-details` | Core 内部发现记录投影为 Feature 候选时，只能暴露设备展示信息；完整广播事实和候选 Profile 必须保留给 Manager/Session 的连接确认流程 | Core service / Domain | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
+| `core.bluetooth.discovery.lifecycle.releases-scanner-on-cancel-error-and-complete` | 发现订阅取消、scanner 报错或正常完成后，必须停止/释放本次发现任务且不再向调用方发送旧设备列表 | Core service + controllable fake scanner | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
+
+#### 3.1.11 设备会话 `BleDeviceSession`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.device-session.connect.confirms-required-gatt-profile` | 连接后必须发现 GATT、校验候选 Profile 的 required 服务与特征，并仅在唯一兼容时进入 ready、保存确认 Profile | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.rejects-missing-required-gatt-and-cleans` | 缺少必需 GATT 结构时不得建立会话；必须关闭 GATT、断开物理链路并以 `missingRequiredService` 发布失败状态 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.rejects-missing-required-characteristic-and-cleans` | 必需服务存在但必需 characteristic 缺失时，Session 必须以 `missingRequiredCharacteristic` 失败并断开清理，不能误报为服务缺失 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.rejects-missing-required-access-and-cleans` | 必需 characteristic 存在但缺少声明的 read/write/notify 权限时，Session 必须以 `missingRequiredAccess` 失败并断开清理，不能建立可写会话 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.accepts-required-write-with-response` | Profile 要求写权限时，设备仅提供普通 `WRITE`（带响应）也必须通过 GATT 结构校验并进入 ready | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.close.disconnects-and-clears-profile` | 主动关闭会话必须断开设备、清空已确认 Profile，并使 Session 进入 closed | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.confirms-identity-read-expectation` | GATT 结构兼容后必须读取 Profile 声明的身份特征值；只有完全匹配时才能确认并进入 ready | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.rejects-ambiguous-profiles-and-cleans` | 多个候选通过相同 GATT/身份校验时必须拒绝歧义并断开清理，不能按候选顺序静默选择 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.rejects-after-session-closed` | 已关闭的 Session 不得重新建立连接或复用旧会话资源，必须明确失败 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.state-stream.emits-connection-snapshot` | 建链过程中必须依次发布 connecting、ready 快照；ready 快照携带已确认 Profile，供上层根据结构化状态而非异常文本编排后续动作 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.gatt-discovery-failure-reports-structured-reason` | 服务发现失败时，Session 必须发布 `failed(gattDiscoveryFailed)`，并清理连接资源 | Core service + failing fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.link-failure-reports-structured-reason` | 物理建链失败时，Session 必须发布 `failed(linkFailed)`，且不得遗留已连接状态或 GATT 会话 | Core service + failing fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.rejects-identity-mismatch-and-cleans` | GATT 结构兼容但身份读取值与 Profile 期望不符时，Session 必须以 `identityMismatch` 失败并断开清理 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.rejects-identity-read-failure-and-cleans` | 身份特征读取失败时，Session 必须以 `identityReadFailed` 失败并断开清理；不能错误归类为不兼容型号 | Core service + failing fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connection.link-loss-reports-terminal-snapshot` | ready 后底层链路意外断开时，Session 必须清理并发布 failed 快照及 `linkLost`；不在 Session 内自行重连 | Core service + controllable fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+| `core.bluetooth.device-session.connect.ready-reuses-confirmed-profile` | 已 ready 的 Session 重复 connect 必须直接复用已确认 Profile，不得再次调用底层 connect 或重新发现 GATT | Core service + recording fake platform device | ✅ | `test/core/bluetooth/ble_device_session_test.dart` |
+
+#### 3.1.12 重连意图协调 `BleConnectionRecoveryCoordinator`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.connection-recovery.none-policy-never-starts-recovery` | 未允许自动重连的请求在链路未 ready 时必须直接拒绝，不能调用恢复回调 | Core service + fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.no-active-request-never-starts-recovery` | 尚未成功建链、没有有效连接请求时不得自行开始恢复 | Core service + fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.while-active-recovers-retained-device` | `whileRequestIsActive` 必须将完整的已发现设备上下文交给恢复回调，并在成功后返回 ready | Core service + fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.ready-session-skips-recovery` | Session 已 ready 时必须直接成功，不能创建新的恢复尝试 | Core service + fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.retries-failed-attempts-with-configured-delay` | 失败后必须按配置的退避顺序重试，首次成功后立即停止重试 | Core service + fake recovery attempt + controllable delay | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.retries-thrown-attempt-and-reports-exhaustion` | 原生/Session 恢复抛错应视为失败并继续可用重试；耗尽次数后返回失败而不泄漏异常 | Core service + throwing fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.exhausted-recovery-allows-a-fresh-attempt` | 单次恢复耗尽后必须释放单飞状态；同一仍有效请求的后续检查可发起新的恢复 | Core service + fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.concurrent-ensure-shares-one-recovery` | 同一有效请求的并发 ensure 必须复用一个恢复 Future，不重复发起 Session 恢复 | Core service + controllable fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.revoke-during-backoff-prevents-next-attempt` | 退避期间撤销请求后，不得开始下一次恢复尝试 | Core service + controllable delay | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.revoke-during-attempt-rejects-late-result` | 已开始的恢复在请求撤销后即使迟到成功，也不得重新获得 ready 结果 | Core service + controllable fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+| `core.bluetooth.connection-recovery.replaced-request-rejects-late-result` | 新请求替换旧请求后，旧恢复的迟到成功必须被拒绝，且不能影响新请求的恢复 | Core service + controllable fake recovery attempt | ✅ | `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart` |
+
+#### 3.1.13 多设备注册 `BleConnectionRegistry`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.connection-registry.shares-discovery-and-routes-confirmed-device` | 多个 Feature 发现订阅必须复用一个 Discovery 任务；候选连接确认后，Registry 解析逻辑设备 ID、创建对应 Manager、登记 Router target 并发布 ready | BLE Core service + fake discovery / manager / identity resolver | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.connection-registry.rejects-second-device-for-occupied-profile` | 当前每 Profile 上限为 1：同 Profile 已 ready 时，第二候选必须在创建 Manager/平台连接前以 `profileConnectionLimitReached` 拒绝 | BLE Core service + fake discovery / manager | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.connection-registry.disconnect-releases-profile-slot` | 用户断开后必须撤销该设备 target、关闭对应 Manager 并释放 Profile 名额，使另一台同 Profile 候选可连接 | BLE Core service + fake manager / Router | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.connection-registry.isolates-different-profiles` | 不同 Profile 的设备必须独立建链、独立登记状态；连接设备 B 不得取消或改写设备 A | BLE Core service + two fake profiles / managers | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.connection-registry.link-loss-keeps-profile-slot-and-replaces-target` | 有效重连意图下的断链必须撤销旧 target 但保留 Profile 名额；恢复后仅以新 `connectionSessionId` 登记 target，旧 target 不可用 | BLE Core service + controllable fake manager / Router | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.connection-registry.identity-resolution-failure-cleans-pending-manager` | 已确认 Profile 但稳定逻辑 ID 解析失败时，Registry 必须关闭待确认 Manager、释放 Profile 预留，并返回 `identityResolutionFailed`；不得发布 ready 或 target | BLE Core service + failing identity resolver | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.connection-registry.rejects-cleared-candidate` | 用户取消/明确停止发现并清空候选缓存后，旧候选必须以 `candidateUnavailable` 拒绝；不得创建 Manager 或发起平台连接 | BLE Core service + fake discovery / manager | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.connection-registry.rejects-incompatible-session-and-releases-profile-slot` | Session 报告必需 GATT 结构不兼容时，Registry 必须映射为 `incompatibleDevice`、关闭待确认 Manager 并释放已预留的 Profile 名额，使下一候选仍可连接 | BLE Core service + failing fake manager | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.connection-registry.rejects-duplicate-logical-device-and-cleans-new-manager` | 两个不同 Profile 候选被身份解析为同一逻辑设备时，Registry 必须保留原连接、关闭后建 Manager，并以 `logicalDeviceAlreadyManaged` 拒绝重复注册 | BLE Core service + shared identity resolver / fake managers | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+
+#### 3.1.14 信号发送 `BleSignalSender`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.sender.idle-stops-timer` | `BleSignalSender` 收到 idle 信号后停止 200ms 定时发送；断连时 skip/stop 行为符合预期 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.disconnected-sends-latest-after-ready` | 链路未就绪时，非 idle 周期信号不调用底层写入；恢复可写后才在后续 tick 继续发送最新信号 | Service + fake transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.idle-without-link.stops-without-write` | 已无物理链路时收到 idle 信号，不尝试写入且立即停止定时发送，避免后台空转 | Service + fake transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.slow-write.sends-latest-next-tick` | 前一包慢写期间更新强度/波形时不重叠写入；写完成后的下一 tick 必须编码并发送最新信号 | Service + fake transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.profile-output-encodes-and-routes-latest-signal` | Profile-aware sender 必须将最新 `DeviceSignal` 交由已确认 Profile 编码，并把携带 Profile ID、端点及 payload 的 `BleDeviceOutput` 路由给 output transport；sender 不得自行识别 UUID 或型号 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.profile-output.waits-for-ready-and-keeps-latest-signal` | Profile-aware sender 在 transport 未就绪时不得输出；恢复可写后只编码并路由最新一条 `DeviceSignal`，不补发过期强度 | Service + controllable fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.profile-output.termination-sends-zero-safety-output` | Profile-aware sender 结束账户会话时，必须经 Profile 编码并路由一次零强度安全输出，随后关闭正常输出门禁 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.profile-output.slow-write-keeps-latest-signal` | Profile output 写入未完成时不得发生重叠写；期间更新的逻辑强度在前一写完成后的下一 tick 只发送最新值 | Service + controllable fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.profile-output.requires-active-session` | 未显式激活账户会话时，Profile-aware sender 必须拒绝 `DeviceSignal`，不保存待发信号、不启动定时器且不路由输出 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.profile-output.adapts-existing-ble-signal-producers` | 既有业务仍提交 `BleSignal` 时，Profile-aware sender 必须在 sender 边界转换为 `DeviceSignal`，并保持强度、时长和延迟的旧五字节编码结果 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.profile-output.forwards-session-generation` | Profile-aware sender 在 transport 支持会话代数校验时，必须将激活时捕获的 generation 透传到最终输出写入，避免已注销会话的迟到包写入 | Service + session-aware fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.unbound-profile-rejects-output-until-bound-and-clears-on-unbind` | 未绑定已确认 Profile 的 Sender 必须拒绝普通输出；绑定后按该 Profile 编码；解绑时必须清空缓存，不能将旧 Session 强度写到后续设备 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+
+#### 3.1.15 设备输出路由 `BleDeviceOutputRouter`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.output-router.routes-each-target-to-its-own-sender` | 两个 ready 目标提交逻辑信号时，Router 必须只驱动目标设备自己的 Sender/transport，设备 A 不得向设备 B 输出 | BLE Core service + two fake profile transports | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.rejects-stale-or-unregistered-target` | 未登记目标或同一逻辑设备的过期 `connectionSessionId` 必须拒绝，不得启动 Sender 或写入 transport | BLE Core service + fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.replacement-invalidates-old-generation` | 为同一逻辑设备登记新连接代次时，Router 必须先停止/解绑旧 Sender，旧 target 后续提交不得写入新 Session | BLE Core service + two fake profile transports | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.stop-invalidate-and-publish-availability` | 精确目标的停止与失效必须只影响该域、发送安全停止并将 availability 从 ready 发布为 unavailable | BLE Core service + fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.forwards-session-generation-to-transport` | 目标域带有账户 session generation 且 transport 支持校验时，Router 创建的 Sender 必须将 generation 透传到最终 Profile 输出写入 | BLE Core service + session-aware fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.stale-invalidate-does-not-remove-replacement` | 同一逻辑设备已被新连接代次替换后，旧 target 的失效回调不得移除或停止新域 | BLE Core service + replacement fake transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.replacement-publishes-old-target-unavailable` | Session 替换时旧 target 的 availability 必须从 ready 变为 unavailable，避免旧页面继续将其显示为可控 | BLE Core service + fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+
+#### 3.1.16 信号仲裁 `BleSignalArbitrator`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `core.bluetooth.arbitrator.connection.ready-binds-confirmed-profile-and-disconnect-unbinds` | Arbitrator 只消费 Manager 已确认的 active Profile：初始已 ready 或后续进入 ready 时绑定 Sender，断链时解绑；不得自行解析或硬编码设备 Profile | Service + fake manager/profile sender | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+
+### 3.2 流程集成测试
+
+#### 3.2.1 候选 → 会话 → 输出
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.connection.profile-output.rejects-without-confirmed-session` | 没有 ready `BleDeviceSession` 时，Manager 必须拒绝普通输出和全零安全停止输出，不得回退到任何旧特征句柄 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-session.confirms-and-writes-output` | `BleDiscoveredDevice` 经 Candidate → Session 确认 Profile 后，Profile ID 与端点均匹配的 `BleDeviceOutput` 才可写入对应 GATT 特征 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-output.rejects-profile-endpoint-and-stale-session` | 已确认 Session 仍必须拒绝错误 Profile、错误端点及失效账户 session generation 的输出 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-session.disconnect-closes-session-and-rejects-output` | 主动断开必须关闭 Session、断开底层设备并拒绝后续 Profile 输出 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-session.registers-and-invalidates-output-router-target` | Session/Profile 确认后，Manager 必须以当前设备与 `connectionSessionId` 登记 Router target；主动断开必须撤销同一 target，不能遗留可用输出域 | Connection manager + fake platform BLE + Router | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-session.telemetry-reads-and-notifies` | confirmed Session 必须仅通过 Profile 角色从 GATT 读取序列号、电量并订阅后续电量通知，供 Manager 的中立 telemetry 投影使用；不得依赖旧裸连接初始化 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-session.link-loss-invalidates-output-router-target` | 新 Session ready 后发生底层断链时，Manager 必须立即撤销该 target 的 Router 输出域，避免旧连接仍被视为可控 | Connection manager + controllable fake platform BLE + Router | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-session.incompatible-device-cleans-manager-state` | 连接后缺少 Profile 所需 GATT 结构时，Manager 必须透出失败、断开底层设备、清空 active session/Profile 并拒绝后续 Profile 输出 | Connection manager + incompatible fake platform BLE + custom Profile | ⏳ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.rejects-unavailable-candidate` | Feature 交回已失效或不属于当前发现轮次的候选时，Manager 必须返回 `candidateUnavailable`，且不得发起平台连接 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.confirms-profile-and-returns-session` | 候选经扫描缓存、GATT 确认后，Manager 必须返回结构化成功结果（候选、设备、sessionId），并在 ready 后公开同一 `connectionSessionId`；保存确认 Profile 并进入 ready | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.maps-structural-rejection` | 必需 GATT 服务缺失时，Manager 必须将 Session 的结构校验失败映射为 `incompatibleDevice`，并保持不可写、已断开状态 | Connection manager + fake discovery source/profile + incompatible fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.maps-identity-rejection` | 身份特征读取值不匹配时，Manager 必须映射为 `identityVerificationFailed`，不得以 Profile 或 UUID 细节泄漏给 Feature | Connection manager + fake discovery source/profile + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.maps-gatt-discovery-failure` | GATT 服务发现失败时，Manager 必须返回 `gattDiscoveryFailed`，并完成 Session/物理链路清理 | Connection manager + fake discovery source/profile + failing fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.maps-ambiguous-profile` | 多个候选 Profile 均通过确认时，Manager 必须返回 `ambiguousProfile`，不能按注册顺序任选一个 | Connection manager + fake discovery source/two profiles + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.maps-link-failure` | 物理建链失败时，Manager 必须返回 `linkFailed`，不抛出供 Feature 解析的底层异常 | Connection manager + fake discovery source/profile + failing fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.cancellation-returns-cancelled` | Feature 撤销仍在进行的候选建链时，Manager 必须停止该次 Session、清理物理链路并返回 `cancelled`；不得由迟到成功结果重新进入 ready | Connection manager + controllable fake discovery source/platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.maps-operation-failure` | Session 产生未被其他稳定分类覆盖的运行期失败时，Manager 必须返回 `operationFailed` 并清空不可写会话；不得向 Feature 泄漏异常文本 | Connection manager + failing fake session/platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.none-policy-does-not-recover-link-loss` | `BleConnectionRequest.none` 的 Profile Session 意外断链后必须保持 disconnected，不能创建第二次原生连接 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.while-active-recovers-link-loss-with-confirmed-session` | `whileRequestIsActive` 的 Profile Session 链路丢失后必须经 Coordinator 新建 Session、重新确认 Profile，并进入新的 ready 会话 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.user-disconnect-cancels-profile-recovery` | Profile Session 的恢复退避期间用户主动断开时必须撤销请求，后续不得再创建原生连接 | Connection manager + controllable fake platform BLE + controllable delay | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.recovery-exhaustion-keeps-output-unavailable` | Profile Session 的恢复尝试耗尽后必须清空 Session/Profile 和可写状态，不能遗留旧 ready 输出路径 | Connection manager + failing fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.replacement-cancels-stale-profile-recovery` | 新候选连接请求必须撤销旧请求退避中的恢复；旧回调释放后不得额外建链或覆盖新 ready Session | Connection manager + controllable fake platform BLE + controllable delay | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.candidate-connect.dispose-cancels-profile-recovery` | Manager 销毁时必须撤销 Profile Session 的退避恢复；迟到回调不得再创建平台连接 | Connection manager + controllable fake platform BLE + controllable delay | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-output.normal-write-drops-while-busy-safety-queues` | 已确认 Session 的 `writeOutput` 在 GATT 忙时丢弃普通帧；安全停止可排队等待当前写入完成，且调用方只得到 `false` 而非队列取消异常 | Connection manager + fake platform BLE | ⏳ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-output.disconnect-cancels-queued-safety-stop` | 断开或 dispose 时取消尚未执行的 Profile 安全停止输出；`writeOutput` 以 `false` 返回，不向调用方泄露取消异常 | Connection manager + fake platform BLE | ⏳ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+
+#### 3.2.2 扫描、发现与候选交接
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.connection.discovery.projects-feature-candidates` | Manager 必须委托 Profile 感知的 DiscoveryService，将内部发现记录缓存后仅投影设备展示信息给 Feature；开始前与订阅结束后均停止底层扫描 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.discovery.clears-prior-candidates` | 开始新一轮发现时必须清空上一轮内部候选；新一轮输出不得混入已结束扫描的设备 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.discovery.stop-delegates` | Feature 请求停止发现时，Manager 必须委托 DiscoveryService 停止活跃扫描；底层流结束后发现任务必须完成释放 | Connection manager + controllable fake discovery source | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.discovery.propagates-errors-and-cleans` | DiscoveryService/Scanner 上报错误时，Manager 必须原样透传错误，并释放本次发现任务及底层扫描 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.discovery.dispose-releases-active-scan` | Manager 销毁时必须停止活跃发现，等待发现任务完成其 finally 清理，不能遗留扫描资源或订阅 | Connection manager + controllable fake discovery source | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+
+#### 3.2.3 连接、断连与自动恢复
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.connection.coalesces-same-device-requests` | 自动单设备选择与用户点击等并发入口请求同一设备时，复用同一个连接 Future，只能发起一次原生 `connect` | Service + fake BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.signal-recovery.requires-user-intent` | 初始未连接且不存在本次进程内的用户连接意图时，信号恢复检查必须返回 `false`，不得调用平台 `connect` 或自行开始重连 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.stale-disconnect.preserves-new-ready-session` | 重连/断开后，旧连接代数残留的平台断开事件不得覆盖新会话状态，也不得把旧特征继续用于写入 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.discovery-failure.cleans-session` | 服务发现或必需写特征缺失时，主动断开物理链路、清空特征和当前设备，并最终发布 `disconnected` | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.user-disconnect.blocks-stale-reconnect` | 用户主动断开后清除内存连接意图；随后旧平台断开事件不得触发自动重连 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.device-info.reads-notifies-and-merges` | 设备信息特征的首次读取和后续通知正确解析电量、名称、档位、模式、剩余时间和控制源，并以增量合并形式发布 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.platform-options.preserve-connect-scan-write` | 管理器经适配器发起连接时固定传 `autoConnect: false` 与 15 秒超时；扫描传入调用方 timeout 与 Android 定位参数；写入按特征 `writeWithoutResponse` 属性选择模式 | Connection manager + recording fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.reconnect.cancels-stale-subscriptions` | 断开或重连后，旧信号通知、设备信息通知和旧特征流不得再更新当前会话数据 | Connection manager + fake platform BLE | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-resolves-gatt-roles-and-model-read` | manager 使用注入 Profile 时，必须读取 `readExpectations` 完成型号确认，再从 Profile 的 service/characteristic → role 映射定位写特征并解析状态；不得依赖旧设备 UUID 才能连接、读取单电机状态或写入 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-rejects-mismatched-model-and-cleans-session` | 候选 Profile 的型号特征读取值不满足 `readExpectations` 时，manager 必须拒绝建立可写会话、主动断开物理链路并清空已选 Profile；不得回退为未知型号继续发送 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-prefers-explicit-signal-notify-and-clears-selection` | Profile 同时声明独立 `signalNotify` 时，manager 必须订阅该状态特征而非写特征；用户断开后必须清空 `activeProfile`，避免下个会话复用旧型号 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.operation-timeout.releases-queue-and-degrades` | 服务发现、读、订阅或写入超时后，队列不被永久占用；必需通路失败清理会话，可选设备信息失败不阻断可写连接 | Connection manager + fake platform BLE + fake clock | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+
+#### 3.2.4 Flutter / Unity 状态反馈
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.disconnect-notice.shows-on-flutter-surfaces` | BLE 状态由 `ready` 跃迁至 `disconnected` 时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次“蓝牙已断开”，不依赖控制器页是否已挂载 | Widget + fake BLE manager | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
+| `core.bluetooth.disconnect-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一断开跃迁，根级 Flutter 提示不得创建；Unity 内提示由原生/Unity 层负责 | Widget + fake BLE manager + Unity 可见状态 | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
+| `core.bluetooth.scan-empty-notice.shows-on-flutter-surfaces` | 控制器扫描超时产生“未搜索到设备”信息时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次，不依赖发起扫描的控制器页是否仍挂载 | Widget + mutable connection flow | ✅ | `test/features/controller/presentation/controller_connection_notice_listener_test.dart` |
+| `core.bluetooth.scan-empty-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一扫描超时，信息必须被消费但不得创建 Flutter 提示；Unity 内反馈由原生/Unity 层负责 | Widget + mutable connection flow + Unity 可见状态 | ✅ | `test/features/controller/presentation/controller_connection_notice_listener_test.dart` |
+
+#### 3.2.5 硬件在环回归
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.hardware.scan-connect-discover` | 在已开启蓝牙、已授权权限的真机上扫描到目标外设，选择后连接并发现写特征；验证 Android/iOS 系统限制和实际 UUID | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
+| `core.bluetooth.hardware.write-and-stop` | 真机连接后改变摇摆/震动强度、切换波形并归零，确认设备实际响应且最终停止包生效；覆盖 `writeWithoutResponse` 的固件兼容性 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
+| `core.bluetooth.hardware.link-loss-and-recovery` | 外设关机、离开范围或 App 前后台切换导致链路丢失后，界面归零；仍有用户连接意图时按上限恢复，主动断开时绝不重连 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |
+| `core.bluetooth.hardware.adapter-off-and-permission-denied` | 蓝牙关闭、权限拒绝/撤销及恢复后，扫描给出可恢复错误，不残留扫描或连接会话 | 硬件在环 / 可选 Patrol UI 驱动 | ⏸️ | 真机回归清单 |

@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/network/api_client.dart';
@@ -449,10 +449,7 @@ class _ControllerHarness {
     this.waveformSource,
     this.favoriteSlotsSource,
   }) : resources = TestResources() {
-    database = resources.own(
-      TestDatabase(),
-      (database) => database.close(),
-    );
+    database = resources.own(TestDatabase(), (database) => database.close());
     manager = resources.own(_TestBleConnectionManager(), (manager) {
       manager.dispose();
     });
@@ -462,7 +459,7 @@ class _ControllerHarness {
     );
     final arbitrator = resources.own(
       BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       ),
       (arbitrator) => arbitrator.dispose(),
@@ -547,8 +544,8 @@ class _TestBleConnectionManager extends BleConnectionManager {
   void emitDisconnected() => _states.add(BleConnectionState.disconnected);
 
   @override
-  Future<bool> writePayload(
-    Uint8List payload, {
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async => true;
 

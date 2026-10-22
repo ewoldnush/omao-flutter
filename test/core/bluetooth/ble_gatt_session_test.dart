@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_gatt_session.dart';
 import 'package:omao_app/core/bluetooth/ble_platform_adapter.dart';
 
@@ -26,6 +27,24 @@ void main() {
       expect(device.characteristic.writes, [
         [1],
       ]);
+    });
+    test('discover.treats-write-with-response-as-write-access', () async {
+      final device = _device();
+      device
+          .characteristic
+          .properties = const BlePlatformCharacteristicProperties(
+        write: true,
+        writeWithoutResponse: false,
+        read: true,
+        notify: true,
+      );
+      final facts =
+          await BleGattSession(deviceId: 'a', device: device).discover();
+
+      expect(
+        facts.characteristics.single.access,
+        contains(BleGattAccess.write),
+      );
     });
     test('subscribe.close-cancels-all-notifications', () async {
       final device = _device();
@@ -102,14 +121,14 @@ class _Characteristic implements BlePlatformCharacteristic {
   final writes = <List<int>>[];
   final notify = <bool>[];
   @override
-  String get uuid => 'C';
-  @override
-  BlePlatformCharacteristicProperties get properties =>
+  BlePlatformCharacteristicProperties properties =
       const BlePlatformCharacteristicProperties(
         writeWithoutResponse: true,
         read: true,
         notify: true,
       );
+  @override
+  String get uuid => 'C';
   @override
   Stream<List<int>> get lastValueStream => const Stream.empty();
   @override

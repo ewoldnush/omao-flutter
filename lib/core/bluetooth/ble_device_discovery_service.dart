@@ -35,12 +35,21 @@ class BleDeviceCandidate {
   final BleDevice device;
 }
 
+/// Discovery boundary consumed by connection orchestration.
+///
+/// The concrete service owns scanner/profile matching; higher-level
+/// registries only need its internal discovered-device stream and stop hook.
+abstract interface class BleDeviceDiscovery {
+  Stream<List<BleDiscoveredDevice>> discover(BleScanRequest request);
+  Future<void> stop();
+}
+
 /// Converts raw scan observations into Core BLE discovery records.
 ///
 /// This service is a dependency of the connection manager, not a
 /// feature-facing scanner. The manager projects [BleDiscoveredDevice] into
 /// [BleDeviceCandidate] before returning candidates to a feature.
-class BleDeviceDiscoveryService {
+class BleDeviceDiscoveryService implements BleDeviceDiscovery {
   BleDeviceDiscoveryService({
     required BleScanSource scanner,
     required BleDeviceProfileResolver resolver,
@@ -50,6 +59,7 @@ class BleDeviceDiscoveryService {
   final BleScanSource _scanner;
   final BleDeviceProfileResolver _resolver;
 
+  @override
   Stream<List<BleDiscoveredDevice>> discover(BleScanRequest request) async* {
     final devices = <String, BleDiscoveredDevice>{};
     try {
@@ -78,5 +88,6 @@ class BleDeviceDiscoveryService {
     }
   }
 
+  @override
   Future<void> stop() => _scanner.stop();
 }

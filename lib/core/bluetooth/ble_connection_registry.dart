@@ -1,0 +1,747 @@
+import 'dart:async';
+
+import 'ble_connection_manager.dart';
+import 'ble_device_discovery_service.dart';
+import 'ble_device_output_router.dart';
+import 'ble_device_profile.dart';
+import 'ble_device_session.dart';
+import 'ble_scanner.dart';
+import 'ble_signal_transport.dart';
+import 'models/ble_device.dart';
+
+/// Resolves a stable, feature-safe logical device identifier after a Profile
+/// Session has been confirmed. The registry deliberately does not depend on a
+/// database or device-record implementation.
+abstract interface class BleLogicalDeviceIdentityResolver {
+  Future<String> resolveLogicalDeviceId(
+    BleConfirmedDeviceConnection connection,
+  );
+}
+
+/// Neutral facts available after a Profile-confirmed connection.
+class BleConfirmedDeviceConnection {
+  const BleConfirmedDeviceConnection({
+    required this.candidate,
+    required this.device,
+    required this.profile,
+    required this.connectionSessionId,
+  });
+
+  final BleDeviceCandidate candidate;
+  final BleDevice device;
+  final BleDeviceProfile profile;
+  final int connectionSessionId;
+}
+
+/// Product policy for the number of simultaneously managed devices sharing a
+/// Profile. Protocol Profiles themselves must not own this policy.
+abstract interface class BleProfileConnectionPolicy {
+  int maxActiveConnections(String profileId);
+}
+
+/// Current product default: every Profile admits one connected/reconnecting
+/// logical device. Callers may configure a different limit for a Profile.
+class FixedBleProfileConnectionPolicy implements BleProfileConnectionPolicy {
+  FixedBleProfileConnectionPolicy({
+    Map<String, int> limits = const <String, int>{},
+    this.defaultMaximum = 1,
+  }) : _limits = Map<String, int>.unmodifiable(limits) {
+    if (defaultMaximum < 1 || _limits.values.any((limit) => limit < 1)) {
+      throw ArgumentError.value(
+        limits,
+        'limits',
+        'Profile connection limits must be at least one',
+      );
+    }
+  }
+
+  final Map<String, int> _limits;
+  final int defaultMaximum;
+
+  @override
+  int maxActiveConnections(String profileId) =>
+      _limits[profileId] ?? defaultMaximum;
+}
+
+/// Contract of one independently managed physical-device connection.
+///
+/// The current [BleConnectionManager] is the single-device predecessor of
+/// this contract. Registry tests and the future extracted implementation use
+/// this narrow boundary so Registry never reaches into GATT/session details.
+abstract interface class BleRegistryDeviceConnectionManager {
+  Stream<BleConnectionState> get connectionStateStream;
+  BleConnectionState get connectionState;
+  BleDeviceProfile? get activeProfile;
+  int get connectionSessionId;
+  BleDeviceOutputTransport get outputTransport;
+  bool get hasConnectionIntent;
+
+  Future<BleDeviceProfile> connectDiscoveredDevice(
+    BleDiscoveredDevice discoveredDevice,
+  );
+  Future<void> requestDisconnect({BleDisconnectReason reason});
+  Future<void> dispose();
+}
+
+typedef BleRegistryManagerFactory =
+    BleRegistryDeviceConnectionManager Function();
+
+/// Read-only, feature-safe projection of one managed logical device.
+class BleManagedConnection {
+  const BleManagedConnection({
+    required this.logicalDeviceId,
+    required this.connectionSessionId,
+    required this.state,
+    required this.displayName,
+    required this.isOutputAvailable,
+    this.lastFailureReason,
+  });
+
+  final String logicalDeviceId;
+  final int connectionSessionId;
+  final BleConnectionState state;
+  final String displayName;
+  final bool isOutputAvailable;
+  final BleConnectionFailureReason? lastFailureReason;
+
+  BleManagedConnection copyWith({
+    int? connectionSessionId,
+    BleConnectionState? state,
+    String? displayName,
+    bool? isOutputAvailable,
+    BleConnectionFailureReason? lastFailureReason,
+    bool clearFailureReason = false,
+  }) => BleManagedConnection(
+    logicalDeviceId: logicalDeviceId,
+    connectionSessionId: connectionSessionId ?? this.connectionSessionId,
+    state: state ?? this.state,
+    displayName: displayName ?? this.displayName,
+    isOutputAvailable: isOutputAvailable ?? this.isOutputAvailable,
+    lastFailureReason:
+        clearFailureReason ? null : lastFailureReason ?? this.lastFailureReason,
+  );
+}
+
+/// Core BLE multi-device facade.
+///
+/// It owns the shared discovery cache and routes lifecycle operations to one
+/// manager per logical device. It does not expose Profile/GATT/payload facts
+/// to features, and it never performs signal arbitration.
+class BleConnectionRegistry {
+  BleConnectionRegistry({
+    required BleDeviceDiscovery discoveryService,
+    required BleRegistryManagerFactory managerFactory,
+    required BleLogicalDeviceIdentityResolver identityResolver,
+    BleDeviceOutputRouter? outputRouter,
+    BleProfileConnectionPolicy? profileConnectionPolicy,
+  }) : _discoveryService = discoveryService,
+       _managerFactory = managerFactory,
+       _identityResolver = identityResolver,
+       _outputRouter = outputRouter ?? BleDeviceOutputRouter(),
+       _ownsOutputRouter = outputRouter == null,
+       _profileConnectionPolicy =
+           profileConnectionPolicy ?? FixedBleProfileConnectionPolicy();
+
+  final BleDeviceDiscovery _discoveryService;
+  final BleRegistryManagerFactory _managerFactory;
+  final BleLogicalDeviceIdentityResolver _identityResolver;
+  final BleDeviceOutputRouter _outputRouter;
+  final bool _ownsOutputRouter;
+  final BleProfileConnectionPolicy _profileConnectionPolicy;
+
+  final Map<String, BleDiscoveredDevice> _discoveredDevices =
+      <String, BleDiscoveredDevice>{};
+  final Map<String, _PendingConnection> _pending =
+      <String, _PendingConnection>{};
+  final Map<String, _ManagedEntry> _entries = <String, _ManagedEntry>{};
+  final Map<String, List<_ProfileSlot>> _profileSlots =
+      <String, List<_ProfileSlot>>{};
+  final _connectionsController =
+      StreamController<List<BleManagedConnection>>.broadcast();
+  final _discoveryController =
+      StreamController<List<BleDeviceCandidate>>.broadcast();
+
+  StreamSubscription<List<BleDiscoveredDevice>>? _discoverySub;
+  BleScanRequest? _activeScanRequest;
+  int _discoveryListeners = 0;
+  int _nextOperationId = 0;
+  bool _disposed = false;
+
+  /// Shares one discovery task among all listeners using an equivalent request.
+  Stream<List<BleDeviceCandidate>> discoverDevices(
+    BleScanRequest request,
+  ) async* {
+    _ensureNotDisposed();
+    await _acquireDiscovery(request);
+    try {
+      yield _candidateSnapshot();
+      yield* _discoveryController.stream;
+    } finally {
+      await _releaseDiscovery();
+    }
+  }
+
+  /// Stops discovery. A selected candidate can be retained briefly while its
+  /// Profile-confirmed connection is being established.
+  Future<void> stopDiscovery({bool clearCandidates = true}) =>
+      _stopDiscovery(clearCandidates: clearCandidates);
+
+  /// Connects a feature-selected discovery candidate.
+  ///
+  /// A Profile limit is reserved before the platform connection when the
+  /// advertisement has exactly one candidate Profile. Ambiguous candidates
+  /// acquire their slot only after GATT confirmation.
+  Future<BleConnectionResult> connectCandidate(
+    BleDeviceCandidate candidate,
+    BleConnectionRequest request,
+  ) async {
+    _ensureNotDisposed();
+    final discovered = _discoveredDevices[candidate.device.id];
+    if (discovered == null) {
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.candidateUnavailable,
+      );
+    }
+
+    await _stopDiscovery(clearCandidates: false);
+    final operationId = 'pending-${++_nextOperationId}';
+    final uniqueProfile =
+        discovered.candidateProfiles.length == 1
+            ? discovered.candidateProfiles.single
+            : null;
+    if (uniqueProfile != null &&
+        !_reserveProfile(uniqueProfile.id, operationId)) {
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.profileConnectionLimitReached,
+      );
+    }
+
+    final BleRegistryDeviceConnectionManager manager;
+    try {
+      manager = _managerFactory();
+    } catch (_) {
+      _releaseProfileSlotForOperation(operationId);
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.operationFailed,
+      );
+    }
+    final operation = _PendingConnection(
+      id: operationId,
+      candidate: candidate,
+      discovered: discovered,
+      request: request,
+      manager: manager,
+    );
+    _pending[operation.id] = operation;
+
+    try {
+      final profile = await operation.manager.connectDiscoveredDevice(
+        discovered,
+      );
+      if (!_isPendingCurrent(operation)) {
+        await _closePending(operation);
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.cancelled,
+        );
+      }
+
+      if (!_claimConfirmedProfile(operation, profile.id)) {
+        await _closePending(operation);
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.profileConnectionLimitReached,
+        );
+      }
+
+      final String logicalDeviceId;
+      try {
+        logicalDeviceId = await _identityResolver.resolveLogicalDeviceId(
+          BleConfirmedDeviceConnection(
+            candidate: candidate,
+            device: discovered.device,
+            profile: profile,
+            connectionSessionId: operation.manager.connectionSessionId,
+          ),
+        );
+      } catch (_) {
+        await _closePending(operation);
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.identityResolutionFailed,
+        );
+      }
+      if (!_isPendingCurrent(operation) || logicalDeviceId.isEmpty) {
+        await _closePending(operation);
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.identityResolutionFailed,
+        );
+      }
+
+      if (_entries.containsKey(logicalDeviceId)) {
+        await _closePending(operation);
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.logicalDeviceAlreadyManaged,
+        );
+      }
+
+      final target = BleDeviceOutputTarget(
+        logicalDeviceId: logicalDeviceId,
+        connectionSessionId: operation.manager.connectionSessionId,
+      );
+      try {
+        await _outputRouter.registerReadySession(
+          target: target,
+          profile: profile,
+          transport: operation.manager.outputTransport,
+        );
+      } catch (_) {
+        await _closePending(operation);
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.routerRegistrationFailed,
+        );
+      }
+
+      final entry = _ManagedEntry(
+        logicalDeviceId: logicalDeviceId,
+        candidate: candidate,
+        request: request,
+        manager: operation.manager,
+        profileId: profile.id,
+        target: target,
+        state: BleConnectionState.ready,
+      );
+      entry.subscription = entry.manager.connectionStateStream.listen(
+        (state) => unawaited(_handleManagerState(entry, state)),
+      );
+      _entries[logicalDeviceId] = entry;
+      _pending.remove(operation.id);
+      _bindProfileSlot(profile.id, operation.id, logicalDeviceId);
+      _publishConnections();
+      return BleConnectionSucceeded(
+        candidate: candidate,
+        device: discovered.device,
+        sessionId: operation.manager.connectionSessionId,
+        logicalDeviceId: logicalDeviceId,
+      );
+    } on BleDeviceSessionException catch (error) {
+      await _closePending(operation);
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: _mapSessionFailureReason(error.reason),
+      );
+    } catch (_) {
+      await _closePending(operation);
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.operationFailed,
+      );
+    }
+  }
+
+  BleConnectionFailureReason _mapSessionFailureReason(
+    BleDeviceSessionFailureReason reason,
+  ) => switch (reason) {
+    BleDeviceSessionFailureReason.missingRequiredService ||
+    BleDeviceSessionFailureReason.missingRequiredCharacteristic ||
+    BleDeviceSessionFailureReason.missingRequiredAccess ||
+    BleDeviceSessionFailureReason
+        .incompatibleProfile => BleConnectionFailureReason.incompatibleDevice,
+    BleDeviceSessionFailureReason.identityReadFailed ||
+    BleDeviceSessionFailureReason.identityMismatch =>
+      BleConnectionFailureReason.identityVerificationFailed,
+    BleDeviceSessionFailureReason.ambiguousProfile =>
+      BleConnectionFailureReason.ambiguousProfile,
+    BleDeviceSessionFailureReason.linkFailed ||
+    BleDeviceSessionFailureReason
+        .linkLost => BleConnectionFailureReason.linkFailed,
+    BleDeviceSessionFailureReason.gattDiscoveryFailed =>
+      BleConnectionFailureReason.gattDiscoveryFailed,
+    BleDeviceSessionFailureReason.cancelled =>
+      BleConnectionFailureReason.cancelled,
+    BleDeviceSessionFailureReason.operationFailed =>
+      BleConnectionFailureReason.operationFailed,
+  };
+
+  BleManagedConnection? connectionOf(String logicalDeviceId) =>
+      _entries[logicalDeviceId]?.snapshot;
+
+  Stream<List<BleManagedConnection>> watchConnections() async* {
+    _ensureNotDisposed();
+    yield _connectionSnapshot();
+    yield* _connectionsController.stream;
+  }
+
+  Future<void> requestDisconnect(
+    String logicalDeviceId, {
+    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+  }) async {
+    final entry = _entries.remove(logicalDeviceId);
+    if (entry == null) return;
+    await entry.subscription?.cancel();
+    await _invalidateEntryOutput(entry);
+    _releaseProfileSlot(entry.profileId, logicalDeviceId);
+    _publishConnections();
+    try {
+      await entry.manager.requestDisconnect(reason: reason);
+    } finally {
+      await entry.manager.dispose();
+    }
+  }
+
+  Future<void> requestDisconnectAll(BleDisconnectReason reason) async {
+    final ids = _entries.keys.toList(growable: false);
+    await Future.wait(ids.map((id) => requestDisconnect(id, reason: reason)));
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await _stopDiscovery(clearCandidates: true);
+    final pending = _pending.values.toList(growable: false);
+    _pending.clear();
+    for (final operation in pending) {
+      _releaseProfileSlotForOperation(operation.id);
+      await operation.manager.dispose();
+    }
+    await requestDisconnectAll(BleDisconnectReason.dispose);
+    if (_ownsOutputRouter) await _outputRouter.dispose();
+    await _connectionsController.close();
+    await _discoveryController.close();
+  }
+
+  Future<void> _handleManagerState(
+    _ManagedEntry entry,
+    BleConnectionState state,
+  ) async {
+    if (!identical(_entries[entry.logicalDeviceId], entry)) return;
+    entry.state = state;
+    if (state == BleConnectionState.ready) {
+      final profile = entry.manager.activeProfile;
+      if (profile == null) {
+        entry.lastFailureReason = BleConnectionFailureReason.operationFailed;
+        _publishConnections();
+        return;
+      }
+      final sessionId = entry.manager.connectionSessionId;
+      if (entry.target?.connectionSessionId != sessionId) {
+        await _invalidateEntryOutput(entry);
+        final target = BleDeviceOutputTarget(
+          logicalDeviceId: entry.logicalDeviceId,
+          connectionSessionId: sessionId,
+        );
+        try {
+          await _outputRouter.registerReadySession(
+            target: target,
+            profile: profile,
+            transport: entry.manager.outputTransport,
+          );
+          entry.target = target;
+          entry.profileId = profile.id;
+          _setProfileSlotState(
+            profile.id,
+            entry.logicalDeviceId,
+            _ProfileSlotState.ready,
+          );
+        } catch (_) {
+          entry.lastFailureReason =
+              BleConnectionFailureReason.routerRegistrationFailed;
+          entry.state = BleConnectionState.degraded;
+        }
+      }
+    } else if (state == BleConnectionState.disconnected ||
+        state == BleConnectionState.degraded ||
+        state == BleConnectionState.reconnecting) {
+      await _invalidateEntryOutput(entry);
+      _setProfileSlotState(
+        entry.profileId,
+        entry.logicalDeviceId,
+        entry.manager.hasConnectionIntent
+            ? _ProfileSlotState.reconnecting
+            : _ProfileSlotState.released,
+      );
+      if (!entry.manager.hasConnectionIntent) {
+        _entries.remove(entry.logicalDeviceId);
+        _releaseProfileSlot(entry.profileId, entry.logicalDeviceId);
+        await entry.subscription?.cancel();
+        await entry.manager.dispose();
+      }
+    }
+    _publishConnections();
+  }
+
+  Future<void> _invalidateEntryOutput(_ManagedEntry entry) async {
+    final target = entry.target;
+    entry.target = null;
+    if (target != null) await _outputRouter.invalidate(target);
+  }
+
+  bool _isPendingCurrent(_PendingConnection operation) =>
+      !_disposed && identical(_pending[operation.id], operation);
+
+  Future<void> _closePending(_PendingConnection operation) async {
+    if (!identical(_pending.remove(operation.id), operation)) return;
+    _releaseProfileSlotForOperation(operation.id);
+    await operation.manager.requestDisconnect(
+      reason: BleDisconnectReason.recoveryReset,
+    );
+    await operation.manager.dispose();
+  }
+
+  bool _reserveProfile(String profileId, String operationId) {
+    final slots = _profileSlots.putIfAbsent(profileId, () => <_ProfileSlot>[]);
+    if (slots.length >=
+        _profileConnectionPolicy.maxActiveConnections(profileId)) {
+      return false;
+    }
+    slots.add(
+      _ProfileSlot(
+        profileId: profileId,
+        owner: operationId,
+        state: _ProfileSlotState.reserved,
+      ),
+    );
+    return true;
+  }
+
+  bool _claimConfirmedProfile(_PendingConnection operation, String profileId) {
+    final existing = _findProfileSlot(profileId, operation.id);
+    if (existing != null) return true;
+    return _reserveProfile(profileId, operation.id);
+  }
+
+  void _bindProfileSlot(
+    String profileId,
+    String operationId,
+    String logicalDeviceId,
+  ) {
+    final slot = _findProfileSlot(profileId, operationId);
+    if (slot == null) {
+      throw StateError('Confirmed profile slot is missing for $profileId');
+    }
+    slot.owner = logicalDeviceId;
+    slot.state = _ProfileSlotState.ready;
+  }
+
+  void _setProfileSlotState(
+    String profileId,
+    String owner,
+    _ProfileSlotState state,
+  ) {
+    final slot = _findProfileSlot(profileId, owner);
+    if (slot != null) slot.state = state;
+  }
+
+  _ProfileSlot? _findProfileSlot(String profileId, String owner) {
+    for (final slot in _profileSlots[profileId] ?? const <_ProfileSlot>[]) {
+      if (slot.owner == owner) return slot;
+    }
+    return null;
+  }
+
+  void _releaseProfileSlot(String profileId, String owner) {
+    final slots = _profileSlots[profileId];
+    if (slots == null) return;
+    slots.removeWhere((slot) => slot.owner == owner);
+    if (slots.isEmpty) _profileSlots.remove(profileId);
+  }
+
+  void _releaseProfileSlotForOperation(String operationId) {
+    for (final profileId in _profileSlots.keys.toList(growable: false)) {
+      _releaseProfileSlot(profileId, operationId);
+    }
+  }
+
+  Future<void> _acquireDiscovery(BleScanRequest request) async {
+    final active = _activeScanRequest;
+    if (active != null && !_sameRequest(active, request)) {
+      throw StateError('A different BLE discovery request is already active');
+    }
+    _discoveryListeners++;
+    if (_discoverySub != null) return;
+    _activeScanRequest = request;
+    _discoveredDevices.clear();
+    _discoverySub = _discoveryService
+        .discover(request)
+        .listen(
+          (devices) {
+            for (final device in devices) {
+              _discoveredDevices[device.device.id] = device;
+            }
+            if (!_discoveryController.isClosed) {
+              _discoveryController.add(_candidateSnapshot());
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!_discoveryController.isClosed) {
+              _discoveryController.addError(error, stackTrace);
+            }
+          },
+          onDone: () {
+            _discoverySub = null;
+            _activeScanRequest = null;
+          },
+        );
+  }
+
+  Future<void> _releaseDiscovery() async {
+    if (_discoveryListeners > 0) _discoveryListeners--;
+    if (_discoveryListeners == 0 && !_disposed) {
+      await _stopDiscovery(clearCandidates: false);
+    }
+  }
+
+  Future<void> _stopDiscovery({required bool clearCandidates}) async {
+    final subscription = _discoverySub;
+    _discoverySub = null;
+    _activeScanRequest = null;
+    if (subscription != null) await subscription.cancel();
+    await _discoveryService.stop();
+    if (clearCandidates) _discoveredDevices.clear();
+  }
+
+  List<BleDeviceCandidate> _candidateSnapshot() =>
+      List<BleDeviceCandidate>.unmodifiable(
+        _discoveredDevices.values.map((device) => device.candidate),
+      );
+
+  List<BleManagedConnection> _connectionSnapshot() =>
+      List<BleManagedConnection>.unmodifiable(
+        _entries.values.map((entry) => entry.snapshot),
+      );
+
+  void _publishConnections() {
+    if (!_connectionsController.isClosed) {
+      _connectionsController.add(_connectionSnapshot());
+    }
+  }
+
+  bool _sameRequest(BleScanRequest left, BleScanRequest right) =>
+      left.timeout == right.timeout &&
+      left.androidUsesFineLocation == right.androidUsesFineLocation;
+
+  void _ensureNotDisposed() {
+    if (_disposed) throw StateError('BleConnectionRegistry has been disposed');
+  }
+}
+
+/// Adapts the current single-device manager to the Registry's per-device
+/// contract during the migration period.
+///
+/// The adapter never disposes the delegate because its Riverpod provider owns
+/// it. It rejects attempts to reuse an active delegate for a second device;
+/// true multi-device operation will instead create one extracted manager per
+/// Registry entry.
+class BleConnectionManagerRegistryAdapter
+    implements BleRegistryDeviceConnectionManager {
+  const BleConnectionManagerRegistryAdapter(this._manager);
+
+  final BleConnectionManager _manager;
+
+  @override
+  BleDeviceProfile? get activeProfile => _manager.activeProfile;
+
+  @override
+  BleConnectionState get connectionState => _manager.connectionState;
+
+  @override
+  Stream<BleConnectionState> get connectionStateStream =>
+      _manager.connectionStateStream;
+
+  @override
+  int get connectionSessionId => _manager.connectionSessionId;
+
+  @override
+  bool get hasConnectionIntent => _manager.hasConnectionIntent;
+
+  @override
+  BleDeviceOutputTransport get outputTransport => _manager;
+
+  @override
+  Future<BleDeviceProfile> connectDiscoveredDevice(
+    BleDiscoveredDevice discoveredDevice,
+  ) {
+    if (_manager.activeSession != null ||
+        _manager.connectionState != BleConnectionState.disconnected) {
+      return Future<BleDeviceProfile>.error(
+        StateError('The single-device connection manager is already active'),
+      );
+    }
+    return _manager.connectDiscoveredDevice(discoveredDevice);
+  }
+
+  @override
+  Future<void> requestDisconnect({
+    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+  }) => _manager.requestDisconnect(reason: reason);
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _PendingConnection {
+  const _PendingConnection({
+    required this.id,
+    required this.candidate,
+    required this.discovered,
+    required this.request,
+    required this.manager,
+  });
+
+  final String id;
+  final BleDeviceCandidate candidate;
+  final BleDiscoveredDevice discovered;
+  final BleConnectionRequest request;
+  final BleRegistryDeviceConnectionManager manager;
+}
+
+class _ManagedEntry {
+  _ManagedEntry({
+    required this.logicalDeviceId,
+    required this.candidate,
+    required this.request,
+    required this.manager,
+    required this.profileId,
+    required this.target,
+    required this.state,
+  });
+
+  final String logicalDeviceId;
+  final BleDeviceCandidate candidate;
+  final BleConnectionRequest request;
+  final BleRegistryDeviceConnectionManager manager;
+  String profileId;
+  BleDeviceOutputTarget? target;
+  BleConnectionState state;
+  BleConnectionFailureReason? lastFailureReason;
+  StreamSubscription<BleConnectionState>? subscription;
+
+  BleManagedConnection get snapshot => BleManagedConnection(
+    logicalDeviceId: logicalDeviceId,
+    connectionSessionId: manager.connectionSessionId,
+    state: state,
+    displayName: candidate.device.name,
+    isOutputAvailable: target != null && state == BleConnectionState.ready,
+    lastFailureReason: lastFailureReason,
+  );
+}
+
+enum _ProfileSlotState { reserved, ready, reconnecting, released }
+
+class _ProfileSlot {
+  _ProfileSlot({
+    required this.profileId,
+    required this.owner,
+    required this.state,
+  });
+
+  final String profileId;
+  String owner;
+  _ProfileSlotState state;
+}

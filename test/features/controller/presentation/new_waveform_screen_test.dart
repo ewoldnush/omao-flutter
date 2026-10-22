@@ -1,11 +1,11 @@
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
@@ -656,7 +656,7 @@ void main() {
 
     final manager = _RecordingBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     manager.discardNextPayload = true;
@@ -786,8 +786,8 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   Stream<BleConnectionState> get connectionStateStream => const Stream.empty();
 
   @override
-  Future<bool> writePayload(
-    Uint8List payload, {
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async {
     if (discardNextPayload) {
@@ -795,7 +795,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
       return true;
     }
     payloads.add(
-      payload
+      output.payload
           .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())
           .join(),
     );

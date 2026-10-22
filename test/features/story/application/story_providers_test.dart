@@ -9,7 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omao_app/app.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
@@ -148,7 +148,7 @@ void main() {
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final manager = _CountingBleConnectionManager();
       final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       );
       final surfaceVisibility = <bool>[];
@@ -209,7 +209,7 @@ void main() {
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final manager = _CountingBleConnectionManager();
       final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       );
       var exitCalls = 0;
@@ -435,7 +435,7 @@ void main() {
     final bridge = UnityBridge();
     final manager = _CountingBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     final container = _container(
@@ -467,7 +467,7 @@ void main() {
     final bridge = UnityBridge();
     final manager = _CountingBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     final container = _container(
@@ -493,7 +493,7 @@ void main() {
     final bridge = UnityBridge();
     final manager = _CountingBleConnectionManager(results: [false, true]);
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     final container = _container(
@@ -533,7 +533,7 @@ void main() {
     final bridge = UnityBridge();
     final manager = _CountingBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     final container = _container(
@@ -579,7 +579,7 @@ void main() {
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
       final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       );
       final container = _container(
@@ -622,7 +622,7 @@ void main() {
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
       final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       );
       final container = _container(
@@ -670,7 +670,7 @@ void main() {
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
       final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       );
       final container = _container(
@@ -958,7 +958,7 @@ class _StorageTransitionHarness {
     );
     final arbitrator = resources.own(
       BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       ),
       (value) => value.dispose(),

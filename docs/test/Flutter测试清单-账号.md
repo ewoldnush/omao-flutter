@@ -128,9 +128,10 @@
 | `resonance.player.final-executor-rejects-stale-session` | 播放器加载的旧会话续体在重登后不得设置 source、播放或写入新会话 UI | Provider + fake audio service | ✅ | 同上 |
 | `controller-connection.termination-rejects-late-scan-and-connect` | 会话终止后旧扫描结果和连接请求均被 Lease 拒绝，匿名 UI 不保留候选设备 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller-connection.stale-connect-failure-does-not-update-ui` | 旧连接失败、ready 状态和设备信息晚到时，连接状态、设备名、电量不得污染匿名会话 | Provider + fake BLE | ✅ | 同上 |
+| `controller-connection.disconnect-removes-active-registry-connection` | Flow 成功经 Registry 建链后，用户断开必须按当前 `logicalDeviceId` 移除 Registry 活动项、撤销输出域并实际请求 Manager 断开；不能回退为仅断开 Manager 而遗留 Registry 条目 | Provider + fake BLE / Registry adapter | ✅ | 同上 |
 | `controller-connection.termination-rejects-late-scan-and-connect` | 终止后旧扫描、连接状态和设备信息不得改写匿名连接 UI | Provider + fake BLE | ✅ | 同上 |
 | `controller-connection.projects-profile-recovery-lifecycle-to-ui` | Profile 自动恢复期间 `reconnecting` 必须投影为连接中；恢复失败投影为断开；新 Session `ready` 后恢复为已连接，页面不直接读取 BLE/GATT 状态 | Provider + fake BLE manager state stream | ✅ | 同上 |
-| `controller-connection.uses-profile-candidates-structured-failure-and-active-request-reconnect-policy` | Flow 仅订阅 Profile 候选并经 `connectCandidate` 建链；结构化不兼容失败映射为断连状态与可展示提示；并且必须显式声明 `whileRequestIsActive`，以便意外断链进入 Core 自动恢复路径 | Provider + fake BLE | ✅ | 同上 |
+| `controller-connection.uses-profile-candidates-structured-failure-and-active-request-reconnect-policy` | Flow 仅订阅 Registry 投影的 Profile 候选，并由 Registry 缓存候选上下文后经 `connectCandidate` 建链；结构化不兼容失败映射为断连状态与可展示提示；并且必须显式声明 `whileRequestIsActive`，以便意外断链进入 Core 自动恢复路径 | Provider + fake BLE / Registry adapter | ✅ | 同上 |
 | `core.network.session-heartbeat.lifecycle-termination-cancels-timer-before-auth-state-changes` | lifecycle 先进入 terminating 时，心跳 timer 立即停止，即使认证 UI 状态尚未切换 | Provider + fake API | ✅ | `test/core/network/session_heartbeat_test.dart` |
 | `core.network.session-heartbeat.login-starts-and-logout-cancels-timer` | active 会话启动心跳，退出后取消 timer；网络错误不错误强退 | Provider + fake API | ✅ | 同上 |
 | `story-sync.flush-failure-after-termination-does-not-start-pull` | 旧会话 flush 在终止后抛错时，不得继续 pull/同步剧情；取消异常被隔离 | Provider + fake story repository | ✅ | `test/features/story/application/story_account_sync_test.dart` |

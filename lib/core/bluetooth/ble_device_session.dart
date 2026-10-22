@@ -6,6 +6,7 @@ import 'ble_device_profile_resolver.dart';
 import 'ble_gatt_facts.dart';
 import 'ble_gatt_session.dart';
 import 'ble_platform_adapter.dart';
+import '../logging/app_logger.dart';
 
 enum BleDeviceSessionState { idle, connecting, ready, failed, closed }
 
@@ -127,6 +128,11 @@ class BleDeviceSession {
           reason: BleDeviceSessionFailureReason.gattDiscoveryFailed,
         );
       }
+      AppLogger().debug(
+        '[BleDeviceSession:${_discoveredDevice.device.id}] discovered GATT: '
+        'services=${facts.serviceUuids.join(', ')}, '
+        'characteristics=${facts.characteristics.map(_describeCharacteristic).join('; ')}',
+      );
       final validations = _discoveredDevice.candidateProfiles
           .map((profile) => _resolver.validateGattStructure(profile, facts))
           .toList(growable: false);
@@ -135,6 +141,11 @@ class BleDeviceSession {
           .map((validation) => validation.profile)
           .toList(growable: false);
       if (structural.isEmpty) {
+        AppLogger().warning(
+          '[BleDeviceSession:${_discoveredDevice.device.id}] rejected all '
+          'candidate profiles by GATT structure: '
+          '${validations.map(_describeValidation).join(' | ')}',
+        );
         throw BleDeviceSessionException(
           'No candidate profile has compatible GATT structure',
           reason: _structuralFailureReason(validations),
@@ -145,12 +156,22 @@ class BleDeviceSession {
           .where((profile) => _resolver.validateIdentity(profile, values))
           .toList(growable: false);
       if (identityMatches.isEmpty) {
+        AppLogger().warning(
+          '[BleDeviceSession:${_discoveredDevice.device.id}] rejected '
+          'candidate profiles by identity value: '
+          '${structural.map((profile) => profile.id).join(', ')}, '
+          'read=${values.entries.map(_describeIdentityValue).join('; ')}',
+        );
         throw const BleDeviceSessionException(
           'No candidate profile passed identity verification',
           reason: BleDeviceSessionFailureReason.identityMismatch,
         );
       }
       if (identityMatches.length > 1) {
+        AppLogger().warning(
+          '[BleDeviceSession:${_discoveredDevice.device.id}] ambiguous '
+          'confirmed profiles: ${identityMatches.map((profile) => profile.id).join(', ')}',
+        );
         throw const BleDeviceSessionException(
           'Multiple candidate profiles passed identity verification',
           reason: BleDeviceSessionFailureReason.ambiguousProfile,
@@ -168,6 +189,10 @@ class BleDeviceSession {
         );
       }
       _confirmedProfile = profile;
+      AppLogger().info(
+        '[BleDeviceSession:${_discoveredDevice.device.id}] confirmed profile '
+        '${profile.id}',
+      );
       _transition(BleDeviceSessionState.ready);
       return profile;
     } catch (error) {
@@ -213,6 +238,10 @@ class BleDeviceSession {
           ),
         );
       } catch (_) {
+        AppLogger().warning(
+          '[BleDeviceSession:${_discoveredDevice.device.id}] could not read '
+          'identity characteristic ${fact.serviceUuid}/${fact.characteristicUuid}',
+        );
         throw const BleDeviceSessionException(
           'Could not read an identity characteristic',
           reason: BleDeviceSessionFailureReason.identityReadFailed,
@@ -223,6 +252,17 @@ class BleDeviceSession {
   }
 
   Future<void> close() => _cleanup(failed: false);
+
+  static String _describeCharacteristic(BleGattCharacteristicFact fact) =>
+      '${fact.serviceUuid}/${fact.characteristicUuid}'
+      '[${fact.access.map((access) => access.name).join(',')}]';
+
+  static String _describeValidation(BleGattValidationResult validation) =>
+      '${validation.profile.id}: '
+      '${validation.failureReasons.isEmpty ? 'compatible' : validation.failureReasons.join(', ')}';
+
+  static String _describeIdentityValue(MapEntry<String, List<int>> entry) =>
+      '${entry.key}=${entry.value.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
 
   BleDeviceSessionFailureReason _structuralFailureReason(
     Iterable<BleGattValidationResult> validations,

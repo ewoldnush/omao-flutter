@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' show Tristate;
 
 import 'package:dio/dio.dart';
@@ -7,7 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
@@ -301,7 +301,7 @@ class _CrossSurfaceHarness {
       database.db.userDao,
     );
     arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     resources.own(arbitrator, (arbitrator) => arbitrator.dispose());
@@ -527,12 +527,12 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   Stream<BleConnectionState> get connectionStateStream => _states.stream;
 
   @override
-  Future<bool> writePayload(
-    Uint8List payload, {
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async {
     payloads.add(
-      payload
+      output.payload
           .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())
           .join(),
     );

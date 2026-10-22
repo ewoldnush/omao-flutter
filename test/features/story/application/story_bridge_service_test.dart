@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
@@ -30,7 +30,7 @@ void main() {
     final messages = StreamController<UnityMessage>();
     final manager = _FakeBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     arbitrator.activateSessionOutput();
@@ -64,7 +64,7 @@ void main() {
     final messages = StreamController<UnityMessage>();
     final manager = _FakeBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     arbitrator.activateSessionOutput();
@@ -118,7 +118,7 @@ void main() {
     final messages = StreamController<UnityMessage>();
     final manager = _FakeBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     arbitrator.activateSessionOutput();
@@ -825,7 +825,7 @@ class _StoryHarness {
        manager = _FakeBleConnectionManager(),
        messages = StreamController<UnityMessage>() {
     arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     arbitrator.activateSessionOutput();

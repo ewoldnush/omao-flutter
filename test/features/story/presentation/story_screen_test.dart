@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
@@ -39,7 +39,7 @@ void main() {
       final unityBridge = _FakeUnityBridge();
       final manager = _FakeBleConnectionManager();
       final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       );
       var showStoryMenuCalls = 0;
@@ -112,7 +112,7 @@ void main() {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     final lifecycle = SessionLifecycle()..beginSession('story-user');
@@ -180,7 +180,7 @@ void main() {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     final lifecycle = SessionLifecycle()..beginSession('story-user');
@@ -248,7 +248,7 @@ void main() {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
     final arbitrator = BleSignalArbitrator(
-      BleSignalSender(manager, BleDeviceProtocol()),
+      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     var exitCalls = 0;
@@ -387,7 +387,7 @@ void main() {
       final unityBridge = _FakeUnityBridge();
       final manager = _FakeBleConnectionManager();
       final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       );
       final lifecycle = SessionLifecycle()..beginSession('story-user');
@@ -507,7 +507,7 @@ void main() {
       final unityBridge = UnityBridge();
       final manager = _FakeBleConnectionManager();
       final arbitrator = BleSignalArbitrator(
-        BleSignalSender(manager, BleDeviceProtocol()),
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
         manager,
       );
       final lifecycle = SessionLifecycle()..beginSession('story-user');

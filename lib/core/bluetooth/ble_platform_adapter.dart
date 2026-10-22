@@ -64,8 +64,11 @@ class BlePlatformCharacteristicProperties {
     required this.writeWithoutResponse,
     required this.read,
     required this.notify,
+    this.write = false,
   });
 
+  /// Whether the characteristic supports a write with response.
+  final bool write;
   final bool writeWithoutResponse;
   final bool read;
   final bool notify;
@@ -183,6 +186,7 @@ class _FlutterBluePlusPlatformCharacteristic
   BlePlatformCharacteristicProperties get properties {
     final properties = _characteristic.properties;
     return BlePlatformCharacteristicProperties(
+      write: properties.write,
       writeWithoutResponse: properties.writeWithoutResponse,
       read: properties.read,
       notify: properties.notify,

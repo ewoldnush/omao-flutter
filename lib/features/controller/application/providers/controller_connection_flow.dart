@@ -128,6 +128,7 @@ class ControllerConnectionFlowController
   StreamSubscription<Map<String, dynamic>>? _deviceInfoSub;
   StreamSubscription<SessionSnapshot>? _sessionSub;
   SessionLease? _connectionSessionLease;
+  String? _activeLogicalDeviceId;
   Timer? _firstDeviceWindowTimer;
   Timer? _timeoutTimer;
 
@@ -191,7 +192,7 @@ class ControllerConnectionFlowController
   }) async {
     final lease = _activeSessionLease;
     if (lease == null) return;
-    final manager = ref.read(bleConnectionManagerProvider);
+    final registry = ref.read(bleConnectionRegistryProvider);
 
     await _stopScanInternal(
       clearDevices: true,
@@ -230,7 +231,7 @@ class ControllerConnectionFlowController
       );
     });
 
-    _scanSub = manager
+    _scanSub = registry
         .discoverDevices(BleScanRequest(timeout: timeout))
         .listen(
           (devices) {
@@ -294,9 +295,11 @@ class ControllerConnectionFlowController
     }
 
     final manager = ref.read(bleConnectionManagerProvider);
+    final registry = ref.read(bleConnectionRegistryProvider);
     await _stopScanInternal(
       clearDevices: false,
       stopManagerScan: true,
+      preserveDiscoveryCandidates: true,
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
@@ -317,7 +320,7 @@ class ControllerConnectionFlowController
         .register(lease, label: 'ble-connect');
 
     try {
-      final result = await manager.connectCandidate(
+      final result = await registry.connectCandidate(
         candidate,
         const BleConnectionRequest(
           reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
@@ -338,7 +341,9 @@ class ControllerConnectionFlowController
         );
         return;
       }
-      final connectedDevice = (result as BleConnectionSucceeded).device;
+      final success = result as BleConnectionSucceeded;
+      final connectedDevice = success.device;
+      _activeLogicalDeviceId = success.logicalDeviceId;
 
       final repository = ref.read(controllerRepositoryProvider);
       await repository.saveDeviceBinding(
@@ -388,6 +393,7 @@ class ControllerConnectionFlowController
 
   Future<void> disconnect() async {
     final manager = ref.read(bleConnectionManagerProvider);
+    final registry = ref.read(bleConnectionRegistryProvider);
     // requestDisconnect synchronously invalidates the user connection intent
     // before it starts the asynchronous physical disconnect. Do this before
     // awaiting stopScan: a platform link-loss event during scan shutdown must
@@ -398,15 +404,20 @@ class ControllerConnectionFlowController
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
-    final disconnectFuture = manager.requestDisconnect();
+    final logicalDeviceId = _activeLogicalDeviceId;
+    final disconnectFuture =
+        logicalDeviceId == null
+            ? manager.requestDisconnect()
+            : registry.requestDisconnect(logicalDeviceId);
 
     try {
       await localScanCleanup;
-      await manager.stopDiscovery();
+      await registry.stopDiscovery();
     } finally {
       // Even if scan shutdown fails, wait for the physical disconnect that
       // was already initiated above.
       await disconnectFuture;
+      _activeLogicalDeviceId = null;
     }
   }
 
@@ -475,6 +486,7 @@ class ControllerConnectionFlowController
 
   Future<void> _stopForSessionTermination() {
     _connectionSessionLease = null;
+    _activeLogicalDeviceId = null;
     // Do not leave a connected/searching UI visible while the platform scan
     // call is still awaiting. The lifecycle gate is already closed here.
     state = state.copyWith(
@@ -506,7 +518,7 @@ class ControllerConnectionFlowController
     _timeoutTimer = null;
     _scanSub?.cancel();
     _scanSub = null;
-    unawaited(ref.read(bleConnectionManagerProvider).stopDiscovery());
+    unawaited(ref.read(bleConnectionRegistryProvider).stopDiscovery());
 
     state = state.copyWith(
       devices: devices,
@@ -605,6 +617,7 @@ class ControllerConnectionFlowController
   Future<void> _stopScanInternal({
     required bool clearDevices,
     required bool stopManagerScan,
+    bool preserveDiscoveryCandidates = false,
     required bool clearPendingSingleDevice,
     DeviceConnectionStatus? nextStatus,
   }) async {
@@ -616,7 +629,9 @@ class ControllerConnectionFlowController
     _timeoutTimer = null;
 
     if (stopManagerScan) {
-      await ref.read(bleConnectionManagerProvider).stopDiscovery();
+      await ref
+          .read(bleConnectionRegistryProvider)
+          .stopDiscovery(clearCandidates: !preserveDiscoveryCandidates);
     }
 
     state = state.copyWith(
@@ -638,10 +653,15 @@ String _connectionFailureMessage(BleConnectionFailureReason reason) =>
       BleConnectionFailureReason.candidateUnavailable => '设备已离开扫描范围，请重新搜索',
       BleConnectionFailureReason.incompatibleDevice ||
       BleConnectionFailureReason.identityVerificationFailed ||
+      BleConnectionFailureReason.identityResolutionFailed ||
       BleConnectionFailureReason.ambiguousProfile => '设备识别失败，请重新搜索',
+      BleConnectionFailureReason.profileConnectionLimitReached =>
+        '该类型设备已连接，请先断开当前设备',
       BleConnectionFailureReason.cancelled => '连接已取消',
       BleConnectionFailureReason.linkFailed ||
       BleConnectionFailureReason.gattDiscoveryFailed ||
+      BleConnectionFailureReason.routerRegistrationFailed ||
+      BleConnectionFailureReason.logicalDeviceAlreadyManaged ||
       BleConnectionFailureReason.operationFailed => '连接失败，请重试',
     };
 

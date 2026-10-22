@@ -37,7 +37,8 @@ class BleGattSession {
       for (final characteristic in service.characteristics) {
         final access = <BleGattAccess>{
           if (characteristic.properties.read) BleGattAccess.read,
-          if (characteristic.properties.writeWithoutResponse)
+          if (characteristic.properties.write ||
+              characteristic.properties.writeWithoutResponse)
             BleGattAccess.write,
           if (characteristic.properties.notify) BleGattAccess.notify,
         };
