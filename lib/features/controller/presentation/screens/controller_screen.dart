@@ -30,7 +30,7 @@ import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../resonance/application/providers/signal_providers.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
-import '../../domain/models/favorite_slot.dart';
+import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/models/waveform.dart';
 import '../widgets/android_overlay_permission_sheet.dart';
 import '../widgets/controller_background_control_card.dart';
@@ -502,28 +502,12 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
 
   Widget _buildWaveformReadContent(bool isConnected) {
     final uiState = ref.watch(controllerStateNotifierProvider);
-    final favoriteSlotsAsync = ref.watch(favoriteSlotsProvider);
-    final waveformsAsync = ref.watch(waveformsProvider);
-    return favoriteSlotsAsync.when(
-      data:
-          (slots) => waveformsAsync.when(
-            data: (waveforms) {
-              _clearWaveformReadFailureRecoveryAfterSuccess();
-              return _buildControlContent(
-                slots,
-                waveforms,
-                uiState,
-                isConnected,
-              );
-            },
-            loading: () => const Center(),
-            error:
-                (error, _) => _buildWaveformLoadFailure(
-                  onRetry: _retryWaveformReads,
-                  retryLabel: '重新加载',
-                  showReset: _hasRetriedWaveformRead,
-                ),
-          ),
+    final candidatesAsync = ref.watch(controllerPresetCandidatesProvider);
+    return candidatesAsync.when(
+      data: (candidates) {
+        _clearWaveformReadFailureRecoveryAfterSuccess();
+        return _buildControlContent(candidates, uiState, isConnected);
+      },
       loading: () => const Center(),
       error:
           (error, _) => _buildWaveformLoadFailure(
@@ -559,7 +543,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   void _refreshWaveformReads() {
     ref
       ..invalidate(waveformsProvider)
-      ..invalidate(favoriteSlotsProvider);
+      ..invalidate(favoriteSlotsProvider)
+      ..invalidate(controllerPresetCandidatesProvider);
   }
 
   /// Re-runs catalog initialization after an initialization failure. The
@@ -579,7 +564,8 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     ref
       ..invalidate(controllerCatalogInitializationProvider)
       ..invalidate(waveformsProvider)
-      ..invalidate(favoriteSlotsProvider);
+      ..invalidate(favoriteSlotsProvider)
+      ..invalidate(controllerPresetCandidatesProvider);
   }
 
   Future<void> _restoreWaveformConfiguration() async {
@@ -721,8 +707,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   }
 
   Widget _buildControlContent(
-    List<FavoriteSlot> slots,
-    List<Waveform> waveforms,
+    ControllerPresetCandidates candidates,
     ControllerUiState uiState,
     bool isConnected,
   ) {
@@ -731,24 +716,18 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     final strengthEnabled = isConnected && !isStoryControl;
     final strengthDisabledHint = isStoryControl ? '剧情进行中，暂不可调整设备控制' : '请先连接设备';
     final swingPages = _buildWaveformPages(
-      WaveformChannel.swing,
-      slots,
-      waveforms,
+      candidates.resolvedForChannel(WaveformChannel.swing),
     );
     final vibrationPages = _buildWaveformPages(
-      WaveformChannel.vibration,
-      slots,
-      waveforms,
+      candidates.resolvedForChannel(WaveformChannel.vibration),
     );
     final swingSelection = _resolveSelection(
-      channel: WaveformChannel.swing,
       selectedWaveform: uiState.selectedSwingWaveform,
-      slots: slots,
+      presets: candidates.resolvedForChannel(WaveformChannel.swing),
     );
     final vibrationSelection = _resolveSelection(
-      channel: WaveformChannel.vibration,
       selectedWaveform: uiState.selectedVibrationWaveform,
-      slots: slots,
+      presets: candidates.resolvedForChannel(WaveformChannel.vibration),
     );
 
     return Stack(
@@ -788,8 +767,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                               channel: WaveformChannel.swing,
                               pageIndex: pageIndex,
                               itemIndex: itemIndex,
-                              slots: slots,
-                              waveforms: waveforms,
+                              presets: candidates.resolvedForChannel(
+                                WaveformChannel.swing,
+                              ),
                             ),
                         onStrengthChanged:
                             (index) => _setPresetSwingIntensity(
@@ -826,8 +806,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                               channel: WaveformChannel.vibration,
                               pageIndex: pageIndex,
                               itemIndex: itemIndex,
-                              slots: slots,
-                              waveforms: waveforms,
+                              presets: candidates.resolvedForChannel(
+                                WaveformChannel.vibration,
+                              ),
                             ),
                         onStrengthChanged:
                             (index) => _setPresetVibrationIntensity(
@@ -1023,105 +1004,72 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     required WaveformChannel channel,
     required int pageIndex,
     required int itemIndex,
-    required List<FavoriteSlot> slots,
-    required List<Waveform> waveforms,
+    required List<ResolvedFavoriteSlotPreset> presets,
   }) {
-    final selectedSlot = _findSlot(
-      channel: channel,
-      pageIndex: pageIndex,
-      itemIndex: itemIndex,
-      slots: slots,
-    );
+    final selectedPreset =
+        presets
+            .where(
+              (preset) =>
+                  preset.slot.page == pageIndex &&
+                  preset.slot.index == itemIndex,
+            )
+            .firstOrNull;
     AppLogger().debug(
       'ControllerScreen: select waveform '
       'channel=${channel.name} pageIndex=$pageIndex itemIndex=$itemIndex',
     );
-    if (selectedSlot == null) {
-      return;
-    }
-
-    final waveform = _findWaveform(selectedSlot.waveformId, waveforms);
-    if (waveform == null || waveform.name.trim().isEmpty) {
+    if (selectedPreset == null) {
       return;
     }
 
     final notifier = ref.read(controllerStateNotifierProvider.notifier);
     if (channel == WaveformChannel.swing) {
-      notifier.selectSwingWaveform(waveform);
+      notifier.selectSwingWaveform(selectedPreset.waveform);
       return;
     }
-    notifier.selectVibrationWaveform(waveform);
+    notifier.selectVibrationWaveform(selectedPreset.waveform);
   }
 
   List<List<ControllerWaveformItemData>> _buildWaveformPages(
-    WaveformChannel channel,
-    List<FavoriteSlot> slots,
-    List<Waveform> waveforms,
+    List<ResolvedFavoriteSlotPreset> presets,
   ) {
     return List.generate(3, (pageIndex) {
-      final pageSlots =
-          slots
-              .where(
-                (slot) => slot.channel == channel && slot.page == pageIndex,
-              )
-              .toList()
-            ..sort((a, b) => a.index.compareTo(b.index));
-      final slotByIndex = {for (final slot in pageSlots) slot.index: slot};
+      final slotByIndex = {
+        for (final preset in presets)
+          if (preset.slot.page == pageIndex) preset.slot.index: preset,
+      };
 
       return List.generate(4, (itemIndex) {
-        final slot = slotByIndex[itemIndex];
-        if (slot == null) {
+        final preset = slotByIndex[itemIndex];
+        if (preset == null) {
           return const ControllerWaveformItemData(name: '', isEmpty: true);
         }
-
-        final waveform = _findWaveform(slot.waveformId, waveforms);
-        final name = waveform?.name.trim() ?? '';
-        return ControllerWaveformItemData(name: name, isEmpty: name.isEmpty);
+        return ControllerWaveformItemData(
+          name: preset.waveform.name.trim(),
+          isEmpty: false,
+        );
       });
     });
   }
 
   _WaveformSelection _resolveSelection({
-    required WaveformChannel channel,
     required Waveform? selectedWaveform,
-    required List<FavoriteSlot> slots,
+    required List<ResolvedFavoriteSlotPreset> presets,
   }) {
     if (selectedWaveform == null) {
       return const _WaveformSelection(pageIndex: 0, itemIndex: 0);
     }
 
-    for (final slot in slots) {
-      if (slot.channel == channel && slot.waveformId == selectedWaveform.id) {
-        return _WaveformSelection(pageIndex: slot.page, itemIndex: slot.index);
+    for (final preset in presets) {
+      if (preset.waveform.id == selectedWaveform.id) {
+        return _WaveformSelection(
+          pageIndex: preset.slot.page,
+          itemIndex: preset.slot.index,
+        );
       }
     }
 
     return const _WaveformSelection(pageIndex: 0, itemIndex: 0);
-  }
-
-  FavoriteSlot? _findSlot({
-    required WaveformChannel channel,
-    required int pageIndex,
-    required int itemIndex,
-    required List<FavoriteSlot> slots,
-  }) {
-    for (final slot in slots) {
-      if (slot.channel == channel &&
-          slot.page == pageIndex &&
-          slot.index == itemIndex) {
-        return slot;
-      }
-    }
-    return null;
-  }
-
-  Waveform? _findWaveform(int waveformId, List<Waveform> waveforms) {
-    for (final waveform in waveforms) {
-      if (waveform.id == waveformId) {
-        return waveform;
-      }
-    }
-    return null;
   }
 
   int _strengthIndexFromValue(int value) {

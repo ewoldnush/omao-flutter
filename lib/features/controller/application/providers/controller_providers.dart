@@ -31,8 +31,10 @@ import '../services/controller_catalog_initialization_coordinator.dart';
 import '../services/controller_configuration_reset_coordinator.dart';
 import '../services/controller_configuration_repair_coordinator.dart';
 import '../models/controller_catalog_initialization_result.dart';
+import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/services/official_catalog_authority_resolver.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
+import '../../domain/services/favorite_slot_preset_resolver.dart';
 part 'controller_providers.g.dart';
 
 @riverpod
@@ -548,6 +550,23 @@ Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
       .getFavoriteSlotsByChannel(channel);
 }
 
+/// The one read-model used by every surface that lets a user select a
+/// controller preset. Its dependencies already wait for catalog initialization
+/// and refresh after committed configuration changes.
+final controllerPresetCandidatesProvider =
+    FutureProvider<ControllerPresetCandidates>((ref) async {
+      final initialization = await ref.watch(
+        controllerCatalogInitializationProvider.future,
+      );
+      _requireSuccessfulCatalogInitialization(initialization);
+      final waveforms = await ref.watch(waveformsProvider.future);
+      final slots = await ref.watch(favoriteSlotsProvider.future);
+      return const FavoriteSlotPresetResolver().resolve(
+        waveforms: waveforms,
+        slots: slots,
+      );
+    });
+
 void _requireSuccessfulCatalogInitialization(
   ControllerCatalogInitializationResult result,
 ) {
@@ -602,12 +621,8 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       }
     });
 
-    ref.listen<AsyncValue<List<domain.FavoriteSlot>>>(
-      favoriteSlotsProvider,
-      (_, __) => _syncDefaultSelections(),
-    );
-    ref.listen<AsyncValue<List<Waveform>>>(
-      waveformsProvider,
+    ref.listen<AsyncValue<ControllerPresetCandidates>>(
+      controllerPresetCandidatesProvider,
       (_, __) => _syncDefaultSelections(),
     );
 
@@ -617,23 +632,20 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   }
 
   void _syncDefaultSelections() {
-    final slots = ref.read(favoriteSlotsProvider).valueOrNull;
-    final allWaveforms = ref.read(waveformsProvider).valueOrNull;
-    if (slots == null || allWaveforms == null) {
+    final candidates = ref.read(controllerPresetCandidatesProvider).valueOrNull;
+    if (candidates == null) {
       return;
     }
 
     final nextSwingWaveform = _resolveCurrentOrDefaultWaveform(
       channel: WaveformChannel.swing,
       currentWaveform: state.selectedSwingWaveform,
-      slots: slots,
-      waveforms: allWaveforms,
+      candidates: candidates.swing,
     );
     final nextVibrationWaveform = _resolveCurrentOrDefaultWaveform(
       channel: WaveformChannel.vibration,
       currentWaveform: state.selectedVibrationWaveform,
-      slots: slots,
-      waveforms: allWaveforms,
+      candidates: candidates.vibration,
     );
 
     final shouldClearIntensities =
@@ -667,66 +679,23 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   Waveform? _resolveCurrentOrDefaultWaveform({
     required WaveformChannel channel,
     required Waveform? currentWaveform,
-    required List<domain.FavoriteSlot> slots,
-    required List<Waveform> waveforms,
+    required List<Waveform> candidates,
   }) {
     if (currentWaveform != null) {
-      final stillExists = slots.any(
-        (slot) =>
-            slot.channel == channel && slot.waveformId == currentWaveform.id,
-      );
       final currentInChannel =
-          waveforms
+          candidates
               .where(
                 (waveform) =>
                     waveform.id == currentWaveform.id &&
-                    waveform.channel == channel &&
-                    waveform.name.trim().isNotEmpty,
+                    waveform.channel == channel,
               )
               .firstOrNull;
-      if (stillExists && currentInChannel != null) {
+      if (currentInChannel != null) {
         return currentInChannel;
       }
     }
 
-    return _findDefaultWaveform(
-      channel: channel,
-      slots: slots,
-      waveforms: waveforms,
-    );
-  }
-
-  Waveform? _findDefaultWaveform({
-    required WaveformChannel channel,
-    required List<domain.FavoriteSlot> slots,
-    required List<Waveform> waveforms,
-  }) {
-    final channelSlots =
-        slots.where((slot) => slot.channel == channel).toList()..sort((a, b) {
-          final pageComparison = a.page.compareTo(b.page);
-          return pageComparison != 0
-              ? pageComparison
-              : a.index.compareTo(b.index);
-        });
-    if (channelSlots.isEmpty) {
-      return null;
-    }
-
-    for (final slot in channelSlots) {
-      final waveform =
-          waveforms
-              .where(
-                (waveform) =>
-                    waveform.id == slot.waveformId &&
-                    waveform.channel == channel &&
-                    waveform.name.trim().isNotEmpty,
-              )
-              .firstOrNull;
-      if (waveform != null) {
-        return waveform;
-      }
-    }
-    return null;
+    return candidates.firstOrNull;
   }
 
   void selectPage(int page) {
@@ -755,6 +724,58 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       lastSelectedPage: state.selectedPage,
     );
     _updatePlayer();
+  }
+
+  /// Atomically applies the two presets chosen by a surface outside the
+  /// controller feature (currently the Resonance preset sheet).
+  ///
+  /// The input is deliberately treated as an intent, not as trusted waveform
+  /// data. The final pair must still be present in the current shared
+  /// candidate read-model. This prevents a sheet kept open across a catalog
+  /// refresh from restoring a removed, cross-channel, or otherwise invalid
+  /// waveform into controller playback state.
+  ControllerPresetSelectionApplyResult applyPresetSelection({
+    required Waveform? swing,
+    required Waveform? vibration,
+  }) {
+    final candidates = ref.read(controllerPresetCandidatesProvider).valueOrNull;
+    if (candidates == null) {
+      return ControllerPresetSelectionApplyResult.candidatesUnavailable;
+    }
+
+    final resolvedSwing = _resolveCandidateSelection(
+      requested: swing,
+      candidates: candidates.swing,
+    );
+    final resolvedVibration = _resolveCandidateSelection(
+      requested: vibration,
+      candidates: candidates.vibration,
+    );
+    if (resolvedSwing == null || resolvedVibration == null) {
+      return ControllerPresetSelectionApplyResult.invalidSelection;
+    }
+
+    state = state.copyWith(
+      selectedSwingWaveform: resolvedSwing,
+      selectedVibrationWaveform: resolvedVibration,
+      lastSelectedPage: state.selectedPage,
+    );
+    _updatePlayer();
+    return ControllerPresetSelectionApplyResult.applied;
+  }
+
+  Waveform? _resolveCandidateSelection({
+    required Waveform? requested,
+    required List<Waveform> candidates,
+  }) {
+    if (requested == null) return null;
+    return candidates
+        .where(
+          (candidate) =>
+              candidate.id == requested.id &&
+              candidate.channel == requested.channel,
+        )
+        .firstOrNull;
   }
 
   void setSwingIntensity(int value) {
@@ -827,6 +848,16 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
           ),
     );
   }
+}
+
+/// Result of a cross-surface preset selection submission.
+///
+/// The selection is local controller/playback state only. It never writes
+/// waveform configuration, outbox data, or a read-refresh revision.
+enum ControllerPresetSelectionApplyResult {
+  applied,
+  candidatesUnavailable,
+  invalidSelection,
 }
 
 class ControllerUiState {

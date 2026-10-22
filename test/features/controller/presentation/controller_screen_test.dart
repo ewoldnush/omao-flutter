@@ -313,9 +313,12 @@ void main() {
       var waveformReads = 0;
       const waveform = Waveform(
         id: 401,
+        waveformKey: 'custom:401',
         name: '重试后显示的摇摆波形',
         channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       final container = resources.providerContainer(
         overrides: [
@@ -530,9 +533,12 @@ void main() {
       var slotReads = 0;
       const waveform = Waveform(
         id: 402,
+        waveformKey: 'custom:402',
         name: '槽位重试后显示的摇摆波形',
         channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       final fixture = _createControllerScreenFixture(
         resources,
@@ -936,9 +942,12 @@ void main() {
       var waveformReads = 0;
       const waveform = Waveform(
         id: 801,
+        waveformKey: 'official:801',
         name: '已提交波形',
         channel: WaveformChannel.swing,
+        officialKey: 'official:801',
         isBuiltIn: true,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       final fixture = _createControllerScreenFixture(
         resources,
@@ -1365,15 +1374,21 @@ void main() {
 
       const swing = Waveform(
         id: 101,
+        waveformKey: 'custom:101',
         name: '第3页摇摆已选波形',
         channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       const vibration = Waveform(
         id: 202,
+        waveformKey: 'custom:202',
         name: '第3页震动已选波形',
         channel: WaveformChannel.vibration,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       const slots = [
         FavoriteSlot(

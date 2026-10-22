@@ -160,7 +160,18 @@
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
+| `controller.preset-resolver.orders-candidates-by-favorite-slot` | 预设候选必须按同频道常用槽的页码、位置顺序输出，而不是按名称、波形 ID 或更新时间排序。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_preset_resolver_test.dart` |
+| `controller.preset-resolver.empty-input-yields-empty-channels` | 空波形和空槽位输入必须稳定返回两个空频道候选；空候选不得被解析器误表示为读取失败或跨频道数据。 | Domain | ✅ | 同上 |
+| `controller.preset-resolver.preserves-slot-waveform-pairs-for-official-and-custom` | 合法 official 与 custom 均可作为预设；official 保留 Authority 的非零首帧时序语义，且每项输出必须保持排序后的原始槽位位置与对应波形成对关系，供控制器页面渲染。 | Domain | ✅ | 同上 |
+| `controller.preset-resolver.keeps-channels-independent` | 摇摆、震动槽位只能解析同频道波形，两个候选集合独立。 | Domain | ✅ | 同上 |
+| `controller.preset-resolver.ignores-missing-cross-channel-and-blank-name-references` | 缺失引用、跨频道引用和空名称历史行不得作为可播放预设暴露。 | Domain | ✅ | 同上 |
+| `controller.preset-resolver.ignores-content-invalid-and-duplicate-references` | 内容非法或重复引用的历史槽位不得生成重复/不可播放候选。 | Domain | ✅ | 同上 |
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
 | `controller.favorite-slot.defaults-select-one-waveform-per-channel` | 常用配置加载后，摇摆与震动各自默认选中第一个有效槽位波形；每个频道状态只保留一个当前选中项 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.preset-selection.shared-submission-applies-current-candidate-pair` | 共鸣等外部页面通过控制器共享入口提交一对当前候选时，两个频道原子更新为当前候选 | Provider + fake BLE | ✅ | 同上 |
+| `controller.preset-selection.shared-submission-rejects-stale-pair-atomically` | 弹窗打开后候选已失效时，共享入口拒绝整对提交，既有两频道选择不得部分覆盖 | Provider + fake BLE | ✅ | 同上 |
 | `controller.screen.waveform-read-failure.first-failure-offers-read-retry` | 波形首次读取发生未降级异常时，控制器页保留连接卡并仅提供“重新加载”；成功重读后恢复预设卡片，不显示重置。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.screen.waveform-read-failure.persistent-failure-offers-confirmed-reset` | 波形重新加载后仍失败时，才显示“重置控制器配置”；入口必须复用现有二次确认对话框，取消不得调用重置协调器。 | Widget + Provider override + `SessionLifecycle` | ✅ | 同上 |
 | `controller.screen.favorite-slot-read-failure.first-failure-recovers-with-read-retry` | 常用槽位首次读取失败时只显示重新加载；重读成功后展示对应波形且不显示重置入口。 | Widget + Provider override | ✅ | 同上 |

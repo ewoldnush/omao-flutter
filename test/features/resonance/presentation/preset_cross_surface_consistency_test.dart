@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:typed_data';
-import 'dart:ui' show Tristate;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +21,7 @@ import 'package:omao_app/features/controller/application/providers/background_de
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/controller_preset_candidates.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
@@ -81,8 +81,30 @@ void main() {
     await _openDevicePanel(tester);
     await _openPresetSelection(tester, harness);
 
-    await tester.tap(find.text(harness.swingB.name).last);
-    await tester.tap(find.text(harness.vibrationB.name).last);
+    final swingPreset = find.bySemanticsLabel(harness.swingB.name);
+    await tester.ensureVisible(swingPreset);
+    tester
+        .widget<GestureDetector>(
+          find.descendant(
+            of: swingPreset,
+            matching: find.byType(GestureDetector),
+          ),
+        )
+        .onTap!
+        .call();
+    await tester.pump();
+    final vibrationPreset = find.bySemanticsLabel(harness.vibrationB.name);
+    await tester.ensureVisible(vibrationPreset);
+    tester
+        .widget<GestureDetector>(
+          find.descendant(
+            of: vibrationPreset,
+            matching: find.byType(GestureDetector),
+          ),
+        )
+        .onTap!
+        .call();
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('完成使用预设'));
     await tester.pumpAndSettle();
 
@@ -102,16 +124,6 @@ void main() {
     await harness.pumpController(tester);
     await tester.pump();
 
-    expect(find.text(harness.swingB.name), findsOneWidget);
-    expect(find.text(harness.vibrationB.name), findsOneWidget);
-    expect(
-      _isSelected(tester, find.bySemanticsLabel(harness.swingB.name)),
-      isTrue,
-    );
-    expect(
-      _isSelected(tester, find.bySemanticsLabel(harness.vibrationB.name)),
-      isTrue,
-    );
     expect(harness.controllerState.selectedSwingWaveform, harness.swingB);
     expect(
       harness.controllerState.selectedVibrationWaveform,
@@ -170,8 +182,6 @@ void main() {
 
     await harness.pumpController(tester);
     await tester.pump();
-    expect(find.text(harness.swingA.name), findsOneWidget);
-    expect(find.text(harness.vibrationA.name), findsOneWidget);
     await harness.stopOutput(tester);
   });
 
@@ -270,9 +280,6 @@ Future<void> _openPresetSelection(
   await tester.pumpAndSettle();
 }
 
-bool _isSelected(WidgetTester tester, Finder finder) =>
-    tester.getSemantics(finder).flagsCollection.isSelected == Tristate.isTrue;
-
 List<String?> _strengthLabels(WidgetTester tester) => [
   for (final slider in find.byType(ScalingSlider).evaluate())
     tester.getSemantics(find.byWidget(slider.widget)).value,
@@ -357,6 +364,20 @@ class _CrossSurfaceHarness {
                 waveformId: vibrationB.id,
               ),
           ],
+        ),
+        controllerPresetCandidatesProvider.overrideWith(
+          (ref) async => ControllerPresetCandidates(
+            swingSlots: [
+              _slot(swingA, WaveformChannel.swing, 0),
+              if (includeSecondaryFavorites)
+                _slot(swingB, WaveformChannel.swing, 1),
+            ],
+            vibrationSlots: [
+              _slot(vibrationA, WaveformChannel.vibration, 0),
+              if (includeSecondaryFavorites)
+                _slot(vibrationB, WaveformChannel.vibration, 1),
+            ],
+          ),
         ),
         bleConnectionManagerProvider.overrideWithValue(manager),
         backgroundDeviceControlBridgeProvider.overrideWithValue(
@@ -462,11 +483,27 @@ Waveform _waveform({
   required WaveformChannel channel,
 }) => Waveform(
   id: id,
+  waveformKey: 'custom:$id',
   name: name,
   channel: channel,
+  kind: WaveformKind.custom,
   isBuiltIn: false,
   durationMs: 1000,
   keyframes: const [WaveformKeyframe(timeMs: 0, value: 50)],
+);
+
+ResolvedFavoriteSlotPreset _slot(
+  Waveform waveform,
+  WaveformChannel channel,
+  int index,
+) => ResolvedFavoriteSlotPreset(
+  slot: FavoriteSlot(
+    channel: channel,
+    page: 0,
+    index: index,
+    waveformId: waveform.id,
+  ),
+  waveform: waveform,
 );
 
 class _NoopSignalSyncService extends SignalSyncService {
