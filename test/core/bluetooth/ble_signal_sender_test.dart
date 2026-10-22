@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
@@ -16,7 +15,7 @@ void main() {
     final transport = _FakeTransport();
     final writeGate = Completer<bool>();
     transport.onWrite = (_, {required isSafetyStop}) => writeGate.future;
-    final sender = BleSignalSender(transport, BleDeviceProtocol());
+    final sender = _legacyProfileSender(transport);
     sender.activateSessionOutput();
 
     sender.updateSignal(
@@ -34,7 +33,7 @@ void main() {
     'idle sender stops only after the safety payload really succeeds',
     () async {
       final transport = _FakeTransport()..results.addAll([false, true]);
-      final sender = BleSignalSender(transport, BleDeviceProtocol());
+      final sender = _legacyProfileSender(transport);
       sender.activateSessionOutput();
 
       sender.updateSignal(
@@ -56,7 +55,7 @@ void main() {
           ..onWrite =
               (_, {required isSafetyStop}) =>
                   Future<bool>.error(const GattCommandCancelled());
-    final sender = BleSignalSender(transport, BleDeviceProtocol());
+    final sender = _legacyProfileSender(transport);
     sender.activateSessionOutput();
     addTearDown(sender.stop);
 
@@ -74,7 +73,7 @@ void main() {
         _FakeTransport()
           ..isConnected = false
           ..hasActiveLink = false;
-    final sender = BleSignalSender(transport, BleDeviceProtocol());
+    final sender = _legacyProfileSender(transport);
     sender.activateSessionOutput();
     addTearDown(sender.stop);
 
@@ -101,7 +100,7 @@ void main() {
         _FakeTransport()
           ..isConnected = false
           ..hasActiveLink = false;
-    final sender = BleSignalSender(transport, BleDeviceProtocol());
+    final sender = _legacyProfileSender(transport);
     sender.activateSessionOutput();
     addTearDown(sender.stop);
 
@@ -121,7 +120,7 @@ void main() {
       if (transport.writeCount == 1) return firstWrite.future;
       return Future<bool>.value(true);
     };
-    final sender = BleSignalSender(transport, BleDeviceProtocol());
+    final sender = _legacyProfileSender(transport);
     sender.activateSessionOutput();
     addTearDown(sender.stop);
 
@@ -148,7 +147,7 @@ void main() {
     'session-termination-sends-one-safety-packet-and-rejects-late-output',
     () async {
       final transport = _FakeTransport();
-      final sender = BleSignalSender(transport, BleDeviceProtocol());
+      final sender = _legacyProfileSender(transport);
       sender.activateSessionOutput();
       addTearDown(sender.stop);
 
@@ -173,7 +172,7 @@ void main() {
     'anonymous-session-rejects-normal-output-until-explicitly-activated',
     () {
       final transport = _FakeTransport();
-      final sender = BleSignalSender(transport, BleDeviceProtocol());
+      final sender = _legacyProfileSender(transport);
       addTearDown(sender.stop);
 
       sender.updateSignal(
@@ -189,7 +188,7 @@ void main() {
         const BleSignal(swing: 60, vibration: 40, source: SignalSource.preset),
       );
 
-      expect(sender.currentSignal?.swing, 60);
+      expect(sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing), 60);
       expect(sender.isRunning, isTrue);
     },
   );
@@ -198,7 +197,7 @@ void main() {
     'forwards-the-captured-session-generation-to-the-final-transport',
     () async {
       final transport = _SessionAwareFakeTransport();
-      final sender = BleSignalSender(transport, BleDeviceProtocol());
+      final sender = _legacyProfileSender(transport);
       sender.activateSessionOutput(sessionGeneration: 42);
       addTearDown(sender.stop);
 
@@ -450,7 +449,10 @@ void main() {
   );
 }
 
-class _FakeTransport implements BleSignalTransport {
+BleSignalSender _legacyProfileSender(BleDeviceOutputTransport transport) =>
+    BleSignalSender.forProfile(transport, LegacyDualMotorBleDeviceProfile());
+
+class _FakeTransport implements BleDeviceOutputTransport {
   @override
   bool hasActiveLink = true;
 
@@ -465,12 +467,13 @@ class _FakeTransport implements BleSignalTransport {
   onWrite;
 
   @override
-  Future<bool> writePayload(
-    Uint8List payload, {
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async {
     writeCount++;
     safetyFlags.add(isSafetyStop);
+    final payload = output.payload;
     payloads.add(Uint8List.fromList(payload));
     final handler = onWrite;
     if (handler != null) {
@@ -481,22 +484,26 @@ class _FakeTransport implements BleSignalTransport {
 }
 
 class _SessionAwareFakeTransport extends _FakeTransport
-    implements SessionAwareBleSignalTransport {
+    implements SessionAwareBleDeviceOutputTransport {
   final List<int> sessionGenerations = <int>[];
 
   @override
-  Future<bool> writePayloadForSession(
-    Uint8List payload, {
+  Future<bool> writeOutputForSession(
+    BleDeviceOutput output, {
     required int sessionGeneration,
     bool isSafetyStop = false,
   }) async {
     sessionGenerations.add(sessionGeneration);
-    return writePayload(payload, isSafetyStop: isSafetyStop);
+    return writeOutput(output, isSafetyStop: isSafetyStop);
   }
 }
 
-class _ProfileTransport extends _FakeTransport
-    implements BleDeviceOutputTransport {
+class _ProfileTransport implements BleDeviceOutputTransport {
+  @override
+  bool hasActiveLink = true;
+
+  @override
+  bool isConnected = true;
   final List<BleDeviceOutput> outputs = <BleDeviceOutput>[];
   final List<bool> outputSafetyFlags = <bool>[];
   Future<bool> Function(BleDeviceOutput output, {required bool isSafetyStop})?

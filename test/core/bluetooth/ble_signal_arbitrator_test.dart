@@ -1,12 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
-import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
@@ -19,7 +16,10 @@ void main() {
   group('core.bluetooth.arbitrator', () {
     test('unauthorized-source.cannot-start-output-before-authorization', () {
       final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender(manager, BleDeviceProtocol());
+      final sender = BleSignalSender.forProfile(
+        manager,
+        LegacyDualMotorBleDeviceProfile(),
+      );
       final arbitrator = BleSignalArbitrator(sender, manager);
       arbitrator.activateSessionOutput();
       addTearDown(() {
@@ -31,12 +31,15 @@ void main() {
         const BleSignal(swing: 10, vibration: 0, source: SignalSource.preset),
       );
       expect(arbitrator.activeSource, isNull);
-      expect(sender.currentSignal, isNull);
+      expect(sender.currentDeviceSignal, isNull);
     });
 
     test('authorized-source.rejects-unexpected-higher-source', () {
       final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender(manager, BleDeviceProtocol());
+      final sender = BleSignalSender.forProfile(
+        manager,
+        LegacyDualMotorBleDeviceProfile(),
+      );
       final arbitrator = BleSignalArbitrator(sender, manager);
       arbitrator.activateSessionOutput();
       addTearDown(() {
@@ -61,11 +64,11 @@ void main() {
 
       expect(arbitrator.authorizedSource, SignalSource.preset);
       expect(arbitrator.activeSource, SignalSource.preset);
-      expect(sender.currentSignal?.swing, 10);
+      expect(sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing), 10);
 
       arbitrator.authorizeSource(SignalSource.resonance);
       expect(arbitrator.activeSource, isNull);
-      expect(sender.currentSignal?.swing, 0);
+      expect(sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing), 0);
       arbitrator.submitSignal(
         const BleSignal(
           swing: 40,
@@ -74,12 +77,15 @@ void main() {
         ),
       );
       expect(arbitrator.activeSource, SignalSource.resonance);
-      expect(sender.currentSignal?.swing, 40);
+      expect(sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing), 40);
     });
 
     test('connection.disconnected.releases-source', () async {
       final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender(manager, BleDeviceProtocol());
+      final sender = BleSignalSender.forProfile(
+        manager,
+        LegacyDualMotorBleDeviceProfile(),
+      );
       final arbitrator = BleSignalArbitrator(sender, manager);
       arbitrator.activateSessionOutput();
       addTearDown(() {
@@ -98,7 +104,7 @@ void main() {
 
       expect(arbitrator.activeSource, isNull);
       expect(sender.isRunning, isFalse);
-      expect(sender.currentSignal, isNull);
+      expect(sender.currentDeviceSignal, isNull);
     });
 
     test(
@@ -159,7 +165,10 @@ void main() {
       'story-exclusive-control.rejects-other-sources-before-first-story-packet',
       () {
         final manager = _FakeBleConnectionManager();
-        final sender = BleSignalSender(manager, BleDeviceProtocol());
+        final sender = BleSignalSender.forProfile(
+          manager,
+          LegacyDualMotorBleDeviceProfile(),
+        );
         final arbitrator = BleSignalArbitrator(sender, manager);
         arbitrator.activateSessionOutput();
         addTearDown(() {
@@ -174,7 +183,10 @@ void main() {
 
         expect(arbitrator.exclusiveSource, SignalSource.story);
         expect(arbitrator.activeSource, isNull);
-        expect(sender.currentSignal?.swing, 0);
+        expect(
+          sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing),
+          0,
+        );
 
         arbitrator.submitSignal(
           const BleSignal(swing: 0, vibration: 70, source: SignalSource.story),
@@ -189,7 +201,10 @@ void main() {
 
     test('anonymous-session-rejects-all-producers', () {
       final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender(manager, BleDeviceProtocol());
+      final sender = BleSignalSender.forProfile(
+        manager,
+        LegacyDualMotorBleDeviceProfile(),
+      );
       final arbitrator = BleSignalArbitrator(sender, manager);
       addTearDown(() {
         arbitrator.dispose();
@@ -204,14 +219,17 @@ void main() {
 
       expect(arbitrator.isSessionOutputEnabled, isFalse);
       expect(arbitrator.authorizedSource, isNull);
-      expect(sender.currentSignal, isNull);
+      expect(sender.currentDeviceSignal, isNull);
     });
 
     test(
       'terminated-session-rejects-stale-producers-until-reactivated',
       () async {
         final manager = _FakeBleConnectionManager();
-        final sender = BleSignalSender(manager, BleDeviceProtocol());
+        final sender = BleSignalSender.forProfile(
+          manager,
+          LegacyDualMotorBleDeviceProfile(),
+        );
         final arbitrator = BleSignalArbitrator(sender, manager);
         addTearDown(() {
           arbitrator.dispose();
@@ -229,7 +247,7 @@ void main() {
         expect(arbitrator.isSessionOutputEnabled, isFalse);
         expect(arbitrator.authorizedSource, isNull);
         expect(arbitrator.exclusiveSource, isNull);
-        expect(sender.currentSignal, isNull);
+        expect(sender.currentDeviceSignal, isNull);
 
         arbitrator.activateSessionOutput();
         arbitrator.authorizeSource(SignalSource.preset);
@@ -238,7 +256,10 @@ void main() {
         );
 
         expect(arbitrator.activeSource, SignalSource.preset);
-        expect(sender.currentSignal?.swing, 70);
+        expect(
+          sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing),
+          70,
+        );
       },
     );
 
@@ -324,7 +345,10 @@ void main() {
 
     test('lease.rejects-legacy-source-that-does-not-match-owner', () async {
       final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender(manager, BleDeviceProtocol());
+      final sender = BleSignalSender.forProfile(
+        manager,
+        LegacyDualMotorBleDeviceProfile(),
+      );
       final arbitrator = BleSignalArbitrator(sender, manager);
       arbitrator.activateSessionOutput();
       addTearDown(() {
@@ -336,12 +360,12 @@ void main() {
       arbitrator.submitSignal(
         const BleSignal(swing: 70, vibration: 0, source: SignalSource.preset),
       );
-      expect(sender.currentSignal, isNull);
+      expect(sender.currentDeviceSignal, isNull);
 
       arbitrator.submitSignal(
         const BleSignal(swing: 0, vibration: 70, source: SignalSource.story),
       );
-      expect(sender.currentSignal?.source, SignalSource.story);
+      expect(arbitrator.activeSource, SignalSource.story);
     });
 
     test('lease.acquire.rejects-when-session-output-is-inactive', () async {
@@ -786,14 +810,6 @@ class _FakeBleConnectionManager extends BleConnectionManager {
   var safetyWrites = 0;
 
   @override
-  Future<bool> writePayload(
-    Uint8List payload, {
-    bool isSafetyStop = false,
-  }) async {
-    if (isSafetyStop) safetyWrites += 1;
-    return writeSucceeds;
-  }
-
   @override
   Future<bool> writeOutput(
     BleDeviceOutput output, {
