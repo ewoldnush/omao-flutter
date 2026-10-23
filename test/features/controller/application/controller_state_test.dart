@@ -15,6 +15,7 @@ import 'package:omao_app/features/controller/application/providers/controller_co
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/domain/models/controller_preset_candidates.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:riverpod/riverpod.dart';
@@ -23,6 +24,8 @@ import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late _ControllerHarness harness;
 
   setUp(() => harness = _ControllerHarness());
@@ -182,6 +185,86 @@ void main() {
         hasLength(2),
         reason: 'ControllerState only retains one current waveform per channel',
       );
+    },
+  );
+
+  test(
+    'controller.preset-selection.shared-submission-applies-current-candidate-pair',
+    () async {
+      await harness.dispose();
+      harness = _ControllerHarness(
+        waveforms: const [_swingWaveform, _waveform],
+        favoriteSlots: const [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: 6,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: 7,
+          ),
+        ],
+      );
+      await _waitForProviderUpdates();
+
+      final result = harness.container
+          .read(controllerStateNotifierProvider.notifier)
+          .applyPresetSelection(swing: _swingWaveform, vibration: _waveform);
+
+      expect(result, ControllerPresetSelectionApplyResult.applied);
+      final state = harness.container.read(controllerStateNotifierProvider);
+      expect(state.selectedSwingWaveform, _swingWaveform);
+      expect(state.selectedVibrationWaveform, _waveform);
+    },
+  );
+
+  test(
+    'controller.preset-selection.shared-submission-rejects-stale-pair-atomically',
+    () async {
+      await harness.dispose();
+      harness = _ControllerHarness(
+        waveforms: const [_swingWaveform, _waveform],
+        favoriteSlots: const [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: 6,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: 7,
+          ),
+        ],
+      );
+      await _waitForProviderUpdates();
+      final notifier = harness.container.read(
+        controllerStateNotifierProvider.notifier,
+      );
+      notifier.selectSwingWaveform(_swingWaveform);
+      notifier.selectVibrationWaveform(_waveform);
+
+      const staleSwing = Waveform(
+        id: 999,
+        name: '已删除摇摆波形',
+        channel: WaveformChannel.swing,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 60)],
+      );
+      final result = notifier.applyPresetSelection(
+        swing: staleSwing,
+        vibration: _waveform,
+      );
+
+      expect(result, ControllerPresetSelectionApplyResult.invalidSelection);
+      final state = harness.container.read(controllerStateNotifierProvider);
+      expect(state.selectedSwingWaveform, _swingWaveform);
+      expect(state.selectedVibrationWaveform, _waveform);
     },
   );
 
@@ -382,10 +465,26 @@ void main() {
   test(
     'controller.favorite-slot.empty-clears-selection-and-intensity',
     () async {
+      final slotsSource = StateProvider<List<FavoriteSlot>>(
+        (ref) => const [
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: 6,
+          ),
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 0,
+            index: 0,
+            waveformId: 7,
+          ),
+        ],
+      );
       await harness.dispose();
       harness = _ControllerHarness(
         waveforms: const [_swingWaveform, _waveform],
-        favoriteSlots: const [],
+        favoriteSlotsSource: slotsSource,
       );
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
@@ -398,9 +497,8 @@ void main() {
       notifier.setSwingIntensity(66);
       notifier.setVibrationIntensity(33);
 
-      harness.container.invalidate(favoriteSlotsProvider);
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(Duration.zero);
+      harness.container.read(slotsSource.notifier).state = const [];
+      await _waitForProviderUpdates();
 
       final state = harness.container.read(controllerStateNotifierProvider);
       expect(state.selectedSwingWaveform, isNull);
@@ -481,6 +579,18 @@ class _ControllerHarness {
                   ? favoriteSlots
                   : ref.watch(favoriteSlotsSource!),
         ),
+        controllerPresetCandidatesProvider.overrideWith((ref) async {
+          final currentWaveforms =
+              waveformSource == null ? waveforms : ref.watch(waveformSource!);
+          final currentSlots =
+              favoriteSlotsSource == null
+                  ? favoriteSlots
+                  : ref.watch(favoriteSlotsSource!);
+          return _testPresetCandidates(
+            waveforms: currentWaveforms,
+            slots: currentSlots,
+          );
+        }),
         bleConnectionManagerProvider.overrideWithValue(manager),
         waveformPlayerServiceProvider.overrideWithValue(player),
         waveformUsageLogServiceProvider.overrideWithValue(
@@ -512,6 +622,35 @@ class _ControllerHarness {
   Future<void> dispose() async {
     await resources.dispose();
   }
+}
+
+ControllerPresetCandidates _testPresetCandidates({
+  required List<Waveform> waveforms,
+  required List<FavoriteSlot> slots,
+}) {
+  final waveformsById = {
+    for (final waveform in waveforms) waveform.id: waveform,
+  };
+
+  List<ResolvedFavoriteSlotPreset> resolve(WaveformChannel channel) {
+    final channelSlots =
+        slots.where((slot) => slot.channel == channel).toList()
+          ..sort((left, right) {
+            final page = left.page.compareTo(right.page);
+            return page != 0 ? page : left.index.compareTo(right.index);
+          });
+    return [
+      for (final slot in channelSlots)
+        if (waveformsById[slot.waveformId] case final waveform?
+            when waveform.channel == channel)
+          ResolvedFavoriteSlotPreset(slot: slot, waveform: waveform),
+    ];
+  }
+
+  return ControllerPresetCandidates(
+    swingSlots: resolve(WaveformChannel.swing),
+    vibrationSlots: resolve(WaveformChannel.vibration),
+  );
 }
 
 Future<void> _waitForProviderUpdates() async {

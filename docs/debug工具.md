@@ -17,11 +17,14 @@ bash scripts/omao.sh run -d <device-id>
 bash scripts/omao.sh run --clean
 bash scripts/omao.sh run --codegen
 
+# 按需从官方目录 JSON 生成 SQLite 迁移索引（run 默认不执行）
+bash scripts/omao.sh run --catalog-index
+
 # 透传 flutter run 参数
 bash scripts/omao.sh run -d <device-id> --verbose
 ```
 
-打包命令如下。`build` 固定执行 `flutter clean`、依赖获取、代码生成和 Flutter 构建；Android/iOS 的 release 签名由 `.env.staging` 或 `.env.release` 提供。Debug APK 固定使用 `staging` 配置，不读取 release 签名。
+打包命令如下。`build` 固定执行 `flutter clean`、依赖获取、官方目录迁移索引生成、代码生成和 Flutter 构建；Android/iOS 的 release 签名由 `.env.staging` 或 `.env.release` 提供。Debug APK 固定使用 `staging` 配置，不读取 release 签名。
 
 ```bash
 bash scripts/omao.sh build android staging

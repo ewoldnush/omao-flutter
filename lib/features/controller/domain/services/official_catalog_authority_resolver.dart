@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../models/waveform.dart';
 
 enum OfficialCatalogAuthoritySource { remoteCache, bundled }
@@ -53,16 +55,33 @@ class BundledOfficialCatalogSnapshot {
     required Iterable<Waveform> catalog,
     required this.catalogRevision,
     required this.catalogHash,
-  }) : catalog = List.unmodifiable(catalog);
+    this.schemaVersion = 1,
+    Map<WaveformChannel, Iterable<String>> defaultWaveformKeysByChannel =
+        const {},
+  }) : catalog = List.unmodifiable(catalog),
+       defaultWaveformKeysByChannel =
+           Map.unmodifiable(<WaveformChannel, List<String>>{
+             for (final channel in WaveformChannel.values)
+               channel: List.unmodifiable(
+                 List<String>.from(
+                   defaultWaveformKeysByChannel[channel] ?? const <String>[],
+                 ),
+               ),
+           });
 
   final List<Waveform> catalog;
+  final int schemaVersion;
   final int catalogRevision;
   final String catalogHash;
+  final Map<WaveformChannel, List<String>> defaultWaveformKeysByChannel;
 }
 
-/// Synchronous port for the offline official catalog packaged in the App.
+/// Read-only port for the offline official catalog packaged in the App.
+///
+/// Test sources may return a snapshot synchronously; the production source
+/// loads its asset asynchronously.
 abstract interface class BundledOfficialCatalogSource {
-  BundledOfficialCatalogSnapshot read();
+  FutureOr<BundledOfficialCatalogSnapshot> read();
 }
 
 class OfficialCatalogAuthorityResolutionRequest {
@@ -87,15 +106,36 @@ class ResolvedOfficialCatalogAuthority
     required Iterable<Waveform> catalog,
     required this.catalogRevision,
     required this.catalogHash,
+    Map<WaveformChannel, Iterable<String>>? defaultWaveformKeysByChannel,
     this.fetchedAt,
     required super.diagnostics,
-  }) : catalog = List.unmodifiable(catalog);
+  }) : catalog = List.unmodifiable(catalog) {
+    this.defaultWaveformKeysByChannel =
+        Map.unmodifiable(<WaveformChannel, List<String>>{
+          for (final channel in WaveformChannel.values)
+            channel: List.unmodifiable(
+              List<String>.from(
+                defaultWaveformKeysByChannel?[channel] ??
+                    _catalogOrderKeys(this.catalog, channel),
+              ),
+            ),
+        });
+  }
 
   final OfficialCatalogAuthoritySource source;
   final List<Waveform> catalog;
   final int catalogRevision;
   final String catalogHash;
+  late final Map<WaveformChannel, List<String>> defaultWaveformKeysByChannel;
   final DateTime? fetchedAt;
+
+  static Iterable<String> _catalogOrderKeys(
+    Iterable<Waveform> catalog,
+    WaveformChannel channel,
+  ) => catalog
+      .where((waveform) => waveform.channel == channel)
+      .map((waveform) => waveform.waveformKey)
+      .take(12);
 }
 
 class OfficialCatalogAuthorityUnavailable
@@ -147,6 +187,7 @@ class OfficialCatalogAuthorityResolver {
         catalog: cached.catalog,
         catalogRevision: cached.catalogRevision,
         catalogHash: cached.catalogHash,
+        defaultWaveformKeysByChannel: _catalogOrderDefaults(cached.catalog),
         fetchedAt: cached.fetchedAt,
         diagnostics: diagnostics,
       );
@@ -157,12 +198,18 @@ class OfficialCatalogAuthorityResolver {
     }
 
     try {
-      final bundled = _bundledSource.read();
+      final bundled = await _bundledSource.read();
       return ResolvedOfficialCatalogAuthority(
         source: OfficialCatalogAuthoritySource.bundled,
         catalog: bundled.catalog,
         catalogRevision: bundled.catalogRevision,
         catalogHash: bundled.catalogHash,
+        defaultWaveformKeysByChannel:
+            bundled.defaultWaveformKeysByChannel.values.any(
+                  (keys) => keys.isNotEmpty,
+                )
+                ? bundled.defaultWaveformKeysByChannel
+                : null,
         diagnostics: diagnostics,
       );
     } catch (_) {
@@ -183,6 +230,19 @@ class OfficialCatalogAuthorityResolver {
       cached.cacheSchemaVersion == supportedCacheSchemaVersion &&
       cached.catalogRevision > 0 &&
       cached.catalogHash.trim().isNotEmpty;
+
+  Map<WaveformChannel, List<String>> _catalogOrderDefaults(
+    Iterable<Waveform> catalog,
+  ) => Map.unmodifiable(<WaveformChannel, List<String>>{
+    for (final channel in WaveformChannel.values)
+      channel: List.unmodifiable(
+        catalog
+            .where((waveform) => waveform.channel == channel)
+            .map((waveform) => waveform.waveformKey)
+            .take(12)
+            .toList(growable: false),
+      ),
+  });
 
   OfficialCatalogAuthorityDiagnosticKind _rejectionKind(
     OfficialCatalogRemoteCacheRecord cached,

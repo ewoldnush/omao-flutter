@@ -11,6 +11,8 @@ import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late TestDatabase database;
   late ControllerRepositoryImpl repository;
   late TestResources resources;
@@ -515,11 +517,7 @@ void main() {
     );
     expect(local.slots.first.name, remote.slots.first.name);
     expect(local.slots.first.waveformKey, startsWith('custom:'));
-    expect(
-      local.hash,
-      remote.hash,
-      reason: '应用云端配置后，本地规范化快照必须与远端 hash 收敛',
-    );
+    expect(local.hash, remote.hash, reason: '应用云端配置后，本地规范化快照必须与远端 hash 收敛');
     expect(await repository.getWaveformById(untouchedId), isNotNull);
     expect(
       await repository.getPendingRemoteChannelConfig(WaveformChannel.swing),

@@ -15,13 +15,13 @@ class ControllerCatalogInitializationSucceeded
     required this.authoritySource,
     required this.authorityRevision,
     required this.authorityHash,
-    required this.dataVersion,
+    required this.readRefreshRevision,
   });
 
   final OfficialCatalogAuthoritySource authoritySource;
   final int authorityRevision;
   final String authorityHash;
-  final int dataVersion;
+  final int readRefreshRevision;
 }
 
 class ControllerCatalogInitializationFailed
@@ -46,7 +46,7 @@ enum ControllerCatalogInitializationFailureCode {
   authorityUnavailable,
   invalidAuthority,
   configurationRepairFailed,
-  dataVersionPublicationFailed,
+  readRefreshPublicationFailed,
   userStorageUnavailable,
   unexpected,
 }
@@ -56,7 +56,7 @@ enum ControllerCatalogInitializationPhase {
   resolvingAuthority,
   validatingAuthority,
   repairingConfiguration,
-  publishingDataVersion,
+  publishingReadRefresh,
 }
 
 /// Thrown by read providers when initialization did not produce a safe,

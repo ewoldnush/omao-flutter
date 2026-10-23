@@ -4,7 +4,7 @@
 #
 # 用法：
 #   bash scripts/omao.sh                              # 默认 run（staging + debug）
-#   bash scripts/omao.sh run [-d <device>] [--clean] [--codegen] [--update-check-url <URL>] [--api-base-url <URL>]
+#   bash scripts/omao.sh run [-d <device>] [--clean] [--codegen] [--catalog-index] [--update-check-url <URL>] [--api-base-url <URL>]
 #   bash scripts/omao.sh build <android|ios|all> [staging|release|debug]
 #
 # 配置：scripts/build.config
@@ -28,7 +28,7 @@ usage() {
     cat <<'EOF'
 用法:
   bash scripts/omao.sh
-  bash scripts/omao.sh run [-d <device_id>] [--clean] [--codegen] [--update-check-url <URL>] [--api-base-url <URL>] [flutter run 参数...]
+  bash scripts/omao.sh run [-d <device_id>] [--clean] [--codegen] [--catalog-index] [--update-check-url <URL>] [--api-base-url <URL>] [flutter run 参数...]
   bash scripts/omao.sh build <android|ios|all> [staging|release|debug]
   bash scripts/omao.sh build --platform <android|ios|all> --type <staging|release> [--debug]
 
@@ -38,6 +38,8 @@ usage() {
          macOS 上会 patch Unity iOS IL2CPP，且需 .env.debug（iOS 真机签名）
          --clean    运行前执行 flutter clean
          --codegen  运行前执行 build_runner
+         --catalog-index
+                    运行前从官方目录 JSON 生成 SQLite 迁移索引；默认不执行。
          --update-check-url <URL>
                     仅覆盖检查更新接口；其他接口仍使用 staging 服务。
                     例：http://192.168.1.10:8787/app/check-update
@@ -49,7 +51,7 @@ usage() {
          android / apk  → Android APK
          ios            → iOS IPA（需 .env.* 中 iOS 签名段）
          all            → 先 Android 后 iOS
-         固定执行 clean → pub get → build_runner → flutter build
+         固定执行 clean → pub get → 官方目录迁移索引生成 → build_runner → flutter build
          android debug  → 使用 staging 配置和 lib/main_debug.dart 打 Debug APK
 EOF
 }
@@ -187,6 +189,11 @@ run_build_runner() {
     dart run build_runner build --delete-conflicting-outputs
 }
 
+run_controller_official_catalog_migration_index_generator() {
+    echo "[$(date '+%F %T')] dart run tool/generate_controller_official_catalog_migration_index.dart"
+    dart run tool/generate_controller_official_catalog_migration_index.dart
+}
+
 run_flutter_clean() {
     echo "[$(date '+%F %T')] flutter clean"
     flutter clean
@@ -201,6 +208,7 @@ prepare_build_pipeline() {
     run_flutter_clean
     run_flutter_pub_get
     apply_build_versions
+    run_controller_official_catalog_migration_index_generator
     run_build_runner
 }
 
@@ -218,6 +226,7 @@ print_build_banner() {
 parse_run_args() {
     RUN_CLEAN=0
     RUN_CODEGEN=0
+    RUN_CATALOG_INDEX=0
     RUN_UPDATE_CHECK_URL="${OMAO_UPDATE_CHECK_URL:-}"
     RUN_API_BASE_URL="${OMAO_API_BASE_URL:-}"
     FLUTTER_RUN_ARGS=()
@@ -234,6 +243,10 @@ parse_run_args() {
                 ;;
             --codegen)
                 RUN_CODEGEN=1
+                shift
+                ;;
+            --catalog-index)
+                RUN_CATALOG_INDEX=1
                 shift
                 ;;
             --update-check-url)
@@ -425,6 +438,10 @@ cmd_run() {
 
     if [[ "${RUN_CODEGEN}" == "1" ]]; then
         run_build_runner
+    fi
+
+    if [[ "${RUN_CATALOG_INDEX}" == "1" ]]; then
+        run_controller_official_catalog_migration_index_generator
     fi
 
     echo "[$(date '+%F %T')] flutter run (debug, staging config)"

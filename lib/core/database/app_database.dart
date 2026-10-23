@@ -3,7 +3,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../features/controller/data/bundled_official_waveform_catalog.dart';
+import '../../features/controller/data/generated/controller_official_catalog_migration_index.dart';
 import '../logging/app_logger.dart';
 import '../storage/user_storage_service.dart';
 import 'tables/resonance_tables.dart';
@@ -169,14 +169,6 @@ class AppDatabase extends _$AppDatabase {
     // in the future when the database is reopened.
     final now =
         DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerSecond;
-    final bundled = BundledOfficialWaveformCatalog.buildAll();
-    final bundledByKey = {
-      for (final waveform in bundled) waveform.officialKey!: waveform,
-    };
-    final bundledKeyByLegacyName = {
-      for (final waveform in bundled)
-        (waveform.channel.name, waveform.name.trim()): waveform.officialKey!,
-    };
 
     // A migrated v14 database can contain at most one official_key because
     // of its unique index. Prefer the most recently updated row if an
@@ -194,6 +186,7 @@ class AppDatabase extends _$AppDatabase {
     });
 
     final officialIdByKey = <String, int>{};
+    final officialRowsByKey = <String, Map<String, Object?>>{};
     final customRows = <Map<String, Object?>>[];
     final retainedOldIds = <int>{};
     final oldIdToNewId = <int, int>{};
@@ -222,11 +215,18 @@ class AppDatabase extends _$AppDatabase {
 
       final storedKey = row['official_key'];
       final key =
-          storedKey is String && bundledByKey.containsKey(storedKey)
+          storedKey is String &&
+                  ControllerOfficialCatalogMigrationIndex
+                          .channelByOfficialKey[storedKey] ==
+                      channel
               ? storedKey
-              : bundledKeyByLegacyName[(channel, name.trim())];
+              : ControllerOfficialCatalogMigrationIndex.keyForLegacyName(
+                channel,
+                name.trim(),
+              );
       if (key == null || officialIdByKey.containsKey(key)) continue;
       officialIdByKey[key] = id;
+      officialRowsByKey[key] = row;
       retainedOldIds.add(id);
       oldIdToNewId[id] = id;
     }
@@ -239,30 +239,31 @@ class AppDatabase extends _$AppDatabase {
     await migrator.createTable(waveformKeyframes);
     await migrator.createTable(favoriteSlots);
     await migrator.createTable(officialCatalogState);
-    await into(officialCatalogState).insert(
-      OfficialCatalogStateCompanion.insert(
-        source: const Value('bundled'),
-        catalogRevision: const Value(
-          BundledOfficialWaveformCatalog.bundledContentRevision,
-        ),
-        catalogHash: Value(BundledOfficialWaveformCatalog.catalogHash),
-        lastSuccessfulRefreshAt: Value(DateTime.now()),
-      ),
-    );
-
     final usedKeys = <String>{
-      for (final waveform in bundled) waveform.officialKey!,
+      ...ControllerOfficialCatalogMigrationIndex.channelByOfficialKey.keys,
     };
-    for (final waveform in bundled) {
-      final key = waveform.officialKey!;
-      final id = officialIdByKey[key];
-      if (id == null) continue;
-      await _insertV15Waveform(
-        waveform: waveform,
-        waveformKey: key,
-        id: id,
-        createdAt: _timestampForId(orderedRows, id, 'created_at', now),
-        updatedAt: now,
+    for (final entry in officialRowsByKey.entries) {
+      final id = officialIdByKey[entry.key]!;
+      final row = entry.value;
+      await customStatement(
+        'INSERT INTO waveforms '
+        '(id, waveform_key, name, channel, duration_ms, signal_interval_ms, '
+        'signal_delay_ms, kind, official_key, content_revision, is_built_in, '
+        'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+        [
+          id,
+          entry.key,
+          row['name'],
+          row['channel'],
+          _intOrDefault(row['duration_ms'], 8000),
+          _intOrDefault(row['signal_interval_ms'], 200),
+          _intOrDefault(row['signal_delay_ms'], 0),
+          'official',
+          entry.key,
+          ControllerOfficialCatalogMigrationIndex.catalogRevision,
+          _timestampForId(orderedRows, id, 'created_at', now),
+          _timestampForId(orderedRows, id, 'updated_at', now),
+        ],
       );
     }
 
@@ -293,18 +294,30 @@ class AppDatabase extends _$AppDatabase {
       );
     }
 
-    // Insert missing bundled rows only after every retained historical id has
-    // been restored. Otherwise SQLite could auto-allocate an id that belongs
-    // to an official/custom row still waiting to be restored.
-    for (final waveform in bundled) {
-      final key = waveform.officialKey!;
-      if (officialIdByKey.containsKey(key)) continue;
-      await _insertV15Waveform(
-        waveform: waveform,
-        waveformKey: key,
-        id: null,
-        createdAt: now,
-        updatedAt: now,
+    // The migration cannot read Flutter assets. Insert identity-only
+    // placeholders for missing official rows so v15's unique key constraint
+    // is immediately effective. The first catalog initialization replaces
+    // these placeholders with the validated JSON Authority content.
+    for (final entry
+        in ControllerOfficialCatalogMigrationIndex
+            .channelByOfficialKey
+            .entries) {
+      if (officialIdByKey.containsKey(entry.key)) continue;
+      await customStatement(
+        'INSERT INTO waveforms '
+        '(waveform_key, name, channel, duration_ms, signal_interval_ms, '
+        'signal_delay_ms, kind, official_key, content_revision, is_built_in, '
+        'created_at, updated_at) VALUES (?, ?, ?, 8000, 200, 0, ?, ?, ?, 1, ?, ?)',
+        [
+          entry.key,
+          entry.key,
+          entry.value,
+          'official',
+          entry.key,
+          ControllerOfficialCatalogMigrationIndex.catalogRevision,
+          now,
+          now,
+        ],
       );
     }
 
@@ -321,8 +334,6 @@ class AppDatabase extends _$AppDatabase {
           value > 100) {
         continue;
       }
-      // Bundled official content has already been written above.
-      if (officialIdByKey.containsValue(oldId)) continue;
       retainedKeyframes[(oldId, timeMs)] = row;
     }
     for (final row in retainedKeyframes.values) {
@@ -407,55 +418,6 @@ class AppDatabase extends _$AppDatabase {
     rows.firstWhere((row) => row['id'] == id)[column],
     fallback,
   );
-
-  Future<void> _insertV15Waveform({
-    // Keeping this dynamically typed avoids importing the domain `Waveform`
-    // into this Drift database library, where it would shadow the generated
-    // database row class with the same name.
-    required dynamic waveform,
-    required String waveformKey,
-    required int? id,
-    required int createdAt,
-    required int updatedAt,
-  }) async {
-    await customStatement(
-      'INSERT INTO waveforms '
-      '(id, waveform_key, name, channel, duration_ms, signal_interval_ms, '
-      'signal_delay_ms, kind, official_key, content_revision, is_built_in, '
-      'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [
-        id,
-        waveformKey,
-        waveform.name,
-        // [waveform] is deliberately dynamic to avoid the generated database
-        // row type collision; enum extension members are not dynamically
-        // dispatched, so derive the stable enum storage value explicitly.
-        waveform.channel.toString().split('.').last,
-        waveform.durationMs,
-        waveform.signalIntervalMs,
-        waveform.signalDelayMs,
-        'official',
-        waveformKey,
-        waveform.contentRevision,
-        1,
-        createdAt,
-        updatedAt,
-      ],
-    );
-    final inserted =
-        await customSelect(
-          'SELECT id FROM waveforms WHERE waveform_key = ?',
-          variables: [Variable.withString(waveformKey)],
-        ).getSingle();
-    final waveformId = inserted.read<int>('id');
-    for (final frame in waveform.keyframes) {
-      await customStatement(
-        'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) '
-        'VALUES (?, ?, ?)',
-        [waveformId, frame.timeMs, frame.value],
-      );
-    }
-  }
 
   // Retained as the v9 preflight used by the historical migration fixtures.
   // v15 itself deliberately bypasses this intermediate repair.

@@ -13,7 +13,7 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
-import '../../data/bundled_official_waveform_catalog.dart';
+import '../../data/bundled_official_catalog_source.dart';
 import '../../domain/models/device_binding.dart' as domain;
 import '../../domain/models/device_connection_status.dart';
 import '../../domain/models/favorite_slot.dart' as domain;
@@ -21,6 +21,7 @@ import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
 import 'controller_connection_flow.dart';
 import '../services/waveform_player_service.dart';
+import '../services/waveform_playback_registry.dart';
 import '../services/waveform_usage_log_service.dart';
 import '../services/waveform_config_editing_session.dart';
 import '../services/waveform_config_sync_coordinator.dart';
@@ -30,8 +31,10 @@ import '../services/controller_catalog_initialization_coordinator.dart';
 import '../services/controller_configuration_reset_coordinator.dart';
 import '../services/controller_configuration_repair_coordinator.dart';
 import '../models/controller_catalog_initialization_result.dart';
+import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/services/official_catalog_authority_resolver.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
+import '../../domain/services/favorite_slot_preset_resolver.dart';
 part 'controller_providers.g.dart';
 
 @riverpod
@@ -67,7 +70,9 @@ final waveformConfigSyncCoordinatorProvider =
           ref.read(waveformConfigSyncVersionProvider.notifier).state++;
         },
         onConfigDataChanged: () {
-          ref.read(waveformConfigDataVersionProvider.notifier).state++;
+          ref
+              .read(controllerConfigurationReadRefreshProvider.notifier)
+              .publishCommittedChange();
         },
       );
     });
@@ -81,21 +86,46 @@ final networkAvailabilityServiceProvider = Provider<NetworkAvailabilityService>(
 /// the screen has already been displayed.
 final waveformConfigSyncVersionProvider = StateProvider<int>((ref) => 0);
 
-/// Changes only after local waveform data or favorite slots have committed.
-/// Data providers below depend on it, so every write entry point refreshes the
-/// same set of cards without presentation code having to know that set.
-final waveformConfigDataVersionProvider = StateProvider<int>((ref) => 0);
+/// Broadcasts a committed controller-configuration change to local read
+/// providers. This is deliberately only an in-memory invalidation revision:
+/// it is neither a database version nor a remote synchronization revision.
+///
+/// Call [publishCommittedChange] only after the database transaction has
+/// returned successfully. Transaction rollback, validation rejection and
+/// in-memory draft changes must not publish a new revision.
+class ControllerConfigurationReadRefresh extends Notifier<int> {
+  @override
+  int build() => 0;
 
-/// UI mutation boundary for controller configuration writes. Playback leases
-/// will be introduced by [WaveformMutationCoordinator] separately; this
-/// provider currently owns the commit-to-read-refresh handoff only.
+  int publishCommittedChange() => state = state + 1;
+}
+
+final controllerConfigurationReadRefreshProvider =
+    NotifierProvider<ControllerConfigurationReadRefresh, int>(
+      ControllerConfigurationReadRefresh.new,
+    );
+
+/// Process-wide playback facts used by mutation coordinators to protect active
+/// waveform references. Output producers register their own source/channel
+/// activity; UI widgets do not infer this state from selection state.
+final waveformPlaybackRegistryProvider = Provider<WaveformPlaybackRegistry>((
+  ref,
+) {
+  final registry = WaveformPlaybackRegistry();
+  ref.onDispose(registry.dispose);
+  return registry;
+});
+
+/// UI mutation boundary for controller configuration writes.
 final waveformMutationCoordinatorProvider =
     Provider<WaveformMutationCoordinator>((ref) {
       return WaveformMutationCoordinator(
         repository: ref.watch(controllerRepositoryProvider),
-        publishDataVersion: () {
-          final version = ref.read(waveformConfigDataVersionProvider.notifier);
-          return ++version.state;
+        playbackRegistry: ref.watch(waveformPlaybackRegistryProvider),
+        publishReadRefresh: () {
+          return ref
+              .read(controllerConfigurationReadRefreshProvider.notifier)
+              .publishCommittedChange();
         },
       );
     });
@@ -149,17 +179,17 @@ final controllerCatalogInitializationCoordinatorProvider =
       return ControllerCatalogInitializationCoordinator(
         authorityResolver: const OfficialCatalogAuthorityResolver(
           cacheStore: _NoRemoteOfficialCatalogCacheStore(),
-          bundledSource: _BundledOfficialCatalogSource(),
+          bundledSource: DefaultBundledOfficialCatalogSource(),
           supportedCacheSchemaVersion: 1,
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
         repairCoordinator: ControllerConfigurationRepairCoordinator(
           storage.db.controllerDao,
         ),
-        publishDataVersion: () {
-          final version = ref.read(waveformConfigDataVersionProvider.notifier);
-          version.state += 1;
-          return version.state;
+        publishReadRefresh: () {
+          return ref
+              .read(controllerConfigurationReadRefreshProvider.notifier)
+              .publishCommittedChange();
         },
       );
     });
@@ -174,17 +204,17 @@ final controllerConfigurationResetCoordinatorProvider =
       return ControllerConfigurationResetCoordinator(
         authorityResolver: const OfficialCatalogAuthorityResolver(
           cacheStore: _NoRemoteOfficialCatalogCacheStore(),
-          bundledSource: _BundledOfficialCatalogSource(),
+          bundledSource: DefaultBundledOfficialCatalogSource(),
           supportedCacheSchemaVersion: 1,
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
         repairCoordinator: ControllerConfigurationRepairCoordinator(
           storage.db.controllerDao,
         ),
-        publishDataVersion: () {
-          final version = ref.read(waveformConfigDataVersionProvider.notifier);
-          version.state += 1;
-          return version.state;
+        publishReadRefresh: () {
+          return ref
+              .read(controllerConfigurationReadRefreshProvider.notifier)
+              .publishCommittedChange();
         },
       );
     });
@@ -270,7 +300,7 @@ _mapControllerCatalogInitializationOutcome({
       authoritySource: outcome.authoritySource,
       authorityRevision: outcome.authorityRevision,
       authorityHash: outcome.authorityHash,
-      dataVersion: outcome.dataVersion,
+      readRefreshRevision: outcome.readRefreshRevision,
     );
   }
 
@@ -288,10 +318,10 @@ _mapControllerCatalogInitializationOutcome({
       ControllerCatalogInitializationFailureCode.configurationRepairFailed,
       ControllerCatalogInitializationPhase.repairingConfiguration,
     ),
-    ControllerCatalogInitializationFailureKind.dataVersionPublicationFailure =>
+    ControllerCatalogInitializationFailureKind.readRefreshPublicationFailure =>
       (
-        ControllerCatalogInitializationFailureCode.dataVersionPublicationFailed,
-        ControllerCatalogInitializationPhase.publishingDataVersion,
+        ControllerCatalogInitializationFailureCode.readRefreshPublicationFailed,
+        ControllerCatalogInitializationPhase.publishingReadRefresh,
       ),
     ControllerCatalogInitializationFailureKind.staleSession => null,
   };
@@ -353,17 +383,6 @@ class _NoRemoteOfficialCatalogCacheStore implements OfficialCatalogCacheStore {
 
   @override
   Future<OfficialCatalogRemoteCacheRecord?> readLatest() async => null;
-}
-
-class _BundledOfficialCatalogSource implements BundledOfficialCatalogSource {
-  const _BundledOfficialCatalogSource();
-
-  @override
-  BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
-    catalog: BundledOfficialWaveformCatalog.buildAll(),
-    catalogRevision: BundledOfficialWaveformCatalog.bundledContentRevision,
-    catalogHash: BundledOfficialWaveformCatalog.catalogHash,
-  );
 }
 
 /// Starts waveform-config sync only after both account-session and its
@@ -438,7 +457,7 @@ final controllerSyncPresentationGateProvider =
 
 @riverpod
 Future<List<Waveform>> waveforms(Ref ref) async {
-  ref.watch(waveformConfigDataVersionProvider);
+  ref.watch(controllerConfigurationReadRefreshProvider);
   final initialization = await ref.watch(
     controllerCatalogInitializationProvider.future,
   );
@@ -487,7 +506,9 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
   ]);
 
   if (anyChannelSynced) {
-    ref.read(waveformConfigDataVersionProvider.notifier).state++;
+    ref
+        .read(controllerConfigurationReadRefreshProvider.notifier)
+        .publishCommittedChange();
   }
 
   return anyChannelSynced;
@@ -495,7 +516,7 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
 
 @riverpod
 Future<List<domain.FavoriteSlot>> favoriteSlots(Ref ref) async {
-  ref.watch(waveformConfigDataVersionProvider);
+  ref.watch(controllerConfigurationReadRefreshProvider);
   final initialization = await ref.watch(
     controllerCatalogInitializationProvider.future,
   );
@@ -508,7 +529,7 @@ Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
   Ref ref,
   WaveformChannel channel,
 ) async {
-  ref.watch(waveformConfigDataVersionProvider);
+  ref.watch(controllerConfigurationReadRefreshProvider);
   final initialization = await ref.watch(
     controllerCatalogInitializationProvider.future,
   );
@@ -518,6 +539,23 @@ Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
       .getFavoriteSlotsByChannel(channel);
 }
 
+/// The one read-model used by every surface that lets a user select a
+/// controller preset. Its dependencies already wait for catalog initialization
+/// and refresh after committed configuration changes.
+final controllerPresetCandidatesProvider =
+    FutureProvider<ControllerPresetCandidates>((ref) async {
+      final initialization = await ref.watch(
+        controllerCatalogInitializationProvider.future,
+      );
+      _requireSuccessfulCatalogInitialization(initialization);
+      final waveforms = await ref.watch(waveformsProvider.future);
+      final slots = await ref.watch(favoriteSlotsProvider.future);
+      return const FavoriteSlotPresetResolver().resolve(
+        waveforms: waveforms,
+        slots: slots,
+      );
+    });
+
 void _requireSuccessfulCatalogInitialization(
   ControllerCatalogInitializationResult result,
 ) {
@@ -525,7 +563,7 @@ void _requireSuccessfulCatalogInitialization(
       result is ControllerCatalogInitializationFailed &&
           result.code ==
               ControllerCatalogInitializationFailureCode
-                  .dataVersionPublicationFailed) {
+                  .readRefreshPublicationFailed) {
     return;
   }
   throw ControllerCatalogInitializationReadBlocked(result);
@@ -541,7 +579,10 @@ WaveformPlayerService waveformPlayerService(Ref ref) {
   ref.keepAlive();
 
   final arbitrator = ref.watch(bleSignalArbitratorProvider);
-  final service = WaveformPlayerService(arbitrator);
+  final service = WaveformPlayerService(
+    arbitrator,
+    playbackRegistry: ref.watch(waveformPlaybackRegistryProvider),
+  );
   ref.onDispose(service.dispose);
   return service;
 }
@@ -569,12 +610,8 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       }
     });
 
-    ref.listen<AsyncValue<List<domain.FavoriteSlot>>>(
-      favoriteSlotsProvider,
-      (_, __) => _syncDefaultSelections(),
-    );
-    ref.listen<AsyncValue<List<Waveform>>>(
-      waveformsProvider,
+    ref.listen<AsyncValue<ControllerPresetCandidates>>(
+      controllerPresetCandidatesProvider,
       (_, __) => _syncDefaultSelections(),
     );
 
@@ -584,23 +621,20 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   }
 
   void _syncDefaultSelections() {
-    final slots = ref.read(favoriteSlotsProvider).valueOrNull;
-    final allWaveforms = ref.read(waveformsProvider).valueOrNull;
-    if (slots == null || allWaveforms == null) {
+    final candidates = ref.read(controllerPresetCandidatesProvider).valueOrNull;
+    if (candidates == null) {
       return;
     }
 
     final nextSwingWaveform = _resolveCurrentOrDefaultWaveform(
       channel: WaveformChannel.swing,
       currentWaveform: state.selectedSwingWaveform,
-      slots: slots,
-      waveforms: allWaveforms,
+      candidates: candidates.swing,
     );
     final nextVibrationWaveform = _resolveCurrentOrDefaultWaveform(
       channel: WaveformChannel.vibration,
       currentWaveform: state.selectedVibrationWaveform,
-      slots: slots,
-      waveforms: allWaveforms,
+      candidates: candidates.vibration,
     );
 
     final shouldClearIntensities =
@@ -634,66 +668,23 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   Waveform? _resolveCurrentOrDefaultWaveform({
     required WaveformChannel channel,
     required Waveform? currentWaveform,
-    required List<domain.FavoriteSlot> slots,
-    required List<Waveform> waveforms,
+    required List<Waveform> candidates,
   }) {
     if (currentWaveform != null) {
-      final stillExists = slots.any(
-        (slot) =>
-            slot.channel == channel && slot.waveformId == currentWaveform.id,
-      );
       final currentInChannel =
-          waveforms
+          candidates
               .where(
                 (waveform) =>
                     waveform.id == currentWaveform.id &&
-                    waveform.channel == channel &&
-                    waveform.name.trim().isNotEmpty,
+                    waveform.channel == channel,
               )
               .firstOrNull;
-      if (stillExists && currentInChannel != null) {
+      if (currentInChannel != null) {
         return currentInChannel;
       }
     }
 
-    return _findDefaultWaveform(
-      channel: channel,
-      slots: slots,
-      waveforms: waveforms,
-    );
-  }
-
-  Waveform? _findDefaultWaveform({
-    required WaveformChannel channel,
-    required List<domain.FavoriteSlot> slots,
-    required List<Waveform> waveforms,
-  }) {
-    final channelSlots =
-        slots.where((slot) => slot.channel == channel).toList()..sort((a, b) {
-          final pageComparison = a.page.compareTo(b.page);
-          return pageComparison != 0
-              ? pageComparison
-              : a.index.compareTo(b.index);
-        });
-    if (channelSlots.isEmpty) {
-      return null;
-    }
-
-    for (final slot in channelSlots) {
-      final waveform =
-          waveforms
-              .where(
-                (waveform) =>
-                    waveform.id == slot.waveformId &&
-                    waveform.channel == channel &&
-                    waveform.name.trim().isNotEmpty,
-              )
-              .firstOrNull;
-      if (waveform != null) {
-        return waveform;
-      }
-    }
-    return null;
+    return candidates.firstOrNull;
   }
 
   void selectPage(int page) {
@@ -722,6 +713,58 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       lastSelectedPage: state.selectedPage,
     );
     _updatePlayer();
+  }
+
+  /// Atomically applies the two presets chosen by a surface outside the
+  /// controller feature (currently the Resonance preset sheet).
+  ///
+  /// The input is deliberately treated as an intent, not as trusted waveform
+  /// data. The final pair must still be present in the current shared
+  /// candidate read-model. This prevents a sheet kept open across a catalog
+  /// refresh from restoring a removed, cross-channel, or otherwise invalid
+  /// waveform into controller playback state.
+  ControllerPresetSelectionApplyResult applyPresetSelection({
+    required Waveform? swing,
+    required Waveform? vibration,
+  }) {
+    final candidates = ref.read(controllerPresetCandidatesProvider).valueOrNull;
+    if (candidates == null) {
+      return ControllerPresetSelectionApplyResult.candidatesUnavailable;
+    }
+
+    final resolvedSwing = _resolveCandidateSelection(
+      requested: swing,
+      candidates: candidates.swing,
+    );
+    final resolvedVibration = _resolveCandidateSelection(
+      requested: vibration,
+      candidates: candidates.vibration,
+    );
+    if (resolvedSwing == null || resolvedVibration == null) {
+      return ControllerPresetSelectionApplyResult.invalidSelection;
+    }
+
+    state = state.copyWith(
+      selectedSwingWaveform: resolvedSwing,
+      selectedVibrationWaveform: resolvedVibration,
+      lastSelectedPage: state.selectedPage,
+    );
+    _updatePlayer();
+    return ControllerPresetSelectionApplyResult.applied;
+  }
+
+  Waveform? _resolveCandidateSelection({
+    required Waveform? requested,
+    required List<Waveform> candidates,
+  }) {
+    if (requested == null) return null;
+    return candidates
+        .where(
+          (candidate) =>
+              candidate.id == requested.id &&
+              candidate.channel == requested.channel,
+        )
+        .firstOrNull;
   }
 
   void setSwingIntensity(int value) {
@@ -794,6 +837,16 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
           ),
     );
   }
+}
+
+/// Result of a cross-surface preset selection submission.
+///
+/// The selection is local controller/playback state only. It never writes
+/// waveform configuration, outbox data, or a read-refresh revision.
+enum ControllerPresetSelectionApplyResult {
+  applied,
+  candidatesUnavailable,
+  invalidSelection,
 }
 
 class ControllerUiState {

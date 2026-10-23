@@ -13,6 +13,7 @@ import '../../application/providers/controller_providers.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../application/services/waveform_mutation_coordinator.dart';
+import '../../application/services/waveform_playback_registry.dart';
 import '../../domain/models/favorite_slot.dart';
 import '../../domain/models/favorite_slot_configuration_commit.dart';
 import '../../domain/models/waveform.dart';
@@ -487,6 +488,16 @@ class _EditWaveformsMainScreenState
       if (mutation case WaveformMutationFailed(:final error)) {
         throw error;
       }
+      if (mutation case WaveformMutationBlocked()) {
+        if (mounted) {
+          OmaoToast.show(
+            context,
+            '当前播放的波形不能从常用配置中移除，请先停止后再操作',
+            isSuccess: false,
+          );
+        }
+        return;
+      }
       if (mutation case WaveformMutationCommittedButUnpublished()) {
         if (mounted) {
           OmaoToast.show(context, '已保存到本地，请重新加载配置', isSuccess: false);
@@ -565,8 +576,8 @@ class _EditWaveformsMainScreenState
     required int itemIndex,
     required Waveform waveform,
   }) {
-    if (_isWaveformPlaying(waveform)) {
-      OmaoToast.show(context, '当前波形正在播放，请先停止后再操作', isSuccess: false);
+    if (_isWaveformActuallyOutputting(waveform)) {
+      OmaoToast.show(context, '当前播放的波形不能从常用配置中移除，请先停止后再操作', isSuccess: false);
       return;
     }
     ref
@@ -597,7 +608,7 @@ class _EditWaveformsMainScreenState
   }
 
   Future<void> _openCustomWaveformEditor(Waveform waveform) async {
-    if (_isWaveformPlaying(waveform)) {
+    if (_isWaveformActuallyOutputting(waveform)) {
       OmaoToast.show(context, '当前波形正在播放，请先停止后再操作', isSuccess: false);
       return;
     }
@@ -608,12 +619,15 @@ class _EditWaveformsMainScreenState
     );
   }
 
-  bool _isWaveformPlaying(Waveform waveform) {
-    final state = ref.read(controllerStateNotifierProvider);
-    return (state.selectedSwingWaveform?.id == waveform.id &&
-            state.swingIntensity > 0) ||
-        (state.selectedVibrationWaveform?.id == waveform.id &&
-            state.vibrationIntensity > 0);
+  bool _isWaveformActuallyOutputting(Waveform waveform) {
+    return ref
+        .read(waveformPlaybackRegistryProvider)
+        .isActuallyOutputting(
+          WaveformPlaybackIdentity(
+            waveformId: waveform.id,
+            waveformKey: waveform.waveformKey,
+          ),
+        );
   }
 
   Future<void> _showNewWaveformDialog() async {

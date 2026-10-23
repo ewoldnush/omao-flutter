@@ -98,8 +98,9 @@ void main() {
       reason: 'v15 retains the first v14 slot when a waveform was repeated',
     );
     expect(
-      (await database.controllerDao.getOfficialCatalogState())?.source,
-      'bundled',
+      await database.controllerDao.getOfficialCatalogState(),
+      isNull,
+      reason: 'v15 迁移只能补写官方波形身份占位；目录状态由后续初始化读取并校验 Flutter asset 后发布。',
     );
     final version = await database.customSelect('PRAGMA user_version').get();
     expect(version.single.read<int>('user_version'), 15);

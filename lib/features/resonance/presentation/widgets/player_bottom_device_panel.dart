@@ -1,13 +1,9 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/logging/app_logger.dart';
-import '../../../../core/network/api_client.dart';
-import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../core/theme/appearance/app_appearance_mode.dart';
@@ -16,7 +12,6 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../controller/application/providers/controller_providers.dart';
-import '../../../controller/domain/models/favorite_slot.dart';
 import '../../../controller/domain/models/waveform.dart';
 import '../../application/providers/signal_providers.dart';
 import '../../domain/models/player_state.dart';
@@ -993,47 +988,6 @@ class _PlayerBottomDevicePanelState
     _snapDevicePanel(nearest.key, bottomInset: bottomInset);
   }
 
-  Future<void> _syncPresetsFromRemote() async {
-    final apiClient = ref.read(apiClientProvider);
-    final repository = ref.read(controllerRepositoryProvider);
-
-    Future<void> syncChannel({
-      required WaveformChannel channel,
-      required String endpoint,
-    }) async {
-      var synced = false;
-      try {
-        final response = await apiClient.get(endpoint);
-        synced = await repository.syncChannelConfigFromRemoteResponse(
-          channel,
-          response,
-        );
-      } catch (e) {
-        AppLogger().debug(
-          '[PresetSync] ${channel.name} remote fetch failed: $e',
-        );
-      }
-      if (!synced) {
-        await repository.ensureLocalChannelConfig(channel);
-      }
-    }
-
-    await Future.wait([
-      syncChannel(
-        channel: WaveformChannel.swing,
-        endpoint: ApiEndpoints.querySwing,
-      ),
-      syncChannel(
-        channel: WaveformChannel.vibration,
-        endpoint: ApiEndpoints.queryVibration,
-      ),
-    ]);
-
-    if (!mounted) return;
-    ref.invalidate(waveformsProvider);
-    ref.invalidate(favoriteSlotsProvider);
-  }
-
   void _activateOrPickPreset() {
     final state = ref.read(controllerStateNotifierProvider);
     if (state.selectedSwingWaveform != null &&
@@ -1053,19 +1007,14 @@ class _PlayerBottomDevicePanelState
     Waveform? selectedSwing = currentState.selectedSwingWaveform;
     Waveform? selectedVibration = currentState.selectedVibrationWaveform;
 
-    unawaited(_syncPresetsFromRemote());
-
     void Function(void Function())? sheetSetState;
 
-    final waveformSubscription = ref.listenManual(waveformsProvider, (_, __) {
-      sheetSetState?.call(() {});
-    });
-    final favoriteSlotsSubscription = ref.listenManual(favoriteSlotsProvider, (
-      _,
-      __,
-    ) {
-      sheetSetState?.call(() {});
-    });
+    final candidatesSubscription = ref.listenManual(
+      controllerPresetCandidatesProvider,
+      (_, __) {
+        sheetSetState?.call(() {});
+      },
+    );
     final playerTokens = AppearanceTokenCatalog.player(
       ref.read(appAppearanceProvider),
     );
@@ -1085,19 +1034,25 @@ class _PlayerBottomDevicePanelState
           builder: (context, setSheetState) {
             sheetSetState = setSheetState;
 
-            final allWaveforms = ref.read(waveformsProvider).valueOrNull ?? [];
-            final favoriteSlots =
-                ref.read(favoriteSlotsProvider).valueOrNull ?? [];
-            final swingPresets = _favoriteWaveformsForChannel(
-              channel: WaveformChannel.swing,
-              slots: favoriteSlots,
-              waveforms: allWaveforms,
-            );
-            final vibrationPresets = _favoriteWaveformsForChannel(
-              channel: WaveformChannel.vibration,
-              slots: favoriteSlots,
-              waveforms: allWaveforms,
-            );
+            final candidates = ref.read(controllerPresetCandidatesProvider);
+            final presetData = candidates.valueOrNull;
+            final swingPresets = presetData?.swing ?? const <Waveform>[];
+            final vibrationPresets =
+                presetData?.vibration ?? const <Waveform>[];
+            final selectedSwingForSubmission =
+                selectedSwing != null &&
+                        swingPresets.any(
+                          (candidate) => candidate.id == selectedSwing!.id,
+                        )
+                    ? selectedSwing
+                    : null;
+            final selectedVibrationForSubmission =
+                selectedVibration != null &&
+                        vibrationPresets.any(
+                          (candidate) => candidate.id == selectedVibration!.id,
+                        )
+                    ? selectedVibration
+                    : null;
 
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
@@ -1132,22 +1087,28 @@ class _PlayerBottomDevicePanelState
                         identifier: 'resonance.player.preset.done',
                         child: ExcludeSemantics(
                           child: GestureDetector(
-                            onTap: () {
-                              Navigator.of(sheetContext).pop();
-                              if (selectedSwing != null) {
-                                controllerNotifier.selectSwingWaveform(
-                                  selectedSwing!,
-                                );
-                              }
-                              if (selectedVibration != null) {
-                                controllerNotifier.selectVibrationWaveform(
-                                  selectedVibration!,
-                                );
-                              }
-                              ref
-                                  .read(signalModeNotifierProvider.notifier)
-                                  .setMode(SignalMode.preset);
-                            },
+                            onTap:
+                                presetData == null
+                                    ? null
+                                    : () {
+                                      final selectionResult = controllerNotifier
+                                          .applyPresetSelection(
+                                            swing: selectedSwingForSubmission,
+                                            vibration:
+                                                selectedVibrationForSubmission,
+                                          );
+                                      if (selectionResult !=
+                                          ControllerPresetSelectionApplyResult
+                                              .applied) {
+                                        return;
+                                      }
+                                      Navigator.of(sheetContext).pop();
+                                      ref
+                                          .read(
+                                            signalModeNotifierProvider.notifier,
+                                          )
+                                          .setMode(SignalMode.preset);
+                                    },
                             child: const Text(
                               '完成',
                               style: TextStyle(
@@ -1166,55 +1127,79 @@ class _PlayerBottomDevicePanelState
                     child: ListView(
                       padding: EdgeInsets.zero,
                       children: [
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 8),
-                          child: Text(
-                            '摇摆预设',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Color(0xFF797979),
+                        if (candidates.isLoading)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 32),
+                            child: Center(child: CircularProgressIndicator()),
+                          )
+                        else if (candidates.hasError)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Center(
+                              child: TextButton(
+                                onPressed:
+                                    () => ref.invalidate(
+                                      controllerPresetCandidatesProvider,
+                                    ),
+                                child: const Text('预设加载失败，点击重试'),
+                              ),
+                            ),
+                          )
+                        else ...[
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              '摇摆预设',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Color(0xFF797979),
+                              ),
                             ),
                           ),
-                        ),
-                        ...swingPresets.map((w) {
-                          final isSelected = selectedSwing?.id == w.id;
-                          return _PresetRow(
-                            name: w.name,
-                            semanticsIdentifier:
-                                'resonance.player.preset.swing.${w.id}',
-                            isSelected: isSelected,
-                            playerTokens: AppearanceTokenCatalog.player(
-                              ref.read(appAppearanceProvider),
-                            ),
-                            onTap: () => setSheetState(() => selectedSwing = w),
-                          );
-                        }),
-                        const SizedBox(height: 16),
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 8),
-                          child: Text(
-                            '震动预设',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Color(0xFF797979),
+                          ...swingPresets.map((w) {
+                            final isSelected =
+                                selectedSwingForSubmission?.id == w.id;
+                            return _PresetRow(
+                              name: w.name,
+                              semanticsIdentifier:
+                                  'resonance.player.preset.swing.${w.id}',
+                              isSelected: isSelected,
+                              playerTokens: AppearanceTokenCatalog.player(
+                                ref.read(appAppearanceProvider),
+                              ),
+                              onTap:
+                                  () => setSheetState(() => selectedSwing = w),
+                            );
+                          }),
+                          const SizedBox(height: 16),
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              '震动预设',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Color(0xFF797979),
+                              ),
                             ),
                           ),
-                        ),
-                        ...vibrationPresets.map((w) {
-                          final isSelected = selectedVibration?.id == w.id;
-                          return _PresetRow(
-                            name: w.name,
-                            semanticsIdentifier:
-                                'resonance.player.preset.vibration.${w.id}',
-                            isSelected: isSelected,
-                            playerTokens: AppearanceTokenCatalog.player(
-                              ref.read(appAppearanceProvider),
-                            ),
-                            onTap:
-                                () =>
-                                    setSheetState(() => selectedVibration = w),
-                          );
-                        }),
+                          ...vibrationPresets.map((w) {
+                            final isSelected =
+                                selectedVibrationForSubmission?.id == w.id;
+                            return _PresetRow(
+                              name: w.name,
+                              semanticsIdentifier:
+                                  'resonance.player.preset.vibration.${w.id}',
+                              isSelected: isSelected,
+                              playerTokens: AppearanceTokenCatalog.player(
+                                ref.read(appAppearanceProvider),
+                              ),
+                              onTap:
+                                  () => setSheetState(
+                                    () => selectedVibration = w,
+                                  ),
+                            );
+                          }),
+                        ],
                         const SizedBox(height: 20),
                       ],
                     ),
@@ -1227,31 +1212,8 @@ class _PlayerBottomDevicePanelState
       },
     ).whenComplete(() {
       sheetSetState = null;
-      waveformSubscription.close();
-      favoriteSlotsSubscription.close();
+      candidatesSubscription.close();
     });
-  }
-
-  List<Waveform> _favoriteWaveformsForChannel({
-    required WaveformChannel channel,
-    required List<FavoriteSlot> slots,
-    required List<Waveform> waveforms,
-  }) {
-    final waveformsById = {
-      for (final waveform in waveforms)
-        if (waveform.channel == channel && waveform.name.trim().isNotEmpty)
-          waveform.id: waveform,
-    };
-    final channelSlots =
-        slots.where((slot) => slot.channel == channel).toList()..sort((a, b) {
-          final pageOrder = a.page.compareTo(b.page);
-          return pageOrder != 0 ? pageOrder : a.index.compareTo(b.index);
-        });
-
-    return [
-      for (final slot in channelSlots)
-        if (waveformsById[slot.waveformId] case final waveform?) waveform,
-    ];
   }
 }
 

@@ -322,9 +322,12 @@ void main() {
       var waveformReads = 0;
       const waveform = Waveform(
         id: 401,
+        waveformKey: 'custom:401',
         name: '重试后显示的摇摆波形',
         channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       final container = resources.providerContainer(
         overrides: [
@@ -453,7 +456,7 @@ void main() {
                         authorityRevision: 1,
                         authorityHash: 'read-failure-cancel',
                         repairSummary: _emptyRepairSummary(),
-                        dataVersion: 1,
+                        readRefreshRevision: 1,
                       ),
                 );
               }),
@@ -539,9 +542,12 @@ void main() {
       var slotReads = 0;
       const waveform = Waveform(
         id: 402,
+        waveformKey: 'custom:402',
         name: '槽位重试后显示的摇摆波形',
         channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       final fixture = _createControllerScreenFixture(
         resources,
@@ -611,7 +617,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 1,
               authorityHash: 'read-failure-reset-success',
-              dataVersion: 1,
+              readRefreshRevision: 1,
             );
           }),
           waveformsProvider.overrideWith((ref) async {
@@ -633,7 +639,7 @@ void main() {
                         authorityRevision: 1,
                         authorityHash: 'read-failure-reset-success',
                         repairSummary: _emptyRepairSummary(),
-                        dataVersion: 2,
+                        readRefreshRevision: 2,
                       ),
                 );
               }),
@@ -742,7 +748,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 1,
               authorityHash: 'test-authority',
-              dataVersion: 0,
+              readRefreshRevision: 0,
             );
           }),
           waveformsProvider.overrideWith((ref) async => const [resetWaveform]),
@@ -948,9 +954,12 @@ void main() {
       var waveformReads = 0;
       const waveform = Waveform(
         id: 801,
+        waveformKey: 'official:801',
         name: '已提交波形',
         channel: WaveformChannel.swing,
+        officialKey: 'official:801',
         isBuiltIn: true,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       final fixture = _createControllerScreenFixture(
         resources,
@@ -961,8 +970,8 @@ void main() {
             return ControllerCatalogInitializationFailed(
               code:
                   ControllerCatalogInitializationFailureCode
-                      .dataVersionPublicationFailed,
-              phase: ControllerCatalogInitializationPhase.publishingDataVersion,
+                      .readRefreshPublicationFailed,
+              phase: ControllerCatalogInitializationPhase.publishingReadRefresh,
             );
           }),
           waveformsProvider.overrideWith((ref) async {
@@ -1011,7 +1020,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 1,
               authorityHash: 'read-retry',
-              dataVersion: 1,
+              readRefreshRevision: 1,
             );
           }),
           waveformsProvider.overrideWith((ref) async {
@@ -1121,7 +1130,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 2,
               authorityHash: 'reset-success',
-              dataVersion: 1,
+              readRefreshRevision: 1,
             );
           }),
         ],
@@ -1140,7 +1149,7 @@ void main() {
                         authorityRevision: 2,
                         authorityHash: 'reset-success',
                         repairSummary: _emptyRepairSummary(),
-                        dataVersion: 1,
+                        readRefreshRevision: 1,
                       ),
                 );
               }),
@@ -1212,7 +1221,7 @@ void main() {
               authoritySource: OfficialCatalogAuthoritySource.bundled,
               authorityRevision: 2,
               authorityHash: 'reset-committed',
-              dataVersion: 0,
+              readRefreshRevision: 0,
             );
           }),
         ],
@@ -1380,15 +1389,21 @@ void main() {
 
       const swing = Waveform(
         id: 101,
+        waveformKey: 'custom:101',
         name: '第3页摇摆已选波形',
         channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       const vibration = Waveform(
         id: 202,
+        waveformKey: 'custom:202',
         name: '第3页震动已选波形',
         channel: WaveformChannel.vibration,
+        kind: WaveformKind.custom,
         isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
       );
       const slots = [
         FavoriteSlot(
@@ -1709,7 +1724,7 @@ void main() {
       addTearDown(resources.dispose);
       final dataVersions = <int>[];
       container.listen<int>(
-        waveformConfigDataVersionProvider,
+        controllerConfigurationReadRefreshProvider,
         (_, next) => dataVersions.add(next),
         fireImmediately: true,
       );
@@ -1855,7 +1870,7 @@ void main() {
       addTearDown(resources.dispose);
       final dataVersions = <int>[];
       container.listen<int>(
-        waveformConfigDataVersionProvider,
+        controllerConfigurationReadRefreshProvider,
         (_, next) => dataVersions.add(next),
         fireImmediately: true,
       );
@@ -1965,7 +1980,7 @@ void main() {
       addTearDown(resources.dispose);
       final dataVersions = <int>[];
       container.listen<int>(
-        waveformConfigDataVersionProvider,
+        controllerConfigurationReadRefreshProvider,
         (_, next) => dataVersions.add(next),
         fireImmediately: true,
       );
@@ -2070,7 +2085,7 @@ void main() {
       addTearDown(resources.dispose);
       final dataVersions = <int>[];
       container.listen<int>(
-        waveformConfigDataVersionProvider,
+        controllerConfigurationReadRefreshProvider,
         (_, next) => dataVersions.add(next),
         fireImmediately: true,
       );
@@ -2242,7 +2257,7 @@ Override _catalogAlreadyInitializedOverride() =>
         authoritySource: OfficialCatalogAuthoritySource.bundled,
         authorityRevision: 1,
         authorityHash: 'test-authority',
-        dataVersion: 0,
+        readRefreshRevision: 0,
       ),
     );
 
@@ -2372,7 +2387,7 @@ class _RecordingResetCoordinator
            supportedCacheSchemaVersion: 1,
          ),
          snapshotValidator: const OfficialCatalogSnapshotValidator(),
-         publishDataVersion: () => 1,
+         publishReadRefresh: () => 1,
        );
 
   final FutureOr<ControllerConfigurationResetOutcome> Function(

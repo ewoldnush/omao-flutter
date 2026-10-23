@@ -30,7 +30,7 @@
  ControllerCatalogInitializationCoordinator.initialize()
   - 校验并选择 Authority
   - 在一个用户库事务中审计、修复或确认控制器配置
-  - 提交后发布数据版本；异步边界确认 lease / epoch 仍有效
+  - 提交后发布读取刷新；异步边界确认 lease / epoch 仍有效
                 │
                 ▼
           初始化结果回到 Provider
@@ -100,7 +100,7 @@ UI 因 Provider 状态更新自动重建并显示数据
  Authority 不可用 / 无效               初始化事务提交成功
        │                                  │
        ▼                                  ▼
- 返回 authorityUnavailable /           发布已提交的数据版本
+ 返回 authorityUnavailable /           发布已提交的读取刷新
  invalidAuthority；不写用户库               │
                                            ▼
                                     返回 success
@@ -109,7 +109,7 @@ UI 因 Provider 状态更新自动重建并显示数据
                            Provider 读回本地数据；UI 显示
                            官方波形与双频道默认常用槽位
 
-初始化事务写入或约束失败：完整回滚，返回 storageFailure，且不发布数据版本。
+初始化事务写入或约束失败：完整回滚，返回 storageFailure，且不发布读取刷新。
 发布失败或 SessionLease 在异步边界失效：返回相应失败/staleSession；已提交的用户库事务不回滚。
 ```
 
@@ -167,7 +167,7 @@ UI 因 Provider 状态更新自动重建并显示数据
                         写入/约束失败                    事务提交成功
                               │                           │
                               ▼                           ▼
-               failure(storageFailure)；完整回滚    发布已提交的数据版本
+               failure(storageFailure)；完整回滚    发布已提交的读取刷新
                                                           │
                               ┌───────────────────────────┴──────────────────────┐
                               ▼                                                  ▼
@@ -175,15 +175,15 @@ UI 因 Provider 状态更新自动重建并显示数据
                               │                                                  │
                               ▼                                                  ▼
                          success；Provider 读回数据                    返回 staleSession /
-                         并刷新 UI                                   dataVersionPublicationFailure
+                         并刷新 UI                                   readRefreshPublicationFailure
 ```
 
 该图描述重构完成后的目标流程与失败语义：
 
 - `ControllerCatalogInitializationCoordinator` 是所有初始化入口的唯一协调器；空库、历史库及健康库均进入同一套修复配置。区别只在官方、custom 和槽位 Planner 基于本地快照产出的变更是否为空，不应再分叉到不同的初始化实现。
 - Authority 配置只读取当前可用的权威目录，不负责发起网络请求。远程官方目录缓存由独立后台流程维护；没有合格缓存即使用 bundled 目录，绝不把未经确认的远程目录直接写入用户波形表。
-- 目录对账、官方身份判定、custom 内容/集合审计，以及合并影响后的槽位校验与按频道补齐均属于协调器配置的单个用户库事务；写入或约束失败会整体回滚并返回 `storageFailure`，不会发布数据版本。
-- 数据版本发布失败或 SessionLease 在提交后的异步边界失效时，已提交的数据库事务不回滚；Provider 丢弃旧会话结果。远程常用配置的拉取、比较和“本地/云端”选择属于同步流程，不是目录初始化的时序步骤。
+- 目录对账、官方身份判定、custom 内容/集合审计，以及合并影响后的槽位校验与按频道补齐均属于协调器配置的单个用户库事务；写入或约束失败会整体回滚并返回 `storageFailure`，不会发布读取刷新。
+- 读取刷新发布失败或 SessionLease 在提交后的异步边界失效时，已提交的数据库事务不回滚；Provider 丢弃旧会话结果。远程常用配置的拉取、比较和“本地/云端”选择属于同步流程，不是目录初始化的时序步骤。
 
 <br>
 
@@ -264,7 +264,7 @@ UI 因 Provider 状态更新自动重建并显示数据
 
 **F. 初始化结果模型与 Provider 映射。**
 
-初始化协调器的 `ControllerCatalogInitializationOutcome` 是服务内部 Outcome；Provider 对外使用独立的 `ControllerCatalogInitializationResult` 契约。该模型见 **3.17**，Provider 映射边界见 **2.5**。`Succeeded` 表示初始化完整成功；`dataVersionPublicationFailed` 则表示用户库事务已提交、仅内存数据版本通知失败，波形和槽位读取 Provider 可安全重新读取数据库。其余失败结果不得绕过初始化直接查询 Repository。
+初始化协调器的 `ControllerCatalogInitializationOutcome` 是服务内部 Outcome；Provider 对外使用独立的 `ControllerCatalogInitializationResult` 契约。该模型见 **4.17**，Provider 映射边界见 **2.5**。`Succeeded` 表示初始化完整成功；`readRefreshPublicationFailed` 则表示用户库事务已提交、仅内存读取刷新通知失败，波形和槽位读取 Provider 可安全重新读取数据库。其余失败结果不得绕过初始化直接查询 Repository。
 
 **恢复逻辑。**
 
@@ -273,7 +273,7 @@ UI 因 Provider 状态更新自动重建并显示数据
   - 若已确认官方目录可用，但在修复控制器波形、槽位或其关联数据时仍无法完成写入，先向用户提供“重试”。重试后仍失败时，才提供“重置控制器配置”；重置前须明确说明会清空该账号的控制器官方/自定义波形、关键帧与常用槽位，并以当前有效官方目录重新建立默认配置。
   - 若问题是官方目录暂不可用或其内容无效，只提供“重试”，不提供重置。重置同样依赖有效官方目录，不能解决该类问题。
 - 若用户库无法打开、迁移失败、数据库不可写或结构不可用，应进入更高层的用户库恢复流程；不在控制器页面提供局部重置。
-- 若配置已成功提交，仅页面数据版本发布或读取刷新失败，则UI重新读取或刷新页面，不提供重置。
+- 若配置已成功提交，仅页面读取刷新发布或读取失败，则UI重新读取或刷新页面，不提供重置。
 - 账号切换、退出登录或存储代际变化使本次初始化结果过期时，静默丢弃旧结果；不向用户展示失败或重置入口。
 
 
@@ -324,9 +324,9 @@ ControllerConfigurationResetCoordinator.reset(request)
 - 重置事务内先删除全部槽位，再删除关键帧和波形，最后写入 Authority 波形和默认槽位；以适配 `favorite_slots.waveform_id` 的 `RESTRICT` 外键。任一步失败必须回滚，不能保留半套默认配置。
 - 这是完整重建，不保留 custom 波形、旧波形 ID、旧槽位引用、pending remote snapshot、待上传 outbox 或旧 `official_catalog_state`；提交时以实际应用的 Authority 身份写入新的 catalog state。
 - 重置只接受显式授权的 `resetAuthorized=true`；普通初始化、目录对账、后台同步都不得传入该策略。
-- 权威目录选择、快照校验、重置数据库事务和数据版本发布属于一条有顺序的恢复链；每个异步边界检查 `SessionLease`。租约失效后不再启动后续写入或发布，绝不把旧会话结果应用到新账号库。
+- 权威目录选择、快照校验、重置数据库事务和读取刷新发布属于一条有顺序的恢复链；每个异步边界检查 `SessionLease`。租约失效后不再启动后续写入或发布，绝不把旧会话结果应用到新账号库。
 - 重置成功只代表本地已恢复为健康的 Authority 默认配置。远程**常用配置**是独立的用户配置同步：可在重置完成后异步拉取、比较并按既有交互让用户选择本地/云端；网络失败、远端数据非法或用户不选择云端，都不得回滚或再次清空本次成功的本地重置。
-- 若数据库事务已经提交、但数据版本发布失败，结果必须明确为“已提交但未发布”，页面应直接失效并重新读取本地波形/槽位，而不是把它当作可安全重复执行的重置失败。
+- 若数据库事务已经提交、但读取刷新发布失败，结果必须明确为“已提交但未发布”，页面应直接失效并重新读取本地波形/槽位，而不是把它当作可安全重复执行的重置失败。
 
 当前 `WaveformConfigSyncCoordinator.restoreFactoryDefaultsAndFetchRemote()` 是迁移前实现：它直接调用 Repository 写 bundled，再自动逐频道应用远端常用配置。迁移后由 `ControllerConfigurationResetCoordinator` 取代其“恢复默认”职责；`WaveformConfigSyncCoordinator` 仅保留在重置提交后的独立远程常用配置拉取、比较、暂存和用户选择职责。
 
@@ -532,7 +532,8 @@ Repository 按 key/名称关联 custom、仅按本地 officialKey 关联官方�
 - 每频道最多 12 格（3 页 × 每页 4 格）；每页有内容的位置从 `0` 起连续。
 - 同一 `waveformId` 在全部常用槽位中只能出现一次，不能跨频道重复引用。
 - 用户删除最后一个有效常用槽位时拒绝该编辑；初始化/远端修复的空频道规则另由其显式策略决定，不能复用为普通编辑的“清空”。
-- 常用槽只能引用当前可用、频道匹配的波形。官方预设可以加入槽位但不能由普通编辑修改或删除；正在播放的波形不能从槽位移除，也不能进入波形内容编辑。
+- 常用槽只能引用当前可用、频道匹配的波形。官方预设可以加入槽位但不能由普通编辑修改或删除。
+- 常用槽保存时，对 request 中**实际改写的每个频道最终计划**，必须继续引用该频道 `WaveformPlaybackRegistry` 中的每一条具名活动播放波形；不能只在用户点击“移除”时做一次 UI 判断。只有 `waveformKey` 的活动会在比较前解析为当前库的 `waveformId`；无身份、强度为零或未实际输出的记录不参与该规则。request 未包含的频道不被本次保存改写，也不参与检查。
 
 **编辑草稿与即时反馈**
 
@@ -549,36 +550,76 @@ EditWaveformsMainScreen（UI Widget）
   │                  │
   │                  ▼
   │     FavoriteSlotConfigurationEditor（页面级内存状态）
-  │       ├─ WaveformContentValidator：候选与新增/替换目标的内容校验
-  │       └─ FavoriteSlotNormalizer：将编辑命令计算为双频道 FavoriteSlotPlan
-  │                  │
-  │                  └─ 仅发布内存草稿 / rejection；不读写 DAO、不建 outbox
+  │       │
+  │       └─ 仅发布内存草稿 / rejection；不读写 DAO、不建 outbox
   │
   └── 点击保存：提交 Editor 的双频道草稿
                     │
                     ▼
-      ControllerRepository.commitFavoriteSlotConfiguration(request)
+      WaveformMutationCoordinator.commitFavoriteSlotConfiguration(request)
                     │
                     ▼
-      UserDatabaseWriteCoordinator（本进程普通写入串行化）
-                    │
-                    ▼
-      单个用户库 SQLite 写事务
-        ├─ 重读 Waveform + Keyframe + FavoriteSlot + 同步状态
-        ├─ WaveformContentValidator / FavoriteSlotNormalizer / FavoriteSlotValidator 最终复核
-        ├─ FavoriteSlotPlanApplier 写入有变化的槽位
-        └─ 同事务写 snapshot/hash、local revision、outbox，并清理失效 remote pending
+      读取 WaveformPlaybackRegistry 的具名活动播放记录
+      校验它们仍被各自被改写频道的最终 FavoriteSlotPlan 引用
                     │
           ┌─────────┴──────────┐
           ▼                    ▼
-        失败：全部回滚       成功：提交后发布数据版本
-                                 │
-                                 ▼
-                  WaveformConfigSyncCoordinator 后台发送 durable outbox
-                  （网络失败保留 outbox，不回滚本地提交）
+        不满足                满足
+   返回 blocked，保留草稿       │
+                               ▼
+                 ControllerRepository.commitFavoriteSlotConfiguration(request)
+                               │
+                               ▼
+                 UserDatabaseWriteCoordinator（本进程普通写入串行化）
+                               │
+                               ▼
+                 单个用户库 SQLite 写事务
+                   ├─ 重读 Waveform + Keyframe + FavoriteSlot + 同步状态
+                   ├─ WaveformContentValidator / FavoriteSlotNormalizer / FavoriteSlotValidator 最终复核
+                   ├─ FavoriteSlotPlanApplier 写入有变化的槽位
+                   └─ 同事务写 snapshot/hash、local revision、outbox，并清理失效 remote pending
+                               │
+                     ┌─────────┴──────────┐
+                     ▼                    ▼
+                   失败：全部回滚       成功：提交后发布读取刷新
+                                            │
+                                            ▼
+                             WaveformConfigSyncCoordinator 后台发送 durable outbox
+                             （网络失败保留 outbox，不回滚本地提交）
 ```
 
 草稿阶段只有页面级内存状态；保存阶段进入上述用户库写队列与 SQLite 事务。写入协调器防止同一 App 进程内的普通写操作交错，SQLite 写事务保证关联的波形、关键帧、槽位和同步状态不会以半完成状态提交。
+
+**已提交数据的页面读取刷新。** 页面不直接订阅或发布 `ControllerConfigurationReadRefresh`；它只订阅实际数据 Provider。任一控制器配置事务提交后，刷新 revision 使这些 Provider 从当前用户库重读，而不是重新初始化目录、重复写库或重新请求远端配置。
+
+```text
+外部或当前页面的控制器配置事务提交
+              │
+              ▼
+ControllerConfigurationReadRefresh.publishCommittedChange()
+              │
+              ▼
+waveformsProvider + favoriteSlotsProvider 失效并重新读库
+              │
+              ▼
+EditWaveformsMainScreen 收到最新 Waveform / FavoriteSlot 集合
+              │
+              ▼
+比较最新集合与上次交给 Editor 的集合
+              │
+     ┌────────┴────────────────────────────┐
+     ▼                                     ▼
+草稿未修改                              草稿已修改
+     │                                     │
+     ▼                                     ▼
+FavoriteSlotConfigurationEditor         refreshCandidates(waveforms)
+initialize(新的 waveforms + slots)          │
+     │                                      ├─ 保留用户的槽位草稿、页签和页面视觉状态
+     ▼                                      ├─ 重算可选波形及内容诊断
+页面改为已提交的新布局和候选                  └─ 标记已不可引用的草稿波形；禁止构建提交请求
+```
+
+“草稿已修改”分支绝不能用数据库的最新槽位静默覆盖用户正在编辑的布局；最终保存仍会在事务内重读并复核，避免过期草稿覆盖外部提交。
 
 #### 1.7.1 进入配置页面：建立候选与草稿
 
@@ -594,7 +635,7 @@ EditWaveformsMainScreen（UI Widget）
 对读取到的每个 Waveform 执行 WaveformContentValidator(persistedAudit)
           │
           ▼
-建立双频道 FavoriteSlotEligibleWaveform 集合
+FavoriteSlotNormalizer 建立双频道 FavoriteSlotEligibleWaveform 集合
 以及双频道初始槽位草稿
           │
           ▼
@@ -605,9 +646,9 @@ EditWaveformsMainScreen（UI Widget）
 
 <br>
 
-#### 1.7.2 用户每次操作：只计算内存草稿
+#### 1.7.2 用户操作槽位：只计算内存草稿
 
-页面不自行实现“已添加”“本页已满”“至少一格”或页内压缩等规则。每次添加、替换都先对用户本次要引用的目标 `Waveform` 再次执行 `WaveformContentValidator(persistedAudit)`；内容异常立即提示“波形内容异常，不能加入常用配置”，草稿不变。通过后才把“当前频道草稿 + 已建立的 `eligibleWaveforms` + 用户编辑命令”转换为 `FavoriteSlotEditRequest`。移除和纯重排不引入新的波形引用，因此直接进入 Normalizer。`FavoriteSlotNormalizer` 产出新草稿 `FavoriteSlotPlan`：
+页面不自行实现“已添加”“本页已满”“至少一格”或页内压缩等规则。每次添加、替换都先对用户本次要引用的目标 `Waveform` 再次执行 `WaveformContentValidator(persistedAudit)`；内容异常立即提示“波形内容异常，不能加入常用配置”，草稿不变。删除，以及会移走旧引用的替换，在构造编辑命令前还必须向 `WaveformPlaybackRegistry` 查询该旧波形是否正在实际输出；命中时立即提示并不改变草稿。通过后才把“当前频道草稿 + 已建立的 `eligibleWaveforms` + 用户编辑命令”转换为 `FavoriteSlotEditRequest`。纯重排不移走引用，因此直接进入 Normalizer。`FavoriteSlotNormalizer` 产出新草稿 `FavoriteSlotPlan`：
 
 ```text
 用户点击添加 / 替换
@@ -619,8 +660,11 @@ WaveformContentValidator(persistedAudit)
         │通过
         ▼
 ┌─────────────────────────────────────────────────────────────┐
-│ 添加 / 替换：携带已校验目标波形的编辑命令                      │
-│ 删除 / 重排：直接使用当前草稿的编辑命令                        │
+│ 添加：携带已校验目标波形的编辑命令                              │
+│ 删除 / 会移走旧引用的替换：查询 WaveformPlaybackRegistry        │
+│   ├─ 正在实际输出 → 显示停止播放提示；草稿不变                  │
+│   └─ 未输出 → 继续构造编辑命令                                  │
+│ 纯重排：直接使用当前草稿的编辑命令                              │
 └─────────────────────────────────────────────────────────────┘
         │
         ▼
@@ -635,55 +679,65 @@ outcome=applied                    拒绝或无法保证最小槽位
 更新内存草稿与页面                 UI 将 rejection 映射为提示；草稿不变
 ```
 
-`FavoriteSlotNormalizer` 不是波形内容校验器：它只负责布局、页内连续位置、频道匹配、重复引用和最少一格规则。页面只将其 `editRejection` / `lastSlotRemovalRejected` 映射为提示文案。若以后开放拖拽重排，应先在 Normalizer 增加对应编辑命令，而不是在 Widget 内重排 `index`。此阶段不写数据库、不生成 outbox、不发布数据版本。
+`FavoriteSlotNormalizer` 不是波形内容校验器：它只负责布局、页内连续位置、频道匹配、重复引用和最少一格规则。`WaveformPlaybackRegistry` 也不属于 Editor；Widget 在向 Editor 发送会移走旧引用的命令前进行只读查询，Editor 仍保持纯内存草稿组件。页面只将即时播放保护或 Normalizer 的 `editRejection` / `lastSlotRemovalRejected` 映射为提示文案。若以后开放拖拽重排，应先在 Normalizer 增加对应编辑命令，而不是在 Widget 内重排 `index`。此阶段不写数据库、不生成 outbox、不发布读取刷新；保存时仍必须由 Coordinator 重新查询 Registry，防止草稿操作后播放状态发生变化。
 
 <br>
 
-#### 1.7.3 点击保存：事务内最终复核与原子提交
+#### 1.7.3 点击保存：播放保护、事务内最终复核与原子提交
 
-点击“保存”调用语义化的 `ControllerRepository.commitFavoriteSlotConfiguration(request)`；Repository 是普通用户编辑的唯一持久化入口，持有该用户库的 `UserDatabaseWriteCoordinator` 与事务边界。
+点击“保存”先调用 `WaveformMutationCoordinator.commitFavoriteSlotConfiguration(request)`。Coordinator 读取 `WaveformPlaybackRegistry` 的具名活动记录，并确认这些波形仍被其**被本次 request 改写频道的最终槽位计划**引用；不满足时返回 `blocked(waveformPlaying)`，页面保留草稿且不得进入写入队列。通过后才调用语义化的 `ControllerRepository.commitFavoriteSlotConfiguration(request)`；Repository 是普通用户编辑的唯一持久化入口，持有该用户库的 `UserDatabaseWriteCoordinator` 与事务边界。
 
 ```text
 编辑器提交双频道草稿
           │
           ▼
-ControllerRepository.commitFavoriteSlotConfiguration(request)
+WaveformMutationCoordinator
+读取 WaveformPlaybackRegistry 的具名活动波形
           │
           ▼
-用户库写入队列
-          │
-          ▼
-一个 DAO 事务内读取当前槽位、可用波形与同步 state
-          │
-          ▼
-对最终被草稿引用的 Waveform
-逐个执行 WaveformContentValidator(persistedAudit)
-          │
-          ▼
-再次执行 FavoriteSlotNormalizer ，合并双频道最终计划
-          │
-          ▼
-FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
+活动波形是否仍全部被其被改写频道的最终计划引用？
           │
      ┌────┴───────────────────────────────────────────────────────┐
      ▼                                                            ▼
-校验/guard 失败                                                校验通过
-不写入，抛出可由 UI 映射的失败                                FavoriteSlotPlanApplier
-                                                               写入有逻辑变更的频道
-                                                                    │
-                                                                    ▼
-                                                   从最终槽位生成 snapshot/hash
-                                                   写 local revision、outbox，清除
-                                                   同频道过期 remote pending
-                                                                    │
-                                                                    ▼
-                                                               提交事务
+     否                                                           是
+返回 blocked(waveformPlaying)，                             ControllerRepository
+保留内存草稿，不写库                                         .commitFavoriteSlotConfiguration(request)
+                                                                  │
+                                                                  ▼
+                                                           用户库写入队列
+                                                                  │
+                                                                  ▼
+                                                    一个 DAO 事务内读取当前槽位、可用波形与同步 state
+                                                                   │
+                                                                   ▼
+                                           对最终被草稿引用的 Waveform
+                                           逐个执行 WaveformContentValidator(persistedAudit)
+                                                                   │
+                                                                   ▼
+                                           再次执行 FavoriteSlotNormalizer，合并双频道最终计划
+                                                                   │
+                                                                   ▼
+                                           FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
+                                                                   │
+                                                     ┌─────────────┴─────────────┐
+                                                     ▼                           ▼
+                                                  校验失败                      校验通过
+                                           不写入，返回可映射失败              FavoriteSlotPlanApplier
+                                                                               写入有逻辑变更的频道
+                                                                                     │
+                                                                                     ▼
+                                                                    从最终槽位生成 snapshot/hash，写 local revision、outbox，
+                                                                    清除同频道过期 remote pending
+                                                                                     │
+                                                                                     ▼
+                                                                                 提交事务
 ```
 
+- 播放保护是 Coordinator 的运行时产品规则：它比较“Registry 当前具名活动波形”与“请求中该活动所在、且实际会被改写频道的最终计划”，不依赖 Widget 持有的旧 `ControllerUiState`，也不属于 `FavoriteSlotNormalizer`、`FavoriteSlotValidator` 或 Repository 的持久化校验职责。页面上点击移除时的即时提示仅是交互优化，不能替代保存前检查。
 - 事务内必须重新读取并复核，而不能只相信打开编辑页时的草稿；这避免编辑期间其他本地写入、波形删除、波形内容变坏或槽位变更被静默覆盖。若最终被引用波形的内容校验不通过，本次保存拒绝并提示刷新，不在普通编辑保存中擅自删除历史波形。
 - `FavoriteSlotPlanApplier` 只执行已经通过最终校验的计划；它不读取 UI 草稿、不决定保留规则、不生成同步快照或 outbox。
 - 槽位、该槽位最终配置的 snapshot/hash、`localRevision`、待上传 outbox、以及失效的远端 pending 是同一提交边界：任一步失败则全部回滚。没有逻辑变化的频道不得重写槽位、递增 revision 或新建 outbox。
-- 数据版本只在事务提交成功后发布；随后 `WaveformConfigSyncCoordinator` 仅后台发送 durable outbox。上传成功仅清除对应 `revision + hash` 的 outbox；网络失败保留 outbox，不回滚本地配置。
+- 读取刷新只在事务提交成功后发布；随后 `WaveformConfigSyncCoordinator` 仅后台发送 durable outbox。上传成功仅清除对应 `revision + hash` 的 outbox；网络失败保留 outbox，不回滚本地配置。
 - 远端 pending/outbox 的持久化属于 Repository；远端 GET、比较、弹窗与后台 POST 属于 `WaveformConfigSyncCoordinator`。编辑 Widget 不直接拼接这些读写步骤。
 
 **与波形内容编辑的边界**
@@ -695,184 +749,252 @@ FavoriteSlotValidator 复核位置、引用、频道及全局重复引用
 
 ### 1.8 波形编辑
 
-#### 1.8.1 自定义波形编辑提交链路
+#### 1.8.1 编辑入口与页面职责
 
-自定义波形的新建、内容编辑和删除不属于常用槽草稿；在用户在波形编辑页保存/取消时完成实际，后续常用槽编辑也不影响已完成的波形编辑。它们仍必须使用与常用槽的写入原则：**所有会影响频道配置快照的波形、关键帧、常用槽和同步状态，在一个用户库写队列任务及一个 SQLite 事务内完成。**
+`NewWaveformScreen` 是 custom 波形编辑的 UI 容器；`CustomWaveformEditor` 是页面级纯内存草稿组件。编辑页不直接写 DAO、不生成 outbox，也不以 Provider 的最新数据覆盖用户正在输入的草稿。
 
-页面只维护编辑草稿、提供即时反馈和删除二次确认；最终提交统一进入 `WaveformMutationCoordinator`。Coordinator 是用户修改的唯一应用层入口：它负责播放保护、调用 Repository 的语义化事务入口、在提交后发布数据版本，并把结果转为稳定的 UI 契约。
 
 ```text
-波形编辑页内存草稿
-    │
-    ├─ 输入/点击保存前：
-    │    WaveformContentValidator + WaveformCollectionValidator
-    │    （即时反馈；不是最终写入依据）
+打开已有 custom
+        │
+        ▼
+入口查询 WaveformPlaybackRegistry 是否可编辑
+        │
+        ├─ 正在实际输出 ──► 提示并停留在 EditWaveformsMainScreen
+        │
+        └─ 可编辑 ─────────────────────────────────┐
+                                                   ▼
+新建 custom ─────────────────────────────► NewWaveformScreen + CustomWaveformEditor
+                                                   |                  ├─ 校验 existing.effectiveKind == WaveformKind.custom
+                                                   |                  └─ 校验 波形频道与当前编辑频道一致
+                                                   │                  
+                                                   └─ 编辑命令：只更新内存草稿与即时校验
+                                                               │
+                                                               ▼
+                                                        用户确认保存或删除
+                                                               │
+                                                               ▼
+                                                1.8.3 提交期保护、事务与结果处理
+```
+
+<br>
+<br>
+
+#### 1.8.2 用户编辑草稿：建立、修改与即时校验
+
+进入页面后，Screen 从 `waveformsProvider` 取得当前频道集合与既有目标（如有），构造 `CustomWaveformEditorSeed` 并初始化 Editor。Editor 持有名称、四页强度、页面启用状态、当前页、候选 `Waveform`、dirty 状态和即时校验结果；它不读取数据库、Registry 或 Repository。
+
+```text
+进入 NewWaveformScreen
     │
     ▼
-WaveformMutationCoordinator.commitCustomWaveformEdit(request)
-或 WaveformMutationCoordinator.deleteCustomWaveform(request)
+CustomWaveformEditor.initializeNew / initializeExisting(seed)
     │
-    ├─ 已有 custom 的编辑/删除：读取既有 waveformId + waveformKey
-    ├─ 新建 custom：没有既有目标，使用空目标 no-op lease
+    ├─ 已有 custom：将持久化关键帧映射为四页草稿
+    └─ 新建 custom：建立默认第一页草稿
+    │
     ▼
+用户改名称 / 改强度点 / 启用或停用页 / 重置页 / 切换页
+    │
+    ▼
+CustomWaveformEditor 内存命令
+    │
+    ├─ 重建候选 Waveform
+    ├─ WaveformContentValidator 即时校验内容
+    ├─ WaveformCollectionValidator 即时校验同频道名称、key 与数量关系
+    └─ 更新 canSave、dirty 和即时错误提示
+    │
+    ├─ 校验通过 ──► 保留草稿，可继续编辑或提交
+    └─ 校验失败 ──► 保留草稿，显示提示，阻止提交
+```
+
+- 草稿操作只改变 EditorState，不读写用户库、不发布读取刷新、不创建 outbox；点击保存或删除前的提交期规则见 1.8.3。
+- 翻页只改变 `currentPage`，不改变候选波形；停用页不参与候选关键帧和时长生成。第一页始终启用，启用页按顺序拼接为连续时间轴。
+- 返回/取消编辑时，页面经确认后丢弃未提交草稿并返回 `EditWaveformsMainScreen`；它不回滚此前已经成功提交的波形编辑。
+- 播放中的即时交互限制与提交期 mutation lease 统一由 1.8.3 定义；Editor 本身不读取 `WaveformPlaybackRegistry`。
+
+**草稿业务规则**
+
+- 只有自定义波形可以通过普通编辑器创建或打开编辑；官方波形只能由官方目录同步、初始化对账或重置流程变更。
+- 名称不能为空。新建或改名后的自定义波形不得与同频道的官方或其他自定义波形同名，也不得使用已存在的正式 `waveformKey`。每个频道最多保留 18 条自定义波形；创建第 19 条会被拒绝。历史数据即使已超限，用户仍可编辑或删除已有自定义波形，以便修复数据。
+- 一个波形最多编辑 4 页：每页 8 秒、8 个按秒采样点。第一页始终存在；关闭页面不会保存。已启用页面按页面顺序连续拼接，所以候选波形长度为 8–32 秒、关键帧数为 8–32 个。
+- 强度始终位于 0–100：`≤7` 视为关闭并规范为 0，`8–15` 提升为 15，其余值保持不变。候选关键帧必须从 0 开始、严格递增且不超出波形长度；即时校验失败时保留草稿但不能提交。
+
+<br>
+<br>
+
+#### 1.8.3 用户保存：播放保护、保存复核与提交
+
+本节描述用户点击“保存”，或在删除二次确认框点击“删除”之后的过程。每次保存开启一个事务，取消页面不会回滚此次编辑前已经成功保存的波形编辑。所有会影响频道配置快照的波形、关键帧、常用槽和同步状态，最终都必须处于同一个用户库写队列任务及一个 SQLite 事务内。
+
+**保存业务规则**
+
+- 编辑已有自定义波形会保留其身份、频道和稳定 key；保存过程是原子操作，用户不会读到只更新了主记录或只更新了关键帧的半完成波形。
+- 正在实际播放的自定义波形不能修改或删除，用户需先停止播放；删除始终要求二次确认。
+- 若删除的波形仍在常用槽中，系统会自动规整剩余槽位；若无法保留该频道至少一个有效常用槽位，则拒绝删除并提示用户先添加或替换其他常用波形。
+- 保存后，如该波形已被常用槽引用，系统会将该频道视为本地配置变更并后台同步；未被常用槽引用的波形内容修改只保存在本地，不触发常用配置上传。
+
+
+```text
+用户点击“保存” / 在删除二次确认框点击“删除”
+    │
+    ▼
+NewWaveformScreen 读取已建立的 Editor 候选与用户意图
+    │
+    ├─ 候选不存在或即时校验未通过 ──► 保留草稿 + 显示校验提示（结束）
+    │
+    └─ 候选可提交
+          │
+          ▼
+WaveformMutationCoordinator.commitCustomWaveform(candidate)
+或 WaveformMutationCoordinator.deleteCustomWaveform(existing)
+    │
+    ├─ 新建 custom：没有既有持久化目标，不取得目标 lease
+    └─ 编辑/删除已有 custom：以 waveformId + waveformKey 取得 lease
+                       │
+                       ▼
 WaveformPlaybackRegistry.tryAcquireMutationLease(targets)
     │
-    ├─ 正在实际输出 / 已有重叠 lease
-    │     └─ WaveformMutationOutcome.blocked(waveformPlaying)
-    │        （不调用 Repository、不写库）
+    ├─ 正在实际输出 / 已有重叠 lease / Registry 不可用
+    │     └─ blocked(reason) ──► 不写库、释放操作状态、保留草稿
+    │                            └─ playbackActive：提示先停止播放
+    │                            └─ mutationInProgress：提示稍后重试
+    │                            └─ disposed：提示重新加载配置             （结束）
     │
     └─ 获得 lease
           │
           ▼
-ControllerRepository.commitCustomWaveformEdit(...)
-或 ControllerRepository.deleteCustomWaveform(...)
+    调用 repository 自定义接口
+ControllerRepository.commitCustomWaveformConfiguration(...)
+或 ControllerRepository.deleteCustomWaveformConfiguration(...)
     │
     ▼
 UserDatabaseWriteCoordinator.run(...)
     │
     ▼
-一个 DAO SQLite 事务
+一个 DAO SQLite 事务（失败即完整回滚）
     │
     ├─ 重读 waveform、keyframe、favorite slot、sync state
     ├─ 最终执行 WaveformContentValidator
     ├─ 最终执行 WaveformCollectionValidator
-    ├─ 新建 / 更新：WaveformTableComponent
+    ├─ 新建 / 更新：Repository / DAO
     │    写入 custom waveform + keyframe；若它已被常用槽引用，
     │    槽位布局不变，只把最终波形内容纳入后续频道 snapshot
     ├─ 删除且存在槽位引用：先按“删除后的候选槽位”
     │    FavoriteSlotNormalizer → FavoriteSlotValidator →
-    │    FavoriteSlotPlanApplier，再由 WaveformTableComponent 删除
+    │    FavoriteSlotPlanApplier，再由 Repository / DAO 删除
     │    custom waveform + keyframe
-    ├─ 删除但无槽位引用：WaveformTableComponent 直接删除
+    ├─ 删除但无槽位引用：Repository / DAO 直接删除
     └─ 若频道实际配置内容变化：
          从最终状态生成 snapshot/hash，递增 local revision，
          写 durable outbox，并仅清除该频道 remote pending
     │
-    ▼
-事务提交
+    ├─ 最终内容/集合/最少槽位校验拒绝
+    │     └─ rejected(reason) ──► 不写库、不发布读取刷新、保留草稿（结束）
+    │
+    ├─ 约束冲突 / DAO 写入失败
+    │     └─ failed(error) ──► 回滚、不发布读取刷新、释放 lease
+    │                          保留草稿并显示可恢复失败              （结束）
+    │
+    └─ 事务提交成功
+          │
+          ▼
+WaveformMutationCoordinator.publishCommittedChange()
+    │
+    ├─ 发布失败
+    │     └─ committedButUnpublished ──► 已提交，不可重试同一草稿；
+    │                                    提示重新加载配置、释放 lease （结束）
+    │
+    └─ 发布成功
+          │
+          ▼
+succeeded(commit result, readRefreshRevision)
+    │
+    ├─ 有 changedConfigurationChannels
+    │     └─ Screen 标记编辑会话本地优先，
+    │        WaveformConfigSyncCoordinator 后台 flush durable outbox
+    │        （网络失败保留 outbox，不回滚本地提交）
+    │
+    └─ 无配置频道变化：不上传
     │
     ▼
-WaveformMutationCoordinator 发布数据版本
-    │
-    ├─ 发布成功 ──► succeeded(commit result, dataVersion)
-    ├─ 发布失败 ──► committedButUnpublished(commit result)
-    │                 （不得把已提交写入作为可安全重试的失败）
-    └─ finally：释放 mutation lease
-    │
-    ▼
-UI 仅在 succeeded 后标记编辑会话本地优先并后台 flush outbox
-（网络失败只保留 outbox，不回滚本地提交）
+关闭页面；读取 Provider 以新 revision 重新读取                     （成功结束）
+
+finally：已有 custom 的 mutation lease 在所有结果路径释放
 ```
 
-`ControllerRepository` 提供下列最终持久化入口，并逐步取代普通 UI 对 `saveWaveform()`、`deleteWaveform()` 的直接调用。只有 `WaveformMutationCoordinator` 调用这些入口；Widget、播放服务和同步服务不得直接调用：
+`NewWaveformScreen` 将 `CustomWaveformEditor` 已通过即时校验的候选或删除确认交给 `WaveformMutationCoordinator`。
+- Coordinator 是 custom 波形唯一最终写入入口：它完成播放/并发保护，调用 `ControllerRepository.commitCustomWaveformConfiguration()` 或 `deleteCustomWaveformConfiguration()`，并仅在 Repository 事务成功提交后发布读取刷新。
+  - 既有 custom （修改/删除）在提交期以 waveformId + waveformKey 获取 `WaveformPlaybackRegistry` mutation lease；
+  - 新建 custom 没有既有持久化目标，不获取目标 lease。
+- Repository 在同一个用户库写队列任务与 SQLite 事务内完成最终内容与集合复核、波形和关键帧写入；
+  - 新建的普通 UI 候选携带空 `waveformKey`，Repository 生成 `custom:<UUID v4>`；数据库以 `waveform_key NOT NULL UNIQUE` 与 custom 身份 `CHECK` 保护持久化身份。Repository 当前仍会保留外部调用传入的非空、合法 custom key。
+  - 更新时 Repository 以已有 `id` 重新读取目标，确认它仍为同一 custom；保留数据库既有的 `waveformKey` 与频道，删除旧关键帧后写入规范化的新关键帧。
+  - 保存被常用槽引用的波形时，根据提交前后频道 snapshot 的实际变化写入 revision/outbox，并清除该频道 remote pending。
+  - 删除被引用波形时，先规整并复核最终槽位计划，再删除波形。
+- 事务提交成功后，仅真实有修改的 channel 才会记录到 `changedConfigurationChannels`，并返回给 Screen。Coordinator 对每次成功 custom 提交都发布读取刷新；`changedConfigurationChannels` 为空时不会上传。
+- Screen 仅在接收到有变化的 `changedConfigurationChannels` 时标记本地更新，并请求 `WaveformConfigSyncCoordinator` 清除过期 remote pending、后台发送 Repository 中已经持久化的 outbox。它不直接调用 Repository 或 DAO，也不自行创建 outbox。
+- `playbackActive`、`mutationInProgress`、`disposed` 分别提示先停止播放、稍后重试和重新加载配置；`rejected` 保留草稿并显示可恢复业务提示，`failed` 保留草稿并显示存储/未知失败。上述未提交结果不发布读取刷新，也不关闭页面；`committedButUnpublished` 表示数据库已经写入但读取版本未发布，页面不得重提同一草稿，应提示重新读取配置。
+
+
+`ControllerRepository` 提供下列最终持久化入口。只有 `WaveformMutationCoordinator` 调用这些入口；Widget、播放服务和同步服务不得直接调用：
 
 ```text
-commitCustomWaveformEdit(CustomWaveformEditRequest)
-  -> CustomWaveformEditCommitResult
+commitCustomWaveformConfiguration(Waveform)
+  -> CustomWaveformConfigurationCommitResult
 
-deleteCustomWaveform(DeleteCustomWaveformRequest)
-  -> CustomWaveformDeleteCommitResult
+deleteCustomWaveformConfiguration(Waveform)
+  -> CustomWaveformConfigurationCommitResult
 
 CommitResult
-  waveform / deletedWaveformId
+  waveformId
   changedConfigurationChannels       // 提交后应刷新、后台上传的频道
-  favoriteSlotLayoutsChanged         // 仅删除引用时可能为 true
 ```
 
 请求模型只承载 UI 草稿和用户意图；不能包含 caller 计算出的 outbox、revision、snapshot 或远端 pending。Coordinator 从既有目标解析用于保护的稳定身份；Repository 从事务内最终数据库状态计算持久化数据，避免过期草稿覆盖并发本地写入。
-
-**新建和更新规则。**
-
-- 新建 custom 时，Repository 生成 `custom:<UUID v4>`；调用方给出的空/临时 key 不持久化。更新只能保留数据库中原有的 `waveformKey` 与频道，不能通过普通编辑改写身份或跨频道移动。
-- 新建没有“正在播放的既有波形”可保护，Coordinator 取得空目标 lease 后直接进入事务；编辑已有 custom 必须同时使用其 `id` 和 `waveformKey` 取得 mutation lease。若 Registry 报告实际输出冲突，返回 `blocked(waveformPlaying)`，草稿不变且不得进入 Repository。
-- 事务内对候选执行 `WaveformContentValidator(draftCreate | draftUpdate)`；随后将候选与同频道最终集合交给 `WaveformCollectionValidator`。新建或改名 custom 不得与同频道官方或 custom 显示名称冲突，也不得形成正式 `waveformKey` 重复。
-- custom 数量上限为 18：只在**新建**时最终拒绝第 19 条。历史库已经超限时，既有 custom 仍可编辑、删除；不能因一次内容编辑使用户无法修复历史数据。
-- 若被修改的 custom 已被常用槽引用，槽位位置虽然不变，频道快照中的波形内容仍已改变；该频道必须在同一事务内产生新 revision/outbox。未被任何常用槽引用的波形编辑只写波形及关键帧，不产生常用配置上传。
-
-**删除规则。**
-
-- 删除入口只接受现存 custom；official 仍只能由 Authority 目录流程修改。事务先取得引用该波形的频道槽位。
-- Coordinator 在删除前先解析该 custom 的稳定身份并取得 mutation lease；播放中的目标或已有重叠修改一律不进入删除事务。删除确认框只是用户授权，不替代该运行时保护。
-- 若有引用，先将其从候选槽位中移除，再用 `FavoriteSlotNormalizer` 规整并以 `FavoriteSlotValidator` 复核。可执行时先应用最终槽位计划，随后删除 keyframe 与 waveform，最后从最终槽位/波形状态生成 snapshot 与 outbox。
-- 若删除会让该频道没有任何有效常用槽位，返回“最少一格无法保证”的可展示失败；整个事务不写入。用户应先添加或替换其他常用波形，不能以删除操作静默留下空频道。
-- 无引用 custom 的删除不触及常用槽或同步状态；只原子删除其关键帧与主记录。
-
-**UI 与同步边界。**
-
-- `NewWaveformScreen` 只做草稿页的即时校验、错误提示、确认对话框和提交状态；它不直接读取播放 Notifier、调用 `enqueueLatestLocalUpload()`、`discardRemotePendingAfterLocalEdit()` 或拼接 DAO 写入。
-- `blocked(waveformPlaying)` 映射为“当前波形正在播放，请先停止后再操作”；`rejected` 映射为可恢复业务提示；`failed` 保留草稿并展示存储/未知失败。三者都不得发布数据版本或关闭页面。
-- `succeeded` 才由页面根据 `changedConfigurationChannels` 标记编辑会话本地优先，并交由 `WaveformConfigSyncCoordinator` 异步 flush。没有配置频道变化时，Coordinator 不发布数据版本，页面不刷新配置卡片、不上传。
-- `committedButUnpublished` 表示数据库已写入但读取版本未发布；页面不得重新提交同一草稿，应重新读取配置并提示用户。网络上传失败不属于编辑保存失败，页面可正常返回，durable outbox 留待后续重试。
-
-**实施与测试顺序。**
-
-1. 已完成：建立 `WaveformMutationCoordinator` 的常用槽提交与“提交后发布数据版本”边界；该阶段尚不接入播放 Registry。
-2. 增加 custom 编辑/删除 request、result 模型及 Repository 事务入口；在 Coordinator 接入 `WaveformPlaybackRegistry` 后，再将 `NewWaveformScreen` 迁移为只调用 Coordinator。
-3. 在 Repository 事务内接入 `WaveformContentValidator`、`WaveformCollectionValidator`、槽位规整/校验及 outbox 写入。
-4. 覆盖播放阻塞与 lease 竞争、新建空目标、更新/删除内容与集合校验、18 条边界、被引用/未引用编辑、引用删除后的槽位压缩、删除最后常用项拒绝、事务写失败回滚、outbox/remote pending 隔离，以及页面成功/失败反馈。
-
+<br>
 <br>
 
-#### 1.8.2 运行中波形修改保护
+#### 1.8.4 已提交数据的页面读取刷新
 
-“正在播放”是跨控制器与共鸣等功能的运行时事实，不能再由各个页面各自读取 `ControllerStateNotifier` 的选中项和强度后猜测。页面选择了波形但输出未启动，不构成修改阻塞；反之，只要某个实际输出来源正在播放**同一条可识别波形**，编辑、删除或移除其常用槽位就必须被统一拒绝。
+正常使用场景下不会出现用户并发修改，也不会触发页面刷新，本链路作为边界情况的**防御性处理**。
+- 自定义波形编辑页不直接观察 revision；它订阅 `waveformsProvider`，并把 Provider 的最新集合作为 `CustomWaveformEditor` 的集合校验输入。
+- 刷新只改变“与当前草稿比较的集合”，保持正在输入的草稿数据，不被刷新覆盖，仅作为是否可保存的提示。
 
 ```text
-控制器预设播放 / 共鸣播放 / 后续其他播放入口
-    │  start / update / stop（携带 source、channel、waveform identity、outputActive）
-    ▼
-WaveformPlaybackRegistry
-    │
-    │  当前活动播放事实 + 短时 mutation lease
-    │
-用户点击保存波形 / 删除波形 / 移除或替换常用槽
-    ▼
-WaveformMutationCoordinator
-    │
-    ├─ Registry 判定目标波形正在实际输出
-    │       └─ 返回 blocked(waveformPlaying) ───► UI 提示“当前波形正在播放，请先停止后再操作”
-    │
-    └─ 获取 mutation lease
-            │
-            ▼
-       ControllerRepository 语义化提交入口
-            │
-            ▼
-       用户库写队列 + SQLite 事务 + 最终校验/提交
-            │
-            ▼
-       释放 lease，返回 succeeded / rejected / failed
+任一控制器配置事务提交
+              │
+              ▼
+ControllerConfigurationReadRefresh.publishCommittedChange()
+              │
+              ▼
+waveformsProvider 失效并从当前用户库重新读取
+              │
+              ▼
+NewWaveformScreen 收到最新 Waveform 集合
+              │
+              ▼
+CustomWaveformEditor.refreshCollection(latestWaveforms)
+              │
+              ├─ 保留名称、四页强度、启用页、当前页和 dirty 状态
+              ├─ 重新执行 WaveformCollectionValidator
+              │    （同频道重名、正式 waveformKey 冲突、数量等）
+              └─ 更新 canSave / 即时错误提示
+                       │
+             ┌─────────┴─────────┐
+             ▼                   ▼
+         校验通过              发现新冲突
+             │                   │
+             ▼                   ▼
+        草稿仍可保存       页面显示冲突，保存被阻止
 ```
 
-**保护范围与边界。**
-
-- 保护目标是确定的 `waveformId` 或稳定 `waveformKey`；槽位替换/移除时，目标包含被移除的旧波形。添加、编辑或移除与当前播放波形无关的内容不应被阻塞。
-- 共鸣等来源若正在输出的是无法关联到某条波形的通用信号，Registry 只记录其活动状态，不应据此阻塞某一条具体波形的编辑；将来能关联时再上报对应身份。
-- 修改协调器取得 lease 后，播放入口在启动或把输出切换到某条波形前也必须向 Registry 检查 lease。这样“刚完成播放判定、写库尚未开始”与“刚准备开始播放”的竞争只有一个方向能成功。
-- lease 只保护短暂的用户修改窗口，必须在成功、拒绝、异常和取消路径中释放；它不是数据库锁。真正的跨表原子性、写入串行化与回滚仍由 `UserDatabaseWriteCoordinator` 和 Repository 事务负责。
-- 初始化修复、远程同步、完全重置仍遵循各自的会话/事务规则；本节只定义用户从 UI 发起的波形与常用槽修改保护。Repository 不读取播放状态，也不依赖任一 Widget 或 Notifier。
-
-页面只消费 `WaveformMutationCoordinator` 的类型化结果，不再自行调用 `isWaveformPlaying` 或散落地弹 Toast。现有“保存已有波形时阻止、删除时遗漏阻止”等不一致行为，应随入口迁移一并消除。
+页面已卸载时路由级 `customWaveformEditorProvider` 会随之释放，不再处理迟到的读取结果；下一次进入页面会用当时的最新读取集合重新建立草稿。
 
 <br>
+<br>
 
-官方与自定义的日常身份由 `kind` 和稳定的 `waveform_key` 判断；`is_built_in` 仅保留给历史迁移、未来修复/对账以及数据库行级一致性约束，不参与普通编辑权限判断。普通 UI 只能通过上述 custom 编辑提交入口写入 `kind=custom`；官方项不可在普通编辑器编辑或删除，只能由官方目录同步入口变更。
-
-**新建时的 key 与持久化。** 新建自定义波形（`id=0`）时，Repository 忽略调用方传入的空/临时 key，生成 `custom:<UUID v4>` 作为 `waveform_key`；这个 key 一经写入即为该波形的稳定身份，不从名称、用户 ID 或时间戳推导。新建波形主记录与其关键帧在同一个事务内写入，并写入当前创建时间；数据库再以 `waveform_key NOT NULL UNIQUE` 和 custom 身份 `CHECK` 保证 key 唯一且不带官方身份字段。
-
-**新建的代码约束。**
-
-- 配置页会在创建入口提示每频道最多 18 个非空自定义波形；Repository 在新建事务内再次执行该上限。历史库已超限时不阻止既有 custom 的编辑或删除。
-- 页面保存时名称会 `trim()`，空名称直接拒绝；UI 会即时提示同频道、不同 ID 的同名波形（包含官方名称冲突）。Repository 再以 `WaveformCollectionValidator` 对同频道最终集合复核，防止绕过 UI 的并发或直接调用写入。
-- 编辑器最多 4 页；每页固定 8 秒、8 个按秒采样点。第 1 页始终启用，关闭的页面不保存；启用页按启用顺序重新拼为连续时间轴，因此生成 8–32 个关键帧和 8–32 秒时长。
-- 保存的强度先限制在 0–100：`≤7` 归零、`8–15` 提升为 15、其余保留。Repository 对所有 custom 关键帧再次执行相同归一化；若外部调用提交了重复时间点，保留该时间点最后一个值，再按时间升序写入。
-
-**编辑和删除的代码约束。**
-
-- 编辑页从已有关键帧恢复页面数据；保存时必须传入存在的 `id`，否则 Repository 拒绝更新。普通 UI 固定原频道，编辑不会让用户切换频道。
-- 更新保留数据库中原有的 `waveform_key`，不会因改名、改时长或替换关键帧而生成新 key；主记录更新、删除旧关键帧、写入规范化后的新关键帧处于同一事务，不会暴露半更新波形。
-- 保存仍需通过名称去重与 custom 身份校验；正在播放的已有波形不能保存编辑。删除需二次确认，Repository 同样拒绝删除官方项。
-- 若该自定义波形已被当前频道常用位引用，保存事务会标记该频道产生新的本地配置 revision、丢弃该频道旧的待展示远端冲突并写入最新 outbox；提交后页面才标记编辑会话“本地优先”并后台上传。未被常用位引用的波形编辑不会产生配置上传。
+### 1.9 共鸣接口
 
 <br>
 <br>
@@ -913,7 +1035,7 @@ WaveformMutationCoordinator
 **租约覆盖范围**
 
 - 启动后台 GET（`startForActiveSession` / `_run`：已在请求返回、解码及写同步状态前检查 lease。
-- 显式重置（`ControllerConfigurationResetCoordinator.reset`）：在 Authority 选择、快照校验、Repair 事务返回及数据版本发布前后检查 lease。失效后不再启动后续写入或发布；已开始的旧库事务由其原子边界自行完成/回滚，绝不重定向到新账号库。重置完成后的远程常用配置检查仍由其独立流程携带 lease。
+- 显式重置（`ControllerConfigurationResetCoordinator.reset`）：在 Authority 选择、快照校验、Repair 事务返回及读取刷新发布前后检查 lease。失效后不再启动后续写入或发布；已开始的旧库事务由其原子边界自行完成/回滚，绝不重定向到新账号库。重置完成后的远程常用配置检查仍由其独立流程携带 lease。
 - 弹窗选择“使用自定义记录”（`useLatestCloud`）：捕获 lease；GET 返回、解码后、应用远端前及记录失败前检查。失效即返回取消，不写波形、槽位、pending 或错误状态。
 - 弹窗选择“保留当前配置”（`keepLatestLocal`）：捕获 lease；入队前、POST 返回、完成 outbox 前检查。失效时不清除旧 outbox、不触发状态回调。
 - 网络恢复/启动重试 outbox（`flushPendingLocalUpload`）：将同一 lease 递传至内部上传方法；POST 返回后、完成/递归发送下一 revision 前检查。
@@ -1156,7 +1278,7 @@ FavoriteSlotValidator.validate(FavoriteSlotPlan)
 
 ### 2.3 初始化协调器 `ControllerCatalogInitializationCoordinator`
 
-`ControllerCatalogInitializationCoordinator` 是“用户库已可用后，控制器配置首次可以安全读取”的**应用层编排入口**。它只负责选择并验证 Authority、构造初始化专用修复请求、在提交后发布数据版本；不保存本地快照、不实现目录/槽位规则，也不发起网络请求。
+`ControllerCatalogInitializationCoordinator` 是“用户库已可用后，控制器配置首次可以安全读取”的**应用层编排入口**。它只负责选择并验证 Authority、构造初始化专用修复请求、在提交后发布读取刷新；不保存本地快照、不实现目录/槽位规则，也不发起网络请求。
 
 ```text
 ControllerCatalogInitializationCoordinator
@@ -1167,7 +1289,7 @@ ControllerCatalogInitializationCoordinator
        (catalogReconciliation=enabled,
         customIntegrityAudit=enabled,
         slotPolicy=ensureAuthorityDefaultsWhenEmpty)
-  → dataVersionPublisher
+  → readRefreshPublisher
 ```
 
 
@@ -1182,15 +1304,15 @@ ControllerCatalogInitializationSuccess
   authoritySource: remoteCache | bundled
   authorityRevision / authorityHash
   repairSummary: ControllerConfigurationRepairSummary
-  dataVersion
+  readRefreshRevision
 
 ControllerCatalogInitializationFailure
   kind: authorityUnavailable | invalidAuthority | storageFailure
-      | dataVersionPublicationFailure | staleSession
+      | readRefreshPublicationFailure | staleSession
   diagnostics
 ```
 
-- 依赖：`OfficialCatalogAuthorityResolver`、`OfficialCatalogSnapshotValidator`、`ControllerConfigurationRepairCoordinator`、数据版本发布器。
+- 依赖：`OfficialCatalogAuthorityResolver`、`OfficialCatalogSnapshotValidator`、`ControllerConfigurationRepairCoordinator`、读取刷新发布回调。
 - `storageEpoch` 仅用于调用上下文、日志和结果有效性判断；本协调器不以它缓存 Future。同 epoch 合并并发、epoch 失效后丢弃迟到结果、显式重试使 Provider 失效，均属于 `controllerCatalogInitializationProvider`。
 - 不传入本地波形、关键帧或槽位；唯一的用户库快照由 Repair Coordinator 在其单个 DB 事务中读取。
 
@@ -1250,10 +1372,10 @@ ControllerConfigurationRepairCoordinator.repair(...)
 事务提交成功
       │
       ▼
-dataVersionPublisher.publishCommittedVersion()
+注入的 publishReadRefresh 回调
       │
       ▼
-success(authority source/revision/hash, repairSummary, dataVersion)
+success(authority source/revision/hash, repairSummary, readRefreshRevision)
 ```
 
 **步骤与责任边界**
@@ -1261,12 +1383,12 @@ success(authority source/revision/hash, repairSummary, dataVersion)
 1. **选择候选**：Resolver 读取已持久化的远程官方目录缓存；仅当完整、已验证、schema 兼容且元数据完整时使用它，否则选择 bundled。Resolver 不联网、不校验目录内容、不写用户库。
 2. **验证候选**：Validator 校验官方 key、频道、身份字段、revision、时序与关键帧，并将合法目录规范为 `ValidOfficialCatalogSnapshot`。失败时保留本地用户配置原样。
 3. **原子修复**：只把已验证快照交给 Repair Coordinator。目录身份分类、Diff Plan、波形/槽位写入顺序、外键安全删除及 Authority 默认槽位布局都是 Repair Coordinator 的内部职责；初始化协调器不得重复计算。
-4. **提交后刷新**：仅 DB 事务成功提交后发布数据版本；发布失败时不得伪造 success 或返回部分 `repairSummary`。此时 Provider 可将“事务已提交”的结果暴露给 UI，由 UI 重新读取波形和槽位，而不能把它当作未提交的修复失败再次执行重置。
+4. **提交后刷新**：仅 DB 事务成功提交后调用 `publishReadRefresh`；发布失败时不得伪造 success 或返回部分 `repairSummary`。此时 Provider 可将“事务已提交”的结果暴露给 UI，由 UI 重新读取波形和槽位，而不能把它当作未提交的修复失败再次执行重置。
 
 **失败、同步与重置的边界**
 
 - `authorityUnavailable` 与 `invalidAuthority` 都不允许清空、覆盖或“用 bundled 波形直接写表”作为补救；Resolver 的 bundled 回退已经发生在验证前。若 bundled 也不可用或不合法，只能失败并等待重试/后续缓存更新。
-- `storageFailure` 包含 Repair Coordinator 的任何波形、关键帧、槽位或 catalog state 写入/约束异常；其事务回滚后，本地数据保持进入初始化前的状态。`dataVersionPublicationFailure` 发生在事务提交之后，因此不得声称数据库会回滚。
+- `storageFailure` 包含 Repair Coordinator 的任何波形、关键帧、槽位或 catalog state 写入/约束异常；其事务回滚后，本地数据保持进入初始化前的状态。`readRefreshPublicationFailure` 发生在事务提交之后，因此不得声称数据库会回滚。
 - 每个异步边界均检查 request 中的 `SessionLease`。租约失效返回 `staleSession`，不再开启后续修复或发布版本；Provider 负责忽略该结果并维持新会话状态。
 - 初始化成功只说明**本地目录和常用槽位已健康可读**。它不拉取、不比较也不应用远程常用配置；`WaveformConfigSyncCoordinator` 在独立时序中完成这些工作和用户选择。
 - “恢复默认”不是初始化失败的隐式补救。用户确认后由 `ControllerConfigurationResetCoordinator` 选择并校验 Authority，再以另一请求调用 Repair Coordinator：`resetMode=rebuildAllToAuthorityDefaults + explicitResetToAuthorityDefaults + resetAuthorized=true`。
@@ -1284,7 +1406,7 @@ success(authority source/revision/hash, repairSummary, dataVersion)
 
 ### 2.4 显式重置协调器 `ControllerConfigurationResetCoordinator`
 
-`ControllerConfigurationResetCoordinator` 是用户确认“重置控制器配置”后的应用层入口。它与初始化协调器共用 Authority 选择、Authority 校验、Repair Coordinator 和数据版本发布器，但它的语义是**授权的全量重建**，不是历史数据对账；它不拉取、不解码、不应用远程常用配置。
+`ControllerConfigurationResetCoordinator` 是用户确认“重置控制器配置”后的应用层入口。它与初始化协调器共用 Authority 选择、Authority 校验、Repair Coordinator 和读取刷新发布回调，但它的语义是**授权的全量重建**，不是历史数据对账；它不拉取、不解码、不应用远程常用配置。
 
 **输入与输出**
 
@@ -1298,11 +1420,11 @@ ControllerConfigurationResetSuccess
   authoritySource: remoteCache | bundled
   authorityRevision / authorityHash
   repairSummary: ControllerConfigurationRepairSummary
-  dataVersion: int
+  readRefreshRevision: int
 
 ControllerConfigurationResetCommittedButUnpublished
   repairSummary: ControllerConfigurationRepairSummary
-  diagnostics                                   // DB 已提交；仅版本发布失败
+  diagnostics                                   // DB 已提交；仅读取刷新发布失败
 
 ControllerConfigurationResetFailure
   kind: authorityUnavailable | invalidAuthority | storageFailure | staleSession
@@ -1340,7 +1462,7 @@ ControllerConfigurationRepairCoordinator.repair(...)
      │
      ├─ 失败 ─────────────────────────────────► storageFailure；整个事务回滚
      ▼
-发布 dataVersion
+发布 read refresh revision
      │
      ├─ 失败 ─────────────────────────────────► committedButUnpublished；不得重复重置
      ▼
@@ -1388,14 +1510,14 @@ success
 | `authorityUnavailable` | `Failed(authorityUnavailable, resolvingAuthority)` |
 | `invalidAuthority` | `Failed(invalidAuthority, validatingAuthority)` |
 | `storageFailure` | `Failed(configurationRepairFailed, repairingConfiguration)` |
-| `dataVersionPublicationFailure` | `Failed(dataVersionPublicationFailed, publishingDataVersion)` |
+| `readRefreshPublicationFailure` | `Failed(readRefreshPublicationFailed, publishingReadRefresh)` |
 | 协调器 `staleSession` | `Stale` |
 | `UserStorageService` 打开、迁移或 schema 初始化失败 | `Failed(userStorageUnavailable, awaitingUserStorage)` |
 | Provider 其余未预期异常 | 记录日志后返回 `Failed(unexpected, resolvingAuthority)` |
 
 1. 先读取当前 `storageEpoch`，再等待当前账号的 `UserStorageService`：已有 `AsyncData` 直接使用，已有 `AsyncError` 立即映射失败，`AsyncLoading` 则监听到首次 data/error 为止；失败时不得读取协调器。
 2. 存储可用后才读取当前 `SessionLease`，调用 `ControllerCatalogInitializationCoordinator.initialize()`；其中的 Repair Coordinator 自行进入该用户库的 `writeCoordinator`。同一 epoch 由 Riverpod 合并 in-flight，epoch 变化后的旧结果只可映射为 `Stale` 或被丢弃。
-3. 将协调器内部 Outcome 映射为 3.17 的稳定契约：成功清除当前 epoch 的 retry gate 失败记录；各类可分类失败写入对应失败码；`Stale` 不记为失败。协调器外抛的异常尚不能可靠定位到内部步骤，统一以 `unexpected + resolvingAuthority` 返回并记录日志。
+3. 将协调器内部 Outcome 映射为 4.17 的稳定契约：成功清除当前 epoch 的 retry gate 失败记录；各类可分类失败写入对应失败码；`Stale` 不记为失败。协调器外抛的异常尚不能可靠定位到内部步骤，统一以 `unexpected + resolvingAuthority` 返回并记录日志。
 4. 不决定是否显示“重置控制器配置”。页面或独立纯 `ControllerCatalogInitializationRecoveryPolicy` 消费 Result 后决定“仅重试 / 重试加重置 / 刷新读取 / 上层存储恢复 / 静默”。
 
 **读取门控与同步门控**
@@ -1404,12 +1526,12 @@ success
 - 非成功结果会抛出 `ControllerCatalogInitializationReadBlocked(result)`。该异常携带原始 Result，供上层 Provider/页面判定，不负责产生 UI 文案。
 - 初始化成功后的远程常用配置检查由独立 Launcher/Provider 调用 `WaveformConfigSyncCoordinator.startForInitializedSession()`；初始化 Provider 只公开 Result，不在自身构建函数中执行远程副作用。非 `Succeeded` 时不启动远程检查，协调器也不得反向调用或等待初始化协调器。
 
-#### 2.5.1 波形读取 Provider `waveformsProvider`
+### 2.6 波形读取 Provider `waveformsProvider`
 
 `waveformsProvider` 是控制器模块共享的 `AutoDisposeFutureProvider<List<Waveform>>`，实现位于 `controller_providers.dart`。它是“当前用户库中的全部控制器波形”的只读异步视图，不是目录校验器、页面草稿或写入入口。
 
 ```text
-waveformConfigDataVersionProvider 变化
+ControllerConfigurationReadRefresh 的 revision 变化
                 │
                 ▼
 waveformsProvider
@@ -1421,7 +1543,7 @@ waveformsProvider
 AsyncValue<List<Waveform>>
 ```
 
-- 它依赖 `waveformConfigDataVersionProvider`：任一已提交的波形/槽位配置变更发布新版本后，下一次读取必须重新从当前用户库加载，不能复用旧列表。
+- 它依赖 `ControllerConfigurationReadRefresh` 发布的 revision：任一已提交的波形/槽位配置变更发布新版本后，下一次读取必须重新从当前用户库加载，不能复用旧列表。
 - 它先通过初始化门控，再调用 Repository；因此用户库存储仍在 loading、初始化失败或会话结果 stale 时，不能提前读库。
 - 它不做内容/集合校验、不排序或筛选候选，也不保存远程快照；消费者按自身场景调用 `WaveformContentValidator`、`WaveformCollectionValidator` 或槽位规则。
 - `ControllerScreen`、常用槽配置页和自定义波形编辑页可订阅它。自定义波形编辑页当前将其结果传给 `customWaveformEditorProvider` 的初始化/集合刷新入口；后续会把这一监听收敛到该路由级 Provider 内部。
@@ -1429,7 +1551,42 @@ AsyncValue<List<Waveform>>
 <br>
 <br>
 
-### 2.6 远程常用配置协调器 `WaveformConfigSyncCoordinator`
+### 2.7 读取刷新 `controllerConfigurationReadRefreshProvider`
+
+`ControllerConfigurationReadRefresh` 是控制器服务层的目标 Riverpod `Notifier`。它用一个仅内存的递增 `revision` 广播“控制器配置已经成功提交，读取视图需要失效并重新读库”。用于生命周期内的数据刷新，状态只属于**当前应用进程、当前 ProviderContainer**，进程或容器重建后可从 `0` 重新开始。
+
+`ControllerConfigurationReadRefresh` 负责向各方业务提供明确的刷新信号；发生修改事务时，应调用 `publishCommittedChange()` 确认刷新，同时必须遵守在事务提交成功后才调用的约定。
+
+
+`controllerConfigurationReadRefreshProvider` 是 `ControllerConfigurationReadRefresh` 唯一对外的 Riverpod 入口，当前以手写的 `NotifierProvider<ControllerConfigurationReadRefresh, int>` 声明并常驻于 ProviderContainer。其 state 为生命周期中的刷新版本：
+
+- 读取 Provider 使用 `ref.watch(controllerConfigurationReadRefreshProvider)` 建立失效依赖；不应直接以其数值驱动页面展示。
+- Provider 装配层使用 `ref.read(controllerConfigurationReadRefreshProvider.notifier).publishCommittedChange` 构造并注入提交后的发布回调。
+- Widget 不要读取 notifier、不要直接发布；它们只订阅 `waveformsProvider`、`favoriteSlotsProvider` 等实际数据 Provider。
+
+```text
+            发生数据变更
+                │（数据库事务已 commit）
+                ▼
+ControllerConfigurationReadRefresh.publishCommittedChange()
+                │
+                ▼
+        revision += 1
+                │
+                ├─ waveformsProvider 重新执行 Repository.getAllWaveforms()
+                ├─ favoriteSlotsProvider 重新执行 getAllFavoriteSlots()
+                └─ favoriteSlotsByChannelProvider(channel) 重新执行按频道读取
+```
+
+- 对外最小接口为 `int publishCommittedChange()`：只在写入事务成功提交后递增并返回新 revision。事务回滚、校验拒绝、网络拉取失败或仅内存草稿变化均不得发布。
+- 初始化/完全重置协调器、`WaveformMutationCoordinator` 和远程常用配置协调器不依赖 Riverpod 类型；由 Provider 装配层向它们注入 `FutureOr<int> Function()` 发布回调。这样单测可替换回调，并保留“已提交但读取刷新发布失败”的显式结果。
+- `waveformsProvider`、`favoriteSlotsProvider` 和 `favoriteSlotsByChannelProvider` watch 此 revision。版本变化只会使读取 Provider 重新查询本地库，不会再次初始化、再次写库或再次请求远端；`ControllerScreen`、编辑页等 UI 只订阅这些实际数据 Provider，不直接 watch 或发布 refresh。
+- 不要与 `waveformConfigSyncVersionProvider` 混淆：后者用于远程 pending/同步展示状态变化；本组件只表示本地 waveform/slot 数据已提交。
+
+<br>
+<br>
+
+### 2.8 远程常用配置协调器 `WaveformConfigSyncCoordinator`
 
 `WaveformConfigSyncCoordinator` 是当前会话中远程常用配置的应用层编排服务。它复用现有协调器的 pending、outbox、用户决策与事务应用职责，但重构后**不再持有或调用** `ControllerCatalogInitializationCoordinator`；初始化成功是由 Provider/Launcher 提供的外部前置条件。
 
@@ -1474,6 +1631,7 @@ AsyncValue<List<Waveform>>
 - `keepLatestLocal(channels)`：用户选择“保留当前配置”后执行。协调器先从数据库读取**当前**本地快照进入 outbox，再尝试 POST；只有上传成功后才清除对应 pending。网络或服务端失败会保留 outbox 与 pending，供后续重试。
 - 两个方法均检查当前 `SessionLease` 和编辑状态；旧会话返回 `cancelled`，编辑中拒绝执行，避免跨账号写入或在编辑期间覆盖配置。它们只返回 `WaveformConfigResolutionResult` 给 UI 决定 Toast、关闭弹窗和刷新时机，不展示 UI。
 
+
 **启动、缓存与后台检查时序**
 
 ```text
@@ -1506,13 +1664,57 @@ WaveformConfigSyncCoordinator.startForActiveSession()
 - 每个新会话 generation 都会重新 GET；无网络、超时或服务端失败只结束该频道检查。页面继续展示健康本地配置，不显示初始化失败或重置入口。
 - 初始化 `Failed` / `Stale`、账号切换、登出或 storage epoch 改变时，Launcher 不启动或协调器立即丢弃旧会话结果；不得向新账号库写 pending、outbox 或同步错误。
 
-**远端合法性、比较与用户决策**
+
+**用户决策**
+
+```text
+ControllerScreen 展示已校验的 remote pending
+    │
+    ├─ 用户选择“保留本地”
+    │       │
+    │       ▼
+    │   WaveformConfigSyncCoordinator.keepLatestLocal(channels)
+    │       │
+    │       ├─ 校验当前 SessionLease 且未处于编辑会话
+    │       ├─ ControllerRepository.enqueueLatestLocalUpload(channel)
+    │       │      └─ 将当前最新本地 snapshot/hash/revision 写入或替换 durable outbox
+    │       ├─ POST 对应频道最新本地配置
+    │       │      │
+    │       │      ├─ 网络/服务端失败 ──► 保留 outbox 与 remote pending；返回 failed
+    │       │      └─ 上传成功
+    │       │              ▼
+    │       └─ Repository 完成对应 outbox、清除 remote pending
+    │              └─ 返回 succeeded；UI 关闭/更新选择提示
+    │
+    └─ 用户选择“使用云端”
+            │
+            ▼
+        WaveformConfigSyncCoordinator.useLatestCloud(channels, expectedLocalGuards)
+            │
+            ├─ 校验当前 SessionLease 且未处于编辑会话
+            ├─ 对所选频道重新 GET → 规整 → 内容/集合/槽位校验
+            ├─ ControllerRepository.applyLatestRemoteChannelConfig(snapshot, guard)
+            │      │
+            │      ├─ guard 一致 ──► 单事务应用远端快照、清 pending
+            │      ├─ 已与远端等价 ──► 仅清 pending
+            │      ├─ guard 已变化 ──► 不覆盖本地；保留最新 remote pending，
+            │      │                    并确保当前本地快照进入 durable outbox
+            │      └─ 校验/事务失败 ──► 本地配置不变，记录该频道同步失败
+            │
+            └─ 返回 succeeded / applied / localChanged / failed / cancelled
+                   │
+                   └─ UI 按结果刷新提示；仅实际远端应用提交后发布读取刷新
+```
+
+1. 用户选择“使用远端”时，Coordinator 必须重新 Fetch、规整、校验并比较；随后在 Repository 单事务内复核本地 guard（hash + revision）后才应用。不得复用旧 pending 的内容直接覆盖。
+2. 用户选择“保留本地”时，Coordinator 将当前最新本地 Snapshot 入 outbox 并 POST；上传成功才清对应 pending，失败保留 outbox 等待后续重试。
+
+**远端合法性、比较**
 
 1. Fetcher 成功仅表示响应可被传输层解码；Coordinator 必须用当前已初始化官方索引调用 Normalizer。
 2. Normalizer 成功后，Coordinator 对候选波形/槽位复用 `WaveformContentValidator`、`WaveformCollectionValidator`、`FavoriteSlotValidator`；任一失败即拒绝该频道远端配置，禁止比较 hash 或写 pending。
 3. 仅两侧 Snapshot 均有效时调用 `WaveformConfigSnapshotComparator`。等价时更新检查状态；不同才持久化 pending 并由 UI 提供“使用远端 / 保留本地”。
-4. 用户选择“使用远端”时，Coordinator 必须重新 Fetch、规整、校验并比较；随后在 Repository 单事务内复核本地 guard（hash + revision）后才应用。不得复用旧 pending 的内容直接覆盖。
-5. 用户选择“保留本地”时，Coordinator 将当前最新本地 Snapshot 入 outbox 并 POST；上传成功才清对应 pending，失败保留 outbox 等待后续重试。
+
 
 **明确不负责的事项**
 
@@ -1521,10 +1723,11 @@ WaveformConfigSyncCoordinator.startForActiveSession()
 - 不直接执行 SQL；用户库读写仍通过 Repository，并由 Repository 的写入队列和事务边界保证安全。
 
 <br>
+<br>
 
-### 2.7 波形播放注册 `WaveformPlaybackRegistry`
+### 2.9 波形播放注册 `WaveformPlaybackRegistry`
 
-`WaveformPlaybackRegistry` 是进程内、跨功能的播放活动登记服务。它是“哪一条波形正在被实际输出”的唯一事实来源，不负责播放、不读写用户库、不持有 Widget 状态，也不产生提示文案。
+`WaveformPlaybackRegistry` 是进程内、跨功能的播放活动登记服务。它是“哪一条波形正在被实际输出”的唯一事实来源，不负责播放、不读写用户库、不持有 Widget 状态，也不产生提示文案。当前 `WaveformPlayerService` 已在每次预设输出更新时按 `controllerPreset + channel` 登记或清除活动记录；保存常用槽的协调器消费同一实例。共鸣等其他生产者接入时也必须登记到这一实例，不能再从页面选择状态推断播放事实。
 
 播放生产者（控制器预设播放器、共鸣播放器及后续来源）以各自的 `source + channel` 维护一条活动记录：开始输出时登记、波形/强度变化时更新、停止、模式切换、会话释放或播放器销毁时清除。每条活动记录至少包含：`source`、`channel`、可空的 `waveformId`/`waveformKey`、`outputActive` 与 `intensity`。只有 `outputActive=true`、`intensity>0` 且能匹配目标身份的记录才阻塞对应波形修改；无具体波形身份的通用输出不阻塞某一明确 waveform。
 
@@ -1535,1048 +1738,80 @@ Registry 同时提供短时 `tryAcquireMutationLease(targetWaveforms)`：
 - 新建等没有既有波形目标的调用可获取空目标 lease；它只是统一调用形态，不锁定任何播放活动。
 - 不同波形可以并行；source 的清除只能移除自身记录，不影响其他来源。所有异常、取消、成功与失败路径都在 `finally` 释放 lease。
 
-Registry 只处理内存中的运行时竞争，不替代数据库的写队列、事务或持久化锁。它可向 Provider 暴露只读活动快照，供播放控件展示状态；其他业务组件不得自行查询页面 Notifier 来判断播放保护。
+Registry 只处理内存中的运行时竞争，不替代数据库的写队列、事务或持久化锁。它可向 Provider 暴露只读活动快照，或以 `isActuallyOutputting(identity)` 提供页面的即时只读保护；其他业务组件不得自行查询页面 Notifier 来判断播放保护。
 
-### 2.8 波形修改协调器 `WaveformMutationCoordinator`
+<br>
+<br>
 
-`WaveformMutationCoordinator` 是 UI 发起的波形/常用槽修改的应用层入口。目标设计依赖 `WaveformPlaybackRegistry`、`ControllerRepository` 及必要的数据版本发布/编辑会话适配器；不直接执行 SQL，也不实现内容、集合或槽位业务规则。
+### 2.10 波形修改协调器 `WaveformMutationCoordinator`
 
-目标职责覆盖保存 custom 波形、删除 custom 波形、移除常用槽位，以及替换常用槽位中原有波形。当前第一阶段已接入 `commitFavoriteSlotConfiguration`：Coordinator 调用 Repository 提交最终槽位计划，并只在实际变更提交后发布数据版本；custom 的语义化 Repository 入口完成后再迁入同一 Coordinator。播放 Registry/lease 尚未接入前，不在当前实现中推断或阻止播放状态。
+`WaveformMutationCoordinator` 是 UI 发起的波形/常用槽修改的应用层入口。它依赖 `WaveformPlaybackRegistry`、`ControllerRepository` 及读取刷新发布回调；不直接执行 SQL，也不实现内容、集合或槽位业务规则。
+
+目标职责覆盖保存 custom 波形编辑和常用槽配置的事务提交入口，对外提供三种入口：
+- commitCustomWaveform：对 custom 执行提交期播放/并发保护，调用 Repository 的波形语义化事务，并在成功后发布读取刷新。
+- deleteCustomWaveform：对 custom 执行提交期播放/并发保护，调用 Repository 的删除与受影响槽位规整事务，并在成功后发布读取刷新。
+- commitFavoriteSlotConfiguration：校验常用槽最终计划不会移除正在实际输出的具名波形；通过后提交常用槽配置事务并发布读取刷新。
+
+
+**常用槽编辑事务**
+
+- 常用槽提交不取得 Registry mutation lease：它不修改波形内容，只需保证最终槽位布局仍可引用当前实际输出的具名波形。
+- Coordinator 查询 `WaveformPlaybackRegistry`，仅处理 `outputActive=true`、可关联具体波形、且频道出现在本次 request 中的活动记录。
+  - 活动记录只有 `waveformKey` 时，先只读查询当前波形集合，解析其唯一的 `waveformId`；查询异常返回 `WaveformMutationFailed`，key 不存在或对应多行则保守返回 `WaveformMutationBlocked`。
+  - 若本次请求改写活动波形所在频道、但该频道的最终 `FavoriteSlotPlan` 不再引用其 `waveformId`，返回 `WaveformMutationBlocked`；不进入写队列、不写库、不发布读取刷新。UI 保留草稿并提示先停止播放。
+  - 最终计划仍引用活动波形时允许提交，包括仅改变其槽位位置的重排；未出现在 request 中的频道不检查，因为本次事务不会改写该频道。
+- 播放保护通过后，Coordinator 调用 `ControllerRepository.commitFavoriteSlotConfiguration()`；Repository 在写队列中的单个 SQLite 事务内完成最终波形内容、槽位布局/引用与同步 state 校验和写入。
+- Repository 成功提交后才发布读取刷新：
+  - 写入或活动 key 解析读取失败返回 `WaveformMutationFailed`。
+  - 刷新发布失败返回 `WaveformMutationCommittedButUnpublished`，表示数据库已提交，UI 只能重新读取，不能把它当成未写入而重试。
+  - 最终计划无实际配置变更时成功返回，但不发布读取刷新。
+
+
+**波形编辑事务**
+
+- 既有波形先以 `waveformId + waveformKey` 取得 Registry mutation lease。
+- 失败返回带 `WaveformMutationLeaseDenial` 原因的 `CustomWaveformMutationBlocked`，不写库。拒绝情形：
+  - 修改包含播放波形，返回 `playbackActive` ，可映射为停止播放提示。
+  - 其他请求重叠 mutation 尚未结束，返回 `mutationInProgress` ，可映射为“正在保存或删除，请稍后重试”。
+  - Registry 已销毁（例如会话/页面资源正在接入），返回 `disposed` ，可映射为“请重新加载”。
+- Repository 成功提交后才发布读取刷新，所有结果都会释放 lease 。
+  - 写入失败返回 `CustomWaveformMutationFailed`。
+  - 发布失败返回 `CustomWaveformMutationCommittedButUnpublished`，表示数据库已提交，UI 只能重新读取，不能把它当成未写入而重试。
+  - 新建波形没有既有持久化目标，因此不取得目标 lease。
+
+
+**Repository接口**
+
+Coordinator 不从 Repository 抛出的通用异常推断业务含义；它接收并映射 Repository 的类型化 `rejected`（内容、集合、最少槽位等）、`failed` 与 `commit result`：
+
+- lease 拒绝仍直接返回 `blocked`，不进入写队列；
+- Repository `rejected` 直接成为可展示的 `CustomWaveformMutationRejected`，不得发布读取刷新；
+- 仅成功提交才调用读取刷新发布器；发布器失败只能形成 `committedButUnpublished`，不能重新执行 Repository 命令；
+- 成功结果保留 `changedConfigurationChannels`，供页面决定是否触发后台 flush；Coordinator 自身不读取/写入 outbox 或 remote pending。
+
+Coordinator 的测试负责 lease、结果映射和“提交后才发布”，不承担 SQLite 原子性或槽位布局断言。
 
 ```text
-UI command
+常用槽 UI command
     ▼
-解析受影响的既有 waveform identity
+读取 Registry 的实际输出活动（具名且强度大于零）
     ▼
-Registry.tryAcquireMutationLease(...)
-    ├─ conflict ──► WaveformMutationOutcome.blocked(waveformPlaying)
-    └─ lease ──► Repository transaction
-                     ├─ 业务校验拒绝 ──► rejected(reason)
-                     ├─ 事务/存储失败 ──► failed(storageFailure)
-                     └─ 提交成功 ──► succeeded(commit result)
-                 finally：release lease
-```
-
-对外返回统一的 `WaveformMutationOutcome`。当前已实现 `succeeded`、`failed` 与 `committedButUnpublished`：后者表示数据库已经提交、但数据版本发布失败，UI 必须重新读取，不能把它作为可安全重试的保存失败。接入播放 Registry 后再扩展 `blocked(waveformPlaying)`；接入 custom 语义化入口后再映射 `rejected`（如内容无效、重名、最少常用槽位无法保证）。
-
-## 3. 控制器组件说明
-
-为确保各个入口对于控制器的操作逻辑统一，业务基线统一通过组件完成。除非特殊入口与业务逻辑基线不同，否则编写业务逻辑应优优先使用通用组件。
-
-<br>
-
-### 3.1 组件总览
-
-下列工具应由迁移、登录后初始化、远程目录刷新、恢复默认设置复用。它们应接受数据和权威快照，返回纯结果对象；数据库写入由唯一的事务编排器完成。
-
-```text
-OfficialCatalogSnapshotValidator
-  输入：远程/bundled 原始目录
-  输出：ValidOfficialCatalogSnapshot 或 InvalidOfficialCatalogSnapshot
-
-OfficialIdentityClassifier
-  输入：本地 waveform 行、权威目录索引、可选历史迁移映射
-  输出：official(key) / custom / unrecognizedHistoricalOfficial / ambiguous
-
-OfficialCatalogDiffPlanner
-  输入：权威快照、本地官方行、身份分类结果
-  输出：upsert、update-in-place、delete、slot-remap 候选的 CatalogRepairPlan
-
-WaveformContentValidator
-  输入：单条波形与校验上下文
-  输出：内容合法性、可引用性与诊断
-
-PersistedWaveformRowAuditor
-  输入：尚未转换枚举的持久化 waveform 原始行与关键帧
-  输出：可安全转换的 Waveform、拒绝行 ID 与结构性解码诊断
-
-PersistedFavoriteSlotRowAuditor
-  输入：尚未转换 channel 的持久化 favorite_slot 原始行
-  输出：可安全转换的 FavoriteSlot、拒绝槽位行 ID 与结构性解码诊断
-
-WaveformCollectionValidator
-  输入：同频道已通过内容校验的候选集合
-  输出：重复 key / 重名 / 数量等集合冲突诊断
-
-WaveformDuplicateSurvivorSelector
-  输入：单个重复冲突组与显式优先级
-  输出：唯一 survivor（稳定 waveformKey）与 loser ID
-
-WaveformDuplicateResolutionPlanner
-  输入：survivor、loser 与当前槽位
-  输出：删除、同频道重定向和失效槽位候选
-
-CustomWaveformIntegrityPlanner
-  输入：本地 custom、最终已确认官方行、槽位
-  输出：custom 内容清理、重复收敛与超限诊断计划
-
-FavoriteSlotValidator
-  输入：最终波形索引、原始槽位
-  输出：有效槽位、待删除槽位、重复引用冲突
-
-FavoriteSlotNormalizer
-  输入：有效槽位、默认官方顺序
-  输出：每频道规整后的槽位，以及需要补默认槽位的频道
-
-ControllerConfigurationRepairCoordinator
-  输入：官方/custom/槽位 plan 与 DAO
-  责任：在一个数据库事务中按既定顺序执行写入，并返回修复摘要
-
-ControllerCatalogInitializationResult
-  输入：初始化协调器 Outcome、用户库存储结果和当前会话上下文
-  输出：成功、带 code/phase/diagnostics 的失败，或 stale 结果
-
-FavoriteSlotConfigurationEditor
-  输入：读取到的波形、槽位与页面编辑命令
-  输出：不可变编辑草稿、候选与提交请求
-
-CustomWaveformEditor
-  输入：新建/既有 custom 波形、同频道波形集合与页面编辑命令
-  输出：不可变波形草稿、内容/集合校验诊断与临时操作状态
-
-customWaveformEditorProvider
-  输入：当前编辑路由的 Editor 实例
-  输出：CustomWaveformEditorState（自动释放的页面级状态）
-
-RemoteWaveformConfigFetcher
-  输入：目标频道集合与远程配置 API
-  输出：逐频道成功的原始远程常用配置载荷，或独立的拉取/解码失败
-
-RemoteWaveformConfigNormalizer
-  输入：Fetch 后的频道 DTO、当前频道官方身份索引
-  输出：可比较的 WaveformConfigSnapshot，或本地目录关联失败诊断
-
-```
-
-`CatalogRepairPlan` 与 `FavoriteSlotNormalizationResult` 应是可序列化/可断言的纯数据对象。这样单元测试可以直接覆盖所有异常组合，不必每个场景都启动真实数据库；DAO 集成测试只验证计划执行的事务性和约束兼容性。
-
-
-各组件边界：
-
-- OfficialCatalogDiffPlanner：消费分类结果和 Authority，生成“保留 / 原地更新 / 插入 / 删除 / 槽位重定向候选”的纯数据计划。
-- CustomWaveformIntegrityPlanner：消费内容、集合校验结果与最终官方行，生成 custom 删除、重复收敛与槽位候选；它复用重复项选择/清理组件，不写库。
-- PersistedWaveformRowAuditor：只处理“原始持久化行能否安全进入领域层”，不判断波形是否可播放、是否重复或应保留谁；拒绝行由更高层统一转为删除和槽位失效影响。
-- PersistedFavoriteSlotRowAuditor：只处理原始槽位行能否安全转换频道枚举；页码、位置与波形引用是否合法仍由 FavoriteSlotValidator / FavoriteSlotNormalizer 处理。
-- WaveformDuplicateSurvivorSelector / WaveformDuplicateResolutionPlanner：只解决“重复保留谁、被删除行的槽位如何安全过渡”，不决定最终槽位布局。
-- FavoriteSlotValidator：基于计划执行后的最终波形集合，找出失效、错频道、越界、重复槽位。
-- FavoriteSlotNormalizer：规整合法槽位，并为完全为空的频道生成默认槽位建议。
-- ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
-- ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
-- FavoriteSlotConfigurationEditor：页面路由生命周期内的草稿状态与编辑命令适配器；不读写数据库、不请求网络，也不承载领域校验规则。
-- CustomWaveformEditor / customWaveformEditorProvider：页面路由生命周期内的 custom 波形草稿、候选组装与即时校验适配器及其 Riverpod 发布入口；它调用内容/集合 Validator，但不直接读写数据库、不查询播放 Notifier，也不自行生成 outbox 或数据版本。
-- RemoteWaveformConfigFetcher：只负责按频道请求、解码并完成传输层形状校验；不读取本地库、不比较快照、不暂存 pending 状态，也不应用云端配置。
-- RemoteWaveformConfigNormalizer：将 Fetcher DTO 关联到调用方提供的官方身份索引；不自行读库、不请求网络、不比较本地/远端 hash，也不写同步状态。
-
-<br>
-
-
-### 3.2 业务规则层
-
-#### 3.2.1 槽位规则 `FavoriteSlotNormalizer`
-
-`FavoriteSlotNormalizer` 是独立的纯领域槽位规划组件。它按单一频道生成最终槽位计划，不读取或写入数据库，也不决定任何波形的新增、更新、删除。任何只修改常用槽位的业务都可以单独使用它，不依赖 `WaveformTableComponent`。
-
-它的前提只是：调用方已经提供“本次操作完成后允许被该频道引用的波形索引”。普通槽位编辑由 Repository 从当前有效波形构造该索引；初始化、目录对账、远程配置整体应用、删除/合并波形等**复合流程**则由 RepairCoordinator 在 apply 前根据官方/custom 全部波形变更投影构造最终索引，并把波形组件与槽位组件放进同一个总事务。
-
-业务尽量不直接调用它，走 Coordinator 编排。
-
-**输入**
-
-接口为 `plan(FavoriteSlotRequest request)`，请求类型互斥，避免“用户编辑”与“Authority 兜底重建”被错误组合。
-
-| 输入 | 含义与约束 |
-| --- | --- |
-| `channel` | 一次只能处理一个频道；摇摆与震动分别调用，不能通过一次计划修改另一频道。 |
-| `eligibleWaveforms` | 当前操作完成后允许被引用的不可变索引：`id → { waveformKey, channel }`。普通槽位编辑从当前有效波形构造；复合流程由 Coordinator 在波形新增/更新后构造，包含保留行与本次写入行，排除计划删除行。不能再只传纯 `eligibleWaveformIds`，否则组件无法自行判断 ID 是否属于当前频道。 |
-| `FavoriteSlotEditRequest.currentSlots + change` | 编辑页的已提交槽位，以及 `addToPage`、`removeAt` 或 `replaceAt`。编辑请求不得携带 Authority 兜底策略。 |
-| `FavoriteSlotReconciliationRequest.candidateSlots + slotImpacts + emptyResolution` | 初始化、远程配置、目录修复或异常重置的候选槽位。`slotImpacts` 是官方/custom 波形 Planner 汇总后的失效引用与同频道 remap 候选，Normalizer 必须先将其作用于候选槽位，再规整为唯一布局。空频道只能显式选择 `FavoriteSlotRestoreAuthorityDefaults(waveformIds)` 或 `FavoriteSlotFailWhenEmpty()`。 |
----
-`eligibleWaveforms` 中的记录至少包含 `id`、稳定 `waveformKey` 和 `channel`；Normalizer 仅用其 ID 与频道，不接收完整关键帧或其他波形编辑字段。一个槽位只有在“ID 存在且记录频道等于请求频道”时才是可引用的。
-
-普通初始化/强制初始化等大部分情况使用 `FavoriteSlotRestoreAuthorityDefaults`
-- `FavoriteSlotRestoreAuthorityDefaults(waveformIds)`：允许按 Authority 顺序自动恢复。
-    - 每个 ID 必须是当前频道最终可引用的官方波形。
-    - Normalizer 最多取 12 个，连续映射为第 0～2 页、每页第 0～3 位，并标记 `usedAuthorityDefaults=true`。
-    - 适用于：初始化、恢复默认设置、官方目录修复后该频道槽位全空。
-- `FavoriteSlotFailWhenEmpty()`
-    - 不允许组件自行猜测或补默认项。
-    - Normalizer 返回 minimumSlotUnresolved，不产生可写入的空槽位计划，交给上层处理：先补目录、重新获取 Authority，或提示用户重试。
-    - 适用于：Authority 不可用、没有可验证的官方兜底波形、或当前业务不应擅自修改用户配置的情况。
-
-
-<br>
-
-**输出**
-
-输出为不可变的 `FavoriteSlotPlan`，供 `FavoriteSlotPlanApplier` 在调用方的当前事务中整频道 replace：
-
-| 字段 | 含义 |
-| --- | --- |
-| `channel` | 该计划唯一允许替换的频道。即使 `slots` 为空、或计划不可执行，也必须保留请求频道，供 `FavoriteSlotPlanApplier` 识别目标表范围；不得再从槽位列表反推频道。 |
-| `slots` | 当前频道最终、规整后的全部槽位；`outcome=applied` 时才可整体写入。 |
-| `outcome` | `applied`、`lastSlotRemovalRejected`、`editRejected` 或 `minimumSlotUnresolved`。 |
-| `editRejection` | 编辑被拒绝时的具体原因：非法页、页已满、波形不可用、波形已配置或槽位不存在。 |
-| `usedAuthorityDefaults` | 是否由 Authority 指定的默认布局生成连续槽位。 |
-| `discardedCandidates` | 被清理的候选及原因：波形缺失、波形频道不匹配、槽位频道不匹配、页/位置越界、重复引用；用于初始化修复摘要和诊断日志，不参与写库。 |
----
-
-<br>
-
-**规整与编辑规则**
-
-- 只保留 `slot.channel == request.channel`、页码/位置合法、且能在 `eligibleWaveforms` 中找到同频道波形的槽位。
-- 同一波形在一个频道最多占一个槽位；重复时按原页码、位置保留最靠前的一项。
-- 每一页的 `index` 必须从 0 连续；压缩不跨页移动波形。
-- Normalizer 不修改调用方输入；请求、输出槽位、可引用波形索引与诊断集合均应不可变。
-- 编辑新增要求目标页合法且未满、目标波形可引用且尚未配置；替换还要求目标槽位存在，替换为当前波形视为幂等合法。
-- 编辑删除要求目标槽位存在；删除最后一个有效槽位时返回 `lastSlotRemovalRejected` 并保留规整后的当前槽位，不得自动使用 Authority 兜底。
-- 当前编辑槽位全部无效时，不猜测或自动补槽位，返回 `minimumSlotUnresolved`，由上层修复目录或提示用户。
-- 对账/修复候选规整后仍有合法槽位时直接应用，不使用默认布局；候选为空或全部失效时，只有显式有效的 `FavoriteSlotRestoreAuthorityDefaults` 才按顺序补齐最多 12 格。否则返回 `minimumSlotUnresolved`。
-
-**复合流程的跨表约束**
-
-以下约束只适用于“波形集合会变化”的初始化、目录修复、远程整体应用、删除/合并波形等复合流程；普通新增、删除、替换常用槽位不需要 `WaveformTableComponent` 或这些时序。
-
-- 复合流程不得在构造最终可引用波形索引前删除波形；否则无法正确判断既有槽位是否仍有效，也可能过早触发外键限制。
-- 不得在相关频道的槽位计划落库前删除旧波形。`favorite_slots.waveform_id` 使用 `ON DELETE RESTRICT`；任何未重定向或未清理的引用都必须使总事务回滚。
-- 一个目录修复若涉及两个频道，RepairCoordinator 必须先为两个频道都生成并写入计划，再执行任何波形删除，避免其中一个频道仍保留旧引用。
-- `FavoriteSlotNormalizer` 只决定“最终槽位应是什么”。复合流程中的跨表读取、ID 汇总、槽位 replace 与波形删除顺序属于 RepairCoordinator；普通槽位编辑则由其 Repository 负责构造索引、调用 Normalizer 并应用槽位计划。
-
-
-<br>
-
-#### 3.2.2 官方预设匹配判定 `OfficialIdentityClassifier`
-
-只返回身份分类和判定原因，不查询、写入或删除数据库；后续由 `OfficialCatalogDiffPlanner` 消费该结果。
-
-```text
-                输入：本地 waveform 行 + 已校验 authorityByKey + 历史迁xianz移映射（可选）
-                                      │
-                                      ▼
-                    officialKey 是否非空且精确命中 authorityByKey？
-                              ┌───────┴────────────────────────┐
-                              ▼                                ▼
-                             是                                否
-                              │                                │
-                              ▼                                ▼
-                 输出匹配 official(key)                 是否具有官方历史证据？
-                 reason=official-key-matched                   │
-                                                    ┌──────────┴───────────────────────┐
-                                                    ▼                                  ▼
-                                                   是                                  否
-                                                    │                                  │
-                                                    ▼                                  ▼
-                                输出 unrecognizedHistoricalOfficial                 是否可明确证明为合法 custom？
-                                reason=official-history-evidence                       │
-                                                                           ┌───────────┴───────────┐
-                                                                           ▼                       ▼
-                                                                          是                       否
-                                                                           │                       │
-                                                                           ▼                       ▼
-                                                      输出 custom：                         输出 ambiguous：
-                                                      reason=valid-custom                                     reason=insufficient-or-conflicting-evidence
-```
-
-<br>
-
-**输入**
-
-- `waveform: Waveform`：一条本地波形行；组件会将 `officialKey`、`waveformKey` 的首尾空格规范化后用于匹配。
-- `authorityByKey: Map<String, Waveform>`：已经由 Authority 快照校验器确认有效的官方目录索引；key 必须唯一，value 是对应的标准官方波形。
-- `legacyOfficialKeyAliases: Map<String, String>`（可选）：历史持久化 key 到当前 `officialKey` 的迁移映射。仅当目标 key 仍存在于 `authorityByKey` 时生效；失效别名不制造官方匹配。
-
-**输出**
-
-返回一条不可变的 `OfficialIdentityClassification`，包含：
-
-- `waveformId`：被判定的本地行 ID；供 Planner 校验结果与输入行是否对应。
-- `kind`：`official`、`custom`、`unrecognizedHistoricalOfficial` 或 `ambiguous`。
-- `reason`：`officialKeyMatched`、`waveformKeyMatched`、`legacyKeyAliasMatched`、`officialHistoryEvidence`、`explicitCustom` 或 `insufficientOrConflictingEvidence`。
-- `authorityOfficialKey`：仅 `official` 有值，且一定是当前 Authority 中的 key；其余分类为 `null`。
-- `hasAuthorityMatch`：`authorityOfficialKey != null` 的便利判断。
-
-它只回答“这条本地行应以哪种身份进入后续处理”，不输出删除、更新或槽位操作。
-
-<br>
-
-
-#### 3.2.3 对账处理生成器 `OfficialCatalogDiffPlanner`
-
-官方目录对账有按 key 分组、重复行合并、内容原地修复和未知行清理等多个分支，应单独维护为纯计划生成器。它不写数据库，只生成官方目录波形和关联槽位修改计划。
-
-执行 planner 前应该先使用 Classifier 等进行官方预设匹配，custom 不进入 officialKey 官方对账分组。
-
-```text
-                  将输入按 officialKey 建立本地分组
-         ┌─────────────────────────┴────────────────────┐
-         ▼                                              ▼
-本地未被 Authority 消费的分组           遍历 Authority 的每一个 officialKey
-         │                                              │
-         ▼                    ┌─────────────────────────┴─────────────────────────────┐
-输出删除：deleteWaveformIds    |                                                       |
-  |                           ▼                                                       |                  
-  |              SurvivorSelector 选本地保留行                                           |
-  |                          |                                                        |           
-  |                          ▼                                                        | 
-  |                      频道一致                                                      ▼     
-  |                          |                                                    无本地匹配 key 
-  |                          ├────────────────── 否，输出删除：deleteWaveformIds        | 
-  |                          |                                   |                     | 
-  |                          ▼                                   |                     | 
-  |                      有无保留行 ──────> 无 ───────────────────┤                     | 
-  |                          |                                   |                     | 
-  |                          ▼                                   └──────────┬──────────┘ 
-  |                          有                                             ▼
-  |              ┌───────────┴──────────────┐                       输出新增：insertOfficial
-  |              ▼                          ▼                               | 
-  |          内容不一致                  内容一致                             | 
-  |              │                          │                               | 
-  |              ▼                          ▼                               | 
-  |  输出修改：                     输出保留：                                |
-  |  updateInPlace（保留原 ID）     retainedOfficialIds (无变更)             |
-  |          |                            |                                 |            
-  └──────────┴────────────────────────────┴─────┬───────────────────────────┘
-                                                ▼
-                                   ResolutionPlanner 生成槽位候选
-                                                |
-                    ┌───────────────────────────┴──┬────────────────────────────────┐
-            同 key 全部删除，              删除 id 无常用槽引用                 同 key 删除仍有行,
-            且删除 id 有常用槽引用              |                              且删除 id 有常用槽引用 
-                    |                         |             ┌────────────────────────┴───────────┐                   
-                    ▼                         |             ▼                                    ▼
-            则删除引用：                       |      删除 id 频道错误：                  删除 id 中无错误频道                    
-         deleteFavoriteSlotById               |      deleteFavoriteSlotById             将引用替换为保留/新增唯一行：
-                    |                         |             |                           remapFavoriteSlotByKeyNChannel
-                    └─────────────────────────┴─────┬───────┴────────────────────────────────────┘
-                                    最终输出：CatalogRepairPlan
-                            { retainedOfficialIds, insertOfficial, updateInPlace, deleteWaveformIds, 
-                            deleteFavoriteSlotById, remapFavoriteSlotByKeyNChannel，
-                                diagnostics }
-
-```
-
-未被 Authority 消费的本地 official 分组:
-- 未知 key 。
-- 空 key 。
-- 不可识别历史官方行。
-
-匹配保留行： officialKey 有多个匹配时，调用 `WaveformDuplicateSurvivorSelector`，按照优先级取零或唯一保留行：
-- 过滤：频道必须一致，不一致不可保留。
-- 第一优先级：数据完全匹配优先。
-- 第二优先级：取 updatedAt 最新、ID 最大。
-
-同 key 同频道的 loser 删除、槽位同频道重定向候选和跨频道失效候选由 `WaveformDuplicateResolutionPlanner` 生成；Planner 自身只合并这些纯计划，不直接改槽位。
-
-<br>
-
-**输入**
-
-- `authority: Iterable<Waveform>`：当前生效的 Authority 官方目录。Planner 会再次保护性校验：每条记录必须有非空 `officialKey` 与稳定 `waveformKey`，且 `officialKey` 在 trim 后唯一；否则立即拒绝生成计划。
-- `localRows: Iterable<OfficialCatalogLocalRow>`：本地波形与对应 `OfficialIdentityClassification` 的成对输入；`waveform.id` 必须等于分类结果的 `waveformId`。只有分类为 `official`、且 `authorityOfficialKey` 存在于 Authority 的行进入按 key 分组。`custom` 不参与官方对账；`ambiguous`、未知 key 和不可识别历史官方行进入未消费删除分支。
-- `favoriteSlots: Iterable<FavoriteSlot>`：当前全部常用槽位，仅用于判断被删除波形是否存在引用，并生成槽位删除或重定向候选；Planner 不规整槽位的位置、页码或重复关系。
-
-**输出**
-
-返回不可变的 `CatalogRepairPlan`，由后续 `ControllerConfigurationRepairCoordinator` 在事务中执行：
-
-- `retainedOfficialIds: Set<int>`：内容已与 Authority 一致、无需写入的唯一 survivor 行。
-- `insertOfficial: List<Waveform>`：本地没有同频道 survivor 时需要新增的 Authority 行；其中还没有数据库 ID。
-- `updateInPlace: List<OfficialCatalogUpdate>`：需保留本地 ID、以 `authorityWaveform` 覆盖内容的 survivor 行。
-- `deleteWaveformIds: Set<int>`：重复、错频道或未被 Authority 消费的本地行。
-- `deleteFavoriteSlotById: Set<int>`：上述删除波形中目前仍被常用槽引用的源 waveform ID。Coordinator 必须在删除波形前处理其剩余引用。
-- `remapFavoriteSlotByKeyNChannel: List<FavoriteSlotRemapCandidate>`：同 key、同频道的被删重复行可重定向到的稳定目标；候选给出 `sourceWaveformId`、目标 `targetWaveformKey` 与 `channel`。目标使用 key 而非新 ID，因此可指向本次新增的 Authority 行。
-- `diagnostics: List<OfficialCatalogDiagnostic>`：保留、新增、原地更新、重复删除、错频道删除、未识别删除的纯诊断记录，用于日志与可观测性，不直接写库。
-
-同一个源 ID 可以同时出现在 `deleteFavoriteSlotById` 与 remap 候选中：Coordinator 先按候选频道执行重定向，再删除该 ID 的其余引用，避免损坏的跨频道槽位被错误迁移。
-
-<br>
-
-#### 3.2.4 权威数据校验 `OfficialCatalogSnapshotValidator`
-
-`OfficialCatalogSnapshotValidator` 只校验候选官方目录快照自身，不读取用户数据库、不查询槽位、不决定本地数据是否删除。bundled 目录、远程目录缓存都必须先通过它，才能成为后续 Classifier 与 Planner 使用的 Authority。
-
-- 权威官方预设遵守波形基础规则，逐行基础内容与身份形状调用 `WaveformContentValidator(context=authorityCandidate, expectedKind=official)`。
-- 同频道稳定 key 和显示名关系调用 `WaveformCollectionValidator(namePolicy=allWaveformsMustHaveUniqueDisplayName, customLimit=null)`。本组件保留 Authority 专属约束、诊断映射和成功快照规范化。
-
-**输入**
-
-- `candidate: Iterable<Waveform>`：待验证的完整官方目录。输入是原始目录数据，不要求已有本地数据库 ID。
-- 每条候选必须携带 `officialKey`、频道、名称、波形时序和关键帧等官方内容。原始 `waveformKey` 可以为空；验证成功后会统一以 `officialKey` 生成规范稳定 key。若原始 `waveformKey` 非空，则必须与 `officialKey` 一致。
-
-**校验规则**
-
-- 快照不能为空，且 swing、vibration 两个频道都至少有一条目录项；`officialKey` 非空、trim 后唯一，且必须符合带非空后缀的 `official.<channel>.…` 频道命名空间。
-- 每条必须是 `kind=official`、`isBuiltIn=true`，名称非空，`contentRevision` 存在且大于 0；以上身份形状、名称、时序和关键帧基本规则由 `WaveformContentValidator` 产出后映射为目录诊断。
-- `durationMs`、`signalIntervalMs` 必须大于 0，`signalDelayMs` 不得小于 0；关键帧不能为空，时间必须严格递增且在 `0..durationMs` 内，值必须在 `0..100` 内。为兼容现有 bundled 目录，首帧允许非零。
-- 规范为 `waveformKey=officialKey` 后，同频道官方显示名和稳定 key 均不得重复；此项由 `WaveformCollectionValidator` 处理。`officialKey` 的命名空间、频道前缀、全目录唯一性与原始非空 `waveformKey` 的一致性仍是本组件的 Authority 专属规则。
-
-**输出**
-
-- `ValidOfficialCatalogSnapshot(snapshot)`：返回不可变的 `OfficialCatalogSnapshot`，包含规范化后的 `waveforms` 与 `authorityByKey`。其中所有 `officialKey` 已 trim，所有 `waveformKey == officialKey`，可直接作为 `OfficialIdentityClassifier.authorityByKey` 和 `OfficialCatalogDiffPlanner.authority` 的输入。
-- `InvalidOfficialCatalogSnapshot(issues)`：返回全部发现的 `OfficialCatalogSnapshotIssue`，每条带失败类型、候选行索引及可用的 `officialKey`；缺频道问题带对应 `channel`。不会返回部分可用的 Authority。
-
-`AuthorityUnavailable` 不属于本组件输出：它表示 Authority 解析/加载层没有可供校验的 bundled 或远程候选；Validator 对已经提供的候选只返回有效或无效。
-
-<br>
-
-#### 3.2.5 常用槽校验 `FavoriteSlotValidator`
-
-`FavoriteSlotValidator` 是常用槽修复链路的**只读最终计划校验器**。它可由初始化修复、远程配置应用、重置前检查等流程复用；调用方必须先建立“本次事务完成后可被槽位引用”的波形索引，并先由 `FavoriteSlotNormalizer` 计算 `FavoriteSlotPlan`。
-
-**校验内容与边界**
-
-- 校验 `page` 在 `0..pageCount-1`、`index` 在 `0..slotsPerPage-1`。
-- 校验 `waveformId` 存在于最终可引用波形集合 `eligibleWaveforms`。
-- `waveformId` 的波形频道与槽位 `channel` 一致。
-- 校验同一 `(channel, page, index)` 没有多个槽位，且同一 `waveformId` 没有被多个槽位重复引用；这与 `favorite_slots` 的位置唯一、波形唯一约束保持一致。
-- 同一冲突组的所有参与槽位都标记为冲突，不在 Validator 中依赖输入顺序挑选 survivor。后续由 Normalizer 根据业务规则确定规整后的唯一布局。
-- 一个槽位可同时携带多个失败原因，例如页码越界且引用波形不存在；组件收集全部可发现原因，便于修复摘要与错误日志定位。
-
-
-**输入**
-
-```text
-FavoriteSlotPlanValidationRequest
-  plan: FavoriteSlotPlan
-  eligibleWaveforms: Iterable<FavoriteSlotEligibleWaveform>
-  pageCount: int
-  slotsPerPage: int
-```
-
-- `plan`：Normalizer 计算出的单频道最终布局；只有 `outcome=applied` 才可进入校验。Validator 不再从原始槽位中挑选可保留项，也不重新计算页码。
-- `eligibleWaveforms`：最终可引用波形的最小不可变索引，至少包含 `id` 与 `channel`。它由 Coordinator 在官方/custom 波形变更汇总后提供；不传入计划删除或缺失的波形，且 `id` 必须唯一，否则请求构造直接失败。
-- `pageCount`、`slotsPerPage`：当前布局容量，例如 3 页 × 4 位。二者必须大于 0。
-
-**输出**
-
-```text
-FavoriteSlotPlanValidationResult
-  plan: FavoriteSlotPlan
-  isValid: bool
-  violations: List<FavoriteSlotPlanViolation>
-
-FavoriteSlotInvalidCandidate
-  slot: FavoriteSlot
-  reasons: Set<FavoriteSlotValidationReason>
-```
-
-- `isValid=true` 仅表示计划内每个槽位引用存在、频道正确、位置合法、位置与波形均不重复；否则为 `false`。
-- `violations`：每个失败槽位及其不可变原因集合。原因包含 `pageOutOfRange`、`indexOutOfRange`、`waveformMissing`、`waveformChannelMismatch`、`duplicatePosition`、`duplicateWaveform`。
-- 所有输入快照与输出集合均不可变；Validator 绝不返回数据库操作、删除计划、幸存槽位选择或部分写入结果。
-
-**与后续组件的时序**
-
-```text
-最终可引用波形索引 + 原始槽位 + 官方/custom 汇总后的 slotImpacts
-              │
-              ▼
-FavoriteSlotNormalizer.plan()
-              │
-              ▼
-       FavoriteSlotPlan
-              │
-              ▼
-FavoriteSlotValidator.validate(plan)
-       │                      │
-       │有效                  │无效
-       ▼                      ▼
-FavoriteSlotPlanApplier     返回 violations；
-（调用方事务内 replace）    不执行 apply 并使总事务回滚
-```
-
-`FavoriteSlotValidator` 不决定“最后一个槽位能否删除”、空频道使用哪个官方兜底波形，也不执行槽位删除；这些均属于 `FavoriteSlotNormalizer` 的请求策略和 `FavoriteSlotPlanApplier` 的事务写入边界。
-
-
-<br>
-
-#### 3.2.6 常用配置比较器 `WaveformConfigSnapshotComparator`
-
-`WaveformConfigSnapshotComparator` 是远程常用配置同步的纯比较组件，回答“同一频道的本地快照与远程快照在用户可见配置语义上是否一致、差异属于什么类别”。
-
-这里的“常用配置”指一个频道的完整 `WaveformConfigSnapshot`：槽位位置与空位、官方波形的 `officialKey`，以及自定义波形的名称和关键帧内容。数据库波形 ID、`createdAt`、`updatedAt` 等本地存储细节不参与一致性判断。
-
-**输入、输出与前置条件**
-
-```text
-WaveformConfigSnapshotComparisonRequest
-  local: WaveformConfigSnapshot
-  remote: WaveformConfigSnapshot
-
-WaveformConfigSnapshotComparison
-  equivalent
-    channel
-    canonicalHash
-  different
-    channel
-    localHash
-    remoteHash
-    slotLayoutChanged
-    officialReferenceChanged
-    customWaveformChanged
-```
-
-- 两个输入必须已经由各自的边界完成解析与形状校验，且 `local.channel == remote.channel`。本组件不接受原始网络 JSON，也不负责把数据库行转换为快照。
-- 本地和远程任何一侧无效，应在进入比较器之前作为无效同步结果处理；比较器仍会防御性拒绝跨频道输入或单快照中重复的 `(page, index)`，避免损坏数据被静默覆盖式索引后产生错误比较结果。
-- `equivalent` 返回同一份规范化快照的 hash；`different` 同时保留两侧 hash，并给出面向 UI、日志和同步策略的差异分类。分类可同时为真，例如槽位布局和自定义内容可在一次比较中同时改变。
-
-
-**比较口径**
-
-```text
-local / remote 已验证 WaveformConfigSnapshot
-                    │
-                    ▼
-         channel 是否相同？──否──► 调用方判为无效输入
-                    │是
-                    ▼
-       canonicalJson / hash 是否相同？
-              │是                 │否
-              ▼                   ▼
-        equivalent          逐槽位比较规范化语义
-                                      │
-                                      ▼
-                         输出 different + 差异分类
-```
-
-- hash 是规范化快照的快速等价判断，不是对原始数据库 ID 或原始接口 JSON 的直接哈希。
-    - hash 数据包含：
-- 槽位比较以 `(page, index)` 为位置键：空位与非空位不同、位置不同均为 `slotLayoutChanged`。
-- 官方槽位比较 `officialKey` ；同一位置的官方 key 改变，或槽位身份从官方变为自定义，或从自定义变为官方，都标记 `officialReferenceChanged`。
-- 自定义槽位比较规范化名称和关键帧（`sliderValues`）；内容不同标记 `customWaveformChanged`。不以本地 waveform ID、创建时间、更新时间作为差异依据。
-
-
-返回语义：
-
-- `officialReferenceChanged`：改变的是对权威目录中某个稳定 officialKey 的引用；官方内容本身不属于远程常用配置可覆盖的对象。
-- `customWaveformChanged`：两边都确实是用户波形，才有“同一位置的自定义内容是否不同”的可比性。
-- `slotLayoutChanged`：只表示槽位占用/位置发生变化，不把“删除一个槽位”误判成“官方引用或自定义内容更新”。
-
-
-**在同步链路中的位置**
-
-```text
-本地库 ──► Codec.snapshotFromLocal ──┐
-                                      ├─► WaveformConfigSnapshotComparator
-远程响应 ─► 解码与校验快照 ──────────┘              │
-                                      ┌──────────────┴──────────────┐
-                                      ▼                             ▼
-                                equivalent                      different
-                                      │                             │
-                         记录本次检查成功，               暂存远程快照并标记
-                         不弹出冲突选择                    pending reconciliation
-                                                                    │
-                                                                    ▼
-                                                        UI 请求用户选择本地/云端
-```
-
-- 用户选择“使用云端”时仍必须重新请求最新远程配置，并在应用事务中再次比较。比较器不能取代 `WaveformConfigLocalGuard`：hash 防止内容被覆盖，revision 还要识别“内容被改回相同值”的并发本地编辑。
-- 初始化协调器不调用本组件，初始化只保证目录与槽位数据健康。
-
-<br>
-
-#### 3.2.7 波形内容校验 `WaveformContentValidator`
-
-`WaveformContentValidator` 是无状态、纯内存的单波形校验器。它只回答“一条波形本身是否可保存、可播放、可被常用槽引用”，不读写数据库、不查询同频道其他波形、不读取或修改常用槽。
-
-它复用于 custom 新增、custom 编辑、导入和初始化审计。`WaveformTableComponent` 只执行已确认的原子表写入，不能代替本组件的业务校验。
-
-
-**规则**
-
-1. 名称 `trim()` 后非空；频道、时长、采样间隔和延迟处于控制器支持范围。
-2. custom 草稿、编辑和持久化审计的关键帧至少一项；时间点从 0 开始严格递增且不超过时长；强度值必须处于可规范化范围。Authority 目录使用 `authorityCandidate` 上下文：为兼容现有 bundled 目录允许首帧非零，但后续时间仍须严格递增、不得超出时长。
-3. custom 身份形状必须为 `kind=custom`、`isBuiltIn=false`、`officialKey=null`；持久化 custom 必须有稳定 key。
-4. 显式校验 official 身份形状时，要求 `kind=official`、`isBuiltIn=true`、`officialKey` 非空；key 是否存在、频道是否与 Authority 一致仍由官方对账负责。
-
-组件不修改输入。现有的强度限幅、重复时间点收敛和时长推导应先由统一内容规范化步骤完成，再将规范化结果送入本组件复核。
-
-
-**输入**
-
-```text
-WaveformContentValidationRequest
-  candidate: Waveform
-  context: draftCreate | draftUpdate | persistedAudit | authorityCandidate
-  expectedKind: custom | official?
-```
-
-- `draftCreate` 的 custom 可以尚未拥有最终 `waveformKey`；创建写入流程生成 `custom:<UUID>`。`draftUpdate` 和 `persistedAudit` 必须有非空稳定 key。`authorityCandidate` 允许原始目录行的 `waveformKey` 为空，由 `OfficialCatalogSnapshotValidator` 在成功后规范为 `officialKey`。
-- 输入只含一条波形及关键帧；重名、数量、槽位引用、官方目录归属及远程冲突都不属于本组件。
-- 官方目录快照仍由 `OfficialCatalogSnapshotValidator` 校验；本组件不确认 official 行是否等于 Authority。
-
-**输出**
-
-```text
-WaveformContentValidationResult
-  isValid: bool
-  issues: List<WaveformContentValidationIssue>  // 不可变，可同时报告多个字段错误
-  normalizedName: String?                       // 仅供集合比较，不修改 candidate
-  isEligibleForFavoriteSlot: bool
-```
-
-- `isEligibleForFavoriteSlot=false` 的波形不得加入 `FavoriteSlotValidator.eligibleWaveforms`。
-- 初始化中，不合格 custom 的 ID 和诊断交给后续完整性修复规划；本组件不自动删除、改名、合并或重定向波形。
-
-**调用顺序**
-
-```text
-新增 / 编辑 custom：内容规范化（如需要）
-  → WaveformContentValidator
-  → WaveformCollectionValidator
-  → 通过后交给 WaveformTableComponent
-
-初始化 / 导入审计：WaveformContentValidator
-  → 合格行加入最终 eligibleWaveforms
-  → 不合格行交给 custom 完整性修复规划
-```
-
-
-<br>
-
-#### 3.2.8 波形关联校验 `WaveformCollectionValidator`
-
-`WaveformCollectionValidator` 是无状态、纯内存的集合关系校验器。它建立在内容校验之后，只判断候选波形放入某频道集合后是否冲突；不重复校验关键帧、不读写数据库、不产生槽位计划，也不执行删除或改名。
-
-它让编辑页与初始化使用一致的名称、稳定 key 与数量规则：编辑时拒绝非法写入；初始化时只产出诊断，交由更高层决定是否显式修复历史数据。
-
-**规则**
-
-1. 持久化波形的 `waveformKey` 在集合内唯一；创建草稿的临时/空 key 不参与，由写入层生成 UUID 后复核。
-2. `namePolicy=customMustNotConflictWithAnyDisplayName` 时，候选 custom 的 `trim(name)` 不得与同频道任何可显示波形重名，包含官方和不同 ID 的 custom；`namePolicy=allWaveformsMustHaveUniqueDisplayName` 时，所有候选（包括 official）均执行同频道名称唯一校验。
-3. 传入 `customLimit` 时，按内容合格的同频道 custom 数量校验；更新同一 ID 不增加数量。
-4. custom 不得与 official 使用相同稳定 key；official 身份归属及 `officialKey` 是否匹配 Authority 仍由 `OfficialIdentityClassifier` 与官方对账负责。
-
-
-**输入**
-
-```text
-WaveformCollectionValidationRequest
-  candidate: ValidatedWaveformCandidate       // 必须先通过 WaveformContentValidator
-  channelWaveforms: Iterable<ValidatedWaveformCandidate>
-  operation: create | update | persistedAudit
-  selfId: int?                                // update/audit 时排除自身
-  customLimit: int?                           // 例如编辑页传 18；初始化可不传
-  namePolicy:
-    customMustNotConflictWithAnyDisplayName  // custom 编辑/导入
-    | allWaveformsMustHaveUniqueDisplayName  // Authority 快照
-```
-
-- 调用方负责读取数据库快照并筛掉内容不合格的行；混入其他频道的集合必须报告 `mixedChannelInput`，不能跨频道计算重名。
-- `customLimit` 是调用策略而非组件常量，避免初始化因旧版本数量限制而静默删除历史数据。
-
-
-**输出**
-
-```text
-WaveformCollectionValidationResult
-  isValid: bool
-  issues: List<WaveformCollectionValidationIssue>  // 不可变
-  conflictingWaveformIds: Set<int>
-  normalizedName: String
-```
-
-- `issues` 可同时包含 `duplicateWaveformKey`、`duplicateDisplayName`、`customLimitExceeded` 和 `mixedChannelInput`；不能发现一个冲突后隐藏其余问题。
-- 正常新增、修改遇到重名或重复正式 key 时拒绝写入并返回具体冲突。初始化审计不会把集合校验结果直接丢弃：`CustomWaveformIntegrityPlanner` 消费这些诊断，并在可安全确定唯一保留项时按统一的 survivor 规则生成清理计划；Authority 目录的同频道重名仍由 `OfficialCatalogSnapshotValidator` 作为无效目录拒绝。
-
-**与常用槽组件的边界**
-
-```text
-WaveformContentValidator      → 单条波形自身是否可用
-WaveformCollectionValidator   → 加入本频道后是否冲突
-FavoriteSlotValidator         → 槽位引用是否存在、同频道、未重复且位置合法
-FavoriteSlotNormalizer        → 将有效槽位规整为连续布局；空频道执行调用方指定的默认策略
-```
-
-因此新增或修改波形不需要调用初始化协调器：内容与集合校验通过后写波形表；仅当删除或修复使波形不可引用时，调用方才将最终可引用集合交给 `FavoriteSlotValidator` 和 `FavoriteSlotNormalizer` 生成槽位计划。
-
-<br>
-
-#### 3.2.9 重复波形保留选择器 `WaveformDuplicateSurvivorSelector`
-
-`WaveformDuplicateSurvivorSelector` 是无状态、纯内存的排序选择器。从输入组内选出唯一 survivor。zai 
-
-**输入**
-
-```text
-WaveformDuplicateSurvivorSelectionRequest
-  conflictKind: waveformKey | displayName | officialKey
-  channel: WaveformChannel
-  candidates: Iterable<WaveformDuplicateCandidate>
-
-WaveformDuplicateCandidate
-  waveform: Waveform
-  priority: authorityConfirmedOfficial | preferred | normal
-```
-
-- `candidates` 必须是同一频道、同一冲突组内且已通过本流程所需内容校验。待插入的 Authority 官方行可以作为 `authorityConfirmedOfficial` 候选（它尚无本地 ID，但必须有稳定 `waveformKey`）；所有会被丢弃的本地 loser 必须有持久化 ID。空组、跨频道组或缺少稳定 key 是调用错误。
-- `authorityConfirmedOfficial` 仅能由已验证 Authority 对账后的最终官方行标记；历史 `kind=official`、疑似官方行不能借此获得优先级。
-- `preferred` 用于同一 officialKey 的多条本地候选中“内容已与当前 Authority 完全一致”的行；它只可由 `OfficialCatalogDiffPlanner` 标记。其余候选使用 `normal`。
-- `conflictKind` 只用于诊断与调用方验证分组，不改变排序规则。
-
-**输出与选择规则**
-
-```text
-WaveformDuplicateSurvivorSelection
-  survivorId: int?                 // 待插入 Authority 行时为空
-  survivorWaveformKey: String       // 始终存在，可指向待插入目标
-  discardedIds: Set<int>
-  reason: authorityConfirmedOfficial | preferred | latestUpdatedAtThenLargestId
-```
-
-1. 先在最高优先级的候选集合中选择：`authorityConfirmedOfficial` 高于 `preferred`，高于 `normal`；同一合法 Authority key 理论上只能有一条 Authority 已确认行，若调用方提供多条，必须先由官方对账收敛。
-2. 同一优先级内保留 `updatedAt` 最新的一行；时间相同时保留 ID 最大的一行。
-3. 选择器不根据名称、内容相似度或 `kind` 自行猜测优先级；无法证明为 Authority 官方、且没有调用方明确标记为 `preferred` 的行，与 custom 一样只走时间、ID 规则。
-
-<br>
-
-#### 3.2.10 重复波形清理计划生成器 `WaveformDuplicateResolutionPlanner`
-
-`WaveformDuplicateResolutionPlanner` 消费已经选出的 survivor，并把“删除 loser 后槽位如何保持安全”转换为纯计划。它不写数据库、不直接替换槽位，也不决定槽位最终页码；最终布局仍由 `FavoriteSlotValidator` 与 `FavoriteSlotNormalizer` 统一决定。
-
-**输入与输出**
-
-```text
-WaveformDuplicateResolutionRequest
-  selection: WaveformDuplicateSurvivorSelection
-  survivor: Waveform
-  discarded: Iterable<Waveform>
-  favoriteSlots: Iterable<FavoriteSlot>
-
-WaveformDuplicateResolutionPlan
-  deleteWaveformIds: Set<int>
-  remapCandidates: List<FavoriteSlotRemapCandidate>
-  invalidateFavoriteSlotByWaveformId: Set<int>
-  diagnostics
-```
-
-- 仅当 loser 与 survivor 同频道时，才为其槽位输出 `sourceWaveformId → targetWaveformKey` 的重定向候选；不同频道绝不重定向，只标记源引用失效。
-- 同一 loser 可以同时有重定向候选和失效标记：执行方先仅处理频道正确的候选，再清理其余源引用，避免损坏的跨频道引用被迁移。
-- 本组件不在“survivor 已被另一个槽位引用”时自行挑选槽位 winner；该冲突留给最终槽位校验、规整与按频道计划执行，保证所有删除来源使用同一套槽位规则。
-
-<br>
-
-#### 3.2.11 自定义波形完整性规划器 `CustomWaveformIntegrityPlanner`
-
-`CustomWaveformIntegrityPlanner` 是初始化/历史审计使用的纯计划生成器。它只处理本地 custom 行及其与**最终已确认官方行**的集合冲突；不选择 Authority、不修改官方目录、不写数据库。
-
-**输入**
-
-```text
-CustomWaveformIntegrityPlanningRequest
-  localCustomWaveforms: Iterable<Waveform>
-  finalAuthorityConfirmedOfficials: Iterable<Waveform>
-  favoriteSlots: Iterable<FavoriteSlot>
-  customLimit: int?                 // 初始化传编辑上限，仅诊断
-
-CustomWaveformIntegrityPlan
-  invalidContentDeleteWaveformIds
-  duplicateResolutionPlans
-  deleteWaveformIds
-  remapFavoriteSlotCandidates
-  invalidateFavoriteSlotByWaveformId
-  customLimitExceededChannels
-  diagnostics
-```
-
-**初始化审计规则**
-
-1. 每条 local custom 先调用 `WaveformContentValidator(context=persistedAudit, expectedKind=custom)`；名称为空、关键帧为空/越界、时序非法或身份/key 非法等不可播放内容没有 survivor，计划删除该波形及其槽位引用。
-2. 内容合格的 custom 按频道进入 `WaveformCollectionValidator(operation=persistedAudit)`：正式 `waveformKey` 重复、custom 与 official 或其他 custom 重名均形成冲突组。
-3. 每个可收敛冲突组调用 `WaveformDuplicateSurvivorSelector` 和 `WaveformDuplicateResolutionPlanner`。与最终已确认官方行同名时官方行为 survivor；其余冲突按 `updatedAt` 最新、ID 最大保留。删除 loser 的同频道槽位可重定向，跨频道/无法安全重定向的引用失效后由槽位流程清理。
-4. custom 数量超过编辑上限只记录 `customLimitExceededChannels` 与诊断，初始化不删除历史 custom；后续新增流程仍以该上限拒绝创建。
-
-重复组按“正式 `waveformKey` → 显示名”的顺序处理：每轮先从活动集合中选 survivor、移除 loser，再用剩余活动集合构造下一轮冲突组。这样同一历史行同时参与 key、名称冲突时只会删除一次，也不会让两个独立分组给出相互矛盾的 survivor。
-
-输出计划只描述删除、候选重定向和诊断；它不直接生成 `FavoriteSlotPlan`，也不把任何行变更为 official。
-
-
-### 3.3 数据适配与审计层
-
-#### 3.3.1 持久化波形行安全审计 `PersistedWaveformRowAuditor`
-
-`PersistedWaveformRowAuditor` 是读取用户库后的第一道纯解码边界。它接收仍保留数据库字符串字段的 waveform 原始行，避免在调用 `WaveformChannel.values.byName()` 或 `WaveformKind.values.byName()` 时因历史未知枚举让整个初始化失败。
-
-它不读写数据库、不调用 Authority、不删除数据，也不代替 `WaveformContentValidator`、`WaveformCollectionValidator` 或重复项组件。
-
-**输入、输出**
-
-```text
-PersistedWaveformRow
-  id
-  waveformKey / name
-  channel: String                 // 尚未转换为 WaveformChannel
-  durationMs / signalIntervalMs / signalDelayMs
-  kind: String                    // 尚未转换为 WaveformKind
-  officialKey / contentRevision / isBuiltIn
-  createdAt / updatedAt
-  keyframes
-
-PersistedWaveformRowAuditResult
-  decodedWaveforms: List<Waveform>
-  rejectedRows: List<PersistedWaveformRowRejection>
-  rejectedPersistedWaveformIds: Set<int>    // 仅正 ID，可供上层安全删除
-  diagnostics: List<PersistedWaveformRowAuditIssue>
-```
-
-**审计规则**
-
-1. `id` 必须为正数且在本次读取快照内唯一，`channel` 只能为 `swing` / `vibration`，`kind` 只能为 `official` / `custom`。任一条件不满足时，该行不进入领域波形集合，并为每个独立问题输出诊断；重复 ID 的所有行均拒绝，不猜测 survivor。
-2. 审计不对枚举值做 `trim`、大小写兼容或猜测映射；例如 `" swing "` 仍是未知频道。历史数据只能被明确诊断，不能被静默猜测为其他频道。
-3. 其余字段按原值构造领域 `Waveform`，再交由后续内容、集合、官方身份和重复项组件判断业务有效性；例如空名称、空 key、关键帧非法不属于本组件的拒绝范围。
-4. 输入关键帧和所有输出集合均不可变。组件不修改原始行，也不产生数据库操作或最终槽位布局。
-
-**初始化接入位置**
-
-```text
-DAO 原始 waveform 行
-        │
-        ▼
-PersistedWaveformRowAuditor
-        │
-        ├─ decodedWaveforms ─► OfficialIdentityClassifier
-        │                      + WaveformContentValidator
-        │                      + WaveformCollectionValidator
-        │
-        └─ rejectedPersistedWaveformIds ─► Coordinator 在同一事务中先删除
-                                            其槽位引用，再删除波形/关键帧
-                                              │
-                                              ▼
-                                   剩余 decodedWaveforms 再进入官方/custom 规划
-```
-
-`favorite_slots.channel` 同样可能出现未知枚举；它不应由本组件兼管，后续应以对应的 `PersistedFavoriteSlotRowAuditor` 在槽位映射前处理。
-
-
-#### 3.3.2 持久化常用槽行安全审计 `PersistedFavoriteSlotRowAuditor`
-
-`PersistedFavoriteSlotRowAuditor` 是槽位映射前的纯解码边界。它接收保留数据库字符串频道字段的原始槽位行，防止历史未知 `channel` 在转换 `WaveformChannel` 时让整个初始化失败。
-
-**输入、输出**
-
-```text
-PersistedFavoriteSlotRow
-  id
-  channel: String                 // 尚未转换为 WaveformChannel
-  page / index / waveformId
-
-PersistedFavoriteSlotRowAuditResult
-  decodedSlots: List<FavoriteSlot>
-  rejectedRows: List<PersistedFavoriteSlotRowRejection>
-  rejectedPersistedSlotIds: Set<int>            // 仅正 ID
-  diagnostics: List<PersistedFavoriteSlotRowAuditIssue>
-```
-
-**审计规则与边界**
-
-1. `id` 必须为正数且在本次读取快照内唯一，`channel` 必须精确为 `swing` / `vibration`。不满足时拒绝该行并返回全部独立诊断；重复 ID 的全部行均拒绝，不选 survivor。
-2. `page`、`index`、`waveformId` 均按原值安全转换，不在本组件中决定其是否可用。负页码、越界位置、缺失波形、跨频道引用和重复引用分别由 `FavoriteSlotValidator` / `FavoriteSlotNormalizer` 诊断与规整，避免与槽位规则重复。
-3. 输入与输出均为不可变快照；组件不读写数据库、不生成删除 SQL、不调用波形或 Authority 组件。
-
-**初始化接入位置**
-
-```text
-DAO 原始 favorite_slot 行
-        │
-        ▼
-PersistedFavoriteSlotRowAuditor
-        │
-        ├─ decodedSlots ───────────────► FavoriteSlotNormalizer / Validator
-        │
-        └─ rejectedPersistedSlotIds ───► Coordinator 在同一事务中按槽位 ID 删除
-                                           │
-                                           ▼
-                                剩余 decodedSlots 进入后续规整与校验
-```
-
-#### 3.3.3 远程常用配置规整器 `RemoteWaveformConfigNormalizer`
-
-`RemoteWaveformConfigNormalizer` 将 Fetcher 已完成传输层解码的 `DecodedWaveformSlot` 规整为可比较的 `WaveformConfigSnapshot`。它解决的是“远端某一槽位在当前用户库的官方目录里究竟是 official 还是 custom”的关联问题；不是 `FavoriteSlotNormalizer`，不会重排、补齐或写入用户的常用槽位。
-
-```text
-输入
-  channel
-  slots: Fetcher 返回的固定 12 槽位 DTO
-  officialKeysByWaveformKey: 当前频道本地 official waveformKey → officialKey
-  officialKeysByName: 仅兼容旧 keyless 协议的名称 → officialKey
-
-输出
-  ValidRemoteWaveformConfigNormalization
-    snapshot: WaveformConfigSnapshot
-  或
-  InvalidRemoteWaveformConfigNormalization
-    diagnostics
-```
-
-- 完整 key 模式下，official 只能由当前频道 `waveformKey` 映射到本地 official；远端把官方 key 伪装为 custom、未知官方 key、或同时携带冲突 `officialKey` 均拒绝。
-- 旧 keyless 模式仅可用 `officialKey` / 名称兼容映射；不得把该兼容规则扩展到完整 key 模式，以免同名 custom 覆盖官方身份。
-- 输出 Snapshot 保留固定槽位位置、official 引用和 custom 内容；它只做身份归类，不执行 custom 去重、最终槽位计划或数据库 ID 分配。
-- 组件不持有 DAO。调用方先读取当前频道的官方行构造两个索引，再调用本组件；因此它可在 Repository、后续同步协调器或导入边界复用。
-
-规整成功后的远端 Snapshot 与本地 Snapshot 一并交给`WaveformConfigSnapshotComparator`：
-
-```text
-RemoteWaveformConfigFetcher
-  → RemoteWaveformConfigNormalizer
-  → WaveformConfigSnapshotComparator
-  → equivalent / different(localHash, remoteHash, 差异分类)
+活动波形是否仍在其被改写频道的最终 FavoriteSlotPlan 中？
+    ├─ 否 ──► WaveformMutationOutcome.blocked(waveformPlaying)
+    │           （保留草稿；不调用 Repository）
+    └─ 是 ──► Repository transaction
+                    ├─ 业务校验拒绝 ──► failed/rejected
+                    ├─ 事务/存储失败 ──► failed(storageFailure)
+                    └─ 提交成功 ──► succeeded(commit result)
 ```
 
 <br>
 <br>
 
-### 3.4 持久化执行层
 
-#### 3.4.1 波形编辑数据 `WaveformTableComponent`
+## 3. 基础设施层
 
-`WaveformTableComponent` 是波形主表和关键帧表的写入组件。它只负责把已经决定好的波形变更写入 `waveforms`、`waveform_keyframes`；不负责判断编辑是否合理、目录权威性，也不处理常用槽位关联。
-
-**输入、输出与事务边界**
-
-入口仅为 `applyInTransaction(WaveformTablePlan plan)`：
-
-| 对象 | 内容 | 约束 |
-| --- | --- | --- |
-| `WaveformTableUpsert` | 一个完整的领域 `Waveform`（包含关键帧） | `id == 0` 表示新增；非 0 表示按该 ID 更新。`waveformKey` 必须为非空稳定 key。 |
-| `WaveformTablePlan` | `upserts` 与 `deleteWaveformIds` | 两个集合在构造后不可变；计划不包含任何 `favorite_slots` 操作。 |
-| `WaveformTableWriteResult` | `idsByWaveformKey` | 返回本次新增或更新后的 `waveformKey → 数据库 id` 映射；映射不可变，供 Coordinator 后续创建或重定向槽位。 |
----
-
-组件**不自行开启、提交或回滚事务**。它仅由 Repair Coordinator 或 ControllerRepository 在已获取用户库写入队列、已开启的同一个数据库事务中调用；任一步写入或数据库约束失败时，由该外层事务整体回滚。
-
-正常业务页面不应直接调用它，后续统一由 Repository/Coordinator 编排。
-
-**固定写入规则**
-
-- 每个 upsert 先校验 `waveformKey.trim()` 非空；空 key 在任何表写入前报错。
-- 新增时插入 `waveforms`；更新时以既有 ID 覆盖波形主记录，并更新 `updatedAt`。未提供创建/更新时间时使用当前时间。
-- 每次新增或更新都先删除该波形的全部旧 `waveform_keyframes`，再插入本次完整关键帧集合，因此关键帧是**整体替换**，不是增量合并。
-- 关键帧按 `timeMs` 升序写入；同一波形内重复 `timeMs` 在写入前报错，避免依赖数据库唯一约束留下部分数据。
-- 所有 upsert 完成后，才依次执行 `deleteWaveformIds`，删除时只删除关键帧和波形主行。
-- `waveform_key` 的唯一性、官方/自定义身份字段等最终一致性仍由数据库 schema 约束保证；重复 key 或不合法字段导致的数据库错误同样由外层事务回滚。
-- 自定义波形 `UNIQUE(channel, trim(name)) WHERE kind = 'custom'` 由数据库约束。
-
-**与常用槽位的边界**
-
-- 组件不读取、不新增、不删除，也不重定向 `favorite_slots`。
-- `favorite_slots.waveform_id` 使用 `ON DELETE RESTRICT`。若待删波形仍被槽位引用，数据库拒绝删除，组件不会偷偷清理槽位；波形、关键帧、槽位随外层事务一起保持原状。
-- 因此 Coordinator 必须先决定槽位的最终去向：新增波形时可先调用本组件取得 ID，再写槽位；删除或合并波形时，必须先重定向/替换相关槽位，再提交不含引用的删除计划。需要“先新增、再改槽位、再删除”时，在同一个总事务中分阶段调用即可。
-
-<br>
-
-
-#### 3.4.2 常用槽执行器 `FavoriteSlotPlanApplier`
-
-`FavoriteSlotPlanApplier` 定位为“槽位计划的纯持久化执行器”
-- 接收已经由 `FavoriteSlotNormalizer` 生成、或由调用方为受控清空场景显式构造的 `outcome=applied` 最终槽位计划。
-- 在 Repair Coordinator 或 ControllerRepository 已开启的 DB 事务中，按频道整体替换 favorite_slots。
-- 支持一次应用一个或多个频道的计划；批量模式应先校验全部计划，再写任一频道。
-- 不查询波形表、不调用 WaveformTableComponent、不重新判断波形是否存在或是否属于频道。
-- 不重新规整页码、位置、重复项；这些是 FavoriteSlotNormalizer 的职责。
-- 不负责删除波形。涉及波形删除的目录修复由 RepairCoordinator 按“先写槽位、后删波形”的顺序调度。
-
-`FavoriteSlotPlan` 已携带必填 `channel`。即使 `slots` 为空，Applier 也能确定唯一要 replace 的频道：
-
-```dart
-Future<void> applyInTransaction(FavoriteSlotPlan plan);
-
-Future<void> applyAllInTransaction(
-  Iterable<FavoriteSlotPlan> plans,
-);
-```
-
-执行前的最小保护：
-
-- 只接受 `outcome == applied` 的计划；
-- 拒绝同一批次中两个计划对应同一频道；
-- 防御性确认计划内槽位频道都等于 `plan.channel`；
-- 其他完整性由 Normalizer 和数据库约束（外键与唯一约束）负责。
-
-对于 `lastSlotRemovalRejected`、`editRejected`、`minimumSlotUnresolved`，Applier 会直接拒绝执行，不能把它们误写成空频道。若业务明确要求清空频道，应传入 `outcome=applied`、`slots=[]` 且带目标 `channel` 的显式计划。
-
-写入策略复用 DAO 的“整频道 replace”：先删除该频道旧槽位，再批量插入计划中的最终槽位。组件自身不启动事务；Repair Coordinator 或 ControllerRepository 必须持有外层事务，因此任一写入失败都会整体回滚。
-
-空批次合法且是 no-op，不写入任何频道；适用于上层计算后没有受影响频道的情况。
-
-输出为 `Future<void>`；它不生成新 ID，也不做业务决策。
-
-<br>
-
-### 3.5 应用契约与恢复策略
-
-#### 3.5.1 初始化结果契约 `ControllerCatalogInitializationResult`
-
-`ControllerCatalogInitializationResult` 定义控制器初始化在应用层对外可观察的稳定结果。它位于 `application/models/controller_catalog_initialization_result.dart`，不是协调器的内部 Outcome，也不包含 UI 文案、数据库操作或恢复动作。
-
-```text
-sealed ControllerCatalogInitializationResult
-  ├─ ControllerCatalogInitializationSucceeded
-  │    authoritySource / authorityRevision / authorityHash / dataVersion
-  ├─ ControllerCatalogInitializationFailed
-  │    code / phase / immutable diagnostics
-  └─ ControllerCatalogInitializationStale
-
-ControllerCatalogInitializationReadBlocked implements Exception
-  result: ControllerCatalogInitializationResult
-  // 仅供读取/同步 Provider 终止不安全读库；不等同于新的失败码
-```
-
-```text
-ControllerCatalogInitializationFailureCode
-  authorityUnavailable          // 无可用 Authority
-  invalidAuthority              // Authority 元数据或目录内容非法
-  configurationRepairFailed     // 控制器配置修复事务失败且已回滚
-  dataVersionPublicationFailed  // 事务已提交，仅内存数据版本发布失败
-  userStorageUnavailable        // 用户库打开、迁移、schema 或基础存储不可用
-  unexpected                    // 未分类运行时异常
-
-ControllerCatalogInitializationPhase
-  awaitingUserStorage
-  resolvingAuthority
-  validatingAuthority
-  repairingConfiguration
-  publishingDataVersion
-```
-
-**语义与边界**
-
-- `Succeeded` 是正常读取 `waveforms`、`favorite_slots` 的放行结果。`Failed(dataVersionPublicationFailed)` 明确表示事务已提交，读取 Provider 可重新从数据库取数以恢复页面；其余 Result 不得以“库中仍有旧行”为由绕过初始化直接查询 Repository。
-- `Failed` 的 `diagnostics` 为不可变原始诊断快照，供日志、错误上报和测试断言使用；页面只能根据 `code` 和恢复策略决定交互，不能解析异常文本。
-- `Stale` 表示 SessionLease 已失效或 storage epoch 已变化。它不属于用户可见失败，旧页面不得显示重试、重置或错误提示。
-- 恢复策略消费该契约，但不属于该模型：`authorityUnavailable`、`invalidAuthority` 对应仅重试；`configurationRepairFailed` 对应重试与二次确认后的重置；`dataVersionPublicationFailed` 对应失效读取并重读；`userStorageUnavailable`、`unexpected` 交给上层用户库恢复。
-- `ControllerCatalogInitializationReadBlocked` 只在读取 Provider 或远程常用配置同步的初始化前置条件未满足时抛出；它完整保留 Result，禁止调用方退回 Repository 直接查询。
-
-<br>
-<br>
-
-#### 3.5.2 初始化恢复策略 `ControllerCatalogInitializationRecoveryPolicy`
-
-这是不读写数据库、不发请求、不执行重置的纯应用层策略。它只将 3.17 的 Result 归约为页面可理解的建议动作；页面仍负责是否展示入口、何时发起重试，以及经二次确认后是否调用重置协调器。
-
-```text
-输入
-  ControllerCatalogInitializationResult
-
-输出
-  ControllerCatalogInitializationRecoveryAction
-    none / retryOnly / retryAndReset / refreshReadsOnly / storageRecovery
-```
-
-| Result | 建议动作 |
-|---|---|
-| `Succeeded` / `Stale` | `none` |
-| `Failed(authorityUnavailable)` / `Failed(invalidAuthority)` | `retryOnly` |
-| `Failed(configurationRepairFailed)` | `retryAndReset` |
-| `Failed(dataVersionPublicationFailed)` | `refreshReadsOnly` |
-| `Failed(userStorageUnavailable)` / `Failed(unexpected)` | `storageRecovery` |
-
-该策略不解析 `diagnostics` 文本，也不因 `Stale` 展示错误或恢复入口。
-
-<br>
-<br>
-
-## 4. 基础设施层
-
-### 4.1 用户库写入协调器 `UserDatabaseWriteCoordinator`
+### 3.1 用户库写入协调器 `UserDatabaseWriteCoordinator`
 
 `UserDatabaseWriteCoordinator` 是每个已打开用户库共享的一把异步写锁。它不理解控制器业务，也不持有 DAO 或数据库连接；职责仅是让同一用户库的写入区段顺序执行，并在存储失效或 SQLite 短暂锁定时提供统一处理。
 
@@ -2605,7 +1840,7 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
 <br>
 <br>
 
-### 4.2 控制器数据仓储 `ControllerRepository`
+### 3.2 控制器数据仓储 `ControllerRepository`
 
 `ControllerRepository`（实现为 `ControllerRepositoryImpl`）是控制器模块的常规用户库访问入口。它将领域模型与 Drift/DAO 行互转，并为编辑页、控制器读取 Provider 与远程常用配置同步提供稳定的数据操作语义。
 
@@ -2615,7 +1850,7 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
                     ▼
           ControllerRepository
           - 查询波形、槽位与同步状态
-          - 保存 custom 波形及常用槽位
+          - 保存 custom 波形及常用槽位：调用 Validator / Normalizer / FavoriteSlotPlanApplier
           - 维护 pending remote snapshot 与 local upload outbox
           - 复核远端应用的 hash + revision guard
                     │
@@ -2629,6 +1864,7 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
               用户 SQLite（Drift）
 ```
 
+
 **负责的能力**
 
 - 读取领域对象：波形、关键帧、常用槽位、频道本地快照/guard，以及远程同步状态。
@@ -2636,18 +1872,21 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
 - `applyLatestRemoteChannelConfig()` 在 Repository 自己的写入队列和事务中复核本地 `hash + revision`，再执行远端 custom/槽位的频道级原子应用。
 - 所有普通写入通过 `_runWrite()` 进入当前 `UserDatabaseWriteCoordinator`；该队列与 Repair Coordinator 使用的是同一个用户库级实例。
 
-**不负责的能力**
+**custom 配置语义事务。** `commitCustomWaveformConfiguration()` 与 `deleteCustomWaveformConfiguration()` 是 custom 页面唯一允许使用的写入口；两者在同一 `_runWrite()` 任务和同一 DAO SQLite 事务中完成，不能回退到 Widget 或 Coordinator 调用旧 CRUD 后补写状态。
 
-- 不决定初始化、Authority 选择、目录对账、历史数据审计或完整重置策略；这些属于各应用层 Coordinator。
-- 不直接展示 UI、管理会话 lease 或决定何时拉取远端。
-- 不要求 `WaveformTableComponent` 或 `FavoriteSlotPlanApplier` 回调 Repository；它们是由 Repository 或 Repair Coordinator 在各自受控事务内部调用的共享执行器，不能反向依赖 Repository。
+- 提交时重读既有目标（更新/删除）、同频道波形及关键帧、该频道槽位与同步 state；新建/更新对最终候选执行 `WaveformContentValidator`，再以事务内同频道集合执行 `WaveformCollectionValidator`。新建才执行 custom 数量上限 18；历史超限库中的既有 custom 仍允许更新/删除。
+- 更新被槽位引用的 waveform 时，槽位布局无需重写，但最终频道 snapshot 已包含新的内容，故必须比较提交前后 snapshot；仅 hash/内容实际变化时才写 local revision、durable outbox，并清除**该频道** remote pending。
+- 删除无引用 waveform 时只删除 waveform/keyframe，不产生频道同步状态变更。删除有引用 waveform 时，先从候选槽位移除引用，按 `FavoriteSlotNormalizer → FavoriteSlotValidator → FavoriteSlotPlanApplier` 得到并写入最终计划，随后删除 waveform/keyframe；无法保留至少一个有效槽位则返回类型化 `rejected` 并回滚。
+- 波形、关键帧、槽位、snapshot、revision、outbox 和 remote pending 任一写入失败时必须整体回滚。提交结果只公开实际 `changedConfigurationChannels`，不把 DAO 行或 outbox 细节泄露给上层。
+
+**不负责的能力**
 
 初始化与显式重置不经由 Repository 逐项写入：它们调用 Repair Coordinator 的公开 `repair()`，由 Repair Coordinator 进入**同一个** `UserDatabaseWriteCoordinator` 并开启完整修复事务。这样 Repository 保持常规数据访问边界，Repair Coordinator 保持完整修复边界，同时仍不会发生同一用户库的并发写入。
 
 <br>
 <br>
 
-### 4.3 远程常用配置拉取器 `RemoteWaveformConfigFetcher`
+### 3.3 远程常用配置拉取器 `RemoteWaveformConfigFetcher`
 
 `RemoteWaveformConfigFetcher` 是面向远程常用配置接口的无状态拉取组件。它把当前散落在 `WaveformConfigSyncCoordinator` 中的“按频道 GET + 响应解码”抽出，使同步协调器只编排会话、初始化门控、pending 状态、比较、用户选择和上传 outbox。
 
@@ -2774,6 +2013,1032 @@ RemoteWaveformConfigValidator / 应用前校验
 <br>
 <br>
 
+
+## 4. 控制器组件
+
+为确保各个入口对于控制器的操作逻辑统一，业务基线统一通过组件完成。除非特殊入口与业务逻辑基线不同，否则编写业务逻辑应优优先使用通用组件。
+
+<br>
+
+### 4.1 组件总览
+
+下列工具应由迁移、登录后初始化、远程目录刷新、恢复默认设置复用。它们应接受数据和权威快照，返回纯结果对象；数据库写入由唯一的事务编排器完成。
+
+```text
+OfficialCatalogSnapshotValidator
+  输入：远程/bundled 原始目录
+  输出：ValidOfficialCatalogSnapshot 或 InvalidOfficialCatalogSnapshot
+
+OfficialIdentityClassifier
+  输入：本地 waveform 行、权威目录索引、可选历史迁移映射
+  输出：official(key) / custom / unrecognizedHistoricalOfficial / ambiguous
+
+OfficialCatalogDiffPlanner
+  输入：权威快照、本地官方行、身份分类结果
+  输出：upsert、update-in-place、delete、slot-remap 候选的 CatalogRepairPlan
+
+WaveformContentValidator
+  输入：单条波形与校验上下文
+  输出：内容合法性、可引用性与诊断
+
+PersistedWaveformRowAuditor
+  输入：尚未转换枚举的持久化 waveform 原始行与关键帧
+  输出：可安全转换的 Waveform、拒绝行 ID 与结构性解码诊断
+
+PersistedFavoriteSlotRowAuditor
+  输入：尚未转换 channel 的持久化 favorite_slot 原始行
+  输出：可安全转换的 FavoriteSlot、拒绝槽位行 ID 与结构性解码诊断
+
+WaveformCollectionValidator
+  输入：同频道已通过内容校验的候选集合
+  输出：重复 key / 重名 / 数量等集合冲突诊断
+
+WaveformDuplicateSurvivorSelector
+  输入：单个重复冲突组与显式优先级
+  输出：唯一 survivor（稳定 waveformKey）与 loser ID
+
+WaveformDuplicateResolutionPlanner
+  输入：survivor、loser 与当前槽位
+  输出：删除、同频道重定向和失效槽位候选
+
+CustomWaveformIntegrityPlanner
+  输入：本地 custom、最终已确认官方行、槽位
+  输出：custom 内容清理、重复收敛与超限诊断计划
+
+FavoriteSlotValidator
+  输入：最终波形索引、原始槽位
+  输出：有效槽位、待删除槽位、重复引用冲突
+
+FavoriteSlotNormalizer
+  输入：有效槽位、默认官方顺序
+  输出：每频道规整后的槽位，以及需要补默认槽位的频道
+
+ControllerConfigurationRepairCoordinator
+  输入：官方/custom/槽位 plan 与 DAO
+  责任：在一个数据库事务中按既定顺序执行写入，并返回修复摘要
+
+ControllerCatalogInitializationResult
+  输入：初始化协调器 Outcome、用户库存储结果和当前会话上下文
+  输出：成功、带 code/phase/diagnostics 的失败，或 stale 结果
+
+waveformsProvider
+  输入：当前初始化结果、读取刷新 revision 与 ControllerRepository
+  输出：当前用户库全部 Waveform 的 AsyncValue 读取视图
+
+ControllerConfigurationReadRefresh
+  输入：已提交的控制器配置写入完成事件
+  输出：仅内存递增 revision，用于失效本地读取 Provider
+
+FavoriteSlotConfigurationEditor
+  输入：读取到的波形、槽位与页面编辑命令
+  输出：不可变编辑草稿、候选与提交请求
+
+CustomWaveformEditor
+  输入：新建/既有 custom 波形、同频道波形集合与页面编辑命令
+  输出：不可变波形草稿、内容/集合校验诊断与临时操作状态
+
+customWaveformEditorProvider
+  输入：当前编辑路由的 Editor 实例
+  输出：CustomWaveformEditorState（自动释放的页面级状态）
+
+RemoteWaveformConfigFetcher
+  输入：目标频道集合与远程配置 API
+  输出：逐频道成功的原始远程常用配置载荷，或独立的拉取/解码失败
+
+RemoteWaveformConfigNormalizer
+  输入：Fetch 后的频道 DTO、当前频道官方身份索引
+  输出：可比较的 WaveformConfigSnapshot，或本地目录关联失败诊断
+
+```
+
+`CatalogRepairPlan` 与 `FavoriteSlotNormalizationResult` 应是可序列化/可断言的纯数据对象。这样单元测试可以直接覆盖所有异常组合，不必每个场景都启动真实数据库；DAO 集成测试只验证计划执行的事务性和约束兼容性。
+
+
+各组件边界：
+
+- OfficialCatalogDiffPlanner：消费分类结果和 Authority，生成“保留 / 原地更新 / 插入 / 删除 / 槽位重定向候选”的纯数据计划。
+- CustomWaveformIntegrityPlanner：消费内容、集合校验结果与最终官方行，生成 custom 删除、重复收敛与槽位候选；它复用重复项选择/清理组件，不写库。
+- PersistedWaveformRowAuditor：只处理“原始持久化行能否安全进入领域层”，不判断波形是否可播放、是否重复或应保留谁；拒绝行由更高层统一转为删除和槽位失效影响。
+- PersistedFavoriteSlotRowAuditor：只处理原始槽位行能否安全转换频道枚举；页码、位置与波形引用是否合法仍由 FavoriteSlotValidator / FavoriteSlotNormalizer 处理。
+- WaveformDuplicateSurvivorSelector / WaveformDuplicateResolutionPlanner：只解决“重复保留谁、被删除行的槽位如何安全过渡”，不决定最终槽位布局。
+- FavoriteSlotValidator：基于计划执行后的最终波形集合，找出失效、错频道、越界、重复槽位。
+- FavoriteSlotNormalizer：规整合法槽位，并为完全为空的频道生成默认槽位建议。
+- ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
+- ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
+- FavoriteSlotConfigurationEditor：页面路由生命周期内的草稿状态与编辑命令适配器；不读写数据库、不请求网络，也不承载领域校验规则。
+- CustomWaveformEditor / customWaveformEditorProvider：页面路由生命周期内的 custom 波形草稿、候选组装与即时校验适配器及其 Riverpod 发布入口；它调用内容/集合 Validator，但不直接读写数据库、不查询播放 Notifier，也不自行生成 outbox 或读取刷新。
+- RemoteWaveformConfigFetcher：只负责按频道请求、解码并完成传输层形状校验；不读取本地库、不比较快照、不暂存 pending 状态，也不应用云端配置。
+- RemoteWaveformConfigNormalizer：将 Fetcher DTO 关联到调用方提供的官方身份索引；不自行读库、不请求网络、不比较本地/远端 hash，也不写同步状态。
+
+<br>
+
+
+### 4.2 业务规则层
+
+#### 4.2.1 槽位规则 `FavoriteSlotNormalizer`
+
+`FavoriteSlotNormalizer` 是独立的纯领域槽位规划组件。它按单一频道生成最终槽位计划，不读取或写入数据库，也不决定任何波形的新增、更新、删除。任何只修改常用槽位的业务都可以单独使用它，不依赖 `WaveformTableComponent`。
+
+它的前提只是：调用方已经提供“本次操作完成后允许被该频道引用的波形索引”。普通槽位编辑由 Repository 从当前有效波形构造该索引；初始化、目录对账、远程配置整体应用、删除/合并波形等**复合流程**则由 RepairCoordinator 在 apply 前根据官方/custom 全部波形变更投影构造最终索引，并把波形组件与槽位组件放进同一个总事务。
+
+业务尽量不直接调用它，走 Coordinator 编排。
+
+**输入**
+
+接口为 `plan(FavoriteSlotRequest request)`，请求类型互斥，避免“用户编辑”与“Authority 兜底重建”被错误组合。
+
+| 输入 | 含义与约束 |
+| --- | --- |
+| `channel` | 一次只能处理一个频道；摇摆与震动分别调用，不能通过一次计划修改另一频道。 |
+| `eligibleWaveforms` | 当前操作完成后允许被引用的不可变索引：`id → { waveformKey, channel }`。普通槽位编辑从当前有效波形构造；复合流程由 Coordinator 在波形新增/更新后构造，包含保留行与本次写入行，排除计划删除行。不能再只传纯 `eligibleWaveformIds`，否则组件无法自行判断 ID 是否属于当前频道。 |
+| `FavoriteSlotEditRequest.currentSlots + change` | 编辑页的已提交槽位，以及 `addToPage`、`removeAt` 或 `replaceAt`。编辑请求不得携带 Authority 兜底策略。 |
+| `FavoriteSlotReconciliationRequest.candidateSlots + slotImpacts + emptyResolution` | 初始化、远程配置、目录修复或异常重置的候选槽位。`slotImpacts` 是官方/custom 波形 Planner 汇总后的失效引用与同频道 remap 候选，Normalizer 必须先将其作用于候选槽位，再规整为唯一布局。空频道只能显式选择 `FavoriteSlotRestoreAuthorityDefaults(waveformIds)` 或 `FavoriteSlotFailWhenEmpty()`。 |
+---
+`eligibleWaveforms` 中的记录至少包含 `id`、稳定 `waveformKey` 和 `channel`；Normalizer 仅用其 ID 与频道，不接收完整关键帧或其他波形编辑字段。一个槽位只有在“ID 存在且记录频道等于请求频道”时才是可引用的。
+
+普通初始化/强制初始化等大部分情况使用 `FavoriteSlotRestoreAuthorityDefaults`
+- `FavoriteSlotRestoreAuthorityDefaults(waveformIds)`：允许按 Authority 顺序自动恢复。
+    - 每个 ID 必须是当前频道最终可引用的官方波形。
+    - Normalizer 最多取 12 个，连续映射为第 0～2 页、每页第 0～3 位，并标记 `usedAuthorityDefaults=true`。
+    - 适用于：初始化、恢复默认设置、官方目录修复后该频道槽位全空。
+- `FavoriteSlotFailWhenEmpty()`
+    - 不允许组件自行猜测或补默认项。
+    - Normalizer 返回 minimumSlotUnresolved，不产生可写入的空槽位计划，交给上层处理：先补目录、重新获取 Authority，或提示用户重试。
+    - 适用于：Authority 不可用、没有可验证的官方兜底波形、或当前业务不应擅自修改用户配置的情况。
+
+
+<br>
+
+**输出**
+
+输出为不可变的 `FavoriteSlotPlan`，供 `FavoriteSlotPlanApplier` 在调用方的当前事务中整频道 replace：
+
+| 字段 | 含义 |
+| --- | --- |
+| `channel` | 该计划唯一允许替换的频道。即使 `slots` 为空、或计划不可执行，也必须保留请求频道，供 `FavoriteSlotPlanApplier` 识别目标表范围；不得再从槽位列表反推频道。 |
+| `slots` | 当前频道最终、规整后的全部槽位；`outcome=applied` 时才可整体写入。 |
+| `outcome` | `applied`、`lastSlotRemovalRejected`、`editRejected` 或 `minimumSlotUnresolved`。 |
+| `editRejection` | 编辑被拒绝时的具体原因：非法页、页已满、波形不可用、波形已配置或槽位不存在。 |
+| `usedAuthorityDefaults` | 是否由 Authority 指定的默认布局生成连续槽位。 |
+| `discardedCandidates` | 被清理的候选及原因：波形缺失、波形频道不匹配、槽位频道不匹配、页/位置越界、重复引用；用于初始化修复摘要和诊断日志，不参与写库。 |
+---
+
+<br>
+
+**规整与编辑规则**
+
+- 只保留 `slot.channel == request.channel`、页码/位置合法、且能在 `eligibleWaveforms` 中找到同频道波形的槽位。
+- 同一波形在一个频道最多占一个槽位；重复时按原页码、位置保留最靠前的一项。
+- 每一页的 `index` 必须从 0 连续；压缩不跨页移动波形。
+- Normalizer 不修改调用方输入；请求、输出槽位、可引用波形索引与诊断集合均应不可变。
+- 编辑新增要求目标页合法且未满、目标波形可引用且尚未配置；替换还要求目标槽位存在，替换为当前波形视为幂等合法。
+- 编辑删除要求目标槽位存在；删除最后一个有效槽位时返回 `lastSlotRemovalRejected` 并保留规整后的当前槽位，不得自动使用 Authority 兜底。
+- 当前编辑槽位全部无效时，不猜测或自动补槽位，返回 `minimumSlotUnresolved`，由上层修复目录或提示用户。
+- 对账/修复候选规整后仍有合法槽位时直接应用，不使用默认布局；候选为空或全部失效时，只有显式有效的 `FavoriteSlotRestoreAuthorityDefaults` 才按顺序补齐最多 12 格。否则返回 `minimumSlotUnresolved`。
+
+**复合流程的跨表约束**
+
+以下约束只适用于“波形集合会变化”的初始化、目录修复、远程整体应用、删除/合并波形等复合流程；普通新增、删除、替换常用槽位不需要 `WaveformTableComponent` 或这些时序。
+
+- 复合流程不得在构造最终可引用波形索引前删除波形；否则无法正确判断既有槽位是否仍有效，也可能过早触发外键限制。
+- 不得在相关频道的槽位计划落库前删除旧波形。`favorite_slots.waveform_id` 使用 `ON DELETE RESTRICT`；任何未重定向或未清理的引用都必须使总事务回滚。
+- 一个目录修复若涉及两个频道，RepairCoordinator 必须先为两个频道都生成并写入计划，再执行任何波形删除，避免其中一个频道仍保留旧引用。
+- `FavoriteSlotNormalizer` 只决定“最终槽位应是什么”。复合流程中的跨表读取、ID 汇总、槽位 replace 与波形删除顺序属于 RepairCoordinator；普通槽位编辑则由其 Repository 负责构造索引、调用 Normalizer 并应用槽位计划。
+
+
+<br>
+
+#### 4.2.2 官方预设匹配判定 `OfficialIdentityClassifier`
+
+只返回身份分类和判定原因，不查询、写入或删除数据库；后续由 `OfficialCatalogDiffPlanner` 消费该结果。
+
+```text
+                输入：本地 waveform 行 + 已校验 authorityByKey + 历史迁xianz移映射（可选）
+                                      │
+                                      ▼
+                    officialKey 是否非空且精确命中 authorityByKey？
+                              ┌───────┴────────────────────────┐
+                              ▼                                ▼
+                             是                                否
+                              │                                │
+                              ▼                                ▼
+                 输出匹配 official(key)                 是否具有官方历史证据？
+                 reason=official-key-matched                   │
+                                                    ┌──────────┴───────────────────────┐
+                                                    ▼                                  ▼
+                                                   是                                  否
+                                                    │                                  │
+                                                    ▼                                  ▼
+                                输出 unrecognizedHistoricalOfficial                 是否可明确证明为合法 custom？
+                                reason=official-history-evidence                       │
+                                                                           ┌───────────┴───────────┐
+                                                                           ▼                       ▼
+                                                                          是                       否
+                                                                           │                       │
+                                                                           ▼                       ▼
+                                                      输出 custom：                         输出 ambiguous：
+                                                      reason=valid-custom                                     reason=insufficient-or-conflicting-evidence
+```
+
+<br>
+
+**输入**
+
+- `waveform: Waveform`：一条本地波形行；组件会将 `officialKey`、`waveformKey` 的首尾空格规范化后用于匹配。
+- `authorityByKey: Map<String, Waveform>`：已经由 Authority 快照校验器确认有效的官方目录索引；key 必须唯一，value 是对应的标准官方波形。
+- `legacyOfficialKeyAliases: Map<String, String>`（可选）：历史持久化 key 到当前 `officialKey` 的迁移映射。仅当目标 key 仍存在于 `authorityByKey` 时生效；失效别名不制造官方匹配。
+
+**输出**
+
+返回一条不可变的 `OfficialIdentityClassification`，包含：
+
+- `waveformId`：被判定的本地行 ID；供 Planner 校验结果与输入行是否对应。
+- `kind`：`official`、`custom`、`unrecognizedHistoricalOfficial` 或 `ambiguous`。
+- `reason`：`officialKeyMatched`、`waveformKeyMatched`、`legacyKeyAliasMatched`、`officialHistoryEvidence`、`explicitCustom` 或 `insufficientOrConflictingEvidence`。
+- `authorityOfficialKey`：仅 `official` 有值，且一定是当前 Authority 中的 key；其余分类为 `null`。
+- `hasAuthorityMatch`：`authorityOfficialKey != null` 的便利判断。
+
+它只回答“这条本地行应以哪种身份进入后续处理”，不输出删除、更新或槽位操作。
+
+<br>
+
+
+#### 4.2.3 对账处理生成器 `OfficialCatalogDiffPlanner`
+
+官方目录对账有按 key 分组、重复行合并、内容原地修复和未知行清理等多个分支，应单独维护为纯计划生成器。它不写数据库，只生成官方目录波形和关联槽位修改计划。
+
+执行 planner 前应该先使用 Classifier 等进行官方预设匹配，custom 不进入 officialKey 官方对账分组。
+
+```text
+                  将输入按 officialKey 建立本地分组
+         ┌─────────────────────────┴────────────────────┐
+         ▼                                              ▼
+本地未被 Authority 消费的分组           遍历 Authority 的每一个 officialKey
+         │                                              │
+         ▼                    ┌─────────────────────────┴─────────────────────────────┐
+输出删除：deleteWaveformIds    |                                                       |
+  |                           ▼                                                       |                  
+  |              SurvivorSelector 选本地保留行                                           |
+  |                          |                                                        |           
+  |                          ▼                                                        | 
+  |                      频道一致                                                      ▼     
+  |                          |                                                    无本地匹配 key 
+  |                          ├────────────────── 否，输出删除：deleteWaveformIds        | 
+  |                          |                                   |                     | 
+  |                          ▼                                   |                     | 
+  |                      有无保留行 ──────> 无 ───────────────────┤                     | 
+  |                          |                                   |                     | 
+  |                          ▼                                   └──────────┬──────────┘ 
+  |                          有                                             ▼
+  |              ┌───────────┴──────────────┐                       输出新增：insertOfficial
+  |              ▼                          ▼                               | 
+  |          内容不一致                  内容一致                             | 
+  |              │                          │                               | 
+  |              ▼                          ▼                               | 
+  |  输出修改：                     输出保留：                                |
+  |  updateInPlace（保留原 ID）     retainedOfficialIds (无变更)             |
+  |          |                            |                                 |            
+  └──────────┴────────────────────────────┴─────┬───────────────────────────┘
+                                                ▼
+                                   ResolutionPlanner 生成槽位候选
+                                                |
+                    ┌───────────────────────────┴──┬────────────────────────────────┐
+            同 key 全部删除，              删除 id 无常用槽引用                 同 key 删除仍有行,
+            且删除 id 有常用槽引用              |                              且删除 id 有常用槽引用 
+                    |                         |             ┌────────────────────────┴───────────┐                   
+                    ▼                         |             ▼                                    ▼
+            则删除引用：                       |      删除 id 频道错误：                  删除 id 中无错误频道                    
+         deleteFavoriteSlotById               |      deleteFavoriteSlotById             将引用替换为保留/新增唯一行：
+                    |                         |             |                           remapFavoriteSlotByKeyNChannel
+                    └─────────────────────────┴─────┬───────┴────────────────────────────────────┘
+                                    最终输出：CatalogRepairPlan
+                            { retainedOfficialIds, insertOfficial, updateInPlace, deleteWaveformIds, 
+                            deleteFavoriteSlotById, remapFavoriteSlotByKeyNChannel，
+                                diagnostics }
+
+```
+
+未被 Authority 消费的本地 official 分组:
+- 未知 key 。
+- 空 key 。
+- 不可识别历史官方行。
+
+匹配保留行： officialKey 有多个匹配时，调用 `WaveformDuplicateSurvivorSelector`，按照优先级取零或唯一保留行：
+- 过滤：频道必须一致，不一致不可保留。
+- 第一优先级：数据完全匹配优先。
+- 第二优先级：取 updatedAt 最新、ID 最大。
+
+同 key 同频道的 loser 删除、槽位同频道重定向候选和跨频道失效候选由 `WaveformDuplicateResolutionPlanner` 生成；Planner 自身只合并这些纯计划，不直接改槽位。
+
+<br>
+
+**输入**
+
+- `authority: Iterable<Waveform>`：当前生效的 Authority 官方目录。Planner 会再次保护性校验：每条记录必须有非空 `officialKey` 与稳定 `waveformKey`，且 `officialKey` 在 trim 后唯一；否则立即拒绝生成计划。
+- `localRows: Iterable<OfficialCatalogLocalRow>`：本地波形与对应 `OfficialIdentityClassification` 的成对输入；`waveform.id` 必须等于分类结果的 `waveformId`。只有分类为 `official`、且 `authorityOfficialKey` 存在于 Authority 的行进入按 key 分组。`custom` 不参与官方对账；`ambiguous`、未知 key 和不可识别历史官方行进入未消费删除分支。
+- `favoriteSlots: Iterable<FavoriteSlot>`：当前全部常用槽位，仅用于判断被删除波形是否存在引用，并生成槽位删除或重定向候选；Planner 不规整槽位的位置、页码或重复关系。
+
+**输出**
+
+返回不可变的 `CatalogRepairPlan`，由后续 `ControllerConfigurationRepairCoordinator` 在事务中执行：
+
+- `retainedOfficialIds: Set<int>`：内容已与 Authority 一致、无需写入的唯一 survivor 行。
+- `insertOfficial: List<Waveform>`：本地没有同频道 survivor 时需要新增的 Authority 行；其中还没有数据库 ID。
+- `updateInPlace: List<OfficialCatalogUpdate>`：需保留本地 ID、以 `authorityWaveform` 覆盖内容的 survivor 行。
+- `deleteWaveformIds: Set<int>`：重复、错频道或未被 Authority 消费的本地行。
+- `deleteFavoriteSlotById: Set<int>`：上述删除波形中目前仍被常用槽引用的源 waveform ID。Coordinator 必须在删除波形前处理其剩余引用。
+- `remapFavoriteSlotByKeyNChannel: List<FavoriteSlotRemapCandidate>`：同 key、同频道的被删重复行可重定向到的稳定目标；候选给出 `sourceWaveformId`、目标 `targetWaveformKey` 与 `channel`。目标使用 key 而非新 ID，因此可指向本次新增的 Authority 行。
+- `diagnostics: List<OfficialCatalogDiagnostic>`：保留、新增、原地更新、重复删除、错频道删除、未识别删除的纯诊断记录，用于日志与可观测性，不直接写库。
+
+同一个源 ID 可以同时出现在 `deleteFavoriteSlotById` 与 remap 候选中：Coordinator 先按候选频道执行重定向，再删除该 ID 的其余引用，避免损坏的跨频道槽位被错误迁移。
+
+<br>
+
+#### 4.2.4 权威数据校验 `OfficialCatalogSnapshotValidator`
+
+`OfficialCatalogSnapshotValidator` 只校验候选官方目录快照自身，不读取用户数据库、不查询槽位、不决定本地数据是否删除。bundled 目录、远程目录缓存都必须先通过它，才能成为后续 Classifier 与 Planner 使用的 Authority。
+
+- 权威官方预设遵守波形基础规则，逐行基础内容与身份形状调用 `WaveformContentValidator(context=authorityCandidate, expectedKind=official)`。
+- 同频道稳定 key 和显示名关系调用 `WaveformCollectionValidator(namePolicy=allWaveformsMustHaveUniqueDisplayName, customLimit=null)`。本组件保留 Authority 专属约束、诊断映射和成功快照规范化。
+
+**输入**
+
+- `candidate: Iterable<Waveform>`：待验证的完整官方目录。输入是原始目录数据，不要求已有本地数据库 ID。
+- 每条候选必须携带 `officialKey`、频道、名称、波形时序和关键帧等官方内容。原始 `waveformKey` 可以为空；验证成功后会统一以 `officialKey` 生成规范稳定 key。若原始 `waveformKey` 非空，则必须与 `officialKey` 一致。
+
+**校验规则**
+
+- 快照不能为空，且 swing、vibration 两个频道都至少有一条目录项；`officialKey` 非空、trim 后唯一，且必须符合带非空后缀的 `official.<channel>.…` 频道命名空间。
+- 每条必须是 `kind=official`、`isBuiltIn=true`，名称非空，`contentRevision` 存在且大于 0；以上身份形状、名称、时序和关键帧基本规则由 `WaveformContentValidator` 产出后映射为目录诊断。
+- `durationMs`、`signalIntervalMs` 必须大于 0，`signalDelayMs` 不得小于 0；关键帧不能为空，时间必须严格递增且在 `0..durationMs` 内，值必须在 `0..100` 内。为兼容现有 bundled 目录，首帧允许非零。
+- 规范为 `waveformKey=officialKey` 后，同频道官方显示名和稳定 key 均不得重复；此项由 `WaveformCollectionValidator` 处理。`officialKey` 的命名空间、频道前缀、全目录唯一性与原始非空 `waveformKey` 的一致性仍是本组件的 Authority 专属规则。
+
+**输出**
+
+- `ValidOfficialCatalogSnapshot(snapshot)`：返回不可变的 `OfficialCatalogSnapshot`，包含规范化后的 `waveforms` 与 `authorityByKey`。其中所有 `officialKey` 已 trim，所有 `waveformKey == officialKey`，可直接作为 `OfficialIdentityClassifier.authorityByKey` 和 `OfficialCatalogDiffPlanner.authority` 的输入。
+- `InvalidOfficialCatalogSnapshot(issues)`：返回全部发现的 `OfficialCatalogSnapshotIssue`，每条带失败类型、候选行索引及可用的 `officialKey`；缺频道问题带对应 `channel`。不会返回部分可用的 Authority。
+
+`AuthorityUnavailable` 不属于本组件输出：它表示 Authority 解析/加载层没有可供校验的 bundled 或远程候选；Validator 对已经提供的候选只返回有效或无效。
+
+<br>
+
+#### 4.2.5 常用槽校验 `FavoriteSlotValidator`
+
+`FavoriteSlotValidator` 是常用槽修复链路的**只读最终计划校验器**。它可由初始化修复、远程配置应用、重置前检查等流程复用；调用方必须先建立“本次事务完成后可被槽位引用”的波形索引，并先由 `FavoriteSlotNormalizer` 计算 `FavoriteSlotPlan`。
+
+**校验内容与边界**
+
+- 校验 `page` 在 `0..pageCount-1`、`index` 在 `0..slotsPerPage-1`。
+- 校验 `waveformId` 存在于最终可引用波形集合 `eligibleWaveforms`。
+- `waveformId` 的波形频道与槽位 `channel` 一致。
+- 校验同一 `(channel, page, index)` 没有多个槽位，且同一 `waveformId` 没有被多个槽位重复引用；这与 `favorite_slots` 的位置唯一、波形唯一约束保持一致。
+- 同一冲突组的所有参与槽位都标记为冲突，不在 Validator 中依赖输入顺序挑选 survivor。后续由 Normalizer 根据业务规则确定规整后的唯一布局。
+- 一个槽位可同时携带多个失败原因，例如页码越界且引用波形不存在；组件收集全部可发现原因，便于修复摘要与错误日志定位。
+
+
+**输入**
+
+```text
+FavoriteSlotPlanValidationRequest
+  plan: FavoriteSlotPlan
+  eligibleWaveforms: Iterable<FavoriteSlotEligibleWaveform>
+  pageCount: int
+  slotsPerPage: int
+```
+
+- `plan`：Normalizer 计算出的单频道最终布局；只有 `outcome=applied` 才可进入校验。Validator 不再从原始槽位中挑选可保留项，也不重新计算页码。
+- `eligibleWaveforms`：最终可引用波形的最小不可变索引，至少包含 `id` 与 `channel`。它由 Coordinator 在官方/custom 波形变更汇总后提供；不传入计划删除或缺失的波形，且 `id` 必须唯一，否则请求构造直接失败。
+- `pageCount`、`slotsPerPage`：当前布局容量，例如 3 页 × 4 位。二者必须大于 0。
+
+**输出**
+
+```text
+FavoriteSlotPlanValidationResult
+  plan: FavoriteSlotPlan
+  isValid: bool
+  violations: List<FavoriteSlotPlanViolation>
+
+FavoriteSlotInvalidCandidate
+  slot: FavoriteSlot
+  reasons: Set<FavoriteSlotValidationReason>
+```
+
+- `isValid=true` 仅表示计划内每个槽位引用存在、频道正确、位置合法、位置与波形均不重复；否则为 `false`。
+- `violations`：每个失败槽位及其不可变原因集合。原因包含 `pageOutOfRange`、`indexOutOfRange`、`waveformMissing`、`waveformChannelMismatch`、`duplicatePosition`、`duplicateWaveform`。
+- 所有输入快照与输出集合均不可变；Validator 绝不返回数据库操作、删除计划、幸存槽位选择或部分写入结果。
+
+**与后续组件的时序**
+
+```text
+最终可引用波形索引 + 原始槽位 + 官方/custom 汇总后的 slotImpacts
+              │
+              ▼
+FavoriteSlotNormalizer.plan()
+              │
+              ▼
+       FavoriteSlotPlan
+              │
+              ▼
+FavoriteSlotValidator.validate(plan)
+       │                      │
+       │有效                  │无效
+       ▼                      ▼
+FavoriteSlotPlanApplier     返回 violations；
+（调用方事务内 replace）    不执行 apply 并使总事务回滚
+```
+
+`FavoriteSlotValidator` 不决定“最后一个槽位能否删除”、空频道使用哪个官方兜底波形，也不执行槽位删除；这些均属于 `FavoriteSlotNormalizer` 的请求策略和 `FavoriteSlotPlanApplier` 的事务写入边界。
+
+
+<br>
+
+#### 4.2.6 常用配置比较器 `WaveformConfigSnapshotComparator`
+
+`WaveformConfigSnapshotComparator` 是远程常用配置同步的纯比较组件，回答“同一频道的本地快照与远程快照在用户可见配置语义上是否一致、差异属于什么类别”。
+
+这里的“常用配置”指一个频道的完整 `WaveformConfigSnapshot`：槽位位置与空位、官方波形的 `officialKey`，以及自定义波形的名称和关键帧内容。数据库波形 ID、`createdAt`、`updatedAt` 等本地存储细节不参与一致性判断。
+
+**输入、输出与前置条件**
+
+```text
+WaveformConfigSnapshotComparisonRequest
+  local: WaveformConfigSnapshot
+  remote: WaveformConfigSnapshot
+
+WaveformConfigSnapshotComparison
+  equivalent
+    channel
+    canonicalHash
+  different
+    channel
+    localHash
+    remoteHash
+    slotLayoutChanged
+    officialReferenceChanged
+    customWaveformChanged
+```
+
+- 两个输入必须已经由各自的边界完成解析与形状校验，且 `local.channel == remote.channel`。本组件不接受原始网络 JSON，也不负责把数据库行转换为快照。
+- 本地和远程任何一侧无效，应在进入比较器之前作为无效同步结果处理；比较器仍会防御性拒绝跨频道输入或单快照中重复的 `(page, index)`，避免损坏数据被静默覆盖式索引后产生错误比较结果。
+- `equivalent` 返回同一份规范化快照的 hash；`different` 同时保留两侧 hash，并给出面向 UI、日志和同步策略的差异分类。分类可同时为真，例如槽位布局和自定义内容可在一次比较中同时改变。
+
+
+**比较口径**
+
+```text
+local / remote 已验证 WaveformConfigSnapshot
+                    │
+                    ▼
+         channel 是否相同？──否──► 调用方判为无效输入
+                    │是
+                    ▼
+       canonicalJson / hash 是否相同？
+              │是                 │否
+              ▼                   ▼
+        equivalent          逐槽位比较规范化语义
+                                      │
+                                      ▼
+                         输出 different + 差异分类
+```
+
+- hash 是规范化快照的快速等价判断，不是对原始数据库 ID 或原始接口 JSON 的直接哈希。
+    - hash 数据包含：
+- 槽位比较以 `(page, index)` 为位置键：空位与非空位不同、位置不同均为 `slotLayoutChanged`。
+- 官方槽位比较 `officialKey` ；同一位置的官方 key 改变，或槽位身份从官方变为自定义，或从自定义变为官方，都标记 `officialReferenceChanged`。
+- 自定义槽位比较规范化名称和关键帧（`sliderValues`）；内容不同标记 `customWaveformChanged`。不以本地 waveform ID、创建时间、更新时间作为差异依据。
+
+
+返回语义：
+
+- `officialReferenceChanged`：改变的是对权威目录中某个稳定 officialKey 的引用；官方内容本身不属于远程常用配置可覆盖的对象。
+- `customWaveformChanged`：两边都确实是用户波形，才有“同一位置的自定义内容是否不同”的可比性。
+- `slotLayoutChanged`：只表示槽位占用/位置发生变化，不把“删除一个槽位”误判成“官方引用或自定义内容更新”。
+
+
+**在同步链路中的位置**
+
+```text
+本地库 ──► Codec.snapshotFromLocal ──┐
+                                      ├─► WaveformConfigSnapshotComparator
+远程响应 ─► 解码与校验快照 ──────────┘              │
+                                      ┌──────────────┴──────────────┐
+                                      ▼                             ▼
+                                equivalent                      different
+                                      │                             │
+                         记录本次检查成功，               暂存远程快照并标记
+                         不弹出冲突选择                    pending reconciliation
+                                                                    │
+                                                                    ▼
+                                                        UI 请求用户选择本地/云端
+```
+
+- 用户选择“使用云端”时仍必须重新请求最新远程配置，并在应用事务中再次比较。比较器不能取代 `WaveformConfigLocalGuard`：hash 防止内容被覆盖，revision 还要识别“内容被改回相同值”的并发本地编辑。
+- 初始化协调器不调用本组件，初始化只保证目录与槽位数据健康。
+
+<br>
+
+#### 4.2.7 波形内容校验 `WaveformContentValidator`
+
+`WaveformContentValidator` 是无状态、纯内存的单波形校验器。它只回答“一条波形本身是否可保存、可播放、可被常用槽引用”，不读写数据库、不查询同频道其他波形、不读取或修改常用槽。
+
+它复用于 custom 新增、custom 编辑、导入和初始化审计。`WaveformTableComponent` 只执行已确认的原子表写入，不能代替本组件的业务校验。
+
+
+**规则**
+
+1. 名称 `trim()` 后非空；频道、时长、采样间隔和延迟处于控制器支持范围。
+2. custom 草稿、编辑和持久化审计的关键帧至少一项；时间点从 0 开始严格递增且不超过时长；强度值必须处于可规范化范围。Authority 目录使用 `authorityCandidate` 上下文：为兼容现有 bundled 目录允许首帧非零，但后续时间仍须严格递增、不得超出时长。
+3. custom 身份形状必须为 `kind=custom`、`isBuiltIn=false`、`officialKey=null`；持久化 custom 必须有稳定 key。
+4. 显式校验 official 身份形状时，要求 `kind=official`、`isBuiltIn=true`、`officialKey` 非空；key 是否存在、频道是否与 Authority 一致仍由官方对账负责。
+
+组件不修改输入。现有的强度限幅、重复时间点收敛和时长推导应先由统一内容规范化步骤完成，再将规范化结果送入本组件复核。
+
+
+**输入**
+
+```text
+WaveformContentValidationRequest
+  candidate: Waveform
+  context: draftCreate | draftUpdate | persistedAudit | authorityCandidate
+  expectedKind: custom | official?
+```
+
+- `draftCreate` 的 custom 可以尚未拥有最终 `waveformKey`；创建写入流程生成 `custom:<UUID>`。`draftUpdate` 和 `persistedAudit` 必须有非空稳定 key。`authorityCandidate` 允许原始目录行的 `waveformKey` 为空，由 `OfficialCatalogSnapshotValidator` 在成功后规范为 `officialKey`。
+- 输入只含一条波形及关键帧；重名、数量、槽位引用、官方目录归属及远程冲突都不属于本组件。
+- 官方目录快照仍由 `OfficialCatalogSnapshotValidator` 校验；本组件不确认 official 行是否等于 Authority。
+
+**输出**
+
+```text
+WaveformContentValidationResult
+  isValid: bool
+  issues: List<WaveformContentValidationIssue>  // 不可变，可同时报告多个字段错误
+  normalizedName: String?                       // 仅供集合比较，不修改 candidate
+  isEligibleForFavoriteSlot: bool
+```
+
+- `isEligibleForFavoriteSlot=false` 的波形不得加入 `FavoriteSlotValidator.eligibleWaveforms`。
+- 初始化中，不合格 custom 的 ID 和诊断交给后续完整性修复规划；本组件不自动删除、改名、合并或重定向波形。
+
+**调用顺序**
+
+```text
+新增 / 编辑 custom：内容规范化（如需要）
+  → WaveformContentValidator
+  → WaveformCollectionValidator
+  → 通过后交给 WaveformTableComponent
+
+初始化 / 导入审计：WaveformContentValidator
+  → 合格行加入最终 eligibleWaveforms
+  → 不合格行交给 custom 完整性修复规划
+```
+
+
+<br>
+
+#### 4.2.8 波形关联校验 `WaveformCollectionValidator`
+
+`WaveformCollectionValidator` 是无状态、纯内存的集合关系校验器。它建立在内容校验之后，只判断候选波形放入某频道集合后是否冲突；不重复校验关键帧、不读写数据库、不产生槽位计划，也不执行删除或改名。
+
+它让编辑页与初始化使用一致的名称、稳定 key 与数量规则：编辑时拒绝非法写入；初始化时只产出诊断，交由更高层决定是否显式修复历史数据。
+
+**规则**
+
+1. 持久化波形的 `waveformKey` 在集合内唯一；创建草稿的临时/空 key 不参与，由写入层生成 UUID 后复核。
+2. `namePolicy=customMustNotConflictWithAnyDisplayName` 时，候选 custom 的 `trim(name)` 不得与同频道任何可显示波形重名，包含官方和不同 ID 的 custom；`namePolicy=allWaveformsMustHaveUniqueDisplayName` 时，所有候选（包括 official）均执行同频道名称唯一校验。
+3. 传入 `customLimit` 时，按内容合格的同频道 custom 数量校验；更新同一 ID 不增加数量。
+4. custom 不得与 official 使用相同稳定 key；official 身份归属及 `officialKey` 是否匹配 Authority 仍由 `OfficialIdentityClassifier` 与官方对账负责。
+
+
+**输入**
+
+```text
+WaveformCollectionValidationRequest
+  candidate: ValidatedWaveformCandidate       // 必须先通过 WaveformContentValidator
+  channelWaveforms: Iterable<ValidatedWaveformCandidate>
+  operation: create | update | persistedAudit
+  selfId: int?                                // update/audit 时排除自身
+  customLimit: int?                           // 例如编辑页传 18；初始化可不传
+  namePolicy:
+    customMustNotConflictWithAnyDisplayName  // custom 编辑/导入
+    | allWaveformsMustHaveUniqueDisplayName  // Authority 快照
+```
+
+- 调用方负责读取数据库快照并筛掉内容不合格的行；混入其他频道的集合必须报告 `mixedChannelInput`，不能跨频道计算重名。
+- `customLimit` 是调用策略而非组件常量，避免初始化因旧版本数量限制而静默删除历史数据。
+
+
+**输出**
+
+```text
+WaveformCollectionValidationResult
+  isValid: bool
+  issues: List<WaveformCollectionValidationIssue>  // 不可变
+  conflictingWaveformIds: Set<int>
+  normalizedName: String
+```
+
+- `issues` 可同时包含 `duplicateWaveformKey`、`duplicateDisplayName`、`customLimitExceeded` 和 `mixedChannelInput`；不能发现一个冲突后隐藏其余问题。
+- 正常新增、修改遇到重名或重复正式 key 时拒绝写入并返回具体冲突。初始化审计不会把集合校验结果直接丢弃：`CustomWaveformIntegrityPlanner` 消费这些诊断，并在可安全确定唯一保留项时按统一的 survivor 规则生成清理计划；Authority 目录的同频道重名仍由 `OfficialCatalogSnapshotValidator` 作为无效目录拒绝。
+
+**与常用槽组件的边界**
+
+```text
+WaveformContentValidator      → 单条波形自身是否可用
+WaveformCollectionValidator   → 加入本频道后是否冲突
+FavoriteSlotValidator         → 槽位引用是否存在、同频道、未重复且位置合法
+FavoriteSlotNormalizer        → 将有效槽位规整为连续布局；空频道执行调用方指定的默认策略
+```
+
+因此新增或修改波形不需要调用初始化协调器：内容与集合校验通过后写波形表；仅当删除或修复使波形不可引用时，调用方才将最终可引用集合交给 `FavoriteSlotValidator` 和 `FavoriteSlotNormalizer` 生成槽位计划。
+
+<br>
+
+#### 4.2.9 重复波形保留选择器 `WaveformDuplicateSurvivorSelector`
+
+`WaveformDuplicateSurvivorSelector` 是无状态、纯内存的排序选择器。从输入组内选出唯一 survivor。zai 
+
+**输入**
+
+```text
+WaveformDuplicateSurvivorSelectionRequest
+  conflictKind: waveformKey | displayName | officialKey
+  channel: WaveformChannel
+  candidates: Iterable<WaveformDuplicateCandidate>
+
+WaveformDuplicateCandidate
+  waveform: Waveform
+  priority: authorityConfirmedOfficial | preferred | normal
+```
+
+- `candidates` 必须是同一频道、同一冲突组内且已通过本流程所需内容校验。待插入的 Authority 官方行可以作为 `authorityConfirmedOfficial` 候选（它尚无本地 ID，但必须有稳定 `waveformKey`）；所有会被丢弃的本地 loser 必须有持久化 ID。空组、跨频道组或缺少稳定 key 是调用错误。
+- `authorityConfirmedOfficial` 仅能由已验证 Authority 对账后的最终官方行标记；历史 `kind=official`、疑似官方行不能借此获得优先级。
+- `preferred` 用于同一 officialKey 的多条本地候选中“内容已与当前 Authority 完全一致”的行；它只可由 `OfficialCatalogDiffPlanner` 标记。其余候选使用 `normal`。
+- `conflictKind` 只用于诊断与调用方验证分组，不改变排序规则。
+
+**输出与选择规则**
+
+```text
+WaveformDuplicateSurvivorSelection
+  survivorId: int?                 // 待插入 Authority 行时为空
+  survivorWaveformKey: String       // 始终存在，可指向待插入目标
+  discardedIds: Set<int>
+  reason: authorityConfirmedOfficial | preferred | latestUpdatedAtThenLargestId
+```
+
+1. 先在最高优先级的候选集合中选择：`authorityConfirmedOfficial` 高于 `preferred`，高于 `normal`；同一合法 Authority key 理论上只能有一条 Authority 已确认行，若调用方提供多条，必须先由官方对账收敛。
+2. 同一优先级内保留 `updatedAt` 最新的一行；时间相同时保留 ID 最大的一行。
+3. 选择器不根据名称、内容相似度或 `kind` 自行猜测优先级；无法证明为 Authority 官方、且没有调用方明确标记为 `preferred` 的行，与 custom 一样只走时间、ID 规则。
+
+<br>
+
+#### 4.2.10 重复波形清理计划生成器 `WaveformDuplicateResolutionPlanner`
+
+`WaveformDuplicateResolutionPlanner` 消费已经选出的 survivor，并把“删除 loser 后槽位如何保持安全”转换为纯计划。它不写数据库、不直接替换槽位，也不决定槽位最终页码；最终布局仍由 `FavoriteSlotValidator` 与 `FavoriteSlotNormalizer` 统一决定。
+
+**输入与输出**
+
+```text
+WaveformDuplicateResolutionRequest
+  selection: WaveformDuplicateSurvivorSelection
+  survivor: Waveform
+  discarded: Iterable<Waveform>
+  favoriteSlots: Iterable<FavoriteSlot>
+
+WaveformDuplicateResolutionPlan
+  deleteWaveformIds: Set<int>
+  remapCandidates: List<FavoriteSlotRemapCandidate>
+  invalidateFavoriteSlotByWaveformId: Set<int>
+  diagnostics
+```
+
+- 仅当 loser 与 survivor 同频道时，才为其槽位输出 `sourceWaveformId → targetWaveformKey` 的重定向候选；不同频道绝不重定向，只标记源引用失效。
+- 同一 loser 可以同时有重定向候选和失效标记：执行方先仅处理频道正确的候选，再清理其余源引用，避免损坏的跨频道引用被迁移。
+- 本组件不在“survivor 已被另一个槽位引用”时自行挑选槽位 winner；该冲突留给最终槽位校验、规整与按频道计划执行，保证所有删除来源使用同一套槽位规则。
+
+<br>
+
+#### 4.2.11 自定义波形完整性规划器 `CustomWaveformIntegrityPlanner`
+
+`CustomWaveformIntegrityPlanner` 是初始化/历史审计使用的纯计划生成器。它只处理本地 custom 行及其与**最终已确认官方行**的集合冲突；不选择 Authority、不修改官方目录、不写数据库。
+
+**输入**
+
+```text
+CustomWaveformIntegrityPlanningRequest
+  localCustomWaveforms: Iterable<Waveform>
+  finalAuthorityConfirmedOfficials: Iterable<Waveform>
+  favoriteSlots: Iterable<FavoriteSlot>
+  customLimit: int?                 // 初始化传编辑上限，仅诊断
+
+CustomWaveformIntegrityPlan
+  invalidContentDeleteWaveformIds
+  duplicateResolutionPlans
+  deleteWaveformIds
+  remapFavoriteSlotCandidates
+  invalidateFavoriteSlotByWaveformId
+  customLimitExceededChannels
+  diagnostics
+```
+
+**初始化审计规则**
+
+1. 每条 local custom 先调用 `WaveformContentValidator(context=persistedAudit, expectedKind=custom)`；名称为空、关键帧为空/越界、时序非法或身份/key 非法等不可播放内容没有 survivor，计划删除该波形及其槽位引用。
+2. 内容合格的 custom 按频道进入 `WaveformCollectionValidator(operation=persistedAudit)`：正式 `waveformKey` 重复、custom 与 official 或其他 custom 重名均形成冲突组。
+3. 每个可收敛冲突组调用 `WaveformDuplicateSurvivorSelector` 和 `WaveformDuplicateResolutionPlanner`。与最终已确认官方行同名时官方行为 survivor；其余冲突按 `updatedAt` 最新、ID 最大保留。删除 loser 的同频道槽位可重定向，跨频道/无法安全重定向的引用失效后由槽位流程清理。
+4. custom 数量超过编辑上限只记录 `customLimitExceededChannels` 与诊断，初始化不删除历史 custom；后续新增流程仍以该上限拒绝创建。
+
+重复组按“正式 `waveformKey` → 显示名”的顺序处理：每轮先从活动集合中选 survivor、移除 loser，再用剩余活动集合构造下一轮冲突组。这样同一历史行同时参与 key、名称冲突时只会删除一次，也不会让两个独立分组给出相互矛盾的 survivor。
+
+输出计划只描述删除、候选重定向和诊断；它不直接生成 `FavoriteSlotPlan`，也不把任何行变更为 official。
+
+
+### 4.3 数据适配与审计层
+
+#### 4.3.1 持久化波形行安全审计 `PersistedWaveformRowAuditor`
+
+`PersistedWaveformRowAuditor` 是读取用户库后的第一道纯解码边界。它接收仍保留数据库字符串字段的 waveform 原始行，避免在调用 `WaveformChannel.values.byName()` 或 `WaveformKind.values.byName()` 时因历史未知枚举让整个初始化失败。
+
+它不读写数据库、不调用 Authority、不删除数据，也不代替 `WaveformContentValidator`、`WaveformCollectionValidator` 或重复项组件。
+
+**输入、输出**
+
+```text
+PersistedWaveformRow
+  id
+  waveformKey / name
+  channel: String                 // 尚未转换为 WaveformChannel
+  durationMs / signalIntervalMs / signalDelayMs
+  kind: String                    // 尚未转换为 WaveformKind
+  officialKey / contentRevision / isBuiltIn
+  createdAt / updatedAt
+  keyframes
+
+PersistedWaveformRowAuditResult
+  decodedWaveforms: List<Waveform>
+  rejectedRows: List<PersistedWaveformRowRejection>
+  rejectedPersistedWaveformIds: Set<int>    // 仅正 ID，可供上层安全删除
+  diagnostics: List<PersistedWaveformRowAuditIssue>
+```
+
+**审计规则**
+
+1. `id` 必须为正数且在本次读取快照内唯一，`channel` 只能为 `swing` / `vibration`，`kind` 只能为 `official` / `custom`。任一条件不满足时，该行不进入领域波形集合，并为每个独立问题输出诊断；重复 ID 的所有行均拒绝，不猜测 survivor。
+2. 审计不对枚举值做 `trim`、大小写兼容或猜测映射；例如 `" swing "` 仍是未知频道。历史数据只能被明确诊断，不能被静默猜测为其他频道。
+3. 其余字段按原值构造领域 `Waveform`，再交由后续内容、集合、官方身份和重复项组件判断业务有效性；例如空名称、空 key、关键帧非法不属于本组件的拒绝范围。
+4. 输入关键帧和所有输出集合均不可变。组件不修改原始行，也不产生数据库操作或最终槽位布局。
+
+**初始化接入位置**
+
+```text
+DAO 原始 waveform 行
+        │
+        ▼
+PersistedWaveformRowAuditor
+        │
+        ├─ decodedWaveforms ─► OfficialIdentityClassifier
+        │                      + WaveformContentValidator
+        │                      + WaveformCollectionValidator
+        │
+        └─ rejectedPersistedWaveformIds ─► Coordinator 在同一事务中先删除
+                                            其槽位引用，再删除波形/关键帧
+                                              │
+                                              ▼
+                                   剩余 decodedWaveforms 再进入官方/custom 规划
+```
+
+`favorite_slots.channel` 同样可能出现未知枚举；它不应由本组件兼管，后续应以对应的 `PersistedFavoriteSlotRowAuditor` 在槽位映射前处理。
+
+
+#### 4.3.2 持久化常用槽行安全审计 `PersistedFavoriteSlotRowAuditor`
+
+`PersistedFavoriteSlotRowAuditor` 是槽位映射前的纯解码边界。它接收保留数据库字符串频道字段的原始槽位行，防止历史未知 `channel` 在转换 `WaveformChannel` 时让整个初始化失败。
+
+**输入、输出**
+
+```text
+PersistedFavoriteSlotRow
+  id
+  channel: String                 // 尚未转换为 WaveformChannel
+  page / index / waveformId
+
+PersistedFavoriteSlotRowAuditResult
+  decodedSlots: List<FavoriteSlot>
+  rejectedRows: List<PersistedFavoriteSlotRowRejection>
+  rejectedPersistedSlotIds: Set<int>            // 仅正 ID
+  diagnostics: List<PersistedFavoriteSlotRowAuditIssue>
+```
+
+**审计规则与边界**
+
+1. `id` 必须为正数且在本次读取快照内唯一，`channel` 必须精确为 `swing` / `vibration`。不满足时拒绝该行并返回全部独立诊断；重复 ID 的全部行均拒绝，不选 survivor。
+2. `page`、`index`、`waveformId` 均按原值安全转换，不在本组件中决定其是否可用。负页码、越界位置、缺失波形、跨频道引用和重复引用分别由 `FavoriteSlotValidator` / `FavoriteSlotNormalizer` 诊断与规整，避免与槽位规则重复。
+3. 输入与输出均为不可变快照；组件不读写数据库、不生成删除 SQL、不调用波形或 Authority 组件。
+
+**初始化接入位置**
+
+```text
+DAO 原始 favorite_slot 行
+        │
+        ▼
+PersistedFavoriteSlotRowAuditor
+        │
+        ├─ decodedSlots ───────────────► FavoriteSlotNormalizer / Validator
+        │
+        └─ rejectedPersistedSlotIds ───► Coordinator 在同一事务中按槽位 ID 删除
+                                           │
+                                           ▼
+                                剩余 decodedSlots 进入后续规整与校验
+```
+
+#### 4.3.3 远程常用配置规整器 `RemoteWaveformConfigNormalizer`
+
+`RemoteWaveformConfigNormalizer` 将 Fetcher 已完成传输层解码的 `DecodedWaveformSlot` 规整为可比较的 `WaveformConfigSnapshot`。它解决的是“远端某一槽位在当前用户库的官方目录里究竟是 official 还是 custom”的关联问题；不是 `FavoriteSlotNormalizer`，不会重排、补齐或写入用户的常用槽位。
+
+```text
+输入
+  channel
+  slots: Fetcher 返回的固定 12 槽位 DTO
+  officialKeysByWaveformKey: 当前频道本地 official waveformKey → officialKey
+  officialKeysByName: 仅兼容旧 keyless 协议的名称 → officialKey
+
+输出
+  ValidRemoteWaveformConfigNormalization
+    snapshot: WaveformConfigSnapshot
+  或
+  InvalidRemoteWaveformConfigNormalization
+    diagnostics
+```
+
+- 完整 key 模式下，official 只能由当前频道 `waveformKey` 映射到本地 official；远端把官方 key 伪装为 custom、未知官方 key、或同时携带冲突 `officialKey` 均拒绝。
+- 旧 keyless 模式仅可用 `officialKey` / 名称兼容映射；不得把该兼容规则扩展到完整 key 模式，以免同名 custom 覆盖官方身份。
+- 输出 Snapshot 保留固定槽位位置、official 引用和 custom 内容；它只做身份归类，不执行 custom 去重、最终槽位计划或数据库 ID 分配。
+- 组件不持有 DAO。调用方先读取当前频道的官方行构造两个索引，再调用本组件；因此它可在 Repository、后续同步协调器或导入边界复用。
+
+规整成功后的远端 Snapshot 与本地 Snapshot 一并交给`WaveformConfigSnapshotComparator`：
+
+```text
+RemoteWaveformConfigFetcher
+  → RemoteWaveformConfigNormalizer
+  → WaveformConfigSnapshotComparator
+  → equivalent / different(localHash, remoteHash, 差异分类)
+```
+
+<br>
+<br>
+
+### 4.4 持久化执行层
+
+#### 4.4.1 波形编辑数据 `WaveformTableComponent`
+
+`WaveformTableComponent` 是波形主表和关键帧表的写入组件。它只负责把已经决定好的波形变更写入 `waveforms`、`waveform_keyframes`；不负责判断编辑是否合理、目录权威性，也不处理常用槽位关联。
+
+**输入、输出与事务边界**
+
+入口仅为 `applyInTransaction(WaveformTablePlan plan)`：
+
+| 对象 | 内容 | 约束 |
+| --- | --- | --- |
+| `WaveformTableUpsert` | 一个完整的领域 `Waveform`（包含关键帧） | `id == 0` 表示新增；非 0 表示按该 ID 更新。`waveformKey` 必须为非空稳定 key。 |
+| `WaveformTablePlan` | `upserts` 与 `deleteWaveformIds` | 两个集合在构造后不可变；计划不包含任何 `favorite_slots` 操作。 |
+| `WaveformTableWriteResult` | `idsByWaveformKey` | 返回本次新增或更新后的 `waveformKey → 数据库 id` 映射；映射不可变，供 Coordinator 后续创建或重定向槽位。 |
+---
+
+组件**不自行开启、提交或回滚事务**。它仅由 Repair Coordinator 或 ControllerRepository 在已获取用户库写入队列、已开启的同一个数据库事务中调用；任一步写入或数据库约束失败时，由该外层事务整体回滚。
+
+正常业务页面不应直接调用它，后续统一由 Repository/Coordinator 编排。
+
+**固定写入规则**
+
+- 每个 upsert 先校验 `waveformKey.trim()` 非空；空 key 在任何表写入前报错。
+- 新增时插入 `waveforms`；更新时以既有 ID 覆盖波形主记录，并更新 `updatedAt`。未提供创建/更新时间时使用当前时间。
+- 每次新增或更新都先删除该波形的全部旧 `waveform_keyframes`，再插入本次完整关键帧集合，因此关键帧是**整体替换**，不是增量合并。
+- 关键帧按 `timeMs` 升序写入；同一波形内重复 `timeMs` 在写入前报错，避免依赖数据库唯一约束留下部分数据。
+- 所有 upsert 完成后，才依次执行 `deleteWaveformIds`，删除时只删除关键帧和波形主行。
+- `waveform_key` 的唯一性、官方/自定义身份字段等最终一致性仍由数据库 schema 约束保证；重复 key 或不合法字段导致的数据库错误同样由外层事务回滚。
+- 自定义波形 `UNIQUE(channel, trim(name)) WHERE kind = 'custom'` 由数据库约束。
+
+**与常用槽位的边界**
+
+- 组件不读取、不新增、不删除，也不重定向 `favorite_slots`。
+- `favorite_slots.waveform_id` 使用 `ON DELETE RESTRICT`。若待删波形仍被槽位引用，数据库拒绝删除，组件不会偷偷清理槽位；波形、关键帧、槽位随外层事务一起保持原状。
+- 因此 Coordinator 必须先决定槽位的最终去向：新增波形时可先调用本组件取得 ID，再写槽位；删除或合并波形时，必须先重定向/替换相关槽位，再提交不含引用的删除计划。需要“先新增、再改槽位、再删除”时，在同一个总事务中分阶段调用即可。
+
+<br>
+
+
+#### 4.4.2 常用槽执行器 `FavoriteSlotPlanApplier`
+
+`FavoriteSlotPlanApplier` 定位为“槽位计划的纯持久化执行器”
+- 接收已经由 `FavoriteSlotNormalizer` 生成、或由调用方为受控清空场景显式构造的 `outcome=applied` 最终槽位计划。
+- 在 Repair Coordinator 或 ControllerRepository 已开启的 DB 事务中，按频道整体替换 favorite_slots。
+- 支持一次应用一个或多个频道的计划；批量模式应先校验全部计划，再写任一频道。
+- 不查询波形表、不调用 WaveformTableComponent、不重新判断波形是否存在或是否属于频道。
+- 不重新规整页码、位置、重复项；这些是 FavoriteSlotNormalizer 的职责。
+- 不负责删除波形。涉及波形删除的目录修复由 RepairCoordinator、普通 custom 删除则由 ControllerRepository 按“先写槽位、后删波形”的顺序调度。
+
+`FavoriteSlotPlan` 已携带必填 `channel`。即使 `slots` 为空，Applier 也能确定唯一要 replace 的频道：
+
+```dart
+Future<void> applyInTransaction(FavoriteSlotPlan plan);
+
+Future<void> applyAllInTransaction(
+  Iterable<FavoriteSlotPlan> plans,
+);
+```
+
+执行前的最小保护：
+
+- 只接受 `outcome == applied` 的计划；
+- 拒绝同一批次中两个计划对应同一频道；
+- 防御性确认计划内槽位频道都等于 `plan.channel`；
+- 其他完整性由 Normalizer 和数据库约束（外键与唯一约束）负责。
+
+对于 `lastSlotRemovalRejected`、`editRejected`、`minimumSlotUnresolved`，Applier 会直接拒绝执行，不能把它们误写成空频道。若业务明确要求清空频道，应传入 `outcome=applied`、`slots=[]` 且带目标 `channel` 的显式计划。
+
+写入策略复用 DAO 的“整频道 replace”：先删除该频道旧槽位，再批量插入计划中的最终槽位。组件自身不启动事务；Repair Coordinator 或 ControllerRepository 必须持有外层事务，因此任一写入失败都会整体回滚。
+
+**本组对普通 custom 删除的使用约束。** Repository 只能在删除目标 waveform 前调用 Applier，且必须先让 `FavoriteSlotValidator` 用“删除后可引用的最终波形索引”复核同一计划。Applier 不负责确认目标是否仍被引用、不会自动删除槽位所指的波形，也不会写 snapshot/outbox；这些顺序和同步状态仍是 Repository 事务职责。
+
+空批次合法且是 no-op，不写入任何频道；适用于上层计算后没有受影响频道的情况。
+
+输出为 `Future<void>`；它不生成新 ID，也不做业务决策。
+
+<br>
+
+### 4.5 应用契约与恢复策略
+
+#### 4.5.1 初始化结果契约 `ControllerCatalogInitializationResult`
+
+`ControllerCatalogInitializationResult` 定义控制器初始化在应用层对外可观察的稳定结果。它位于 `application/models/controller_catalog_initialization_result.dart`，不是协调器的内部 Outcome，也不包含 UI 文案、数据库操作或恢复动作。
+
+```text
+sealed ControllerCatalogInitializationResult
+  ├─ ControllerCatalogInitializationSucceeded
+  │    authoritySource / authorityRevision / authorityHash / readRefreshRevision
+  ├─ ControllerCatalogInitializationFailed
+  │    code / phase / immutable diagnostics
+  └─ ControllerCatalogInitializationStale
+
+ControllerCatalogInitializationReadBlocked implements Exception
+  result: ControllerCatalogInitializationResult
+  // 仅供读取/同步 Provider 终止不安全读库；不等同于新的失败码
+```
+
+```text
+ControllerCatalogInitializationFailureCode
+  authorityUnavailable          // 无可用 Authority
+  invalidAuthority              // Authority 元数据或目录内容非法
+  configurationRepairFailed     // 控制器配置修复事务失败且已回滚
+  readRefreshPublicationFailed  // 事务已提交，仅内存读取刷新发布失败
+  userStorageUnavailable        // 用户库打开、迁移、schema 或基础存储不可用
+  unexpected                    // 未分类运行时异常
+
+ControllerCatalogInitializationPhase
+  awaitingUserStorage
+  resolvingAuthority
+  validatingAuthority
+  repairingConfiguration
+  publishingReadRefresh
+```
+
+**语义与边界**
+
+- `Succeeded` 是正常读取 `waveforms`、`favorite_slots` 的放行结果。`Failed(readRefreshPublicationFailed)` 明确表示事务已提交，读取 Provider 可重新从数据库取数以恢复页面；其余 Result 不得以“库中仍有旧行”为由绕过初始化直接查询 Repository。
+- `Failed` 的 `diagnostics` 为不可变原始诊断快照，供日志、错误上报和测试断言使用；页面只能根据 `code` 和恢复策略决定交互，不能解析异常文本。
+- `Stale` 表示 SessionLease 已失效或 storage epoch 已变化。它不属于用户可见失败，旧页面不得显示重试、重置或错误提示。
+- 恢复策略消费该契约，但不属于该模型：`authorityUnavailable`、`invalidAuthority` 对应仅重试；`configurationRepairFailed` 对应重试与二次确认后的重置；`readRefreshPublicationFailed` 对应失效读取并重读；`userStorageUnavailable`、`unexpected` 交给上层用户库恢复。
+- `ControllerCatalogInitializationReadBlocked` 只在读取 Provider 或远程常用配置同步的初始化前置条件未满足时抛出；它完整保留 Result，禁止调用方退回 Repository 直接查询。
+
+<br>
+<br>
+
+#### 4.5.2 初始化恢复策略 `ControllerCatalogInitializationRecoveryPolicy`
+
+这是不读写数据库、不发请求、不执行重置的纯应用层策略。它只将 4.17 的 Result 归约为页面可理解的建议动作；页面仍负责是否展示入口、何时发起重试，以及经二次确认后是否调用重置协调器。
+
+```text
+输入
+  ControllerCatalogInitializationResult
+
+输出
+  ControllerCatalogInitializationRecoveryAction
+    none / retryOnly / retryAndReset / refreshReadsOnly / storageRecovery
+```
+
+| Result | 建议动作 |
+|---|---|
+| `Succeeded` / `Stale` | `none` |
+| `Failed(authorityUnavailable)` / `Failed(invalidAuthority)` | `retryOnly` |
+| `Failed(configurationRepairFailed)` | `retryAndReset` |
+| `Failed(readRefreshPublicationFailed)` | `refreshReadsOnly` |
+| `Failed(userStorageUnavailable)` / `Failed(unexpected)` | `storageRecovery` |
+
+该策略不解析 `diagnostics` 文本，也不因 `Stale` 展示错误或恢复入口。
+
+<br>
+<br>
+
 ## 5. 数据存储
 
 控制器数据采用 **账号隔离的本地 SQLite（Drift）** 存储；每个已登录账号对应独立应用文档目录`/users/<userId>/omao.db`，数据库由 `UserStorageService` 打开并持有。控制器模块不直接在界面层访问表：界面通过 Riverpod 获取 `ControllerRepository`，Repository 负责领域模型与数据表互转、事务边界和业务校验，`ControllerDao` 负责具体 SQL/Drift 查询。
@@ -2858,7 +3123,7 @@ Controller UI / Sync coordinator / Usage-log service
 
 **本地读取**：`ControllerDao` 先读取波形主表，再按所有波形 ID 批量读取关键帧并在内存按 ID 聚合，避免 N+1 查询。Repository 会过滤无法映射为合法领域对象的历史行；卡片读取再按频道、页、索引读取槽位并关联波形。
 
-**本地编辑**：新建或编辑自定义波形时，Repository 规范化关键帧、检查同频道重名，并在一个事务内插入/更新波形、删除旧关键帧、批量写入新关键帧。官方波形的写入被业务层拒绝。所有成功提交的配置变更会通过 `waveformConfigDataVersionProvider` 触发卡片数据刷新。
+**本地编辑**：新建或编辑自定义波形时，Repository 规范化关键帧、检查同频道重名，并在一个事务内插入/更新波形、删除旧关键帧、批量写入新关键帧。官方波形的写入被业务层拒绝。所有成功提交的配置变更会通过 `ControllerConfigurationReadRefresh` 触发卡片数据刷新。
 
 **官方目录初始化**：每次用户库 epoch 内首次需要控制器数据时，Repository 按频道检查本地是否已有官方行：某频道没有官方行才用该频道 bundled 目录首建；已有官方行的另一频道不修改。两个频道均已有官方行但缺少 `official_catalog_state` 时只补状态元数据；其余情况不改官方波形。之后仅在频道尚无槽位时补默认槽位。历史官方映射、错误内置项删除和槽位重定向由 v15 升级事务一次性完成，不在页面初始化执行。
 
@@ -3007,7 +3272,7 @@ FavoriteSlotConfigurationEditor（页面级 Notifier）
 
 ### 7.4 自定义波形编辑页 `NewWaveformScreen`
 
-`NewWaveformScreen` 是 custom 波形编辑的 UI 容器，负责渲染和显示，它不持有可保存草稿：名称、四页强度、分页状态、候选 Waveform 和即时校验都来自 `CustomWaveformEditorState`。页面暂时仍订阅 `waveformsProvider`，仅用于在目录读取完成或刷新后通知 Editor 复核集合关系。
+`NewWaveformScreen` 是 custom 波形编辑的 UI 容器，负责渲染和显示，它不持有可保存草稿：名称、四页强度、分页状态、候选 Waveform 和即时校验都来自 `CustomWaveformEditorState`。页面订阅 `waveformsProvider`，仅用于在目录读取完成或读取刷新后向 Editor 提供最新集合，以复核集合关系；它不以 Provider 数据覆盖正在编辑的内存草稿。
 
 ```text
 NewWaveformScreen（Widget）
@@ -3022,23 +3287,20 @@ CustomWaveformEditor（页面级 Notifier）
 
 路由进入时，Screen 以 `initialName`、频道和可空 `existingWaveform` 初始化 Editor；路由离开时释放 Editor 草稿并结束 `WaveformConfigEditingSession` token。该 Session 只记录“正在编辑”及提交后的频道本地优先语义，不能保存名称、分页或关键帧草稿。
 
-目前保存/删除仍是迁移兼容桥：Screen 取 Editor 已校验的候选后沿用 Repository 与同步协调器的旧调用，并保留旧的 `ControllerStateNotifier` 播放保护。下一步才是把该桥替换为 Editor → `WaveformMutationCoordinator` → `WaveformPlaybackRegistry` 的统一提交链路；在此之前，不能把这条兼容桥误认为已具备原子 custom 提交能力。
+保存/删除的流程边界及 `succeeded`、`blocked`、`rejected`、`failed`、`committedButUnpublished` 定义在 **1.8.1 保存链路**。本页面只负责将这些类型化结果映射为导航、提示和 Editor 过渡状态；不得在 Widget 中增加 Repository、outbox 或 DAO 写入步骤。
 
-目标链路中，Screen 对 Editor 提交结果的映射固定如下：
+已有 custom 的草稿修改、保存和删除确认都使用 `WaveformPlaybackRegistry`，不读取 `ControllerStateNotifier`。从配置页进入已有 custom 时也先做同一检查；但直接路由构造 `NewWaveformScreen` 不会额外执行入口检查。
 
-- `succeeded`：关闭页面；若 `changedConfigurationChannels` 非空，标记编辑会话本地优先并触发后台 outbox flush。
-- `blocked(waveformPlaying)`：保留页面和草稿，提示先停止播放。
-- `rejected` / `failed`：保留页面和草稿，展示对应可恢复错误。
-- `committedButUnpublished`：不重复提交，失效读取并提示用户重新加载配置。
+Screen 仅向 Coordinator 传递 Editor 已校验的候选或删除确认意图，并以稳定结果码反馈：`blocked` 保留草稿并提示停止播放/稍后重试；`rejected` 保留草稿并显示内容、集合或最少槽位提示；`failed` 保留草稿并显示存储失败；`committedButUnpublished` 提示重新读取且禁止把同一草稿再次提交；只有 `succeeded` 才关闭页面。页面只在成功结果含 `changedConfigurationChannels`、且 Coordinator 已成功发布读取刷新后，标记编辑会话本地优先并请求后台 flush；无频道变化及其他结果都不得 flush。
 
-当前旧实现的草稿字段已经删除；仅保存/删除、播放保护和同步通知仍是过渡桥，不得继续向它增加新的业务规则。
+Screen 不得绕过 `WaveformMutationCoordinator` 或 Repository 语义化事务增加持久化规则；页面仅保留即时交互保护，并在成功结果包含实际配置频道变化时执行编辑会话标记与后台上传通知。
 
 <br>
 <br>
 
-### 7.5 自定义波形编辑状态 `CustomWaveformEditor` 与 `CustomWaveformEditorState`
+### 7.5 自定义波形编辑 Provider `customWaveformEditorProvider`
 
-`CustomWaveformEditor` 是与 `NewWaveformScreen` 同生命周期的 AutoDispose Riverpod Notifier；`CustomWaveformEditorState` 是它发布给 Widget 的独立不可变数据模型。二者共同替代旧页面内的 `_nameController`、`_pageValues`、`_pageEnabled` 与 `_currentPage` 作为唯一草稿来源。
+`customWaveformEditorProvider` 是与 `NewWaveformScreen` 同生命周期的 `AutoDisposeNotifierProvider`。它创建并暴露 `CustomWaveformEditor`；后者的 `CustomWaveformEditorState` 是发布给 Widget 的独立不可变数据模型。三者共同替代旧页面内的 `_nameController`、`_pageValues`、`_pageEnabled` 与 `_currentPage` 作为唯一草稿来源。
 
 其 Riverpod 入口是 `customWaveformEditorProvider`：一个 `AutoDisposeNotifierProvider<CustomWaveformEditor, CustomWaveformEditorState>`。页面通过 `ref.watch(customWaveformEditorProvider)` 取得每次渲染所需的 State，通过 `ref.read(customWaveformEditorProvider.notifier)` 发送编辑命令；路由不再被监听后，Provider 自动释放草稿。它不读取数据库，当前由 Screen 将 `waveformsProvider` 的已读取列表作为 Seed 或 `refreshCollection(...)` 输入。
 
@@ -3070,8 +3332,8 @@ CustomWaveformEditorState
 **公开命令与边界。**
 
 - `initializeNew(...)`、`initializeExisting(...)`：复制输入并创建独立草稿，不能保留 Provider 列表或数据库实体的可变引用。
-- `updateName`、`updateValue`、`togglePage`、`resetPage`、`switchPage`：只修改内存草稿并重新计算候选与即时校验；不写数据库、不请求网络。
-- `setSaving()`、`setDeleting()`：仅发布过渡期的操作状态，防止重复点击；不拥有数据库写入。后续 `save()`、`delete()` 才会要求即时校验通过（删除只要求目标身份有效）并调用 `WaveformMutationCoordinator`；Editor 不自行读取播放状态或直接调用 Repository。
+- `updateName`、`updateValue`、`togglePage`、`resetPage`：对已有 custom，Widget 必须先完成 Registry 即时播放检查后才调用；通过后只修改内存草稿并重新计算候选与即时校验，不写数据库、不请求网络。`switchPage` 是纯界面导航，不受播放保护。
+- `setSaving()`、`setDeleting()`：仅发布过渡期的操作状态，防止重复点击；不拥有数据库写入。Screen 在即时校验及 Registry 查询通过后调用 `WaveformMutationCoordinator`；Coordinator 负责取得提交期 lease、调用 Repository 的 custom 配置语义入口并发布读取刷新。Editor 不自行读取播放状态或直接调用 Repository。
 - 名称输入长度、第一页必须启用、分页与强度显示属于 Editor 草稿规则；波形内容、重名和稳定 key 等业务合法性以两个 Validator 的结果为准，Repository 事务仍会最终复核。
 
 该 Editor/State 已实现并由编辑页使用。新增页面级草稿规则必须进入本组件，不能重新写回 Widget State。
@@ -3081,4 +3343,3 @@ CustomWaveformEditorState
 <br>
 
 
-## 8. 待办

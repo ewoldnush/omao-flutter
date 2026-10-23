@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -294,9 +296,14 @@ void main() {
     'core.diagnostics.error-log.uncaught-errors-report-without-blocking-ui',
     () async {
       ClientErrorReporter.uninstallForTesting();
-      final adapter = RecordingHttpAdapter(
-        (_) async => ResponseBody.fromString('', 204),
-      );
+      final reportsStarted = Completer<void>();
+      late final RecordingHttpAdapter adapter;
+      adapter = RecordingHttpAdapter((_) async {
+        if (adapter.requests.length == 3 && !reportsStarted.isCompleted) {
+          reportsStarted.complete();
+        }
+        return ResponseBody.fromString('', 204);
+      });
       final previousFlutterErrorHandler = FlutterError.onError;
       addTearDown(() {
         ClientErrorReporter.uninstallForTesting();
@@ -319,7 +326,7 @@ void main() {
         StateError('zone failure'),
         StackTrace.empty,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await reportsStarted.future.timeout(const Duration(seconds: 1));
 
       final eventTypes =
           adapter.requests

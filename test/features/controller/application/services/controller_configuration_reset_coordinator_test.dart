@@ -59,7 +59,7 @@ void main() {
       );
       expect(success.authorityRevision, 2);
       expect(success.authorityHash, 'cache-hash');
-      expect(success.dataVersion, 11);
+      expect(success.readRefreshRevision, 11);
       expect(observedCommit, isTrue);
       expect(await database.db.controllerDao.getWaveformById(customId), isNull);
       expect(
@@ -373,7 +373,7 @@ void main() {
 ControllerConfigurationResetCoordinator _coordinator(
   TestDatabase database,
   List<Waveform> catalog,
-  ControllerConfigurationResetDataVersionPublisher publish, {
+  ControllerConfigurationResetReadRefreshPublisher publish, {
   OfficialCatalogAuthorityResolver? authorityResolver,
   ControllerConfigurationRepairCoordinator? repairCoordinator,
   OfficialCatalogCacheStore? cacheStore,
@@ -390,7 +390,7 @@ ControllerConfigurationResetCoordinator _coordinator(
   repairCoordinator:
       repairCoordinator ??
       ControllerConfigurationRepairCoordinator(database.db.controllerDao),
-  publishDataVersion: publish,
+  publishReadRefresh: publish,
 );
 
 ControllerConfigurationResetRequest _request(SessionLifecycle lifecycle) =>

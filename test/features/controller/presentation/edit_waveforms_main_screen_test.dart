@@ -7,11 +7,15 @@ import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
+import 'package:omao_app/features/controller/application/services/waveform_playback_registry.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
+import 'package:omao_app/features/controller/presentation/controllers/favorite_slot_configuration_editor.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -182,7 +186,6 @@ void main() {
           channel,
           initialSlots,
         );
-
         await _pumpConfiguration(
           tester,
           repository: harness.repository,
@@ -259,6 +262,8 @@ void main() {
           channel,
           initialSlots,
         );
+        final playbackRegistry = _registerPlayingWaveform(channel, playing);
+        addTearDown(playbackRegistry.dispose);
 
         await _pumpConfiguration(
           tester,
@@ -267,7 +272,7 @@ void main() {
           slots: initialSlots,
           apiClient: _SuccessfulApiClient(),
           initialChannel: channel,
-          controllerState: _playingState(channel, playing),
+          playbackRegistry: playbackRegistry,
         );
 
         final remove = find.byWidgetPredicate(
@@ -280,13 +285,85 @@ void main() {
         await tester.tap(remove);
         await tester.pump();
 
-        expect(find.text('当前波形正在播放，请先停止后再操作'), findsOneWidget);
+        expect(find.text('当前播放的波形不能从常用配置中移除，请先停止后再操作'), findsOneWidget);
         await tester.tap(find.bySemanticsLabel('保存'));
         await tester.pump(const Duration(milliseconds: 100));
         expect(
           await harness.repository.getFavoriteSlotsByChannel(channel),
           initialSlots,
         );
+        expect(await harness.repository.getPendingLocalUpload(channel), isNull);
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
+      'controller.waveform.playing.save-blocks-removal-registered-after-draft.${channel.name}',
+      (tester) async {
+        final harness = await _createHarness();
+        final playing = await harness.saveCustom('保存前播放中', channel);
+        final other = await harness.saveCustom('保留项', channel);
+        final initialSlots = [
+          FavoriteSlot(
+            channel: channel,
+            page: 0,
+            index: 0,
+            waveformId: playing.id,
+          ),
+          FavoriteSlot(
+            channel: channel,
+            page: 0,
+            index: 1,
+            waveformId: other.id,
+          ),
+        ];
+        final playbackRegistry = WaveformPlaybackRegistry();
+        addTearDown(playbackRegistry.dispose);
+        await harness.repository.replaceFavoriteSlotsForChannel(
+          channel,
+          initialSlots,
+        );
+        await _pumpConfiguration(
+          tester,
+          repository: harness.repository,
+          waveforms: [playing, other],
+          slots: initialSlots,
+          apiClient: _SuccessfulApiClient(),
+          initialChannel: channel,
+          playbackRegistry: playbackRegistry,
+        );
+
+        await tester.tap(
+          find.bySemanticsIdentifier(
+            'controller.waveform.common.remove.${playing.id}',
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          playbackRegistry.tryRegister(
+            WaveformPlaybackActivity(
+              source: WaveformPlaybackSource.controllerPreset,
+              channel: channel,
+              identity: WaveformPlaybackIdentity(
+                waveformId: playing.id,
+                waveformKey: playing.waveformKey,
+              ),
+              outputActive: true,
+              intensity: 66,
+            ),
+          ),
+          isTrue,
+        );
+        await tester.tap(find.bySemanticsLabel('保存'));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('当前播放的波形不能从常用配置中移除，请先停止后再操作'), findsOneWidget);
+        expect(
+          await harness.repository.getFavoriteSlotsByChannel(channel),
+          initialSlots,
+        );
+        expect(await harness.repository.getPendingLocalUpload(channel), isNull);
         await tester.pump(const Duration(seconds: 2));
       },
     );
@@ -315,6 +392,8 @@ void main() {
           channel,
           initialSlots,
         );
+        final playbackRegistry = _registerPlayingWaveform(channel, playing);
+        addTearDown(playbackRegistry.dispose);
 
         await _pumpConfiguration(
           tester,
@@ -323,7 +402,7 @@ void main() {
           slots: initialSlots,
           apiClient: _SuccessfulApiClient(),
           initialChannel: channel,
-          controllerState: _playingState(channel, playing),
+          playbackRegistry: playbackRegistry,
         );
 
         final remove = find.byWidgetPredicate(
@@ -365,6 +444,8 @@ void main() {
         await harness.repository.replaceFavoriteSlotsForChannel(channel, [
           slot,
         ]);
+        final playbackRegistry = _registerPlayingWaveform(channel, playing);
+        addTearDown(playbackRegistry.dispose);
 
         await _pumpConfiguration(
           tester,
@@ -373,7 +454,7 @@ void main() {
           slots: [slot],
           apiClient: _SuccessfulApiClient(),
           initialChannel: channel,
-          controllerState: _playingState(channel, playing),
+          playbackRegistry: playbackRegistry,
         );
 
         await tester.tap(find.bySemanticsLabel('编辑预设${playing.name}'));
@@ -775,6 +856,115 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
     },
   );
+
+  testWidgets(
+    'controller.favorite-slot-editor.read-refresh.reseeds-clean-page-from-committed-data',
+    (tester) async {
+      final harness = await _createHarness();
+      final original = await harness.saveCustom('原常用', WaveformChannel.swing);
+      final replacement = await harness.saveCustom(
+        '最新常用',
+        WaveformChannel.swing,
+      );
+      await harness.repository
+          .replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: original.id,
+            ),
+          ]);
+      final container = _liveReadContainer(harness.repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadConfiguration(tester, container);
+      expect(find.text('原常用'), findsWidgets);
+
+      await harness.repository
+          .replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: replacement.id,
+            ),
+          ]);
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      final plan = container
+          .read(favoriteSlotConfigurationEditorProvider)
+          .planFor(WaveformChannel.swing);
+      expect(plan?.slots.single.waveformId, replacement.id);
+      expect(find.text('最新常用'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'controller.favorite-slot-editor.read-refresh.preserves-dirty-draft-and-marks-lost-reference',
+    (tester) async {
+      final harness = await _createHarness();
+      final original = await harness.saveCustom('原常用', WaveformChannel.swing);
+      final draftOnly = await harness.saveCustom('草稿引用', WaveformChannel.swing);
+      await harness.repository
+          .replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
+            FavoriteSlot(
+              channel: WaveformChannel.swing,
+              page: 0,
+              index: 0,
+              waveformId: original.id,
+            ),
+          ]);
+      final container = _liveReadContainer(harness.repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadConfiguration(tester, container);
+      await tester.tap(find.bySemanticsLabel('常用波形第2页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('添加预设草稿引用'));
+      await tester.pumpAndSettle();
+
+      expect(
+        container
+            .read(favoriteSlotConfigurationEditorProvider)
+            .planFor(WaveformChannel.swing)
+            ?.slots
+            .map((slot) => slot.waveformId),
+        contains(draftOnly.id),
+      );
+
+      await harness.repository.deleteWaveform(draftOnly.id);
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      final state = container.read(favoriteSlotConfigurationEditorProvider);
+      expect(state.isDirty, isTrue);
+      expect(
+        state
+            .planFor(WaveformChannel.swing)
+            ?.slots
+            .map((slot) => slot.waveformId),
+        contains(draftOnly.id),
+      );
+      expect(
+        state.unavailableDraftWaveformIds[WaveformChannel.swing],
+        contains(draftOnly.id),
+      );
+      expect(
+        () =>
+            container
+                .read(favoriteSlotConfigurationEditorProvider.notifier)
+                .buildCommitRequest(),
+        throwsStateError,
+      );
+      expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
+    },
+  );
 }
 
 class _ConfigurationHarness {
@@ -819,7 +1009,7 @@ Future<void> _pumpConfiguration(
   required List<FavoriteSlot> slots,
   required ApiClient apiClient,
   required WaveformChannel initialChannel,
-  ControllerUiState? controllerState,
+  WaveformPlaybackRegistry? playbackRegistry,
 }) async {
   // Saving common waveforms schedules an authenticated configuration upload.
   // Keep the widget harness aligned with the production session precondition;
@@ -836,10 +1026,8 @@ Future<void> _pumpConfiguration(
         favoriteSlotsProvider.overrideWith((ref) async => slots),
         apiClientProvider.overrideWithValue(apiClient),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
-        if (controllerState != null)
-          controllerStateNotifierProvider.overrideWith(
-            () => _FixedControllerStateNotifier(controllerState),
-          ),
+        if (playbackRegistry != null)
+          waveformPlaybackRegistryProvider.overrideWithValue(playbackRegistry),
       ],
       child: MaterialApp(
         home: EditWaveformsMainScreen(initialChannel: initialChannel),
@@ -849,22 +1037,59 @@ Future<void> _pumpConfiguration(
   await tester.pumpAndSettle();
 }
 
-ControllerUiState _playingState(WaveformChannel channel, Waveform waveform) {
-  return channel == WaveformChannel.swing
-      ? ControllerUiState(selectedSwingWaveform: waveform, swingIntensity: 66)
-      : ControllerUiState(
-        selectedVibrationWaveform: waveform,
-        vibrationIntensity: 66,
-      );
+ProviderContainer _liveReadContainer(ControllerRepositoryImpl repository) =>
+    ProviderContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        controllerCatalogInitializationProvider.overrideWith(
+          (ref) async => const ControllerCatalogInitializationSucceeded(
+            authoritySource: OfficialCatalogAuthoritySource.bundled,
+            authorityRevision: 1,
+            authorityHash: 'test-authority',
+            readRefreshRevision: 0,
+          ),
+        ),
+      ],
+    );
+
+Future<void> _pumpLiveReadConfiguration(
+  WidgetTester tester,
+  ProviderContainer container,
+) async {
+  await tester.binding.setSurfaceSize(const Size(800, 900));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        home: EditWaveformsMainScreen(initialChannel: WaveformChannel.swing),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
-class _FixedControllerStateNotifier extends ControllerStateNotifier {
-  _FixedControllerStateNotifier(this._state);
-
-  final ControllerUiState _state;
-
-  @override
-  ControllerUiState build() => _state;
+WaveformPlaybackRegistry _registerPlayingWaveform(
+  WaveformChannel channel,
+  Waveform waveform,
+) {
+  final registry = WaveformPlaybackRegistry();
+  expect(
+    registry.tryRegister(
+      WaveformPlaybackActivity(
+        source: WaveformPlaybackSource.controllerPreset,
+        channel: channel,
+        identity: WaveformPlaybackIdentity(
+          waveformId: waveform.id,
+          waveformKey: waveform.waveformKey,
+        ),
+        outputActive: true,
+        intensity: 66,
+      ),
+    ),
+    isTrue,
+  );
+  return registry;
 }
 
 GoRouter _configurationRouter(WaveformChannel initialChannel) => GoRouter(

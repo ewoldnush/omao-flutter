@@ -95,6 +95,53 @@ void main() {
   );
 
   test(
+    'controller.waveform-playback.reports-only-matching-actual-output-for-immediate-ui-guards',
+    () {
+      expect(
+        registry.tryRegister(
+          _activity(
+            identity: WaveformPlaybackIdentity(
+              waveformId: 7,
+              waveformKey: 'custom:seven',
+            ),
+          ),
+        ),
+        isTrue,
+      );
+
+      expect(
+        registry.isActuallyOutputting(WaveformPlaybackIdentity(waveformId: 7)),
+        isTrue,
+      );
+      expect(
+        registry.isActuallyOutputting(
+          WaveformPlaybackIdentity(waveformKey: 'custom:seven'),
+        ),
+        isTrue,
+      );
+      expect(
+        registry.isActuallyOutputting(WaveformPlaybackIdentity(waveformId: 8)),
+        isFalse,
+      );
+
+      expect(
+        registry.tryRegister(
+          _activity(
+            channel: WaveformChannel.vibration,
+            identity: WaveformPlaybackIdentity(waveformId: 9),
+            intensity: 0,
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        registry.isActuallyOutputting(WaveformPlaybackIdentity(waveformId: 9)),
+        isFalse,
+      );
+    },
+  );
+
+  test(
     'controller.waveform-playback.zero-or-inactive-output-does-not-lock-mutation',
     () {
       final identity = WaveformPlaybackIdentity(waveformId: 7);

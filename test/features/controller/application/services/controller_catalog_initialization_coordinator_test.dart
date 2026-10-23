@@ -34,7 +34,7 @@ void main() {
       ).initialize(_request(lifecycle));
       expect(result, isA<ControllerCatalogInitializationSuccess>());
       final success = result as ControllerCatalogInitializationSuccess;
-      expect(success.dataVersion, 1);
+      expect(success.readRefreshRevision, 1);
       expect(
         success.authoritySource,
         OfficialCatalogAuthoritySource.remoteCache,
@@ -369,6 +369,58 @@ void main() {
   );
 
   test(
+    'controller.catalog-initialization.bundled-layout-uses-declared-json-order-not-catalog-order',
+    () async {
+      final catalog = [
+        _catalog().first,
+        _catalog().first.copyWith(
+          waveformKey: 'official.swing.two',
+          officialKey: 'official.swing.two',
+          name: 'swing two',
+        ),
+        _catalog().last,
+        _catalog().last.copyWith(
+          waveformKey: 'official.vibration.two',
+          officialKey: 'official.vibration.two',
+          name: 'vibration two',
+        ),
+      ];
+      await _coordinator(
+        database,
+        catalog,
+        () => 1,
+        cacheStore: _NullCache(),
+        bundledSource: _Bundled(
+          catalog,
+          defaults: const {
+            WaveformChannel.swing: ['official.swing.two', 'official.swing.one'],
+            WaveformChannel.vibration: [
+              'official.vibration.two',
+              'official.vibration.one',
+            ],
+          },
+        ),
+      ).initialize(_request(lifecycle));
+
+      for (final channel in WaveformChannel.values) {
+        final slots = await database.db.controllerDao.getFavoriteSlotsByChannel(
+          channel.name,
+        );
+        final keys = [
+          for (final slot in slots)
+            (await database.db.controllerDao.getWaveformById(
+              slot.waveformId,
+            ))!.waveform.waveformKey,
+        ];
+        expect(keys, [
+          'official.${channel.name}.two',
+          'official.${channel.name}.one',
+        ]);
+      }
+    },
+  );
+
+  test(
     'controller.catalog-initialization.healthy-local-catalog-accepts-no-change-repair-and-publishes',
     () async {
       var publishCount = 0;
@@ -495,7 +547,7 @@ void main() {
       expect(
         (result as ControllerCatalogInitializationFailure).kind,
         ControllerCatalogInitializationFailureKind
-            .dataVersionPublicationFailure,
+            .readRefreshPublicationFailure,
       );
       expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
     },
@@ -578,7 +630,7 @@ void main() {
 ControllerCatalogInitializationCoordinator _coordinator(
   TestDatabase database,
   List<Waveform> catalog,
-  ControllerCatalogDataVersionPublisher publish, {
+  ControllerCatalogReadRefreshPublisher publish, {
   OfficialCatalogAuthorityResolver? authorityResolver,
   ControllerConfigurationRepairCoordinator? repairCoordinator,
   OfficialCatalogCacheStore? cacheStore,
@@ -595,7 +647,7 @@ ControllerCatalogInitializationCoordinator _coordinator(
   repairCoordinator:
       repairCoordinator ??
       ControllerConfigurationRepairCoordinator(database.db.controllerDao),
-  publishDataVersion: publish,
+  publishReadRefresh: publish,
 );
 
 ControllerCatalogInitializationRequest _request(SessionLifecycle lifecycle) =>
@@ -623,15 +675,22 @@ class _Cache implements OfficialCatalogCacheStore {
 }
 
 class _Bundled implements BundledOfficialCatalogSource {
-  _Bundled(this.catalog, {this.revision = 1, this.hash = 'b'});
+  _Bundled(
+    this.catalog, {
+    this.revision = 1,
+    this.hash = 'b',
+    this.defaults = const {},
+  });
   final List<Waveform> catalog;
   final int revision;
   final String hash;
+  final Map<WaveformChannel, Iterable<String>> defaults;
   @override
   BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
     catalog: catalog,
     catalogRevision: revision,
     catalogHash: hash,
+    defaultWaveformKeysByChannel: defaults,
   );
 }
 

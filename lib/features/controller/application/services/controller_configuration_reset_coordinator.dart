@@ -49,17 +49,17 @@ class ControllerConfigurationResetSuccess
     required this.authorityRevision,
     required this.authorityHash,
     required this.repairSummary,
-    required this.dataVersion,
+    required this.readRefreshRevision,
   });
 
   final OfficialCatalogAuthoritySource authoritySource;
   final int authorityRevision;
   final String authorityHash;
   final ControllerConfigurationRepairSummary repairSummary;
-  final int dataVersion;
+  final int readRefreshRevision;
 }
 
-/// The database transaction has committed but the in-memory data-version
+/// The database transaction has committed but the in-memory read-refresh
 /// publication failed. Callers must refresh reads and must not retry reset as
 /// though no write occurred.
 class ControllerConfigurationResetCommittedButUnpublished
@@ -84,7 +84,7 @@ class ControllerConfigurationResetFailure
   final List<Object> diagnostics;
 }
 
-typedef ControllerConfigurationResetDataVersionPublisher =
+typedef ControllerConfigurationResetReadRefreshPublisher =
     FutureOr<int> Function();
 
 /// Executes an explicitly-authorized complete controller-configuration reset.
@@ -97,17 +97,17 @@ class ControllerConfigurationResetCoordinator {
     required OfficialCatalogAuthorityResolver authorityResolver,
     required OfficialCatalogSnapshotValidator snapshotValidator,
     required ControllerConfigurationRepairCoordinator repairCoordinator,
-    required ControllerConfigurationResetDataVersionPublisher
-    publishDataVersion,
+    required ControllerConfigurationResetReadRefreshPublisher
+    publishReadRefresh,
   }) : _authorityResolver = authorityResolver,
        _snapshotValidator = snapshotValidator,
        _repairCoordinator = repairCoordinator,
-       _publishDataVersion = publishDataVersion;
+       _publishReadRefresh = publishReadRefresh;
 
   final OfficialCatalogAuthorityResolver _authorityResolver;
   final OfficialCatalogSnapshotValidator _snapshotValidator;
   final ControllerConfigurationRepairCoordinator _repairCoordinator;
-  final ControllerConfigurationResetDataVersionPublisher _publishDataVersion;
+  final ControllerConfigurationResetReadRefreshPublisher _publishReadRefresh;
 
   Future<ControllerConfigurationResetOutcome> reset(
     ControllerConfigurationResetRequest request,
@@ -142,7 +142,10 @@ class ControllerConfigurationResetCoordinator {
       );
     }
     final authority = validation as ValidOfficialCatalogSnapshot;
-    final defaults = _authorityDefaultsByChannel(authority.snapshot);
+    final defaults = _authorityDefaultsByChannel(
+      snapshot: authority.snapshot,
+      resolvedAuthority: resolved,
+    );
     if (defaults == null) {
       return ControllerConfigurationResetFailure(
         kind: ControllerConfigurationResetFailureKind.invalidAuthority,
@@ -180,14 +183,14 @@ class ControllerConfigurationResetCoordinator {
     if (!request.lease.isCurrent) return _stale();
 
     try {
-      final dataVersion = await _publishDataVersion();
+      final readRefreshRevision = await _publishReadRefresh();
       if (!request.lease.isCurrent) return _stale();
       return ControllerConfigurationResetSuccess(
         authoritySource: resolved.source,
         authorityRevision: resolved.catalogRevision,
         authorityHash: resolved.catalogHash,
         repairSummary: repairSummary,
-        dataVersion: dataVersion,
+        readRefreshRevision: readRefreshRevision,
       );
     } catch (error) {
       return ControllerConfigurationResetCommittedButUnpublished(
@@ -197,18 +200,24 @@ class ControllerConfigurationResetCoordinator {
     }
   }
 
-  Map<WaveformChannel, List<String>>? _authorityDefaultsByChannel(
-    OfficialCatalogSnapshot snapshot,
-  ) {
+  Map<WaveformChannel, List<String>>? _authorityDefaultsByChannel({
+    required OfficialCatalogSnapshot snapshot,
+    required ResolvedOfficialCatalogAuthority resolvedAuthority,
+  }) {
     final defaults = <WaveformChannel, List<String>>{};
     for (final channel in WaveformChannel.values) {
-      final keys = snapshot.waveforms
-          .where((item) => item.channel == channel)
-          .take(12)
-          .map((item) => item.waveformKey)
-          .toList(growable: false);
+      final keys =
+          resolvedAuthority.defaultWaveformKeysByChannel[channel] ??
+          const <String>[];
       if (keys.isEmpty) return null;
-      defaults[channel] = keys;
+      final validKeys =
+          snapshot.waveforms
+              .where((item) => item.channel == channel)
+              .map((item) => item.waveformKey)
+              .toSet();
+      if (keys.length > 12 || keys.toSet().length != keys.length) return null;
+      if (keys.any((key) => !validKeys.contains(key))) return null;
+      defaults[channel] = List.unmodifiable(keys);
     }
     return Map.unmodifiable(defaults);
   }

@@ -17,6 +17,8 @@ import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late TestResources resources;
   late TestDatabase database;
   late ControllerRepositoryImpl repository;

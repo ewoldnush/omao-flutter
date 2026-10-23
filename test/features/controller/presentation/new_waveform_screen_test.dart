@@ -1,8 +1,9 @@
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dio/dio.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
@@ -10,11 +11,18 @@ import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/theme/app_colors.dart';
+import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/network/api_endpoints.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
+import 'package:omao_app/features/controller/application/services/waveform_playback_registry.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
+import 'package:omao_app/features/controller/presentation/controllers/custom_waveform_editor.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -434,12 +442,33 @@ void main() {
         ],
       ),
     );
+    final replacementWaveformId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: '删除后的保留波形',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: [
+          WaveformKeyframe(timeMs: 0, value: 30),
+          WaveformKeyframe(timeMs: 1000, value: 70),
+        ],
+      ),
+    );
     await repository.setFavoriteSlot(
       FavoriteSlot(
         channel: WaveformChannel.swing,
         page: 0,
         index: 0,
         waveformId: waveformId,
+      ),
+    );
+    await repository.setFavoriteSlot(
+      FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 1,
+        waveformId: replacementWaveformId,
       ),
     );
     final existing = (await repository.getWaveformById(waveformId))!;
@@ -479,6 +508,242 @@ void main() {
       isEmpty,
     );
   });
+
+  testWidgets(
+    'controller.waveform.custom.delete-last-favorite-keeps-editor-open',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final waveformId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '唯一常用波形',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [
+            WaveformKeyframe(timeMs: 0, value: 20),
+            WaveformKeyframe(timeMs: 1000, value: 80),
+          ],
+        ),
+      );
+      await repository.setFavoriteSlot(
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: waveformId,
+        ),
+      );
+      final existing = (await repository.getWaveformById(waveformId))!;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerRepositoryProvider.overrideWithValue(repository),
+            waveformsProvider.overrideWith((ref) async => [existing]),
+          ],
+          child: MaterialApp(
+            home: NewWaveformScreen(
+              initialName: existing.name,
+              channel: existing.channel,
+              existingWaveform: existing,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('删除波形', skipOffstage: false));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('删除'));
+      await tester.pumpAndSettle();
+
+      expect(await repository.getWaveformById(waveformId), isNotNull);
+      expect(find.byType(NewWaveformScreen), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'controller.waveform.custom.persistence-failure-keeps-editor-actionable',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final waveformId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '写入失败前',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final existing = (await repository.getWaveformById(waveformId))!;
+      await database.db.customStatement('''
+        CREATE TRIGGER reject_editor_waveform_update
+        BEFORE UPDATE ON waveforms
+        WHEN OLD.id = $waveformId
+        BEGIN
+          SELECT RAISE(ABORT, 'injected editor save failure');
+        END
+      ''');
+
+      await _pumpExistingEditor(
+        tester,
+        repository: repository,
+        existing: existing,
+      );
+      await tester.tap(find.bySemanticsLabel('清除名称'));
+      await tester.enterText(find.byType(TextField), '不应提交的新名称');
+      await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NewWaveformScreen), findsOneWidget);
+      expect(find.text('保存失败，请稍后重试'), findsOneWidget);
+      expect((await repository.getWaveformById(waveformId))!.name, '写入失败前');
+      expect(
+        _isSemanticsEnabled(
+          tester,
+          find.bySemanticsLabel('保存波形', skipOffstage: false),
+        ),
+        isTrue,
+      );
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'controller.waveform.custom.referenced-save-flushes-only-after-commit',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final waveformId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '被引用的波形',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      await repository.setFavoriteSlot(
+        FavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+          waveformId: waveformId,
+        ),
+      );
+      final existing = (await repository.getWaveformById(waveformId))!;
+      final lifecycle = SessionLifecycle()..beginSession('editor-user');
+      addTearDown(lifecycle.dispose);
+      final apiClient = _RecordingConfigApiClient();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerRepositoryProvider.overrideWithValue(repository),
+            waveformsProvider.overrideWith((ref) async => [existing]),
+            sessionLifecycleProvider.overrideWithValue(lifecycle),
+            apiClientProvider.overrideWithValue(apiClient),
+          ],
+          child: MaterialApp(
+            home: NewWaveformScreen(
+              initialName: existing.name,
+              channel: existing.channel,
+              existingWaveform: existing,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('清除名称'));
+      await tester.enterText(find.byType(TextField), '已提交的新名称');
+      await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NewWaveformScreen), findsNothing);
+      expect(apiClient.postedPaths, [ApiEndpoints.saveSwing]);
+    },
+  );
+
+  testWidgets(
+    'controller.waveform.custom.unreferenced-save-does-not-flush-configuration',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final lifecycle = SessionLifecycle()..beginSession('editor-user');
+      addTearDown(lifecycle.dispose);
+      final apiClient = _RecordingConfigApiClient();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerRepositoryProvider.overrideWithValue(repository),
+            waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+            sessionLifecycleProvider.overrideWithValue(lifecycle),
+            apiClientProvider.overrideWithValue(apiClient),
+          ],
+          child: const MaterialApp(
+            home: NewWaveformScreen(
+              initialName: '未引用的新波形',
+              channel: WaveformChannel.swing,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NewWaveformScreen), findsNothing);
+      expect(apiClient.postedPaths, isEmpty);
+    },
+  );
 
   testWidgets('controller.waveform.custom.empty-name-does-not-save', (
     tester,
@@ -551,24 +816,31 @@ void main() {
           ),
         );
         final existing = (await repository.getWaveformById(waveformId))!;
+        final playbackRegistry = WaveformPlaybackRegistry();
+        addTearDown(playbackRegistry.dispose);
+        expect(
+          playbackRegistry.tryRegister(
+            WaveformPlaybackActivity(
+              source: WaveformPlaybackSource.controllerPreset,
+              channel: channel,
+              identity: WaveformPlaybackIdentity(
+                waveformId: existing.id,
+                waveformKey: existing.waveformKey,
+              ),
+              outputActive: true,
+              intensity: 66,
+            ),
+          ),
+          isTrue,
+        );
 
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
               controllerRepositoryProvider.overrideWithValue(repository),
               waveformsProvider.overrideWith((ref) async => [existing]),
-              controllerStateNotifierProvider.overrideWith(
-                () => _FixedControllerStateNotifier(
-                  channel == WaveformChannel.swing
-                      ? ControllerUiState(
-                        selectedSwingWaveform: existing,
-                        swingIntensity: 66,
-                      )
-                      : ControllerUiState(
-                        selectedVibrationWaveform: existing,
-                        vibrationIntensity: 66,
-                      ),
-                ),
+              waveformPlaybackRegistryProvider.overrideWithValue(
+                playbackRegistry,
               ),
             ],
             child: MaterialApp(
@@ -582,8 +854,34 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        final nameInput = find.byType(TextField);
+        final initialFirstPoint = _semanticsValue(tester, '第1秒强度');
         await tester.tap(find.bySemanticsLabel('清除名称'));
+        await tester.pump();
         await tester.enterText(find.byType(TextField), '不应写入的新名称');
+        await tester.pump();
+        expect(
+          tester.widget<TextField>(nameInput).controller!.text,
+          existing.name,
+        );
+
+        final point = tester.getRect(find.bySemanticsLabel('第1秒强度'));
+        await tester.tapAt(Offset(point.center.dx, point.top + 1));
+        await tester.pump();
+        expect(_semanticsValue(tester, '第1秒强度'), initialFirstPoint);
+
+        await tester.tap(find.bySemanticsLabel('重置本段波形'));
+        await tester.pump();
+        expect(_semanticsValue(tester, '第1秒强度'), initialFirstPoint);
+
+        await tester.tap(find.bySemanticsLabel('下一段波形'));
+        await tester.pump();
+        final enablePage = find.bySemanticsLabel('启用本段波形');
+        expect(enablePage, findsOneWidget);
+        await tester.tap(enablePage);
+        await tester.pump();
+        expect(enablePage, findsOneWidget);
+
         await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
         await tester.pump();
 
@@ -594,6 +892,58 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'controller.waveform.playing.delete-is-blocked-after-confirmation',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repository = await _createLiveReadRepository();
+      final waveformId = await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: '播放中不可删除',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      );
+      final existing = (await repository.getWaveformById(waveformId))!;
+      final playbackRegistry = WaveformPlaybackRegistry();
+      addTearDown(playbackRegistry.dispose);
+      expect(
+        playbackRegistry.tryRegister(
+          WaveformPlaybackActivity(
+            source: WaveformPlaybackSource.controllerPreset,
+            channel: WaveformChannel.swing,
+            identity: WaveformPlaybackIdentity(
+              waveformId: existing.id,
+              waveformKey: existing.waveformKey,
+            ),
+            outputActive: true,
+            intensity: 66,
+          ),
+        ),
+        isTrue,
+      );
+
+      await _pumpExistingEditor(
+        tester,
+        repository: repository,
+        existing: existing,
+        playbackRegistry: playbackRegistry,
+      );
+      await tester.tap(find.bySemanticsLabel('删除波形', skipOffstage: false));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('删除'));
+      await tester.pump();
+
+      expect(find.byType(NewWaveformScreen), findsOneWidget);
+      expect(find.text('当前波形正在播放，请先停止后再操作'), findsOneWidget);
+      expect(await repository.getWaveformById(waveformId), existing);
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
 
   testWidgets('controller.waveform.custom.mapping-preserves-input', (
     tester,
@@ -677,6 +1027,138 @@ void main() {
     player.dispose();
     arbitrator.dispose();
   });
+
+  testWidgets(
+    'controller.custom-waveform-editor.read-refresh.revalidates-open-page-against-latest-collection',
+    (tester) async {
+      final repository = await _createLiveReadRepository();
+      final container = _liveReadContainer(repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadEditor(
+        tester,
+        container: container,
+        initialName: '待校验波形',
+      );
+      expect(find.text('名称已存在'), findsNothing);
+      expect(container.read(customWaveformEditorProvider).canSave, isTrue);
+
+      await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          waveformKey: 'custom:external-name-conflict',
+          name: '待校验波形',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      expect(find.text('名称已存在'), findsOneWidget);
+      expect(container.read(customWaveformEditorProvider).canSave, isFalse);
+    },
+  );
+
+  testWidgets(
+    'controller.custom-waveform-editor.read-refresh.keeps-unsaved-draft-values',
+    (tester) async {
+      final repository = await _createLiveReadRepository();
+      final container = _liveReadContainer(repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadEditor(
+        tester,
+        container: container,
+        initialName: '初始名称',
+      );
+      await tester.tap(find.bySemanticsLabel('清除名称'));
+      await tester.enterText(find.byType(TextField), '未保存名称');
+      await _setPointToMaximum(tester, second: 1);
+      await tester.tap(find.bySemanticsLabel('下一段波形'));
+      await tester.pump();
+      final beforeRefresh = container.read(customWaveformEditorProvider);
+      expect(beforeRefresh.currentPage, 1);
+      expect(beforeRefresh.isDirty, isTrue);
+
+      await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          waveformKey: 'custom:external-collection-update',
+          name: '外部更新波形',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      final afterRefresh = container.read(customWaveformEditorProvider);
+      expect(afterRefresh.candidate?.name, '未保存名称');
+      expect(afterRefresh.currentPage, 1);
+      expect(afterRefresh.isDirty, isTrue);
+      expect(afterRefresh.canSave, isTrue);
+      expect(find.text('9s~16s'), findsOneWidget);
+    },
+  );
+}
+
+Future<ControllerRepositoryImpl> _createLiveReadRepository() async {
+  SharedPreferences.setMockInitialValues({});
+  final resources = TestResources();
+  final database = resources.own(
+    TestDatabase(),
+    (database) => database.close(),
+  );
+  addTearDown(resources.dispose);
+  return ControllerRepositoryImpl(
+    database.db.controllerDao,
+    database.db.userDao,
+  );
+}
+
+ProviderContainer _liveReadContainer(ControllerRepositoryImpl repository) =>
+    ProviderContainer(
+      overrides: [
+        controllerRepositoryProvider.overrideWithValue(repository),
+        controllerCatalogInitializationProvider.overrideWith(
+          (ref) async => const ControllerCatalogInitializationSucceeded(
+            authoritySource: OfficialCatalogAuthoritySource.bundled,
+            authorityRevision: 1,
+            authorityHash: 'test-authority',
+            readRefreshRevision: 0,
+          ),
+        ),
+      ],
+    );
+
+Future<void> _pumpLiveReadEditor(
+  WidgetTester tester, {
+  required ProviderContainer container,
+  required String initialName,
+}) async {
+  await tester.binding.setSurfaceSize(const Size(800, 900));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: NewWaveformScreen(
+          initialName: initialName,
+          channel: WaveformChannel.swing,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 Future<ControllerRepositoryImpl> _pumpEditor(WidgetTester tester) async {
@@ -716,12 +1198,15 @@ Future<void> _pumpExistingEditor(
   WidgetTester tester, {
   required ControllerRepositoryImpl repository,
   required Waveform existing,
+  WaveformPlaybackRegistry? playbackRegistry,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
         waveformsProvider.overrideWith((ref) async => [existing]),
+        if (playbackRegistry != null)
+          waveformPlaybackRegistryProvider.overrideWithValue(playbackRegistry),
       ],
       child: MaterialApp(
         home: NewWaveformScreen(
@@ -750,16 +1235,7 @@ Future<void> _setPointToMaximum(
 }
 
 bool _isSemanticsEnabled(WidgetTester tester, Finder finder) =>
-    tester.getSemantics(finder).hasFlag(SemanticsFlag.isEnabled);
-
-class _FixedControllerStateNotifier extends ControllerStateNotifier {
-  _FixedControllerStateNotifier(this._state);
-
-  final ControllerUiState _state;
-
-  @override
-  ControllerUiState build() => _state;
-}
+    tester.getSemantics(finder).flagsCollection.isEnabled == Tristate.isTrue;
 
 String? _semanticsValue(WidgetTester tester, String label) =>
     tester.widget<Semantics>(find.bySemanticsLabel(label)).properties.value;
@@ -800,5 +1276,22 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
           .join(),
     );
     return true;
+  }
+}
+
+class _RecordingConfigApiClient extends ApiClient {
+  _RecordingConfigApiClient() : super(Dio());
+
+  final List<String> postedPaths = [];
+
+  @override
+  Future<Map<String, dynamic>> post(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+  }) async {
+    postedPaths.add(path);
+    return const {'code': 200};
   }
 }

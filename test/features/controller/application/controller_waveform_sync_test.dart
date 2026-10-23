@@ -11,6 +11,8 @@ import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('controller.config.remote-failure-falls-back-to-local-config', () async {
     final resources = TestResources();
     final database = resources.own(

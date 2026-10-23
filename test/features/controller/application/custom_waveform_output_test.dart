@@ -10,6 +10,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
+import 'package:omao_app/features/controller/application/services/waveform_playback_registry.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
@@ -20,6 +21,64 @@ const _fixturePath =
     'test/features/controller/fixtures/custom_waveform_output_baseline.json';
 
 void main() {
+  test(
+    'controller.waveform-player.registers-and-clears-actual-preset-output',
+    () {
+      final registry = WaveformPlaybackRegistry();
+      final harness = _OutputHarness(playbackRegistry: registry);
+      const swing = Waveform(
+        id: 71,
+        waveformKey: 'custom:swing-active',
+        name: '摇摆播放中',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+      );
+      const vibration = Waveform(
+        id: 72,
+        waveformKey: 'custom:vibration-active',
+        name: '震动播放中',
+        channel: WaveformChannel.vibration,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+      );
+      addTearDown(() {
+        harness.dispose();
+        registry.dispose();
+      });
+
+      harness.player.update(
+        swingWaveform: swing,
+        vibrationWaveform: vibration,
+        swingIntensity: 20,
+        vibrationIntensity: 60,
+      );
+
+      expect(
+        registry.activities.map((activity) => activity.identity?.waveformId),
+        [71, 72],
+      );
+      expect(
+        registry.activities.every((activity) => activity.isActuallyOutputting),
+        isTrue,
+      );
+
+      harness.player.update(
+        swingWaveform: swing,
+        vibrationWaveform: vibration,
+        swingIntensity: 0,
+        vibrationIntensity: 60,
+      );
+      expect(registry.activities, hasLength(1));
+      expect(registry.activities.single.channel, WaveformChannel.vibration);
+
+      harness.player.stop();
+      expect(registry.activities, isEmpty);
+    },
+  );
+
   testWidgets('controller.waveform.custom.output-matches-baseline', (
     tester,
   ) async {
@@ -81,7 +140,7 @@ void main() {
 }
 
 class _OutputHarness {
-  _OutputHarness() {
+  _OutputHarness({WaveformPlaybackRegistry? playbackRegistry}) {
     manager = _RecordingBleConnectionManager();
     arbitrator = BleSignalArbitrator(
       BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
@@ -89,7 +148,10 @@ class _OutputHarness {
     );
     arbitrator.activateSessionOutput();
     arbitrator.authorizeSource(SignalSource.preset);
-    player = WaveformPlayerService(arbitrator);
+    player = WaveformPlayerService(
+      arbitrator,
+      playbackRegistry: playbackRegistry,
+    );
   }
 
   late final _RecordingBleConnectionManager manager;
