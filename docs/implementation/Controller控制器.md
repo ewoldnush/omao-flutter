@@ -5,50 +5,33 @@
 
 <br>
 
-### 1.1 用户控制器链路
+### 1.1 控制器功能总览
 
-控制器页不直接调用初始化协调器。页面订阅波形和常用槽位读取状态；读取层先确认当前用户库已经完成初始化，再将可安全读取的数据反馈给页面。协调器只处理一次初始化任务及其事务安全，Provider 负责将用户库和会话状态绑定到该任务，UI 只根据当前结果重建。
+控制器由两条互相独立的通道组成：摇摆（`swing`）与震动（`vibration`）。下表仅说明每项用户功能的主入口、实现边界和产物；具体时序、异常与数据规则在后续小节展开。
+
+| 用户可见功能 | 主要实现组件 | 简要职责与结果 |
+|---|---|---|
+| 打开控制器、编辑页或同步会话 | `controllerCatalogInitializationProvider`、`ControllerCatalogInitializationCoordinator`、`ControllerConfigurationRepairCoordinator` | 按当前 `storageEpoch` 合并初始化请求；选择并校验 Authority，在用户库事务内对账/修复官方与 custom 波形、常用槽位。成功后才发布读取刷新；过期会话结果静默丢弃。 |
+| 官方目录与默认布局 | `BundledOfficialCatalogLoader`、`BundledOfficialCatalogSnapshot`、`OfficialCatalogAuthorityResolver` | 从 JSON 读取 bundled 官方目录及每频道默认槽位；已验证远程目录缓存优先，bundled 为离线兜底。 |
+| 读取控制器数据并展示候选 | `waveformsProvider`、`favoriteSlotsProvider`、`FavoriteSlotPresetResolver`、`controllerPresetCandidatesProvider` | 读取 Provider 先等待初始化成功，再读当前用户库；Resolver 将有效同频道的“槽位 + 可播放波形”解析为控制器和 resonance 共用的预设集合。 |
+| 主页与设备状态 | `ControllerScreen`、`FirstConnectionScreen`、`ControllerSettingCard`、`activeDeviceBindingProvider` | 根据连接记录、设备绑定、初始化和读取状态显示首次连接页、加载/失败态或控制器主页。 |
+| 选择波形、调整强度和蓝牙播放 | `ControllerStateNotifier`、`WaveformPlayerService`、`WaveformPlaybackRegistry` | 维护双频道内存选中/强度，按波形关键帧产生实际输出；Registry 对外公布正在播放的稳定身份，供编辑保护与 resonance 共用。 |
+| 编辑常用波形布局 | `FavoriteSlotConfigurationEditor`、`FavoriteSlotNormalizer`、`FavoriteSlotValidator`、`WaveformMutationCoordinator.commitFavoriteSlotConfiguration` | 页面先维护内存草稿；提交期检查播放中的波形仍被保留，在 Repository 事务内复核、规整并原子写入槽位与必要的同步状态。 |
+| 新建、修改、删除自定义波形 | `CustomWaveformEditor`、`WaveformContentValidator`、`WaveformCollectionValidator`、`WaveformMutationCoordinator` | 编辑器提供草稿与即时提示；Coordinator 取得播放/并发 mutation lease 后交给 Repository 作最终事务复核、写入波形/关键帧，并在影响常用配置时更新 outbox。 |
+| 已提交后的读取更新 | `ControllerConfigurationReadRefresh`、`controllerConfigurationReadRefreshProvider`、各读取 Provider | 任何控制器配置事务成功后发布一个提交版本；读取 Provider 失效并从数据库重读，页面不直接读写版本号。 |
+| 远程常用配置提示、选择与上传 | `RemoteWaveformConfigFetcher`、`WaveformConfigSnapshotComparator`、`WaveformConfigSyncCoordinator` | 应用启动后后台获取远程快照并比较差异；UI 可选择保留本地或使用云端。已提交的本地变更写 durable outbox，后台上传失败不回滚本地配置。 |
+| 初始化失败恢复与完整重置 | `ControllerCatalogInitializationResult`、`ControllerConfigurationResetCoordinator` | 可恢复的本地控制器配置失败提供重试，持续失败时可二次确认完整重置为有效 Authority 的官方目录与默认布局；用户库基础设施、Authority 或会话问题不提供局部重置。 |
 
 ```text
-进入控制器页 / 编辑页 / 同步会话
-                │
-                ▼
-  页面或同步调用方请求波形、常用槽位数据
-                │
-                ▼
-        控制器数据读取 Provider
-  - 订阅当前 userStorageEpoch
-  - 等待当前 epoch 的初始化结果
-  - 未成功时不直接读取用户库
-                │
-                ▼
-      控制器初始化 Provider（同 epoch 合并 in-flight）
-  - 取得当前用户库、SessionLease 与 storageEpoch
-  - 将任务放入该用户库的串行写入队列
-                │
-                ▼
- ControllerCatalogInitializationCoordinator.initialize()
-  - 校验并选择 Authority
-  - 在一个用户库事务中审计、修复或确认控制器配置
-  - 提交后发布读取刷新；异步边界确认 lease / epoch 仍有效
-                │
-                ▼
-          初始化结果回到 Provider
-       ┌────────┼──────────────────────────────┐
-       ▼        ▼                              ▼
-     成功     可恢复失败                       结果过期
-       │        │                              │
-       ▼        ▼                              ▼
-读取 Provider  按失败类别阻止读取并给出       静默丢弃旧结果；
-读回波形和槽位  重试/刷新/用户库恢复建议       新 epoch 重新初始化
-       │
-       ▼
-UI 因 Provider 状态更新自动重建并显示数据
+页面 / resonance / 同步入口
+             │
+             ├── 读取 ──► 初始化 Provider ──► 初始化/修复协调器 ──► 读取 Provider ──► UI
+             ├── 播放 ──► ControllerStateNotifier ──► PlayerService + PlaybackRegistry
+             ├── 编辑 ──► Editor ──► WaveformMutationCoordinator ──► ControllerRepository
+             └── 同步 ──► WaveformConfigSyncCoordinator ──► 远程服务 / durable outbox
 ```
 
-账号切换、退出登录或用户库重开由会话与存储层处理：它们关闭或替换旧用户库并推进 `storageEpoch`。旧初始化任务在发现 lease 或 epoch 已失效后停止后续写入/发布，Provider 不再采纳其结果；若当前仍在控制器页面，则针对新用户库重新初始化并显示加载态。退出登录通常由全局路由离开控制器页，而不是重新初始化已退出的用户库。
-
-初始化成功但仅页面刷新失败时，数据库中的控制器配置已经提交：UI 应失效并重新读取波形和常用槽位，不重复执行初始化事务、不触发远程同步，也不展示重置入口。失败类别对应的具体展示与恢复规则见 **1.3 控制器初始化**。
+常规用户编辑通过 `ControllerRepository` 与用户库串行写入协调；初始化、修复和完整重置由 Repair/Reset Coordinator 在同一写入边界内执行。SQLite 事务成功后才允许发布读取刷新或请求后台同步。账号切换、退出登录或用户库重开会推进 `storageEpoch`：旧请求不再写入或发布，新用户库重新走初始化。失败类别对应的页面恢复规则见 **1.3 控制器初始化**。
 
 
 ### 1.2 建库与升级
@@ -67,7 +50,9 @@ UI 因 Provider 状态更新自动重建并显示数据
     - 清理非法关键帧、孤儿/跨频道/越界/重复槽位，压缩槽位；
     - 补齐 bundled 官方目录，写入 `official_catalog_state`
 
-`BundledOfficialWaveformCatalog` 生成带稳定 `officialKey`（如 `official.swing.1`）、`contentRevision` 和关键帧的离线官方目录；它用于 v15 的一次性历史迁移、没有合格远程缓存时的离线 Authority 兜底，以及恢复默认配置。它不会覆盖已经通过校验的远程 Authority。
+App 打包的 `assets/config/controller/official_waveform_catalog.v1.json` 是 bundled 官方目录的唯一手写来源。`BundledOfficialCatalogLoader` 将其解码为带稳定 `officialKey`（如 `official.swing.1`）、`contentRevision`、关键帧和默认槽位布局的离线快照；它用于没有合格远程缓存时的离线 Authority 兜底，以及恢复默认配置。它不会覆盖已经通过校验的远程 Authority。
+
+v15 的历史迁移不能在 SQLite 迁移期间依赖 Flutter `AssetBundle`。构建工具必须从同一份 JSON 自动生成最小的迁移索引（官方 key、频道、历史名称 alias、revision/hash）；迁移只读取该生成索引，运行时完整波形内容仍只从 JSON Loader 读取。生成物不可手改，CI 校验其与 JSON 同步。
 
 <br>
 
@@ -389,8 +374,8 @@ Launcher 按 SessionLease generation 启动一次
              │
              ▼（逐频道独立处理）
        传输解码成功？
-        │否 ─────────────────────────────► 记录该频道同步失败；保持本地数据
-        ▼是
+           │否 ─────────────────────────────► 记录该频道同步失败；保持本地数据
+           ▼是
  RemoteWaveformConfigNormalizer
   - 解析完整 key / 历史无 key 模式
   - 将官方引用关联到当前本地官方目录
@@ -408,7 +393,7 @@ Launcher 按 SessionLease generation 启动一次
  等价                  不同
    │                    │
    ▼                    ├─ 编辑中且本地已保存：丢弃旧远端结果
- 记录已检查             ├─ 编辑中：记录 deferred remote snapshot
+ 记录已检查              ├─ 编辑中：记录 deferred remote snapshot
                         └─ 未编辑：写入 pending remote snapshot
                                              │（本地波形、槽位不变）
                                              ▼
@@ -496,8 +481,197 @@ Repository 按 key/名称关联 custom、仅按本地 officialKey 关联官方�
 
 ### 1.6 波形选择、强度和蓝牙播放
 
+#### 1.6.1 无连接记录页面
+
+“无连接记录”指当前账号的 `activeDeviceBinding` 为空。它是控制器入口的**首次连接页**，不是 `ControllerScreen` 中设备暂时断开的状态：入口不会构建主页，也不会显示常用波形、强度控制或控制器配置失败/重置 UI。
+
+```text
+进入控制器路由
+        │
+        ▼
+ControllerEntryScreen
+        │
+        ▼
+activeDeviceBindingProvider
+        │
+        ▼
+AsyncValue<DeviceBinding?>
+        │
+        ├─ loading / error ──────────────► 加载占位
+        │
+        └─ data(binding)
+              │
+              ├─ binding != null ────────► ControllerScreen
+              │                            （进入 1.6.2 主页加载）
+              │
+              └─ binding == null
+                                      │
+                                      ▼
+                         FirstConnectionScreen（首次连接页）
+                           ├─ 无已配对设备插图与连接前说明
+                           ├─ 蓝牙设置入口
+                           ├─ “开始连接设备”
+                           └─ 购买入口
+                                      │
+                                      ▼
+              ControllerConnectionFlowController.startScan()
+                                      │
+          ┌───────────────────────────┴─────────────────────────┐
+          ▼                                                     ▼
+   搜索 / 单设备自动连接                              多设备列表，用户选择连接
+          │                                                     │
+          └───────────────────────────┬─────────────────────────┘
+                                      ▼
+                    成功：写入 DeviceBinding 并失效绑定 Provider
+                                      │
+                                      ▼
+                    ControllerEntryScreen 改为 ControllerScreen
+```
+
+**首次连接页行为**
+
+- 初始内容展示“暂无已配对设备，快快添加吧～”、连接前检查说明、打开系统蓝牙设置入口、`开始连接设备` 按钮和购买入口。
+- 用户点击“开始连接设备”后，页面使用同一个 `ControllerConnectionFlowController` 启动扫描，并以动画切换到搜索内容。搜索中显示“设备搜索中…”，多个设备时显示可选择的设备列表；发现单个设备的短暂窗口结束后自动发起连接。
+- 搜索失败或连接失败只显示 Toast 并留在首次连接页；返回操作会停止正在进行的扫描/设备选择，再离开路由。蓝牙设置和购买链接失败也以 Toast 告知，不影响会话或用户库。
+- 连接成功时，连接流在当前会话中保存 `DeviceBinding`，并失效 `activeDeviceBindingProvider`；入口随后从 `FirstConnectionScreen` 切换到 `ControllerScreen`。从这一步起才允许执行 **1.6.2 控制器主页加载** 的初始化、候选读取和控制器功能。
+- 当前入口以本地 `activeDeviceBinding` 作为是否进入首次连接页的判据。Provider 仍在 loading/error 时仅展示加载占位，不把读取错误误判为“从未连接”；账号切换或登出后旧会话的扫描/连接回调必须因 lease 失效而被丢弃，新的账号重新走自己的入口判定。
+
+<br>
+<br>
+
+#### 1.6.2 控制器主页加载
+
+`ControllerScreen` 的主页加载分为“让用户库达到可读状态”和“构造可播放候选”两段。蓝牙设备卡片、扫描与连接流独立显示；控制卡片只有在第二段成功后才显示。因此远端常用配置检查、蓝牙连接或播放失败不会作为主页配置加载失败处理。
+
+```text
+进入 ControllerScreen
+        │
+        ▼
+controllerCatalogInitializationProvider
+（仅消费 1.3 初始化流程的 ControllerCatalogInitializationResult）
+        │
+        ├─ loading ───────────────────────► 波形区域空白占位
+        ├─ Provider error ─────────────────► 用户库恢复提示
+        │
+        └─ data(result)
+              │
+              ├─ Stale ───────────────────► 静默空白占位
+              ├─ Failed ──────────────────► 按恢复策略显示重试 / 重置 / 用户库恢复
+              │
+              └─ Succeeded
+                 或 readRefreshPublicationFailed
+                        │
+                        ▼
+             controllerPresetCandidatesProvider
+                        │
+              ┌─────────┼───────────────────────────┐
+              ▼         ▼                           ▼
+           loading     error                       data(candidates)
+           空白占位    重新加载 / 重置                 │
+                                                     ▼
+                                      ControllerStateNotifier 同步当前选择
+                                                     │
+                                                     ▼
+                                      ControllerScreen 渲染摇摆、震动卡片
+```
+
+**加载中与成功状态**
+
+- 初始化或候选读取仍在进行时，波形区域保持空白占位；不会先用未经初始化的 Repository 数据构造卡片。
+- `controllerPresetCandidatesProvider` 是主页和共鸣预设面板共用的选择读模型。主页按其 `ResolvedFavoriteSlotPreset` 保留的 `page/index` 显示槽位；Resolver 不补空位、不压缩位置，也不重新生成默认布局。
+- `ControllerStateNotifier` 是共享的内存选择/播放状态：每个频道最多一个选中波形。候选刷新后，仍在本频道候选中的选中项替换为最新波形内容；已移除或已无效则回退到该频道按槽位顺序的第一个候选；该频道无候选时清空该频道选择与强度。它不把选中项持久化到用户库。
+- 强度控件是否可操作还取决于蓝牙连接和剧情模式；这属于控制/播放状态，不影响候选的加载结果。
+
+**失败与恢复**
+
+| 情况 | 主页行为 | 可见操作 |
+| --- | --- | --- |
+| `authorityUnavailable` 或 `invalidAuthority` | 显示“控制器官方目录暂不可用” | 仅“重试”；重置仍依赖同一份有效 Authority，不能解决此问题。 |
+| `configurationRepairFailed` | 显示“控制器配置修复失败” | 首次显示“重试”；该次重试仍失败后，额外显示“重置控制器配置”。 |
+| `userStorageUnavailable`、未知初始化异常或用户库基础设施错误 | 显示“用户数据暂不可用，请重新登录或稍后重试” | 不提供控制器局部重置；应进入更高层的用户库恢复流程。 |
+| `readRefreshPublicationFailed` | 已提交的配置仍可读取 | 不显示初始化失败；页面仅失效 `waveformsProvider`、`favoriteSlotsProvider` 和候选 Provider 后重新读取，绝不重复初始化事务或重置。 |
+| 候选 Provider 的波形/槽位读取或映射失败 | 显示“重新加载” | 首次重新读取三个读取 Provider；该次仍失败后显示同一套“重置控制器配置”二次确认入口。 |
+| `Stale` | 空白占位 | 静默等待当前账号的新 Provider 实例；不提示、不重置。 |
+
+局部重置必须经过二次确认，并使用当时的会话 lease 与 storage epoch；确认框等待期间发生账号切换或退出时直接丢弃操作。重置只在用户库仍能正常读写、但控制器配置无法通过普通修复恢复时使用；它会重建控制器配置，不是数据库文件损坏、迁移失败、磁盘满或只读的恢复手段。
+
+**提交后的重新读取与后台同步**
+
+任何控制器配置事务成功提交后，由写入协调器发布 `ControllerConfigurationReadRefresh`。主页不直接监听 revision，而是通过 `waveformsProvider`、`favoriteSlotsProvider` 和 `controllerPresetCandidatesProvider` 自动重读当前用户库；这不会再次执行目录初始化，也不会重新拉取远端配置。
+
+初始化成功后，`WaveformConfigSyncLauncher` 才可在后台启动远端常用配置检查与 durable outbox 上传。远端检查不阻塞主页候选加载；若发现待处理远端快照，`ControllerScreen` 仅在页面前台、路由可见、未编辑且未被设备选择/搜索等交互遮挡时再展示同步选择弹窗。网络失败保留本地健康配置和 outbox，不把主页改为加载失败。
+
+<br>
+<br>
+
+#### 1.6.3 波形与强度操作
+
+主页的“选波形”和“调强度”是两类独立操作：前者只改变共享内存中的播放目标，后者才尝试取得预设输出模式并驱动实际输出。两者都不修改波形内容、常用槽位、设备绑定、同步 state 或 outbox。
+
+```text
+用户点击某频道的非空常用槽位
+        │
+        ▼
+ControllerScreen 从 ControllerPresetCandidates
+按 page + index 找到 ResolvedFavoriteSlotPreset
+        │
+        ▼
+ControllerStateNotifier.selectSwingWaveform()
+或 selectVibrationWaveform()
+        │
+        ▼
+更新 ControllerUiState 的当前选中波形
+        │
+        ▼
+WaveformPlayerService.update(...)
+        │
+        └─ 当前强度均为 0：不形成实际输出
+
+用户拖动某频道强度（关 / 弱 / 中 / 强 = 0 / 33 / 66 / 100）
+        │
+        ├─ 未连接 ───────────────────────► 保持禁用，提示“请先连接设备”
+        ├─ 剧情控制中 ───────────────────► 保持禁用，提示“剧情进行中，暂不可调整设备控制”
+        │
+        └─ 已连接且非剧情控制
+              │
+              ▼
+SignalModeNotifier.setPresetSwingIntensity()
+或 setPresetVibrationIntensity()
+              │
+              ├─ 正强度：申请切换 / 保持 SignalMode.preset
+              └─ 写入 ControllerStateNotifier 的频道强度
+                              │
+                              ▼
+                    WaveformPlayerService.update(...)
+                              │
+                              ▼
+                 按关键帧计算当前值 → BleSignalArbitrator → BLE
+```
+
+**波形选择**
+
+- 页面仅允许点击 `controllerPresetCandidatesProvider` 输出的 `ResolvedFavoriteSlotPreset`。空位、已被 Resolver 过滤的失效引用和跨频道波形没有可选择目标；点击有效槽位时，按频道调用 `ControllerStateNotifier.selectSwingWaveform` 或 `selectVibrationWaveform`。
+- 选择只更新 `ControllerUiState` 中该频道的内存选中项，并把完整的当前“摇摆 + 震动 + 强度”组合交给 `WaveformPlayerService`。它不写用户库、不发布读取刷新、不上传远端，也不改变常用槽布局。
+- 选择新波形时如果该频道已有非零强度，播放器改用新波形继续输出；如果强度为零，则只更新页面选中态，不登记实际播放活动。候选刷新使当前选择失效时，由 `ControllerStateNotifier` 回退到该频道第一个候选或清空选择与强度，规则见 2.7.1。
+
+**强度与输出模式**
+
+- 两个频道的 UI 档位固定为 `关 / 弱 / 中 / 强`，对应强度 `0 / 33 / 66 / 100`。页面只传递档位对应数值；关键帧的归一化、插值、档位缩放和两频道合成由 `WaveformPlayerService` 与 `BleSignalArbitrator` 执行。
+- 两频道均为 0 时停止定时器并释放“预设控制”蓝牙信号源。
+- 强度控件仅在**设备已连接且未处于 `SignalMode.story`** 时可用。禁用交互只展示原因，不调用 `SignalModeNotifier`、`ControllerStateNotifier` 或播放器；连续点击的“请先连接设备”提示会去重。
+- 可用时，页面必须经 `SignalModeNotifier` 修改预设强度，不能直接调用 `ControllerStateNotifier.setSwingIntensity` / `setVibrationIntensity`。正强度会先请求预设模式的信号仲裁，确保共鸣输出先被交接；随后才更新该频道强度并刷新播放器。
+- `SignalMode.story` 是独占控制：主页不允许通过强度操作抢占输出。会话未激活或仲裁拒绝时，`SignalModeNotifier` 返回拒绝，页面不应假设已开始 BLE 输出。
+- 从已连接变为断开时，连接流与信号模式链路会清零两频道强度、停止播放器并关闭预设输出；已选波形仍是内存选择，重新连接后用户必须再次主动调高强度，旧输出不会自动恢复。
+
+**与配置编辑的边界**
+
+- 选波形/调强度不是“编辑常用配置”：它不进入 `WaveformMutationCoordinator`、`ControllerRepository` 或用户库写队列。添加、删除、替换、重排常用槽位另走 1.7 的保存事务。
+- `WaveformPlaybackRegistry` 只在 `WaveformPlayerService` 真实输出时登记活动波形，供后续槽位或波形编辑的保护逻辑读取；它不把“页面已选中”当作播放事实。
+
+
+
 - 控制页每频道显示 3 页 × 4 个常用位置。点击非空位置仅改变当前选中波形；切换页面会记住最后选中的页码。
-- 强度档位为 `0 / 33 / 66 / 100`。强度为 0 或没有选中波形时，该频道输出为 0；两频道均为 0 时停止定时器并释放“预设控制”蓝牙信号源。
+- 强度档位为 `0 / 33 / 66 / 100`。强度为 0 或没有选中波形时，该频道输出为 0；
 - 播放器每 200 ms 取一次波形值。它以经过时间对 `durationMs` 取模实现循环播放，在相邻关键帧间线性插值；无关键帧时使用 50，只有一个关键帧时使用该固定值。
 - 关键帧原始强度先归一化：`≤7` 为 0，`8–15` 提升为最小可运行强度 15，其他值限制在 0–100。随后结合用户选择的三档强度缩放输出，并通过 `BleSignalArbitrator` 将两频道合成为一个蓝牙信号。
     - 关键帧限幅
@@ -519,9 +693,6 @@ Repository 按 key/名称关联 custom、仅按本地 officialKey 关联官方�
     $$
 
 - 用户必须先连接蓝牙设备才能从界面开启控制；设备断开时两频道强度归零、播放器停止，并结算进行中的使用记录。剧情播放期间会阻止调整设备控制。Android 后台悬浮控制还要求已连接设备和悬浮窗权限。
-
-<br>
-<br>
 
 ### 1.7 常用波形配置
 
@@ -994,7 +1165,108 @@ CustomWaveformEditor.refreshCollection(latestWaveforms)
 <br>
 <br>
 
-### 1.9 共鸣接口
+### 1.9 未完成：共鸣接口
+
+共鸣播放器的“使用预设”不维护独立的 resonance 波形库。它只消费当前用户库中**已经提交**的常用槽位配置：官方和 custom 波形只要被该频道的常用槽引用，均可作为该频道的可选预设。
+
+#### 1.9.1 统一候选读取
+
+`FavoriteSlotPresetResolver` 输入完整的 `Waveform` 与 `FavoriteSlot` 集合，按频道分别按 `page`、`index` 排序并生成 `ControllerPresetCandidates`：
+
+- `controllerPresetCandidatesProvider` 先等待 `controllerCatalogInitializationProvider` 成功，再读取 `waveformsProvider` 与 `favoriteSlotsProvider`。因此首次从共鸣页打开预设时会复用同一次控制器初始化。
+- Provider 只派生当前已提交的本地数据；初始化/读取 loading、error 与“初始化成功但某频道候选为空”是不同状态，UI 不得把 loading/error 伪装为空候选。
+
+```text
+Resonance 打开“使用预设”
+        │
+        ▼
+controllerPresetCandidatesProvider
+        │
+        ├─ 等待 controllerCatalogInitializationProvider
+        │     ├─ loading / error ──► 弹窗显示加载或重试；不写库
+        │     └─ succeeded
+        ▼
+waveformsProvider + favoriteSlotsProvider
+        │（当前已提交用户库状态）
+        ▼
+FavoriteSlotPresetResolver
+        │
+        ▼
+ControllerPresetCandidates { swing, vibration }
+        ├───────────────────────┐
+        ▼                       ▼
+ControllerStateNotifier   PlayerBottomDevicePanel
+维护当前选择/默认回退       只读展示并暂存用户选择
+        │                       │
+        └──── 用户点击“完成” ────┘
+                    ▼
+ControllerStateNotifier.applyPresetSelection(pair)
+                    │
+                    ▼
+          WaveformPlayerService → BLE
+```
+
+#### 1.9.2 选择、播放与刷新
+
+- `ControllerStateNotifier` 与 `PlayerBottomDevicePanel` 必须共同消费 `controllerPresetCandidatesProvider`，不得各自从原始槽位重新排序或筛选。
+- 当前选中的波形仍存在于对应频道候选时，Notifier 保留其选择并替换为最新读取的波形内容；已失效时，按槽位顺序回退到第一个候选。频道独立，不能跨频道借用波形；任一频道没有候选时清空该频道选择和强度。
+- 弹窗只暂存本次选择；点击“完成”时调用 `ControllerStateNotifier.applyPresetSelection(swing, vibration)`。Notifier 以当前共享候选原子复核两频道并一次更新状态；任一候选缺失、跨频道或已失效时返回拒绝，页面保持弹窗和草稿，不切换 `SignalMode.preset`。成功后才切换模式。选择本身不改常用槽、不创建 outbox。
+- 弹窗打开期间若初始化修复、重置、本地编辑或已确认的远端应用提交了新配置，候选会随读取刷新更新。仍有效的临时选择可保留；失效的临时选择即使被页面遗漏清除，也会被共享提交接口拒绝，不能提交给播放器。
+- 预设输出仍只由 `WaveformPlayerService` 实现。它以两个已选波形和强度插值关键帧并登记 `WaveformPlaybackSource.controllerPreset`；`SignalMode.preset` 只是模式/仲裁状态，不是第二套波形播放实现。
+
+#### 1.9.3 初始化与远端同步边界
+
+```text
+控制器初始化成功
+        │
+        ├─ controllerPresetCandidatesProvider 读取已提交本地配置
+        │       └─ Resonance 只展示/选择/播放
+        │
+        ▼
+waveformConfigSyncLauncherProvider
+        ▼
+WaveformConfigSyncCoordinator
+        ├─ 拉取、校验、比较远端快照
+        ├─ 不同：仅写 remote pending，交由 ControllerScreen 确认
+        └─ 用户确认应用后：事务提交 + ControllerConfigurationReadRefresh
+                                           │
+                                           ▼
+                         controllerPresetCandidatesProvider 自动重新读取
+```
+
+- `PlayerBottomDevicePanel` 不发远端请求、不调用 Repository 写库、不手动 `invalidate` 波形或槽位 Provider，也不展示远端 pending 的“使用云端/保留本地”确认。
+- 远端发现、比较、确认、应用和上传只属于 `WaveformConfigSyncCoordinator` 与 `ControllerScreen` 的既有流程；网络失败不能影响当前已提交的本地预设或正在播放的输出。
+- 已删除旧的 `_syncPresetsFromRemote()` 弹窗路径。`syncWaveformsFromRemote()`、`syncChannelConfigFromRemoteResponse()` 与 `ensureLocalChannelConfig()` 仍是待清理的遗留兼容入口，不能作为 resonance 的新入口。
+
+#### 1.9.4 Resonance 调用接口契约
+
+共鸣 UI 只能经下列 Provider/Notifier 进入控制器预设链路；它不直接构造 `FavoriteSlotPresetResolver`，也不调用 `ControllerRepository`、`ControllerCatalogInitializationCoordinator`、`WaveformConfigSyncCoordinator` 或 `WaveformPlayerService`。
+
+| Resonance 调用点 | 组件接口 | 输入 | 返回 / 可观察结果 | 用途与限制 |
+|---|---|---|---|---|
+| 打开“使用预设”弹窗、展示候选 | `ref.watch/read(controllerPresetCandidatesProvider)` | 无参数；依赖当前会话和用户库 | `AsyncValue<ControllerPresetCandidates>`。成功值含 `swing: List<Waveform>`、`vibration: List<Waveform>`；loading/error 与空 List 分别表达加载、读取失败和无候选 | 只读。调用会复用/等待初始化；不得因此拉远端或写库。 |
+| 显示当前已选预设与强度 | `ref.watch(controllerStateNotifierProvider)` | 无参数 | `ControllerUiState`：`selectedSwingWaveform`、`selectedVibrationWaveform`、`swingIntensity`、`vibrationIntensity` 等 | 只读页面状态；不得根据它推断数据库槽位或播放保护。 |
+| 在弹窗点击“完成”后提交预设对 | `ref.read(controllerStateNotifierProvider.notifier).applyPresetSelection(swing: …, vibration: …)` | 两个来自当前 `ControllerPresetCandidates` 的临时 `Waveform` | `ControllerPresetSelectionApplyResult`：`applied`、`candidatesUnavailable` 或 `invalidSelection` | 唯一跨模块选择提交入口。Notifier 用当前候选同时复核两频道，只有 `applied` 才原子更新 `ControllerUiState` 和播放器；不写常用槽、不创建同步状态。 |
+| 用户调整预设摇摆强度 | `ref.read(signalModeNotifierProvider.notifier).setPresetSwingIntensity(value)` | `int value`，UI 档位映射为 0–100 | `bool`：`true` 表示已接受并委托 `ControllerStateNotifier` 更新；`false` 表示会话未激活或故事模式占用 | 唯一生产强度入口；正强度会切换/保持 `SignalMode.preset`。 |
+| 用户调整预设震动强度 | `…setPresetVibrationIntensity(value)` | `int value`，UI 档位映射为 0–100 | `bool`，语义同上 | 不直接调用 `ControllerStateNotifier.setVibrationIntensity`，以保证模式仲裁。 |
+| 进入预设模式但尚未调整强度 | `ref.read(signalModeNotifierProvider.notifier).setMode(SignalMode.preset)` | `SignalMode.preset` | `Future<void>`；无有效会话、故事模式占用或同一模式时安全返回 | 只处理输出模式仲裁；不选择波形、不修改槽位。 |
+
+`ControllerPresetCandidates` 的输入来自两个控制器读取 Provider，而不是 Resonance 自己的 DTO：
+
+```text
+waveformsProvider                 favoriteSlotsProvider
+Future<List<Waveform>>            Future<List<FavoriteSlot>>
+        │                                  │
+        └──────── FavoriteSlotPresetResolver ────────┘
+                           │
+                           ▼
+ControllerPresetCandidates(
+  swing: List<Waveform>,
+  vibration: List<Waveform>,
+)
+```
+
+`WaveformPlayerService.update(...)` 是 `ControllerStateNotifier` 的内部调用，不是 Resonance UI 接口；播放器没有向 UI 返回“写库成功”之类的结果。BLE 连接、会话和模式仲裁不允许输出时，由 `SignalModeNotifier` / `SignalControlCoordinator` 拦截或停止输出，UI 应依据现有连接与模式状态展示反馈。
 
 <br>
 <br>
@@ -1055,6 +1327,40 @@ CustomWaveformEditor.refreshCollection(latestWaveforms)
 <br>
 
 
+### 1.12 Bundled 官方目录配置
+
+内置官方波形不再以 Dart 列表作为运行时事实来源。唯一手写来源是 `assets/config/controller/official_waveform_catalog.v1.json`；它包含目录 schema、`catalogRevision`、官方波形内容与每频道默认常用槽位的 `officialKey` 顺序。显示名称、数组位置、数据库 ID 都不是官方身份或默认布局依据。
+
+```text
+official_waveform_catalog.v1.json
+        │
+        ├─ App 正常运行 ──► BundledOfficialCatalogLoader
+        │                     │
+        │                     ▼
+        │              BundledOfficialCatalogSnapshot
+        │                     │
+        │                     ▼
+        │        OfficialCatalogAuthorityResolver → 初始化 / 重置
+        │
+        └─ 构建时 ─────────► tool/generate_controller_official_catalog_migration_index.dart
+                              │
+                              ▼
+          generated/controller_official_catalog_migration_index.dart
+                              │
+                              ▼
+                     AppDatabase v15 历史迁移
+```
+
+- Loader 通过 `AssetBundle` 异步读取 JSON，执行 schema/字段/默认布局结构检查，构造不可变 `BundledOfficialCatalogSnapshot`，并由规范化内容计算 hash；它不读取用户库、发网络或写任何状态。快照仍须经过 `OfficialCatalogSnapshotValidator`，加载成功不等于 Authority 已合法。
+- `BundledOfficialCatalogSource` 的读取接口允许异步返回；生产 Source 委托 Loader，测试 Source 可以同步提供内存快照。Resolver 等待 Source，但不得在 SQLite 事务或用户库写入队列内加载 Asset。
+- `defaultFavoriteSlots` 以每频道最多 12 个有序 `officialKey` 表示。bundled Authority 的初始化空频道补齐和显式重置均使用它；不得再按名称排序或反查预设。旧格式远程缓存尚未持久化该字段时，Resolver 才以远程目录原有顺序的前 12 个作为兼容回退；新的 bundled 配置绝不走该回退。
+- v15 SQLite 迁移发生在数据库打开阶段，不能调用 `rootBundle.loadString()`。生成索引只保存历史官方行的“频道 + 名称 → officialKey”、key 对应频道以及当前 revision/hash；迁移保留能识别的历史官方行及其 ID/关键帧，不在迁移中写入完整 bundled 内容，也不写 `official_catalog_state`。首次控制器初始化随后从已验证 Authority 对账、补齐内容和状态。
+- `dart run tool/generate_controller_official_catalog_migration_index.dart` 是唯一索引生成入口。生成文件不可手改；CI 在执行该脚本后检查生成目录无差异，以防 JSON 与迁移映射漂移。
+- 旧 `ControllerDebugWaveformPresets` / `BundledOfficialWaveformCatalog` 仅在迁移期兼容测试完全替换前保留，不得再被新的运行时 Authority、初始化或重置链路引用；移除全部遗留调用后删除。
+
+<br>
+<br>
+
 ## 2. 服务层
 
 ### 2.1 官方权威预设处理 `OfficialCatalogAuthorityResolver`
@@ -1074,7 +1380,10 @@ OfficialCatalogAuthorityResolution
   candidate
     source: remoteCache | bundled
     catalog: Iterable<Waveform>
-    sourceRevision?            // 远程缓存的目录版本；bundled 可为空或使用 app 内版本
+    catalogRevision             // 当前 Authority 的目录版本
+    catalogHash                 // 当前 Authority 的 canonical 身份
+    defaultWaveformKeysByChannel
+                              // 当前 Authority 的有序默认槽位布局
     fetchedAt?                 // 仅 remoteCache
     diagnostics
   unavailable
@@ -1082,7 +1391,7 @@ OfficialCatalogAuthorityResolution
 ```
 
 - 依赖 `OfficialCatalogCacheStore`：只读获取最近一次**完整写入且已通过目录校验**的远程目录缓存与元数据；Resolver 不直接读用户 `waveforms` 表。
-- 依赖 `BundledOfficialCatalogSource`：返回 App 内置的完整官方目录（当前可由 `BundledOfficialWaveformCatalog.buildAll()` 适配）。
+- 依赖 `BundledOfficialCatalogSource`：异步返回由 `BundledOfficialCatalogLoader` 读取、解码后的 App 内置完整官方目录快照；Resolver 将其目录身份和默认布局原样封装进 bundled 候选。
 - 可依赖诊断/日志接口。
 - `storageEpoch` 不作为缓存 key 的替代品。远程官方目录缓存是 App 级 Authority 缓存；用户库仍按账号隔离。该字段只用于日志关联和防止调用方将过期会话结果发布到当前会话。
 
@@ -1111,7 +1420,7 @@ OfficialCatalogAuthorityResolver.resolve(request)
 
 **缓存可用性与兜底规则**
 
-- “最近成功缓存”必须是完整的目录快照与元数据原子写入后的记录，并带有 schema 版本、目录 revision/hash、成功校验标记与写入时间。只下载到一半、缺少元数据或反序列化失败的记录一律不可作为 Authority。
+- “最近成功缓存”必须是完整的目录快照、默认布局与元数据原子写入后的记录，并带有 schema 版本、目录 revision/hash、成功校验标记与写入时间。只下载到一半、缺少元数据或反序列化失败的记录一律不可作为 Authority。
 - 缓存的时间新旧不直接使它失去 Authority 资格：远程目录的刷新由缓存/同步服务在初始化关键路径之外完成；只要该缓存仍完整、schema 兼容且曾被成功校验，初始化仍可用它离线启动。缓存服务可按产品策略清理旧版本，但 Resolver 只消费其可读结果。
 - Resolver 返回 `remoteCache` 后，初始化协调器仍必须执行一次 `OfficialCatalogSnapshotValidator`；缓存的“已验证”是持久化入库时的记录，不替代本次内存候选的防御性校验。
 - 远程缓存无法使用时只能降级到 bundled，不能把缓存中的目录行直接写入用户 `waveforms` 表；bundled 本身无效时返回 `unavailable`，由初始化协调器终止流程且不动用户数据。
@@ -1528,7 +1837,7 @@ success
 
 ### 2.6 波形读取 Provider `waveformsProvider`
 
-`waveformsProvider` 是控制器模块共享的 `AutoDisposeFutureProvider<List<Waveform>>`，实现位于 `controller_providers.dart`。它是“当前用户库中的全部控制器波形”的只读异步视图，不是目录校验器、页面草稿或写入入口。
+`waveformsProvider` 是控制器模块共享的 `AutoDisposeFutureProvider<List<Waveform>>`，提供波形基本信息、时序和帧信息。它是“当前用户库中的全部控制器波形”的只读异步视图，不是目录校验器、页面草稿或写入入口。
 
 ```text
 ControllerConfigurationReadRefresh 的 revision 变化
@@ -1551,7 +1860,132 @@ AsyncValue<List<Waveform>>
 <br>
 <br>
 
-### 2.7 读取刷新 `controllerConfigurationReadRefreshProvider`
+### 2.7 常用预设候选 Provider `controllerPresetCandidatesProvider`
+
+`controllerPresetCandidatesProvider` 是控制器模块统一的只读候选入口，类型为 `FutureProvider<ControllerPresetCandidates>`。它把“已初始化、已提交的完整波形与常用槽位”交给 `FavoriteSlotPresetResolver`，得到所有选择型界面共用的可展示、可操作预设投影。
+
+```text
+controllerPresetCandidatesProvider
+  ├─ 等待 controllerCatalogInitializationProvider
+  │    ├─ Succeeded / readRefreshPublicationFailed：允许继续读取
+  │    └─ Failed / Stale：抛出 ControllerCatalogInitializationReadBlocked
+  ├─ 等待 waveformsProvider.future
+  ├─ 等待 favoriteSlotsProvider.future
+  └─ FavoriteSlotPresetResolver.resolve(waveforms, slots)
+                │
+                ▼
+AsyncValue<ControllerPresetCandidates>
+  ├─ swingSlots / vibrationSlots：保留槽位位置的已解析预设
+  └─ swing / vibration：仅含 Waveform 的选择列表
+```
+
+- 它通过下游读取 Provider 间接依赖 `ControllerConfigurationReadRefresh`；任一控制器配置事务提交并发布刷新后，波形或槽位读取重新执行，候选 Provider 随之重建。它不自行发布刷新、不重新执行初始化，也不访问远端。
+- `loading` 表示初始化或本地读取尚未完成，`error` 表示初始化门控或下游读取失败，成功后的空频道列表只表示该频道当前没有可播放预设。调用方不得将前两者伪装为“空候选”。
+- `ControllerScreen` 消费 `resolvedForChannel()` 渲染非空槽位并处理选择；`ControllerStateNotifier` 消费 `forChannel()` 维持当前选择与默认回退；Resonance 的 `PlayerBottomDevicePanel` 消费同一输出展示和暂存选择。三者不得从原始 `FavoriteSlot` 重新建立候选集合。
+- 它不审计或修复用户库，不补槽位、不规整 page/index、不创建默认槽位，也不读写 Repository、DAO、同步 state 或 outbox。这些职责分别属于初始化/保存事务及对应的规则组件。
+
+<br>
+<br>
+
+### 2.8 控制器共享选择状态 `ControllerStateNotifier`
+
+`ControllerStateNotifier` 是控制功能的**内存选择/强度与预设播放状态**。负责：
+- 提供给控制器主页和外部模块（共鸣 resonance）波形选中状态。
+- 将用户在 UI 层修改的选中波形和强度同步给 `WaveformPlayerService`。
+它持有两个频道当前选中的 `Waveform`、当前展示页、上次选择页以及两个强度；不是波形目录、常用槽位、编辑草稿或任何持久化配置的所有者。
+
+```text
+controllerPresetCandidatesProvider（当前已提交候选）
+             │
+             ▼
+    ControllerStateNotifier
+          ├─ 保留仍有效的当前选择
+          ├─ 失效时按候选顺序回退
+          ├─ 空频道时清空选择与强度
+          ├─ 处理单频道控制器页选择
+          └─ 原子处理跨模块的双频道预设提交
+                        │
+                        ▼
+          WaveformPlayerService.update(...)
+                        │
+                        ▼
+                        BLE
+```
+
+**输入、输出与对外接口**
+
+- 订阅 `controllerPresetCandidatesProvider`。候选成功更新时，当前波形仍位于同频道候选中则替换成最新读取实例；否则回退该频道第一个候选。任一频道无候选时，两个频道强度归零并通知播放器停止对应输出。
+- `ControllerUiState` 是其只读输出：`selectedSwingWaveform`、`selectedVibrationWaveform`、`swingIntensity`、`vibrationIntensity`、`selectedPage` 与 `lastSelectedPage` 都仅在内存中存在。退出 App、ProviderContainer 重建或账号存储代际切换后，不承诺恢复上次选择。
+- `selectSwingWaveform` / `selectVibrationWaveform` 是控制器主页单频道点击的状态入口；`setSwingIntensity` / `setVibrationIntensity` 更新共享强度并刷新播放器。Resonance 生产路径修改强度必须先经 `SignalModeNotifier`，以遵守会话与信号模式仲裁。
+- `applyPresetSelection(swing, vibration)` 是 Resonance 等外部选择界面唯一的成对提交入口。它只接受当前候选中的同频道项目，成功时原子更新两个频道；候选尚未完成返回 `candidatesUnavailable`，任一为空、失效或错频道返回 `invalidSelection`，并完全保留旧状态。`applied` 后调用播放器更新。
+
+**明确不负责的事项**
+
+- 不读写 `ControllerRepository`、DAO、常用槽、波形、同步 state、outbox 或用户偏好；选择操作不发布 `ControllerConfigurationReadRefresh`。
+- 不决定 `SignalMode`、会话租约、蓝牙连接可用性或 Resonance/剧情的信号仲裁；这些属于 `SignalModeNotifier`、`SignalControlCoordinator` 与连接流程。
+- 不以当前选择推断 `WaveformPlaybackRegistry` 的真实播放事实；波形编辑和槽位提交的播放保护只能查询 Registry。
+
+<br>
+<br>
+
+### 2.9 活动设备绑定读取 `activeDeviceBindingProvider`
+
+`activeDeviceBindingProvider` 是当前用户库中**活动设备绑定记录**的只读异步入口，类型为 `FutureProvider<DeviceBinding?>`。它调用 `ControllerRepository.getActiveDeviceBinding()`，不扫描蓝牙、不发起连接，也不代表该设备目前在线。
+
+```text
+ControllerEntryScreen watch activeDeviceBindingProvider
+      │
+      ▼
+AsyncValue<DeviceBinding?>
+      │
+      ├─ loading ───────────────────────────► 加载占位
+      ├─ error ─────────────────────────────► 加载占位
+      │
+      └─ data(binding)
+            │
+            ├─ binding == null ────────────► FirstConnectionScreen
+            │                                （首次连接流程）
+            │
+            └─ binding != null ────────────► ControllerScreen
+                                             （进入 1.6.2 主页加载）
+```
+
+- `DeviceBinding` 仅表达该账号已有一条当前有效的本地绑定记录，包含设备 ID、名称和绑定时间等持久化身份信息；它不能替代 `ControllerConnectionFlowState.isConnected`，更不能作为 BLE 可用、已连接或可播放的判断。
+- `ControllerEntryScreen` 用它决定首次进入控制器路由时展示 `FirstConnectionScreen` 还是 `ControllerScreen`。`null` 是正常的首次使用结果；loading/error 均不能被 UI 降级解释为 `null`。
+- 连接成功后，`ControllerConnectionFlowController` 通过 Repository 保存 `DeviceBinding` 并 `invalidate(activeDeviceBindingProvider)`，使入口自动重新判断并切换到主页。该 Provider 不负责这一写入，也不发布 `ControllerConfigurationReadRefresh`。
+- 它不依赖控制器目录初始化、波形、常用槽、远端同步或读取刷新 revision；设备绑定变化与控制器配置变更是两条独立数据流。调用它仍要求当前用户库已可访问，用户库打开失败应作为 Provider error 交给入口的加载/恢复边界处理。
+
+<br>
+<br>
+
+### 2.10 常用槽读取 Provider `favoriteSlotsProvider`
+
+`favoriteSlotsProvider` 是控制器模块共享的 `FutureProvider<List<FavoriteSlot>>`，提供当前用户库中两个频道全部已提交常用槽位的只读异步视图。它输出的是原始持久化槽位领域模型，不是已过滤的可播放预设，也不是页面编辑草稿。
+
+```text
+ControllerConfigurationReadRefresh 的 revision 变化
+                │
+                ▼
+favoriteSlotsProvider
+  ├─ 等待 controllerCatalogInitializationProvider = Succeeded
+  ├─ 非成功：抛出 ControllerCatalogInitializationReadBlocked
+  └─ 成功：ControllerRepository.getAllFavoriteSlots()
+                │
+                ▼
+AsyncValue<List<FavoriteSlot>>
+```
+
+- 它与 `waveformsProvider` 共同依赖读取刷新 revision；任一已提交的波形或槽位配置变更发布新版本后，两者均重新从当前用户库读取，避免槽位引用旧波形集合。
+- 它先通过初始化门控，再查询 Repository；用户库存储尚在 loading、初始化失败或会话结果 stale 时，不能把旧槽位暴露为可读数据。
+- 它不验证槽位位置、波形引用、频道一致性或重复引用，不补空位、不压缩布局，也不写库。初始化/保存事务中的 `FavoriteSlotValidator`、`FavoriteSlotNormalizer` 与 `FavoriteSlotPlanApplier` 才负责这些持久化规则。
+- 常用配置编辑页以它建立双频道草稿；`controllerPresetCandidatesProvider` 将它与 `waveformsProvider` 一起交给 `FavoriteSlotPresetResolver`，生成仅用于控制器主页和 Resonance 的有效预设候选。
+
+`favoriteSlotsByChannelProvider(channel)` 是同一读取边界的按频道变体：它同样等待初始化并监听读取刷新，但调用 `ControllerRepository.getFavoriteSlotsByChannel(channel)`。它适用于只需一个频道的局部页面或服务，不能替代双频道配置保存前的最终统一读取与校验。
+
+<br>
+<br>
+
+### 2.11 读取刷新 `controllerConfigurationReadRefreshProvider`
 
 `ControllerConfigurationReadRefresh` 是控制器服务层的目标 Riverpod `Notifier`。它用一个仅内存的递增 `revision` 广播“控制器配置已经成功提交，读取视图需要失效并重新读库”。用于生命周期内的数据刷新，状态只属于**当前应用进程、当前 ProviderContainer**，进程或容器重建后可从 `0` 重新开始。
 
@@ -1586,7 +2020,7 @@ ControllerConfigurationReadRefresh.publishCommittedChange()
 <br>
 <br>
 
-### 2.8 远程常用配置协调器 `WaveformConfigSyncCoordinator`
+### 2.12 远程常用配置协调器 `WaveformConfigSyncCoordinator`
 
 `WaveformConfigSyncCoordinator` 是当前会话中远程常用配置的应用层编排服务。它复用现有协调器的 pending、outbox、用户决策与事务应用职责，但重构后**不再持有或调用** `ControllerCatalogInitializationCoordinator`；初始化成功是由 Provider/Launcher 提供的外部前置条件。
 
@@ -1725,7 +2159,7 @@ ControllerScreen 展示已校验的 remote pending
 <br>
 <br>
 
-### 2.9 波形播放注册 `WaveformPlaybackRegistry`
+### 2.13 波形播放注册 `WaveformPlaybackRegistry`
 
 `WaveformPlaybackRegistry` 是进程内、跨功能的播放活动登记服务。它是“哪一条波形正在被实际输出”的唯一事实来源，不负责播放、不读写用户库、不持有 Widget 状态，也不产生提示文案。当前 `WaveformPlayerService` 已在每次预设输出更新时按 `controllerPreset + channel` 登记或清除活动记录；保存常用槽的协调器消费同一实例。共鸣等其他生产者接入时也必须登记到这一实例，不能再从页面选择状态推断播放事实。
 
@@ -1743,7 +2177,7 @@ Registry 只处理内存中的运行时竞争，不替代数据库的写队列�
 <br>
 <br>
 
-### 2.10 波形修改协调器 `WaveformMutationCoordinator`
+### 2.14 波形修改协调器 `WaveformMutationCoordinator`
 
 `WaveformMutationCoordinator` 是 UI 发起的波形/常用槽修改的应用层入口。它依赖 `WaveformPlaybackRegistry`、`ControllerRepository` 及读取刷新发布回调；不直接执行 SQL，也不实现内容、集合或槽位业务规则。
 
@@ -1811,7 +2245,76 @@ Coordinator 的测试负责 lease、结果映射和“提交后才发布”，�
 
 ## 3. 基础设施层
 
-### 3.1 用户库写入协调器 `UserDatabaseWriteCoordinator`
+### 3.1 Bundled 官方目录加载器 `BundledOfficialCatalogLoader`
+
+`BundledOfficialCatalogLoader` 是 App 打包官方目录的只读加载器。它以 `assets/config/controller/official_waveform_catalog.v1.json` 为唯一手写数据来源，经由注入的 `AssetBundle` 异步读取并解码；生产实现使用 root bundle，测试使用内存 AssetBundle 或直接注入 `BundledOfficialCatalogSource`。它替代 `ControllerDebugWaveformPresets` / `BundledOfficialWaveformCatalog` 中手写的官方波形内容，后两者不得继续作为运行时目录来源。
+
+```text
+official_waveform_catalog.v1.json
+        │
+        ▼
+BundledOfficialCatalogLoader.load()
+        │
+        ├─ 读取 AssetBundle 文本
+        ├─ JSON 解码与 schemaVersion / 字段类型检查
+        ├─ 解码 officialKey、频道、内容 revision、时序和关键帧
+        ├─ 解码每频道默认槽位 officialKey 顺序
+        ├─ 规范化为 canonical 内容并计算 catalogHash
+        └─ 构造 BundledOfficialCatalogSnapshot
+                    │
+                    ▼
+        BundledOfficialCatalogSource → OfficialCatalogAuthorityResolver
+                    │
+                    ▼
+        OfficialCatalogSnapshotValidator（Authority 最终校验）
+```
+
+配置根对象至少包含：
+
+```text
+schemaVersion                    // bundled 配置格式版本
+catalogRevision > 0             // 官方目录的业务版本
+waveforms[]
+  officialKey                    // 稳定身份，不能由名称或数组位置推导
+  channel                        // swing | vibration
+  name / durationMs / signalIntervalMs / signalDelayMs
+  contentRevision
+  keyframes[[timeMs, value], ...]
+defaultFavoriteSlots
+  swing[] / vibration[]          // 有序 officialKey，最多 12 个/频道
+```
+
+- Loader 只负责“可读取、可解码、格式自洽”：文件缺失、JSON 非法、未知 schema、字段类型错误、空/重复 `officialKey`、未知频道、默认槽位 key 不存在、跨频道引用、同频道重复默认引用或超过 12 个都返回可诊断的加载失败，不产生半个 Snapshot。
+- `catalogHash` 必须从解析后的 canonical 内容计算，覆盖 revision、官方波形字段、关键帧和默认槽位顺序；不得使用源文件字节、空格或 JSON 字段排列计算。配置格式相同但编辑排版不同，不应改变 hash。
+- Loader 不读取用户库、不写缓存、不发网络、不选择 remote/bundled Authority，也不修复用户数据。波形内容范围、时序、官方目录集合关系等最终业务合法性仍由后续 `OfficialCatalogSnapshotValidator`（内部复用 `WaveformContentValidator` 与 `WaveformCollectionValidator`）确认；因此“加载成功”不等于“可被应用为 Authority”。
+- Loader 结果可按 App 进程缓存同一份成功快照；缓存失败不可永久化，下一次读取仍可重试。它不以用户、storage epoch 或控制器页面生命周期为 cache key。
+- `BundledOfficialCatalogSource.read()` 随此改为异步读取 `Future<BundledOfficialCatalogSnapshot>`；`OfficialCatalogAuthorityResolver` 等待它，但不能在用户库写入队列或 SQLite 事务内加载 Asset。
+
+### 3.2 Bundled 官方目录快照 `BundledOfficialCatalogSnapshot`
+
+`BundledOfficialCatalogSnapshot` 是 Loader 的不可变输出，也是 bundled Authority 的候选载体；它不是数据库表，也不是用户库中的 `official_catalog_state`。后者只记录某次已应用 Authority 的身份，不能替代完整官方目录快照。
+
+```text
+BundledOfficialCatalogSnapshot
+  schemaVersion
+  catalogRevision
+  catalogHash
+  catalog: List<Waveform>                    // 仅 official，保持配置既有顺序
+  defaultWaveformKeysByChannel
+    swing: List<String>
+    vibration: List<String>
+```
+
+- `catalog` 中每条波形必须在解码后固定为 `kind=official`、`isBuiltIn=true`，带非空 `officialKey` 与配置给定的 `contentRevision`；普通 UI、custom 编辑和远程常用配置不得修改此身份。
+- `defaultWaveformKeysByChannel` 是初始化“空频道补齐”和显式重置的唯一默认布局输入。Repair Coordinator 按该 key 顺序从已验证 Authority 最终集合解析本地波形 ID；不得再按显示名称、数据库 ID、更新时间或数组外排序回找。
+- 同一 Snapshot 的 `catalog`、默认布局、revision 与 hash 必须来自同一次 JSON 解析，不能分别读取、拼接或由调用方补字段。Loader 失败时 Source 返回失败而不是空目录，避免将“配置不可读”误解为“官方目录为空”。
+- 远程缓存 Authority 与此快照共享 `catalog / revision / hash` 的语义，但远程缓存不复用 bundled 默认布局来覆盖自己的目录；Resolver 只在远程缓存不可用时才选择本 Snapshot 作为 bundled 候选。
+
+**迁移边界**
+
+SQLite v15 历史迁移在 Flutter 资源系统尚不可用的阶段执行，不能调用 Loader。构建脚本从同一 JSON 生成 `controller_official_catalog_migration_index.dart`，只输出 identity 迁移所需的 key、频道、历史名称 alias、revision 与 hash。该生成索引不承载运行时完整关键帧内容；更新 JSON 后必须重新生成并由 CI 校验，避免迁移映射与 bundled Authority 漂移。
+
+### 3.3 用户库写入协调器 `UserDatabaseWriteCoordinator`
 
 `UserDatabaseWriteCoordinator` 是每个已打开用户库共享的一把异步写锁。它不理解控制器业务，也不持有 DAO 或数据库连接；职责仅是让同一用户库的写入区段顺序执行，并在存储失效或 SQLite 短暂锁定时提供统一处理。
 
@@ -1840,7 +2343,7 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
 <br>
 <br>
 
-### 3.2 控制器数据仓储 `ControllerRepository`
+### 3.4 控制器数据仓储 `ControllerRepository`
 
 `ControllerRepository`（实现为 `ControllerRepositoryImpl`）是控制器模块的常规用户库访问入口。它将领域模型与 Drift/DAO 行互转，并为编辑页、控制器读取 Provider 与远程常用配置同步提供稳定的数据操作语义。
 
@@ -1886,7 +2389,7 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
 <br>
 <br>
 
-### 3.3 远程常用配置拉取器 `RemoteWaveformConfigFetcher`
+### 3.5 远程常用配置拉取器 `RemoteWaveformConfigFetcher`
 
 `RemoteWaveformConfigFetcher` 是面向远程常用配置接口的无状态拉取组件。它把当前散落在 `WaveformConfigSyncCoordinator` 中的“按频道 GET + 响应解码”抽出，使同步协调器只编排会话、初始化门控、pending 状态、比较、用户选择和上传 outbox。
 
@@ -2073,6 +2576,10 @@ FavoriteSlotNormalizer
   输入：有效槽位、默认官方顺序
   输出：每频道规整后的槽位，以及需要补默认槽位的频道
 
+FavoriteSlotPresetResolver
+  输入：完整 Waveform 集合、FavoriteSlot 集合
+  输出：按频道、页码和位置排序的 ControllerPresetCandidates 可播放候选
+
 ControllerConfigurationRepairCoordinator
   输入：官方/custom/槽位 plan 与 DAO
   责任：在一个数据库事务中按既定顺序执行写入，并返回修复摘要
@@ -2084,6 +2591,14 @@ ControllerCatalogInitializationResult
 waveformsProvider
   输入：当前初始化结果、读取刷新 revision 与 ControllerRepository
   输出：当前用户库全部 Waveform 的 AsyncValue 读取视图
+
+controllerPresetCandidatesProvider
+  输入：初始化结果、waveformsProvider、favoriteSlotsProvider
+  输出：AsyncValue<ControllerPresetCandidates>；统一的可展示/可操作常用预设候选
+
+favoriteSlotsProvider / favoriteSlotsByChannelProvider
+  输入：当前初始化结果、读取刷新 revision、ControllerRepository 与可选频道
+  输出：当前用户库全部 / 单频道 FavoriteSlot 的 AsyncValue 读取视图
 
 ControllerConfigurationReadRefresh
   输入：已提交的控制器配置写入完成事件
@@ -2123,6 +2638,7 @@ RemoteWaveformConfigNormalizer
 - WaveformDuplicateSurvivorSelector / WaveformDuplicateResolutionPlanner：只解决“重复保留谁、被删除行的槽位如何安全过渡”，不决定最终槽位布局。
 - FavoriteSlotValidator：基于计划执行后的最终波形集合，找出失效、错频道、越界、重复槽位。
 - FavoriteSlotNormalizer：规整合法槽位，并为完全为空的频道生成默认槽位建议。
+- FavoriteSlotPresetResolver：将完整读取数据投影为播放/选择用的候选，不修复历史数据、不生成槽位计划，也不读写数据库。
 - ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
 - ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
 - FavoriteSlotConfigurationEditor：页面路由生命周期内的草稿状态与编辑命令适配器；不读写数据库、不请求网络，也不承载领域校验规则。
@@ -2752,6 +3268,66 @@ CustomWaveformIntegrityPlan
 
 输出计划只描述删除、候选重定向和诊断；它不直接生成 `FavoriteSlotPlan`，也不把任何行变更为 official。
 
+<br>
+
+#### 4.2.12 常用预设候选解析器 `FavoriteSlotPresetResolver`
+
+`FavoriteSlotPresetResolver` 是“完整控制器读取数据”到“可播放常用预设”的纯业务规则组件。本组件只在读取时对已提交槽位做安全投影，提供合法的可展示可操作的常用配置波形集合。接入包含控制器主页 `ControllerScreen` 的主页波形和共鸣 resonance 模块预设波形。
+
+`FavoriteSlotPresetResolver` 只负责过滤非法波形，不做槽位重排，不修改数据，因此槽位上索引保持和实际槽位索引保持一致，错误波形过滤后槽位出现空缺，可能导致主页展示标签页非连续。槽位规则仅由初始化和操作校验进行保证。常用配置也不接入本组件，因此异常情况下常用配置页会展示异常波形。
+
+
+**输入与输出**
+
+```text
+resolve(
+  waveforms: Iterable<Waveform>,
+  slots: Iterable<FavoriteSlot>,
+) → ControllerPresetCandidates
+
+ControllerPresetCandidates // 完整槽位结果
+  swingSlots: List<ResolvedFavoriteSlotPreset>
+  vibrationSlots: List<ResolvedFavoriteSlotPreset>
+  swing / vibration / forChannel(channel): List<Waveform>
+  resolvedForChannel(channel): List<ResolvedFavoriteSlotPreset>
+
+ResolvedFavoriteSlotPreset
+  slot: FavoriteSlot                 // 保留 page、index 与 waveformId
+  waveform: Waveform                 // 已验证、可播放的同频道波形
+```
+
+| 输入 | 处理规则 |
+|---|---|
+| `waveforms` | 建立 `waveformId → Waveform` 只读索引；不按名称、ID、创建/更新时间重排。 |
+| `slots` | 按频道拆分，再按 `page ASC → index ASC` 排序；此顺序就是候选和默认回退顺序。 |
+| 槽位引用的 waveform | 只有波形存在、频道与槽位相同、名称非空，并且通过 `WaveformContentValidator` 时才进入候选：custom 使用 `persistedAudit`，official 保留 Authority 的 `authorityCandidate` 时序语义；两者均以 `expectedKind=effectiveKind` 复核身份。 |
+| 同一频道的重复 `waveformId` 引用 | 只保留排序靠前的第一次引用，避免 UI 出现重复预设。 |
+
+**输出与责任边界**
+
+- 缺失引用、跨频道引用、空名称、内容非法和重复引用一律忽略；Resolver 不删除这些历史坏行、不记录同步状态，也不产生修复计划。初始化审计/修复链路才负责持久化清理。
+- 输出始终含两个 `ResolvedFavoriteSlotPreset` List；每一项同时保留原槽位位置与验证后的波形。空 List 表示“本次已提交配置中该频道没有可播放预设”，不是 loading 或读取失败。
+- 它不接收 `Ref`、Repository、DAO、网络客户端或播放服务，因此可在纯单元测试中验证排序和过滤。
+- `controllerPresetCandidatesProvider` 负责 Provider 生命周期和初始化门控：初始化成功后读取 `waveformsProvider`、`favoriteSlotsProvider`，再调用本 Resolver；它把 loading/error 包装为 `AsyncValue`。Resolver 本身不等待初始化。
+- `ControllerStateNotifier` 通过 `forChannel(channel)` 取得波形列表以维持当前选择或回退第一个候选；`PlayerBottomDevicePanel` 用同一投影展示/暂存选择。二者不得再次从原始 `FavoriteSlot` 自行映射候选。
+- `ControllerScreen` 用同一组 `ResolvedFavoriteSlotPreset` 渲染全部**非空**槽位、定位当前选中项并响应点击；网格中的空位置仍由页面按固定 `page/index` 补出。页面不得再以原始槽位自行执行 `waveformId → Waveform` 映射。
+
+```text
+waveformsProvider: Future<List<Waveform>>
+favoriteSlotsProvider: Future<List<FavoriteSlot>>
+                  │
+                  ▼
+controllerPresetCandidatesProvider
+  ├─ 等待目录初始化成功
+  └─ FavoriteSlotPresetResolver.resolve(...)
+                  │
+                  ▼
+AsyncValue<ControllerPresetCandidates>
+       ├─ ControllerStateNotifier（默认/当前选择）
+       ├─ ControllerScreen（非空槽位卡片、选中定位与点击）
+       └─ Resonance PlayerBottomDevicePanel（候选展示）
+```
+
 
 ### 4.3 数据适配与审计层
 
@@ -3113,7 +3689,7 @@ Controller UI / Sync coordinator / Usage-log service
 ### 5.4 核心数据关系与所有权
 
 - 一个 `waveforms` 行可有多条 `waveform_keyframes`，至多被一个 `favorite_slots` 引用；删除波形时 Repository 先删除关键帧和槽位引用，再删除主记录，保证过程原子。
-- 官方波形由内置目录（`BundledOfficialWaveformCatalog`）拥有。普通编辑接口只允许创建、更新、删除自定义波形；官方项只能由目录初始化/更新流程修改，使用 `official_key` 和 `content_revision` 对账，避免用显示名称作为长期身份。
+- 官方波形由 `BundledOfficialCatalogLoader` 解码的内置目录快照（或已验证的远程 Authority）拥有。普通编辑接口只允许创建、更新、删除自定义波形；官方项只能由目录初始化/更新流程修改，使用 `official_key` 和 `content_revision` 对账，避免用显示名称作为长期身份。
 - 自定义波形按“同频道 + 去除首尾空格后的名称”去重：Repository 在写入前校验，DAO 在目录初始化后清理历史重复项并建立局部唯一索引。发生历史重复时保留更新时间最新、再以 ID 最大者为准，并把已有槽位引用改指向保留行。
 - 槽位的频道、页码和索引构成位置身份。删除一个槽位后，同页后续槽位会在事务中前移；整页重排、整频道替换也采用“先删范围、后批量插入”的单事务方式，避免中间布局暴露给读取方。
 
@@ -3218,7 +3794,107 @@ Controller UI / Sync coordinator / Usage-log service
 <br>
 <br>
 
-### 7.2 常用波形配置页 `EditWaveformsMainScreen`
+#### 7.1.1 单频道设置卡 `ControllerSettingCard`
+
+`ControllerSettingCard` 是控制器主页中“摇摆设置”或“震动设置”的纯展示与交互转发组件。`ControllerScreen` 为每个频道各创建一个实例；组件不读取候选 Provider、不解析槽位引用、不持有选中波形或强度的业务状态，也不直接调用播放器、BLE、Repository 或同步服务。
+
+```text
+ControllerScreen
+  ├─ ControllerPresetCandidates → 三页 × 四格 ControllerWaveformItemData
+  ├─ ControllerUiState + 槽位位置 → selectedPageIndex / selectedItemIndex
+  ├─ 当前强度 → strengthIndex
+  └─ 回调 → ControllerSettingCard
+                    │
+                    ├─ PageView：展示当前页四个槽位
+                    ├─ 页码指示器：仅切换本卡片视觉页
+                    ├─ 非空槽位点击：onWaveformSelected(page, index)
+                    ├─ 强度滑杆：onStrengthChanged(index)
+                    └─ 设置按钮：onSettingsTap()
+```
+
+- 输入 `waveformPages` 是固定的二维展示模型：最多三页、每页四项；`ControllerScreen` 已把无效引用过滤并将空位映射为 `ControllerWaveformItemData(isEmpty: true)`。空位显示为不可选，卡片不尝试补位、压缩位置或构造默认波形。
+- 卡片在 `initState` 用 `selectedPageIndex` 建立自己的 `PageController`。当主页因选中波形改变或候选刷新而传入新的 `selectedPageIndex` 时，`didUpdateWidget` 更新内部当前页并 `jumpToPage`；因此进入主页或选择跨页波形时，标签页定位到该波形所在页。摇摆和震动卡片的视觉翻页相互独立。
+- 用户手动滑动或点击页码指示器只更新该卡片的内部 `_currentPageIndex`，不修改 `ControllerUiState`、不写库，也不改变当前选中波形；卡片重建后仍以外部传入的“选中波形所在页”为准。
+- 槽位选中态完全由 `selectedPageIndex + selectedItemIndex` 决定。点击有效项只回调位置，调用方负责解析对应预设并更新 `ControllerStateNotifier`；卡片本身不能选择波形。
+- 强度控件的 enabled、禁用提示和语义提示均由父页面传入。卡片只将滑杆 index 回调给父页面；连接状态、剧情锁、信号模式仲裁与实际 BLE 输出都在父页面及服务层处理。
+- 对外语义标识按标题派生为 `controller.waveform.swing|vibration.item.<page>.<index>`、页码标识和 `controller.swing|vibration.strength`，供无障碍与 Widget 测试定位；标题目前也是其频道语义的展示输入，调用方应保持摇摆/震动标题一致。
+
+<br>
+<br>
+
+#### 7.1.2 设备蓝牙状态卡 `ControllerDeviceStatusCard`
+
+`ControllerDeviceStatusCard` 是 `ControllerScreen` 顶部的设备蓝牙状态展示组件。它接收父页面从 `ControllerConnectionFlowState` 取得的设备名称、电量和 `DeviceConnectionStatus`，显示当前连接状态与单个主操作按钮；它不是扫描页、设备选择器或 BLE 服务，不直接读取 Provider、发起蓝牙调用或写入设备绑定。
+
+```text
+ControllerConnectionFlowState
+  ├─ deviceName
+  ├─ batteryLevel
+  └─ connectionStatus
+             │
+             ▼
+ControllerScreen
+             │  传入展示数据与 onConnectionTap
+             ▼
+ControllerDeviceStatusCard
+  ├─ disconnected ─► “设备未连接” + “连接”
+  ├─ connecting ───► “设备连接中” + 旋转加载图标 + “连接中”（按钮禁用）
+  └─ connected ────► “设备已连接” + “断开连接”
+             │
+             ▼
+onConnectionTap 回到 ControllerScreen
+  ├─ disconnected ─► ControllerConnectionFlowController.startScan()
+  ├─ connecting ───► 忽略重复点击
+  └─ connected ────► ControllerConnectionFlowController.disconnect()
+```
+
+- 卡片仅负责设备名称、电量、状态胶囊、状态图标和按钮的视觉与无障碍呈现；`controller.connection.status` 与 `controller.connection.toggle` 是对应的语义标识。设备名称可来自当前连接设备、设备信息回调或历史绑定回填；卡片本身不判断来源。
+- `connecting` 时卡片内部启动旋转动画，同时禁用按钮，防止同一连接请求被重复提交。状态切换离开 `connecting` 时停止并重置动画。
+- 点击意图由 `ControllerScreen._handleConnectionTap` 解释：未连接启动扫描，已连接请求断开；扫描、权限、设备选择、连接超时和错误 Toast 都属于 `ControllerConnectionFlowController` 与页面层，不能放进卡片。
+- 卡片不控制波形、强度、播放或 `WaveformPlaybackRegistry`。断连导致的强度清零、播放器停止和信号模式关闭由连接流、`ControllerStateNotifier` 与 `SignalModeNotifier` 的监听链路处理。
+
+<br>
+<br>
+
+### 7.2 首次连接页 `FirstConnectionScreen`
+
+`FirstConnectionScreen` 是没有本地活动设备绑定时的首次连接 UI。`ControllerEntryScreen` 先订阅 `activeDeviceBindingProvider`：值为 `null` 时构造本组件；存在绑定时才构造 `ControllerScreen`。入口 Provider 处于 loading 或 error 时仅显示加载占位，不能把读取失败错误地展示成首次连接页。
+
+```text
+ControllerEntryScreen
+        │
+        ├─ activeDeviceBinding != null ──► ControllerScreen
+        │
+        └─ activeDeviceBinding == null ─► FirstConnectionScreen
+                                             │
+                    ┌────────────────────────┼─────────────────────────┐
+                    ▼                        ▼                         ▼
+              首次连接说明              开始连接设备              前往购买
+                    │                        │                         │
+              打开应用设置                startScan()            外部浏览器
+                                             │
+                                             ▼
+                             搜索动画 / 单设备自动连接 / 多设备选择
+                                             │
+                              ┌──────────────┴──────────────┐
+                              ▼                             ▼
+                           失败 Toast               成功写入 DeviceBinding
+                                                            │
+                                                            ▼
+                                      activeDeviceBindingProvider 失效后
+                                      由入口切换到 ControllerScreen
+```
+
+- 初始视图包含“暂无已配对设备，快快添加吧～”、设备连接前检查说明、`controller.first-connection.start` 开始连接按钮、系统设置入口和购买入口；它不读取 `waveformsProvider`、`favoriteSlotsProvider`、初始化结果或远端配置。
+- 点击开始连接调用 `ControllerConnectionFlowController.startScan()`。扫描、待选择设备或已发现设备时，页面从初始内容动画切换为搜索内容；单一设备在发现窗口结束后自动连接，多设备显示 `ControllerDeviceConnectItem` 列表供用户选择。
+- 页面监听连接流的 `isSearching` 驱动搜索动画，并监听新的 `errorMessage` 显示 Toast 后清除该错误。扫描或连接失败不创建绑定，页面回到/停留在首次连接流程；用户可再次发起搜索。
+- 返回时，若仍在扫描或等待设备选择，先调用 `stopScan()`，再离开当前路由。打开蓝牙设置实际调用系统应用设置入口；购买链接在外部应用打开，二者失败仅显示 Toast。
+- 成功连接由连接流写入 `DeviceBinding` 并使 `activeDeviceBindingProvider` 失效；`FirstConnectionScreen` 本身不导航、不写波形库、不发布读取刷新。入口重建后自动显示 `ControllerScreen`，控制器初始化从该时刻才开始。
+
+<br>
+<br>
+
+### 7.3 常用波形配置页 `EditWaveformsMainScreen`
 
 `EditWaveformsMainScreen` 是“配置常用波形”路由的 UI 编排组件。它订阅初始化完成后的 `waveformsProvider`、`favoriteSlotsProvider` 和 `FavoriteSlotConfigurationEditorState`，展示频道标签、三页常用槽位、官方/自定义候选以及保存、取消操作。
 
@@ -3227,7 +3903,7 @@ Controller UI / Sync coordinator / Usage-log service
 <br>
 <br>
 
-### 7.3 常用波形配置页状态 `FavoriteSlotConfigurationEditor`
+### 7.4 常用波形配置页状态 `FavoriteSlotConfigurationEditor`
 
 `FavoriteSlotConfigurationEditor` 是与“配置常用波形”路由同生命周期的 Riverpod Notifier，负责把页面读到的 waveforms + favoriteSlots 转成可供 UI 编辑的状态：保存动作由页面把 Editor 已形成的草稿提交给 Repository 的语义化提交入口。
 
@@ -3270,7 +3946,7 @@ FavoriteSlotConfigurationEditor（页面级 Notifier）
 <br>
 <br>
 
-### 7.4 自定义波形编辑页 `NewWaveformScreen`
+### 7.5 自定义波形编辑页 `NewWaveformScreen`
 
 `NewWaveformScreen` 是 custom 波形编辑的 UI 容器，负责渲染和显示，它不持有可保存草稿：名称、四页强度、分页状态、候选 Waveform 和即时校验都来自 `CustomWaveformEditorState`。页面订阅 `waveformsProvider`，仅用于在目录读取完成或读取刷新后向 Editor 提供最新集合，以复核集合关系；它不以 Provider 数据覆盖正在编辑的内存草稿。
 
@@ -3287,7 +3963,7 @@ CustomWaveformEditor（页面级 Notifier）
 
 路由进入时，Screen 以 `initialName`、频道和可空 `existingWaveform` 初始化 Editor；路由离开时释放 Editor 草稿并结束 `WaveformConfigEditingSession` token。该 Session 只记录“正在编辑”及提交后的频道本地优先语义，不能保存名称、分页或关键帧草稿。
 
-保存/删除的流程边界及 `succeeded`、`blocked`、`rejected`、`failed`、`committedButUnpublished` 定义在 **1.8.1 保存链路**。本页面只负责将这些类型化结果映射为导航、提示和 Editor 过渡状态；不得在 Widget 中增加 Repository、outbox 或 DAO 写入步骤。
+保存/删除的流程边界及 `succeeded`、`blocked`、`rejected`、`failed`、`committedButUnpublished` 定义在 **1.8.3 保存链路**。本页面只负责将这些类型化结果映射为导航、提示和 Editor 过渡状态；不得在 Widget 中增加 Repository、outbox 或 DAO 写入步骤。
 
 已有 custom 的草稿修改、保存和删除确认都使用 `WaveformPlaybackRegistry`，不读取 `ControllerStateNotifier`。从配置页进入已有 custom 时也先做同一检查；但直接路由构造 `NewWaveformScreen` 不会额外执行入口检查。
 
@@ -3298,7 +3974,7 @@ Screen 不得绕过 `WaveformMutationCoordinator` 或 Repository 语义化事务
 <br>
 <br>
 
-### 7.5 自定义波形编辑 Provider `customWaveformEditorProvider`
+### 7.6 自定义波形编辑 Provider `customWaveformEditorProvider`
 
 `customWaveformEditorProvider` 是与 `NewWaveformScreen` 同生命周期的 `AutoDisposeNotifierProvider`。它创建并暴露 `CustomWaveformEditor`；后者的 `CustomWaveformEditorState` 是发布给 Widget 的独立不可变数据模型。三者共同替代旧页面内的 `_nameController`、`_pageValues`、`_pageEnabled` 与 `_currentPage` 作为唯一草稿来源。
 
@@ -3342,4 +4018,107 @@ CustomWaveformEditorState
 <br>
 <br>
 
+## 8. Resonance 预设接入迁移
 
+### 8.1 已完成的读取与选择链路
+
+播放器的“使用预设”并没有独立的 resonance 波形库；它应始终展示并播放当前用户库中**已提交的常用槽位**。摇摆、震动候选都来自 `favorite_slots`，再按 `waveformId` 关联到 `waveforms`；官方与 custom 只要位于常用槽位中，均可作为预设。
+
+旧版 `PlayerBottomDevicePanel._showPresetSelection()` 曾在弹窗打开后立即后台 GET 两个远端频道，并直接写库再手动失效读取 Provider。该路径已删除：它会绕过初始化后的 `WaveformConfigSyncCoordinator`、远端 pending、hash/revision guard、用户确认和 `ControllerConfigurationReadRefresh`。
+
+迁移目标是：resonance 只消费“最后一次已提交的本地控制器配置”，远端发现、比较、确认、应用与上传只由控制器同步链路负责。播放器不会因为用户打开预设选择器而拉取远端或写入用户库。
+
+### 8.2 读取与选择链路
+
+新增控制器侧只读派生组件 `FavoriteSlotPresetResolver` 与 `controllerPresetCandidatesProvider`：
+
+- `FavoriteSlotPresetResolver` 是纯组件，输入完整 `Waveform` 集合和 `FavoriteSlot` 集合，按频道、`page`、`slotIndex` 生成有序候选；槽位引用缺失波形、频道不匹配、空名称、不可用内容或重复引用时不输出候选。历史坏数据的诊断和修复仍由初始化审计链路负责。
+- `controllerPresetCandidatesProvider` 首先等待 `controllerCatalogInitializationProvider.future`，再订阅 `waveformsProvider`、`favoriteSlotsProvider` 与读取刷新；输出两频道的 `AsyncValue<ControllerPresetCandidates>`。这允许 resonance 首次需要预设时通过**同一个 Provider**触发/合并控制器初始化，而不是自行调用 `ControllerCatalogInitializationCoordinator`。
+- 初始化成功后它只做读取派生，不访问 Repository，不执行修复、远端拉取或写库。初始化中的状态、初始化失败及“初始化成功但候选为空”必须作为三种不同的 UI 状态向上传递。
+- `ControllerStateNotifier` 与 `PlayerBottomDevicePanel` 共同复用 Resolver 的输出，避免当前“Notifier 内自行找默认项”和 Widget 内 `_favoriteWaveformsForChannel()` 的两套排序/筛选规则漂移。
+
+```text
+播放器首次需要“使用预设”
+       │
+       ▼
+controllerPresetCandidatesProvider
+       │
+       ▼
+等待 controllerCatalogInitializationProvider
+       │
+  ┌────┴────────────────────────────────────────┐
+  ▼                                               ▼
+初始化中 / 失败                                  初始化成功
+向播放器提供加载 / 失败状态                        │
+                                                  ▼
+                               waveformsProvider + favoriteSlotsProvider
+                                      （已提交本地状态）
+                                                  │
+                                                  ▼
+                                  FavoriteSlotPresetResolver
+                                                  │
+                                                  ▼
+                         两频道 ControllerPresetCandidates
+                                  ├──────────────────────┐
+                                  ▼                      ▼
+                   ControllerStateNotifier      PlayerBottomDevicePanel
+                   维持原选择或回退首个候选        只读展示候选并暂存用户选择
+                                  │                      │
+                                  └──── 用户点击“完成” ──┘
+                         │
+                         ▼
+ControllerStateNotifier.applyPresetSelection(pair)
+                         │
+                         ▼
+WaveformPlayerService.update(...) → BLE 输出
+```
+
+选择仍是内存 UI 状态，不写常用槽、不创建 outbox。当前已选波形在读取刷新后仍位于对应频道候选中时保留，并用最新数据库内容替换；已失效时按同一有序候选回退到首项。两个频道独立：用户可以分别更换摇摆、震动波形；某频道没有候选时强度归零并显示该频道无可用预设，而不是从另一频道借用波形。
+
+`WaveformPlayerService` 继续是唯一的预设播放实现：它以两个已选 `Waveform`、两个强度和同一个时间轴插值关键帧后发送 BLE，并把活动记录登记为 `WaveformPlaybackSource.controllerPreset`。播放器中的“使用预设”不是另一种 resonance 波形播放源；`SignalMode.preset` 仅决定 BLE 仲裁/模式，不能复制第二份波形状态。
+
+### 8.3 与初始化和远端同步的边界
+
+```text
+账号与用户库就绪，或 resonance 首次读取预设
+       │
+       ▼
+controllerCatalogInitializationProvider
+       │
+       ├─ 同一 storage epoch 已在运行/已成功：复用结果
+       ├─ 尚未运行：由 Provider 启动一次初始化
+       └─ 不由 Widget 或 resonance 服务直接调用 Coordinator
+       │
+       ▼
+初始化成功
+       │
+       ▼
+waveformConfigSyncLauncherProvider
+       │
+       ▼
+WaveformConfigSyncCoordinator.startForActiveSession()
+       │
+       ├─ 拉取、解码、校验并比较远端频道快照
+       ├─ 不一致：仅持久化 remote pending，并通知控制器页
+       ├─ 用户在 ControllerScreen 选择“保留本地 / 使用云端”
+       └─ 事务应用或上传后发布读取刷新
+                         │
+                         ▼
+controllerPresetCandidatesProvider 自动得到新的已提交候选
+```
+
+- `PlayerBottomDevicePanel` 打开选择器时只读取候选 Provider：首次打开可因此触发并等待控制器初始化；加载时显示加载态或禁用“完成”，初始化/读取失败时显示重试或不可用状态；不得把 `valueOrNull ?? []` 伪装成“当前没有预设”。
+- 远端 pending 的确认弹窗只由 `ControllerScreen` 的展示门控提供；播放器不重复展示、不隐式接受、不隐式覆盖本地槽位。
+- 用户正在播放器选择预设时若远端应用、初始化修复、重置或本地编辑已提交，候选 Provider 刷新。弹窗应保留仍有效的临时选择；临时选择已失效则清空该频道选择并要求重新选择，不能把失效 `Waveform` 交给 `ControllerStateNotifier`。
+- 已处于实际输出的波形被已提交配置移除时，`ControllerStateNotifier` 通过同一候选刷新回退/清零并调用 `WaveformPlayerService.update()`；波形编辑的 `WaveformPlaybackRegistry` 保护仍以真实输出为准，不由弹窗选择状态推断。
+
+### 8.4 已完成迁移与遗留清理
+
+1. 已实现 `FavoriteSlotPresetResolver`、`ControllerPresetCandidates` 与 `controllerPresetCandidatesProvider`；Provider 先确认目录初始化成功，再读取波形和槽位。Resolver 覆盖槽位顺序、缺失/跨频道引用、空名称、内容非法和重复引用过滤。
+2. `ControllerStateNotifier` 与 `PlayerBottomDevicePanel` 已统一消费候选模型；两处不再自行解析原始槽位。
+3. 已删除 `PlayerBottomDevicePanel._syncPresetsFromRemote()` 及其 `ApiClient`、`ApiEndpoints`、Repository 依赖和手动 `invalidate`。预设弹窗不会发网络请求或写用户库。
+4. `syncWaveformsFromRemote()`、`syncChannelConfigFromRemoteResponse()`、`ensureLocalChannelConfig()` 仍作为遗留兼容入口保留；确认无其他生产调用后，应单独删除它们，不能影响新的后台 `WaveformConfigSyncCoordinator` 链路。
+5. 已覆盖候选解析边界与控制器—Resonance 跨界面选择一致性。后续应补充预设弹窗的 initialization loading/error 展示、“打开弹窗不发网络/不写库”以及远端已确认应用后的候选刷新回归用例。
+
+<br>
+<br>
