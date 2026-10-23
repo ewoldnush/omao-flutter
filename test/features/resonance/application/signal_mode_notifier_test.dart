@@ -152,9 +152,7 @@ void main() {
     },
   );
 
-  testWidgets('story.control.return.restores-controller-output', (
-    tester,
-  ) async {
+  test('story.control.return.restores-controller-output', () async {
     final mode = harness.mode;
     final coordinator = StoryControlLeaseCoordinator(
       sessionLifecycle: harness.lifecycle,
@@ -163,60 +161,63 @@ void main() {
     );
     addTearDown(coordinator.dispose);
 
-    final lease = await coordinator.acquire();
-    expect(lease, isNotNull);
-    expect(
-      harness.container.read(signalModeNotifierProvider),
-      SignalMode.story,
-    );
-    expect(harness.arbitrator.exclusiveSource, SignalSource.story);
+    try {
+      final lease = await coordinator.acquire();
+      expect(lease, isNotNull);
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.story,
+      );
+      expect(harness.arbitrator.exclusiveSource, SignalSource.story);
 
-    // This is the same durable release invoked by Unity requestExit. The
-    // controller must be able to acquire normal preset ownership afterwards,
-    // rather than merely showing a changed strength in Flutter state.
-    expect(
-      await coordinator.releaseCurrent(reason: 'unity-request-exit'),
-      isTrue,
-    );
-    expect(harness.arbitrator.exclusiveSource, isNull);
-    expect(harness.arbitrator.authorizedSource, isNull);
+      // This is the same durable release invoked by Unity requestExit. The
+      // controller must be able to acquire normal preset ownership afterwards,
+      // rather than merely showing a changed strength in Flutter state.
+      expect(
+        await coordinator.releaseCurrent(reason: 'unity-request-exit'),
+        isTrue,
+      );
+      expect(harness.arbitrator.exclusiveSource, isNull);
+      expect(harness.arbitrator.authorizedSource, isNull);
 
-    final controller = harness.container.read(
-      controllerStateNotifierProvider.notifier,
-    );
-    controller.selectSwingWaveform(
-      const Waveform(
-        id: 901,
-        name: '剧情返回后的摇摆',
-        channel: WaveformChannel.swing,
-        keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
-      ),
-    );
-    expect(mode.setPresetSwingIntensity(66), isTrue);
-    expect(
-      harness.container.read(signalModeNotifierProvider),
-      SignalMode.preset,
-    );
-    expect(harness.arbitrator.authorizedSource, SignalSource.preset);
-
-    // The player and sender have independent periodic timers. Advancing two
-    // intervals proves that a non-zero preset leaves Flutter through the
-    // session-aware transport, not just that UI state changed.
-    await tester.pump(BleSignalSender.sendInterval * 2);
-
-    expect(
-      harness.manager.payloads,
-      contains(
-        predicate<Uint8List>(
-          (payload) =>
-              payload.length >= 2 && (payload[0] > 0 || payload[1] > 0),
+      final controller = harness.container.read(
+        controllerStateNotifierProvider.notifier,
+      );
+      controller.selectSwingWaveform(
+        const Waveform(
+          id: 901,
+          name: '剧情返回后的摇摆',
+          channel: WaveformChannel.swing,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
         ),
-      ),
-    );
-    // The harness intentionally uses periodic production timers. Stop them
-    // within the widget test rather than relying on asynchronous tearDown.
-    harness.player.stop();
-    harness.arbitrator.sender.stop();
+      );
+      expect(mode.setPresetSwingIntensity(66), isTrue);
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.preset,
+      );
+      expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+
+      // The player and sender use production timers. Keep this test outside
+      // WidgetTester/FakeAsync, which is shared with unrelated widget suites.
+      // Lease hand-off and catalog reads are asynchronous, so wait for the
+      // actual non-zero frame rather than assuming a fixed first-tick time.
+      await _waitForNonZeroPayload(harness.manager);
+
+      expect(
+        harness.manager.payloads,
+        contains(
+          predicate<Uint8List>(
+            (payload) =>
+                payload.length >= 2 && (payload[0] > 0 || payload[1] > 0),
+          ),
+        ),
+      );
+    } finally {
+      // Do not leak periodic producers if an assertion fails.
+      harness.player.stop();
+      harness.arbitrator.sender.stop();
+    }
   });
 
   test('signal.mode.audio-playback-only-controls-sync-mode', () async {
@@ -476,33 +477,49 @@ void main() {
     },
   );
 
-  testWidgets('signal.mode.background-keeps-active-output', (tester) async {
+  test('signal.mode.background-keeps-active-output', () {
     final mode = harness.mode;
-    expect(mode.setPresetSwingIntensity(66), isTrue);
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    try {
+      expect(mode.setPresetSwingIntensity(66), isTrue);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump();
+      // Lifecycle observer delivery is synchronous. Do not enter WidgetTester
+      // FakeAsync merely to exercise this platform event.
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
 
-    // The Flutter surface may be paused, but no lifecycle callback is allowed
-    // to change the coordinator state or its authorized source.
-    expect(
-      harness.container.read(signalModeNotifierProvider),
-      SignalMode.preset,
-    );
-    expect(harness.arbitrator.authorizedSource, SignalSource.preset);
-    expect(
-      harness.container.read(controllerStateNotifierProvider).swingIntensity,
-      66,
-    );
-
-    harness.player.stop();
-    harness.arbitrator.sender.stop();
+      // The Flutter surface may be paused, but no lifecycle callback is allowed
+      // to change the coordinator state or its authorized source.
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.preset,
+      );
+      expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        66,
+      );
+    } finally {
+      harness.player.stop();
+      harness.arbitrator.sender.stop();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
   });
 }
 
 Future<void> _flush() async {
   await Future<void>.delayed(Duration.zero);
   await Future<void>.delayed(Duration.zero);
+}
+
+Future<void> _waitForNonZeroPayload(_TestBleConnectionManager manager) async {
+  for (var attempt = 0; attempt < 5; attempt++) {
+    if (manager.payloads.any(
+      (payload) => payload.length >= 2 && (payload[0] > 0 || payload[1] > 0),
+    )) {
+      return;
+    }
+    await Future<void>.delayed(BleSignalSender.sendInterval);
+  }
 }
 
 class _SignalModeHarness {
@@ -557,7 +574,7 @@ class _SignalModeHarness {
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         waveformPlayerServiceProvider.overrideWithValue(player),
         waveformUsageLogServiceProvider.overrideWithValue(
-          WaveformUsageLogService(
+          _NoopWaveformUsageLogService(
             repository: repository,
             apiClient: ApiClient(Dio()),
             bleConnectionManager: manager,
@@ -634,6 +651,25 @@ class _RecordingSignalSyncService extends SignalSyncService {
   void stop() {
     stopCalls++;
   }
+}
+
+class _NoopWaveformUsageLogService extends WaveformUsageLogService {
+  _NoopWaveformUsageLogService({
+    required super.repository,
+    required super.apiClient,
+    required super.bleConnectionManager,
+  });
+
+  @override
+  Future<void> syncState({
+    required Waveform? swingWaveform,
+    required int swingIntensity,
+    required Waveform? vibrationWaveform,
+    required int vibrationIntensity,
+  }) => Future<void>.value();
+
+  @override
+  Future<void> flushPendingLogs() => Future<void>.value();
 }
 
 class _TestPlayerStateNotifier extends PlayerStateNotifier {
