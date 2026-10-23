@@ -16,7 +16,9 @@ import 'package:omao_app/features/controller/application/services/controller_cat
 import 'package:omao_app/features/controller/application/services/waveform_config_editing_session.dart';
 import 'package:omao_app/features/controller/application/services/waveform_config_sync_coordinator.dart';
 import 'package:omao_app/features/controller/data/bundled_official_waveform_catalog.dart';
+import 'package:omao_app/features/controller/data/bundled_official_catalog_source.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/controller/data/generated/controller_official_catalog_migration_index.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot_configuration_commit.dart';
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
@@ -668,7 +670,7 @@ void main() {
         userId: 'publication-failure',
         overrides: [
           _coordinatorOverride(
-            const _TestBundledOfficialCatalogSource(),
+            _TestBundledOfficialCatalogSource(),
             failPublication: true,
           ),
         ],
@@ -708,12 +710,12 @@ void main() {
             .having(
               (result) => result.authorityRevision,
               'authorityRevision',
-              BundledOfficialWaveformCatalog.bundledContentRevision,
+              ControllerOfficialCatalogMigrationIndex.catalogRevision,
             )
             .having(
               (result) => result.authorityHash,
               'authorityHash',
-              BundledOfficialWaveformCatalog.catalogHash,
+              ControllerOfficialCatalogMigrationIndex.catalogHash,
             )
             .having(
               (result) => result.readRefreshRevision,
@@ -1026,9 +1028,12 @@ void main() {
       expect(state!.source, 'bundled');
       expect(
         state.catalogRevision,
-        BundledOfficialWaveformCatalog.bundledContentRevision,
+        ControllerOfficialCatalogMigrationIndex.catalogRevision,
       );
-      expect(state.catalogHash, BundledOfficialWaveformCatalog.catalogHash);
+      expect(
+        state.catalogHash,
+        ControllerOfficialCatalogMigrationIndex.catalogHash,
+      );
       expect(state.lastSuccessfulRefreshAt, isNotNull);
 
       for (final channel in WaveformChannel.values) {
@@ -1480,7 +1485,7 @@ class _BlockingBundledAuthorityResolver
   _BlockingBundledAuthorityResolver()
     : super(
         cacheStore: const _EmptyOfficialCatalogCacheStore(),
-        bundledSource: const _TestBundledOfficialCatalogSource(),
+        bundledSource: _TestBundledOfficialCatalogSource(),
         supportedCacheSchemaVersion: 1,
       );
 
@@ -1506,14 +1511,9 @@ class _EmptyOfficialCatalogCacheStore implements OfficialCatalogCacheStore {
 
 class _TestBundledOfficialCatalogSource
     implements BundledOfficialCatalogSource {
-  const _TestBundledOfficialCatalogSource();
-
   @override
-  BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
-    catalog: BundledOfficialWaveformCatalog.buildAll(),
-    catalogRevision: BundledOfficialWaveformCatalog.bundledContentRevision,
-    catalogHash: BundledOfficialWaveformCatalog.catalogHash,
-  );
+  Future<BundledOfficialCatalogSnapshot> read() =>
+      const DefaultBundledOfficialCatalogSource().read();
 }
 
 class _ThrowingBundledCatalogSource implements BundledOfficialCatalogSource {

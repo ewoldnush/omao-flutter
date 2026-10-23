@@ -142,7 +142,10 @@ class ControllerConfigurationResetCoordinator {
       );
     }
     final authority = validation as ValidOfficialCatalogSnapshot;
-    final defaults = _authorityDefaultsByChannel(authority.snapshot);
+    final defaults = _authorityDefaultsByChannel(
+      snapshot: authority.snapshot,
+      resolvedAuthority: resolved,
+    );
     if (defaults == null) {
       return ControllerConfigurationResetFailure(
         kind: ControllerConfigurationResetFailureKind.invalidAuthority,
@@ -197,18 +200,24 @@ class ControllerConfigurationResetCoordinator {
     }
   }
 
-  Map<WaveformChannel, List<String>>? _authorityDefaultsByChannel(
-    OfficialCatalogSnapshot snapshot,
-  ) {
+  Map<WaveformChannel, List<String>>? _authorityDefaultsByChannel({
+    required OfficialCatalogSnapshot snapshot,
+    required ResolvedOfficialCatalogAuthority resolvedAuthority,
+  }) {
     final defaults = <WaveformChannel, List<String>>{};
     for (final channel in WaveformChannel.values) {
-      final keys = snapshot.waveforms
-          .where((item) => item.channel == channel)
-          .take(12)
-          .map((item) => item.waveformKey)
-          .toList(growable: false);
+      final keys =
+          resolvedAuthority.defaultWaveformKeysByChannel[channel] ??
+          const <String>[];
       if (keys.isEmpty) return null;
-      defaults[channel] = keys;
+      final validKeys =
+          snapshot.waveforms
+              .where((item) => item.channel == channel)
+              .map((item) => item.waveformKey)
+              .toSet();
+      if (keys.length > 12 || keys.toSet().length != keys.length) return null;
+      if (keys.any((key) => !validKeys.contains(key))) return null;
+      defaults[channel] = List.unmodifiable(keys);
     }
     return Map.unmodifiable(defaults);
   }

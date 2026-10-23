@@ -369,6 +369,58 @@ void main() {
   );
 
   test(
+    'controller.catalog-initialization.bundled-layout-uses-declared-json-order-not-catalog-order',
+    () async {
+      final catalog = [
+        _catalog().first,
+        _catalog().first.copyWith(
+          waveformKey: 'official.swing.two',
+          officialKey: 'official.swing.two',
+          name: 'swing two',
+        ),
+        _catalog().last,
+        _catalog().last.copyWith(
+          waveformKey: 'official.vibration.two',
+          officialKey: 'official.vibration.two',
+          name: 'vibration two',
+        ),
+      ];
+      await _coordinator(
+        database,
+        catalog,
+        () => 1,
+        cacheStore: _NullCache(),
+        bundledSource: _Bundled(
+          catalog,
+          defaults: const {
+            WaveformChannel.swing: ['official.swing.two', 'official.swing.one'],
+            WaveformChannel.vibration: [
+              'official.vibration.two',
+              'official.vibration.one',
+            ],
+          },
+        ),
+      ).initialize(_request(lifecycle));
+
+      for (final channel in WaveformChannel.values) {
+        final slots = await database.db.controllerDao.getFavoriteSlotsByChannel(
+          channel.name,
+        );
+        final keys = [
+          for (final slot in slots)
+            (await database.db.controllerDao.getWaveformById(
+              slot.waveformId,
+            ))!.waveform.waveformKey,
+        ];
+        expect(keys, [
+          'official.${channel.name}.two',
+          'official.${channel.name}.one',
+        ]);
+      }
+    },
+  );
+
+  test(
     'controller.catalog-initialization.healthy-local-catalog-accepts-no-change-repair-and-publishes',
     () async {
       var publishCount = 0;
@@ -623,15 +675,22 @@ class _Cache implements OfficialCatalogCacheStore {
 }
 
 class _Bundled implements BundledOfficialCatalogSource {
-  _Bundled(this.catalog, {this.revision = 1, this.hash = 'b'});
+  _Bundled(
+    this.catalog, {
+    this.revision = 1,
+    this.hash = 'b',
+    this.defaults = const {},
+  });
   final List<Waveform> catalog;
   final int revision;
   final String hash;
+  final Map<WaveformChannel, Iterable<String>> defaults;
   @override
   BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
     catalog: catalog,
     catalogRevision: revision,
     catalogHash: hash,
+    defaultWaveformKeysByChannel: defaults,
   );
 }
 

@@ -13,7 +13,7 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
-import '../../data/bundled_official_waveform_catalog.dart';
+import '../../data/bundled_official_catalog_source.dart';
 import '../../domain/models/device_binding.dart' as domain;
 import '../../domain/models/device_connection_status.dart';
 import '../../domain/models/favorite_slot.dart' as domain;
@@ -179,7 +179,7 @@ final controllerCatalogInitializationCoordinatorProvider =
       return ControllerCatalogInitializationCoordinator(
         authorityResolver: const OfficialCatalogAuthorityResolver(
           cacheStore: _NoRemoteOfficialCatalogCacheStore(),
-          bundledSource: _BundledOfficialCatalogSource(),
+          bundledSource: DefaultBundledOfficialCatalogSource(),
           supportedCacheSchemaVersion: 1,
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
@@ -204,7 +204,7 @@ final controllerConfigurationResetCoordinatorProvider =
       return ControllerConfigurationResetCoordinator(
         authorityResolver: const OfficialCatalogAuthorityResolver(
           cacheStore: _NoRemoteOfficialCatalogCacheStore(),
-          bundledSource: _BundledOfficialCatalogSource(),
+          bundledSource: DefaultBundledOfficialCatalogSource(),
           supportedCacheSchemaVersion: 1,
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
@@ -383,17 +383,6 @@ class _NoRemoteOfficialCatalogCacheStore implements OfficialCatalogCacheStore {
 
   @override
   Future<OfficialCatalogRemoteCacheRecord?> readLatest() async => null;
-}
-
-class _BundledOfficialCatalogSource implements BundledOfficialCatalogSource {
-  const _BundledOfficialCatalogSource();
-
-  @override
-  BundledOfficialCatalogSnapshot read() => BundledOfficialCatalogSnapshot(
-    catalog: BundledOfficialWaveformCatalog.buildAll(),
-    catalogRevision: BundledOfficialWaveformCatalog.bundledContentRevision,
-    catalogHash: BundledOfficialWaveformCatalog.catalogHash,
-  );
 }
 
 /// Starts waveform-config sync only after both account-session and its

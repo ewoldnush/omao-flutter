@@ -14,6 +14,8 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('core.database.schema.v15', () {
     test('foreign-keys-enables-on-open', () async {
       final database = TestDatabase();
@@ -906,22 +908,22 @@ void main() {
     test(
       'v13-to-v15.normalizes-controller-foreign-key-update-actions',
       () async {
-      final fixture = await _createV13ControllerFixture((legacy) {
-        _createCurrentControllerTables(legacy, onUpdate: 'CASCADE');
-      });
+        final fixture = await _createV13ControllerFixture((legacy) {
+          _createCurrentControllerTables(legacy, onUpdate: 'CASCADE');
+        });
 
-      for (final table in ['waveform_keyframes', 'favorite_slots']) {
-        final foreignKey =
-            (await fixture.database
-                    .customSelect('PRAGMA foreign_key_list($table)')
-                    .get())
-                .single;
-        expect(foreignKey.read<String>('on_update'), 'NO ACTION');
-        expect(
-          foreignKey.read<String>('on_delete'),
-          table == 'favorite_slots' ? 'RESTRICT' : 'NO ACTION',
-        );
-      }
+        for (final table in ['waveform_keyframes', 'favorite_slots']) {
+          final foreignKey =
+              (await fixture.database
+                      .customSelect('PRAGMA foreign_key_list($table)')
+                      .get())
+                  .single;
+          expect(foreignKey.read<String>('on_update'), 'NO ACTION');
+          expect(
+            foreignKey.read<String>('on_delete'),
+            table == 'favorite_slots' ? 'RESTRICT' : 'NO ACTION',
+          );
+        }
       },
     );
 
