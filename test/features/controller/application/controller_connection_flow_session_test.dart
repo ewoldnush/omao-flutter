@@ -228,6 +228,11 @@ void main() {
         manager.disconnectAndScanEvents,
         unorderedEquals(<String>['disconnect', 'stopScan']),
       );
+      expect(
+        container.read(controllerConnectionFlowProvider).connectionStatus,
+        DeviceConnectionStatus.disconnected,
+        reason: '即使测试 Manager 未发布断开事件，主动断开也必须自行结束 UI 过渡态。',
+      );
     },
   );
 
@@ -285,6 +290,63 @@ void main() {
       expect(
         container.read(controllerConnectionFlowProvider).connectionStatus,
         DeviceConnectionStatus.connected,
+      );
+    },
+  );
+
+  test(
+    'controller-connection.projects-disconnecting-before-terminal-disconnected',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
+      );
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+      manager.emitConnectionState(BleConnectionState.disconnecting);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        container.read(controllerConnectionFlowProvider).connectionStatus,
+        DeviceConnectionStatus.disconnecting,
+      );
+
+      manager.emitConnectionState(BleConnectionState.disconnected);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(controllerConnectionFlowProvider).connectionStatus,
+        DeviceConnectionStatus.disconnected,
       );
     },
   );
@@ -391,13 +453,12 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
 
   @override
   Future<BleDeviceProfile> connectDiscoveredDevice(
-    BleDiscoveredDevice discoveredDevice,
-  ) async {
+    BleDiscoveredDevice discoveredDevice, {
+    required BleConnectionRequest request,
+  }) async {
     connectCandidateCalls += 1;
     lastConnectedCandidate = discoveredDevice.candidate;
-    lastConnectionRequest = const BleConnectionRequest(
-      reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
-    );
+    lastConnectionRequest = request;
     connectStarted.complete();
     final blocker = _connectBlocker;
     if (blocker != null) return blocker.future;

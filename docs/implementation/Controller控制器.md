@@ -924,7 +924,6 @@ WaveformMutationCoordinator
 
 `NewWaveformScreen` 是 custom 波形编辑的 UI 容器；`CustomWaveformEditor` 是页面级纯内存草稿组件。编辑页不直接写 DAO、不生成 outbox，也不以 Provider 的最新数据覆盖用户正在输入的草稿。
 
-
 ```text
 打开已有 custom
         │
@@ -1057,8 +1056,8 @@ UserDatabaseWriteCoordinator.run(...)
     │    custom waveform + keyframe
     ├─ 删除但无槽位引用：Repository / DAO 直接删除
     └─ 若频道实际配置内容变化：
-         从最终状态生成 snapshot/hash，递增 local revision，
-         写 durable outbox，并仅清除该频道 remote pending
+    |    从最终状态生成 snapshot/hash，递增 local revision，
+    |    写 durable outbox，并仅清除该频道 remote pending
     │
     ├─ 最终内容/集合/最少槽位校验拒绝
     │     └─ rejected(reason) ──► 不写库、不发布读取刷新、保留草稿（结束）
@@ -1094,6 +1093,7 @@ succeeded(commit result, readRefreshRevision)
 finally：已有 custom 的 mutation lease 在所有结果路径释放
 ```
 
+<<<<<<< Updated upstream
 `NewWaveformScreen` 将 `CustomWaveformEditor` 已通过即时校验的候选或删除确认交给 `WaveformMutationCoordinator`。
 - Coordinator 是 custom 波形唯一最终写入入口：它完成播放/并发保护，调用 `ControllerRepository.commitCustomWaveformConfiguration()` 或 `deleteCustomWaveformConfiguration()`，并仅在 Repository 事务成功提交后发布读取刷新。
   - 既有 custom （修改/删除）在提交期以 waveformId + waveformKey 获取 `WaveformPlaybackRegistry` mutation lease；
@@ -1107,8 +1107,8 @@ finally：已有 custom 的 mutation lease 在所有结果路径释放
 - Screen 仅在接收到有变化的 `changedConfigurationChannels` 时标记本地更新，并请求 `WaveformConfigSyncCoordinator` 清除过期 remote pending、后台发送 Repository 中已经持久化的 outbox。它不直接调用 Repository 或 DAO，也不自行创建 outbox。
 - `playbackActive`、`mutationInProgress`、`disposed` 分别提示先停止播放、稍后重试和重新加载配置；`rejected` 保留草稿并显示可恢复业务提示，`failed` 保留草稿并显示存储/未知失败。上述未提交结果不发布读取刷新，也不关闭页面；`committedButUnpublished` 表示数据库已经写入但读取版本未发布，页面不得重提同一草稿，应提示重新读取配置。
 
-
 `ControllerRepository` 提供下列最终持久化入口。只有 `WaveformMutationCoordinator` 调用这些入口；Widget、播放服务和同步服务不得直接调用：
+
 
 ```text
 commitCustomWaveformConfiguration(Waveform)
@@ -4020,6 +4020,7 @@ CustomWaveformEditorState
 
 ## 8. Resonance 预设接入迁移
 
+<<<<<<< Updated upstream
 ### 8.1 已完成的读取与选择链路
 
 播放器的“使用预设”并没有独立的 resonance 波形库；它应始终展示并播放当前用户库中**已提交的常用槽位**。摇摆、震动候选都来自 `favorite_slots`，再按 `waveformId` 关联到 `waveforms`；官方与 custom 只要位于常用槽位中，均可作为预设。
@@ -4122,3 +4123,40 @@ controllerPresetCandidatesProvider 自动得到新的已提交候选
 
 <br>
 <br>
+
+
+## 9. 待办
+
+### 9.1 设备控制状态回传与 UI 展示
+
+当前控制器/共振 UI 已经通过 `SignalModeNotifier` 发起控制意图，并会在连接 ready 后经 `DeviceSignalControlRegistry`、`SignalControlCoordinator` 与 `BleSignalArbitrator` 完成仲裁。Registry 也已经产生每个连接控制域的 `DeviceControlState`，Notifier 会把其中的最终模式同步为 `signalModeNotifierProvider`。
+
+但 UI 当前只消费了 `SignalMode`，尚未消费完整的 `DeviceControlState`；因此不能表达控制权切换中的等待、失权与设备不可用的差异。需要完成以下事项：
+
+- 提供面向 UI 的只读设备控制状态 Provider，以当前 `platformDeviceId + connectionSessionId` 为 target，暴露 `DeviceControlState`，而非暴露 lease、GATT、Profile 或 `BleOutputArbitrationEvent`。
+- 控制器页、共振控制面板及模式切换控件统一订阅该 Provider：
+  - `effectiveMode` 驱动当前模式选中态；
+  - `transitioning` 表示旧输出正在停止、等待安全停止屏障和新 lease，防止重复切换或重复提交强度；
+  - `granted` 表示当前模式可接受用户的强度操作；
+  - `revoked` 表示控制权已被释放或被其他入口替代，关闭当前输出并给出可恢复提示；
+  - `unavailable` 表示断连、连接降级、控制会话结束或安全停止失败，禁用设备控制入口并显示可理解的恢复建议。
+- 将 `revocationReason` 映射为稳定的 UI 文案/事件；至少区分 `disconnected`、`degraded`、`sessionTerminated`、`safetyStopFailed` 与普通的 `replaced` / `released`，不能把所有情况静默压缩为 `off`。
+- 模式切换控件不能只因剧情而禁用；还必须依据当前 `DeviceControlStatus` 和连接可用性决定是否可点击。强度控件同样使用这一统一状态，而不是各页面分别判断连接或剧情标记。
+- 收紧 `SignalModeNotifier` 在未注册 target 时的 Coordinator fallback：它只能服务于销毁/会话收尾。若 UI 操作发生在 target 尚未注册或连接未 ready 时，必须返回/发布 `unavailable`，并撤销乐观模式显示，不能让 UI 停留在实际上未获得输出控制权的模式。
+
+验收条件：
+
+```text
+DeviceSignalControlRegistry.watch(target)
+  → UI 状态 Provider
+  → SignalModeNotifier / 页面 ref.watch(...)
+  → 模式选中态、可操作性与提示同步刷新
+```
+
+- 断连、降级、会话结束、安全停止失败和被其他入口抢占后，页面均在不等待下一次用户操作的情况下更新为正确的禁用/关闭状态。
+- `transitioning` 时不会产生新的强度提交；获得 `granted` 前不显示“设备已开始输出”的成功状态。
+- target 尚未注册、连接未 ready、仲裁拒绝时，乐观 UI 状态能恢复到 Registry/Coordinator 返回的真实状态。
+- 需按测试规范补充 Provider/Widget 测试：各 `DeviceControlStatus` 的显示和禁用、不同 `revocationReason` 的提示、切换期间重复点击、fallback 拒绝回滚，以及断连后 UI 自动刷新。
+
+
+

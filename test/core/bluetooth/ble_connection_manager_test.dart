@@ -25,6 +25,7 @@ void main() {
       addTearDown(fixture.manager.dispose);
       final profile = await fixture.manager.connectDiscoveredDevice(
         fixture.discovered,
+        request: const BleConnectionRequest(),
       );
       expect(profile.id, fixture.profile.id);
       expect(await fixture.manager.writeOutput(fixture.output), isTrue);
@@ -52,7 +53,10 @@ void main() {
     () async {
       final fixture = _fixture(isSessionGenerationActive: (_) => false);
       addTearDown(fixture.manager.dispose);
-      await fixture.manager.connectDiscoveredDevice(fixture.discovered);
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
       final wrongProfile = BleDeviceOutput(
         profileId: 'other',
         signalEndpoints: fixture.profile.signalEndpoints,
@@ -84,8 +88,28 @@ void main() {
     () async {
       final fixture = _fixture();
       addTearDown(fixture.manager.dispose);
-      await fixture.manager.connectDiscoveredDevice(fixture.discovered);
+      final states = <BleConnectionState>[];
+      final subscription = fixture.manager.connectionStateStream.listen(
+        states.add,
+      );
+      addTearDown(subscription.cancel);
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      expect(fixture.manager.hasConnectionIntent, isTrue);
       await fixture.manager.requestDisconnect();
+
+      expect(fixture.manager.hasConnectionIntent, isFalse);
+      expect(
+        states,
+        containsAllInOrder(<BleConnectionState>[
+          BleConnectionState.disconnecting,
+          BleConnectionState.disconnected,
+        ]),
+      );
       expect(fixture.manager.activeSession, isNull);
       expect(fixture.manager.isConnected, isFalse);
       expect(await fixture.manager.writeOutput(fixture.output), isFalse);
@@ -98,7 +122,10 @@ void main() {
     () async {
       final fixture = _fixture();
       addTearDown(fixture.manager.dispose);
-      await fixture.manager.connectDiscoveredDevice(fixture.discovered);
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
       final target = fixture.manager.activeOutputTarget;
 
       expect(target, isNotNull);
@@ -121,7 +148,10 @@ void main() {
     () async {
       final fixture = _fixture();
       addTearDown(fixture.manager.dispose);
-      await fixture.manager.connectDiscoveredDevice(fixture.discovered);
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
       final target = fixture.manager.activeOutputTarget!;
 
       fixture.device.loseLink();
@@ -131,6 +161,56 @@ void main() {
         fixture.manager.outputRouter.availabilityOf(target),
         DeviceOutputAvailability.unavailable,
       );
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.link-loss-recovers-active-request',
+    () async {
+      final fixture = _fixture();
+      addTearDown(fixture.manager.dispose);
+      final recovered = Completer<void>();
+      var readyCount = 0;
+      final subscription = fixture.manager.connectionStateStream.listen((
+        state,
+      ) {
+        if (state == BleConnectionState.ready && ++readyCount == 2) {
+          recovered.complete();
+        }
+      });
+      addTearDown(subscription.cancel);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      fixture.device.loseLink();
+
+      await recovered.future.timeout(const Duration(seconds: 2));
+      expect(fixture.manager.hasConnectionIntent, isTrue);
+      expect(fixture.manager.connectionSessionId, 2);
+      expect(fixture.manager.connectionState, BleConnectionState.ready);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.candidate-connect.none-policy-does-not-recover-link-loss',
+    () async {
+      final fixture = _fixture();
+      addTearDown(fixture.manager.dispose);
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+
+      fixture.device.loseLink();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(fixture.manager.hasConnectionIntent, isFalse);
+      expect(fixture.device.connectCalls, 1);
+      expect(fixture.manager.connectionState, BleConnectionState.disconnected);
     },
   );
 }
@@ -233,6 +313,7 @@ class _Device implements BlePlatformDevice {
   final List<BlePlatformService> services;
   final _states = StreamController<bool>.broadcast();
   var connected = false;
+  var connectCalls = 0;
   var disconnectCalls = 0;
   @override
   bool get isConnected => connected;
@@ -243,6 +324,7 @@ class _Device implements BlePlatformDevice {
     required bool autoConnect,
     required Duration timeout,
   }) async {
+    connectCalls++;
     connected = true;
     _states.add(true);
   }

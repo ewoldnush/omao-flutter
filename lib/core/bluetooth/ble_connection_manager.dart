@@ -192,7 +192,7 @@ class BleConnectionManager
 
   /// Whether Profile-session recovery currently has in-memory authorization.
   /// Persisted device bindings never count as user intent.
-  bool get hasConnectionIntent => _recoveryCoordinator.hasActiveRequest;
+  bool get hasConnectionIntent => _recoveryCoordinator.hasRecoveryAuthorization;
 
   /// 已连接设备的序列号（如 DVS251NRWWST20250930001）
   String? get deviceSerialNumber => _deviceSerialNumber;
@@ -283,7 +283,7 @@ class BleConnectionManager
     _recoveryCoordinator.revokeRequest();
     await stopDiscovery();
     try {
-      await connectDiscoveredDevice(discovered);
+      await connectDiscoveredDevice(discovered, request: request);
       if (requestGeneration != _profileRequestGeneration) {
         return BleConnectionFailed(
           candidate: candidate,
@@ -297,7 +297,6 @@ class BleConnectionManager
           reason: BleConnectionFailureReason.cancelled,
         );
       }
-      _recoveryCoordinator.activate(device: discovered, request: request);
       return BleConnectionSucceeded(
         candidate: candidate,
         device: device,
@@ -357,8 +356,13 @@ class BleConnectionManager
   /// validate the advertised candidates against discovered GATT facts before
   /// normal signal output is enabled.
   Future<BleDeviceProfile> connectDiscoveredDevice(
-    BleDiscoveredDevice discoveredDevice,
-  ) => _runSupervisor(() => _connectDiscoveredDeviceLocked(discoveredDevice));
+    BleDiscoveredDevice discoveredDevice, {
+    required BleConnectionRequest request,
+  }) => _runSupervisor(() async {
+    final profile = await _connectDiscoveredDeviceLocked(discoveredDevice);
+    _recoveryCoordinator.activate(device: discoveredDevice, request: request);
+    return profile;
+  });
 
   Future<BleDeviceProfile> _connectDiscoveredDeviceLocked(
     BleDiscoveredDevice discoveredDevice, {
@@ -454,7 +458,7 @@ class BleConnectionManager
         );
         if (snapshot.state == BleDeviceSessionState.failed &&
             snapshot.failureReason == BleDeviceSessionFailureReason.linkLost &&
-            _recoveryCoordinator.hasActiveRequest) {
+            _recoveryCoordinator.hasRecoveryAuthorization) {
           final requestGeneration = _profileRequestGeneration;
           unawaited(
             _recoverProfileSessionAfterLinkLoss(session, requestGeneration),
@@ -496,7 +500,7 @@ class BleConnectionManager
   Future<bool> ensureReadyForSignals() async {
     if (isConnected) return true;
 
-    if (_recoveryCoordinator.hasActiveRequest) {
+    if (_recoveryCoordinator.hasRecoveryAuthorization) {
       return _recoveryCoordinator.ensureReady(isReady: false);
     }
     AppLogger().info(
@@ -588,6 +592,10 @@ class BleConnectionManager
     }
     _connectionGeneration++;
     _gattQueue.cancelPending();
+    if (reason == BleDisconnectReason.userDisconnect &&
+        _state != BleConnectionState.disconnected) {
+      _transition(BleConnectionState.disconnecting, reason: reason.name);
+    }
     return _runSupervisor(() => _disconnectLocked(reason));
   }
 

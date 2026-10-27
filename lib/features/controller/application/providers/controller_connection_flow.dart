@@ -402,7 +402,7 @@ class ControllerConnectionFlowController
       clearDevices: false,
       stopManagerScan: false,
       clearPendingSingleDevice: true,
-      nextStatus: DeviceConnectionStatus.connecting,
+      nextStatus: DeviceConnectionStatus.disconnecting,
     );
     final logicalDeviceId = _activeLogicalDeviceId;
     final disconnectFuture =
@@ -416,8 +416,23 @@ class ControllerConnectionFlowController
     } finally {
       // Even if scan shutdown fails, wait for the physical disconnect that
       // was already initiated above.
-      await disconnectFuture;
-      _activeLogicalDeviceId = null;
+      try {
+        await disconnectFuture;
+      } finally {
+        _activeLogicalDeviceId = null;
+        // The Registry state stream is the normal source of this terminal
+        // update. Still converge locally when the entry was already removed
+        // by an external disconnect or a race, so UI never stays busy.
+        state = state.copyWith(
+          connectionStatus: DeviceConnectionStatus.disconnected,
+          connectedDevice: null,
+          connectingDeviceId: null,
+          isSearching: false,
+          devices: const [],
+          pendingSingleDevice: null,
+          isAwaitingDeviceSelection: false,
+        );
+      }
     }
   }
 
@@ -599,7 +614,7 @@ class ControllerConnectionFlowController
         return;
       case BleConnectionState.disconnecting:
         state = state.copyWith(
-          connectionStatus: DeviceConnectionStatus.connecting,
+          connectionStatus: DeviceConnectionStatus.disconnecting,
         );
         return;
     }

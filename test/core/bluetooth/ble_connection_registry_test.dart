@@ -134,6 +134,48 @@ void main() {
       expect(fixture.managers.first.disconnectCalls, 1);
     });
 
+    test(
+      'user-disconnect-publishes-disconnecting-before-entry-is-removed',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final connected =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(),
+                )
+                as BleConnectionSucceeded;
+        final manager = fixture.managers.single..blockDisconnect();
+        final target = BleDeviceOutputTarget(
+          logicalDeviceId: connected.logicalDeviceId!,
+          connectionSessionId: connected.sessionId,
+        );
+
+        final disconnect = fixture.registry.requestDisconnect(
+          connected.logicalDeviceId!,
+        );
+        await manager.disconnectStarted.timeout(const Duration(seconds: 2));
+
+        expect(
+          fixture.registry.connectionOf(connected.logicalDeviceId!)?.state,
+          BleConnectionState.disconnecting,
+        );
+        expect(
+          fixture.router.availabilityOf(target),
+          DeviceOutputAvailability.unavailable,
+        );
+
+        manager.completeDisconnect();
+        await disconnect;
+        expect(
+          fixture.registry.connectionOf(connected.logicalDeviceId!),
+          isNull,
+        );
+      },
+    );
+
     test('isolates-different-profiles', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
@@ -179,7 +221,7 @@ void main() {
         connectionSessionId: result.sessionId,
       );
 
-      manager.hasIntent = true;
+      expect(manager.hasIntent, isTrue);
       manager.emit(BleConnectionState.disconnected);
       await _flush();
       expect(
@@ -473,6 +515,8 @@ class _Manager implements BleRegistryDeviceConnectionManager {
   var connectCalls = 0;
   var disconnectCalls = 0;
   var disposeCalls = 0;
+  Completer<void>? _disconnectBlocker;
+  Completer<void>? _disconnectStarted;
   final BleDeviceSessionFailureReason? connectFailure;
 
   @override
@@ -490,9 +534,12 @@ class _Manager implements BleRegistryDeviceConnectionManager {
 
   @override
   Future<BleDeviceProfile> connectDiscoveredDevice(
-    BleDiscoveredDevice discoveredDevice,
-  ) async {
+    BleDiscoveredDevice discoveredDevice, {
+    required BleConnectionRequest request,
+  }) async {
     connectCalls++;
+    hasIntent =
+        request.reconnectPolicy == BleReconnectPolicy.whileRequestIsActive;
     final failure = connectFailure;
     if (failure != null) {
       throw BleDeviceSessionException('connect failed', reason: failure);
@@ -520,8 +567,24 @@ class _Manager implements BleRegistryDeviceConnectionManager {
   }) async {
     disconnectCalls++;
     hasIntent = false;
+    _disconnectStarted?.complete();
+    final blocker = _disconnectBlocker;
+    if (blocker != null) await blocker.future;
     _state = BleConnectionState.disconnected;
     _states.add(_state);
+  }
+
+  Future<void> get disconnectStarted =>
+      (_disconnectStarted ??= Completer<void>()).future;
+
+  void blockDisconnect() {
+    _disconnectBlocker = Completer<void>();
+    _disconnectStarted = Completer<void>();
+  }
+
+  void completeDisconnect() {
+    _disconnectBlocker?.complete();
+    _disconnectBlocker = null;
   }
 
   @override

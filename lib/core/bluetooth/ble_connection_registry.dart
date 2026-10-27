@@ -77,8 +77,9 @@ abstract interface class BleRegistryDeviceConnectionManager {
   bool get hasConnectionIntent;
 
   Future<BleDeviceProfile> connectDiscoveredDevice(
-    BleDiscoveredDevice discoveredDevice,
-  );
+    BleDiscoveredDevice discoveredDevice, {
+    required BleConnectionRequest request,
+  });
   Future<void> requestDisconnect({BleDisconnectReason reason});
   Future<void> dispose();
 }
@@ -240,6 +241,7 @@ class BleConnectionRegistry {
     try {
       final profile = await operation.manager.connectDiscoveredDevice(
         discovered,
+        request: request,
       );
       if (!_isPendingCurrent(operation)) {
         await _closePending(operation);
@@ -382,16 +384,25 @@ class BleConnectionRegistry {
     String logicalDeviceId, {
     BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
   }) async {
-    final entry = _entries.remove(logicalDeviceId);
+    final entry = _entries[logicalDeviceId];
     if (entry == null) return;
-    await entry.subscription?.cancel();
+    // Keep a terminal-transition snapshot visible until the Manager closes
+    // the physical link. Removing the entry first made Registry consumers
+    // jump from ready to absent and left connection UIs without a reliable
+    // `disconnecting` state.
+    entry.state = BleConnectionState.disconnecting;
     await _invalidateEntryOutput(entry);
-    _releaseProfileSlot(entry.profileId, logicalDeviceId);
     _publishConnections();
     try {
       await entry.manager.requestDisconnect(reason: reason);
     } finally {
-      await entry.manager.dispose();
+      if (identical(_entries[logicalDeviceId], entry)) {
+        _entries.remove(logicalDeviceId);
+        _releaseProfileSlot(entry.profileId, logicalDeviceId);
+        await entry.subscription?.cancel();
+        await entry.manager.dispose();
+        _publishConnections();
+      }
     }
   }
 
@@ -665,15 +676,16 @@ class BleConnectionManagerRegistryAdapter
 
   @override
   Future<BleDeviceProfile> connectDiscoveredDevice(
-    BleDiscoveredDevice discoveredDevice,
-  ) {
+    BleDiscoveredDevice discoveredDevice, {
+    required BleConnectionRequest request,
+  }) {
     if (_manager.activeSession != null ||
         _manager.connectionState != BleConnectionState.disconnected) {
       return Future<BleDeviceProfile>.error(
         StateError('The single-device connection manager is already active'),
       );
     }
-    return _manager.connectDiscoveredDevice(discoveredDevice);
+    return _manager.connectDiscoveredDevice(discoveredDevice, request: request);
   }
 
   @override

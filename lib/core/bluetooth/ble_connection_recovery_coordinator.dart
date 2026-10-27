@@ -29,6 +29,14 @@ class BleConnectionRecoveryCoordinator {
   var _generation = 0;
 
   bool get hasActiveRequest => _request != null;
+
+  /// Whether the retained request authorizes a new physical connection after
+  /// link loss. A request with [BleReconnectPolicy.none] is retained only for
+  /// the current successful connection; it must not keep a disconnected
+  /// Registry entry or Profile slot alive.
+  bool get hasRecoveryAuthorization =>
+      _request?.request.reconnectPolicy ==
+      BleReconnectPolicy.whileRequestIsActive;
   BleConnectionRequest? get activeRequest => _request?.request;
   BleDiscoveredDevice? get activeDevice => _request?.device;
 

@@ -190,20 +190,12 @@ class _ControllerDeviceStatusCardState
               button: true,
               label: buttonLabel,
               identifier: 'controller.connection.toggle',
-              enabled:
-                  widget.connectionStatus != DeviceConnectionStatus.connecting,
+              enabled: !_isTransitioning,
               liveRegion: true,
-              onTap:
-                  widget.connectionStatus == DeviceConnectionStatus.connecting
-                      ? null
-                      : widget.onConnectionTap,
+              onTap: _isTransitioning ? null : widget.onConnectionTap,
               child: ExcludeSemantics(
                 child: GestureDetector(
-                  onTap:
-                      widget.connectionStatus ==
-                              DeviceConnectionStatus.connecting
-                          ? null
-                          : widget.onConnectionTap,
+                  onTap: _isTransitioning ? null : widget.onConnectionTap,
                   child: Container(
                     width: 92,
                     height: 36,
@@ -213,8 +205,7 @@ class _ControllerDeviceStatusCardState
                     ),
                     alignment: Alignment.center,
                     child:
-                        widget.connectionStatus ==
-                                DeviceConnectionStatus.connecting
+                        _isTransitioning
                             ? Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
@@ -276,6 +267,15 @@ class _ControllerDeviceStatusCardState
           fit: BoxFit.contain,
         ),
       ),
+      DeviceConnectionStatus.disconnecting => _StatusConfig(
+        label: '设备正在断开',
+        icon: Image.asset(
+          ControllerAssets.connectionNo,
+          width: 12,
+          height: 12,
+          fit: BoxFit.contain,
+        ),
+      ),
       DeviceConnectionStatus.disconnected => _StatusConfig(
         label: '设备未连接',
         icon: Image.asset(
@@ -292,12 +292,13 @@ class _ControllerDeviceStatusCardState
     return switch (status) {
       DeviceConnectionStatus.disconnected => '连接',
       DeviceConnectionStatus.connecting => '连接中',
+      DeviceConnectionStatus.disconnecting => '断开中',
       DeviceConnectionStatus.connected => '断开连接',
     };
   }
 
   void _syncAnimation() {
-    if (widget.connectionStatus == DeviceConnectionStatus.connecting) {
+    if (_isTransitioning) {
       unawaited(_rotationController.repeat());
     } else {
       _rotationController
@@ -305,6 +306,10 @@ class _ControllerDeviceStatusCardState
         ..reset();
     }
   }
+
+  bool get _isTransitioning =>
+      widget.connectionStatus == DeviceConnectionStatus.connecting ||
+      widget.connectionStatus == DeviceConnectionStatus.disconnecting;
 }
 
 class _StatusConfig {
