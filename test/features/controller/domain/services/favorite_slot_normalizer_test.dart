@@ -218,20 +218,66 @@ void main() {
       }
     });
 
-    test(
-      'edit-requires-minimum-slot-resolution-when-current-slots-are-invalid',
-      () {
-        final plan = normalizer.plan(
-          _edit(
-            currentSlots: [_slot(99)],
-            change: const FavoriteSlotAddToPage(waveformId: 1, page: 0),
-          ),
-        );
+    test('edit-add-repairs-an-empty-draft-with-the-user-selected-waveform', () {
+      final plan = normalizer.plan(
+        _edit(
+          currentSlots: [_slot(99)],
+          change: const FavoriteSlotAddToPage(waveformId: 1, page: 2),
+        ),
+      );
 
+      expect(plan.outcome, FavoriteSlotPlanOutcome.applied);
+      expect(plan.slots, [_slot(1)]);
+      expect(
+        plan.discardedCandidates.single.reason,
+        FavoriteSlotDiscardReason.waveformMissing,
+      );
+    });
+
+    test('edit-does-not-repair-an-empty-draft-with-remove-or-replace', () {
+      final remove = normalizer.plan(
+        _edit(
+          currentSlots: [_slot(99)],
+          change: const FavoriteSlotRemoveAt(page: 0, index: 0),
+        ),
+      );
+      final replace = normalizer.plan(
+        _edit(
+          currentSlots: [_slot(99)],
+          change: const FavoriteSlotReplaceAt(page: 0, index: 0, waveformId: 1),
+        ),
+      );
+
+      for (final plan in [remove, replace]) {
         expect(plan.outcome, FavoriteSlotPlanOutcome.minimumSlotUnresolved);
         expect(plan.slots, isEmpty);
-      },
-    );
+      }
+    });
+
+    test('edit-does-not-repair-an-empty-draft-with-an-invalid-add', () {
+      final invalidPage = normalizer.plan(
+        _edit(
+          currentSlots: [_slot(99)],
+          change: const FavoriteSlotAddToPage(waveformId: 1, page: 3),
+        ),
+      );
+      final unavailable = normalizer.plan(
+        _edit(
+          currentSlots: [_slot(99)],
+          change: const FavoriteSlotAddToPage(waveformId: 99, page: 0),
+        ),
+      );
+
+      expect(invalidPage.outcome, FavoriteSlotPlanOutcome.editRejected);
+      expect(invalidPage.editRejection, FavoriteSlotEditRejection.invalidPage);
+      expect(invalidPage.slots, isEmpty);
+      expect(unavailable.outcome, FavoriteSlotPlanOutcome.editRejected);
+      expect(
+        unavailable.editRejection,
+        FavoriteSlotEditRejection.waveformUnavailable,
+      );
+      expect(unavailable.slots, isEmpty);
+    });
 
     test(
       'reconciliation-restores-authority-default-layout-for-an-empty-candidate',

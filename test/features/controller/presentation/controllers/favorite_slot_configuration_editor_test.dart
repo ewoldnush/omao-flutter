@@ -147,6 +147,47 @@ void main() {
       expect(current.isDirty, isFalse);
     });
 
+    test(
+      'initializes-authority-official-waveforms-with-legacy-nonzero-first-keyframe',
+      () {
+        final swing = _officialWaveform(
+          1,
+          WaveformChannel.swing,
+          keyframes: const [WaveformKeyframe(timeMs: 1000, value: 50)],
+        );
+        final vibration = _officialWaveform(
+          2,
+          WaveformChannel.vibration,
+          keyframes: const [WaveformKeyframe(timeMs: 1000, value: 50)],
+        );
+
+        editor().initialize(
+          FavoriteSlotConfigurationEditorSeed(
+            waveforms: [swing, vibration],
+            favoriteSlots: [
+              _slot(WaveformChannel.swing, swing.id),
+              _slot(WaveformChannel.vibration, vibration.id),
+            ],
+          ),
+        );
+
+        final current = state();
+        expect(current.eligibleWaveformsByChannel[WaveformChannel.swing], [
+          swing,
+        ]);
+        expect(current.eligibleWaveformsByChannel[WaveformChannel.vibration], [
+          vibration,
+        ]);
+        expect(current.planFor(WaveformChannel.swing)?.slots, [
+          _slot(WaveformChannel.swing, swing.id),
+        ]);
+        expect(current.planFor(WaveformChannel.vibration)?.slots, [
+          _slot(WaveformChannel.vibration, vibration.id),
+        ]);
+        expect(current.diagnosticsByWaveformId, isEmpty);
+      },
+    );
+
     test('add-validates-the-target-then-updates-only-the-memory-draft', () {
       editor().initialize(_seed());
 
@@ -573,6 +614,41 @@ void main() {
       );
       expect(() => editor().buildCommitRequest(), throwsA(isA<StateError>()));
     });
+
+    test('add-repairs-an-unresolved-empty-channel-and-enables-commit', () {
+      editor().initialize(
+        FavoriteSlotConfigurationEditorSeed(
+          waveforms: [
+            _waveform(1, WaveformChannel.swing),
+            _waveform(2, WaveformChannel.vibration),
+          ],
+          favoriteSlots: [_slot(WaveformChannel.swing, 1)],
+        ),
+      );
+
+      expect(
+        state().planFor(WaveformChannel.vibration)?.outcome,
+        FavoriteSlotPlanOutcome.minimumSlotUnresolved,
+      );
+      expect(
+        editor().canAddToPage(channel: WaveformChannel.vibration, page: 2),
+        isTrue,
+      );
+
+      editor().add(channel: WaveformChannel.vibration, waveformId: 2, page: 2);
+
+      expect(
+        state().planFor(WaveformChannel.vibration)?.outcome,
+        FavoriteSlotPlanOutcome.applied,
+      );
+      expect(state().planFor(WaveformChannel.vibration)?.slots, [
+        _slot(WaveformChannel.vibration, 2),
+      ]);
+      expect(editor().buildCommitRequest().plansByChannel.keys, {
+        WaveformChannel.swing,
+        WaveformChannel.vibration,
+      });
+    });
   });
 }
 
@@ -604,6 +680,21 @@ Waveform _waveform(
   channel: channel,
   kind: WaveformKind.custom,
   isBuiltIn: false,
+  keyframes: keyframes,
+);
+
+Waveform _officialWaveform(
+  int id,
+  WaveformChannel channel, {
+  required List<WaveformKeyframe> keyframes,
+}) => Waveform(
+  id: id,
+  waveformKey: 'official:$id',
+  officialKey: 'official.$id',
+  name: 'official-$id',
+  channel: channel,
+  kind: WaveformKind.official,
+  isBuiltIn: true,
   keyframes: keyframes,
 );
 

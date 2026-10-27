@@ -379,7 +379,13 @@ class FavoriteSlotConfigurationEditor
       _contentValidator.validate(
         WaveformContentValidationRequest(
           candidate: waveform,
-          context: WaveformContentValidationContext.persistedAudit,
+          // Official catalog entries use the Authority timing contract, which
+          // permits legacy non-zero first keyframes. Custom rows retain the
+          // stricter persisted user-data audit shape.
+          context:
+              waveform.effectiveKind == WaveformKind.official
+                  ? WaveformContentValidationContext.authorityCandidate
+                  : WaveformContentValidationContext.persistedAudit,
           expectedKind: waveform.effectiveKind,
         ),
       );

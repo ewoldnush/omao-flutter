@@ -508,7 +508,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       final content = contentValidator.validate(
         WaveformContentValidationRequest(
           candidate: waveform,
-          context: WaveformContentValidationContext.persistedAudit,
+          context: _favoriteSlotContentValidationContextFor(waveform),
           expectedKind: waveform.effectiveKind,
         ),
       );
@@ -537,7 +537,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       final content = contentValidator.validate(
         WaveformContentValidationRequest(
           candidate: candidate,
-          context: WaveformContentValidationContext.persistedAudit,
+          context: _favoriteSlotContentValidationContextFor(candidate),
           expectedKind: candidate.effectiveKind,
         ),
       );
@@ -865,7 +865,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       final validation = contentValidator.validate(
         WaveformContentValidationRequest(
           candidate: waveform,
-          context: WaveformContentValidationContext.persistedAudit,
+          context: _favoriteSlotContentValidationContextFor(waveform),
           expectedKind: waveform.effectiveKind,
         ),
       );
@@ -2052,6 +2052,13 @@ class ControllerRepositoryImpl implements ControllerRepository {
     final requestedKey = waveform.waveformKey.trim();
     return requestedKey.isEmpty ? _newCustomWaveformKey() : requestedKey;
   }
+
+  WaveformContentValidationContext _favoriteSlotContentValidationContextFor(
+    Waveform waveform,
+  ) =>
+      waveform.effectiveKind == WaveformKind.official
+          ? WaveformContentValidationContext.authorityCandidate
+          : WaveformContentValidationContext.persistedAudit;
 
   List<Waveform> _mapValidWaveforms(Iterable<WaveformWithKeyframes> rows) =>
       rows.map(_toWaveformDomainIfValid).nonNulls.toList();
