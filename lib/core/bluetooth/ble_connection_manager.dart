@@ -174,6 +174,7 @@ class BleConnectionManager
   BleDevice? _currentDevice;
   BleDevice? _lastKnownDevice;
   String? _deviceSerialNumber;
+  _RecoveryDeviceIdentity? _recoveryIdentity;
   Map<String, dynamic> _lastDeviceInfo = <String, dynamic>{};
 
   Stream<BleConnectionState> get connectionStateStream =>
@@ -406,6 +407,20 @@ class BleConnectionManager
       if (!identical(_deviceSession, session)) {
         throw StateError('The device session was replaced while connecting');
       }
+      final identity = await _resolveRecoveryIdentity(
+        session: session,
+        profile: profile,
+        device: discoveredDevice.device,
+      );
+      final expectedIdentity = _recoveryIdentity;
+      if (isRecovery &&
+          (expectedIdentity == null || identity != expectedIdentity)) {
+        throw const BleDeviceSessionException(
+          'Recovered candidate does not match the previously confirmed device',
+          reason: BleDeviceSessionFailureReason.identityMismatch,
+        );
+      }
+      _recoveryIdentity = identity;
       _activeProfile = profile;
       _currentDevice = discoveredDevice.device.copyWith(isConnected: true);
       _lastKnownDevice = _currentDevice;
@@ -502,6 +517,7 @@ class BleConnectionManager
     // authorization here would leave Registry holding this Profile slot even
     // though UI correctly shows the device as disconnected.
     _recoveryCoordinator.revokeRequest();
+    _recoveryIdentity = null;
     _transition(BleConnectionState.degraded, reason: 'recoveryExhausted');
     _transition(BleConnectionState.disconnected, reason: 'recoveryExhausted');
   }
@@ -509,9 +525,18 @@ class BleConnectionManager
   Future<bool> _recoverDiscoveredDevice(BleDiscoveredDevice discovered) async {
     final requestGeneration = _profileRequestGeneration;
     try {
+      final recoveryCandidate = await _findRecoveryCandidate(discovered);
+      if (recoveryCandidate == null ||
+          requestGeneration != _profileRequestGeneration) {
+        AppLogger().info(
+          '$_tag: recovery scan did not find platform device '
+          '${discovered.device.id}',
+        );
+        return false;
+      }
       return await _runSupervisor(() async {
         await _connectDiscoveredDeviceLocked(
-          discovered,
+          recoveryCandidate,
           isRecovery: true,
           requestGeneration: requestGeneration,
         );
@@ -522,6 +547,78 @@ class BleConnectionManager
         '$_tag: Profile-session recovery attempt failed: $error',
       );
       return false;
+    }
+  }
+
+  /// Scans again after link loss instead of reconnecting a cached platform
+  /// object. A matching platform id only selects a candidate in this app
+  /// runtime; the Profile identity strategy is checked after GATT connects.
+  Future<BleDiscoveredDevice?> _findRecoveryCandidate(
+    BleDiscoveredDevice expected,
+  ) async {
+    try {
+      await for (final devices in _discoveryService.discover(
+        const BleScanRequest(),
+      )) {
+        for (final candidate in devices) {
+          if (candidate.device.id == expected.device.id) return candidate;
+        }
+      }
+    } catch (error) {
+      AppLogger().warning('$_tag: recovery scan failed: $error');
+    }
+    return null;
+  }
+
+  Future<_RecoveryDeviceIdentity> _resolveRecoveryIdentity({
+    required BleDeviceSession session,
+    required BleDeviceProfile profile,
+    required BleDevice device,
+  }) async {
+    switch (profile.configuration.recoveryIdentityStrategy) {
+      case BleRecoveryIdentityStrategy.platformDeviceId:
+        return _RecoveryDeviceIdentity.platformDeviceId(
+          profileId: profile.id,
+          deviceId: device.id,
+        );
+      case BleRecoveryIdentityStrategy.serialNumber:
+        final definition = profile.configuration.characteristicFor(
+          BleCharacteristicRole.serialNumber,
+        );
+        final gatt = session.gattSession;
+        if (definition?.serviceUuid == null || gatt == null) {
+          throw const BleDeviceSessionException(
+            'Serial-number identity is unavailable',
+            reason: BleDeviceSessionFailureReason.identityReadFailed,
+          );
+        }
+        try {
+          final value = await gatt.read(
+            BleGattCharacteristicRef(
+              serviceUuid: definition!.serviceUuid!,
+              characteristicUuid: definition.characteristicUuid,
+            ),
+          );
+          final serial = String.fromCharCodes(value).trim();
+          if (serial.isEmpty) {
+            throw const BleDeviceSessionException(
+              'Serial-number identity is empty',
+              reason: BleDeviceSessionFailureReason.identityMismatch,
+            );
+          }
+          _deviceSerialNumber = serial;
+          return _RecoveryDeviceIdentity.serialNumber(
+            profileId: profile.id,
+            serialNumber: serial,
+          );
+        } on BleDeviceSessionException {
+          rethrow;
+        } catch (_) {
+          throw const BleDeviceSessionException(
+            'Could not read serial-number identity',
+            reason: BleDeviceSessionFailureReason.identityReadFailed,
+          );
+        }
     }
   }
 
@@ -619,6 +716,7 @@ class BleConnectionManager
         reason == BleDisconnectReason.dispose) {
       _profileRequestGeneration++;
       _recoveryCoordinator.revokeRequest();
+      _recoveryIdentity = null;
     }
     _connectionGeneration++;
     _gattQueue.cancelPending();
@@ -901,6 +999,48 @@ class BleConnectionManager
       BleConnectionState.disconnecting => false,
     };
   }
+}
+
+/// Session-scoped proof retained only while an authorized recovery request is
+/// alive. It deliberately never becomes a persisted device record.
+class _RecoveryDeviceIdentity {
+  const _RecoveryDeviceIdentity._({
+    required this.profileId,
+    required this.kind,
+    required this.value,
+  });
+
+  factory _RecoveryDeviceIdentity.platformDeviceId({
+    required String profileId,
+    required String deviceId,
+  }) => _RecoveryDeviceIdentity._(
+    profileId: profileId,
+    kind: BleRecoveryIdentityStrategy.platformDeviceId,
+    value: deviceId,
+  );
+
+  factory _RecoveryDeviceIdentity.serialNumber({
+    required String profileId,
+    required String serialNumber,
+  }) => _RecoveryDeviceIdentity._(
+    profileId: profileId,
+    kind: BleRecoveryIdentityStrategy.serialNumber,
+    value: serialNumber,
+  );
+
+  final String profileId;
+  final BleRecoveryIdentityStrategy kind;
+  final String value;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _RecoveryDeviceIdentity &&
+      other.profileId == profileId &&
+      other.kind == kind &&
+      other.value == value;
+
+  @override
+  int get hashCode => Object.hash(profileId, kind, value);
 }
 
 @Riverpod(keepAlive: true)

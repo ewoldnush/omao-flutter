@@ -130,6 +130,24 @@ enum BleCharacteristicRole {
 
 enum BleGattAccess { read, notify, write }
 
+/// The fact used to decide whether a newly connected peripheral is the same
+/// physical device as a previously confirmed session.
+///
+/// This is intentionally profile metadata. A platform device id is useful for
+/// locating a scan candidate in one app runtime, while devices that expose a
+/// stable serial number can require the stronger GATT proof after connecting.
+enum BleRecoveryIdentityStrategy {
+  /// The platform address/peer identifier is the product-approved identity.
+  ///
+  /// OMAO-ONE currently uses this strategy for in-memory recovery. Its
+  /// persistent device-record policy may additionally use an advertised MAC.
+  platformDeviceId,
+
+  /// The non-empty Device Information serial-number characteristic (`2A25`)
+  /// is the physical-device identity.
+  serialNumber,
+}
+
 /// GATT location and available operations for one semantic [role].
 ///
 /// A missing [serviceUuid] deliberately means the characteristic is matched by
@@ -181,6 +199,8 @@ class BleDeviceProfileConfig {
     Map<BleCharacteristicRole, BleCharacteristicDefinition> characteristics =
         const {},
     BleDeviceMatchRule? matchRule,
+    BleRecoveryIdentityStrategy recoveryIdentityStrategy =
+        BleRecoveryIdentityStrategy.platformDeviceId,
   }) {
     final resolvedCharacteristics =
         <BleCharacteristicRole, BleCharacteristicDefinition>{
@@ -240,12 +260,26 @@ class BleDeviceProfileConfig {
         'signalWrite must declare its service UUID and write access',
       );
     }
+    if (recoveryIdentityStrategy == BleRecoveryIdentityStrategy.serialNumber) {
+      final serial =
+          resolvedCharacteristics[BleCharacteristicRole.serialNumber];
+      if (serial == null ||
+          serial.serviceUuid == null ||
+          !serial.supports(BleGattAccess.read)) {
+        throw ArgumentError.value(
+          characteristics,
+          'characteristics',
+          'serialNumber identity requires a readable serialNumber characteristic',
+        );
+      }
+    }
 
     return BleDeviceProfileConfig._(
       id: id,
       modelName: modelName,
       characteristics: Map.unmodifiable(resolvedCharacteristics),
       matchRule: matchRule ?? BleDeviceMatchRule(),
+      recoveryIdentityStrategy: recoveryIdentityStrategy,
     );
   }
 
@@ -254,6 +288,7 @@ class BleDeviceProfileConfig {
     required this.modelName,
     required this.characteristics,
     required this.matchRule,
+    required this.recoveryIdentityStrategy,
   });
 
   /// Stable protocol/model identifier, not a user-visible device name.
@@ -265,6 +300,12 @@ class BleDeviceProfileConfig {
   /// All known GATT characteristics, keyed by their BLE semantic role.
   final Map<BleCharacteristicRole, BleCharacteristicDefinition> characteristics;
   final BleDeviceMatchRule matchRule;
+
+  /// Profile-approved proof used only by automatic recovery after link loss.
+  ///
+  /// This is not the future persistent `deviceIdentityStrategy` used by
+  /// device records; that policy may additionally use advertisement facts.
+  final BleRecoveryIdentityStrategy recoveryIdentityStrategy;
 
   BleCharacteristicDefinition? characteristicFor(BleCharacteristicRole role) =>
       characteristics[role];

@@ -39,6 +39,7 @@ class OmaoMioBleProfileConfiguration {
   static final profile = BleDeviceProfileConfig(
     id: profileId,
     modelName: 'OMAO-MIO',
+    recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
     characteristics: {
       BleCharacteristicRole.modelIdentity: BleCharacteristicDefinition(
         serviceUuid: deviceInformationServiceUuid,

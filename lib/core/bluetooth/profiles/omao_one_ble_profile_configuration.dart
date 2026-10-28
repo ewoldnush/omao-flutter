@@ -39,6 +39,7 @@ class OmaoOneBleProfileConfiguration {
   static final profile = BleDeviceProfileConfig(
     id: profileId,
     modelName: 'OMAO Legacy Dual Motor',
+    recoveryIdentityStrategy: BleRecoveryIdentityStrategy.platformDeviceId,
     characteristics: {
       BleCharacteristicRole.modelIdentity: BleCharacteristicDefinition(
         serviceUuid: deviceInformationServiceUuid,
