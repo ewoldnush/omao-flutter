@@ -870,6 +870,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.waveform-playback.reports-activity-changes-to-listeners` | 有效登记与停止活动必须通知监听者；无变化的 source 清理不产生伪刷新。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.disposed-registry-rejects-new-work` | 服务销毁后拒绝播放登记和 lease 请求，不抛出或复活旧会话状态。 | Application service | ✅ | 同上 |
 | `controller.waveform-player.registers-and-clears-actual-preset-output` | 预设播放器更新双频道强度时必须登记各自 waveform identity；频道归零仅清除该频道，停止时清除全部预设来源活动。 | Application service + Registry + fake BLE | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
+| `controller.waveform-player.requires-output-lease-for-device-output` | 未绑定 output lease 的控制器播放器可以维护本地播放状态，但绝不能向 BLE 写出波形包；所有真实输出必须由仲裁器授权的 lease 触发。 | Application service + fake BLE | ✅ | 同上 |
 
 <br>
 

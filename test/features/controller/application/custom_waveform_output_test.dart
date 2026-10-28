@@ -8,7 +8,6 @@ import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_playback_registry.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
@@ -23,9 +22,9 @@ const _fixturePath =
 void main() {
   test(
     'controller.waveform-player.registers-and-clears-actual-preset-output',
-    () {
+    () async {
       final registry = WaveformPlaybackRegistry();
-      final harness = _OutputHarness(playbackRegistry: registry);
+      final harness = await _OutputHarness.create(playbackRegistry: registry);
       const swing = Waveform(
         id: 71,
         waveformKey: 'custom:swing-active',
@@ -79,6 +78,39 @@ void main() {
     },
   );
 
+  testWidgets(
+    'controller.waveform-player.requires-output-lease-for-device-output',
+    (tester) async {
+      final manager = _RecordingBleConnectionManager();
+      final arbitrator = BleSignalArbitrator(
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
+        manager,
+      );
+      final player = WaveformPlayerService(arbitrator);
+
+      arbitrator.activateSessionOutput();
+      player.update(
+        swingWaveform: const Waveform(
+          id: 73,
+          waveformKey: 'custom:unleased',
+          name: '未授权输出',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
+        ),
+        vibrationWaveform: null,
+        swingIntensity: 100,
+        vibrationIntensity: 0,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(manager.payloads, isEmpty);
+      player.dispose();
+      arbitrator.dispose();
+    },
+  );
+
   testWidgets('controller.waveform.custom.output-matches-baseline', (
     tester,
   ) async {
@@ -117,7 +149,7 @@ void main() {
     final waveform = await repository.getWaveformById(id);
     expect(waveform, isNotNull);
 
-    final harness = _OutputHarness();
+    final harness = await _OutputHarness.create();
     harness.player.update(
       swingWaveform: null,
       vibrationWaveform: waveform,
@@ -140,18 +172,29 @@ void main() {
 }
 
 class _OutputHarness {
-  _OutputHarness({WaveformPlaybackRegistry? playbackRegistry}) {
+  _OutputHarness._({WaveformPlaybackRegistry? playbackRegistry}) {
     manager = _RecordingBleConnectionManager();
     arbitrator = BleSignalArbitrator(
       BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
     arbitrator.activateSessionOutput();
-    arbitrator.authorizeSource(SignalSource.preset);
     player = WaveformPlayerService(
       arbitrator,
       playbackRegistry: playbackRegistry,
     );
+  }
+
+  static Future<_OutputHarness> create({
+    WaveformPlaybackRegistry? playbackRegistry,
+  }) async {
+    final harness = _OutputHarness._(playbackRegistry: playbackRegistry);
+    final acquired = await harness.arbitrator.acquire(
+      const BleOutputOwner('preset'),
+      exclusive: false,
+    );
+    harness.player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
+    return harness;
   }
 
   late final _RecordingBleConnectionManager manager;
@@ -169,7 +212,6 @@ class _OutputHarness {
 class _RecordingBleConnectionManager extends BleConnectionManager {
   _RecordingBleConnectionManager();
   final List<String> payloads = [];
-  var _discardInitialAuthorizationStop = true;
 
   @override
   bool get isConnected => true;
@@ -185,10 +227,6 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async {
-    if (_discardInitialAuthorizationStop) {
-      _discardInitialAuthorizationStop = false;
-      return true;
-    }
     payloads.add(
       output.payload
           .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())

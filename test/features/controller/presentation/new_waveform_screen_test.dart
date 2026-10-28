@@ -9,7 +9,6 @@ import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/theme/app_colors.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
@@ -1115,11 +1114,14 @@ void main() {
       BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
       manager,
     );
-    manager.discardNextPayload = true;
     // This fixture represents an authenticated user controlling a waveform.
     arbitrator.activateSessionOutput();
-    arbitrator.authorizeSource(SignalSource.preset);
     final player = WaveformPlayerService(arbitrator);
+    final acquired = await arbitrator.acquire(
+      const BleOutputOwner('preset'),
+      exclusive: false,
+    );
+    player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
     player.update(
       swingWaveform: saved,
       vibrationWaveform: null,
@@ -1391,7 +1393,6 @@ Color? _textColor(WidgetTester tester, String text) =>
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   final List<String> payloads = [];
-  var discardNextPayload = false;
 
   @override
   bool get isConnected => true;
@@ -1407,10 +1408,6 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async {
-    if (discardNextPayload) {
-      discardNextPayload = false;
-      return true;
-    }
     payloads.add(
       output.payload
           .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())

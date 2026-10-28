@@ -336,14 +336,13 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.collection.sort-orders-items` | 改变排序方式后音声/合集返回预期顺序，排序条件不退化为插入顺序 | Provider/Repository | ✅ | `test/features/resonance/application/sort_test.dart` |
 | `resonance.playlist.update-keeps-order` | 播放列表增删和重排后内存顺序与当前项一致；播放列表不承担持久化职责 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
 | `resonance.subtitle.translation-toggles-state` | 字幕翻译/跟随开关改变 Provider 状态，并对相关 UI 显示生效 | Provider/Widget | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` |
-| `resonance.signal.sync-writes-payload` | 音频进度、信号文件和强度换算为预期 BLE payload，停止时释放信号源 | Service + fake BLE | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
+| `resonance.signal.sync-writes-payload` | 音频进度、信号文件和强度换算为预期 BLE payload；服务停止时经 output lease 写出双零空闲帧 | Service + fake BLE | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
+| `resonance.signal.pause-with-output-lease-writes-idle-and-resumes` | 共鸣音频暂停时，即使同步服务持有 output lease 也必须发送双零空闲帧；恢复播放后仍可沿同一 lease 继续按时间线发送非零信号 | Service + fake BLE | ✅ | 同上 |
 
 真实音频播放、系统媒体控制、系统选择器、视频转码为 ⏸️。
 
 
 <br>
 <br>
-
-
 
 

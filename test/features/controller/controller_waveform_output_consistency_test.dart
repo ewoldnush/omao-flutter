@@ -10,7 +10,6 @@ import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/data/controller_debug_waveform_presets.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
@@ -97,7 +96,7 @@ void main() {
       final traces = expectedPreset['traces'] as Map<String, dynamic>;
 
       for (final strength in strengths) {
-        final harness = _OutputHarness();
+        final harness = await _OutputHarness.create();
         harness.start(
           swingWaveform:
               waveform.channel == WaveformChannel.swing ? waveform : null,
@@ -152,7 +151,7 @@ void main() {
     for (final expected in combinedCases) {
       final swingName = expected['swingWaveform'] as String;
       final vibrationName = expected['vibrationWaveform'] as String;
-      final harness = _OutputHarness();
+      final harness = await _OutputHarness.create();
       harness.start(
         swingWaveform: waveformsByIdentity['swing/$swingName'],
         vibrationWaveform: waveformsByIdentity['vibration/$vibrationName'],
@@ -179,7 +178,7 @@ void main() {
 
   testWidgets('controller.waves.consistency.04', (tester) async {
     final waveform = currentPresets.first;
-    final harness = _OutputHarness();
+    final harness = await _OutputHarness.create();
     harness.start(
       swingWaveform: waveform,
       vibrationWaveform: null,
@@ -223,7 +222,7 @@ Future<List<String>> _recordTimedWrites({
 }
 
 class _OutputHarness {
-  _OutputHarness()
+  _OutputHarness._()
     : manager = _RecordingBleConnectionManager(),
       protocol = BleDeviceProtocol() {
     sender = BleSignalSender.forProfile(
@@ -233,8 +232,17 @@ class _OutputHarness {
     arbitrator = BleSignalArbitrator(sender, manager);
     // Payload baselines describe normal output from an authenticated session.
     arbitrator.activateSessionOutput();
-    arbitrator.authorizeSource(SignalSource.preset);
     player = WaveformPlayerService(arbitrator);
+  }
+
+  static Future<_OutputHarness> create() async {
+    final harness = _OutputHarness._();
+    final acquired = await harness.arbitrator.acquire(
+      const BleOutputOwner('preset'),
+      exclusive: false,
+    );
+    harness.player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
+    return harness;
   }
 
   final _RecordingBleConnectionManager manager;
@@ -270,7 +278,6 @@ class _OutputHarness {
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   final List<String> payloads = [];
-  var _discardInitialAuthorizationStop = true;
 
   @override
   bool get isConnected => true;
@@ -286,10 +293,6 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async {
-    if (_discardInitialAuthorizationStop) {
-      _discardInitialAuthorizationStop = false;
-      return true;
-    }
     payloads.add(
       output.payload
           .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())
