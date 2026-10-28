@@ -2223,6 +2223,44 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
   );
 
   test(
+    'controller.favorite-slot.commit-accepts-unchanged-bundled-official-slots',
+    () async {
+      await repository.initializeOfficialCatalog();
+      final swingSlots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+      final vibrationSlots = await repository.getFavoriteSlotsByChannel(
+        WaveformChannel.vibration,
+      );
+
+      final result = await repository.commitFavoriteSlotConfiguration(
+        FavoriteSlotConfigurationCommitRequest(
+          plansByChannel: {
+            WaveformChannel.swing: _appliedFavoriteSlotPlan(
+              WaveformChannel.swing,
+              swingSlots,
+            ),
+            WaveformChannel.vibration: _appliedFavoriteSlotPlan(
+              WaveformChannel.vibration,
+              vibrationSlots,
+            ),
+          },
+        ),
+      );
+
+      expect(result.changedChannels, isEmpty);
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        swingSlots,
+      );
+      expect(
+        await repository.getFavoriteSlotsByChannel(WaveformChannel.vibration),
+        vibrationSlots,
+      );
+    },
+  );
+
+  test(
     'controller.favorite-slot.commit-final-validation-failure-rolls-back-all-channels',
     () async {
       final originalSwingId = await repository.saveWaveform(

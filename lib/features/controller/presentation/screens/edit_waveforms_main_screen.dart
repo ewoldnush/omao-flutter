@@ -467,23 +467,32 @@ class _EditWaveformsMainScreenState
       return;
     }
 
+    final draft = ref.read(favoriteSlotConfigurationEditorProvider);
+    final editor = ref.read(favoriteSlotConfigurationEditorProvider.notifier);
+    late FavoriteSlotConfigurationCommitRequest request;
+    try {
+      request = editor.buildCommitRequest();
+    } on StateError {
+      if (!mounted) return;
+      final hasUnresolvedChannel = draft.plansByChannel.values.any(
+        (plan) => plan.outcome == FavoriteSlotPlanOutcome.minimumSlotUnresolved,
+      );
+      OmaoToast.show(
+        context,
+        hasUnresolvedChannel ? '请至少添加一个可用波形后再保存' : '当前常用波形配置不可保存，请检查后重试',
+        isSuccess: false,
+      );
+      return;
+    }
+
     setState(() {
       _isSaving = true;
     });
 
     try {
-      final draft = ref.read(favoriteSlotConfigurationEditorProvider);
       final mutation = await ref
           .read(waveformMutationCoordinatorProvider)
-          .commitFavoriteSlotConfiguration(
-            FavoriteSlotConfigurationCommitRequest(
-              plansByChannel: {
-                for (final entry in draft.plansByChannel.entries)
-                  if (entry.value.outcome == FavoriteSlotPlanOutcome.applied)
-                    entry.key: entry.value,
-              },
-            ),
-          );
+          .commitFavoriteSlotConfiguration(request);
 
       if (mutation case WaveformMutationFailed(:final error)) {
         throw error;

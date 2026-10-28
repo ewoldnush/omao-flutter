@@ -23,6 +23,7 @@
 | `controller.favorite-slot.replace-channel-rejects-cross-channel-plan-without-writing` | Repository 交给共享执行器的计划若含目标频道之外的槽位，必须在写入前拒绝，原频道布局保持不变。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.commit-persists-changed-plans-and-durable-outbox` | 编辑保存入口在同一事务内提交双频道最终计划、槽位快照、递增 revision 与 durable outbox；提交返回后两频道均可立即读取。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.commit-no-logical-change-does-not-increment-revision-or-requeue` | 提交与数据库逻辑布局相同的计划不得重写槽位、递增 revision 或创建新的 outbox。 | Repository + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.commit-accepts-unchanged-bundled-official-slots` | bundled Authority 的官方默认槽位原样提交时，事务必须按官方 Authority 内容规则复核；不得因历史官方关键帧首点非零而误判为不可引用。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.commit-final-validation-failure-rolls-back-all-channels` | 双频道提交中任一频道最终复核失败时，另一频道的槽位和两边同步状态都不得留下部分提交。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.commit-rechecks-waveform-content-inside-transaction` | 打开编辑页后目标波形的关键帧被删坏时，保存事务必须重新执行内容校验，拒绝引用该波形且保留原槽位/同步状态。 | Repository + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.commit-clears-only-changed-channel-remote-pending` | 本地保存成功时只清除发生逻辑变更频道的远端 pending；另一频道的 deferred remote snapshot 必须完整保留。 | Repository + 内存 Drift | ✅ | 同上 |
@@ -44,6 +45,7 @@
 | `controller.favorite-slot.replace-channels.rolls-back-on-second-channel-failure` | 双频道替换事务中，若震动频道写入失败，已开始替换的摇摆频道也必须回滚；两个频道原槽位均保持完整，不能留下半保存状态。 | Repository + 内存 Drift + SQLite failure trigger | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 | `controller.favorite-slot.save-both-channels.enqueues-and-uploads-each-latest-snapshot` | 双标签页保存成功后，摇摆、震动都必须各自产生最新 revision/outbox，并分别向对应保存接口发送包含该频道最新槽位的 payload；任一 POST 失败仅保留该频道的 outbox。 | Widget + recording fake API + 内存 Drift | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.save-unchanged.does-not-upload-or-requeue` | 用户直接保存未修改草稿时，不得重写槽位、创建 outbox 或发起远端 POST。 | Widget + recording fake API + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot.save-unchanged-bundled-official-layout-succeeds` | 初始化后的 bundled 官方默认双频道布局不作任何修改直接保存时，页面必须成功完成真实 Repository 事务；官方波形不得被最终复核误判为不可引用。 | Widget + Repository + 内存 Drift + fake API | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-original-config.swing` | 摇摆与震动配置页取消后，数据库槽位保持修改前的波形、页码与位置 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-original-config.vibration` | 摇摆与震动配置页取消后，数据库槽位保持修改前的波形、页码与位置 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot.cancel-keeps-custom-waveform-create-and-edit.swing` | 摇摆与震动配置页取消时只丢弃槽位草稿，不回滚其中完成的自定义波形新建或编辑 | Widget + 内存 Drift | ✅ | 同上 |
@@ -76,6 +78,7 @@
 | `controller.favorite-slot-editor.ignores-edit-commands-before-initialization` | 页面数据尚未建立草稿时，添加、删除、替换、刷新命令不得创建半成品草稿或拒绝提示。 | Presentation state / Riverpod | ✅ | 同上 |
 | `controller.favorite-slot-editor.freezes-seed-input-and-published-state-collections` | Seed 必须复制输入集合；发布给 Widget 的计划、候选和失效引用集合均不可由调用方改写。 | Presentation state / pure unit | ✅ | 同上 |
 | `controller.favorite-slot-editor.initializes-normalized-drafts-and-filters-invalid-candidates` | Seed 初始化必须按频道建立候选和规整草稿；内容非法波形不得进入候选或槽位，并保留内容诊断。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.initializes-authority-official-waveforms-with-legacy-nonzero-first-keyframe` | Authority 官方波形允许历史的非零首关键帧；进入常用配置编辑页后仍必须进入候选集合并保留其默认槽位，不能套用 custom 的持久化审计规则而被整体过滤。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.favorite-slot-editor.add-validates-the-target-then-updates-only-the-memory-draft` | 添加有效波形先经过内容校验，再仅更新目标频道内存草稿；另一频道保持不变。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.favorite-slot-editor.can-add-to-page-probes-the-normalizer-without-mutating-the-draft` | 候选区启用状态必须由 Editor 试算 Normalizer：未初始化、满页、无未配置候选或非法页不可添加，空页可添加，且试算不得改变草稿。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.favorite-slot-editor.add-rejects-content-invalid-waveform-without-changing-draft` | 添加内容非法波形必须保留草稿并发布内容校验拒绝结果。 | Presentation state + Domain rules | ✅ | 同上 |
@@ -93,7 +96,10 @@
 | `controller.favorite-slot-editor.refresh-candidates-keeps-a-dirty-draft-and-marks-lost-references` | 刷新候选时不得覆盖未保存草稿；已不可引用的草稿波形必须标记，且禁止构建提交请求。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.favorite-slot-editor.restoring-the-baseline-makes-the-draft-clean-and-builds-a-request` | 编辑回到基线后 `isDirty` 必须复位，提交请求只暴露不可变的双频道槽位计划。 | Presentation state / pure unit | ✅ | 同上 |
 | `controller.favorite-slot-editor.build-request-rejects-uninitialized-and-unresolved-drafts` | 未初始化，或任一频道无法满足最少一格规则时，Editor 不得生成可提交请求。 | Presentation state + Domain rules | ✅ | 同上 |
+| `controller.favorite-slot-editor.add-repairs-an-unresolved-empty-channel-and-enables-commit` | 初始化后频道可处于 `minimumSlotUnresolved`；用户添加一个合法同频道候选必须在该次 Add 指定页的第 0 格恢复草稿为 `applied`，随后可建立完整双频道提交请求。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.favorite-slot-editor.page-entry.excludes-content-invalid-candidate` | 编辑页读取波形与槽位后必须经 Editor 建立候选；内容异常波形不得展示为可添加预设，健康波形及其初始槽位正常显示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
+| `controller.favorite-slot-editor.empty-channel-add-repairs-draft-and-saves-complete-request` | 一个频道初始化为 `minimumSlotUnresolved` 时，用户在当前页添加合法候选必须恢复该页第 0 格，并与另一频道共同作为完整请求原子保存。 | Widget + Riverpod + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-editor.unresolved-channel-save-keeps-draft-and-does-not-commit` | 任一频道未补齐时，即使另一频道已有未保存编辑，保存也必须由 Editor 拒绝；页面提示、保留草稿和路由，且不得提交另一频道的半份请求。 | Widget + Riverpod + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot-editor.page-removal-rejection-keeps-draft-and-storage` | 页面删除唯一常用槽位必须由 Editor/Normalizer 拒绝，显示最少一格提示；草稿与用户库均不得改变，即使随后点击保存。 | Widget + Riverpod + 内存 Drift | ✅ | 同上 |
 | `controller.favorite-slot-editor.read-refresh.reseeds-clean-page-from-committed-data` | 常用配置页保持打开且草稿未修改时，外部事务提交并发布 `ControllerConfigurationReadRefresh` 后，页面必须重新读取波形和槽位，以新的已提交布局及候选集合重建 Editor；不得继续展示旧数据。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot-editor.read-refresh.preserves-dirty-draft-and-marks-lost-reference` | 常用配置页存在未保存草稿时，外部提交删除或失效草稿引用波形并发布读取刷新；页面不得覆盖草稿，必须在 Editor 状态标记失效引用并禁止构建提交请求。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | 同上 |
@@ -125,6 +131,8 @@
 | `controller.waveform.custom.empty-name-does-not-save` | 编辑页名称仅为空白字符时，点击保存不得写入数据库且留在当前页面 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
 | `controller.waveform.custom.edit-restores-four-pages-and-preserves-timeline` | 编辑已有 32 秒波形时，四页关键帧均正确恢复；不修改直接保存后时长和完整时间轴保持不变 | Widget + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.custom.duplicate-name-save-shows-feedback-and-does-not-save` | 保存同频道重复名称时，显示错误提示、不写入且留在当前页 | Widget + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.custom.vibration-create-ignores-swing-peers` | 震动新建页读取到包含摇摆波形的全量 Provider 数据时，只以震动同频道集合进行校验；任意未重名的震动名称均可保存，不得误提示名称重复。 | Widget + Provider + 内存 Drift | ✅ | 同上 |
+| `controller.waveform.custom.collection-error-is-not-reported-as-duplicate-name` | 当前频道 custom 数量达到上限等非重名集合错误时，保存提示必须说明配置无效，不得误报“名称已存在”。 | Widget + Provider + 内存 Drift | ✅ | 同上 |
 | `controller.custom-waveform-editor.create-initializes-independent-valid-draft` | 新建 Editor 复制 Seed、组装 8 秒 custom 候选并完成内容/集合即时校验；调用方后续不能修改其草稿。 | Presentation state / Riverpod | ✅ | `test/features/controller/presentation/controllers/custom_waveform_editor_test.dart` |
 | `controller.custom-waveform-editor.commands-compact-enabled-page-timeline` | 修改强度、启停分页后只更新内存草稿；候选关键帧按已启用页连续重排并按阈值归一化。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.custom-waveform-editor.rejections-and-operation-state-block-save` | 空名、同频道重名、无法映射的历史关键帧和保存中状态都必须使 `canSave=false`；第一页不能停用，停用页不能被重置。 | Presentation state + Domain rules | ✅ | 同上 |
@@ -138,6 +146,7 @@
 | `controller.custom-waveform-editor.rejects-mixed-channel-collection` | 错误传入另一频道的已内容合格波形时，必须透传集合校验的 `mixedChannelInput` 并阻止保存，不能静默过滤。 | Presentation state + Domain rules | ✅ | 同上 |
 | `controller.custom-waveform-editor.invalid-historical-mapping-variants-block-save` | 非整页时长、强度越界、重复时间点、超出四页范围等历史 keyframe 映射异常均须被显式标记并阻止保存。 | Presentation state / Riverpod | ✅ | 同上 |
 | `controller.custom-waveform-editor.read-refresh.revalidates-open-page-against-latest-collection` | 波形编辑页保持打开时，外部事务新增同频道同名或冲突稳定 key 波形并发布 `ControllerConfigurationReadRefresh`；页面必须将最新 `waveformsProvider` 集合回灌 Editor，立即显示冲突并禁用保存。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
+| `controller.waveform.custom.read-refresh.ignores-other-channel-peers` | 页面打开后，外部事务仅新增另一频道波形并发布读取刷新时，页面只能回灌当前频道集合；不得产生 `mixedChannelInput`、重名提示或保存禁用。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | 同上 |
 | `controller.custom-waveform-editor.read-refresh.keeps-unsaved-draft-values` | 波形编辑页已有未保存名称、分页或强度修改时，外部数据刷新只更新集合校验依据；当前草稿、当前页和 dirty 状态不得被覆盖，冲突消失后可恢复保存。 | Widget + Provider + 内存 Drift + refresh notifier | ✅ | 同上 |
 | `controller.waveform.playing.edit-save-is-blocked.swing` | 摇摆中 Registry 报告正在实际输出的既有 custom 时，草稿阶段不能改名、改点位、重置或启用新页；每次操作提示后 Editor 草稿保持原值，保存仍再次阻止写库。 | Widget + Registry + 内存 Drift | ✅ | 同上 |
 | `controller.waveform.playing.edit-save-is-blocked.vibration` | 同上，覆盖震动频道的草稿阶段即时保护与保存阶段复核。 | Widget + Registry + 内存 Drift | ✅ | 同上 |
@@ -312,22 +321,17 @@
 <br>
 <br>
 
-## 三、基础组件测试
+## 三、组件测试
 
-本节组件包含：
-- `OfficialIdentityClassifier`
-- `OfficialCatalogSnapshotValidator`
-- `OfficialCatalogAuthorityResolver`
-- `OfficialCatalogDiffPlanner`
-- `FavoriteSlotValidator`
-- `FavoriteSlotNormalizer`
-- `WaveformTableComponent`
-- `FavoriteSlotPlanApplier`
-- `WaveformConfigSnapshotComparator`
+本节按 [Controller 控制器实现文档](../implementation/Controller控制器.md) 的顶层分类组织：服务层、基础设施层和其他组件。产品流程中的组件用例仍在相应业务场景登记，并在本节标明归属。
 
 <br>
 
-### 3.1 官方预设匹配判定 `OfficialIdentityClassifier`
+### 3.3 其他组件
+
+#### 3.3.1 业务规则层
+
+##### 3.3.1.1 官方预设匹配判定 `OfficialIdentityClassifier`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -351,13 +355,7 @@
 
 <br>
 
-### 3.2 权威数据校验 `OfficialCatalogSnapshotValidator`
-
-完整、可索引的合同清单与覆盖状态见 **3.7**，不在此重复登记。
-
-<br>
-
-### 3.3 对账处理生成器 `OfficialCatalogDiffPlanner`
+##### 3.3.1.2 对账处理生成器 `OfficialCatalogDiffPlanner`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -391,7 +389,7 @@
 
 <br>
 
-### 3.4 槽位规则 `FavoriteSlotNormalizer`
+##### 3.3.1.3 槽位规则 `FavoriteSlotNormalizer`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -408,7 +406,9 @@
 | `controller.favorite-slot.plan.edit-replaces-an-existing-slot` | 指定位置替换为新的可用波形。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.edit-replacing-with-the-current-waveform-is-idempotent` | 将槽位替换为其当前波形时视为合法幂等操作，不得误判为重复引用。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.edit-rejects-invalid-replacement-target-or-waveform` | 不存在位置、不可用或重复替换目标均被拒绝。 | Domain | ✅ | 同上 |
-| `controller.favorite-slot.plan.edit-requires-minimum-slot-resolution-when-current-slots-are-invalid` | 当前槽位已全部失效时，编辑不会伪造状态而返回最小槽位未解决。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-add-repairs-an-empty-draft-with-the-user-selected-waveform` | 当前槽位已全部失效时，合法 Add 必须以用户明确选择的波形在其指定页第 0 格恢复真实槽位；不得猜测默认项。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-does-not-repair-an-empty-draft-with-remove-or-replace` | 空草稿只允许合法 Add 恢复；删除或替换不得伪造槽位，仍返回 `minimumSlotUnresolved`。 | Domain | ✅ | 同上 |
+| `controller.favorite-slot.plan.edit-does-not-repair-an-empty-draft-with-an-invalid-add` | 空草稿上的非法页或不可引用 Add 必须明确拒绝并保持空，不能因“恢复入口”绕过页码和候选资格校验。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.reconciliation-restores-authority-default-layout-for-an-empty-candidate` | 对账空候选按明确 Authority 顺序恢复连续默认布局。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.reconciliation-restores-authority-defaults-after-all-candidates-are-invalid` | 对账候选均被判为失效后，仍按明确 Authority 默认布局重建频道。 | Domain | ✅ | 同上 |
 | `controller.favorite-slot.plan.reconciliation-does-not-use-authority-defaults-when-a-valid-candidate-remains` | 候选仍有效时不得覆写为 Authority 默认布局。 | Domain | ✅ | 同上 |
@@ -425,38 +425,10 @@
 
 <br>
 
-### 3.5 波形编辑数据 `WaveformTableComponent`
+##### 3.3.1.4 权威数据校验 `OfficialCatalogSnapshotValidator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.waveform-table.upsert-replaces-keyframes-atomically` | 在调用方事务内新增后更新同一波形时，关键帧集合整体替换；组件只处理波形主表与关键帧表。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/waveform_table_component_test.dart` |
-| `controller.waveform-table.duplicate-keyframes-roll-back-the-transaction` | 同一写入计划包含重复关键帧时间时拒绝写入；调用方事务回滚后不得残留波形主记录。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.delete-preserves-slot-boundary-and-rolls-back` | 存在常用槽位外键引用时，组件不得删除或清理槽位；删除失败后波形、关键帧与槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.rejects-blank-waveform-key-before-write` | 空白 `waveformKey` 在执行任何表写入前被拒绝，事务内不得残留波形或关键帧。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.inserts-keyframes-in-time-order-and-returns-id` | 新增乱序关键帧后按时间顺序读回，结果中以稳定 `waveformKey` 返回生成的数据库 ID。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.updates-missing-waveform-rolls-back` | 更新不存在的波形 ID 时必须失败，不能插入孤立关键帧或留下部分波形写入。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.delete-unreferenced-waveform-cleans-keyframes` | 无常用槽位引用的波形删除成功，且对应关键帧在同一事务内删除。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.multiple-upserts-return-all-key-mappings` | 同一计划新增多个不同稳定 key 的波形时，结果必须包含全部 `waveformKey → id` 映射。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.duplicate-waveform-key-rolls-back-the-plan` | 同一计划或数据库既有记录出现重复 `waveformKey` 时，整个调用方事务回滚，不留下先前已插入的波形。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.waveform-table.plan-and-result-are-immutable` | 写入计划输入集合与写入结果 ID 映射均不可被外部修改，防止 Coordinator 在事务中篡改计划。 | Data | ✅ | 同上 |
-
-<br>
-
-### 3.6 常用槽执行器 `FavoriteSlotPlanApplier`
-
-| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.favorite-slot-applier.replaces-only-the-planned-channel` | 在调用方事务内 replace 一个 `applied` 计划时，只替换其 `plan.channel` 的槽位，另一频道保持不变。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/favorite_slot_plan_applier_test.dart` |
-| `controller.favorite-slot-applier.applies-empty-plan-to-its-channel` | `applied` 的空 slots 计划仍依靠 `plan.channel` 精确清空目标频道，不影响另一频道。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.favorite-slot-applier.applies-two-channels-in-one-batch` | 两频道均已有旧槽位时，批量计划在调用方同一事务内分别完整替换为新槽位；不得只追加或只替换其中一个频道。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.favorite-slot-applier.empty-batch-is-a-no-op` | 空批次不写入任何频道；调用前已有的摇摆、震动槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.favorite-slot-applier.rejects-invalid-plans-before-write` | 非 `applied` 计划、批次重复频道或计划内跨频道槽位在任何 replace 前被拒绝，已有槽位保持不变。 | Data + 内存 Drift | ✅ | 同上 |
-| `controller.favorite-slot-applier.database-failure-rolls-back-batch` | 后续频道因波形外键失败时，调用方事务回滚先前已替换频道，不暴露部分批量写入。 | Data + 内存 Drift | ✅ | 同上 |
-
-<br>
-
-### 3.7 权威数据校验 `OfficialCatalogSnapshotValidator`
-
 以下合同均已由可索引的 Domain 测试直接验证；每个测试独立构造包含摇摆、震动的候选目录，除非该合同专门验证缺失频道。
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
@@ -491,7 +463,7 @@
 
 <br>
 
-### 3.8 常用槽校验 `FavoriteSlotValidator`
+##### 3.3.1.5 常用槽校验 `FavoriteSlotValidator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -511,7 +483,7 @@
 
 <br>
 
-### 3.9 常用配置比较器 `WaveformConfigSnapshotComparator`
+##### 3.3.1.6 常用配置比较器 `WaveformConfigSnapshotComparator`
 
 以下用例覆盖纯比较器的等价语义、差异分类、规范化与防御性输入检查；均已由独立 Domain 测试覆盖。
 
@@ -536,7 +508,7 @@
 
 <br>
 
-### 3.10 波形内容校验 `WaveformContentValidator`
+##### 3.3.1.7 波形内容校验 `WaveformContentValidator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -560,7 +532,7 @@
 
 <br>
 
-### 3.11 波形关联校验 `WaveformCollectionValidator`
+##### 3.3.1.8 波形关联校验 `WaveformCollectionValidator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -586,7 +558,7 @@
 
 <br>
 
-### 3.12 重复项唯一保留选择器 `WaveformDuplicateSurvivorSelector`
+##### 3.3.1.9 重复项唯一保留选择器 `WaveformDuplicateSurvivorSelector`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -604,7 +576,7 @@
 
 <br>
 
-### 3.13 重复项清理计划生成器 `WaveformDuplicateResolutionPlanner`
+##### 3.3.1.10 重复项清理计划生成器 `WaveformDuplicateResolutionPlanner`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -626,7 +598,7 @@
 
 <br>
 
-### 3.14 自定义波形完整性规划器 `CustomWaveformIntegrityPlanner`
+##### 3.3.1.11 自定义波形完整性规划器 `CustomWaveformIntegrityPlanner`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -634,8 +606,13 @@
 | `controller.custom-waveform-integrity.resolves-duplicate-custom-with-same-channel-remap` | 同频道重复 custom 按统一 survivor 规则保留一行，删除 loser 并输出稳定 key 的槽位重定向候选。 | Domain | ✅ | 同上 |
 | `controller.custom-waveform-integrity.official-wins-display-name-conflict` | custom 与最终官方行重名时官方为 survivor，custom 删除；槽位重定向只使用官方稳定 key。 | Domain | ✅ | 同上 |
 
+##### 3.3.1.12 常用预设解析 `FavoriteSlotPresetResolver`
 
-### 3.15 持久化波形行安全审计 `PersistedWaveformRowAuditor`
+该组件的解析合同及测试登记在 [2.3 控制器主页](#23-控制器主页) 的首张用例表，覆盖排序、跨频道隔离、缺失引用与内容非法引用过滤。
+
+#### 3.3.2 数据适配与审计层
+
+##### 3.3.2.1 持久化波形行安全审计 `PersistedWaveformRowAuditor`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -651,7 +628,7 @@
 | `controller.persisted-waveform-row-auditor.returns-all-rejection-collections-immutable` | `rejectedRows`、每条 rejection 的 issues、`rejectedPersistedWaveformIds` 与 diagnostics 均不可由调用方修改。 | Domain | ✅ | 同上 |
 
 
-### 3.16 持久化常用槽行安全审计 `PersistedFavoriteSlotRowAuditor`
+##### 3.3.2.2 持久化常用槽行安全审计 `PersistedFavoriteSlotRowAuditor`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -664,13 +641,67 @@
 | `controller.persisted-favorite-slot-row-auditor.empty-snapshot-returns-an-empty-immutable-result` | 空输入返回无 decoded、无 rejected、无诊断的不可变结果，不伪造槽位删除候选。 | Domain | ✅ | 同上 |
 | `controller.persisted-favorite-slot-row-auditor.returns-all-rejection-collections-immutable` | `rejectedRows`、每条 rejection 的 issues 与 diagnostics 均不可由调用方修改。 | Domain | ✅ | 同上 |
 
+##### 3.3.2.3 远程配置规整 `RemoteWaveformConfigNormalizer`
+
+该数据适配组件的协议规整测试登记在 [2.4 远程常用配置同步](#24-远程常用配置同步) 的 `controller.remote-config-normalizer.*` 用例组。
+
+#### 3.3.3 持久化执行层
+
+##### 3.3.3.1 波形编辑数据 `WaveformTableComponent`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.waveform-table.upsert-replaces-keyframes-atomically` | 在调用方事务内新增后更新同一波形时，关键帧集合整体替换；组件只处理波形主表与关键帧表。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/waveform_table_component_test.dart` |
+| `controller.waveform-table.duplicate-keyframes-roll-back-the-transaction` | 同一写入计划包含重复关键帧时间时拒绝写入；调用方事务回滚后不得残留波形主记录。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.delete-preserves-slot-boundary-and-rolls-back` | 存在常用槽位外键引用时，组件不得删除或清理槽位；删除失败后波形、关键帧与槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.rejects-blank-waveform-key-before-write` | 空白 `waveformKey` 在执行任何表写入前被拒绝，事务内不得残留波形或关键帧。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.inserts-keyframes-in-time-order-and-returns-id` | 新增乱序关键帧后按时间顺序读回，结果中以稳定 `waveformKey` 返回生成的数据库 ID。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.updates-missing-waveform-rolls-back` | 更新不存在的波形 ID 时必须失败，不能插入孤立关键帧或留下部分波形写入。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.delete-unreferenced-waveform-cleans-keyframes` | 无常用槽位引用的波形删除成功，且对应关键帧在同一事务内删除。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.multiple-upserts-return-all-key-mappings` | 同一计划新增多个不同稳定 key 的波形时，结果必须包含全部 `waveformKey → id` 映射。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.duplicate-waveform-key-rolls-back-the-plan` | 同一计划或数据库既有记录出现重复 `waveformKey` 时，整个调用方事务回滚，不留下先前已插入的波形。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.waveform-table.plan-and-result-are-immutable` | 写入计划输入集合与写入结果 ID 映射均不可被外部修改，防止 Coordinator 在事务中篡改计划。 | Data | ✅ | 同上 |
+
+##### 3.3.3.2 常用槽执行器 `FavoriteSlotPlanApplier`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.favorite-slot-applier.replaces-only-the-planned-channel` | 在调用方事务内 replace 一个 `applied` 计划时，只替换其 `plan.channel` 的槽位，另一频道保持不变。 | Data + 内存 Drift | ✅ | `test/features/controller/data/components/favorite_slot_plan_applier_test.dart` |
+| `controller.favorite-slot-applier.applies-empty-plan-to-its-channel` | `applied` 的空 slots 计划仍依靠 `plan.channel` 精确清空目标频道，不影响另一频道。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.applies-two-channels-in-one-batch` | 两频道均已有旧槽位时，批量计划在调用方同一事务内分别完整替换为新槽位；不得只追加或只替换其中一个频道。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.empty-batch-is-a-no-op` | 空批次不写入任何频道；调用前已有的摇摆、震动槽位均保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.rejects-invalid-plans-before-write` | 非 `applied` 计划、批次重复频道或计划内跨频道槽位在任何 replace 前被拒绝，已有槽位保持不变。 | Data + 内存 Drift | ✅ | 同上 |
+| `controller.favorite-slot-applier.database-failure-rolls-back-batch` | 后续频道因波形外键失败时，调用方事务回滚先前已替换频道，不暴露部分批量写入。 | Data + 内存 Drift | ✅ | 同上 |
+
+### 3.2 基础设施层
+
+#### 3.2.1 `BundledOfficialCatalogLoader`、`BundledOfficialCatalogSnapshot`
+
+bundled 权威目录的加载、元数据与不可用降级由 [3.1.1.1 官方权威预设处理](#3111-官方权威预设处理-officialcatalogauthorityresolver) 的 `controller.official-catalog-authority.*` 用例覆盖。
+
+#### 3.2.2 `UserDatabaseWriteCoordinator`
+
+当前用户库写入队列的串行化、storage epoch 隔离与事务边界由 [3.1.1 目录与修复](#311-目录与修复) 和 [4.1 建库与升级](#41-建库与升级) 的协调器集成用例覆盖。
+
+#### 3.2.3 `ControllerRepository`
+
+Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4 远程常用配置同步](#24-远程常用配置同步) 与 [3.1.4.2 用户修改协调器](#3142-用户修改协调器-waveformmutationcoordinator) 的 `controller.repository.*` 用例组。
+
+#### 3.2.4 `RemoteWaveformConfigFetcher`
+
+逐频道拉取、协议解码和失败分类登记在 [2.4 远程常用配置同步](#24-远程常用配置同步) 的 `controller.remote-config-fetcher.*` 用例组。
+
 
 <br>
 <br>
 
-## 四、服务组件测试
+### 3.1 服务层
 
-### 4.1 官方权威预设处理 `OfficialCatalogAuthorityResolver`
+服务层按实现文档中的职责分为目录与修复、读取模型与状态、远程配置同步、播放与修改。Provider 的端到端用例仍登记在主页和建库流程，以避免与产品流程测试重复。
+
+#### 3.1.1 目录与修复
+
+##### 3.1.1.1 官方权威预设处理 `OfficialCatalogAuthorityResolver`
 
 以下清单覆盖来源优先级、缓存资格、降级、诊断、元数据与“只选择、不校验内容”的职责边界；均已由独立测试覆盖。
 
@@ -694,7 +725,7 @@
 
 <br>
 
-### 4.2 配置修复与重置协调器 `ControllerConfigurationRepairCoordinator`
+##### 3.1.1.2 配置修复与重置协调器 `ControllerConfigurationRepairCoordinator`
 
 以下用例覆盖协调器的单事务编排：Authority 对账、槽位规整、外键安全删除、空频道策略与显式重置授权。
 
@@ -737,7 +768,7 @@
 
 <br>
 
-### 4.3 初始化协调器 `ControllerCatalogInitializationCoordinator`
+##### 3.1.1.3 初始化协调器 `ControllerCatalogInitializationCoordinator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -765,7 +796,7 @@
 
 <br>
 
-### 4.4 显式重置协调器 `ControllerConfigurationResetCoordinator`
+##### 3.1.1.4 显式重置协调器 `ControllerConfigurationResetCoordinator`
 
 以下用例覆盖用户明确授权后的完整配置恢复；它选择并校验 Authority，再委托 Repair Coordinator 的单个事务重建用户库，不接入远程常用配置同步。
 
@@ -788,9 +819,35 @@
 <br>
 <br>
 
-### 4.5 波形播放注册 `WaveformPlaybackRegistry`
+#### 3.1.2 读取模型与状态
 
-以下用例覆盖跨功能播放事实、按目标波形的 mutation lease 与播放/修改竞争；并覆盖预设播放器向 Registry 登记实际输出。UI 对保存阻止的映射见 2.1 与 4.6。
+##### 3.1.2.1 `controllerCatalogInitializationProvider`
+
+覆盖登记在 [4.1 建库与升级](#41-建库与升级) 的 `controller.catalog-init.*` 用例组；其职责是按 storage epoch 共享并公开目录初始化结果。
+
+##### 3.1.2.2 `waveformsProvider`、`favoriteSlotsProvider`
+
+覆盖登记在 [4.1 建库与升级](#41-建库与升级) 的读取 Provider 用例，以及 [2.3 控制器主页](#23-控制器主页) 的读取失败、重试与重置入口用例。
+
+##### 3.1.2.3 `controllerPresetCandidatesProvider`
+
+覆盖登记在 [2.3 控制器主页](#23-控制器主页)：与 `FavoriteSlotPresetResolver` 配合读取波形和常用槽位，输出控制器/共鸣共用的候选。
+
+##### 3.1.2.4 `ControllerStateNotifier`、`activeDeviceBindingProvider`、`controllerConfigurationReadRefreshProvider`
+
+覆盖登记在 [2.3 控制器主页](#23-控制器主页) 的默认选择、连接状态、读取刷新和页面恢复用例。
+
+#### 3.1.3 远程配置同步
+
+##### 3.1.3.1 `WaveformConfigSyncCoordinator`
+
+覆盖登记在 [2.4 远程常用配置同步](#24-远程常用配置同步) 的 `controller.config.*` 协调、冲突决策和上传用例组。
+
+#### 3.1.4 播放与修改
+
+##### 3.1.4.1 波形播放注册 `WaveformPlaybackRegistry`
+
+以下用例覆盖跨功能播放事实、按目标波形的 mutation lease 与播放/修改竞争；并覆盖预设播放器向 Registry 登记实际输出。UI 对保存阻止的映射见 2.1 与 3.1.4.2。
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -816,7 +873,7 @@
 
 <br>
 
-### 4.6 用户修改协调器 `WaveformMutationCoordinator`
+##### 3.1.4.2 用户修改协调器 `WaveformMutationCoordinator`
 
 当前覆盖常用槽最终提交、读取刷新发布边界，以及“正在实际输出的具名波形必须保留在其被改写频道最终计划中”的提交前保护；custom 保存/删除的过渡 CRUD 适配、mutation lease 与读取刷新结果也已接入本协调器。
 
@@ -862,9 +919,9 @@
 <br>
 <br>
 
-## 五、基础流程测试
+## 四、基础流程测试
 
-### 5.1 建库与升级
+### 4.1 建库与升级
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
@@ -904,7 +961,7 @@
 
 <br>
 
-### 5.11 其他基础逻辑测试
+### 4.11 其他基础逻辑测试
 
 自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。
 

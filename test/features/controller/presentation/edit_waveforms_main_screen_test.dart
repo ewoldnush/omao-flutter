@@ -22,6 +22,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
+var _configurationFallbackSequence = 0;
+
 void main() {
   for (final channel in WaveformChannel.values) {
     testWidgets(
@@ -694,6 +696,125 @@ void main() {
   );
 
   testWidgets(
+    'controller.favorite-slot-editor.empty-channel-add-repairs-draft-and-saves-complete-request',
+    (tester) async {
+      final harness = await _createHarness();
+      final swing = await harness.saveCustom('摇摆常用', WaveformChannel.swing);
+      final vibration = await harness.saveCustom(
+        '震动待添加',
+        WaveformChannel.vibration,
+      );
+      final swingSlot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: swing.id,
+      );
+      await harness.repository.replaceFavoriteSlotsForChannel(
+        WaveformChannel.swing,
+        [swingSlot],
+      );
+
+      await _pumpConfiguration(
+        tester,
+        repository: harness.repository,
+        waveforms: [swing, vibration],
+        slots: [swingSlot],
+        apiClient: _SuccessfulApiClient(),
+        initialChannel: WaveformChannel.swing,
+        ensureEveryChannelConfigured: false,
+      );
+
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.waveform.channel.vibration'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('常用波形第3页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('添加预设${vibration.name}'));
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('保存'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        ),
+        [swingSlot],
+      );
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.vibration,
+        ),
+        [
+          FavoriteSlot(
+            channel: WaveformChannel.vibration,
+            page: 2,
+            index: 0,
+            waveformId: vibration.id,
+          ),
+        ],
+      );
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'controller.favorite-slot-editor.unresolved-channel-save-keeps-draft-and-does-not-commit',
+    (tester) async {
+      final harness = await _createHarness();
+      final swing = await harness.saveCustom('仅摇摆常用', WaveformChannel.swing);
+      final swingDraft = await harness.saveCustom(
+        '摇摆未保存修改',
+        WaveformChannel.swing,
+      );
+      final swingSlot = FavoriteSlot(
+        channel: WaveformChannel.swing,
+        page: 0,
+        index: 0,
+        waveformId: swing.id,
+      );
+      await harness.repository.replaceFavoriteSlotsForChannel(
+        WaveformChannel.swing,
+        [swingSlot],
+      );
+
+      await _pumpConfiguration(
+        tester,
+        repository: harness.repository,
+        waveforms: [swing, swingDraft],
+        slots: [swingSlot],
+        apiClient: _SuccessfulApiClient(),
+        initialChannel: WaveformChannel.swing,
+        ensureEveryChannelConfigured: false,
+      );
+
+      await tester.tap(find.bySemanticsLabel('常用波形第2页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('添加预设${swingDraft.name}'));
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('保存'));
+      await tester.pump();
+
+      expect(find.text('请至少添加一个可用波形后再保存'), findsOneWidget);
+      expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        ),
+        [swingSlot],
+      );
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.vibration,
+        ),
+        isEmpty,
+      );
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
     'controller.favorite-slot.save-both-channels.enqueues-and-uploads-each-latest-snapshot',
     (tester) async {
       final harness = await _createHarness();
@@ -858,6 +979,52 @@ void main() {
   );
 
   testWidgets(
+    'controller.favorite-slot.save-unchanged-bundled-official-layout-succeeds',
+    (tester) async {
+      final harness = await _createHarness();
+      await harness.repository.initializeOfficialCatalog();
+      final swingWaveforms = await harness.repository.getWaveformsByChannel(
+        WaveformChannel.swing,
+      );
+      final vibrationWaveforms = await harness.repository.getWaveformsByChannel(
+        WaveformChannel.vibration,
+      );
+      final swingSlots = await harness.repository.getFavoriteSlotsByChannel(
+        WaveformChannel.swing,
+      );
+      final vibrationSlots = await harness.repository.getFavoriteSlotsByChannel(
+        WaveformChannel.vibration,
+      );
+
+      await _pumpConfiguration(
+        tester,
+        repository: harness.repository,
+        waveforms: [...swingWaveforms, ...vibrationWaveforms],
+        slots: [...swingSlots, ...vibrationSlots],
+        apiClient: _SuccessfulApiClient(),
+        initialChannel: WaveformChannel.swing,
+      );
+      await tester.tap(find.bySemanticsLabel('保存'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('没有需要保存的修改'), findsOneWidget);
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.swing,
+        ),
+        swingSlots,
+      );
+      expect(
+        await harness.repository.getFavoriteSlotsByChannel(
+          WaveformChannel.vibration,
+        ),
+        vibrationSlots,
+      );
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
     'controller.favorite-slot-editor.read-refresh.reseeds-clean-page-from-committed-data',
     (tester) async {
       final harness = await _createHarness();
@@ -1010,6 +1177,7 @@ Future<void> _pumpConfiguration(
   required ApiClient apiClient,
   required WaveformChannel initialChannel,
   WaveformPlaybackRegistry? playbackRegistry,
+  bool ensureEveryChannelConfigured = true,
 }) async {
   // Saving common waveforms schedules an authenticated configuration upload.
   // Keep the widget harness aligned with the production session precondition;
@@ -1018,12 +1186,48 @@ Future<void> _pumpConfiguration(
   final lifecycle = SessionLifecycle()..beginSession('edit-waveforms-user');
   addTearDown(lifecycle.dispose);
 
+  final seededWaveforms = List<Waveform>.of(waveforms);
+  final seededSlots = List<FavoriteSlot>.of(slots);
+  if (ensureEveryChannelConfigured) {
+    for (final channel in WaveformChannel.values) {
+      final hasHealthySlot = seededSlots.any(
+        (slot) =>
+            slot.channel == channel &&
+            seededWaveforms.any(
+              (waveform) =>
+                  waveform.id == slot.waveformId && waveform.channel == channel,
+            ),
+      );
+      if (hasHealthySlot) continue;
+
+      final fallbackId = await repository.saveWaveform(
+        Waveform(
+          id: 0,
+          name: '测试补齐-${channel.name}-${++_configurationFallbackSequence}',
+          channel: channel,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: const [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+      final fallbackSlot = FavoriteSlot(
+        channel: channel,
+        page: 0,
+        index: 0,
+        waveformId: fallbackId,
+      );
+      seededWaveforms.add((await repository.getWaveformById(fallbackId))!);
+      seededSlots.add(fallbackSlot);
+      await repository.replaceFavoriteSlotsForChannel(channel, [fallbackSlot]);
+    }
+  }
+
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
-        waveformsProvider.overrideWith((ref) async => waveforms),
-        favoriteSlotsProvider.overrideWith((ref) async => slots),
+        waveformsProvider.overrideWith((ref) async => seededWaveforms),
+        favoriteSlotsProvider.overrideWith((ref) async => seededSlots),
         apiClientProvider.overrideWithValue(apiClient),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         if (playbackRegistry != null)

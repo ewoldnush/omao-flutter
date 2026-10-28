@@ -192,13 +192,6 @@ class FavoriteSlotNormalizer {
   FavoriteSlotPlan _planEdit(FavoriteSlotEditRequest request) {
     final normalizedCurrent = _normalizeSlots(request, request.currentSlots);
     final current = normalizedCurrent.slots;
-    if (current.isEmpty) {
-      return _minimumSlotUnresolved(
-        request.channel,
-        discardedCandidates: normalizedCurrent.discardedCandidates,
-      );
-    }
-
     final change = request.change;
     if (change is FavoriteSlotAddToPage) {
       if (!_isValidPage(change.page)) {
@@ -214,6 +207,24 @@ class FavoriteSlotNormalizer {
           request.channel,
           current,
           FavoriteSlotEditRejection.waveformUnavailable,
+          discardedCandidates: normalizedCurrent.discardedCandidates,
+        );
+      }
+      // Reconciliation may have removed every invalid historical reference.
+      // A user-selected, eligible waveform is sufficient to repair that
+      // in-memory empty draft; it is never an inferred default. Preserve the
+      // page the user selected, just as a normal add does.
+      if (current.isEmpty) {
+        return _applied(
+          request.channel,
+          [
+            FavoriteSlot(
+              channel: request.channel,
+              page: change.page,
+              index: 0,
+              waveformId: change.waveformId,
+            ),
+          ],
           discardedCandidates: normalizedCurrent.discardedCandidates,
         );
       }
@@ -245,6 +256,13 @@ class FavoriteSlotNormalizer {
             waveformId: change.waveformId,
           ),
         ]).slots,
+        discardedCandidates: normalizedCurrent.discardedCandidates,
+      );
+    }
+
+    if (current.isEmpty) {
+      return _minimumSlotUnresolved(
+        request.channel,
         discardedCandidates: normalizedCurrent.discardedCandidates,
       );
     }

@@ -324,6 +324,112 @@ void main() {
     },
   );
 
+  testWidgets(
+    'controller.waveform.custom.vibration-create-ignores-swing-peers',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final swingWaveform = Waveform(
+        id: 0,
+        name: '摇摆已有波形',
+        channel: WaveformChannel.swing,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      );
+      await repository.saveWaveform(swingWaveform);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerRepositoryProvider.overrideWithValue(repository),
+            waveformsProvider.overrideWith((ref) async => [swingWaveform]),
+          ],
+          child: const MaterialApp(
+            home: NewWaveformScreen(
+              initialName: '震动新波形',
+              channel: WaveformChannel.vibration,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
+      await tester.pumpAndSettle();
+
+      expect(find.text('名称已存在，请换一个名字'), findsNothing);
+      expect(
+        await repository.getWaveformsByChannel(WaveformChannel.vibration),
+        hasLength(1),
+      );
+    },
+  );
+
+  testWidgets(
+    'controller.waveform.custom.collection-error-is-not-reported-as-duplicate-name',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final vibrationCustoms = List.generate(
+        18,
+        (index) => Waveform(
+          id: index + 1,
+          waveformKey: 'custom:vibration-$index',
+          name: '震动波形$index',
+          channel: WaveformChannel.vibration,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: const [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerRepositoryProvider.overrideWithValue(repository),
+            waveformsProvider.overrideWith((ref) async => vibrationCustoms),
+          ],
+          child: const MaterialApp(
+            home: NewWaveformScreen(
+              initialName: '达到上限的新波形',
+              channel: WaveformChannel.vibration,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('保存波形', skipOffstage: false));
+      await tester.pump();
+
+      expect(find.text('波形配置无效，请检查后重试'), findsOneWidget);
+      expect(find.text('名称已存在，请换一个名字'), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
   testWidgets('controller.waveform.custom.delete-cancel-keeps-persisted-data', (
     tester,
   ) async {
@@ -1061,6 +1167,41 @@ void main() {
 
       expect(find.text('名称已存在'), findsOneWidget);
       expect(container.read(customWaveformEditorProvider).canSave, isFalse);
+    },
+  );
+
+  testWidgets(
+    'controller.waveform.custom.read-refresh.ignores-other-channel-peers',
+    (tester) async {
+      final repository = await _createLiveReadRepository();
+      final container = _liveReadContainer(repository);
+      addTearDown(container.dispose);
+
+      await _pumpLiveReadEditor(
+        tester,
+        container: container,
+        initialName: '摇摆待保存波形',
+      );
+      expect(container.read(customWaveformEditorProvider).canSave, isTrue);
+
+      await repository.saveWaveform(
+        const Waveform(
+          id: 0,
+          waveformKey: 'custom:vibration-peer',
+          name: '震动外部波形',
+          channel: WaveformChannel.vibration,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+      container
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+      await tester.pumpAndSettle();
+
+      expect(find.text('名称已存在'), findsNothing);
+      expect(container.read(customWaveformEditorProvider).canSave, isTrue);
     },
   );
 

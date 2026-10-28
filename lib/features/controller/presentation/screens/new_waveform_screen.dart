@@ -61,6 +61,9 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   Widget build(BuildContext context) {
     final allWaveforms =
         ref.watch(waveformsProvider).valueOrNull ?? const <Waveform>[];
+    final channelWaveforms = allWaveforms
+        .where((waveform) => waveform.channel == widget.channel)
+        .toList(growable: false);
     final editor = ref.read(customWaveformEditorProvider.notifier);
     final editorState = ref.watch(customWaveformEditorProvider);
     final isPersisting = editorState.isSaving || editorState.isDeleting;
@@ -71,8 +74,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
         final seed = CustomWaveformEditorSeed(
           initialName: widget.initialName,
           channel: widget.channel,
-          channelWaveforms:
-              ref.read(waveformsProvider).valueOrNull ?? const <Waveform>[],
+          channelWaveforms: channelWaveforms,
           existingWaveform: widget.existingWaveform,
         );
         if (widget.existingWaveform == null) {
@@ -84,7 +86,7 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          editor.refreshCollection(allWaveforms);
+          editor.refreshCollection(channelWaveforms);
         }
       });
     }
@@ -369,9 +371,18 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
       OmaoToast.show(context, '请输入波形名称', isSuccess: false);
       return;
     }
-    if (editorState.hasHistoricalDuplicateDisplayName ||
-        editorState.collectionValidation?.isValid == false) {
+    final hasDuplicateName =
+        editorState.hasHistoricalDuplicateDisplayName ||
+        (editorState.collectionValidation?.issues.any(
+              (issue) => issue.kind.name == 'duplicateDisplayName',
+            ) ??
+            false);
+    if (hasDuplicateName) {
       _showDuplicateNameSnackBar();
+      return;
+    }
+    if (editorState.collectionValidation?.isValid == false) {
+      OmaoToast.show(context, '波形配置无效，请检查后重试', isSuccess: false);
       return;
     }
     final waveform = editorState.candidate;
