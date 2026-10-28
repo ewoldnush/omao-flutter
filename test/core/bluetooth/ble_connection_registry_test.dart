@@ -253,6 +253,47 @@ void main() {
       );
     });
 
+    test(
+      'link-loss-manual-retry-for-same-platform-device-reuses-manager',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final first =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(
+                    reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                  ),
+                )
+                as BleConnectionSucceeded;
+        final manager = fixture.managers.single;
+
+        manager.emit(BleConnectionState.disconnected);
+        await _flush();
+
+        final retry = await fixture.registry.connectCandidate(
+          candidate,
+          const BleConnectionRequest(
+            reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+          ),
+        );
+
+        expect(retry, isA<BleConnectionSucceeded>());
+        expect(
+          (retry as BleConnectionSucceeded).logicalDeviceId,
+          first.logicalDeviceId,
+        );
+        expect(fixture.managers, hasLength(1));
+        expect(manager.connectCalls, 2);
+        expect(
+          fixture.registry.connectionOf(first.logicalDeviceId!)?.state,
+          BleConnectionState.ready,
+        );
+      },
+    );
+
     test('identity-resolution-failure-cleans-pending-manager', () async {
       final fixture = _Fixture(identityResolver: _FailingIdentityResolver());
       addTearDown(fixture.dispose);

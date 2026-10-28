@@ -277,19 +277,9 @@ class BleConnectionManager
       );
     }
 
-    // A selected, currently discoverable candidate is a new user request.
-    // Invalidate any earlier Profile-session recovery before starting it.
-    final requestGeneration = ++_profileRequestGeneration;
-    _recoveryCoordinator.revokeRequest();
     await stopDiscovery();
     try {
       await connectDiscoveredDevice(discovered, request: request);
-      if (requestGeneration != _profileRequestGeneration) {
-        return BleConnectionFailed(
-          candidate: candidate,
-          reason: BleConnectionFailureReason.cancelled,
-        );
-      }
       final device = _currentDevice;
       if (device == null) {
         return BleConnectionFailed(
@@ -358,16 +348,38 @@ class BleConnectionManager
   Future<BleDeviceProfile> connectDiscoveredDevice(
     BleDiscoveredDevice discoveredDevice, {
     required BleConnectionRequest request,
-  }) => _runSupervisor(() async {
-    final profile = await _connectDiscoveredDeviceLocked(discoveredDevice);
-    _recoveryCoordinator.activate(device: discoveredDevice, request: request);
-    return profile;
-  });
+  }) {
+    // Every explicit candidate selection replaces any retained recovery
+    // authorization before it enters the serial connection supervisor. This
+    // makes a manual retry for the same runtime device win over an exhausted
+    // or in-flight automatic recovery attempt.
+    final requestGeneration = ++_profileRequestGeneration;
+    _recoveryCoordinator.revokeRequest();
+    return _runSupervisor(() async {
+      if (requestGeneration != _profileRequestGeneration) {
+        throw const GattCommandCancelled();
+      }
+      final profile = await _connectDiscoveredDeviceLocked(
+        discoveredDevice,
+        requestGeneration: requestGeneration,
+      );
+      if (requestGeneration != _profileRequestGeneration) {
+        throw const GattCommandCancelled();
+      }
+      _recoveryCoordinator.activate(device: discoveredDevice, request: request);
+      return profile;
+    });
+  }
 
   Future<BleDeviceProfile> _connectDiscoveredDeviceLocked(
     BleDiscoveredDevice discoveredDevice, {
     bool isRecovery = false,
+    int? requestGeneration,
   }) async {
+    if (requestGeneration != null &&
+        requestGeneration != _profileRequestGeneration) {
+      throw const GattCommandCancelled();
+    }
     await _disconnectLocked(BleDisconnectReason.recoveryReset);
 
     final session = BleDeviceSession(
@@ -387,6 +399,10 @@ class BleConnectionManager
     );
     try {
       final profile = await session.connect();
+      if (requestGeneration != null &&
+          requestGeneration != _profileRequestGeneration) {
+        throw const GattCommandCancelled();
+      }
       if (!identical(_deviceSession, session)) {
         throw StateError('The device session was replaced while connecting');
       }
@@ -413,6 +429,7 @@ class BleConnectionManager
         _deviceSession = null;
         await _deviceSessionSub?.cancel();
         _deviceSessionSub = null;
+        await session.close();
         _activeProfile = null;
         final target = _activeOutputTarget;
         _activeOutputTarget = null;
@@ -482,9 +499,14 @@ class BleConnectionManager
   }
 
   Future<bool> _recoverDiscoveredDevice(BleDiscoveredDevice discovered) async {
+    final requestGeneration = _profileRequestGeneration;
     try {
       return await _runSupervisor(() async {
-        await _connectDiscoveredDeviceLocked(discovered, isRecovery: true);
+        await _connectDiscoveredDeviceLocked(
+          discovered,
+          isRecovery: true,
+          requestGeneration: requestGeneration,
+        );
         return _deviceSession?.state == BleDeviceSessionState.ready;
       });
     } catch (error) {

@@ -235,6 +235,44 @@ void main() {
   );
 
   test(
+    'core.bluetooth.connection.profile-session.manual-retry-supersedes-inflight-link-loss-recovery',
+    () async {
+      final fixture = _fixture();
+      addTearDown(fixture.manager.dispose);
+      var readyCount = 0;
+      final states = fixture.manager.connectionStateStream.listen((state) {
+        if (state == BleConnectionState.ready) readyCount++;
+      });
+      addTearDown(states.cancel);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      fixture.device.blockNextConnect();
+      fixture.device.loseLink();
+      await fixture.device.blockedConnectStarted;
+
+      final manualRetry = fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      fixture.device.releaseBlockedConnect();
+      await manualRetry;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(fixture.device.connectCalls, 3);
+      expect(fixture.manager.connectionSessionId, 2);
+      expect(fixture.manager.connectionState, BleConnectionState.ready);
+      expect(readyCount, 2);
+    },
+  );
+
+  test(
     'core.bluetooth.connection.candidate-connect.none-policy-does-not-recover-link-loss',
     () async {
       final fixture = _fixture();
@@ -391,6 +429,8 @@ class _Device implements BlePlatformDevice {
   var connected = false;
   var connectCalls = 0;
   var disconnectCalls = 0;
+  Completer<void>? _connectBlocker;
+  Completer<void>? _blockedConnectStarted;
   @override
   bool get isConnected => connected;
   @override
@@ -401,8 +441,28 @@ class _Device implements BlePlatformDevice {
     required Duration timeout,
   }) async {
     connectCalls++;
+    final blocker = _connectBlocker;
+    if (blocker != null) {
+      _blockedConnectStarted?.complete();
+      await blocker.future;
+      if (identical(_connectBlocker, blocker)) {
+        _connectBlocker = null;
+      }
+    }
     connected = true;
     _states.add(true);
+  }
+
+  void blockNextConnect() {
+    _connectBlocker = Completer<void>();
+    _blockedConnectStarted = Completer<void>();
+  }
+
+  Future<void> get blockedConnectStarted =>
+      (_blockedConnectStarted ??= Completer<void>()).future;
+
+  void releaseBlockedConnect() {
+    _connectBlocker?.complete();
   }
 
   @override

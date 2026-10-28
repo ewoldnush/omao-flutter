@@ -207,6 +207,15 @@ class BleConnectionRegistry {
     }
 
     await _stopDiscovery(clearCandidates: false);
+    final existing = _disconnectedEntryForPlatformDeviceId(candidate.device.id);
+    if (existing != null) {
+      return _reconnectKnownCandidate(
+        entry: existing,
+        candidate: candidate,
+        discovered: discovered,
+        request: request,
+      );
+    }
     final operationId = 'pending-${++_nextOperationId}';
     final uniqueProfile =
         discovered.candidateProfiles.length == 1
@@ -381,6 +390,76 @@ class BleConnectionRegistry {
     BleDeviceSessionFailureReason.operationFailed =>
       BleConnectionFailureReason.operationFailed,
   };
+
+  /// A platform device id is only a runtime routing key (Android MAC or iOS
+  /// system BLE id).  It lets a user retry the same disconnected device
+  /// without consuming a second Profile slot; it is not a persistent hardware
+  /// identity.
+  _ManagedEntry? _disconnectedEntryForPlatformDeviceId(String deviceId) {
+    for (final entry in _entries.values) {
+      if (entry.candidate.device.id == deviceId &&
+          entry.state == BleConnectionState.disconnected &&
+          entry.manager.connectionState == BleConnectionState.disconnected) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  Future<BleConnectionResult> _reconnectKnownCandidate({
+    required _ManagedEntry entry,
+    required BleDeviceCandidate candidate,
+    required BleDiscoveredDevice discovered,
+    required BleConnectionRequest request,
+  }) async {
+    try {
+      final profile = await entry.manager.connectDiscoveredDevice(
+        discovered,
+        request: request,
+      );
+      if (!identical(_entries[entry.logicalDeviceId], entry)) {
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.cancelled,
+        );
+      }
+      // The same platform device is expected to confirm the same Profile in
+      // one app runtime.  Do not silently move an occupied Profile slot to a
+      // different Profile as part of a retry.
+      if (profile.id != entry.profileId) {
+        await entry.manager.requestDisconnect(
+          reason: BleDisconnectReason.recoveryReset,
+        );
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.operationFailed,
+        );
+      }
+      entry.lastFailureReason = null;
+      await _handleManagerState(entry, BleConnectionState.ready);
+      return BleConnectionSucceeded(
+        candidate: candidate,
+        device: discovered.device,
+        sessionId: entry.manager.connectionSessionId,
+        logicalDeviceId: entry.logicalDeviceId,
+      );
+    } on BleDeviceSessionException catch (error) {
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: _mapSessionFailureReason(error.reason),
+      );
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        '[BleConnectionRegistry] retrying known candidate failed unexpectedly',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return BleConnectionFailed(
+        candidate: candidate,
+        reason: BleConnectionFailureReason.operationFailed,
+      );
+    }
+  }
 
   BleManagedConnection? connectionOf(String logicalDeviceId) =>
       _entries[logicalDeviceId]?.snapshot;
