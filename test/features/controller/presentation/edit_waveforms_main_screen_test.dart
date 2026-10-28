@@ -729,6 +729,8 @@ void main() {
         find.bySemanticsIdentifier('controller.waveform.channel.vibration'),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('常用波形第3页'));
+      await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('添加预设${vibration.name}'));
       await tester.pump();
       await tester.tap(find.bySemanticsLabel('保存'));
@@ -747,7 +749,7 @@ void main() {
         [
           FavoriteSlot(
             channel: WaveformChannel.vibration,
-            page: 0,
+            page: 2,
             index: 0,
             waveformId: vibration.id,
           ),

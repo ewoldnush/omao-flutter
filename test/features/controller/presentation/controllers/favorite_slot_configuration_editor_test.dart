@@ -642,7 +642,7 @@ void main() {
         FavoriteSlotPlanOutcome.applied,
       );
       expect(state().planFor(WaveformChannel.vibration)?.slots, [
-        _slot(WaveformChannel.vibration, 2),
+        _slot(WaveformChannel.vibration, 2, page: 2),
       ]);
       expect(editor().buildCommitRequest().plansByChannel.keys, {
         WaveformChannel.swing,

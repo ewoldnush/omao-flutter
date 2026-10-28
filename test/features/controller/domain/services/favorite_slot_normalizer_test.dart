@@ -227,7 +227,7 @@ void main() {
       );
 
       expect(plan.outcome, FavoriteSlotPlanOutcome.applied);
-      expect(plan.slots, [_slot(1)]);
+      expect(plan.slots, [_slot(1, page: 2)]);
       expect(
         plan.discardedCandidates.single.reason,
         FavoriteSlotDiscardReason.waveformMissing,

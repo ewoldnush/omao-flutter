@@ -212,14 +212,15 @@ class FavoriteSlotNormalizer {
       }
       // Reconciliation may have removed every invalid historical reference.
       // A user-selected, eligible waveform is sufficient to repair that
-      // in-memory empty draft; it is never an inferred default.
+      // in-memory empty draft; it is never an inferred default. Preserve the
+      // page the user selected, just as a normal add does.
       if (current.isEmpty) {
         return _applied(
           request.channel,
           [
             FavoriteSlot(
               channel: request.channel,
-              page: 0,
+              page: change.page,
               index: 0,
               waveformId: change.waveformId,
             ),
