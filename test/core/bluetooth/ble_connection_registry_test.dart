@@ -294,6 +294,40 @@ void main() {
       },
     );
 
+    test(
+      'recovery-exhaustion-releases-profile-slot-for-different-device',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final candidates = await fixture.discover(<String, String>{
+          'device-a': 'A',
+          'device-b': 'A',
+        });
+        final first =
+            await fixture.registry.connectCandidate(
+                  candidates.first,
+                  const BleConnectionRequest(
+                    reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                  ),
+                )
+                as BleConnectionSucceeded;
+        final manager = fixture.managers.single;
+
+        manager.hasIntent = false;
+        manager.emit(BleConnectionState.degraded);
+        await _flush();
+
+        expect(fixture.registry.connectionOf(first.logicalDeviceId!), isNull);
+        final replacement = await fixture.registry.connectCandidate(
+          candidates.last,
+          const BleConnectionRequest(),
+        );
+
+        expect(replacement, isA<BleConnectionSucceeded>());
+        expect(fixture.managers, hasLength(2));
+      },
+    );
+
     test('identity-resolution-failure-cleans-pending-manager', () async {
       final fixture = _Fixture(identityResolver: _FailingIdentityResolver());
       addTearDown(fixture.dispose);

@@ -495,7 +495,15 @@ class BleConnectionManager
 
     await _disconnectLocked(BleDisconnectReason.recoveryReset);
     if (requestGeneration != _profileRequestGeneration) return;
-    await _recoveryCoordinator.ensureReady(isReady: false);
+    final recovered = await _recoveryCoordinator.ensureReady(isReady: false);
+    if (recovered || requestGeneration != _profileRequestGeneration) return;
+
+    // A finite recovery policy has reached its terminal failure. Retaining
+    // authorization here would leave Registry holding this Profile slot even
+    // though UI correctly shows the device as disconnected.
+    _recoveryCoordinator.revokeRequest();
+    _transition(BleConnectionState.degraded, reason: 'recoveryExhausted');
+    _transition(BleConnectionState.disconnected, reason: 'recoveryExhausted');
   }
 
   Future<bool> _recoverDiscoveredDevice(BleDiscoveredDevice discovered) async {
@@ -874,7 +882,8 @@ class BleConnectionManager
     return switch (from) {
       BleConnectionState.disconnected =>
         to == BleConnectionState.connecting ||
-            to == BleConnectionState.reconnecting,
+            to == BleConnectionState.reconnecting ||
+            to == BleConnectionState.degraded,
       BleConnectionState.connecting || BleConnectionState.reconnecting =>
         to == BleConnectionState.discovering ||
             to == BleConnectionState.disconnecting,

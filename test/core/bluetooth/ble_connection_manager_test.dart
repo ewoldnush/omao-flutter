@@ -290,11 +290,44 @@ void main() {
       expect(fixture.manager.connectionState, BleConnectionState.disconnected);
     },
   );
+
+  test(
+    'core.bluetooth.connection.profile-session.recovery-exhaustion-revokes-intent-and-publishes-terminal-state',
+    () async {
+      final fixture = _fixture(recoveryDelay: (_) async {});
+      addTearDown(fixture.manager.dispose);
+      final degraded = Completer<void>();
+      final states = fixture.manager.connectionStateStream.listen((state) {
+        if (state == BleConnectionState.degraded && !degraded.isCompleted) {
+          degraded.complete();
+        }
+      });
+      addTearDown(states.cancel);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      fixture.device.failNextConnects(3);
+      fixture.device.loseLink();
+
+      await degraded.future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(fixture.device.connectCalls, 4);
+      expect(fixture.manager.hasConnectionIntent, isFalse);
+      expect(fixture.manager.activeSession, isNull);
+      expect(fixture.manager.connectionState, BleConnectionState.disconnected);
+    },
+  );
 }
 
 _Fixture _fixture({
   bool Function(int generation)? isSessionGenerationActive,
   bool withTelemetry = false,
+  Future<void> Function(int attempt)? recoveryDelay,
 }) {
   final events = <String>[];
   final telemetry =
@@ -343,6 +376,7 @@ _Fixture _fixture({
     platform: _Adapter(device),
     profiles: <BleDeviceProfile>[profile],
     isSessionGenerationActive: isSessionGenerationActive,
+    recoveryDelay: recoveryDelay,
   );
   const info = BleDevice(id: 'candidate-1', name: 'TEST-DEVICE', rssi: -42);
   return _Fixture(
@@ -429,6 +463,7 @@ class _Device implements BlePlatformDevice {
   var connected = false;
   var connectCalls = 0;
   var disconnectCalls = 0;
+  var _remainingConnectFailures = 0;
   Completer<void>? _connectBlocker;
   Completer<void>? _blockedConnectStarted;
   @override
@@ -449,6 +484,10 @@ class _Device implements BlePlatformDevice {
         _connectBlocker = null;
       }
     }
+    if (_remainingConnectFailures > 0) {
+      _remainingConnectFailures--;
+      throw StateError('connect failed');
+    }
     connected = true;
     _states.add(true);
   }
@@ -463,6 +502,10 @@ class _Device implements BlePlatformDevice {
 
   void releaseBlockedConnect() {
     _connectBlocker?.complete();
+  }
+
+  void failNextConnects(int count) {
+    _remainingConnectFailures = count;
   }
 
   @override
