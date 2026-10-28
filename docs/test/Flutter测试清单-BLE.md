@@ -16,6 +16,8 @@
 |---|---|---|---|---|
 | `signal.mode.sync-to-preset.stops-sync-and-clears-sync-strength` | 同步共鸣有非零强度时，开启预设强度必须停止同步、清零同步强度，并启动预设播放器 | Provider / 状态机 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `signal.mode.preset-to-sync.stops-preset-and-clears-preset-strength` | 预设有非零强度时，开启同步共鸣必须停止预设播放器、清零预设强度，并保留新的同步强度 | Provider / 状态机 | ✅ | 同上 |
+| `signal.mode.preset-last-strength-off-releases-output-through-safety-stop` | 预设最后一个非零频道关闭时，必须切换至 off、撤销输出 lease，并经仲裁器写出标准双零安全包，不能只停止本地定时器 | Provider + 仲裁器 + fake BLE | ✅ | 同上 |
+| `signal.mode.resonance-last-strength-off-releases-output-through-safety-stop` | 共鸣最后一个非零频道关闭时，必须切换至 off、撤销输出 lease，并经仲裁器写出标准双零安全包，不能只停止同步定时器 | Provider + 仲裁器 + fake BLE | ✅ | 同上 |
 | `signal.mode.audio-playback-only-controls-sync-mode` | 音频播放/暂停仅在同步共鸣模式下恢复/暂停同步服务，预设模式不受影响 | Provider / 状态机 | ✅ | 同上 |
 | `signal.mode.automatic-playback-events-keep-strengths-off` | 初始关闭状态下，音频引擎自动播放/暂停事件不得开启预设或同步共鸣强度、启动预设播放器或恢复同步服务 | Provider / 状态机 | ✅ | 同上 |
 | `signal.mode.background-keeps-active-output` | App 收到后台生命周期事件时，预设或同步共鸣不因生命周期本身停止；后续发送仍保持当前授权来源与最新强度 | Widget + Provider + fake BLE | ✅ | 同上 |

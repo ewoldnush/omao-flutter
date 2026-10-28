@@ -107,6 +107,61 @@ void main() {
   );
 
   test(
+    'signal.mode.preset-last-strength-off-releases-output-through-safety-stop',
+    () async {
+      final controller = harness.container.read(
+        controllerStateNotifierProvider.notifier,
+      );
+      controller.selectSwingWaveform(
+        const Waveform(
+          id: 920,
+          name: '关闭归零摇摆',
+          channel: WaveformChannel.swing,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
+        ),
+      );
+
+      expect(harness.mode.setPresetSwingIntensity(66), isTrue);
+      await _waitForNonZeroPayload(harness.manager);
+      harness.manager.payloads.clear();
+
+      expect(harness.mode.setPresetSwingIntensity(0), isTrue);
+      await _waitForZeroPayload(harness.manager);
+
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.off,
+      );
+      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(harness.manager.payloads.last, hasLength(5));
+      expect(harness.manager.payloads.last[0], 0);
+      expect(harness.manager.payloads.last[1], 0);
+    },
+  );
+
+  test(
+    'signal.mode.resonance-last-strength-off-releases-output-through-safety-stop',
+    () async {
+      await harness.mode.setMode(SignalMode.resonance);
+      expect(harness.mode.setResonanceVibrationIntensity(66), isTrue);
+      await _flush();
+      harness.manager.payloads.clear();
+
+      expect(harness.mode.setResonanceVibrationIntensity(0), isTrue);
+      await _waitForZeroPayload(harness.manager);
+
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.off,
+      );
+      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(harness.manager.payloads.last, hasLength(5));
+      expect(harness.manager.payloads.last[0], 0);
+      expect(harness.manager.payloads.last[1], 0);
+    },
+  );
+
+  test(
     'signal.mode.ready-connection-registers-real-device-session-target',
     () async {
       harness.manager.setConnectionTarget(
@@ -553,6 +608,18 @@ Future<void> _waitForNonZeroPayload(_TestBleConnectionManager manager) async {
     }
     await Future<void>.delayed(BleSignalSender.sendInterval);
   }
+}
+
+Future<void> _waitForZeroPayload(_TestBleConnectionManager manager) async {
+  for (var attempt = 0; attempt < 5; attempt++) {
+    if (manager.payloads.any(
+      (payload) => payload.length >= 2 && payload[0] == 0 && payload[1] == 0,
+    )) {
+      return;
+    }
+    await Future<void>.delayed(BleSignalSender.sendInterval);
+  }
+  fail('Expected a zero-strength safety payload.');
 }
 
 class _SignalModeHarness {

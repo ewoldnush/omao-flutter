@@ -290,6 +290,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (value > 0 && !activatePresetForUserInput()) return false;
     ref.read(controllerStateNotifierProvider.notifier).setSwingIntensity(value);
+    _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
   }
 
@@ -300,6 +301,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(controllerStateNotifierProvider.notifier)
         .setVibrationIntensity(value);
+    _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
   }
 
@@ -311,6 +313,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(resonanceIntensityNotifierProvider.notifier)
         .setSwingIntensity(value);
+    _stopResonanceOutputWhenAllStrengthsAreZero();
     return true;
   }
 
@@ -322,7 +325,29 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(resonanceIntensityNotifierProvider.notifier)
         .setVibrationIntensity(value);
+    _stopResonanceOutputWhenAllStrengthsAreZero();
     return true;
+  }
+
+  /// The last channel being turned off is an output-mode transition, rather
+  /// than only a local slider update. Route it through the coordinator so the
+  /// active [BleOutputLease] is revoked and the arbitrator writes its standard
+  /// zero-strength safety frame.
+  void _stopPresetOutputWhenAllStrengthsAreZero() {
+    if (state != SignalMode.preset) return;
+    final controllerState = ref.read(controllerStateNotifierProvider);
+    if (controllerState.swingIntensity != 0 ||
+        controllerState.vibrationIntensity != 0) {
+      return;
+    }
+    unawaited(setMode(SignalMode.off));
+  }
+
+  void _stopResonanceOutputWhenAllStrengthsAreZero() {
+    if (state != SignalMode.resonance) return;
+    final intensity = ref.read(resonanceIntensityNotifierProvider);
+    if (intensity.swing != 0 || intensity.vibration != 0) return;
+    unawaited(setMode(SignalMode.off));
   }
 
   /// Story is an explicit exclusive hand-off, not a numerical priority win
