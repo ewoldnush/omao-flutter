@@ -83,7 +83,19 @@ class BleGattSession {
     try {
       yield* characteristic.lastValueStream;
     } finally {
-      await characteristic.setNotifyValue(false);
+      // A physical disconnect can race with cancellation of a telemetry
+      // subscription. Never send a plugin GATT operation after this session
+      // has been closed or its device has already disconnected.
+      if (!_closed && _device.isConnected) {
+        try {
+          await characteristic.setNotifyValue(false);
+        } catch (_) {
+          // The link may disappear between the check above and the plugin
+          // call. That teardown race is not a notification-stream failure and
+          // must not abort Manager disconnect cleanup.
+          if (!_closed && _device.isConnected) rethrow;
+        }
+      }
     }
   }
 

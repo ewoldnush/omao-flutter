@@ -46,7 +46,7 @@ void main() {
         contains(BleGattAccess.write),
       );
     });
-    test('subscribe.close-cancels-all-notifications', () async {
+    test('subscribe.cancel-disables-notifications', () async {
       final device = _device();
       final session = BleGattSession(deviceId: 'a', device: device);
       await session.discover();
@@ -61,6 +61,26 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await sub.cancel();
       expect(device.characteristic.notify, [true, false]);
+      await session.close();
+    });
+    test('subscribe.cancel-after-link-loss-skips-notify-disable', () async {
+      final device = _device();
+      final session = BleGattSession(deviceId: 'a', device: device);
+      await session.discover();
+      final sub = session
+          .subscribe(
+            const BleGattCharacteristicRef(
+              serviceUuid: 'S',
+              characteristicUuid: 'C',
+            ),
+          )
+          .listen((_) {});
+      await Future<void>.delayed(Duration.zero);
+
+      device.connected = false;
+      await sub.cancel();
+
+      expect(device.characteristic.notify, [true]);
       await session.close();
     });
     test('disconnect.invalidates-operations', () async {
@@ -120,6 +140,7 @@ class _Service implements BlePlatformService {
 class _Characteristic implements BlePlatformCharacteristic {
   final writes = <List<int>>[];
   final notify = <bool>[];
+  final _notifications = StreamController<List<int>>.broadcast();
   @override
   BlePlatformCharacteristicProperties properties =
       const BlePlatformCharacteristicProperties(
@@ -130,7 +151,7 @@ class _Characteristic implements BlePlatformCharacteristic {
   @override
   String get uuid => 'C';
   @override
-  Stream<List<int>> get lastValueStream => const Stream.empty();
+  Stream<List<int>> get lastValueStream => _notifications.stream;
   @override
   Future<List<int>> read() async => [1];
   @override

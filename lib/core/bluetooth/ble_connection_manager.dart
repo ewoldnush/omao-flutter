@@ -606,6 +606,10 @@ class BleConnectionManager
     if (target != null) {
       await _outputRouter.invalidate(target);
     }
+    // Notification cancellation disables CCCD at the platform layer. It must
+    // happen while the GATT link is still valid; cancelling after session.close
+    // can call setNotifyValue(false) on an already disconnected device.
+    await _cancelDeviceInfoSubs();
     final session = _deviceSession;
     if (session != null) {
       _deviceSession = null;
@@ -615,7 +619,6 @@ class BleConnectionManager
       _activeProfile = null;
       _currentDevice = null;
     }
-    await _cancelDeviceInfoSubs();
     _activeProfile = null;
     _currentDevice = null;
     _deviceSerialNumber = null;
@@ -755,7 +758,16 @@ class BleConnectionManager
     final subs = List<StreamSubscription<List<int>>>.from(_deviceInfoSubs);
     _deviceInfoSubs.clear();
     for (final sub in subs) {
-      await sub.cancel();
+      try {
+        await sub.cancel();
+      } catch (error) {
+        // Link loss may make a plugin-side notify-disable fail while the
+        // StreamSubscription is being torn down. Disconnect still has to
+        // converge to its terminal state.
+        AppLogger().warning(
+          '$_tag: session telemetry cancellation failed: $error',
+        );
+      }
     }
   }
 

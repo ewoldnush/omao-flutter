@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../logging/app_logger.dart';
 import 'ble_connection_manager.dart';
 import 'ble_device_discovery_service.dart';
 import 'ble_device_output_router.dart';
@@ -332,13 +333,23 @@ class BleConnectionRegistry {
         sessionId: operation.manager.connectionSessionId,
         logicalDeviceId: logicalDeviceId,
       );
-    } on BleDeviceSessionException catch (error) {
+    } on BleDeviceSessionException catch (error, stackTrace) {
+      AppLogger().warning(
+        '[BleConnectionRegistry] candidate connection rejected '
+        'reason=${error.reason.name} '
+        'message=${error.message}\n$stackTrace',
+      );
       await _closePending(operation);
       return BleConnectionFailed(
         candidate: candidate,
         reason: _mapSessionFailureReason(error.reason),
       );
-    } catch (_) {
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        '[BleConnectionRegistry] candidate connection failed unexpectedly',
+        error: error,
+        stackTrace: stackTrace,
+      );
       await _closePending(operation);
       return BleConnectionFailed(
         candidate: candidate,

@@ -180,12 +180,13 @@
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `core.bluetooth.gatt-session.discover.exposes-immutable-structure` | 已连接设备的服务发现必须转换为不可变的 service / characteristic / access 事实，且不向 resolver 泄漏插件对象 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.discover.exposes-immutable-structure` | 已连接设备的服务发现必须转换为不可变的 service / characteristic / access 事实，且不向 resolver 泄漏插件对象 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_gatt_session_test.dart` |
 | `core.bluetooth.gatt-session.discover.treats-write-with-response-as-write-access` | 仅声明普通 `WRITE`（带响应）的特征必须投影为 `BleGattAccess.write`，以便 Profile 必需写特征校验与实际 BLE 协议一致 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_gatt_session_test.dart` |
-| `core.bluetooth.gatt-session.io.routes-by-service-and-characteristic` | 读、写和订阅必须使用 service UUID 与 characteristic UUID 的组合端点；不同 service 下同 UUID 特征不得误路由 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
-| `core.bluetooth.gatt-session.subscribe.close-cancels-all-notifications` | `close` 必须取消本 session 建立的全部通知订阅，且之后不再发布迟到通知 | Core service + controllable fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
-| `core.bluetooth.gatt-session.disconnect.invalidates-operations` | 底层断链后 session 必须失效，后续 read/write/subscribe 不得继续操作旧 GATT 句柄 | Core service + fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
-| `core.bluetooth.gatt-session.failure.propagates-without-profile-decision` | 服务发现、读写或订阅失败必须原样透出；session 不得自行选择 Profile 或将协议不兼容解释为业务结果 | Core service + failing fake platform device | ⬜ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.io.routes-by-service-and-characteristic` | 读、写和订阅必须使用 service UUID 与 characteristic UUID 的组合端点；不同 service 下同 UUID 特征不得误路由 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.subscribe.cancel-disables-notifications` | 调用方取消订阅时，仍连接的设备必须关闭该特征通知 | Core service + controllable fake platform device | ✅ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.subscribe.cancel-after-link-loss-skips-notify-disable` | 物理断链先于订阅取消时，不得再调用平台 `setNotifyValue(false)`；清理不得向上抛出“设备未连接” | Core service + controllable fake platform device | ✅ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.disconnect.invalidates-operations` | 底层断链后 session 必须失效，后续 read/write/subscribe 不得继续操作旧 GATT 句柄 | Core service + fake platform device | ✅ | `test/core/bluetooth/ble_gatt_session_test.dart` |
+| `core.bluetooth.gatt-session.failure.propagates-without-profile-decision` | 服务发现、读写或订阅失败必须原样透出；session 不得自行选择 Profile 或将协议不兼容解释为业务结果 | Core service + failing fake platform device | ✅ | `test/core/bluetooth/ble_gatt_session_test.dart` |
 
 #### 3.1.10 设备发现 `BleDeviceDiscoveryService`
 
@@ -297,6 +298,7 @@
 | `core.bluetooth.connection.candidate-session.confirms-and-writes-output` | `BleDiscoveredDevice` 经 Candidate → Session 确认 Profile 后，Profile ID 与端点均匹配的 `BleDeviceOutput` 才可写入对应 GATT 特征 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.profile-output.rejects-profile-endpoint-and-stale-session` | 已确认 Session 仍必须拒绝错误 Profile、错误端点及失效账户 session generation 的输出 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.profile-session.disconnect-closes-session-and-rejects-output` | 候选建链必须激活传入的恢复意图；主动断开必须先发布 `disconnecting` 并同步撤销恢复授权，随后关闭 Session、断开底层设备并拒绝后续 Profile 输出 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection.profile-session.disconnect-cancels-telemetry-before-link-close-and-allows-first-reconnect` | 已订阅 Profile telemetry 时，主动断开必须先取消通知（关闭 CCCD）、再关闭物理链路；完成后 Session 必须清空，Registry 的单 Manager 适配器须允许首次重新建链 | Connection manager + Registry adapter + controllable fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.profile-session.registers-and-invalidates-output-router-target` | Session/Profile 确认后，Manager 必须以当前设备与 `connectionSessionId` 登记 Router target；主动断开必须撤销同一 target，不能遗留可用输出域 | Connection manager + fake platform BLE + Router | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.profile-session.telemetry-reads-and-notifies` | confirmed Session 必须仅通过 Profile 角色从 GATT 读取序列号、电量并订阅后续电量通知，供 Manager 的中立 telemetry 投影使用；不得依赖旧裸连接初始化 | Connection manager + fake platform BLE + custom Profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.connection.profile-session.link-loss-invalidates-output-router-target` | 新 Session ready 后发生底层断链时，Manager 必须立即撤销该 target 的 Router 输出域，避免旧连接仍被视为可控 | Connection manager + controllable fake platform BLE + Router | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |

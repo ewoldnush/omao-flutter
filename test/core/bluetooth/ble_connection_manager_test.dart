@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
@@ -16,6 +17,12 @@ import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 
 const _serviceUuid = '0000F004-0000-1000-8000-00805F9B34FB';
 const _characteristicUuid = '0000F320-0000-1000-8000-00805F9B34FB';
+const _telemetryCharacteristicUuid = '00002A19-0000-1000-8000-00805F9B34FB';
+const _signalProperties = BlePlatformCharacteristicProperties(
+  writeWithoutResponse: true,
+  read: false,
+  notify: false,
+);
 
 void main() {
   test(
@@ -118,6 +125,38 @@ void main() {
   );
 
   test(
+    'core.bluetooth.connection.profile-session.disconnect-cancels-telemetry-before-link-close-and-allows-first-reconnect',
+    () async {
+      final fixture = _fixture(withTelemetry: true);
+      addTearDown(fixture.manager.dispose);
+      final adapter = BleConnectionManagerRegistryAdapter(fixture.manager);
+
+      await adapter.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+      expect(fixture.telemetryCharacteristic?.notify, <bool>[true]);
+
+      await adapter.requestDisconnect();
+
+      expect(
+        fixture.events,
+        containsAllInOrder(<String>['telemetryNotify:false', 'disconnect']),
+      );
+      expect(fixture.manager.activeSession, isNull);
+      expect(fixture.manager.connectionState, BleConnectionState.disconnected);
+
+      await adapter.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+
+      expect(fixture.device.connectCalls, 2);
+      expect(fixture.manager.connectionState, BleConnectionState.ready);
+    },
+  );
+
+  test(
     'core.bluetooth.connection.profile-session.registers-and-invalidates-output-router-target',
     () async {
       final fixture = _fixture();
@@ -215,7 +254,23 @@ void main() {
   );
 }
 
-_Fixture _fixture({bool Function(int generation)? isSessionGenerationActive}) {
+_Fixture _fixture({
+  bool Function(int generation)? isSessionGenerationActive,
+  bool withTelemetry = false,
+}) {
+  final events = <String>[];
+  final telemetry =
+      withTelemetry
+          ? _Characteristic(
+            _telemetryCharacteristicUuid,
+            properties: const BlePlatformCharacteristicProperties(
+              writeWithoutResponse: false,
+              read: true,
+              notify: true,
+            ),
+            onNotify: (enabled) => events.add('telemetryNotify:$enabled'),
+          )
+          : null;
   final profile = ConfiguredBleDeviceProfile(
     configuration: BleDeviceProfileConfig(
       id: 'test.output.profile',
@@ -224,14 +279,28 @@ _Fixture _fixture({bool Function(int generation)? isSessionGenerationActive}) {
         serviceUuid: _serviceUuid,
         writeCharacteristicUuid: _characteristicUuid,
       ),
+      characteristics: <BleCharacteristicRole, BleCharacteristicDefinition>{
+        if (telemetry != null)
+          BleCharacteristicRole.batteryLevel: BleCharacteristicDefinition(
+            serviceUuid: _serviceUuid,
+            characteristicUuid: _telemetryCharacteristicUuid,
+            access: const <BleGattAccess>{
+              BleGattAccess.read,
+              BleGattAccess.notify,
+            },
+          ),
+      },
       matchRule: BleDeviceMatchRule(deviceNames: const <String>['TEST-DEVICE']),
     ),
     signalFrameEncoder: const _Encoder(),
   );
   final characteristic = _Characteristic(_characteristicUuid);
   final device = _Device(<BlePlatformService>[
-    _Service(_serviceUuid, <BlePlatformCharacteristic>[characteristic]),
-  ]);
+    _Service(_serviceUuid, <BlePlatformCharacteristic>[
+      characteristic,
+      if (telemetry != null) telemetry,
+    ]),
+  ], events: events);
   final manager = BleConnectionManager(
     platform: _Adapter(device),
     profiles: <BleDeviceProfile>[profile],
@@ -243,6 +312,8 @@ _Fixture _fixture({bool Function(int generation)? isSessionGenerationActive}) {
     profile,
     device,
     characteristic,
+    telemetry,
+    events,
     BleDiscoveredDevice(
       device: info,
       advertisement: BleScanAdvertisement(
@@ -266,6 +337,8 @@ class _Fixture {
     this.profile,
     this.device,
     this.characteristic,
+    this.telemetryCharacteristic,
+    this.events,
     this.discovered,
     this.output,
   );
@@ -273,6 +346,8 @@ class _Fixture {
   final BleDeviceProfile profile;
   final _Device device;
   final _Characteristic characteristic;
+  final _Characteristic? telemetryCharacteristic;
+  final List<String> events;
   final BleDiscoveredDevice discovered;
   final BleDeviceOutput output;
 }
@@ -309,8 +384,9 @@ class _Adapter implements BlePlatformAdapter {
 }
 
 class _Device implements BlePlatformDevice {
-  _Device(this.services);
+  _Device(this.services, {required this.events});
   final List<BlePlatformService> services;
+  final List<String> events;
   final _states = StreamController<bool>.broadcast();
   var connected = false;
   var connectCalls = 0;
@@ -332,6 +408,7 @@ class _Device implements BlePlatformDevice {
   @override
   Future<void> disconnect() async {
     disconnectCalls++;
+    events.add('disconnect');
     connected = false;
     _states.add(false);
   }
@@ -354,22 +431,29 @@ class _Service implements BlePlatformService {
 }
 
 class _Characteristic implements BlePlatformCharacteristic {
-  _Characteristic(this.uuid);
+  _Characteristic(
+    this.uuid, {
+    this.properties = _signalProperties,
+    this.onNotify,
+  });
   @override
   final String uuid;
   final writes = <List<int>>[];
+  final notify = <bool>[];
+  final _notifications = StreamController<List<int>>.broadcast();
+  final void Function(bool enabled)? onNotify;
   @override
-  final properties = const BlePlatformCharacteristicProperties(
-    writeWithoutResponse: true,
-    read: false,
-    notify: false,
-  );
+  final BlePlatformCharacteristicProperties properties;
   @override
-  Stream<List<int>> get lastValueStream => const Stream.empty();
+  Stream<List<int>> get lastValueStream => _notifications.stream;
   @override
   Future<List<int>> read() async => <int>[];
   @override
-  Future<void> setNotifyValue(bool enabled) async {}
+  Future<void> setNotifyValue(bool enabled) async {
+    notify.add(enabled);
+    onNotify?.call(enabled);
+  }
+
   @override
   Future<void> write(List<int> value, {required bool withoutResponse}) async {
     writes.add(List<int>.from(value));
