@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../controller/domain/services/waveform_strength_policy.dart';
@@ -13,7 +12,6 @@ import '../../domain/models/signal_timeline.dart';
 class SignalSyncService {
   final BleSignalArbitrator _arbitrator;
   BleOutputLease? _outputLease;
-  bool _requiresOutputLease = false;
   final Duration Function() _getPosition;
 
   Timer? _syncTimer;
@@ -32,7 +30,6 @@ class SignalSyncService {
   bool get isActive => _syncTimer != null;
 
   void bindOutputLease(BleOutputLease? lease) {
-    _requiresOutputLease = true;
     _outputLease = lease;
   }
 
@@ -50,11 +47,16 @@ class SignalSyncService {
     AppLogger().debug('SignalSyncService started');
   }
 
-  /// Pause syncing and release the resonance signal source.
+  /// Pause syncing and explicitly idle the device output.
+  ///
+  /// A pause preserves resonance mode and its lease so playback can resume
+  /// without another control hand-off. Simply stopping the timer leaves the
+  /// most recent non-zero frame active on the device; submit one idle
+  /// [DeviceSignal] through the lease instead.
   void pause() {
     _syncTimer?.cancel();
     _syncTimer = null;
-    _releaseLegacySourceIfNeeded();
+    _submitIdleOutput();
   }
 
   /// Resume syncing.
@@ -69,7 +71,7 @@ class SignalSyncService {
     _syncTimer?.cancel();
     _syncTimer = null;
     _timeline = null;
-    _releaseLegacySourceIfNeeded();
+    _submitIdleOutput();
   }
 
   /// 设置共鸣模式的强度百分比（0/33/66/100）。
@@ -79,9 +81,10 @@ class SignalSyncService {
   }) {
     _swingPercent = swingPercent.clamp(0, 100);
     _vibrationPercent = vibrationPercent.clamp(0, 100);
-    // 两个滑动条都归零时，立即释放共鸣信号源，确保设备收到停机包。
+    // Coordinator handles the normal all-zero mode transition. Submit an idle
+    // frame here as well so direct service users cannot leave stale output.
     if (_swingPercent == 0 && _vibrationPercent == 0) {
-      _releaseLegacySourceIfNeeded();
+      _submitIdleOutput();
     }
   }
 
@@ -112,31 +115,22 @@ class SignalSyncService {
     if (swing == 0 && vibration == 0) return;
 
     final lease = _outputLease;
-    if (lease != null) {
-      _arbitrator.submit(
-        lease,
-        DeviceSignal(
-          levels: {
-            DeviceSignalOutput.swing: swing,
-            DeviceSignalOutput.vibration: vibration,
-          },
-        ),
-      );
-    } else if (!_requiresOutputLease) {
-      _arbitrator.submitSignal(
-        BleSignal(
-          swing: swing,
-          vibration: vibration,
-          source: SignalSource.resonance,
-        ),
-      );
-    }
+    if (lease == null) return;
+    _arbitrator.submit(
+      lease,
+      DeviceSignal(
+        levels: {
+          DeviceSignalOutput.swing: swing,
+          DeviceSignalOutput.vibration: vibration,
+        },
+      ),
+    );
   }
 
-  void _releaseLegacySourceIfNeeded() {
-    if (!_requiresOutputLease) {
-      _arbitrator.releaseSource(SignalSource.resonance);
-    }
+  void _submitIdleOutput() {
+    final lease = _outputLease;
+    if (lease == null) return;
+    _arbitrator.submit(lease, DeviceSignal(levels: const {}));
   }
 
   int _applyIntensity({required int rawValue, required int intensityPercent}) {
