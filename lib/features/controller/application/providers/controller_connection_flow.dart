@@ -196,7 +196,10 @@ class ControllerConnectionFlowController
 
     await _stopScanInternal(
       clearDevices: true,
-      stopManagerScan: true,
+      // Releasing this UI subscription is enough. If an authorized recovery
+      // owns shared discovery, Registry keeps that scan alive and this new UI
+      // listener joins it instead of interrupting/restarting platform scan.
+      stopManagerScan: false,
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
@@ -643,8 +646,11 @@ class ControllerConnectionFlowController
     required bool clearPendingSingleDevice,
     DeviceConnectionStatus? nextStatus,
   }) async {
-    _scanSub?.cancel();
+    final scanSubscription = _scanSub;
     _scanSub = null;
+    if (scanSubscription != null) {
+      await scanSubscription.cancel();
+    }
     _firstDeviceWindowTimer?.cancel();
     _firstDeviceWindowTimer = null;
     _timeoutTimer?.cancel();
