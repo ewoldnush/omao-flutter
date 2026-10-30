@@ -43,6 +43,7 @@ part 'app_database.g.dart';
     // User
     UserPreferences,
     DeviceBindings,
+    ControllerProductHistories,
     CachedPermissions,
     // Message
     Messages,
@@ -152,6 +153,11 @@ class AppDatabase extends _$AppDatabase {
           // before legacy rows have stable keys.
           if (from < 15) {
             await _migrateControllerIdentityToV15(m);
+            // This release's product-history table belongs to the same
+            // v14 → v15 upgrade as the controller identity schema. v15 has
+            // not shipped yet, so keeping them in one transaction avoids a
+            // synthetic v16 boundary for production users.
+            await m.createTable(controllerProductHistories);
           }
         });
       },

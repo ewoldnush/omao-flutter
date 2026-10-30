@@ -961,6 +961,18 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 
 <br>
 
+### 4.2 新增本地连接设备历史表
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.product-history.migrate.creates-empty-table` | 真实线上 v14 临时 SQLite 用户库升级至 v15 后，创建以 `product_code` 为主键的本地产品连接历史表，字段完整、表初始为空且 `foreign_key_check` 无孤儿引用；旧 `DeviceBindings` 记录因无法可靠识别产品类型不得被推断为 ONE 或 MIO 历史。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/v15_controller_product_history_migration_test.dart` |
+| `device.product-id.storage-code.round-trips` | `OmaoProductId` 的 ONE/MIO 稳定存储码可双向解析，未知码明确返回 `null`。 | Domain | ✅ | `test/features/device/domain/models/omao_product_id_test.dart` |
+| `device.product-history.record.preserves-first-connection` | 真实 UserDao/Device Repository 写入 ONE、MIO 产品历史；同一产品再次成功连接时保留首次连接时间，仅更新最近连接时间和设备元数据，并将空白设备元数据规范为 `null`。 | Data/Repository + 内存 Drift | ✅ | `test/features/device/data/device_product_history_repository_test.dart` |
+| `device.product-history.record.failure-preserves-existing-history` | 数据库拒绝既有产品行的更新时，Repository 将错误上抛且已保存的首次/最近连接时间、设备元数据保持不变。 | 同上 | ✅ | 同上 |
+| `device.product-history.record.rejects-expired-write-lease` | 写队列租约失效后拒绝产品历史写入，且不产生历史行。 | Data/Repository + 写队列 | ✅ | 同上 |
+
+<br>
+
 ### 4.11 其他基础逻辑测试
 
 自定义波形基线使用固定 JSON fixture；官方内置预设的完整输出基线已集中登记于“2.3.2.1 数据库 - 官方预设波形”。真实扫描、连接、GATT 发现和电机物理输出仍不纳入普通自动化测试。

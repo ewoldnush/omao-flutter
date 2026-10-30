@@ -14,7 +14,7 @@
 | 打开控制器、编辑页或同步会话 | `controllerCatalogInitializationProvider`、`ControllerCatalogInitializationCoordinator`、`ControllerConfigurationRepairCoordinator` | 按当前 `storageEpoch` 合并初始化请求；选择并校验 Authority，在用户库事务内对账/修复官方与 custom 波形、常用槽位。成功后才发布读取刷新；过期会话结果静默丢弃。 |
 | 官方目录与默认布局 | `BundledOfficialCatalogLoader`、`BundledOfficialCatalogSnapshot`、`OfficialCatalogAuthorityResolver` | 从 JSON 读取 bundled 官方目录及每频道默认槽位；已验证远程目录缓存优先，bundled 为离线兜底。 |
 | 读取控制器数据并展示候选 | `waveformsProvider`、`favoriteSlotsProvider`、`FavoriteSlotPresetResolver`、`controllerPresetCandidatesProvider` | 读取 Provider 先等待初始化成功，再读当前用户库；Resolver 将有效同频道的“槽位 + 可播放波形”解析为控制器和 resonance 共用的预设集合。 |
-| 主页与设备状态 | `ControllerScreen`、`FirstConnectionScreen`、`ControllerSettingCard`、`activeDeviceBindingProvider` | 根据连接记录、设备绑定、初始化和读取状态显示首次连接页、加载/失败态或控制器主页。 |
+| 主页与设备状态 | `ControllerScreen`、`FirstConnectionScreen`、`ControllerSettingCard`、`activeDeviceBindingProvider`、`connectedControllerProductHistoriesProvider`（待接入） | 当前根据活动设备绑定显示首次连接页或控制器主页；新增产品历史读取后，入口将按已连接产品集合决定未连接页、单产品页或 OMAO-ONE / OMAO-MIO 横向分页。产品历史只表示“曾成功连接”，不表示当前 BLE 在线。 |
 | 选择波形、调整强度和蓝牙播放 | `ControllerStateNotifier`、`WaveformPlayerService`、`WaveformPlaybackRegistry` | 维护双频道内存选中/强度，按波形关键帧产生实际输出；Registry 对外公布正在播放的稳定身份，供编辑保护与 resonance 共用。 |
 | 编辑常用波形布局 | `FavoriteSlotConfigurationEditor`、`FavoriteSlotNormalizer`、`FavoriteSlotValidator`、`WaveformMutationCoordinator.commitFavoriteSlotConfiguration` | 页面先维护内存草稿；提交期检查播放中的波形仍被保留，在 Repository 事务内复核、规整并原子写入槽位与必要的同步状态。 |
 | 新建、修改、删除自定义波形 | `CustomWaveformEditor`、`WaveformContentValidator`、`WaveformCollectionValidator`、`WaveformMutationCoordinator` | 编辑器提供草稿与即时提示；Coordinator 取得播放/并发 mutation lease 后交给 Repository 作最终事务复核、写入波形/关键帧，并在影响常用配置时更新 outbox。 |
@@ -51,6 +51,7 @@
     - 重建 v15 三张控制器表及身份、频道、强度、槽位唯一等约束；
     - 清理非法关键帧、孤儿/跨频道/越界/重复槽位，压缩槽位；
     - 补齐 bundled 官方目录，写入 `official_catalog_state`
+    - 同时创建 `controller_product_histories`。历史 `device_bindings` 不反推产品记录：旧绑定无法可靠判定产品型号，因此升级后该表保持为空，只有后续一次真实连接成功才写入。
 
 App 打包的 `assets/config/controller/official_waveform_catalog.v1.json` 是 bundled 官方目录的唯一手写来源。`BundledOfficialCatalogLoader` 将其解码为带稳定 `officialKey`（如 `official.swing.1`）、`contentRevision`、关键帧和默认槽位布局的离线快照；它用于没有合格远程缓存时的离线 Authority 兜底，以及恢复默认配置。它不会覆盖已经通过校验的远程 Authority。
 
@@ -2425,6 +2426,58 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
 <br>
 <br>
 
+#### 3.4.1 设备产品连接历史（Device 领域）
+
+为支持 OMAO-ONE 与 OMAO-MIO 的控制器入口，产品是否可展示必须来自账号隔离的 `controller_product_histories`，而不是从当前活动 `DeviceBinding`、蓝牙扫描结果或设备名称推断。该表只保存产品维度的连接历史；它与“当前连接的设备”是两条独立数据流。
+
+已新增中性产品身份 `OmaoProductId`（仅 `omaoOne` / `omaoMio`，持有稳定存储码 `omao_one` / `omao_mio`）及 Device 领域模型 `DeviceProductHistory`。它是用户可见产品与页面能力的稳定分组，不是 BLE 协议对象；后续控制器入口根据它决定产品页、标题和电机卡片数量。存储码的编解码只能位于该领域模型/Repository 边界，Widget、Provider 和连接流程不得直接比较字符串。
+
+后续 BLE 接入时，`OmaoProductId` 必须与已确认的 `BleDeviceProfile` 建立**多对一**映射，但两者不能互相替代：
+
+```text
+BleDeviceProfile.id（协议/GATT/编码器身份）        OmaoProductId（产品/页面身份）
+omao.dual-motor.legacy-v1                    ─┐
+未来的 OMAO-ONE Profile                       ─┼──► omaoOne  / omao_one
+                                               │
+omao.mio.single-motor.v5.3                    ─┤
+未来的 OMAO-MIO Profile                       ─┴──► omaoMio  / omao_mio
+```
+
+- `BleDeviceProfile` 决定如何发现、校验、连接设备和编码蓝牙指令，包含 GATT 服务、特征、验证规则及协议版本；同一产品随硬件批次、固件或协议升级可拥有多个 Profile。
+- `OmaoProductId` 不携带 UUID、编码器或协议版本，也不保存 `profileId`；`controller_product_histories.product_code` 始终只持久化产品 ID，保证新 Profile 上线后既有页面资格不变。
+- 映射将放在 BLE 与业务层之间的产品目录/适配器中：每个已注册 Profile 显式声明其 `OmaoProductId`，连接流程仅在 GATT 校验成功、Profile 已成为已确认 `activeProfile` 后取得该产品 ID。广播名称、扫描候选和未验证 Profile 都不能写入产品历史。
+- 为避免 core BLE 依赖 `features/controller`，`OmaoProductId` 应放在中性的设备产品模型位置；Controller 领域直接复用它，而不是反向让 `BleDeviceProfile` import `ControllerProduct`。
+- **当前边界**：本次只完成 `OmaoProductId`、DAO 与 Repository，不修改 `BleDeviceProfile`、Profile 注册、扫描、连接成功回调或产品页入口。因此当前不会因一次蓝牙连接自动新增历史；待 Profile→产品映射和连接流程接入后，才调用下述记录接口。
+
+`UserDao` 已增加 `ControllerProductHistories` accessor，并提供下列 SQL 能力：
+
+- `getAllControllerProductHistories()`：读取所有历史行；DAO 返回 Drift 行，不包含产品排序、入口展示或 BLE 在线判断。
+- `upsertControllerProductHistory(...)`：以 `product_code` 为冲突键原子写入。首次写入同时设置 `first_connected_at` 与 `last_connected_at`；已存在时必须保留原 `first_connected_at`，仅更新最后连接时间、设备 ID 与设备名称。不得采用“先读、再 insertOnConflictUpdate”的两步实现，以免覆盖首次连接时间或在并发写入下产生竞态。
+
+`DeviceProductHistoryRepository` 已对上层提供以下语义接口：
+
+```text
+Future<List<DeviceProductHistory>> getConnectedProductHistories()
+
+Future<void> recordProductConnected({
+  required OmaoProductId product,
+  required DateTime connectedAt,
+  String? deviceId,
+  String? deviceName,
+})
+```
+
+- `getConnectedProductHistories()` 只做 DAO 行到领域模型的映射。异常或未知存储码不会让控制器入口崩溃：Repository 跳过该异常行并记录可诊断信息；正常排序由后续入口 Provider 统一固定为 OMAO-ONE 在前、OMAO-MIO 在后，不能借用 `lastConnectedAt` 的偶然顺序。
+- `recordProductConnected(...)` 只在一次产品识别完成且 BLE 连接流程真正成功后调用；扫描到设备、发起连接、连接失败、取消连接或仅恢复旧 `DeviceBinding` 时均不得调用。`connectedAt` 由成功流程在完成时捕获并传入，避免 Repository 隐式取当前时间造成测试和时序不可控。
+- 写入前将空白 `deviceId` / `deviceName` 规范为 `null`；产品码必须由 `OmaoProductId` 生成，不能接受任意字符串。即使设备元数据缺失，只要产品识别和连接成功，仍应记录该产品。
+- 写操作经 `_runWrite('device.product-history.record', ...)` 进入同一 `UserDatabaseWriteCoordinator`。单条 SQL upsert 已是完整原子边界；它不应调用 `deactivateAllBindings()`、修改波形/槽位、创建同步 outbox，也不发布 `ControllerConfigurationReadRefresh`。
+
+连接流程在同一成功分支内仍可保存 `DeviceBinding`，但两次写入的职责明确分离：`DeviceBinding` 维护当前设备身份，`DeviceProductHistoryRepository` 维护“该账号可进入哪些产品页”。如两者需要作为一个“连接成功落库”结果对外可见，后续连接协调器应在同一个用户库写队列任务与 SQLite 事务内依次写入，任一步失败则整体回滚；不能用产品历史替换或反推活动绑定。
+
+
+<br>
+<br>
+
 ### 3.5 远程常用配置拉取器 `RemoteWaveformConfigFetcher`
 
 `RemoteWaveformConfigFetcher` 是面向远程常用配置接口的无状态拉取组件。它把当前散落在 `WaveformConfigSyncCoordinator` 中的“按频道 GET + 响应解码”抽出，使同步协调器只编排会话、初始化门控、pending 状态、比较、用户选择和上传 outbox。
@@ -3655,7 +3708,7 @@ ControllerCatalogInitializationPhase
 
 ## 5. 数据存储
 
-控制器数据采用 **账号隔离的本地 SQLite（Drift）** 存储；每个已登录账号对应独立应用文档目录`/users/<userId>/omao.db`，数据库由 `UserStorageService` 打开并持有。控制器模块不直接在界面层访问表：界面通过 Riverpod 获取 `ControllerRepository`，Repository 负责领域模型与数据表互转、事务边界和业务校验，`ControllerDao` 负责具体 SQL/Drift 查询。
+控制器数据采用 **账号隔离的本地 SQLite（Drift）** 存储；每个已登录账号对应独立应用文档目录`/users/<userId>/omao.db`，数据库由 `UserStorageService` 打开并持有。控制器模块不直接在界面层访问表：界面通过 Riverpod 获取 `ControllerRepository`，Repository 负责领域模型与数据表互转、事务边界和业务校验；波形配置由 `ControllerDao` 查询，设备绑定和产品连接历史由 `UserDao` 查询。
 
 ```text
 Controller UI / Sync coordinator / Usage-log service
@@ -3669,7 +3722,7 @@ Controller UI / Sync coordinator / Usage-log service
    （串行化、busy/locked 重试、账号切换失效）
                     │
                     ▼
-             ControllerDao (Drift)
+        ControllerDao / UserDao (Drift)
                     │
                     ▼
         用户专属 SQLite：omao.db
@@ -3687,6 +3740,7 @@ Controller UI / Sync coordinator / Usage-log service
 | `favorite_slots` | 自增 `id`；`waveform_id → waveforms.id`；`(channel, page, slot_index)` 唯一 | 控制器卡片的常用位布局。一个频道有 3 页、每页 4 个位置；槽位只保存波形 ID，不复制波形内容。 |
 | `waveform_config_sync_states` | `channel` 为主键 | 每频道一条同步元数据：最近远端 hash/检查时间、待用户处理的远端快照、延迟对账标记、错误文本，以及本地待上传快照/hash/revision。它是同步协议的 outbox + conflict inbox，不是波形配置本身。 |
 | `usage_logs` | 自增 `id` | 使用记录：开始时间、信号模式、波形标识、强度、时长和设备信息；以 `is_synced` 标记云端同步进度。清空/重置控制器配置不会删除该表。 |
+| `controller_product_histories` | `product_code` 为主键；仅允许 `omao_one` / `omao_mio` | 当前账号曾成功连接的控制器产品集合。保存首次/最近成功连接时间及最近设备 ID、名称；不代表当前 BLE 连接状态，不替代 `device_bindings`，也不参与波形配置同步。 |
 
 `official_catalog_state` 记录本地官方波形目录来自哪里、对应哪个版本，例如：
 - source：当前是 bundled，未来可记录远端来源；
@@ -3697,7 +3751,7 @@ Controller UI / Sync coordinator / Usage-log service
 
 它不保存波形本身；官方波形仍在 waveforms 表中。当前在官方目录实际写入成功，或已记录身份与本次已应用 Authority 的 `source/revision/hash` 不一致时，记录本次已应用的 Authority；健康初始化、仅槽位规整且身份相同时不会更新它。
 
-设备绑定由 `UserDao` 管理，属于用户域表而非上述控制器专属表；`ControllerRepositoryImpl` 仅作为控制器功能的访问入口。
+设备绑定和 `controller_product_histories` 都由 `UserDao` 管理，属于用户域表而非波形配置表；产品历史的领域访问入口是 Device 模块的 `DeviceProductHistoryRepositoryImpl`，`ControllerRepositoryImpl` 不拥有其读写职责。
 
 <br>
 
@@ -3713,12 +3767,13 @@ Controller UI / Sync coordinator / Usage-log service
 | `favorite_slots` | `id` 为自增主键；`channel`、`page`、`slot_index`、`waveform_id` 非空；`waveform_id` 外键指向 `waveforms(id)`；`(channel, page, slot_index)` 与 `waveform_id` 均唯一。 | 一个波形全库最多占一个常用位置；编辑页将已加入任一页的本频道波形标记为“已添加”并禁用添加。频道必须是 `swing`/`vibration`，页码只能为 0–2，槽位只能为 0–3，且槽位频道必须与被引用波形频道一致。这些跨表和范围规则由 Repository、Codec 和迁移清洗保证；删除后同页槽位从 0 连续压缩，不跨频道、页码移动。 |
 | `waveform_config_sync_states` | `channel` 是主键；`pending_needs_reconciliation` 为 `0/1`；`local_revision` 默认 0；其余 hash、快照、时间和错误信息可空。 | 每频道最多一个同步状态；快照必须是可解析的 canonical JSON，hash 必须与快照匹配。待上传的 revision/hash/snapshot 被作为一组处理，完成上传时仅当 revision 和 hash 仍与当前 outbox 一致才清除，防止旧请求误清新修改。 |
 | `usage_logs` | `id` 为自增主键；开始时间、信号模式、`waveform_id`、强度、时长均非空；设备型号/序列号可空；`is_synced` 为 `0/1`，默认未同步。`waveform_id` 为文本快照标识，不建立到 `waveforms` 的外键。 | 仅按未同步标记上传；成功后按 ID 批量更新/删除。日志应能在波形被删除、重置后继续保留，因此不与波形表做级联删除。 |
+| `controller_product_histories` | `product_code` 为主键，且 `CHECK` 只允许 `omao_one` / `omao_mio`；首次/最近连接时间均非空，最近设备 ID、名称可空。 | 产品码只能由 `OmaoProductId` 映射；首次连接时间只在首条成功连接时写入，后续 upsert 不得改写。最近设备字段用于展示/诊断，不可用于判断当前在线或反向推断产品。 |
 
 <br>
 
 ### 5.3 当前运行时 schema 的注意事项
 
-源码 `controller_tables.dart` 声明并在新库中实际生效的 `CHECK` 包括：`waveforms.channel`、`favorite_slots.channel` 只能为 `swing` / `vibration`；`waveforms.kind` 只能为 `official` / `custom`；`waveform_keyframes.value` 在 0–100；以及 v15 的波形身份约束。唯一的 v14→v15 迁移会重建控制器三表，使身份 `CHECK` 和槽位波形唯一性同样作用于升级用户库。
+源码 `controller_tables.dart` 声明并在新库中实际生效的 `CHECK` 包括：`waveforms.channel`、`favorite_slots.channel` 只能为 `swing` / `vibration`；`waveforms.kind` 只能为 `official` / `custom`；`waveform_keyframes.value` 在 0–100；以及 v15 的波形身份约束。`user_tables.dart` 中的 `controller_product_histories.product_code` 同样以 `CHECK` 限定为 `omao_one` / `omao_mio`。唯一的 v14→v15 迁移会重建控制器三表并创建产品历史表，使身份 `CHECK`、槽位波形唯一性和产品码约束同样作用于升级用户库。
 
 `CHECK` 不能引用 bundled catalog，因此它只能保证 `official.*`/`custom:*` 命名空间和行内字段一致，不能证明 `official.swing.999` 是当前目录真实存在的条目；后者仍由目录迁移/同步层拒绝。排查新用户库的唯一性或约束问题时，可通过 `PRAGMA table_info/index_list(waveforms)` 及 `sqlite_master.sql` 确认实际表结构。
 
@@ -3730,6 +3785,7 @@ Controller UI / Sync coordinator / Usage-log service
 - 官方波形由 `BundledOfficialCatalogLoader` 解码的内置目录快照（或已验证的远程 Authority）拥有。普通编辑接口只允许创建、更新、删除自定义波形；官方项只能由目录初始化/更新流程修改，使用 `official_key` 和 `content_revision` 对账，避免用显示名称作为长期身份。
 - 自定义波形按“同频道 + 去除首尾空格后的名称”去重：Repository 在写入前校验，DAO 在目录初始化后清理历史重复项并建立局部唯一索引。发生历史重复时保留更新时间最新、再以 ID 最大者为准，并把已有槽位引用改指向保留行。
 - 槽位的频道、页码和索引构成位置身份。删除一个槽位后，同页后续槽位会在事务中前移；整页重排、整频道替换也采用“先删范围、后批量插入”的单事务方式，避免中间布局暴露给读取方。
+- `controller_product_histories` 按产品而非设备 ID 去重：同一产品连接不同设备仍更新同一行的最近连接信息；两个产品可同时各保留一行。它没有到 `device_bindings` 的外键，以允许活动绑定切换、解绑或历史设备清理后继续保留产品入口资格。
 
 <br>
 
@@ -3745,22 +3801,29 @@ Controller UI / Sync coordinator / Usage-log service
 
 **使用日志**：播放服务写入 `usage_logs`；同步服务按开始时间取未同步日志，成功后按 ID 批量标记已同步或删除。该链路与波形配置/槽位配置相互独立。
 
+**产品连接历史**：连接成功流程仅在 Profile 已确认后，将其映射得到的 `OmaoProductId`、成功时刻及可用设备元数据传给 `DeviceProductHistoryRepository`；该 Repository 经 `UserDao` 执行单条原子 upsert。控制器入口只消费领域历史列表，后续 `connectedControllerProductHistoriesProvider` 再固定产品展示顺序并决定页面数量。该读写路径既不等待控制器目录初始化，也不触发波形读取刷新、远端同步或蓝牙扫描。
+
 <br>
 
 ### 5.6 一致性、并发与失败处理
 
-- Repository 的所有写入口经 `UserDatabaseWriteCoordinator` 串行化。同一账号的目录初始化、编辑、远端应用、同步状态更新和使用日志写入不会交错执行；网络请求在进入写队列前完成，不会长期占用数据库写入权。
+- ControllerRepository 与 DeviceProductHistoryRepository 的所有写入口经同一 `UserDatabaseWriteCoordinator` 串行化。同一账号的目录初始化、编辑、远端应用、同步状态更新、使用日志和产品连接历史写入不会交错执行；网络请求在进入写队列前完成，不会长期占用数据库写入权。
 - SQLite 返回 `BUSY` / `LOCKED` 时最多按 50 ms、150 ms、450 ms 退避重试；其他数据库错误直接上抛。重试耗尽会携带操作名、脱敏账号标识、次数和 SQLite 错误码。
 - 登出、账号切换或用户库重开会使旧写队列停止接收任务，并等待已开始的短事务结束；尚未开始的旧账号写入会因租约失效失败，避免写入新账号数据库。
 - 工厂重置只在事务中清空 `favorite_slots`、`waveform_keyframes`、`waveforms` 和 `waveform_config_sync_states`，随后写入内置官方目录和默认槽位；不会触及使用日志、设备绑定或其他业务表。重置后若远端数据非法或应用失败，会再次恢复官方默认配置，避免留下部分远端写入。
+- 工厂重置、波形目录修复和远端常用配置应用都不得删除或重写产品连接历史；只有一次新的成功连接可更新该产品的最近连接字段。产品历史暂不上传、下载或参与云端冲突处理。
 
 <br>
 
 ### 5.7 关键实现位置
 
 - 表定义：`lib/core/database/tables/controller_tables.dart`
-- DAO：`lib/core/database/daos/controller_dao.dart`
+- 产品历史表定义：`lib/core/database/tables/user_tables.dart`（`ControllerProductHistories`）
+- DAO：`lib/core/database/daos/controller_dao.dart`、`lib/core/database/daos/user_dao.dart`
 - Repository：`lib/features/controller/data/controller_repository_impl.dart`
+- 中性产品身份：`lib/core/devices/models/omao_product_id.dart`
+- 产品历史领域模型与 Repository：`lib/features/device/domain/models/device_product_history.dart`、`lib/features/device/domain/repositories/device_product_history_repository.dart`、`lib/features/device/data/device_product_history_repository_impl.dart`
+- Profile→产品映射：待 BLE 接入阶段新增独立产品目录/适配器；本次不修改现有 Profile 实现。
 - 账号级写入队列：`lib/core/storage/user_database_write_coordinator.dart`
 - 本地/远端快照协议：`lib/features/controller/domain/models/waveform_config_snapshot.dart`、`lib/features/controller/data/controller_waveform_config_codec.dart`
 - 同步协调：`lib/features/controller/application/services/waveform_config_sync_coordinator.dart`
@@ -3785,7 +3848,7 @@ Controller UI / Sync coordinator / Usage-log service
 | v11 | 新增 `waveform_config_sync_states`，按频道保存远端配置的 hash、待确认快照、拉取时间及同步错误。 | 该表用于“发现远端配置 → 弹窗确认 → 应用或上传本地”的状态，不直接改写波形目录。 | v1–v10 直升 v15 时创建此表；同步行为由控制器同步测试覆盖。 |
 | v11 → v12 | `waveform_config_sync_states` 增加本地 revision、待上传本地快照/hash/revision。 | 支持用户选择“保留当前配置”后可靠上传本地快照；只在源版本为 11 时加列，避免重复添加。 | v12 历史 fixture 与同步相关测试覆盖。 |
 | v13、v14 | 当前 `onUpgrade` 没有单独执行的 v13/v14 控制器表迁移分支。 | 这些版本可能留下不完整的 `kind`/约束/索引/触发器等历史形态；当前实现不再尝试先重建中间 v14 表，避免当前 v15 身份约束过早作用于无 key 旧行，而是直接交给 v15 收敛。迁移开始时会移除控制器三表上的非预期触发器，避免其阻断重建。 | 覆盖缺列、错误外键/唯一索引、错误 CHECK、残留触发器、脏频道/关键帧/槽位及回滚重试。 |
-| v14 → v15（也适用于所有 `< v15` 源库） | 重建 `waveforms`、`waveform_keyframes`、`favorite_slots`；新增 `waveform_key`、`official_catalog_state`，并施加官方/custom 身份 CHECK、频道 CHECK、关键帧强度 CHECK、每个波形最多一个常用槽位的唯一约束。 | 迁移读取旧三表快照后，使用 bundled catalog 仅作**一次性历史官方身份映射**：能按有效 key 或唯一“频道 + 名称”映射的官方项保留原 ID 并写入 bundled 内容；无法映射的官方项删除。custom 保留原 ID、生成 `custom:<UUID>`；名称去除空白后为空的历史波形及其关键帧、槽位引用，无效频道、越界强度、孤儿/跨频道/越界/重复槽位一并丢弃。随后补齐完整 bundled 官方目录，最后压缩槽位。全过程单事务，任一插入/约束失败都会恢复原库和版本号。 | `app_database_migration_test.dart` 的迁移用例覆盖：v1–v14 直升、官方映射/删除、custom 规范化、空名称波形及子引用清理、重复 key、槽位去重与压缩、约束重建、触发器清理、故障回滚与修复后重试。 |
+| v14 → v15（也适用于所有 `< v15` 源库） | 重建 `waveforms`、`waveform_keyframes`、`favorite_slots`；新增 `waveform_key`、`official_catalog_state` 与 `controller_product_histories`，并施加官方/custom 身份 CHECK、频道 CHECK、关键帧强度 CHECK、每个波形最多一个常用槽位的唯一约束，以及产品码 CHECK。 | 迁移读取旧三表快照后，使用 bundled catalog 仅作**一次性历史官方身份映射**：能按有效 key 或唯一“频道 + 名称”映射的官方项保留原 ID 并写入 bundled 内容；无法映射的官方项删除。custom 保留原 ID、生成 `custom:<UUID>`；名称去除空白后为空的历史波形及其关键帧、槽位引用，无效频道、越界强度、孤儿/跨频道/越界/重复槽位一并丢弃。随后补齐完整 bundled 官方目录，最后压缩槽位。产品历史表以空表创建，绝不从 `device_bindings` 或设备名称推断/回填产品。全过程单事务，任一插入/约束失败都会恢复原库和版本号。 | `app_database_migration_test.dart` 的迁移用例覆盖：v1–v14 直升、官方映射/删除、custom 规范化、空名称波形及子引用清理、重复 key、槽位去重与压缩、约束重建、触发器清理、故障回滚与修复后重试；`v15_controller_product_history_migration_test.dart` 覆盖产品历史表空表创建、主键/字段、外键检查与版本号。 |
 
 补充：v15 后页面初始化不再根据名称扫描或整表重建已有官方目录；健康本地库只读取目录和常用槽位。`waveform_key` 是目录与同步的稳定身份，`favorite_slots` 仍以 `waveform_id` 保存本地外键，以保证本地查询和槽位重排简单可靠。
 
@@ -4253,6 +4316,3 @@ DeviceSignalControlRegistry.watch(target)
 - `transitioning` 时不会产生新的强度提交；获得 `granted` 前不显示“设备已开始输出”的成功状态。
 - target 尚未注册、连接未 ready、仲裁拒绝时，乐观 UI 状态能恢复到 Registry/Coordinator 返回的真实状态。
 - 需按测试规范补充 Provider/Widget 测试：各 `DeviceControlStatus` 的显示和禁用、不同 `revocationReason` 的提示、切换期间重复点击、fallback 拒绝回滚，以及断连后 UI 自动刷新。
-
-
-

@@ -4,7 +4,14 @@ import '../tables/user_tables.dart';
 
 part 'user_dao.g.dart';
 
-@DriftAccessor(tables: [UserPreferences, DeviceBindings, CachedPermissions])
+@DriftAccessor(
+  tables: [
+    UserPreferences,
+    DeviceBindings,
+    ControllerProductHistories,
+    CachedPermissions,
+  ],
+)
 class UserDao extends DatabaseAccessor<AppDatabase> with _$UserDaoMixin {
   UserDao(super.db);
 
@@ -29,6 +36,46 @@ class UserDao extends DatabaseAccessor<AppDatabase> with _$UserDaoMixin {
     await update(
       deviceBindings,
     ).write(const DeviceBindingsCompanion(isActive: Value(false)));
+  }
+
+  // --- 控制器产品连接历史 ---
+
+  Future<List<ControllerProductHistory>> getAllControllerProductHistories() =>
+      select(controllerProductHistories).get();
+
+  /// Atomically records a successful product connection.
+  ///
+  /// A conflicting product row keeps its original first-connected timestamp
+  /// and only updates its latest successful connection metadata.
+  Future<void> upsertControllerProductHistory({
+    required String productCode,
+    required DateTime connectedAt,
+    String? lastDeviceId,
+    String? lastDeviceName,
+  }) async {
+    await customInsert(
+      '''
+INSERT INTO controller_product_histories (
+  product_code,
+  first_connected_at,
+  last_connected_at,
+  last_device_id,
+  last_device_name
+) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(product_code) DO UPDATE SET
+  last_connected_at = excluded.last_connected_at,
+  last_device_id = excluded.last_device_id,
+  last_device_name = excluded.last_device_name
+''',
+      variables: [
+        Variable.withString(productCode),
+        Variable.withDateTime(connectedAt),
+        Variable.withDateTime(connectedAt),
+        Variable<String>(lastDeviceId),
+        Variable<String>(lastDeviceName),
+      ],
+      updates: {controllerProductHistories},
+    );
   }
 
   // --- 用户偏好 ---

@@ -14,6 +14,29 @@ class DeviceBindings extends Table {
   BoolColumn get isActive => boolean().withDefault(const Constant(true))();
 }
 
+/// Products that the current user has successfully connected at least once.
+///
+/// This is deliberately product-scoped rather than device-scoped: the
+/// controller entry only needs to know whether OMAO-ONE and/or OMAO-MIO have
+/// been connected before. [DeviceBindings] continues to represent the active
+/// local device binding and may contain only one active row.
+class ControllerProductHistories extends Table {
+  TextColumn get productCode =>
+      text().customConstraint(
+        "CHECK (product_code IN ('omao_one', 'omao_mio'))",
+      )();
+  DateTimeColumn get firstConnectedAt => dateTime()();
+  DateTimeColumn get lastConnectedAt => dateTime()();
+  TextColumn get lastDeviceId => text().nullable()();
+  TextColumn get lastDeviceName => text().nullable()();
+
+  @override
+  String get tableName => 'controller_product_histories';
+
+  @override
+  Set<Column> get primaryKey => {productCode};
+}
+
 class CachedPermissions extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get permissionCode => text().unique()();
