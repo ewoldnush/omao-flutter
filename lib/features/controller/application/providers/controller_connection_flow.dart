@@ -533,7 +533,14 @@ class ControllerConnectionFlowController
     _timeoutTimer = null;
     _scanSub?.cancel();
     _scanSub = null;
-    unawaited(ref.read(bleConnectionRegistryProvider).stopDiscovery());
+    // The user will choose one of the already rendered candidates next. Stop
+    // the platform scan, but retain the Registry's discovered-device records
+    // so `connectCandidate` can resolve that selection after the sheet opens.
+    unawaited(
+      ref
+          .read(bleConnectionRegistryProvider)
+          .stopDiscovery(clearCandidates: false),
+    );
 
     state = state.copyWith(
       devices: devices,

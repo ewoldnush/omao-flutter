@@ -889,7 +889,7 @@ class _TrackingStorySignalModeNotifier extends SignalModeNotifier {
   }
 
   @override
-  void exitStoryControl() {
+  Future<void> exitStoryControl() async {
     calls.exitCalls++;
   }
 }

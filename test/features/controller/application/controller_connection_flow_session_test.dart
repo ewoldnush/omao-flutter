@@ -237,6 +237,66 @@ void main() {
   );
 
   test(
+    'controller-connection.multiple-candidate-selection-keeps-discovery-records',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const first = BleDeviceCandidate(
+        device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
+      );
+      const second = BleDeviceCandidate(
+        device: BleDevice(id: 'device-2', name: 'OMAO Test', rssi: -55),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[first]);
+      await Future<void>.delayed(Duration.zero);
+      manager.emitScanResult(<BleDeviceCandidate>[first, second]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .isAwaitingDeviceSelection,
+        isTrue,
+      );
+
+      await flow.connectCandidate(first);
+
+      expect(manager.connectCandidateCalls, 1);
+      expect(manager.lastConnectedCandidate?.device.id, first.device.id);
+    },
+  );
+
+  test(
     'controller-connection.projects-profile-recovery-lifecycle-to-ui',
     () async {
       final resources = TestResources();

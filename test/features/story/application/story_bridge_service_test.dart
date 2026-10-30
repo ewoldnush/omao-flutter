@@ -8,6 +8,7 @@ import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_pr
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/platform/native_bridge.dart';
 import 'package:omao_app/core/platform/page_switcher.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
@@ -320,7 +321,11 @@ void main() {
   test('story.bridge.bluetooth-state-and-toggle-stay-synchronized', () async {
     final harness = _StoryHarness();
     addTearDown(harness.dispose);
-    harness.arbitrator.beginExclusiveControl(SignalSource.story);
+    final acquired = await harness.arbitrator.acquire(
+      const BleOutputOwner('story'),
+      exclusive: true,
+    );
+    harness.service.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
 
     await harness.service.syncBluetoothState(
       connected: true,
@@ -340,7 +345,12 @@ void main() {
       ),
     );
     await _flushUnityMessage();
-    expect(harness.arbitrator.activeSource, SignalSource.story);
+    expect(
+      harness.arbitrator.sender.currentDeviceSignal?.levelOf(
+        DeviceSignalOutput.swing,
+      ),
+      40,
+    );
 
     harness.messages.add(
       const UnityMessage(
@@ -349,7 +359,23 @@ void main() {
       ),
     );
     await _flushUnityMessage();
-    expect(harness.arbitrator.activeSource, isNull);
+    expect(
+      harness.arbitrator.sender.currentDeviceSignal?.levelOf(
+        DeviceSignalOutput.swing,
+      ),
+      0,
+    );
+
+    harness.messages.add(
+      const UnityMessage(type: UnityToFlutterMessages.bluetoothSignalEnded),
+    );
+    await _flushUnityMessage();
+    expect(
+      harness.arbitrator.sender.currentDeviceSignal?.levelOf(
+        DeviceSignalOutput.vibration,
+      ),
+      0,
+    );
 
     harness.messages.add(
       const UnityMessage(
@@ -358,7 +384,26 @@ void main() {
       ),
     );
     await _flushUnityMessage();
-    expect(harness.arbitrator.activeSource, SignalSource.story);
+    expect(
+      harness.arbitrator.sender.currentDeviceSignal?.levelOf(
+        DeviceSignalOutput.swing,
+      ),
+      50,
+    );
+  });
+
+  test('story.bridge.bluetooth-signal-without-lease-is-dropped', () async {
+    final harness = _StoryHarness();
+    addTearDown(harness.dispose);
+
+    await harness.service.handleUnityMessage(
+      const UnityMessage(
+        type: UnityToFlutterMessages.bluetoothSignal,
+        data: {'swing': 40, 'vibration': 30},
+      ),
+    );
+
+    expect(harness.arbitrator.sender.currentDeviceSignal, isNull);
   });
 
   test('story.bridge.story-entered-restores-progress-for-menu-entry', () async {

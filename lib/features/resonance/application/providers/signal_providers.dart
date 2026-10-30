@@ -7,6 +7,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
+import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -77,8 +78,8 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
             ref.read(waveformPlayerServiceProvider).bindOutputLease(lease),
     bindResonanceLease:
         (lease) => ref.read(signalSyncServiceProvider).bindOutputLease(lease),
-    // StoryBridgeService receives its lease through the story entry callback.
-    bindStoryLease: (_) {},
+    bindStoryLease:
+        (lease) => ref.read(storyOutputLeaseBindingProvider).update(lease),
   );
 });
 
@@ -370,13 +371,17 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// Leaving a story never resumes an old non-zero signal. The selected
   /// waveforms remain available, while the user must explicitly enable output
   /// again.
-  void exitStoryControl() {
-    if (state != SignalMode.story) return;
-    unawaited(_coordinate(const ExitStorySignalControl(), currentMode: state));
+  Future<void> exitStoryControl() {
+    if (state != SignalMode.story) return Future<void>.value();
+    final transition = _coordinate(
+      const ExitStorySignalControl(),
+      currentMode: state,
+    );
     // Strengths were cleared when the story took control, so restoring the
     // user's selected mode only restores its UI context, never old output.
     state = _requestedMode;
     ref.read(playerStateNotifierProvider.notifier).setSignalMode(state);
+    return transition.then<void>((_) {});
   }
 
   void _authorizeMode(SignalMode mode) {
