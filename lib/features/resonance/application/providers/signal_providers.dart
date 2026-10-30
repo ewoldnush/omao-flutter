@@ -257,7 +257,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     state = mode;
     ref.read(playerStateNotifierProvider.notifier).setSignalMode(mode);
 
-    if (mode == SignalMode.resonance && playerState.currentEntry != null) {
+    if (mode == SignalMode.resonance &&
+        playerState.isPlaying &&
+        playerState.currentEntry != null) {
       await _startSync(playerState.currentEntry!.id);
     }
   }
@@ -277,7 +279,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     if (state == SignalMode.resonance) {
       final playerState = ref.read(playerStateNotifierProvider);
       final syncService = ref.read(signalSyncServiceProvider);
-      if (!syncService.isActive && playerState.currentEntry != null) {
+      if (!syncService.isActive &&
+          playerState.isPlaying &&
+          playerState.currentEntry != null) {
         unawaited(_startSync(playerState.currentEntry!.id));
       }
       return true;
@@ -524,12 +528,14 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       if (!_isCurrentLease(lease)) return;
       final data = json.decode(content) as Map<String, dynamic>;
       final timeline = SignalTimeline.fromJson(data);
+      final playerState = ref.read(playerStateNotifierProvider);
       if (!_isCurrentLease(lease) ||
           state != SignalMode.resonance ||
-          ref.read(playerStateNotifierProvider).currentEntry?.id != entryId) {
+          !playerState.isPlaying ||
+          playerState.currentEntry?.id != entryId) {
         return;
       }
-      syncService.start(timeline);
+      syncService.start(timeline, isPlaybackActive: playerState.isPlaying);
     } catch (_) {
       // Signal file not available or invalid
     } finally {
@@ -540,6 +546,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   void _onEntryChanged(PlayerState playerState) {
     if (_hasActiveSessionLease &&
         state == SignalMode.resonance &&
+        playerState.isPlaying &&
         playerState.currentEntry != null) {
       _startSync(playerState.currentEntry!.id);
     }
@@ -551,6 +558,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
 
     if (playerState.isPlaying) {
       syncService.resume();
+      if (!syncService.hasTimeline && playerState.currentEntry != null) {
+        unawaited(_startSync(playerState.currentEntry!.id));
+      }
     } else {
       syncService.pause();
     }

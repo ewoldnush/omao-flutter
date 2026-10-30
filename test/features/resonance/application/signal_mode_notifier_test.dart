@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
@@ -13,6 +14,7 @@ import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/media_path_resolver.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
@@ -24,9 +26,13 @@ import 'package:omao_app/features/controller/domain/models/device_connection_sta
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
+import 'package:omao_app/features/resonance/application/providers/resonance_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/application/services/device_signal_control_registry.dart';
+import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart';
+import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
+import 'package:omao_app/features/resonance/domain/repositories/resonance_repository.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/story/application/services/story_control_lease_coordinator.dart';
 import 'package:riverpod/riverpod.dart';
@@ -328,6 +334,55 @@ void main() {
     expect(harness.sync.resumeCalls, 1);
     expect(harness.sync.pauseCalls, 1);
   });
+
+  test(
+    'signal.mode.paused-strength-keeps-resonance-output-idle-until-playback-resumes',
+    () async {
+      final directory = await harness.resources.temporaryDirectory(
+        'paused_resonance_signal_',
+      );
+      final signalFile = File('${directory.path}/signal.json');
+      await signalFile.writeAsString(
+        '{"keyframes":[{"timestampMs":0,"swing":80,"vibration":40}]}',
+      );
+      final entryId = await harness.resonanceRepository.insertEntry(
+        AudioEntry(
+          id: 0,
+          title: '暂停时调强度',
+          filePath: '${directory.path}/audio.mp3',
+        ),
+      );
+      await harness.resonanceRepository.insertSignalFile(
+        entryId,
+        signalFile.path,
+      );
+      harness.playerState.setCurrentEntry(
+        AudioEntry(
+          id: entryId,
+          title: '暂停时调强度',
+          filePath: '${directory.path}/audio.mp3',
+        ),
+      );
+
+      await harness.mode.setMode(SignalMode.resonance);
+      await _flush();
+      harness.manager.payloads.clear();
+
+      expect(harness.mode.setResonanceSwingIntensity(66), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      expect(
+        harness.manager.payloads.where(
+          (payload) =>
+              payload.length >= 2 && (payload[0] > 0 || payload[1] > 0),
+        ),
+        isEmpty,
+      );
+
+      harness.playerState.setPlaying(true);
+      await _waitForNonZeroPayload(harness.manager);
+      harness.sync.stop();
+    },
+  );
 
   test('signal.mode.automatic-playback-events-keep-strengths-off', () async {
     // Playing state is changed by the audio engine, not by a device-control
@@ -633,6 +688,13 @@ class _SignalModeHarness {
       database.db.controllerDao,
       database.db.userDao,
     );
+    resonanceRepository = ResonanceRepositoryImpl(
+      database.db.resonanceDao,
+      MediaPathResolver(
+        importDirectory: Directory.systemTemp.path,
+        userRoot: Directory.systemTemp.path,
+      ),
+    );
     arbitrator = resources.own(
       BleSignalArbitrator(
         BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
@@ -657,6 +719,7 @@ class _SignalModeHarness {
               ),
         ),
         controllerRepositoryProvider.overrideWithValue(repository),
+        resonanceRepositoryProvider.overrideWithValue(resonanceRepository),
         // Signal-mode tests do not exercise catalog initialization or user
         // storage restoration. Keep those transitive providers isolated from
         // TokenStorage/SharedPreferences platform channels.
@@ -704,6 +767,7 @@ class _SignalModeHarness {
   late final TestDatabase database;
   late final _TestBleConnectionManager manager;
   late final ControllerRepositoryImpl repository;
+  late final ResonanceRepository resonanceRepository;
   late final BleSignalArbitrator arbitrator;
   late final WaveformPlayerService player;
   late final _RecordingSignalSyncService sync;
@@ -778,6 +842,10 @@ class _TestPlayerStateNotifier extends PlayerStateNotifier {
 
   void setPlaying(bool value) {
     state = state.copyWith(isPlaying: value);
+  }
+
+  void setCurrentEntry(AudioEntry entry) {
+    state = state.copyWith(currentEntry: entry);
   }
 }
 
