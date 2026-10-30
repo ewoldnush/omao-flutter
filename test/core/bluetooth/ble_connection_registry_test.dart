@@ -332,6 +332,235 @@ void main() {
     );
 
     test(
+      'recovery-scan-manual-same-platform-device-cancels-stale-recovery-ready',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final first =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(
+                    reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                  ),
+                )
+                as BleConnectionSucceeded;
+        final manager = fixture.managers.single;
+
+        manager.emit(BleConnectionState.disconnected);
+        await _flush();
+        final staleRecovery = manager.recoverAfterLocatingCandidate();
+        await _flush();
+        expect(fixture.discovery.discoverCalls, 2);
+
+        fixture.discovery.addDevices(<String, String>{
+          'device-a': 'A',
+        }, fixture.profiles);
+        await manager.recoveryCandidateLocated.timeout(
+          const Duration(seconds: 2),
+        );
+
+        final retry =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(
+                    reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                  ),
+                )
+                as BleConnectionSucceeded;
+        manager.releaseRecoveryCommit();
+        await staleRecovery;
+
+        expect(retry.logicalDeviceId, first.logicalDeviceId);
+        expect(fixture.managers, hasLength(1));
+        expect(manager.connectCalls, 2);
+        expect(manager.connectionSessionId, retry.sessionId);
+        expect(manager.connectionSessionId, isNot(first.sessionId));
+        expect(manager.staleRecoveryReadyCommits, 0);
+        expect(
+          fixture.registry.connectionOf(first.logicalDeviceId!)?.state,
+          BleConnectionState.ready,
+        );
+      },
+    );
+
+    test(
+      'recovery-scan-rejects-different-platform-device-for-occupied-profile',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final candidates = await fixture.discover(<String, String>{
+          'device-a': 'A',
+          'device-b': 'A',
+        });
+        await fixture.registry.connectCandidate(
+          candidates.first,
+          const BleConnectionRequest(
+            reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+          ),
+        );
+        final manager = fixture.managers.single;
+
+        manager.emit(BleConnectionState.disconnected);
+        await _flush();
+        final recovery = manager.recoverAfterLocatingCandidate();
+        final discoveryErrors = <Object>[];
+        final uiSubscription = fixture.registry
+            .discoverDevices(
+              const BleScanRequest(timeout: Duration(seconds: 30)),
+            )
+            .listen((_) {}, onError: discoveryErrors.add);
+        addTearDown(uiSubscription.cancel);
+        await _flush();
+        expect(fixture.discovery.discoverCalls, 2);
+
+        fixture.discovery.addDevices(<String, String>{
+          'device-a': 'A',
+          'device-b': 'A',
+        }, fixture.profiles);
+        await manager.recoveryCandidateLocated.timeout(
+          const Duration(seconds: 2),
+        );
+
+        final rejected = await fixture.registry.connectCandidate(
+          candidates.last,
+          const BleConnectionRequest(),
+        );
+
+        expect(
+          (rejected as BleConnectionFailed).reason,
+          BleConnectionFailureReason.profileConnectionLimitReached,
+        );
+        expect(discoveryErrors, isEmpty);
+        expect(fixture.discovery.discoverCalls, 2);
+        expect(fixture.managers, hasLength(1));
+        expect(manager.connectCalls, 1);
+
+        manager.releaseRecoveryCommit();
+        await recovery;
+      },
+    );
+
+    test(
+      'user-disconnect-and-logout-during-recovery-scan-cancel-late-candidates',
+      () async {
+        for (final terminateAll in <bool>[false, true]) {
+          final fixture = _Fixture();
+          try {
+            final candidate =
+                (await fixture.discover(<String, String>{
+                  'device-a': 'A',
+                })).single;
+            final connected =
+                await fixture.registry.connectCandidate(
+                      candidate,
+                      const BleConnectionRequest(
+                        reconnectPolicy:
+                            BleReconnectPolicy.whileRequestIsActive,
+                      ),
+                    )
+                    as BleConnectionSucceeded;
+            final manager = fixture.managers.single;
+
+            manager.emit(BleConnectionState.disconnected);
+            await _flush();
+            final staleRecovery = manager.recoverAfterLocatingCandidate();
+            await _flush();
+            expect(fixture.discovery.discoverCalls, 2);
+
+            final disconnect =
+                terminateAll
+                    ? fixture.registry.requestDisconnectAll(
+                      BleDisconnectReason.userDisconnect,
+                    )
+                    : fixture.registry.requestDisconnect(
+                      connected.logicalDeviceId!,
+                    );
+            await fixture.registry.stopDiscovery();
+            await disconnect;
+
+            // A plugin callback may still emit after stop. With the shared
+            // discovery subscription released and recovery authorization
+            // revoked, it must not recreate a Session or publish ready.
+            fixture.discovery.addDevices(<String, String>{
+              'device-a': 'A',
+            }, fixture.profiles);
+            await staleRecovery;
+            await _flush();
+
+            expect(fixture.discovery.stopCalls, greaterThanOrEqualTo(2));
+            expect(
+              fixture.registry.connectionOf(connected.logicalDeviceId!),
+              isNull,
+            );
+            expect(manager.hasIntent, isFalse);
+            expect(manager.connectCalls, 1);
+            expect(manager.staleRecoveryReadyCommits, 0);
+          } finally {
+            await fixture.dispose();
+          }
+        }
+      },
+    );
+
+    test(
+      'recovery-scan-error-fails-recovery-and-only-reaches-active-ui-scan',
+      () async {
+        for (final hasActiveUiScan in <bool>[false, true]) {
+          final fixture = _Fixture();
+          StreamSubscription<List<BleDeviceCandidate>>? uiSubscription;
+          try {
+            final candidate =
+                (await fixture.discover(<String, String>{
+                  'device-a': 'A',
+                })).single;
+            final connected =
+                await fixture.registry.connectCandidate(
+                      candidate,
+                      const BleConnectionRequest(
+                        reconnectPolicy:
+                            BleReconnectPolicy.whileRequestIsActive,
+                      ),
+                    )
+                    as BleConnectionSucceeded;
+            final manager = fixture.managers.single;
+            final uiErrors = <Object>[];
+
+            manager.emit(BleConnectionState.disconnected);
+            await _flush();
+            final recovery = manager.recoverAfterLocatingCandidate();
+            if (hasActiveUiScan) {
+              uiSubscription = fixture.registry
+                  .discoverDevices(
+                    const BleScanRequest(timeout: Duration(seconds: 30)),
+                  )
+                  .listen((_) {}, onError: uiErrors.add);
+            }
+            await _flush();
+            expect(fixture.discovery.discoverCalls, 2);
+
+            final scanError = StateError('platform scan failed');
+            fixture.discovery.addError(scanError);
+            await recovery;
+            await _flush();
+
+            expect(manager.connectCalls, 1);
+            expect(manager.staleRecoveryReadyCommits, 0);
+            expect(
+              fixture.registry.connectionOf(connected.logicalDeviceId!)?.state,
+              BleConnectionState.disconnected,
+            );
+            expect(uiErrors, hasActiveUiScan ? <Object>[scanError] : isEmpty);
+          } finally {
+            await uiSubscription?.cancel();
+            await fixture.dispose();
+          }
+        }
+      },
+    );
+
+    test(
       'recovery-exhaustion-releases-profile-slot-for-different-device',
       () async {
         final fixture = _Fixture();
@@ -591,6 +820,8 @@ class _Discovery implements BleDeviceDiscovery {
           .toList(growable: false),
     );
   }
+
+  void addError(Object error) => _devices.addError(error);
 }
 
 class _IdentityResolver implements BleLogicalDeviceIdentityResolver {
@@ -630,8 +861,12 @@ class _Manager
   var connectCalls = 0;
   var disconnectCalls = 0;
   var disposeCalls = 0;
+  var _requestGeneration = 0;
+  var staleRecoveryReadyCommits = 0;
   Completer<void>? _disconnectBlocker;
   Completer<void>? _disconnectStarted;
+  Completer<void>? _recoveryCandidateLocated;
+  Completer<void>? _recoveryCommitGate;
   final BleDeviceSessionFailureReason? connectFailure;
   BleRecoveryCandidateLocator? _recoveryCandidateLocator;
   BleDiscoveredDevice? _lastDiscovered;
@@ -655,6 +890,7 @@ class _Manager
     required BleConnectionRequest request,
   }) async {
     connectCalls++;
+    _requestGeneration++;
     _lastDiscovered = discoveredDevice;
     hasIntent =
         request.reconnectPolicy == BleReconnectPolicy.whileRequestIsActive;
@@ -674,14 +910,39 @@ class _Manager
   }
 
   Future<BleDiscoveredDevice> locateRecoveryCandidate() async {
+    final candidate = await _tryLocateRecoveryCandidate();
+    if (candidate == null) throw StateError('Expected recovery candidate');
+    return candidate;
+  }
+
+  Future<BleDiscoveredDevice?> _tryLocateRecoveryCandidate() async {
     final locator = _recoveryCandidateLocator;
     final expected = _lastDiscovered;
     if (locator == null || expected == null) {
       throw StateError('Recovery locator was not bound');
     }
-    final candidate = await locator(expected);
-    if (candidate == null) throw StateError('Expected recovery candidate');
-    return candidate;
+    return locator(expected);
+  }
+
+  Future<void> recoverAfterLocatingCandidate() async {
+    final recoveryGeneration = _requestGeneration;
+    final candidate = await _tryLocateRecoveryCandidate();
+    if (candidate == null) return;
+    (_recoveryCandidateLocated ??= Completer<void>()).complete();
+    final gate = _recoveryCommitGate ??= Completer<void>();
+    await gate.future;
+    if (recoveryGeneration != _requestGeneration) return;
+    staleRecoveryReadyCommits++;
+    _sessionId++;
+    _state = BleConnectionState.ready;
+    _states.add(_state);
+  }
+
+  Future<void> get recoveryCandidateLocated =>
+      (_recoveryCandidateLocated ??= Completer<void>()).future;
+
+  void releaseRecoveryCommit() {
+    (_recoveryCommitGate ??= Completer<void>()).complete();
   }
 
   void emit(BleConnectionState state) {
@@ -700,6 +961,7 @@ class _Manager
     BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
   }) async {
     disconnectCalls++;
+    _requestGeneration++;
     hasIntent = false;
     _disconnectStarted?.complete();
     final blocker = _disconnectBlocker;
