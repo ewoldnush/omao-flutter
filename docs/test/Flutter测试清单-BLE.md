@@ -343,11 +343,12 @@
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `core.bluetooth.connection.discovery.projects-feature-candidates` | Manager 必须委托 Profile 感知的 DiscoveryService，将内部发现记录缓存后仅投影设备展示信息给 Feature；开始前与订阅结束后均停止底层扫描 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.discovery.clears-prior-candidates` | 开始新一轮发现时必须清空上一轮内部候选；新一轮输出不得混入已结束扫描的设备 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.discovery.stop-delegates` | Feature 请求停止发现时，Manager 必须委托 DiscoveryService 停止活跃扫描；底层流结束后发现任务必须完成释放 | Connection manager + controllable fake discovery source | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.discovery.propagates-errors-and-cleans` | DiscoveryService/Scanner 上报错误时，Manager 必须原样透传错误，并释放本次发现任务及底层扫描 | Connection manager + fake discovery source/profile | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.connection.discovery.dispose-releases-active-scan` | Manager 销毁时必须停止活跃发现，等待发现任务完成其 finally 清理，不能遗留扫描资源或订阅 | Connection manager + controllable fake discovery source | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
+| `core.bluetooth.connection-registry.shares-discovery-and-routes-confirmed-device` | Registry 必须独占 Discovery、向多个 Feature 订阅者复用同一发现流；最后一个订阅者离开后才停止扫描，并用缓存的完整候选建链 | Registry + fake discovery / fake manager / identity resolver | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `core.bluetooth.composition.registry-owns-independent-discovery-provider` | 生产组合中 Registry 必须直接使用独立 Discovery provider；替换单例 Manager 不得改变扫描来源或重新把 Discovery 绑定回 Manager | Provider composition + fake discovery + real manager | ✅ | `test/core/bluetooth/ble_connection_composition_test.dart` |
+| `core.bluetooth.composition.profile-catalog-is-shared-and-immutable` | 共享 Profile catalog 必须是不可变的唯一配置来源，供 Registry Discovery 与各 Manager 使用，避免广播筛选与连接确认的 Profile 集合漂移 | Provider composition | ✅ | 同上 |
+| `core.bluetooth.connection-registry.recovery-discovery-is-shared-with-ui-rescan` | 自动恢复与 UI 重扫必须加入同一 Registry Discovery；不同展示 timeout 不得导致第二个底层扫描 | Registry + recovery-aware fake manager + shared fake discovery | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `controller-connection.rescan-joins-recovery-discovery-without-scan-error` | Controller 重新扫描时必须重新订阅 Registry 的共享流，而不是依赖 Manager Discovery；恢复扫描不得被中断或显示为扫描失败 | Controller flow + Registry adapter + fake discovery | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `BLE-participant-closes-output-before-disconnecting` | 会话终止时必须先完成安全停止，再由 Registry 停止共享 Discovery 并断开所有活动连接；扫描清理失败不得阻断断开 | Session participant + callback fake | ✅ | `test/core/bluetooth/ble_session_participant_test.dart` |
 
 #### 3.2.3 连接、断连与自动恢复
 

@@ -750,7 +750,6 @@ _Fixture _fixture({
     profiles: <BleDeviceProfile>[profile],
     isSessionGenerationActive: isSessionGenerationActive,
     recoveryDelay: recoveryDelay,
-    scanSource: scanSource,
     recoveryCandidateLocator:
         bindRecoveryCandidateLocator
             ? (expected) async {

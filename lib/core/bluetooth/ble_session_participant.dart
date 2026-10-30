@@ -6,25 +6,28 @@ import '../session/session_shutdown_coordinator.dart';
 import 'ble_connection_manager.dart';
 import 'ble_signal_arbitrator.dart';
 
-/// Session participant responsible for the BLE output boundary.
+/// Session participant responsible for BLE output and connection shutdown.
 class BleSessionParticipant implements SessionParticipant {
   static const _safetyStopTimeout = Duration(seconds: 2);
 
   BleSessionParticipant({
     required BleSignalArbitrator signalArbitrator,
-    required BleConnectionManager connectionManager,
+    required Future<void> Function() stopDiscovery,
+    required Future<void> Function(BleDisconnectReason reason) disconnectAll,
   }) : _signalArbitrator = signalArbitrator,
-       _connectionManager = connectionManager;
+       _stopDiscovery = stopDiscovery,
+       _disconnectAll = disconnectAll;
 
   final BleSignalArbitrator _signalArbitrator;
-  final BleConnectionManager _connectionManager;
+  final Future<void> Function() _stopDiscovery;
+  final Future<void> Function(BleDisconnectReason reason) _disconnectAll;
 
   @override
   String get sessionParticipantName => 'ble';
 
   @override
   Future<void> terminateSession(SessionTermination termination) async {
-    // Finish the best-effort safety packet before requestDisconnect cancels
+    // Finish the best-effort safety packet before disconnectAll cancels
     // pending GATT commands. A failed safety packet must never block disconnect.
     try {
       await _signalArbitrator.terminateSessionOutput().timeout(
@@ -42,14 +45,14 @@ class BleSessionParticipant implements SessionParticipant {
         stackTrace: stackTrace,
       );
     } finally {
-      // requestDisconnect clears the user intent synchronously. It must start
+      // disconnectAll clears user intent synchronously. It must start
       // before awaiting scan shutdown so a link-loss callback in that window
       // cannot authorize a reconnect during session termination.
-      final disconnectFuture = _connectionManager.requestDisconnect(
-        reason: BleDisconnectReason.userDisconnect,
+      final disconnectFuture = _disconnectAll(
+        BleDisconnectReason.userDisconnect,
       );
       try {
-        await _connectionManager.stopDiscovery();
+        await _stopDiscovery();
       } catch (error, stackTrace) {
         // Scan cleanup is best effort; it must not prevent the physical link
         // from being closed below.

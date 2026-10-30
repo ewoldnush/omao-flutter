@@ -43,6 +43,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
         ],
       );
@@ -96,6 +99,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
         ],
       );
@@ -158,6 +164,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
         ],
       );
@@ -191,6 +200,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
@@ -256,6 +268,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
@@ -316,6 +331,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
         ],
       );
@@ -374,6 +392,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
@@ -432,6 +453,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
@@ -491,6 +515,9 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
           controllerRepositoryProvider.overrideWithValue(repository),
         ],
       );
@@ -556,7 +583,6 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   BleDiscoveredDevice? _lastDiscoveredDevice;
   var _sessionId = 0;
 
-  @override
   BleDeviceDiscovery get discoveryService => _discovery;
 
   @override

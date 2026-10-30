@@ -68,7 +68,12 @@ final bleOutputSessionParticipantProvider = Provider<SessionParticipant>((ref) {
     stopCoreBle:
         BleSessionParticipant(
           signalArbitrator: ref.read(bleSignalArbitratorProvider),
-          connectionManager: ref.read(bleConnectionManagerProvider),
+          stopDiscovery:
+              () => ref.read(bleConnectionRegistryProvider).stopDiscovery(),
+          disconnectAll:
+              (reason) => ref
+                  .read(bleConnectionRegistryProvider)
+                  .requestDisconnectAll(reason),
         ).terminateSession,
   );
 });
