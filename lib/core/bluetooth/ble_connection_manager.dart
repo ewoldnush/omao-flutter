@@ -96,9 +96,17 @@ class BleScanException implements Exception {
   String toString() => message;
 }
 
+/// Optional capability for delegating recovery candidate lookup to Registry.
+abstract interface class BleRecoveryCandidateLocatorBindable {
+  void bindRecoveryCandidateLocator(BleRecoveryCandidateLocator locator);
+}
+
 /// Manages BLE scanning, connection, and disconnection.
 class BleConnectionManager
-    implements BleDeviceOutputTransport, SessionAwareBleDeviceOutputTransport {
+    implements
+        BleDeviceOutputTransport,
+        SessionAwareBleDeviceOutputTransport,
+        BleRecoveryCandidateLocatorBindable {
   static const _tag = 'BleConnectionManager';
 
   /// 信号通路丢失后的原地恢复退避序列，用尽仍失败则真断开链路。
@@ -116,6 +124,7 @@ class BleConnectionManager
     bool Function(int sessionGeneration)? isSessionGenerationActive,
     BleScanSource? scanSource,
     BleDeviceOutputRouter? outputRouter,
+    BleRecoveryCandidateLocator? recoveryCandidateLocator,
   }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
        _profiles = List<BleDeviceProfile>.unmodifiable(
          profiles ?? <BleDeviceProfile>[LegacyDualMotorBleDeviceProfile()],
@@ -130,6 +139,7 @@ class BleConnectionManager
       scanner: scanSource ?? BleScanner(platform: _platform),
       resolver: BleDeviceProfileResolver(_profiles),
     );
+    _recoveryCandidateLocator = recoveryCandidateLocator;
     _recoveryCoordinator = BleConnectionRecoveryCoordinator(
       attemptRecovery: _recoverDiscoveredDevice,
       retryDelays: _signalPathRecoveryDelays,
@@ -145,6 +155,7 @@ class BleConnectionManager
   final BleDeviceOutputRouter _outputRouter;
   late final BleDeviceDiscoveryService _discoveryService;
   late final BleConnectionRecoveryCoordinator _recoveryCoordinator;
+  BleRecoveryCandidateLocator? _recoveryCandidateLocator;
   final Map<String, BleDiscoveredDevice> _discoveredDevices =
       <String, BleDiscoveredDevice>{};
 
@@ -220,6 +231,15 @@ class BleConnectionManager
   /// single-manager migration. Feature code must use the Registry/Manager
   /// discovery APIs rather than this service directly.
   BleDeviceDiscovery get discoveryService => _discoveryService;
+
+  /// Binds the Registry-owned recovery candidate lookup.
+  ///
+  /// A Manager never starts a private recovery scan. Directly constructed
+  /// Managers must bind a locator explicitly if they need recovery.
+  @override
+  void bindRecoveryCandidateLocator(BleRecoveryCandidateLocator locator) {
+    _recoveryCandidateLocator = locator;
+  }
 
   /// 物理链路是否仍在。仅供内部恢复流程判断，不代表可以发信。
   @override
@@ -381,7 +401,10 @@ class BleConnectionManager
         requestGeneration != _profileRequestGeneration) {
       throw const GattCommandCancelled();
     }
-    await _disconnectLocked(BleDisconnectReason.recoveryReset);
+    await _disconnectLocked(
+      BleDisconnectReason.recoveryReset,
+      publishDisconnected: !isRecovery,
+    );
 
     final session = BleDeviceSession(
       discoveredDevice: discoveredDevice,
@@ -450,7 +473,12 @@ class BleConnectionManager
         _activeOutputTarget = null;
         if (target != null) unawaited(_outputRouter.invalidate(target));
         _currentDevice = null;
-        _transition(BleConnectionState.disconnected, reason: 'sessionFailed');
+        _transition(
+          isRecovery
+              ? BleConnectionState.reconnecting
+              : BleConnectionState.disconnected,
+          reason: 'sessionFailed',
+        );
       }
       rethrow;
     }
@@ -484,16 +512,26 @@ class BleConnectionManager
         }
         _activeProfile = null;
         _currentDevice = null;
-        _transition(
-          BleConnectionState.disconnected,
-          reason: snapshot.state.name,
-        );
-        if (snapshot.state == BleDeviceSessionState.failed &&
+        final shouldRecover =
+            snapshot.state == BleDeviceSessionState.failed &&
             snapshot.failureReason == BleDeviceSessionFailureReason.linkLost &&
-            _recoveryCoordinator.hasRecoveryAuthorization) {
+            _recoveryCoordinator.hasRecoveryAuthorization;
+        if (shouldRecover) {
+          // Backoff, scan, GATT discovery and identity verification are one
+          // connecting operation from the user's perspective. Do not publish
+          // a terminal disconnected state until recovery is cancelled/fails.
+          _transition(
+            BleConnectionState.reconnecting,
+            reason: 'linkLostRecoveryPending',
+          );
           final requestGeneration = _profileRequestGeneration;
           unawaited(
             _recoverProfileSessionAfterLinkLoss(session, requestGeneration),
+          );
+        } else {
+          _transition(
+            BleConnectionState.disconnected,
+            reason: snapshot.state.name,
           );
         }
     }
@@ -508,7 +546,10 @@ class BleConnectionManager
       return;
     }
 
-    await _disconnectLocked(BleDisconnectReason.recoveryReset);
+    await _disconnectLocked(
+      BleDisconnectReason.recoveryReset,
+      publishDisconnected: false,
+    );
     if (requestGeneration != _profileRequestGeneration) return;
     final recovered = await _recoveryCoordinator.ensureReady(isReady: false);
     if (recovered || requestGeneration != _profileRequestGeneration) return;
@@ -525,7 +566,14 @@ class BleConnectionManager
   Future<bool> _recoverDiscoveredDevice(BleDiscoveredDevice discovered) async {
     final requestGeneration = _profileRequestGeneration;
     try {
-      final recoveryCandidate = await _findRecoveryCandidate(discovered);
+      final locator = _recoveryCandidateLocator;
+      if (locator == null) {
+        AppLogger().warning(
+          '$_tag: recovery skipped because no candidate locator is bound',
+        );
+        return false;
+      }
+      final recoveryCandidate = await locator(discovered);
       if (recoveryCandidate == null ||
           requestGeneration != _profileRequestGeneration) {
         AppLogger().info(
@@ -548,26 +596,6 @@ class BleConnectionManager
       );
       return false;
     }
-  }
-
-  /// Scans again after link loss instead of reconnecting a cached platform
-  /// object. A matching platform id only selects a candidate in this app
-  /// runtime; the Profile identity strategy is checked after GATT connects.
-  Future<BleDiscoveredDevice?> _findRecoveryCandidate(
-    BleDiscoveredDevice expected,
-  ) async {
-    try {
-      await for (final devices in _discoveryService.discover(
-        const BleScanRequest(),
-      )) {
-        for (final candidate in devices) {
-          if (candidate.device.id == expected.device.id) return candidate;
-        }
-      }
-    } catch (error) {
-      AppLogger().warning('$_tag: recovery scan failed: $error');
-    }
-    return null;
   }
 
   Future<_RecoveryDeviceIdentity> _resolveRecoveryIdentity({
@@ -727,7 +755,10 @@ class BleConnectionManager
     return _runSupervisor(() => _disconnectLocked(reason));
   }
 
-  Future<void> _disconnectLocked(BleDisconnectReason reason) async {
+  Future<void> _disconnectLocked(
+    BleDisconnectReason reason, {
+    bool publishDisconnected = true,
+  }) async {
     _connectionGeneration++;
     final target = _activeOutputTarget;
     _activeOutputTarget = null;
@@ -750,7 +781,9 @@ class BleConnectionManager
     _activeProfile = null;
     _currentDevice = null;
     _deviceSerialNumber = null;
-    _transition(BleConnectionState.disconnected, reason: reason.name);
+    if (publishDisconnected) {
+      _transition(BleConnectionState.disconnected, reason: reason.name);
+    }
   }
 
   /// Writes a profile-encoded signal to the endpoint confirmed for the active
@@ -984,13 +1017,16 @@ class BleConnectionManager
             to == BleConnectionState.degraded,
       BleConnectionState.connecting || BleConnectionState.reconnecting =>
         to == BleConnectionState.discovering ||
+            to == BleConnectionState.degraded ||
             to == BleConnectionState.disconnecting,
       BleConnectionState.discovering =>
         to == BleConnectionState.ready ||
             to == BleConnectionState.degraded ||
+            to == BleConnectionState.reconnecting ||
             to == BleConnectionState.disconnecting,
       BleConnectionState.ready =>
-        to == BleConnectionState.degraded ||
+        to == BleConnectionState.reconnecting ||
+            to == BleConnectionState.degraded ||
             to == BleConnectionState.disconnecting,
       BleConnectionState.degraded =>
         to == BleConnectionState.discovering ||

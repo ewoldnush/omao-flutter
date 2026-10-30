@@ -235,6 +235,80 @@ void main() {
   );
 
   test(
+    'core.bluetooth.connection.profile-session.unbound-recovery-locator-never-starts-private-scan',
+    () async {
+      final scanSource = _RecoveryScanSource(const <BleScanAdvertisement>[]);
+      final fixture = _fixture(
+        recoveryDelay: (_) async {},
+        recoveryScanSource: scanSource,
+        bindRecoveryCandidateLocator: false,
+      );
+      addTearDown(fixture.manager.dispose);
+      final disconnected = Completer<void>();
+      final states = fixture.manager.connectionStateStream.listen((state) {
+        if (state == BleConnectionState.disconnected &&
+            !disconnected.isCompleted) {
+          disconnected.complete();
+        }
+      });
+      addTearDown(states.cancel);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      fixture.device.loseLink();
+
+      await disconnected.future.timeout(const Duration(seconds: 2));
+
+      expect(scanSource.scanCalls, 0);
+      expect(fixture.manager.hasConnectionIntent, isFalse);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.link-loss-keeps-reconnecting-during-recovery',
+    () async {
+      final recoveryDelayStarted = Completer<void>();
+      final releaseRecovery = Completer<void>();
+      final fixture = _fixture(
+        recoveryScanSource: _RecoveryScanSource(const <BleScanAdvertisement>[]),
+        recoveryDelay: (_) async {
+          if (!recoveryDelayStarted.isCompleted) {
+            recoveryDelayStarted.complete();
+          }
+          await releaseRecovery.future;
+        },
+      );
+      addTearDown(fixture.manager.dispose);
+      final states = <BleConnectionState>[];
+      final subscription = fixture.manager.connectionStateStream.listen(
+        states.add,
+      );
+      addTearDown(subscription.cancel);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      states.clear();
+      fixture.device.loseLink();
+
+      await recoveryDelayStarted.future.timeout(const Duration(seconds: 2));
+
+      expect(fixture.manager.connectionState, BleConnectionState.reconnecting);
+      expect(states, contains(BleConnectionState.reconnecting));
+      expect(states, isNot(contains(BleConnectionState.disconnected)));
+
+      releaseRecovery.complete();
+    },
+  );
+
+  test(
     'core.bluetooth.connection.profile-session.recovery-scans-and-rejects-different-platform-device',
     () async {
       final scanSource = _RecoveryScanSource(<BleScanAdvertisement>[
@@ -589,6 +663,7 @@ _Fixture _fixture({
   bool withTelemetry = false,
   Future<void> Function(int attempt)? recoveryDelay,
   BleScanSource? recoveryScanSource,
+  bool bindRecoveryCandidateLocator = true,
   BleRecoveryIdentityStrategy recoveryIdentityStrategy =
       BleRecoveryIdentityStrategy.platformDeviceId,
   List<List<int>> serialReadValues = const <List<int>>[],
@@ -661,20 +736,46 @@ _Fixture _fixture({
     ]),
   ], events: events);
   const info = BleDevice(id: 'candidate-1', name: 'TEST-DEVICE', rssi: -42);
+  final scanSource =
+      recoveryScanSource ??
+      _RecoveryScanSource(<BleScanAdvertisement>[
+        BleScanAdvertisement(
+          deviceId: info.id,
+          name: info.name,
+          rssi: info.rssi,
+        ),
+      ]);
   final manager = BleConnectionManager(
     platform: _Adapter(device),
     profiles: <BleDeviceProfile>[profile],
     isSessionGenerationActive: isSessionGenerationActive,
     recoveryDelay: recoveryDelay,
-    scanSource:
-        recoveryScanSource ??
-        _RecoveryScanSource(<BleScanAdvertisement>[
-          BleScanAdvertisement(
-            deviceId: info.id,
-            name: info.name,
-            rssi: info.rssi,
-          ),
-        ]),
+    scanSource: scanSource,
+    recoveryCandidateLocator:
+        bindRecoveryCandidateLocator
+            ? (expected) async {
+              try {
+                await for (final advertisement in scanSource.scan(
+                  const BleScanRequest(),
+                )) {
+                  if (advertisement.deviceId != expected.device.id) continue;
+                  return BleDiscoveredDevice(
+                    device: BleDevice(
+                      id: advertisement.deviceId,
+                      name: advertisement.name,
+                      rssi: advertisement.rssi,
+                    ),
+                    advertisement: advertisement,
+                    candidateProfiles: <BleDeviceProfile>[profile],
+                  );
+                }
+              } catch (_) {
+                // This fixture models a Registry locator that reports no
+                // candidate when its shared Discovery task fails.
+              }
+              return null;
+            }
+            : null,
   );
   return _Fixture(
     manager,

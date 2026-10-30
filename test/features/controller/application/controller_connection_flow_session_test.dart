@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_recovery_coordinator.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_session.dart';
@@ -295,6 +296,64 @@ void main() {
   );
 
   test(
+    'controller-connection.rescan-joins-recovery-discovery-without-scan-error',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+
+      manager.disconnectAndScanEvents.clear();
+      final recovery = manager.locateRecoveryCandidate();
+      await manager.waitForSecondDiscoverySubscription();
+
+      await flow.startScan();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+
+      expect((await recovery).device.id, candidate.device.id);
+      expect(manager.discoverySubscriptions, 2);
+      expect(manager.disconnectAndScanEvents, isNot(contains('stopScan')));
+      expect(
+        container.read(controllerConnectionFlowProvider).errorMessage,
+        isNull,
+      );
+    },
+  );
+
+  test(
     'controller-connection.projects-disconnecting-before-terminal-disconnected',
     () async {
       final resources = TestResources();
@@ -433,6 +492,8 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   BleConnectionFailureReason? nextConnectionFailure;
   final List<String> disconnectAndScanEvents = <String>[];
   BleDeviceProfile? _activeProfile;
+  BleRecoveryCandidateLocator? _recoveryCandidateLocator;
+  BleDiscoveredDevice? _lastDiscoveredDevice;
   var _sessionId = 0;
 
   @override
@@ -457,6 +518,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     required BleConnectionRequest request,
   }) async {
     connectCandidateCalls += 1;
+    _lastDiscoveredDevice = discoveredDevice;
     lastConnectedCandidate = discoveredDevice.candidate;
     lastConnectionRequest = request;
     connectStarted.complete();
@@ -472,6 +534,27 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     _activeProfile = discoveredDevice.candidateProfiles.single;
     _sessionId++;
     return _activeProfile!;
+  }
+
+  @override
+  void bindRecoveryCandidateLocator(BleRecoveryCandidateLocator locator) {
+    _recoveryCandidateLocator = locator;
+  }
+
+  int get discoverySubscriptions => _discovery.subscriptionCount;
+
+  Future<void> waitForSecondDiscoverySubscription() =>
+      _discovery.secondSubscription;
+
+  Future<BleDiscoveredDevice> locateRecoveryCandidate() async {
+    final locator = _recoveryCandidateLocator;
+    final expected = _lastDiscoveredDevice;
+    if (locator == null || expected == null) {
+      throw StateError('Recovery locator was not bound');
+    }
+    final recovered = await locator(expected);
+    if (recovered == null) throw StateError('Recovery candidate not found');
+    return recovered;
   }
 
   @override
@@ -556,12 +639,19 @@ class _RecordingDiscovery implements BleDeviceDiscovery {
   final void Function() onStop;
   final StreamController<List<BleDiscoveredDevice>> _devices;
   final _firstSubscription = Completer<void>();
+  final _secondSubscription = Completer<void>();
+  var subscriptionCount = 0;
 
   Future<void> get firstSubscription => _firstSubscription.future;
+  Future<void> get secondSubscription => _secondSubscription.future;
 
   @override
   Stream<List<BleDiscoveredDevice>> discover(BleScanRequest request) async* {
+    subscriptionCount++;
     if (!_firstSubscription.isCompleted) _firstSubscription.complete();
+    if (subscriptionCount >= 2 && !_secondSubscription.isCompleted) {
+      _secondSubscription.complete();
+    }
     yield* _devices.stream;
   }
 

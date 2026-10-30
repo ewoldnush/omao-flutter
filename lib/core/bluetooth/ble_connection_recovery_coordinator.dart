@@ -123,6 +123,13 @@ class BleConnectionRecoveryCoordinator {
 /// Establishes a new profile-confirmed session for [device].
 typedef BleRecoveryAttempt = Future<bool> Function(BleDiscoveredDevice device);
 
+/// Locates the current advertisement for a previously confirmed device.
+///
+/// Production managers receive this from [BleConnectionRegistry] so recovery
+/// shares the Registry-owned discovery task with UI scanning.
+typedef BleRecoveryCandidateLocator =
+    Future<BleDiscoveredDevice?> Function(BleDiscoveredDevice expected);
+
 /// Waits before the next recovery attempt. [attempt] starts at one.
 typedef BleRecoveryDelay = Future<void> Function(Duration delay, int attempt);
 

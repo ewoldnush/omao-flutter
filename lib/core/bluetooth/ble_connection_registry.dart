@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../logging/app_logger.dart';
 import 'ble_connection_manager.dart';
+import 'ble_connection_recovery_coordinator.dart';
 import 'ble_device_discovery_service.dart';
 import 'ble_device_output_router.dart';
 import 'ble_device_profile.dart';
@@ -165,7 +166,9 @@ class BleConnectionRegistry {
 
   StreamSubscription<List<BleDiscoveredDevice>>? _discoverySub;
   BleScanRequest? _activeScanRequest;
+  Completer<void>? _discoveryDone;
   int _discoveryListeners = 0;
+  int _recoveryDiscoveryClaims = 0;
   int _nextOperationId = 0;
   bool _disposed = false;
 
@@ -174,7 +177,10 @@ class BleConnectionRegistry {
     BleScanRequest request,
   ) async* {
     _ensureNotDisposed();
-    await _acquireDiscovery(request);
+    await _acquireDiscovery(
+      request,
+      allowActiveRequestReuse: _recoveryDiscoveryClaims > 0,
+    );
     try {
       yield _candidateSnapshot();
       yield* _discoveryController.stream;
@@ -232,6 +238,9 @@ class BleConnectionRegistry {
     final BleRegistryDeviceConnectionManager manager;
     try {
       manager = _managerFactory();
+      if (manager case final BleRecoveryCandidateLocatorBindable bindable) {
+        bindable.bindRecoveryCandidateLocator(_locateRecoveryCandidate);
+      }
     } catch (_) {
       _releaseProfileSlotForOperation(operationId);
       return BleConnectionFailed(
@@ -659,14 +668,20 @@ class BleConnectionRegistry {
     }
   }
 
-  Future<void> _acquireDiscovery(BleScanRequest request) async {
+  Future<void> _acquireDiscovery(
+    BleScanRequest request, {
+    bool allowActiveRequestReuse = false,
+  }) async {
     final active = _activeScanRequest;
-    if (active != null && !_sameRequest(active, request)) {
+    if (active != null &&
+        !_sameRequest(active, request) &&
+        !allowActiveRequestReuse) {
       throw StateError('A different BLE discovery request is already active');
     }
     _discoveryListeners++;
     if (_discoverySub != null) return;
     _activeScanRequest = request;
+    _discoveryDone = Completer<void>();
     _discoveredDevices.clear();
     _discoverySub = _discoveryService
         .discover(request)
@@ -683,12 +698,64 @@ class BleConnectionRegistry {
             if (!_discoveryController.isClosed) {
               _discoveryController.addError(error, stackTrace);
             }
+            _completeDiscovery();
           },
           onDone: () {
             _discoverySub = null;
             _activeScanRequest = null;
+            _completeDiscovery();
           },
         );
+  }
+
+  /// Uses the Registry-owned discovery task to locate one recovery candidate.
+  /// A recovery claim keeps a shared scan alive while its matcher waits and
+  /// permits a UI scan with different presentation timeout options to join it.
+  Future<BleDiscoveredDevice?> _locateRecoveryCandidate(
+    BleDiscoveredDevice expected,
+  ) async {
+    _ensureNotDisposed();
+    _recoveryDiscoveryClaims++;
+    try {
+      await _acquireDiscovery(_activeScanRequest ?? const BleScanRequest());
+      BleDiscoveredDevice? matchingCandidate() =>
+          _discoveredDevices[expected.device.id];
+      final cached = matchingCandidate();
+      if (cached != null) return cached;
+
+      final result = Completer<BleDiscoveredDevice?>();
+      late final StreamSubscription<List<BleDeviceCandidate>> subscription;
+      subscription = _discoveryController.stream.listen(
+        (_) {
+          final candidate = matchingCandidate();
+          if (candidate != null && !result.isCompleted) {
+            result.complete(candidate);
+          }
+        },
+        onError: (_, __) {
+          if (!result.isCompleted) result.complete(null);
+        },
+      );
+      try {
+        await Future.any<void>(<Future<void>>[
+          result.future.then((_) {}),
+          (_discoveryDone?.future ?? Future<void>.value()).then((_) {
+            if (!result.isCompleted) result.complete(null);
+          }),
+        ]);
+        return result.future;
+      } finally {
+        await subscription.cancel();
+      }
+    } finally {
+      _recoveryDiscoveryClaims--;
+      await _releaseDiscovery();
+    }
+  }
+
+  void _completeDiscovery() {
+    final done = _discoveryDone;
+    if (done != null && !done.isCompleted) done.complete();
   }
 
   Future<void> _releaseDiscovery() async {
@@ -704,6 +771,7 @@ class BleConnectionRegistry {
     _activeScanRequest = null;
     if (subscription != null) await subscription.cancel();
     await _discoveryService.stop();
+    _completeDiscovery();
     if (clearCandidates) _discoveredDevices.clear();
   }
 
@@ -740,7 +808,9 @@ class BleConnectionRegistry {
 /// true multi-device operation will instead create one extracted manager per
 /// Registry entry.
 class BleConnectionManagerRegistryAdapter
-    implements BleRegistryDeviceConnectionManager {
+    implements
+        BleRegistryDeviceConnectionManager,
+        BleRecoveryCandidateLocatorBindable {
   const BleConnectionManagerRegistryAdapter(this._manager);
 
   final BleConnectionManager _manager;
@@ -763,6 +833,10 @@ class BleConnectionManagerRegistryAdapter
 
   @override
   BleDeviceOutputTransport get outputTransport => _manager;
+
+  @override
+  void bindRecoveryCandidateLocator(BleRecoveryCandidateLocator locator) =>
+      _manager.bindRecoveryCandidateLocator(locator);
 
   @override
   Future<BleDeviceProfile> connectDiscoveredDevice(
