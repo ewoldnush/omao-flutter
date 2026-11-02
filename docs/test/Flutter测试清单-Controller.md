@@ -988,6 +988,9 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.reads-waits-for-user-storage` | 用户数据库尚在打开时 Provider 保持 loading；存储就绪后才读取产品历史，不能提前使用未初始化数据库。 | Provider + 可控 UserStorage | ✅ | 同上 |
 | `controller.product-page.reads-refreshes-after-confirmed-connection` | 本地成功连接写入后发布轻量读取刷新，已被监听的产品集合必须重新读取并出现新产品；刷新不能通过提前打开未被监听的用户存储实现。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-exposes-user-storage-failure` | 用户数据库初始化失败必须作为 Provider error 暴露，不能降级为空产品集合或继续调用历史 Repository。 | 同上 | ✅ | 同上 |
+| `controller.motor-waveform-card.unavailable-hides-unimplemented-controls` | MIO 单电机卡在能力未接入时展示独立不可用说明，不创建波形分页、设置或强度控件，并具有产品专属根语义标识。 | Widget | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
+| `controller.motor-waveform-card.ready-forwards-waveform-selection` | 通用卡片在 ready 状态按显式 `cardId` 生成波形语义标识，并只将选择位置回调给父页面。 | 同上 | ✅ | 同上 |
+| `controller.motor-waveform-card.disabled-prevents-strength-change` | 通用卡片处于 disabled 状态时强度控件必须禁用，用户操作不得触发回调。 | 同上 | ✅ | 同上 |
 
 <br>
 

@@ -1,5 +1,6 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/controller_assets.dart';
@@ -25,8 +26,8 @@ void main() {
         channel == 'swing' ? '摇摆强度' : '震动强度',
       );
       expect(
-        tester.getSemantics(slider).hasFlag(SemanticsFlag.isEnabled),
-        isFalse,
+        tester.getSemantics(slider).flagsCollection.isEnabled,
+        Tristate.isFalse,
       );
 
       await tester.tap(slider);
@@ -76,8 +77,8 @@ void main() {
 
     final slider = find.bySemanticsLabel('摇摆强度');
     expect(
-      tester.getSemantics(slider).hasFlag(SemanticsFlag.isEnabled),
-      isFalse,
+      tester.getSemantics(slider).flagsCollection.isEnabled,
+      Tristate.isFalse,
     );
     await tester.tap(slider);
     await tester.pump();
@@ -95,7 +96,7 @@ void main() {
     );
 
     final slider = tester.getSemantics(find.bySemanticsLabel('摇摆强度'));
-    expect(slider.hasFlag(SemanticsFlag.isEnabled), isFalse);
+    expect(slider.flagsCollection.isEnabled, Tristate.isFalse);
     expect(slider.hint, '剧情进行中，暂不可调整设备控制');
     semantics.dispose();
   });
@@ -118,6 +119,115 @@ void main() {
     expect(find.text('第1页波形'), findsNothing);
     expect(find.text('第2页波形'), findsNothing);
   });
+
+  testWidgets(
+    'controller.motor-waveform-card.unavailable-hides-unimplemented-controls',
+    (tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: ControllerMotorWaveformCard(
+                cardId: 'mio-vibration',
+                title: 'MIO 震动',
+                semanticLabel: 'OMAO-MIO 单电机控制器',
+                headerIconAsset: ControllerAssets.vibratingTag,
+                waveformIconAsset: ControllerAssets.vibratingItemTag,
+                visualState: ControllerMotorWaveformCardVisualState.unavailable,
+                unavailableMessage: 'MIO 控制功能即将开放',
+                showSettings: false,
+                showStrength: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('MIO 控制功能即将开放'), findsOneWidget);
+      expect(find.byType(PageView), findsNothing);
+      expect(
+        find.bySemanticsIdentifier('controller.motor-card.mio-vibration'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'controller.motor-waveform-card.ready-forwards-waveform-selection',
+    (tester) async {
+      final selections = <(int, int)>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: ControllerMotorWaveformCard(
+                cardId: 'mio-vibration',
+                title: 'MIO 震动',
+                headerIconAsset: ControllerAssets.vibratingTag,
+                waveformIconAsset: ControllerAssets.vibratingItemTag,
+                waveformPages: const [
+                  [ControllerWaveformItemData(name: 'MIO 波形')],
+                ],
+                selectedPageIndex: 0,
+                selectedItemIndex: 0,
+                showStrength: false,
+                showSettings: false,
+                onWaveformSelected:
+                    (page, item) => selections.add((page, item)),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('MIO 波形'));
+      expect(selections, [(0, 0)]);
+      expect(
+        find.bySemanticsIdentifier(
+          'controller.waveform.mio-vibration.item.0.0',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'controller.motor-waveform-card.disabled-prevents-strength-change',
+    (tester) async {
+      final changedValues = <int>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: ControllerMotorWaveformCard(
+                cardId: 'mio-vibration',
+                title: 'MIO 震动',
+                headerIconAsset: ControllerAssets.vibratingTag,
+                waveformIconAsset: ControllerAssets.vibratingItemTag,
+                visualState: ControllerMotorWaveformCardVisualState.disabled,
+                unavailableMessage: '设备未连接',
+                strengthIndex: 1,
+                onStrengthChanged: changedValues.add,
+                showSettings: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final slider = find.bySemanticsLabel('强度');
+      expect(
+        tester.getSemantics(slider).flagsCollection.isEnabled,
+        Tristate.isFalse,
+      );
+      await tester.tap(slider);
+      await tester.pump();
+      expect(changedValues, isEmpty);
+    },
+  );
 }
 
 const _channels = ['swing', 'vibration'];
