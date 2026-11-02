@@ -61,7 +61,7 @@
 | `controller.mode.resonance-leaves-controller-defaults-and-intensities-off` | 当前为同步共鸣时进入控制器，两个频道仍显示各自默认选中波形，但摇摆、震动强度均为 0，不启动预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `controller.screen.strength-change-activates-preset-mode` | 当前为同步共鸣时，在控制器页打开任一电机强度，必须停止同步、清零同步强度，并切换为预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `resonance.player.preset-strength-change-activates-preset-mode` | 当前为同步共鸣时，在共鸣页切到预设并打开任一电机强度，必须停止同步、清零同步强度，并使用全局已选预设输出 | Provider / 状态机 | ✅ | 同上 |
-| `controller.waveform.story-lock-exposes-disabled-hint` | 剧情独占时，控制器强度滑杆必须禁用，并向辅助功能暴露不可操作原因 | Widget / Semantics | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
+| `controller.waveform.story-lock-exposes-disabled-hint` | 剧情独占时，控制器强度滑杆必须禁用，并向辅助功能暴露不可操作原因 | Widget / Semantics | ✅ | `test/features/controller/presentation/controller_motor_waveform_card_test.dart` |
 | `story.entry.interrupts-preset-before-first-story-signal` | 从预设波形进入剧情选择/剧情会话时，路由事件即清零预设、停止预设输出并授予剧情独占；不等待 Unity 首包 | Story service | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
 | `story.exit.unity-request-releases-exclusive-control` | Unity 发出 `requestExit` 后，Flutter 切回自身界面但不回发退出消息；剧情仲裁独占与授权必须释放 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.flutter-return-releases-exclusive-control` | Flutter 主动返回时，向 Unity 发送 `exitScene`、切回 Flutter，并释放剧情仲裁独占与授权 | Story service + fake BLE 仲裁器 | ✅ | 同上 |

@@ -37,7 +37,7 @@ import '../widgets/controller_background_control_card.dart';
 import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_device_status_card.dart';
 import '../widgets/controller_page_background.dart';
-import '../widgets/controller_setting_card.dart';
+import '../widgets/controller_motor_waveform_card.dart';
 
 class ControllerScreen extends ConsumerStatefulWidget {
   const ControllerScreen({super.key});
@@ -750,8 +750,10 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
                   child: Column(
                     children: [
-                      ControllerSettingCard(
+                      ControllerMotorWaveformCard(
+                        cardId: 'one-swing',
                         title: '摇摆设置',
+                        semanticLabel: 'OMAO-ONE 摇摆控制',
                         headerIconAsset: ControllerAssets.swingTag,
                         waveformIconAsset: ControllerAssets.swingItemTag,
                         waveformSelectedAnimationAsset:
@@ -781,6 +783,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                                 ? _showStoryControlLockedToast
                                 : _showConnectRequiredToast,
                         strengthSemanticHint: strengthDisabledHint,
+                        strengthSemanticLabel: '摇摆强度',
+                        strengthSemanticsIdentifier:
+                            'controller.motor-card.one-swing.strength',
                         onSettingsTap: () {
                           context.pushNamed(
                             RouteNames.editWaveformsMain,
@@ -789,8 +794,10 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                         },
                       ),
                       const SizedBox(height: 12),
-                      ControllerSettingCard(
+                      ControllerMotorWaveformCard(
+                        cardId: 'one-vibration',
                         title: '震动设置',
+                        semanticLabel: 'OMAO-ONE 震动控制',
                         headerIconAsset: ControllerAssets.vibratingTag,
                         waveformIconAsset: ControllerAssets.vibratingItemTag,
                         waveformSelectedAnimationAsset:
@@ -820,6 +827,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
                                 ? _showStoryControlLockedToast
                                 : _showConnectRequiredToast,
                         strengthSemanticHint: strengthDisabledHint,
+                        strengthSemanticLabel: '震动强度',
+                        strengthSemanticsIdentifier:
+                            'controller.motor-card.one-vibration.strength',
                         onSettingsTap: () {
                           context.pushNamed(
                             RouteNames.editWaveformsMain,

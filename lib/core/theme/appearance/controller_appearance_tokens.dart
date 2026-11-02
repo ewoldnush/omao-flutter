@@ -43,7 +43,7 @@ class ControllerAppearanceTokens {
   /// [ControllerDeviceConnectItem] 「连接」按钮背景。
   final Color deviceConnectItemConnectButtonBackground;
 
-  /// [ControllerSettingCard] 卡片背景图。
+  /// [ControllerMotorWaveformCard] 卡片背景图。
   final String settingCardBackgroundAsset;
 
   /// [ControllerDeviceStatusCard] 卡片背景图。

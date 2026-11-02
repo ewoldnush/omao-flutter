@@ -203,7 +203,7 @@
 | `controller.waveform.deleting-selected-falls-back-to-next` | 当前选中波形被删除、旧槽位短暂残留时，自动跳过失效引用并回退到下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.moving-selected-out-of-channel-falls-back` | 当前选中波形被移出频道、旧槽位短暂残留时，自动跳过跨频道引用并回退到同频道下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.selected-item-opens-its-page` | 控制器卡片以当前选中波形所在标签页作为初始展示页 | Widget | ✅ | 同上 |
-| `controller.swing.disconnected-cannot-change-strength` | 未连接时摇摆强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
+| `controller.swing.disconnected-cannot-change-strength` | 未连接时摇摆强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | `test/features/controller/presentation/controller_motor_waveform_card_test.dart` |
 | `controller.vibration.disconnected-cannot-change-strength` | 未连接时震动强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | 同上 |
 | `controller.waveform.empty-slot-cannot-select` | 没有配置波形的常用槽位不可触发选中回调 | Widget | ✅ | 同上 |
 | `controller.waveform.no-config-disables-strength` | 页面没有任何配置波形时，传入禁用状态的强度控件为不可用语义，点击不得改变强度 | Widget | ✅ | 同上 |
@@ -988,9 +988,11 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.reads-waits-for-user-storage` | 用户数据库尚在打开时 Provider 保持 loading；存储就绪后才读取产品历史，不能提前使用未初始化数据库。 | Provider + 可控 UserStorage | ✅ | 同上 |
 | `controller.product-page.reads-refreshes-after-confirmed-connection` | 本地成功连接写入后发布轻量读取刷新，已被监听的产品集合必须重新读取并出现新产品；刷新不能通过提前打开未被监听的用户存储实现。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-exposes-user-storage-failure` | 用户数据库初始化失败必须作为 Provider error 暴露，不能降级为空产品集合或继续调用历史 Repository。 | 同上 | ✅ | 同上 |
-| `controller.motor-waveform-card.unavailable-hides-unimplemented-controls` | MIO 单电机卡在能力未接入时展示独立不可用说明，不创建波形分页、设置或强度控件，并具有产品专属根语义标识。 | Widget | ✅ | `test/features/controller/presentation/controller_setting_card_test.dart` |
+| `controller.motor-waveform-card.unavailable-hides-unimplemented-controls` | MIO 单电机卡在能力未接入时展示独立不可用说明，不创建波形分页、设置或强度控件，并具有产品专属根语义标识。 | Widget | ✅ | `test/features/controller/presentation/controller_motor_waveform_card_test.dart` |
 | `controller.motor-waveform-card.ready-forwards-waveform-selection` | 通用卡片在 ready 状态按显式 `cardId` 生成波形语义标识，并只将选择位置回调给父页面。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.disabled-prevents-strength-change` | 通用卡片处于 disabled 状态时强度控件必须禁用，用户操作不得触发回调。 | 同上 | ✅ | 同上 |
+| `controller.motor-waveform-card.disabled-prevents-settings-navigation` | 设置入口显式禁用时必须暴露不可用语义，点击不得进入配置页或触发父页面回调。 | 同上 | ✅ | 同上 |
+| `controller.motor-waveform-card.parent-selection-updates-visible-page` | 父页面更新选中页后，通用卡片必须切换可见波形页并同步对应分页语义的选中状态。 | 同上 | ✅ | 同上 |
 
 <br>
 

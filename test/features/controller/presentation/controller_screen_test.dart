@@ -38,7 +38,6 @@ import 'package:omao_app/features/controller/domain/models/waveform_config_snaps
 import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
-import 'package:omao_app/features/controller/presentation/widgets/controller_setting_card.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/shared/widgets/omao_app_bar.dart';
@@ -260,8 +259,8 @@ void main() {
       expect(tester.getSemantics(status).label, '设备未连接');
       expect(find.text('连接'), findsOneWidget);
       for (final identifier in [
-        'controller.swing.strength',
-        'controller.vibration.strength',
+        'controller.motor-card.one-swing.strength',
+        'controller.motor-card.one-vibration.strength',
       ]) {
         final strength = find.bySemanticsIdentifier(identifier);
         expect(strength, findsOneWidget);
@@ -1547,7 +1546,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(_settingsButton(tester, '摇摆设置'));
+    await tester.tap(_settingsButton(tester, 'one-swing'));
     await tester.pumpAndSettle();
     expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
     expect(_isSelected(tester, 'controller.waveform.channel.swing'), isTrue);
@@ -1558,7 +1557,7 @@ void main() {
 
     router.pop();
     await tester.pumpAndSettle();
-    await tester.tap(_settingsButton(tester, '震动设置'));
+    await tester.tap(_settingsButton(tester, 'one-vibration'));
     await tester.pumpAndSettle();
     expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
     expect(
@@ -2426,10 +2425,8 @@ Map<String, dynamic> _remoteConfigResponse(String name) => {
   },
 };
 
-Finder _settingsButton(WidgetTester tester, String title) {
-  final card = find.byWidgetPredicate(
-    (widget) => widget is ControllerSettingCard && widget.title == title,
-  );
+Finder _settingsButton(WidgetTester tester, String cardId) {
+  final card = find.bySemanticsIdentifier('controller.motor-card.$cardId');
   expect(card, findsOneWidget);
   final icon = find.descendant(
     of: card,
