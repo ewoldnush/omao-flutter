@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_recovery_coordinator.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
@@ -79,6 +80,42 @@ void main() {
         ),
         DeviceOutputAvailability.ready,
       );
+    });
+
+    test('recovery-discovery-is-shared-with-ui-rescan', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      await fixture.registry.connectCandidate(
+        candidate,
+        const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      final manager = fixture.managers.single;
+
+      final recovery = manager.locateRecoveryCandidate();
+      await _flush();
+      final uiCandidates = Completer<List<BleDeviceCandidate>>();
+      final uiSubscription = fixture.registry
+          .discoverDevices(const BleScanRequest(timeout: Duration(seconds: 30)))
+          .listen((candidates) {
+            if (candidates.isNotEmpty && !uiCandidates.isCompleted) {
+              uiCandidates.complete(candidates);
+            }
+          });
+      addTearDown(uiSubscription.cancel);
+
+      fixture.discovery.addDevices(<String, String>{
+        'device-a': 'A',
+      }, fixture.profiles);
+
+      expect((await recovery).device.id, 'device-a');
+      expect((await uiCandidates.future).single.device.id, 'device-a');
+      // First discovery populated the initial candidate; recovery + UI rescan
+      // must share one additional underlying discovery task.
+      expect(fixture.discovery.discoverCalls, 2);
     });
 
     test('rejects-second-device-for-occupied-profile', () async {
@@ -578,7 +615,10 @@ class _SharedIdentityResolver implements BleLogicalDeviceIdentityResolver {
   ) async => 'logical-shared';
 }
 
-class _Manager implements BleRegistryDeviceConnectionManager {
+class _Manager
+    implements
+        BleRegistryDeviceConnectionManager,
+        BleRecoveryCandidateLocatorBindable {
   _Manager({this.connectFailure});
 
   final _states = StreamController<BleConnectionState>.broadcast();
@@ -593,6 +633,8 @@ class _Manager implements BleRegistryDeviceConnectionManager {
   Completer<void>? _disconnectBlocker;
   Completer<void>? _disconnectStarted;
   final BleDeviceSessionFailureReason? connectFailure;
+  BleRecoveryCandidateLocator? _recoveryCandidateLocator;
+  BleDiscoveredDevice? _lastDiscovered;
 
   @override
   BleDeviceProfile? get activeProfile => _activeProfile;
@@ -613,6 +655,7 @@ class _Manager implements BleRegistryDeviceConnectionManager {
     required BleConnectionRequest request,
   }) async {
     connectCalls++;
+    _lastDiscovered = discoveredDevice;
     hasIntent =
         request.reconnectPolicy == BleReconnectPolicy.whileRequestIsActive;
     final failure = connectFailure;
@@ -623,6 +666,22 @@ class _Manager implements BleRegistryDeviceConnectionManager {
     _sessionId++;
     _state = BleConnectionState.ready;
     return _activeProfile!;
+  }
+
+  @override
+  void bindRecoveryCandidateLocator(BleRecoveryCandidateLocator locator) {
+    _recoveryCandidateLocator = locator;
+  }
+
+  Future<BleDiscoveredDevice> locateRecoveryCandidate() async {
+    final locator = _recoveryCandidateLocator;
+    final expected = _lastDiscovered;
+    if (locator == null || expected == null) {
+      throw StateError('Recovery locator was not bound');
+    }
+    final candidate = await locator(expected);
+    if (candidate == null) throw StateError('Expected recovery candidate');
+    return candidate;
   }
 
   void emit(BleConnectionState state) {

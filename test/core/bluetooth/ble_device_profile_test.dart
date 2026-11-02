@@ -18,6 +18,10 @@ void main() {
         same(OmaoOneBleProfileConfiguration.profile),
       );
       expect(profile.configuration.modelName, 'OMAO Legacy Dual Motor');
+      expect(
+        profile.configuration.recoveryIdentityStrategy,
+        BleRecoveryIdentityStrategy.platformDeviceId,
+      );
       expect(profile.configuration.matchRule.deviceNames, ['OMAO-ONE']);
       expect(
         profile.configuration.matchRule.readExpectations.single.role,
@@ -217,6 +221,44 @@ void main() {
           },
         ),
         throwsArgumentError,
+      );
+    });
+
+    test('identity-strategy.serial-number-requires-readable-serial-role', () {
+      expect(
+        () => BleDeviceProfileConfig(
+          id: 'serial-without-role',
+          modelName: 'Serial without role',
+          recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+          signalEndpoints: const BleSignalEndpoints(
+            serviceUuid: 'service',
+            writeCharacteristicUuid: 'write',
+          ),
+        ),
+        throwsArgumentError,
+      );
+
+      final configuration = BleDeviceProfileConfig(
+        id: 'serial-identity',
+        modelName: 'Serial identity',
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        characteristics: {
+          BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+            serviceUuid: 'service',
+            characteristicUuid: 'write',
+            access: const {BleGattAccess.write},
+          ),
+          BleCharacteristicRole.serialNumber: BleCharacteristicDefinition(
+            serviceUuid: 'device-information',
+            characteristicUuid: 'serial',
+            access: const {BleGattAccess.read},
+          ),
+        },
+      );
+
+      expect(
+        configuration.recoveryIdentityStrategy,
+        BleRecoveryIdentityStrategy.serialNumber,
       );
     });
 

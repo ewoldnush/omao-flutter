@@ -16,6 +16,7 @@ class SignalSyncService {
 
   Timer? _syncTimer;
   SignalTimeline? _timeline;
+  bool _isPlaybackActive = true;
   int _swingPercent = 0;
   int _vibrationPercent = 0;
 
@@ -29,6 +30,8 @@ class SignalSyncService {
 
   bool get isActive => _syncTimer != null;
 
+  bool get hasTimeline => _timeline != null;
+
   void bindOutputLease(BleOutputLease? lease) {
     _outputLease = lease;
   }
@@ -40,9 +43,15 @@ class SignalSyncService {
   }
 
   /// Start syncing with the given timeline.
-  void start(SignalTimeline timeline) {
+  void start(SignalTimeline timeline, {bool isPlaybackActive = true}) {
     _timeline = timeline;
+    _isPlaybackActive = isPlaybackActive;
     _syncTimer?.cancel();
+    if (!_isPlaybackActive) {
+      _syncTimer = null;
+      _submitIdleOutput();
+      return;
+    }
     _syncTimer = Timer.periodic(_syncInterval, (_) => _tick());
     AppLogger().debug('SignalSyncService started');
   }
@@ -54,6 +63,7 @@ class SignalSyncService {
   /// most recent non-zero frame active on the device; submit one idle
   /// [DeviceSignal] through the lease instead.
   void pause() {
+    _isPlaybackActive = false;
     _syncTimer?.cancel();
     _syncTimer = null;
     _submitIdleOutput();
@@ -62,12 +72,14 @@ class SignalSyncService {
   /// Resume syncing.
   void resume() {
     if (_timeline == null) return;
+    _isPlaybackActive = true;
     _syncTimer?.cancel();
     _syncTimer = Timer.periodic(_syncInterval, (_) => _tick());
   }
 
   /// Stop syncing completely.
   void stop() {
+    _isPlaybackActive = false;
     _syncTimer?.cancel();
     _syncTimer = null;
     _timeline = null;
@@ -90,7 +102,9 @@ class SignalSyncService {
 
   void _tick() {
     final timeline = _timeline;
-    if (timeline == null || timeline.keyframes.isEmpty) return;
+    if (!_isPlaybackActive || timeline == null || timeline.keyframes.isEmpty) {
+      return;
+    }
 
     // 强度均为 0 时跳过发送
     if (_swingPercent == 0 && _vibrationPercent == 0) return;

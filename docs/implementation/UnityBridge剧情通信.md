@@ -68,3 +68,73 @@
 当前仍受协议或原生环境限制：`requestExit` 消息尚未携带 Unity visit/token，Flutter 无法将迟到退出精确归属到旧账号 visit；该情形需 Unity 协议升级后再验证。Android/iOS Unity Activity 的后台、系统回收和快速重入，也仍需原生真机回归。
 
 实现位置：`lib/features/story/application/services/story_control_lease_coordinator.dart`。
+
+<br>
+<br>
+
+### 2.3 剧情 BLE 信号桥 `StoryBridgeService`
+
+`StoryBridgeService` 负责把 Unity 的剧情蓝牙消息转换为设备无关的
+`DeviceSignal`。它不是 BLE 控制权所有者：剧情控制权始终由
+`StoryControlLeaseCoordinator → SignalModeNotifier → SignalControlCoordinator`
+取得、交接和释放；Bridge 只能使用被绑定的 `BleOutputLease` 提交信号。
+
+#### 目标输出链路
+
+```text
+进入剧情
+  → StoryControlLeaseCoordinator.acquire()
+  → SignalControlCoordinator.acquire(owner: story, exclusive: true)
+  → bindStoryLease(lease)
+  → StoryBridgeService.bindOutputLease(lease)
+  → Unity bluetoothSignal
+  → BleSignalArbitrator.submit(lease, DeviceSignal)
+```
+
+Bridge 未持有有效 lease 时必须丢弃 Unity 的 `bluetoothSignal` 并记录诊断；
+不得以 `submitSignal(BleSignal(source: SignalSource.story))` 回退输出。这样旧
+Unity visit、失效 session 或剧情退出后的迟到消息均不能重启外设。
+
+#### Unity 消息与 Flutter 输出语义
+
+| Unity/Flutter 事件 | Flutter 动作 | lease 是否保留 |
+|---|---|---|
+| `bluetoothSignal(swing, vibration, durationMs?, delayMs?)` | 经当前 lease 提交对应 `DeviceSignal`；数值限制为 0–100。 | 保留 |
+| `bluetoothSignalEnded` | 经当前 lease 提交双零空闲 `DeviceSignal`。 | 保留 |
+| Unity `bluetoothToggle(false)` | 立即经当前 lease 提交双零空闲 `DeviceSignal`。 | 保留 |
+| Flutter `setBluetoothEnabled(false)` | 向 Unity 同步开关后，经当前 lease 提交双零空闲 `DeviceSignal`。 | 保留 |
+| 剧情内切换下一章节 | 在发送下一章节 `enterScene` 前，经当前 lease 提交双零空闲 `DeviceSignal`。 | 保留 |
+| Flutter 返回、Unity `requestExit`、启动失败、账号终止 | 调用 `StoryControlLeaseCoordinator.release...`，再由 `SignalControlCoordinator` 执行标准安全停机及后续模式交接。 | 释放/撤销 |
+
+“空闲”与“退出”必须区分：前者只停止当前 Unity 信号，剧情仍独占控制权，
+后续 Unity 信号可继续使用同一 lease；后者才释放剧情控制权。Bridge 自身不得
+直接调用 `BleSignalArbitrator.release(lease)`，也不得调用
+`releaseSource(SignalSource.story)`。
+
+#### Provider 接线约束
+
+`signalControlCoordinatorProvider` 的 `bindStoryLease` 必须连接到当前
+`StoryBridgeService.bindOutputLease`，不能保持空实现。接线应通过稳定的
+剧情输出绑定入口完成，避免由 `signalControlCoordinatorProvider` 直接反向构建
+`storyBridgeServiceProvider` 而形成 Provider 依赖环。
+
+剧情退出回调必须可等待：只有 `SignalControlCoordinator` 完成安全停机或新模式
+lease 的交接后，`StoryControlLeaseCoordinator.release` 才算完成；原生界面切换和
+路由返回不能替代该 BLE 完成边界。
+
+#### Unity 协议兼容性
+
+本迁移不要求修改 Unity 代码或消息字段。Unity 继续使用现有
+`bluetoothSignal`、`bluetoothSignalEnded`、`bluetoothToggle` 与 `requestExit`
+即可；lease、归零包、迟到消息拦截及控制权交接均由 Flutter 实现。
+
+#### 当前迁移状态
+
+当前 `StoryBridgeService` 虽已具备 `bindOutputLease` 和 lease 提交分支，但
+`bindStoryLease` 仍是空实现，因此生产剧情信号仍会落到旧的 source 路径。
+在完成本节的接线和消息结束点改造前，不得删除旧路径；迁移完成后应删除
+`BleSignal`、`SignalSource.story`、`submitSignal` 和 `releaseSource` 的剧情专用
+回退代码，并以 lease-only 测试替换旧 source 测试。
+
+实现位置：`lib/features/story/application/services/story_bridge_service.dart`、
+`lib/features/resonance/application/providers/signal_providers.dart`。

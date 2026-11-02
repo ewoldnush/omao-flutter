@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
@@ -15,7 +14,6 @@ class WaveformPlayerService {
   final BleSignalArbitrator _arbitrator;
   final WaveformPlaybackRegistry? _playbackRegistry;
   BleOutputLease? _outputLease;
-  bool _requiresOutputLease = false;
 
   Timer? _timer;
   Waveform? _swingWaveform;
@@ -32,7 +30,6 @@ class WaveformPlayerService {
   bool get isPlaying => _timer != null;
 
   void bindOutputLease(BleOutputLease? lease) {
-    _requiresOutputLease = true;
     _outputLease = lease;
   }
 
@@ -63,7 +60,7 @@ class WaveformPlayerService {
     if (_swingIntensity == 0 && _vibrationIntensity == 0) {
       _timer?.cancel();
       _timer = null;
-      _releaseLegacySourceIfNeeded();
+      _submitIdleOutput();
     } else {
       _ensureTimer();
     }
@@ -78,7 +75,7 @@ class WaveformPlayerService {
     _swingIntensity = 0;
     _vibrationIntensity = 0;
     _playbackRegistry?.clearSource(WaveformPlaybackSource.controllerPreset);
-    _releaseLegacySourceIfNeeded();
+    _submitIdleOutput();
     AppLogger().debug('$_tag: stopped');
   }
 
@@ -101,33 +98,24 @@ class WaveformPlayerService {
     // );
 
     final lease = _outputLease;
-    if (lease != null) {
-      _arbitrator.submit(
-        lease,
-        DeviceSignal(
-          levels: {
-            DeviceSignalOutput.swing: swing,
-            DeviceSignalOutput.vibration: vibration,
-          },
-        ),
-      );
-    } else if (!_requiresOutputLease) {
-      _arbitrator.submitSignal(
-        BleSignal(
-          swing: swing,
-          vibration: vibration,
-          source: SignalSource.preset,
-        ),
-      );
-    }
+    if (lease == null) return;
+    _arbitrator.submit(
+      lease,
+      DeviceSignal(
+        levels: {
+          DeviceSignalOutput.swing: swing,
+          DeviceSignalOutput.vibration: vibration,
+        },
+      ),
+    );
 
     _elapsedMs += _defaultTickInterval.inMilliseconds;
   }
 
-  void _releaseLegacySourceIfNeeded() {
-    if (!_requiresOutputLease) {
-      _arbitrator.releaseSource(SignalSource.preset);
-    }
+  void _submitIdleOutput() {
+    final lease = _outputLease;
+    if (lease == null) return;
+    _arbitrator.submit(lease, DeviceSignal(levels: const {}));
   }
 
   void _syncPlaybackRegistry() {

@@ -698,7 +698,7 @@ class _ArbitrationTrackingSignalModeNotifier extends SignalModeNotifier {
   }
 
   @override
-  void exitStoryControl() {
+  Future<void> exitStoryControl() async {
     _arbitrator.endExclusiveControl(SignalSource.story);
     _arbitrator.authorizeSource(null);
     state = SignalMode.off;

@@ -4,6 +4,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
+import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/story_progress.dart';
 import '../../domain/models/story_checkpoint.dart';
@@ -72,6 +73,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final unityBridge = ref.watch(unityBridgeProvider);
   final storyRepository = ref.watch(storyRepositoryProvider);
   final signalArbitrator = ref.watch(bleSignalArbitratorProvider);
+  final outputLeaseBinding = ref.read(storyOutputLeaseBindingProvider);
   final bleConnectionManager = ref.watch(bleConnectionManagerProvider);
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
@@ -220,6 +222,8 @@ StoryBridgeService storyBridgeService(Ref ref) {
     // Keeping this service passive prevents duplicate progress publishes.
     listenToUnityMessages: false,
   );
+  final bindOutputLease = service.bindOutputLease;
+  outputLeaseBinding.attach(bindOutputLease);
 
   Future<void> syncBluetoothState(BleConnectionState state) {
     AppLogger().info(
@@ -248,6 +252,11 @@ StoryBridgeService storyBridgeService(Ref ref) {
 
   ref.onDispose(() {
     bluetoothConnectionSub.cancel();
+    outputLeaseBinding.detach(bindOutputLease);
+    // A storage-driven provider rebuild may already have attached the lease to
+    // its replacement service. Do not let this stale instance submit an idle
+    // frame while disposing.
+    service.bindOutputLease(null);
     service.dispose();
   });
 

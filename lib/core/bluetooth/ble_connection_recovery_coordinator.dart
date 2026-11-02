@@ -5,9 +5,10 @@ import 'ble_device_discovery_service.dart';
 ///
 /// This coordinator owns only the lifetime of an in-memory connection request.
 /// It does not scan, connect, inspect GATT, or decide whether a profile is
-/// compatible. Its caller supplies [attemptRecovery], which must create a new
-/// session from the retained [BleDiscoveredDevice] and return whether it
-/// reached a ready, confirmed state.
+/// compatible. Its caller supplies [attemptRecovery], which receives the
+/// retained discovery context as an expected-candidate key, must scan or
+/// otherwise locate a valid current candidate, then create a new session and
+/// return whether it reached a ready, confirmed state.
 class BleConnectionRecoveryCoordinator {
   BleConnectionRecoveryCoordinator({
     required BleRecoveryAttempt attemptRecovery,
@@ -121,6 +122,13 @@ class BleConnectionRecoveryCoordinator {
 
 /// Establishes a new profile-confirmed session for [device].
 typedef BleRecoveryAttempt = Future<bool> Function(BleDiscoveredDevice device);
+
+/// Locates the current advertisement for a previously confirmed device.
+///
+/// Production managers receive this from [BleConnectionRegistry] so recovery
+/// shares the Registry-owned discovery task with UI scanning.
+typedef BleRecoveryCandidateLocator =
+    Future<BleDiscoveredDevice?> Function(BleDiscoveredDevice expected);
 
 /// Waits before the next recovery attempt. [attempt] starts at one.
 typedef BleRecoveryDelay = Future<void> Function(Duration delay, int attempt);

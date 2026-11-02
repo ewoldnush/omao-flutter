@@ -10,6 +10,10 @@ void main() {
       expect(profile.id, 'omao.mio.single-motor.v5.3');
       expect(profile.modelName, 'OMAO-MIO');
       expect(
+        profile.recoveryIdentityStrategy,
+        BleRecoveryIdentityStrategy.serialNumber,
+      );
+      expect(
         profile
             .characteristicFor(BleCharacteristicRole.modelIdentity)
             ?.serviceUuid,

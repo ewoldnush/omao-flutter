@@ -198,6 +198,7 @@
 | `controller.screen.configuration-reset.failure-keeps-recoverable-state` | 重置返回 Authority 不可用、Authority 非法或存储失败时，页面保留原修复失败态并给出对应失败提示；不得误报成功、自动重复重置或跳转远程同步流程。 | Widget + reset coordinator override | ✅ | 同上 |
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |
+| `controller-connection.multiple-candidate-selection-keeps-discovery-records` | 扫描发现多个候选后停止底层扫描并展示选择列表时，必须保留 Registry 候选记录；用户选择任一已展示项仍可进入连接，不能误报“设备已离开搜索范围”。 | Provider + Registry + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | 同上 |
 | `controller.favorite-slot.removing-selected-falls-back-to-next` | 移除当前选中的常用槽位后，自动选中同频道下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.deleting-selected-falls-back-to-next` | 当前选中波形被删除、旧槽位短暂残留时，自动跳过失效引用并回退到下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
@@ -870,6 +871,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.waveform-playback.reports-activity-changes-to-listeners` | 有效登记与停止活动必须通知监听者；无变化的 source 清理不产生伪刷新。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.disposed-registry-rejects-new-work` | 服务销毁后拒绝播放登记和 lease 请求，不抛出或复活旧会话状态。 | Application service | ✅ | 同上 |
 | `controller.waveform-player.registers-and-clears-actual-preset-output` | 预设播放器更新双频道强度时必须登记各自 waveform identity；频道归零仅清除该频道，停止时清除全部预设来源活动。 | Application service + Registry + fake BLE | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
+| `controller.waveform-player.requires-output-lease-for-device-output` | 未绑定 output lease 的控制器播放器可以维护本地播放状态，但绝不能向 BLE 写出波形包；所有真实输出必须由仲裁器授权的 lease 触发。 | Application service + fake BLE | ✅ | 同上 |
 
 <br>
 
@@ -956,6 +958,9 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.catalog-init.fresh-user-database.stale-session-does-not-publish-or-affect-next-user` | 新用户建库尚未结束时 SessionLease 因退出/切换账号失效，旧任务不得发布读取刷新或向新账号 Provider 返回成功；新账号库保持未被旧任务写入。 | Provider + `UserStorageNotifier` + 可控初始化边界 + `SessionLifecycle` + 两个隔离内存 Drift 用户库 | ✅ | 同上 |
 
 <br>
+
+### 4.2 新增本地连接设备历史表
+
 
 
 

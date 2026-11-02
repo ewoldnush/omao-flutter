@@ -199,7 +199,10 @@ class ControllerConnectionFlowController
 
     await _stopScanInternal(
       clearDevices: true,
-      stopManagerScan: true,
+      // Releasing this UI subscription is enough. If an authorized recovery
+      // owns shared discovery, Registry keeps that scan alive and this new UI
+      // listener joins it instead of interrupting/restarting platform scan.
+      stopManagerScan: false,
       clearPendingSingleDevice: true,
       nextStatus: DeviceConnectionStatus.connecting,
     );
@@ -539,7 +542,14 @@ class ControllerConnectionFlowController
     _timeoutTimer = null;
     _scanSub?.cancel();
     _scanSub = null;
-    unawaited(ref.read(bleConnectionRegistryProvider).stopDiscovery());
+    // The user will choose one of the already rendered candidates next. Stop
+    // the platform scan, but retain the Registry's discovered-device records
+    // so `connectCandidate` can resolve that selection after the sheet opens.
+    unawaited(
+      ref
+          .read(bleConnectionRegistryProvider)
+          .stopDiscovery(clearCandidates: false),
+    );
 
     state = state.copyWith(
       devices: devices,
@@ -642,8 +652,11 @@ class ControllerConnectionFlowController
     required bool clearPendingSingleDevice,
     DeviceConnectionStatus? nextStatus,
   }) async {
-    _scanSub?.cancel();
+    final scanSubscription = _scanSub;
     _scanSub = null;
+    if (scanSubscription != null) {
+      await scanSubscription.cancel();
+    }
     _firstDeviceWindowTimer?.cancel();
     _firstDeviceWindowTimer = null;
     _timeoutTimer?.cancel();

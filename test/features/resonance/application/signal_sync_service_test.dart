@@ -72,6 +72,59 @@ void main() {
     await arbitrator.release(lease);
   });
 
+  testWidgets('resonance.signal.paused-start-keeps-output-idle-until-resume', (
+    tester,
+  ) async {
+    final resources = TestResources();
+    final manager = resources.own(
+      _RecordingBleConnectionManager(),
+      (manager) => manager.dispose(),
+    );
+    final arbitrator = resources.own(
+      BleSignalArbitrator(
+        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
+        manager,
+      ),
+      (arbitrator) => arbitrator.dispose(),
+    );
+    final service = resources.own(
+      SignalSyncService(
+        arbitrator: arbitrator,
+        getPosition: () => const Duration(milliseconds: 500),
+      ),
+      (service) => service.dispose(),
+    );
+    addTearDown(resources.dispose);
+
+    arbitrator.activateSessionOutput();
+    final acquired = await arbitrator.acquire(
+      const BleOutputOwner('resonance'),
+      exclusive: false,
+    );
+    final lease = (acquired as BleOutputLeaseGranted).lease;
+    service.bindOutputLease(lease);
+    service.setIntensity(swingPercent: 100, vibrationPercent: 100);
+    service.start(
+      const SignalTimeline(
+        keyframes: [SignalKeyframe(timestampMs: 0, swing: 60, vibration: 40)],
+      ),
+      isPlaybackActive: false,
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(manager.payloads, contains('000000C800'));
+    expect(
+      manager.payloads.where((payload) => payload != '000000C800'),
+      isEmpty,
+    );
+
+    service.resume();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(manager.payloads.last, '3C2800C800');
+    service.stop();
+    await arbitrator.release(lease);
+  });
+
   testWidgets(
     'resonance.signal.pause-with-output-lease-writes-idle-and-resumes',
     (tester) async {
