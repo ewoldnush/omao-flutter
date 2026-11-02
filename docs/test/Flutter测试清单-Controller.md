@@ -972,8 +972,22 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-history.record.rejects-expired-write-lease` | 写队列租约失效后拒绝产品历史写入，且不产生历史行。 | Data/Repository + 写队列 | ✅ | 同上 |
 | `device.product-profile.resolve.maps-known-profiles` | 已确认的 OMAO-ONE legacy 与 OMAO-MIO v5.3 Profile 分别映射为稳定产品 ID。 | Domain | ✅ | `test/features/device/domain/services/ble_profile_product_resolver_test.dart` |
 | `device.product-profile.resolve.rejects-unknown-profile` | 不在产品目录中的 Profile 明确不映射为产品。 | 同上 | ✅ | 同上 |
-| `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称；持久化成功后发布产品集合读取刷新。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `device.product-history.connection.skips-unknown-and-failed-profile` | 未知 Profile 即使连接成功也不写产品历史；连接失败同样零写入。 | 同上 | ✅ | 同上 |
+
+<br>
+
+### 4.3 控制器产品页面模型
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.product-page.config.maps-device-product` | Device 域的稳定 `OmaoProductId` 显式映射到对应的 Controller 展示产品，不能依赖存储字符串或 BLE Profile。 | Presentation model / Domain | ✅ | `test/features/controller/presentation/models/controller_product_test.dart` |
+| `controller.product-page.config.defines-distinct-page-contracts` | ONE 与 MIO 必须分别定义标题、说明、无障碍标签和电机卡片数量；ONE 为两张、MIO 为一张，不能复用为同一页面合同。 | 同上 | ✅ | 同上 |
+| `controller.product-page.reads-connected-products-in-display-order` | 当前账号的产品历史映射为展示产品并去重，且无论数据库返回顺序如何均固定为 ONE 在前、MIO 在后。 | Provider + Device Repository fake | ✅ | `test/features/controller/application/controller_product_providers_test.dart` |
+| `controller.product-page.reads-storage-failure-is-exposed` | 产品历史读取失败必须作为 Provider error 暴露，不能降级为空产品集合。 | 同上 | ✅ | 同上 |
+| `controller.product-page.reads-waits-for-user-storage` | 用户数据库尚在打开时 Provider 保持 loading；存储就绪后才读取产品历史，不能提前使用未初始化数据库。 | Provider + 可控 UserStorage | ✅ | 同上 |
+| `controller.product-page.reads-refreshes-after-confirmed-connection` | 本地成功连接写入后发布轻量读取刷新，已被监听的产品集合必须重新读取并出现新产品；刷新不能通过提前打开未被监听的用户存储实现。 | 同上 | ✅ | 同上 |
+| `controller.product-page.reads-exposes-user-storage-failure` | 用户数据库初始化失败必须作为 Provider error 暴露，不能降级为空产品集合或继续调用历史 Repository。 | 同上 | ✅ | 同上 |
 
 <br>
 

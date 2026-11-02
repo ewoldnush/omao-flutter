@@ -16,6 +16,7 @@ import '../../../device/domain/services/ble_profile_product_resolver.dart';
 import '../../domain/models/device_binding.dart';
 import '../../domain/models/device_connection_status.dart';
 import 'controller_providers.dart';
+import 'controller_product_providers.dart';
 
 class ControllerConnectionFlowState {
   const ControllerConnectionFlowState({
@@ -365,6 +366,7 @@ class ControllerConnectionFlowController
       ref.invalidate(activeDeviceBindingProvider);
       await _recordConfirmedProductConnection(ref, manager, connectedDevice);
       if (!lease.isCurrent) return;
+      ref.read(controllerProductHistoryReadRefreshProvider.notifier).state++;
       await _recordDeviceConnectionToBackend(ref, manager, connectedDevice);
       if (!lease.isCurrent) return;
       ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
