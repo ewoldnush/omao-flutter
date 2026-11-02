@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show Tristate;
-
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -578,7 +576,5 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   }
 
   @override
-  void dispose() {
-    _states.close();
-  }
+  Future<void> dispose() => _states.close();
 }

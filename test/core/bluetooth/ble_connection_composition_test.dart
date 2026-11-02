@@ -89,6 +89,52 @@ void main() {
   });
 
   test(
+    'core.bluetooth.composition.registry-uses-manager-factory-not-legacy-manager',
+    () {
+      final observer = _ProviderCreationObserver();
+      final container = ProviderContainer(
+        observers: <ProviderObserver>[observer],
+      );
+      addTearDown(container.dispose);
+
+      container.read(bleConnectionRegistryProvider);
+
+      expect(observer.created, contains(bleRegistryManagerFactoryProvider));
+      expect(observer.created, isNot(contains(bleConnectionManagerProvider)));
+    },
+  );
+
+  test(
+    'core.bluetooth.composition.manager-factory.creates-independent-managers',
+    () async {
+      final router = BleDeviceOutputRouter();
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleDeviceOutputRouterProvider.overrideWithValue(router),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await router.dispose();
+      });
+
+      final factory = container.read(bleRegistryManagerFactoryProvider);
+      final first = factory() as BleConnectionManager;
+      final second = factory() as BleConnectionManager;
+      addTearDown(() {
+        first.dispose();
+        second.dispose();
+      });
+
+      expect(first, isNot(same(second)));
+      expect(first.outputRouter, same(router));
+      expect(second.outputRouter, same(router));
+      expect(first.profileResolver, same(second.profileResolver));
+      expect(first.platformDeviceFinder, same(second.platformDeviceFinder));
+    },
+  );
+
+  test(
     'core.bluetooth.composition.manager-disposal-preserves-injected-router',
     () async {
       final router = BleDeviceOutputRouter();
@@ -148,4 +194,17 @@ class _Transport implements BleDeviceOutputTransport {
     BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async => true;
+}
+
+class _ProviderCreationObserver extends ProviderObserver {
+  final created = <ProviderBase<Object?>>[];
+
+  @override
+  void didAddProvider(
+    ProviderBase<Object?> provider,
+    Object? value,
+    ProviderContainer container,
+  ) {
+    created.add(provider);
+  }
 }

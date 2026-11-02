@@ -2650,9 +2650,7 @@ class _TestBleConnectionManager extends BleConnectionManager {
   }) async => true;
 
   @override
-  void dispose() {
-    _states.close();
-  }
+  Future<void> dispose() => _states.close();
 }
 
 class _MutableControllerConnectionFlow

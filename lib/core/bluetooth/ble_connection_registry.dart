@@ -518,6 +518,9 @@ class BleConnectionRegistry {
     _pending.clear();
     for (final operation in pending) {
       _releaseProfileSlotForOperation(operation.id);
+      await operation.manager.requestDisconnect(
+        reason: BleDisconnectReason.dispose,
+      );
       await operation.manager.dispose();
     }
     await requestDisconnectAll(BleDisconnectReason.dispose);

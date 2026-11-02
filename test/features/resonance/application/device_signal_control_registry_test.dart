@@ -240,15 +240,14 @@ class _FakeManager extends BleConnectionManager {
     bool isSafetyStop = false,
   }) async => true;
 
-  @override
   Future<bool> writePayload(
     Uint8List payload, {
     bool isSafetyStop = false,
   }) async => true;
 
   @override
-  void dispose() {
-    _states.close();
-    super.dispose();
+  Future<void> dispose() async {
+    await _states.close();
+    await super.dispose();
   }
 }

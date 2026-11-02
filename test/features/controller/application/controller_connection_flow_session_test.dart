@@ -43,6 +43,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -99,6 +100,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -164,6 +166,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -200,6 +203,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -268,6 +272,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -331,6 +336,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -392,6 +398,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -453,6 +460,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -515,6 +523,7 @@ void main() {
       final container = resources.providerContainer(
         overrides: [
           bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
           ),
@@ -582,6 +591,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   BleRecoveryCandidateLocator? _recoveryCandidateLocator;
   BleDiscoveredDevice? _lastDiscoveredDevice;
   var _sessionId = 0;
+  var _disposed = false;
 
   BleDeviceDiscovery get discoveryService => _discovery;
 
@@ -672,10 +682,12 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   Future<void> waitForDiscoverySubscription() => _discovery.firstSubscription;
 
   void emitConnectionState(BleConnectionState state) {
+    if (_disposed) return;
     _connectionStates.add(state);
   }
 
   void emitDeviceInfo(Map<String, dynamic> info) {
+    if (_disposed) return;
     _deviceInfo.add(info);
   }
 
@@ -693,10 +705,11 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   }
 
   @override
-  void dispose() {
+  Future<void> dispose() async {
+    _disposed = true;
     _discovery.dispose();
-    _connectionStates.close();
-    _deviceInfo.close();
+    await _connectionStates.close();
+    await _deviceInfo.close();
   }
 }
 

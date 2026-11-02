@@ -97,6 +97,7 @@ class BleConnectionManager
     implements
         BleDeviceOutputTransport,
         SessionAwareBleDeviceOutputTransport,
+        BleRegistryDeviceConnectionManager,
         BleRecoveryCandidateLocatorBindable {
   static const _tag = 'BleConnectionManager';
 
@@ -109,6 +110,8 @@ class BleConnectionManager
   BleConnectionManager({
     BlePlatformAdapter? platform,
     List<BleDeviceProfile>? profiles,
+    BleDeviceProfileResolver? profileResolver,
+    BlePlatformDevice Function(String deviceId)? platformDeviceFinder,
     List<Duration>? signalPathRecoveryDelays,
     Random? recoveryJitter,
     Future<void> Function(int attempt)? recoveryDelay,
@@ -126,6 +129,8 @@ class BleConnectionManager
        _isSessionGenerationActive = isSessionGenerationActive,
        _outputRouter = outputRouter ?? BleDeviceOutputRouter(),
        _ownsOutputRouter = outputRouter == null {
+    _profileResolver = profileResolver ?? BleDeviceProfileResolver(_profiles);
+    _platformDeviceFinder = platformDeviceFinder ?? _platform.deviceFromId;
     _recoveryCandidateLocator = recoveryCandidateLocator;
     _recoveryCoordinator = BleConnectionRecoveryCoordinator(
       attemptRecovery: _recoverDiscoveredDevice,
@@ -136,6 +141,8 @@ class BleConnectionManager
 
   final BlePlatformAdapter _platform;
   final List<BleDeviceProfile> _profiles;
+  late final BleDeviceProfileResolver _profileResolver;
+  late final BlePlatformDevice Function(String deviceId) _platformDeviceFinder;
   final List<Duration> _signalPathRecoveryDelays;
   final Future<void> Function(int attempt)? _recoveryDelayOverride;
   final bool Function(int sessionGeneration)? _isSessionGenerationActive;
@@ -165,6 +172,7 @@ class BleConnectionManager
   int _connectionSessionId = 0;
   int _profileRequestGeneration = 0;
   BleConnectionState _state = BleConnectionState.disconnected;
+  bool _disposed = false;
   final Random _recoveryJitter;
 
   BleDevice? _currentDevice;
@@ -173,9 +181,11 @@ class BleConnectionManager
   _RecoveryDeviceIdentity? _recoveryIdentity;
   Map<String, dynamic> _lastDeviceInfo = <String, dynamic>{};
 
+  @override
   Stream<BleConnectionState> get connectionStateStream =>
       _connectionStateController.stream;
 
+  @override
   BleConnectionState get connectionState => _state;
 
   /// 设备上报信息流（电池、档位等）
@@ -189,12 +199,14 @@ class BleConnectionManager
 
   /// Whether Profile-session recovery currently has in-memory authorization.
   /// Persisted device bindings never count as user intent.
+  @override
   bool get hasConnectionIntent => _recoveryCoordinator.hasRecoveryAuthorization;
 
   /// 已连接设备的序列号（如 DVS251NRWWST20250930001）
   String? get deviceSerialNumber => _deviceSerialNumber;
 
   /// Profile selected for the active GATT session, if one has been resolved.
+  @override
   BleDeviceProfile? get activeProfile => _activeProfile;
 
   /// The profile-confirmed connection path.
@@ -204,6 +216,7 @@ class BleConnectionManager
   ///
   /// This scopes in-memory output ownership to one physical connection. It is
   /// not a persistent hardware identifier.
+  @override
   int get connectionSessionId => _connectionSessionId;
 
   /// The current session-scoped output target, if its Profile was confirmed.
@@ -211,6 +224,16 @@ class BleConnectionManager
 
   /// Core-owned router registered from the active Session lifecycle.
   BleDeviceOutputRouter get outputRouter => _outputRouter;
+
+  /// Shared pure resolver injected by the Registry composition root.
+  BleDeviceProfileResolver get profileResolver => _profileResolver;
+
+  /// Platform-device lookup boundary injected by the Registry composition root.
+  BlePlatformDevice Function(String deviceId) get platformDeviceFinder =>
+      _platformDeviceFinder;
+
+  @override
+  BleDeviceOutputTransport get outputTransport => this;
 
   /// Binds the Registry-owned recovery candidate lookup.
   ///
@@ -240,6 +263,7 @@ class BleConnectionManager
   /// discovery context rather than a bare device id. The session can therefore
   /// validate the advertised candidates against discovered GATT facts before
   /// normal signal output is enabled.
+  @override
   Future<BleDeviceProfile> connectDiscoveredDevice(
     BleDiscoveredDevice discoveredDevice, {
     required BleConnectionRequest request,
@@ -282,8 +306,8 @@ class BleConnectionManager
 
     final session = BleDeviceSession(
       discoveredDevice: discoveredDevice,
-      device: _platform.deviceFromId(discoveredDevice.device.id),
-      resolver: BleDeviceProfileResolver(_profiles),
+      device: _platformDeviceFinder(discoveredDevice.device.id),
+      resolver: _profileResolver,
     );
     _deviceSession = session;
     await _deviceSessionSub?.cancel();
@@ -611,6 +635,7 @@ class BleConnectionManager
     _handleCharacteristicValue(role, value);
   }
 
+  @override
   Future<void> requestDisconnect({
     BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
   }) {
@@ -769,20 +794,23 @@ class BleConnectionManager
         checker(sessionGeneration);
   }
 
-  void dispose() {
+  @override
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
     _profileRequestGeneration++;
     _recoveryCoordinator.revokeRequest();
     _connectionGeneration++;
     _gattQueue.cancelPending();
     final session = _deviceSession;
     _deviceSession = null;
-    _deviceSessionSub?.cancel();
+    await _deviceSessionSub?.cancel();
     _deviceSessionSub = null;
-    if (session != null) unawaited(session.close());
-    if (_ownsOutputRouter) unawaited(_outputRouter.dispose());
-    unawaited(_cancelDeviceInfoSubs());
-    _connectionStateController.close();
-    _deviceInfoController.close();
+    await _cancelDeviceInfoSubs();
+    if (session != null) await session.close();
+    if (_ownsOutputRouter) await _outputRouter.dispose();
+    await _connectionStateController.close();
+    await _deviceInfoController.close();
   }
 
   Future<void> _cancelDeviceInfoSubs() async {
@@ -971,6 +999,26 @@ final bleDeviceProfilesProvider = Provider<List<BleDeviceProfile>>(
   (ref) => createSupportedBleDeviceProfiles(),
 );
 
+/// Shared platform boundary for BLE discovery and every per-device manager.
+///
+/// The adapter is stateless, but composing it here ensures that Registry
+/// entries receive the same platform boundary rather than constructing hidden
+/// defaults of their own.
+final blePlatformAdapterProvider = Provider<BlePlatformAdapter>(
+  (ref) => const FlutterBluePlusPlatformAdapter(),
+);
+
+/// Shared, pure Profile resolver for Discovery and every connection Manager.
+final bleDeviceProfileResolverProvider = Provider<BleDeviceProfileResolver>(
+  (ref) => BleDeviceProfileResolver(ref.watch(bleDeviceProfilesProvider)),
+);
+
+/// Shared platform-device lookup boundary used by every connection Manager.
+final blePlatformDeviceFinderProvider =
+    Provider<BlePlatformDevice Function(String deviceId)>(
+      (ref) => ref.watch(blePlatformAdapterProvider).deviceFromId,
+    );
+
 /// Shared output-domain registry for every runtime BLE connection.
 ///
 /// It is intentionally composed above both [BleConnectionRegistry] and
@@ -982,30 +1030,56 @@ final bleDeviceOutputRouterProvider = Provider<BleDeviceOutputRouter>((ref) {
   return router;
 });
 
+/// Creates one independent connection manager for each Registry entry.
+///
+/// The factory captures only shared, immutable composition dependencies. Its
+/// result deliberately owns all mutable connection state (Session, GATT queue,
+/// recovery coordinator and subscriptions) so two entries never share a
+/// device lifecycle.
+final bleRegistryManagerFactoryProvider = Provider<BleRegistryManagerFactory>((
+  ref,
+) {
+  final lifecycle = ref.watch(sessionLifecycleProvider);
+  final platform = ref.watch(blePlatformAdapterProvider);
+  final profiles = ref.watch(bleDeviceProfilesProvider);
+  final profileResolver = ref.watch(bleDeviceProfileResolverProvider);
+  final platformDeviceFinder = ref.watch(blePlatformDeviceFinderProvider);
+  final outputRouter = ref.watch(bleDeviceOutputRouterProvider);
+  return () => BleConnectionManager(
+    platform: platform,
+    isSessionGenerationActive: lifecycle.isActiveGeneration,
+    profiles: profiles,
+    profileResolver: profileResolver,
+    platformDeviceFinder: platformDeviceFinder,
+    outputRouter: outputRouter,
+  );
+});
+
 /// Core-owned, Profile-aware discovery boundary.
 ///
 /// Registry is its only production consumer. A connection manager never owns
 /// this service, so per-device managers cannot start competing platform scans.
 final bleDeviceDiscoveryProvider = Provider<BleDeviceDiscovery>((ref) {
-  final profiles = ref.watch(bleDeviceProfilesProvider);
+  final platform = ref.watch(blePlatformAdapterProvider);
+  final resolver = ref.watch(bleDeviceProfileResolverProvider);
   return BleDeviceDiscoveryService(
-    scanner: BleScanner(),
-    resolver: BleDeviceProfileResolver(profiles),
+    scanner: BleScanner(platform: platform),
+    resolver: resolver,
   );
 });
 
 /// Migration entry point for feature scanning and candidate connection.
 ///
-/// It still adapts the existing single-device manager, so its logical id is
-/// only the current platform device id. The output router, however, is now a
-/// shared Core BLE dependency rather than state owned by that manager.
+/// Each Entry receives a fresh manager from [bleRegistryManagerFactoryProvider].
+/// The legacy [bleConnectionManagerProvider] remains available only while
+/// Feature code is migrated in stage 3; Registry must never use it.
 final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
-  final manager = ref.watch(bleConnectionManagerProvider);
   final discoveryService = ref.watch(bleDeviceDiscoveryProvider);
+  final managerFactory = ref.watch(bleRegistryManagerFactoryProvider);
   final outputRouter = ref.watch(bleDeviceOutputRouterProvider);
   final registry = BleConnectionRegistry(
     discoveryService: discoveryService,
-    managerFactory: () => BleConnectionManagerRegistryAdapter(manager),
+    managerFactory: managerFactory,
     identityResolver: const _CurrentConnectionIdentityResolver(),
     outputRouter: outputRouter,
   );

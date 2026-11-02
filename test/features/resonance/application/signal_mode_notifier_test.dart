@@ -916,7 +916,5 @@ class _TestBleConnectionManager extends BleConnectionManager {
   }) => writeOutput(output, isSafetyStop: isSafetyStop);
 
   @override
-  void dispose() {
-    _states.close();
-  }
+  Future<void> dispose() => _states.close();
 }

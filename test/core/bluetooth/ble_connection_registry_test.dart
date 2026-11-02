@@ -213,6 +213,42 @@ void main() {
       },
     );
 
+    test('disconnect-waits-for-manager-cleanup-before-completing', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final connected =
+          await fixture.registry.connectCandidate(
+                candidate,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final manager =
+          fixture.managers.single
+            ..blockDisconnect()
+            ..blockDispose();
+      var completed = false;
+
+      final disconnect = fixture.registry
+          .requestDisconnect(connected.logicalDeviceId!)
+          .whenComplete(() => completed = true);
+      await manager.disconnectStarted.timeout(const Duration(seconds: 2));
+      manager.completeDisconnect();
+      await manager.disposeStarted.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(completed, isFalse);
+      expect(manager.disconnectCalls, 1);
+      expect(manager.disposeCalls, 1);
+
+      manager.completeDispose();
+      await disconnect;
+
+      expect(completed, isTrue);
+      expect(fixture.registry.connectionOf(connected.logicalDeviceId!), isNull);
+    });
+
     test('isolates-different-profiles', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
@@ -865,6 +901,8 @@ class _Manager
   var staleRecoveryReadyCommits = 0;
   Completer<void>? _disconnectBlocker;
   Completer<void>? _disconnectStarted;
+  Completer<void>? _disposeBlocker;
+  Completer<void>? _disposeStarted;
   Completer<void>? _recoveryCandidateLocated;
   Completer<void>? _recoveryCommitGate;
   final BleDeviceSessionFailureReason? connectFailure;
@@ -983,9 +1021,25 @@ class _Manager
     _disconnectBlocker = null;
   }
 
+  Future<void> get disposeStarted =>
+      (_disposeStarted ??= Completer<void>()).future;
+
+  void blockDispose() {
+    _disposeBlocker = Completer<void>();
+    _disposeStarted = Completer<void>();
+  }
+
+  void completeDispose() {
+    _disposeBlocker?.complete();
+    _disposeBlocker = null;
+  }
+
   @override
   Future<void> dispose() async {
     disposeCalls++;
+    _disposeStarted?.complete();
+    final blocker = _disposeBlocker;
+    if (blocker != null) await blocker.future;
     await _states.close();
   }
 }
