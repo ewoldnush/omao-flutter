@@ -127,6 +127,23 @@ void main() {
       );
       expect(await s.connect(), same(p));
     });
+    test('connect.identity-read-uses-service-characteristic-pair', () async {
+      final p = _P(withIdentity: true);
+      final d = _D(
+        services: [
+          _S('S', _C([1], uuid: 'C')),
+          _S('other-service', _C([9], uuid: 'C')),
+        ],
+      );
+      final s = BleDeviceSession(
+        discoveredDevice: _found(p),
+        device: d,
+        resolver: BleDeviceProfileResolver([p]),
+      );
+
+      expect(await s.connect(), same(p));
+      expect(s.state, BleDeviceSessionState.ready);
+    });
     test('connect.rejects-ambiguous-profiles-and-cleans', () async {
       final first = _P();
       final second = _P(id: 'second');
@@ -282,6 +299,7 @@ class _P implements BleDeviceProfile {
               withIdentity
                   ? [
                     BleCharacteristicReadExpectation(
+                      serviceUuid: 'S',
                       characteristicUuid: 'C',
                       expectedValue: [1],
                     ),
@@ -312,6 +330,7 @@ class _D implements BlePlatformDevice {
     this.readError,
     this.discoverError,
     this.connectError,
+    this.services,
     BlePlatformCharacteristicProperties? properties,
   }) : c = _C(
          readValue,
@@ -330,6 +349,7 @@ class _D implements BlePlatformDevice {
   final Object? readError;
   final Object? discoverError;
   final Object? connectError;
+  final List<BlePlatformService>? services;
   bool connected = false;
   var connectCalls = 0;
   final _C c;
@@ -356,7 +376,7 @@ class _D implements BlePlatformDevice {
   @override
   Future<List<BlePlatformService>> discoverServices() async {
     if (discoverError case final Object error) throw error;
-    return [_S(service, c)];
+    return services ?? [_S(service, c)];
   }
 
   void emitConnection(bool value) {

@@ -319,6 +319,7 @@ void main() {
 
     test('match-rule.retains-identification-constraints', () {
       final expectation = BleCharacteristicReadExpectation(
+        serviceUuid: 'required-service',
         characteristicUuid: 'model-characteristic',
         expectedValue: [0xAB, 0xCD],
       );
@@ -352,11 +353,38 @@ void main() {
       expect(expectation.expectedValue, [0xAB, 0xCD]);
     });
 
+    test('gatt-semantics.read-expectation-requires-complete-location', () {
+      expect(
+        () => BleCharacteristicReadExpectation(
+          serviceUuid: 'service',
+          expectedValue: [1],
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => BleCharacteristicReadExpectation(
+          characteristicUuid: 'characteristic',
+          expectedValue: [1],
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => BleCharacteristicReadExpectation(
+          role: BleCharacteristicRole.modelIdentity,
+          serviceUuid: 'service',
+          characteristicUuid: 'characteristic',
+          expectedValue: [1],
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('configuration.isolated-from-input-mutation', () {
       final prefixes = <String>['OMAO-A'];
       final optionalServices = <String>['optional-service'];
       final expectedValue = <int>[0x01];
       final expectation = BleCharacteristicReadExpectation(
+        serviceUuid: 'service',
         characteristicUuid: 'model-characteristic',
         expectedValue: expectedValue,
       );

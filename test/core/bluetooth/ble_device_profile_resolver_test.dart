@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile_resolver.dart';
+import 'package:omao_app/core/bluetooth/ble_gatt_characteristic_key.dart';
 import 'package:omao_app/core/bluetooth/ble_gatt_facts.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
@@ -25,6 +26,7 @@ void main() {
             requiredServiceUuids: ['required-service'],
             readExpectations: [
               BleCharacteristicReadExpectation(
+                serviceUuid: 'required-service',
                 characteristicUuid: 'model-characteristic',
                 expectedValue: [0xAB, 0xCD],
               ),
@@ -39,14 +41,19 @@ void main() {
           511: [0x10, 0x20, 0x30],
         },
         Iterable<String> serviceUuids = const ['required-service'],
-        Map<String, List<int>> characteristicValues = const {
-          'model-characteristic': [0xAB, 0xCD],
-        },
+        Map<BleGattCharacteristicKey, List<int>>? characteristicValues,
       }) => BleDeviceProfileResolutionInput(
         name: name,
         manufacturerData: manufacturerData,
         serviceUuids: serviceUuids,
-        characteristicValues: characteristicValues,
+        characteristicValues:
+            characteristicValues ??
+            {
+              const BleGattCharacteristicKey(
+                serviceUuid: 'required-service',
+                characteristicUuid: 'model-characteristic',
+              ): [0xAB, 0xCD],
+            },
       );
 
       expect(
@@ -55,7 +62,10 @@ void main() {
             name: ' OMAO-A Device ',
             serviceUuids: ['REQUIRED-SERVICE'],
             characteristicValues: {
-              'MODEL-CHARACTERISTIC': [0xAB, 0xCD],
+              const BleGattCharacteristicKey(
+                serviceUuid: 'REQUIRED-SERVICE',
+                characteristicUuid: 'MODEL-CHARACTERISTIC',
+              ): [0xAB, 0xCD],
             },
           ),
         ),
@@ -88,7 +98,10 @@ void main() {
         resolver.resolve(
           input(
             characteristicValues: {
-              'model-characteristic': [0xAB],
+              const BleGattCharacteristicKey(
+                serviceUuid: 'required-service',
+                characteristicUuid: 'model-characteristic',
+              ): [0xAB],
             },
           ),
         ),
@@ -118,6 +131,7 @@ void main() {
             requiredServiceUuids: <String>['signal-service'],
             readExpectations: <BleCharacteristicReadExpectation>[
               BleCharacteristicReadExpectation(
+                serviceUuid: 'signal-service',
                 characteristicUuid: 'model-characteristic',
                 expectedValue: const <int>[0xA5],
               ),
@@ -268,13 +282,19 @@ void main() {
       final resolver = BleDeviceProfileResolver([profile]);
       expect(
         resolver.validateIdentity(profile, {
-          'MODEL': [1],
+          const BleGattCharacteristicKey(
+            serviceUuid: 'S',
+            characteristicUuid: 'MODEL',
+          ): [1],
         }),
         isTrue,
       );
       expect(
         resolver.validateIdentity(profile, {
-          'MODEL': [2],
+          const BleGattCharacteristicKey(
+            serviceUuid: 'S',
+            characteristicUuid: 'MODEL',
+          ): [2],
         }),
         isFalse,
       );
@@ -299,6 +319,38 @@ void main() {
       expect(result.availableOptionalServiceUuids, {'O'});
     });
 
+    test('identity-validation.distinguishes-service-characteristic-pair', () {
+      final profile = _profileForGatt();
+      final resolver = BleDeviceProfileResolver([profile]);
+
+      expect(
+        resolver.validateIdentity(profile, {
+          const BleGattCharacteristicKey(
+            serviceUuid: 'other-service',
+            characteristicUuid: 'MODEL',
+          ): [1],
+          const BleGattCharacteristicKey(
+            serviceUuid: 'S',
+            characteristicUuid: 'MODEL',
+          ): [2],
+        }),
+        isFalse,
+      );
+      expect(
+        resolver.validateIdentity(profile, {
+          const BleGattCharacteristicKey(
+            serviceUuid: 'other-service',
+            characteristicUuid: 'MODEL',
+          ): [2],
+          const BleGattCharacteristicKey(
+            serviceUuid: 'S',
+            characteristicUuid: 'MODEL',
+          ): [1],
+        }),
+        isTrue,
+      );
+    });
+
     test('confirmation.rejects-ambiguous-profiles', () {
       final first = _profileForGatt();
       final second = _profileForGatt(id: 'other');
@@ -317,7 +369,10 @@ void main() {
             ],
           ),
           characteristicValues: {
-            'MODEL': [1],
+            const BleGattCharacteristicKey(
+              serviceUuid: 'S',
+              characteristicUuid: 'MODEL',
+            ): [1],
           },
         ),
         isNull,
@@ -344,6 +399,7 @@ _FakeProfile _profileForGatt({String id = 'gatt'}) => _FakeProfile(
       optionalServiceUuids: ['O'],
       readExpectations: [
         BleCharacteristicReadExpectation(
+          serviceUuid: 'S',
           characteristicUuid: 'MODEL',
           expectedValue: [1],
         ),

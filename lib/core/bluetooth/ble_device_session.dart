@@ -3,6 +3,7 @@ import 'dart:async';
 import 'ble_device_discovery_service.dart';
 import 'ble_device_profile.dart';
 import 'ble_device_profile_resolver.dart';
+import 'ble_gatt_characteristic_key.dart';
 import 'ble_gatt_facts.dart';
 import 'ble_gatt_session.dart';
 import 'ble_platform_adapter.dart';
@@ -207,31 +208,35 @@ class BleDeviceSession {
     }
   }
 
-  Future<Map<String, List<int>>> _readIdentityValues(
+  Future<Map<BleGattCharacteristicKey, List<int>>> _readIdentityValues(
     BleGattSession gatt,
     BleGattFacts facts,
     Iterable<BleDeviceProfile> candidates,
   ) async {
-    final values = <String, List<int>>{};
+    final values = <BleGattCharacteristicKey, List<int>>{};
     final expected = candidates.expand(
       (profile) => profile.configuration.matchRule.readExpectations.map(
         (expectation) => (profile, expectation),
       ),
     );
     for (final entry in expected) {
-      final uuid = entry.$2.resolveCharacteristicUuid(entry.$1.configuration);
-      if (values.containsKey(uuid)) continue;
+      final key = entry.$2.resolveCharacteristicKey(entry.$1.configuration);
+      if (values.containsKey(key)) continue;
       final matches =
           facts.characteristics
               .where(
                 (fact) =>
-                    fact.characteristicUuid.toUpperCase() == uuid.toUpperCase(),
+                    BleGattCharacteristicKey(
+                      serviceUuid: fact.serviceUuid,
+                      characteristicUuid: fact.characteristicUuid,
+                    ) ==
+                    key,
               )
               .toList();
       if (matches.length != 1) continue;
       final fact = matches.single;
       try {
-        values[uuid] = await gatt.read(
+        values[key] = await gatt.read(
           BleGattCharacteristicRef(
             serviceUuid: fact.serviceUuid,
             characteristicUuid: fact.characteristicUuid,
@@ -261,7 +266,9 @@ class BleDeviceSession {
       '${validation.profile.id}: '
       '${validation.failureReasons.isEmpty ? 'compatible' : validation.failureReasons.join(', ')}';
 
-  static String _describeIdentityValue(MapEntry<String, List<int>> entry) =>
+  static String _describeIdentityValue(
+    MapEntry<BleGattCharacteristicKey, List<int>> entry,
+  ) =>
       '${entry.key}=${entry.value.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
 
   BleDeviceSessionFailureReason _structuralFailureReason(
