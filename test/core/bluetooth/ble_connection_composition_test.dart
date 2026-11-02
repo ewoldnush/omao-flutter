@@ -4,8 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_scanner.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 
 void main() {
   test(
@@ -62,6 +66,50 @@ void main() {
       expect(() => profiles.add(profiles.single), throwsUnsupportedError);
     },
   );
+
+  test('core.bluetooth.composition.injects-shared-output-router', () {
+    final router = BleDeviceOutputRouter();
+    final container = ProviderContainer(
+      overrides: <Override>[
+        bleDeviceOutputRouterProvider.overrideWithValue(router),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await router.dispose();
+    });
+
+    final manager = container.read(bleConnectionManagerProvider);
+
+    expect(manager.outputRouter, same(router));
+    expect(container.read(bleDeviceOutputRouterProvider), same(router));
+    // Creating the Registry must consume the same composition-level router,
+    // not recover one from the single-device Manager.
+    expect(container.read(bleConnectionRegistryProvider), isNotNull);
+  });
+
+  test(
+    'core.bluetooth.composition.manager-disposal-preserves-injected-router',
+    () async {
+      final router = BleDeviceOutputRouter();
+      final manager = BleConnectionManager(outputRouter: router);
+      addTearDown(router.dispose);
+
+      manager.dispose();
+
+      const target = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      await router.registerReadySession(
+        target: target,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: _Transport(),
+      );
+
+      expect(router.availabilityOf(target), DeviceOutputAvailability.ready);
+    },
+  );
 }
 
 class _RecordingDiscovery implements BleDeviceDiscovery {
@@ -86,4 +134,18 @@ class _RecordingDiscovery implements BleDeviceDiscovery {
       _controller.add(<BleDiscoveredDevice>[device]);
 
   Future<void> dispose() => _controller.close();
+}
+
+class _Transport implements BleDeviceOutputTransport {
+  @override
+  bool get hasActiveLink => true;
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
+    bool isSafetyStop = false,
+  }) async => true;
 }

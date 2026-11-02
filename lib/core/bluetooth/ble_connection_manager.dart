@@ -124,7 +124,8 @@ class BleConnectionManager
        _recoveryJitter = recoveryJitter ?? Random(),
        _recoveryDelayOverride = recoveryDelay,
        _isSessionGenerationActive = isSessionGenerationActive,
-       _outputRouter = outputRouter ?? BleDeviceOutputRouter() {
+       _outputRouter = outputRouter ?? BleDeviceOutputRouter(),
+       _ownsOutputRouter = outputRouter == null {
     _recoveryCandidateLocator = recoveryCandidateLocator;
     _recoveryCoordinator = BleConnectionRecoveryCoordinator(
       attemptRecovery: _recoverDiscoveredDevice,
@@ -139,6 +140,7 @@ class BleConnectionManager
   final Future<void> Function(int attempt)? _recoveryDelayOverride;
   final bool Function(int sessionGeneration)? _isSessionGenerationActive;
   final BleDeviceOutputRouter _outputRouter;
+  final bool _ownsOutputRouter;
   late final BleConnectionRecoveryCoordinator _recoveryCoordinator;
   BleRecoveryCandidateLocator? _recoveryCandidateLocator;
 
@@ -777,7 +779,7 @@ class BleConnectionManager
     _deviceSessionSub?.cancel();
     _deviceSessionSub = null;
     if (session != null) unawaited(session.close());
-    unawaited(_outputRouter.dispose());
+    if (_ownsOutputRouter) unawaited(_outputRouter.dispose());
     unawaited(_cancelDeviceInfoSubs());
     _connectionStateController.close();
     _deviceInfoController.close();
@@ -954,9 +956,11 @@ class _RecoveryDeviceIdentity {
 BleConnectionManager bleConnectionManager(Ref ref) {
   final lifecycle = ref.watch(sessionLifecycleProvider);
   final profiles = ref.watch(bleDeviceProfilesProvider);
+  final outputRouter = ref.watch(bleDeviceOutputRouterProvider);
   final manager = BleConnectionManager(
     isSessionGenerationActive: lifecycle.isActiveGeneration,
     profiles: profiles,
+    outputRouter: outputRouter,
   );
   ref.onDispose(manager.dispose);
   return manager;
@@ -966,6 +970,17 @@ BleConnectionManager bleConnectionManager(Ref ref) {
 final bleDeviceProfilesProvider = Provider<List<BleDeviceProfile>>(
   (ref) => createSupportedBleDeviceProfiles(),
 );
+
+/// Shared output-domain registry for every runtime BLE connection.
+///
+/// It is intentionally composed above both [BleConnectionRegistry] and
+/// per-device connection managers. A manager may register or invalidate only
+/// its own target, but never owns the router's lifecycle.
+final bleDeviceOutputRouterProvider = Provider<BleDeviceOutputRouter>((ref) {
+  final router = BleDeviceOutputRouter();
+  ref.onDispose(() => unawaited(router.dispose()));
+  return router;
+});
 
 /// Core-owned, Profile-aware discovery boundary.
 ///
@@ -981,18 +996,18 @@ final bleDeviceDiscoveryProvider = Provider<BleDeviceDiscovery>((ref) {
 
 /// Migration entry point for feature scanning and candidate connection.
 ///
-/// It deliberately adapts the existing single-device manager, so its logical
-/// id is only the current platform device id. A persistent device-identity
-/// resolver and per-device manager factory will replace this wiring before
-/// multi-device UI is enabled.
+/// It still adapts the existing single-device manager, so its logical id is
+/// only the current platform device id. The output router, however, is now a
+/// shared Core BLE dependency rather than state owned by that manager.
 final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
   final manager = ref.watch(bleConnectionManagerProvider);
   final discoveryService = ref.watch(bleDeviceDiscoveryProvider);
+  final outputRouter = ref.watch(bleDeviceOutputRouterProvider);
   final registry = BleConnectionRegistry(
     discoveryService: discoveryService,
     managerFactory: () => BleConnectionManagerRegistryAdapter(manager),
     identityResolver: const _CurrentConnectionIdentityResolver(),
-    outputRouter: manager.outputRouter,
+    outputRouter: outputRouter,
   );
   ref.onDispose(registry.dispose);
   return registry;
