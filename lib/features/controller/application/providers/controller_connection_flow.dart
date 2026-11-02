@@ -11,6 +11,8 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../device/application/providers/device_history_providers.dart';
+import '../../../device/application/providers/device_product_history_providers.dart';
+import '../../../device/domain/services/ble_profile_product_resolver.dart';
 import '../../domain/models/device_binding.dart';
 import '../../domain/models/device_connection_status.dart';
 import 'controller_providers.dart';
@@ -361,6 +363,8 @@ class ControllerConnectionFlowController
         return;
       }
       ref.invalidate(activeDeviceBindingProvider);
+      await _recordConfirmedProductConnection(ref, manager, connectedDevice);
+      if (!lease.isCurrent) return;
       await _recordDeviceConnectionToBackend(ref, manager, connectedDevice);
       if (!lease.isCurrent) return;
       ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
@@ -703,4 +707,28 @@ Future<void> _recordDeviceConnectionToBackend(
         deviceModel: deviceName.isNotEmpty ? deviceName : null,
       );
   ref.invalidate(hasEverConnectedDeviceProvider);
+}
+
+Future<void> _recordConfirmedProductConnection(
+  Ref ref,
+  BleConnectionManager manager,
+  BleDevice device,
+) async {
+  final product = BleProfileProductResolver.tryResolve(manager.activeProfile);
+  if (product == null) {
+    AppLogger().info(
+      '[ControllerConnectionFlow] product history skipped: '
+      'unrecognized confirmed profile ${manager.activeProfile?.id ?? 'none'}',
+    );
+    return;
+  }
+
+  await ref
+      .read(deviceProductHistoryRepositoryProvider)
+      .recordProductConnected(
+        product: product,
+        connectedAt: DateTime.now(),
+        deviceId: device.id,
+        deviceName: device.name,
+      );
 }

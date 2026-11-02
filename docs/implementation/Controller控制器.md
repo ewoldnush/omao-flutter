@@ -2432,7 +2432,7 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
 
 已新增中性产品身份 `OmaoProductId`（仅 `omaoOne` / `omaoMio`，持有稳定存储码 `omao_one` / `omao_mio`）及 Device 领域模型 `DeviceProductHistory`。它是用户可见产品与页面能力的稳定分组，不是 BLE 协议对象；后续控制器入口根据它决定产品页、标题和电机卡片数量。存储码的编解码只能位于该领域模型/Repository 边界，Widget、Provider 和连接流程不得直接比较字符串。
 
-后续 BLE 接入时，`OmaoProductId` 必须与已确认的 `BleDeviceProfile` 建立**多对一**映射，但两者不能互相替代：
+`OmaoProductId` 与已确认的 `BleDeviceProfile` 通过 Device 领域的 `BleProfileProductResolver` 建立**多对一**映射，但两者不能互相替代：
 
 ```text
 BleDeviceProfile.id（协议/GATT/编码器身份）        OmaoProductId（产品/页面身份）
@@ -2445,9 +2445,9 @@ omao.mio.single-motor.v5.3                    ─┤
 
 - `BleDeviceProfile` 决定如何发现、校验、连接设备和编码蓝牙指令，包含 GATT 服务、特征、验证规则及协议版本；同一产品随硬件批次、固件或协议升级可拥有多个 Profile。
 - `OmaoProductId` 不携带 UUID、编码器或协议版本，也不保存 `profileId`；`controller_product_histories.product_code` 始终只持久化产品 ID，保证新 Profile 上线后既有页面资格不变。
-- 映射将放在 BLE 与业务层之间的产品目录/适配器中：每个已注册 Profile 显式声明其 `OmaoProductId`，连接流程仅在 GATT 校验成功、Profile 已成为已确认 `activeProfile` 后取得该产品 ID。广播名称、扫描候选和未验证 Profile 都不能写入产品历史。
+- 映射位于 BLE 与业务层之间的产品目录/适配器中：当前已注册的 OMAO-ONE legacy Profile 会映射到 ONE；OMAO-MIO v5.3 配置的映射已预置，待 MIO Profile 注册并完成连接协议接入后自动生效。连接流程仅在 GATT 校验成功、Profile 已成为已确认 `activeProfile` 后取得该产品 ID。广播名称、扫描候选和未验证 Profile 都不能写入产品历史。
 - 为避免 core BLE 依赖 `features/controller`，`OmaoProductId` 应放在中性的设备产品模型位置；Controller 领域直接复用它，而不是反向让 `BleDeviceProfile` import `ControllerProduct`。
-- **当前边界**：本次只完成 `OmaoProductId`、DAO 与 Repository，不修改 `BleDeviceProfile`、Profile 注册、扫描、连接成功回调或产品页入口。因此当前不会因一次蓝牙连接自动新增历史；待 Profile→产品映射和连接流程接入后，才调用下述记录接口。
+- **当前边界**：已完成 `OmaoProductId`、DAO、Device Repository、Profile→产品映射及连接成功回调；不修改 `BleDeviceProfile`、Profile 注册或扫描逻辑。当前已注册的 ONE Profile 成功连接时自动新增/更新历史；MIO 映射待其 Profile 注册后自动生效。未知 Profile、扫描、连接失败和取消不写入。产品页入口仍待后续接入。
 
 `UserDao` 已增加 `ControllerProductHistories` accessor，并提供下列 SQL 能力：
 
@@ -2468,7 +2468,7 @@ Future<void> recordProductConnected({
 ```
 
 - `getConnectedProductHistories()` 只做 DAO 行到领域模型的映射。异常或未知存储码不会让控制器入口崩溃：Repository 跳过该异常行并记录可诊断信息；正常排序由后续入口 Provider 统一固定为 OMAO-ONE 在前、OMAO-MIO 在后，不能借用 `lastConnectedAt` 的偶然顺序。
-- `recordProductConnected(...)` 只在一次产品识别完成且 BLE 连接流程真正成功后调用；扫描到设备、发起连接、连接失败、取消连接或仅恢复旧 `DeviceBinding` 时均不得调用。`connectedAt` 由成功流程在完成时捕获并传入，避免 Repository 隐式取当前时间造成测试和时序不可控。
+- `recordProductConnected(...)` 只在一次产品识别完成且 BLE 连接流程真正成功后调用；当前 `ControllerConnectionFlow` 从确认后的 `activeProfile` 解析产品再调用。扫描到设备、发起连接、连接失败、取消连接、未知 Profile 或仅恢复旧 `DeviceBinding` 时均不得调用。`connectedAt` 由成功流程在完成时捕获并传入，避免 Repository 隐式取当前时间造成测试和时序不可控。
 - 写入前将空白 `deviceId` / `deviceName` 规范为 `null`；产品码必须由 `OmaoProductId` 生成，不能接受任意字符串。即使设备元数据缺失，只要产品识别和连接成功，仍应记录该产品。
 - 写操作经 `_runWrite('device.product-history.record', ...)` 进入同一 `UserDatabaseWriteCoordinator`。单条 SQL upsert 已是完整原子边界；它不应调用 `deactivateAllBindings()`、修改波形/槽位、创建同步 outbox，也不发布 `ControllerConfigurationReadRefresh`。
 
@@ -3823,7 +3823,9 @@ Controller UI / Sync coordinator / Usage-log service
 - Repository：`lib/features/controller/data/controller_repository_impl.dart`
 - 中性产品身份：`lib/core/devices/models/omao_product_id.dart`
 - 产品历史领域模型与 Repository：`lib/features/device/domain/models/device_product_history.dart`、`lib/features/device/domain/repositories/device_product_history_repository.dart`、`lib/features/device/data/device_product_history_repository_impl.dart`
-- Profile→产品映射：待 BLE 接入阶段新增独立产品目录/适配器；本次不修改现有 Profile 实现。
+- Profile→产品映射：`lib/features/device/domain/services/ble_profile_product_resolver.dart`
+- Device Repository Provider：`lib/features/device/application/providers/device_product_history_providers.dart`
+- 成功连接写入点：`lib/features/controller/application/providers/controller_connection_flow.dart`
 - 账号级写入队列：`lib/core/storage/user_database_write_coordinator.dart`
 - 本地/远端快照协议：`lib/features/controller/domain/models/waveform_config_snapshot.dart`、`lib/features/controller/data/controller_waveform_config_codec.dart`
 - 同步协调：`lib/features/controller/application/services/waveform_config_sync_coordinator.dart`

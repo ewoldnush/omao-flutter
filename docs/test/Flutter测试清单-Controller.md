@@ -970,6 +970,10 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-history.record.preserves-first-connection` | 真实 UserDao/Device Repository 写入 ONE、MIO 产品历史；同一产品再次成功连接时保留首次连接时间，仅更新最近连接时间和设备元数据，并将空白设备元数据规范为 `null`。 | Data/Repository + 内存 Drift | ✅ | `test/features/device/data/device_product_history_repository_test.dart` |
 | `device.product-history.record.failure-preserves-existing-history` | 数据库拒绝既有产品行的更新时，Repository 将错误上抛且已保存的首次/最近连接时间、设备元数据保持不变。 | 同上 | ✅ | 同上 |
 | `device.product-history.record.rejects-expired-write-lease` | 写队列租约失效后拒绝产品历史写入，且不产生历史行。 | Data/Repository + 写队列 | ✅ | 同上 |
+| `device.product-profile.resolve.maps-known-profiles` | 已确认的 OMAO-ONE legacy 与 OMAO-MIO v5.3 Profile 分别映射为稳定产品 ID。 | Domain | ✅ | `test/features/device/domain/services/ble_profile_product_resolver_test.dart` |
+| `device.product-profile.resolve.rejects-unknown-profile` | 不在产品目录中的 Profile 明确不映射为产品。 | 同上 | ✅ | 同上 |
+| `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `device.product-history.connection.skips-unknown-and-failed-profile` | 未知 Profile 即使连接成功也不写产品历史；连接失败同样零写入。 | 同上 | ✅ | 同上 |
 
 <br>
 

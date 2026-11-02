@@ -16,8 +16,13 @@ import 'package:omao_app/features/controller/application/providers/controller_pr
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/device/application/providers/device_history_providers.dart';
+import 'package:omao_app/features/device/application/providers/device_product_history_providers.dart';
 import 'package:omao_app/features/device/domain/models/device_history_record.dart';
+import 'package:omao_app/features/device/domain/models/device_product_history.dart';
 import 'package:omao_app/features/device/domain/repositories/device_history_repository.dart';
+import 'package:omao_app/features/device/domain/repositories/device_product_history_repository.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -404,9 +409,119 @@ void main() {
       );
     },
   );
+
+  test(
+    'device.product-history.connection.records-confirmed-known-product',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+        (manager) => manager.dispose(),
+      );
+      final products = _RecordingDeviceProductHistoryRepository();
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(products),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'one-device', name: 'OMAO-ONE', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+
+      expect(products.records, hasLength(1));
+      expect(products.records.single.product, OmaoProductId.omaoOne);
+      expect(products.records.single.lastDeviceId, 'one-device');
+      expect(products.records.single.lastDeviceName, 'OMAO-ONE');
+    },
+  );
+
+  test(
+    'device.product-history.connection.skips-unknown-and-failed-profile',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
+      final products = _RecordingDeviceProductHistoryRepository();
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(products),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'unknown-device', name: 'OMAO Test', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+      expect(products.records, isEmpty);
+
+      await flow.disconnect();
+      manager.nextConnectionFailure = BleConnectionFailureReason.linkFailed;
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+      expect(products.records, isEmpty);
+    },
+  );
 }
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
+  _RecordingBleConnectionManager({this.profileId = 'test.flow.profile'});
+
+  final String profileId;
   final _connectionStates = StreamController<BleConnectionState>.broadcast();
   final _deviceInfo = StreamController<Map<String, dynamic>>.broadcast();
   late final _RecordingDiscovery _discovery = _RecordingDiscovery(
@@ -414,7 +529,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   );
   late final BleDeviceProfile _profile = ConfiguredBleDeviceProfile(
     configuration: BleDeviceProfileConfig(
-      id: 'test.flow.profile',
+      id: profileId,
       modelName: 'Test flow profile',
       signalEndpoints: const BleSignalEndpoints(
         serviceUuid: 'test-service',
@@ -599,4 +714,31 @@ class _NoopDeviceHistoryRepository implements DeviceHistoryRepository {
     String? deviceModel,
     String? brand,
   }) async {}
+}
+
+class _RecordingDeviceProductHistoryRepository
+    implements DeviceProductHistoryRepository {
+  final List<DeviceProductHistory> records = <DeviceProductHistory>[];
+
+  @override
+  Future<List<DeviceProductHistory>> getConnectedProductHistories() async =>
+      List.unmodifiable(records);
+
+  @override
+  Future<void> recordProductConnected({
+    required OmaoProductId product,
+    required DateTime connectedAt,
+    String? deviceId,
+    String? deviceName,
+  }) async {
+    records.add(
+      DeviceProductHistory(
+        product: product,
+        firstConnectedAt: connectedAt,
+        lastConnectedAt: connectedAt,
+        lastDeviceId: deviceId,
+        lastDeviceName: deviceName,
+      ),
+    );
+  }
 }
