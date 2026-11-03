@@ -368,6 +368,8 @@
 | `core.bluetooth.composition.manager-disposal-preserves-injected-router` | 注入共享 Router 的 Manager 销毁时不得关闭 Router；其他设备 Entry 仍必须能够登记 ready target 并继续路由输出 | Provider composition + shared Router | ✅ | `test/core/bluetooth/ble_connection_composition_test.dart` |
 | `core.bluetooth.composition.manager-factory.creates-independent-managers` | Registry Manager Factory 每次调用必须生成不同的 Manager；每个实例共享同一 Platform Adapter 派生的设备查找器、Profile Resolver 与 OutputRouter，但不得共享连接生命周期状态 | Provider composition | 🟡 | 同上 |
 | `device-binding.retains-logical-platform-and-serial-identities` | 本地设备绑定必须同时保留旧 `deviceId`、运行期 `logicalDeviceId`、平台设备 ID 与确认序列号；新增字段不得破坏旧绑定读取 | DAO + current schema | 🟡 | `test/core/database/user_dao_test.dart` |
+| `core.bluetooth.connection-registry.publishes-entry-scoped-immutable-telemetry-snapshots` | Registry 必须将每个 Entry Manager 的 telemetry 合并为按 `logicalDeviceId` 隔离的不可变快照，并通过 `watchConnections()` 重新发布；设备信息和连接记录不得读取单例 Manager | Registry + fake per-entry manager | 🟡 | `test/core/bluetooth/ble_connection_registry_test.dart` |
+| `controller-connection.projects-profile-recovery-lifecycle-to-ui` | Controller 设备信息 UI、本地绑定、连接日志与后端连接记录必须读取当前 `logicalDeviceId` 的 Registry Entry 快照；telemetry 更新只影响该设备，后端保留旧 `deviceSn` 并追加逻辑/平台 ID | Flow + Registry fake manager + recording history repository | 🟡 | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `v15-to-v16-retains-legacy-device-binding-and-adds-identities` | v15 旧 `device_bindings` 表升级后必须保留历史 `device_id`，并新增可空的逻辑 ID、平台 ID 与序列号列；若可恢复的旧库缺失该表，迁移必须创建当前表而非失败 | Database migration | 🟡 | `test/core/database/app_database_migration_test.dart` |
 | `device.history.connection.serializes-contract` | 后端连接记录必须保留旧 `deviceSn`，并在有值时追加 `logicalDeviceId`、`platformDeviceId`；未提供新字段时请求体必须保持旧契约 | Repository + recording HTTP adapter | 🟡 | `test/features/device/data/device_history_repository_test.dart` |
 | `core.bluetooth.connection-registry.recovery-discovery-is-shared-with-ui-rescan` | 自动恢复与 UI 重扫必须加入同一 Registry Discovery；不同展示 timeout 不得导致第二个底层扫描 | Registry + recovery-aware fake manager + shared fake discovery | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
@@ -399,8 +401,8 @@
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `core.bluetooth.disconnect-notice.shows-on-flutter-surfaces` | BLE 状态由 `ready` 跃迁至 `disconnected` 时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次“蓝牙已断开”，不依赖控制器页是否已挂载 | Widget + fake BLE manager | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
-| `core.bluetooth.disconnect-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一断开跃迁，根级 Flutter 提示不得创建；Unity 内提示由原生/Unity 层负责 | Widget + fake BLE manager + Unity 可见状态 | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
+| `core.bluetooth.disconnect-notice.shows-on-flutter-surfaces` | Registry Entry 快照由 `ready` 跃迁至非 ready/移除时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次“蓝牙已断开”，不依赖控制器页是否已挂载 | Widget + fake Registry Entry | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
+| `core.bluetooth.disconnect-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一 Registry Entry 断开跃迁，根级 Flutter 提示不得创建；Unity 内提示由原生/Unity 层负责 | Widget + fake Registry Entry + Unity 可见状态 | ✅ | `test/shared/widgets/bluetooth_disconnect_notice_listener_test.dart` |
 | `core.bluetooth.scan-empty-notice.shows-on-flutter-surfaces` | 控制器扫描超时产生“未搜索到设备”信息时，根级监听器必须在当前 Flutter 页面根 Overlay 显示一次，不依赖发起扫描的控制器页是否仍挂载 | Widget + mutable connection flow | ✅ | `test/features/controller/presentation/controller_connection_notice_listener_test.dart` |
 | `core.bluetooth.scan-empty-notice.suppresses-while-unity-visible` | Unity 原生界面正在前台时发生同一扫描超时，信息必须被消费但不得创建 Flutter 提示；Unity 内反馈由原生/Unity 层负责 | Widget + mutable connection flow + Unity 可见状态 | ✅ | `test/features/controller/presentation/controller_connection_notice_listener_test.dart` |
 

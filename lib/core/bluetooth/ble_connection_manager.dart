@@ -198,6 +198,7 @@ class BleConnectionManager
   BleConnectionState get connectionState => _state;
 
   /// 设备上报信息流（电池、档位等）
+  @override
   Stream<Map<String, dynamic>> get deviceInfoStream =>
       _deviceInfoController.stream;
 
@@ -264,8 +265,15 @@ class BleConnectionManager
   @override
   bool get isConnected => _deviceSession?.state == BleDeviceSessionState.ready;
 
-  Map<String, dynamic> get lastDeviceInfo =>
+  /// Immutable telemetry snapshot owned by this Manager's active session.
+  /// Registry republishes this as the Entry snapshot for feature consumers.
+  @override
+  Map<String, dynamic> get deviceInfoSnapshot =>
       Map<String, dynamic>.unmodifiable(_lastDeviceInfo);
+
+  /// Legacy single-device read API. New feature code must read the matching
+  /// [BleManagedConnection.deviceInfo] from Registry instead.
+  Map<String, dynamic> get lastDeviceInfo => deviceInfoSnapshot;
 
   /// Connects a discovery result through the profile-confirming session path.
   ///

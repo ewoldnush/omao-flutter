@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import '../../../../core/logging/app_logger.dart';
@@ -74,7 +75,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final storyRepository = ref.watch(storyRepositoryProvider);
   final signalArbitrator = ref.watch(bleSignalArbitratorProvider);
   final outputLeaseBinding = ref.read(storyOutputLeaseBindingProvider);
-  final bleConnectionManager = ref.watch(bleConnectionManagerProvider);
+  final connectionRegistry = ref.watch(bleConnectionRegistryProvider);
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
   // StoryBridgeService 会跨越 Unity 切换与认证/设备校验等异步边界存活。
@@ -86,10 +87,20 @@ StoryBridgeService storyBridgeService(Ref ref) {
 
   late final StoryBridgeService service;
 
+  BleManagedConnection? currentReadyConnection() {
+    for (final connection in connectionRegistry.connectionsSnapshot) {
+      if (connection.state == BleConnectionState.ready &&
+          connection.isOutputAvailable) {
+        return connection;
+      }
+    }
+    return null;
+  }
+
   Future<void> syncBluetoothUiForUnity({String reason = 'unknown'}) async {
-    final connected = bleConnectionManager.isConnected;
-    final deviceModel =
-        connected ? bleConnectionManager.connectedDevice?.name : null;
+    final connection = currentReadyConnection();
+    final connected = connection != null;
+    final deviceModel = connection?.displayName;
     AppLogger().info(
       '[BT-Sync] syncBluetoothUiForUnity reason=$reason '
       'visit=${service.unityVisitCount} flutterBluetoothEnabled=${service.bluetoothEnabled} '
@@ -106,7 +117,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
   Future<bool> ensureBleReadyForUnity() async {
     // Unity may recover only inside the current in-memory user-authorized BLE
     // session. A persisted binding alone must never create a connection.
-    return bleConnectionManager.ensureReadyForSignals();
+    return currentReadyConnection() != null;
   }
 
   // 同一次 Unity 会话内只做一次连接准备：showUnity 与 onAfterUnityShown 都会
@@ -153,7 +164,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
     AppLogger().info(
       '[BT-Sync] prepareBluetoothForUnity reason=$reason '
       'visit=${service.unityVisitCount} bleReady=$bleReady '
-      'managerConnected=${bleConnectionManager.isConnected} '
+      'registryConnected=${currentReadyConnection() != null} '
       'ts=${DateTime.now().toIso8601String()}',
     );
 
@@ -171,7 +182,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
       AppLogger().info(
         '[BT-Sync] showUnity start nextVisit=${service.unityVisitCount + 1} '
         'flutterBluetoothEnabled=${service.bluetoothEnabled} '
-        'managerConnected=${bleConnectionManager.isConnected} '
+        'registryConnected=${currentReadyConnection() != null} '
         'ts=${DateTime.now().toIso8601String()}',
       );
       await pageSwitcher.showUnity();
@@ -187,7 +198,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
       AppLogger().info(
         '[BT-Sync] showFlutter start visit=${service.unityVisitCount} '
         'flutterBluetoothEnabled=${service.bluetoothEnabled} '
-        'managerConnected=${bleConnectionManager.isConnected} '
+        'registryConnected=${currentReadyConnection() != null} '
         'arbitratorSource=${signalArbitrator.activeSource?.name} '
         'ts=${DateTime.now().toIso8601String()}',
       );
@@ -196,7 +207,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
       AppLogger().info(
         '[BT-Sync] showFlutter done visit=${service.unityVisitCount} '
         'flutterBluetoothEnabled=${service.bluetoothEnabled} '
-        'managerConnected=${bleConnectionManager.isConnected} '
+        'registryConnected=${currentReadyConnection() != null} '
         'ts=${DateTime.now().toIso8601String()}',
       );
     },
@@ -225,30 +236,39 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final bindOutputLease = service.bindOutputLease;
   outputLeaseBinding.attach(bindOutputLease);
 
-  Future<void> syncBluetoothState(BleConnectionState state) {
+  Future<void> syncBluetoothState(BleManagedConnection? connection) {
+    final state = connection?.state ?? BleConnectionState.disconnected;
     AppLogger().info(
-      '[BT-Sync] BLE connectionStateStream state=$state '
+      '[BT-Sync] Registry snapshot state=$state '
       'visit=${service.unityVisitCount} flutterBluetoothEnabled=${service.bluetoothEnabled} '
-      'managerConnected=${bleConnectionManager.isConnected} '
+      'registryConnected=${connection != null} '
       'ts=${DateTime.now().toIso8601String()}',
     );
     if (state == BleConnectionState.ready) {
       service.prepareSignalSenderForUnity();
     }
-    final connected = state == BleConnectionState.ready;
-    final connectedDevice = bleConnectionManager.connectedDevice;
+    final connected = connection != null && state == BleConnectionState.ready;
     return service.syncBluetoothState(
       connected: connected,
-      deviceModel: connected ? connectedDevice?.name : null,
+      deviceModel: connected ? connection.displayName : null,
     );
   }
 
   unawaited(syncBluetoothUiForUnity(reason: 'providerInit'));
 
-  final bluetoothConnectionSub = bleConnectionManager.connectionStateStream
-      .listen((state) {
-        unawaited(syncBluetoothState(state));
-      });
+  final bluetoothConnectionSub = connectionRegistry.watchConnections().listen((
+    connections,
+  ) {
+    BleManagedConnection? connection;
+    for (final candidate in connections) {
+      if (candidate.state == BleConnectionState.ready &&
+          candidate.isOutputAvailable) {
+        connection = candidate;
+        break;
+      }
+    }
+    unawaited(syncBluetoothState(connection));
+  });
 
   ref.onDispose(() {
     bluetoothConnectionSub.cancel();

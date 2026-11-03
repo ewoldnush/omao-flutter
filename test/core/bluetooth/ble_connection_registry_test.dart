@@ -75,6 +75,9 @@ void main() {
         connection?.identityType,
         BleLogicalDeviceIdentityType.platformDeviceId,
       );
+      expect(connection?.serialNumber, isNull);
+      expect(connection?.deviceInfo, isEmpty);
+      expect(connection?.connectionRecord.profileId, 'profile-a');
       expect(
         fixture.router.availabilityOf(
           BleDeviceOutputTarget(
@@ -83,6 +86,35 @@ void main() {
           ),
         ),
         DeviceOutputAvailability.ready,
+      );
+    });
+
+    test('publishes-entry-scoped-immutable-telemetry-snapshots', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      await fixture.registry.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      final update = fixture.registry.watchConnections().skip(1).first;
+      await _flush();
+      fixture.managers.single.emitDeviceInfo(<String, dynamic>{
+        'batteryLevel': 82,
+        'deviceName': 'Telemetry A',
+      });
+      final connection = (await update).single;
+
+      expect(connection.logicalDeviceId, 'logical-a');
+      expect(connection.deviceInfo, <String, dynamic>{
+        'batteryLevel': 82,
+        'deviceName': 'Telemetry A',
+      });
+      expect(
+        () => connection.deviceInfo['batteryLevel'] = 1,
+        throwsUnsupportedError,
       );
     });
 
@@ -1183,6 +1215,7 @@ class _Manager
   _Manager({this.connectFailure, this.serialNumber});
 
   final _states = StreamController<BleConnectionState>.broadcast();
+  final _deviceInfo = StreamController<Map<String, dynamic>>.broadcast();
   final _transport = _Transport();
   BleDeviceProfile? _activeProfile;
   BleConnectionState _state = BleConnectionState.disconnected;
@@ -1216,6 +1249,10 @@ class _Manager
   int get connectionSessionId => _sessionId;
   @override
   String? get deviceSerialNumber => serialNumber;
+  @override
+  Map<String, dynamic> get deviceInfoSnapshot => const <String, dynamic>{};
+  @override
+  Stream<Map<String, dynamic>> get deviceInfoStream => _deviceInfo.stream;
   @override
   bool get hasConnectionIntent => hasIntent;
   @override
@@ -1303,6 +1340,9 @@ class _Manager
     _states.add(state);
   }
 
+  void emitDeviceInfo(Map<String, dynamic> deviceInfo) =>
+      _deviceInfo.add(deviceInfo);
+
   void recover({required int sessionId}) {
     _sessionId = sessionId;
     _state = BleConnectionState.ready;
@@ -1356,6 +1396,7 @@ class _Manager
     final blocker = _disposeBlocker;
     if (blocker != null) await blocker.future;
     await _states.close();
+    await _deviceInfo.close();
   }
 }
 

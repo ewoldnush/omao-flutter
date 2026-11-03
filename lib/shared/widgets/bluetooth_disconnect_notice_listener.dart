@@ -3,16 +3,23 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/bluetooth/ble_connection_manager.dart';
+import '../../core/bluetooth/ble_connection_manager.dart'
+    show BleConnectionState, bleConnectionRegistryProvider;
+import '../../core/bluetooth/ble_connection_registry.dart';
 import '../../core/platform/unity_surface_visibility.dart';
 import '../../core/router/app_router.dart';
 import 'top_banner_toast.dart';
 
+final bleManagedConnectionsStreamProvider =
+    Provider<Stream<List<BleManagedConnection>>>((ref) {
+      return ref.watch(bleConnectionRegistryProvider).watchConnections();
+    });
+
 /// Shows one app-wide disconnect notice while a Flutter surface is visible.
 ///
-/// This listens to the BLE manager rather than a page-specific controller
-/// flow, so every Flutter page has the same feedback. Unity owns feedback
-/// while its native activity is foregrounded.
+/// This listens to Registry Entry snapshots rather than a singleton manager,
+/// so every Flutter page has the same feedback. Unity owns feedback while its
+/// native activity is foregrounded.
 class BluetoothDisconnectNoticeListener extends ConsumerStatefulWidget {
   const BluetoothDisconnectNoticeListener({required this.child, super.key});
 
@@ -25,23 +32,29 @@ class BluetoothDisconnectNoticeListener extends ConsumerStatefulWidget {
 
 class _BluetoothDisconnectNoticeListenerState
     extends ConsumerState<BluetoothDisconnectNoticeListener> {
-  StreamSubscription<BleConnectionState>? _connectionSubscription;
-  late BleConnectionState _previousState;
+  StreamSubscription<List<BleManagedConnection>>? _connectionSubscription;
+  var _previousStates = <String, BleConnectionState>{};
 
   @override
   void initState() {
     super.initState();
-    final manager = ref.read(bleConnectionManagerProvider);
-    _previousState = manager.connectionState;
-    _connectionSubscription = manager.connectionStateStream.listen(
-      _onConnectionState,
-    );
+    _connectionSubscription = ref
+        .read(bleManagedConnectionsStreamProvider)
+        .listen(_onConnections);
   }
 
-  void _onConnectionState(BleConnectionState nextState) {
-    final wasReady = _previousState == BleConnectionState.ready;
-    _previousState = nextState;
-    if (!wasReady || nextState != BleConnectionState.disconnected) return;
+  void _onConnections(List<BleManagedConnection> connections) {
+    final nextStates = <String, BleConnectionState>{
+      for (final connection in connections)
+        connection.logicalDeviceId: connection.state,
+    };
+    final didDisconnect = _previousStates.entries.any(
+      (entry) =>
+          entry.value == BleConnectionState.ready &&
+          nextStates[entry.key] != BleConnectionState.ready,
+    );
+    _previousStates = nextStates;
+    if (!didDisconnect) return;
     if (ref.read(unitySurfaceVisibleProvider)) return;
 
     final navigator = rootNavigatorKey.currentState;

@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/bluetooth/ble_connection_manager.dart'
+    show bleConnectionRegistryProvider;
 import '../../../../core/bluetooth/ble_session_participant.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/logging/app_logger.dart';
@@ -128,7 +129,6 @@ class BackgroundDeviceControlNotifier
   static const _tag = 'BackgroundDeviceControlNotifier';
 
   StreamSubscription<BackgroundControlNativeAction>? _nativeActionSub;
-  StreamSubscription<BleConnectionState>? _connectionSub;
   late final BackgroundDeviceControlBridge _bridge;
   DateTime? _selfBackgroundedAt;
   bool _isActivating = false;
@@ -152,17 +152,6 @@ class BackgroundDeviceControlNotifier
 
     _bridge = ref.read(backgroundDeviceControlBridgeProvider);
     _nativeActionSub ??= _bridge.actionStream.listen(_onNativeAction);
-
-    // 蓝牙断开时不关闭悬浮框，只同步连接状态到 iv_status。
-    _connectionSub ??= ref
-        .read(bleConnectionManagerProvider)
-        .connectionStateStream
-        .listen((_) {
-          if (!state.isSwitchOn) {
-            return;
-          }
-          unawaited(_syncFloatingUi());
-        });
 
     ref.listen(controllerStateNotifierProvider, (previous, next) {
       if (!state.isSwitchOn) {
@@ -397,7 +386,6 @@ class BackgroundDeviceControlNotifier
 
   void _disposeSubscriptions() {
     unawaited(_nativeActionSub?.cancel());
-    unawaited(_connectionSub?.cancel());
     unawaited(_bridge.hideFloatingWindow());
   }
 }

@@ -144,10 +144,12 @@ class FixedBleProfileConnectionPolicy implements BleProfileConnectionPolicy {
 /// this narrow boundary so Registry never reaches into GATT/session details.
 abstract interface class BleRegistryDeviceConnectionManager {
   Stream<BleConnectionState> get connectionStateStream;
+  Stream<Map<String, dynamic>> get deviceInfoStream;
   BleConnectionState get connectionState;
   BleDeviceProfile? get activeProfile;
   int get connectionSessionId;
   String? get deviceSerialNumber;
+  Map<String, dynamic> get deviceInfoSnapshot;
   BleDeviceOutputTransport get outputTransport;
   bool get hasConnectionIntent;
 
@@ -162,9 +164,24 @@ abstract interface class BleRegistryDeviceConnectionManager {
 typedef BleRegistryManagerFactory =
     BleRegistryDeviceConnectionManager Function();
 
+/// Context required to record a Registry-owned connection without reaching
+/// into a per-device Manager. Identity and telemetry remain on the enclosing
+/// [BleManagedConnection].
+class BleConnectionRecordContext {
+  const BleConnectionRecordContext({
+    required this.profileId,
+    required this.connectionSessionId,
+    required this.connectedAt,
+  });
+
+  final String profileId;
+  final int connectionSessionId;
+  final DateTime connectedAt;
+}
+
 /// Read-only, feature-safe projection of one managed logical device.
 class BleManagedConnection {
-  const BleManagedConnection({
+  BleManagedConnection({
     required this.logicalDeviceId,
     required this.platformDeviceId,
     required this.identityType,
@@ -172,8 +189,11 @@ class BleManagedConnection {
     required this.state,
     required this.displayName,
     required this.isOutputAvailable,
+    required Map<String, dynamic> deviceInfo,
+    required this.serialNumber,
+    required this.connectionRecord,
     this.lastFailureReason,
-  });
+  }) : deviceInfo = Map<String, dynamic>.unmodifiable(deviceInfo);
 
   final String logicalDeviceId;
   final String platformDeviceId;
@@ -182,6 +202,11 @@ class BleManagedConnection {
   final BleConnectionState state;
   final String displayName;
   final bool isOutputAvailable;
+
+  /// Latest Profile-confirmed telemetry for this logical device only.
+  final Map<String, dynamic> deviceInfo;
+  final String? serialNumber;
+  final BleConnectionRecordContext connectionRecord;
   final BleConnectionFailureReason? lastFailureReason;
 
   BleManagedConnection copyWith({
@@ -189,6 +214,9 @@ class BleManagedConnection {
     BleConnectionState? state,
     String? displayName,
     bool? isOutputAvailable,
+    Map<String, dynamic>? deviceInfo,
+    String? serialNumber,
+    BleConnectionRecordContext? connectionRecord,
     BleConnectionFailureReason? lastFailureReason,
     bool clearFailureReason = false,
   }) => BleManagedConnection(
@@ -199,6 +227,9 @@ class BleManagedConnection {
     state: state ?? this.state,
     displayName: displayName ?? this.displayName,
     isOutputAvailable: isOutputAvailable ?? this.isOutputAvailable,
+    deviceInfo: deviceInfo ?? this.deviceInfo,
+    serialNumber: serialNumber ?? this.serialNumber,
+    connectionRecord: connectionRecord ?? this.connectionRecord,
     lastFailureReason:
         clearFailureReason ? null : lastFailureReason ?? this.lastFailureReason,
   );
@@ -475,6 +506,9 @@ class BleConnectionRegistry {
       entry.subscription = entry.manager.connectionStateStream.listen(
         (state) => unawaited(_handleManagerState(entry, state)),
       );
+      entry.telemetrySubscription = entry.manager.deviceInfoStream.listen(
+        (deviceInfo) => _handleManagerTelemetry(entry, deviceInfo),
+      );
       _entries[identity.logicalDeviceId] = entry;
       _pending.remove(operation.id);
       _bindProfileSlot(profile.id, operation.id, identity.logicalDeviceId);
@@ -581,6 +615,8 @@ class BleConnectionRegistry {
         );
       }
       entry.lastFailureReason = null;
+      entry.deviceInfo = _immutableDeviceInfo(entry.manager.deviceInfoSnapshot);
+      entry.connectedAt = DateTime.now();
       await _handleManagerState(entry, BleConnectionState.ready);
       return BleConnectionSucceeded(
         candidate: candidate,
@@ -611,6 +647,10 @@ class BleConnectionRegistry {
   BleManagedConnection? connectionOf(String logicalDeviceId) =>
       _entries[logicalDeviceId]?.snapshot;
 
+  /// Current read-only Entry snapshots. Long-lived UI should prefer
+  /// [watchConnections] so telemetry and lifecycle updates are observed.
+  List<BleManagedConnection> get connectionsSnapshot => _connectionSnapshot();
+
   Stream<List<BleManagedConnection>> watchConnections() async* {
     _ensureNotDisposed();
     yield _connectionSnapshot();
@@ -637,6 +677,7 @@ class BleConnectionRegistry {
         _entries.remove(logicalDeviceId);
         _releaseProfileSlot(entry.profileId, logicalDeviceId);
         await entry.subscription?.cancel();
+        await entry.telemetrySubscription?.cancel();
         await entry.manager.dispose();
         _publishConnections();
       }
@@ -722,6 +763,7 @@ class BleConnectionRegistry {
         _entries.remove(entry.logicalDeviceId);
         _releaseProfileSlot(entry.profileId, entry.logicalDeviceId);
         await entry.subscription?.cancel();
+        await entry.telemetrySubscription?.cancel();
         await entry.manager.dispose();
       }
     }
@@ -733,6 +775,18 @@ class BleConnectionRegistry {
     entry.target = null;
     if (target != null) await _outputRouter.invalidate(target);
   }
+
+  void _handleManagerTelemetry(
+    _ManagedEntry entry,
+    Map<String, dynamic> deviceInfo,
+  ) {
+    if (!identical(_entries[entry.logicalDeviceId], entry)) return;
+    entry.deviceInfo = _immutableDeviceInfo(deviceInfo);
+    _publishConnections();
+  }
+
+  Map<String, dynamic> _immutableDeviceInfo(Map<String, dynamic> deviceInfo) =>
+      Map<String, dynamic>.unmodifiable(Map<String, dynamic>.from(deviceInfo));
 
   bool _isPendingCurrent(_PendingConnection operation) =>
       !_disposed && identical(_pending[operation.id], operation);
@@ -968,10 +1022,17 @@ class BleConnectionManagerRegistryAdapter
       _manager.connectionStateStream;
 
   @override
+  Stream<Map<String, dynamic>> get deviceInfoStream =>
+      _manager.deviceInfoStream;
+
+  @override
   int get connectionSessionId => _manager.connectionSessionId;
 
   @override
   String? get deviceSerialNumber => _manager.deviceSerialNumber;
+
+  @override
+  Map<String, dynamic> get deviceInfoSnapshot => _manager.deviceInfoSnapshot;
 
   @override
   bool get hasConnectionIntent => _manager.hasConnectionIntent;
@@ -1035,7 +1096,8 @@ class _ManagedEntry {
     required this.profileId,
     required this.target,
     required this.state,
-  });
+  }) : deviceInfo = _immutableDeviceInfo(manager.deviceInfoSnapshot),
+       connectedAt = DateTime.now();
 
   final BleLogicalDeviceIdentity identity;
   String get logicalDeviceId => identity.logicalDeviceId;
@@ -1047,6 +1109,9 @@ class _ManagedEntry {
   BleConnectionState state;
   BleConnectionFailureReason? lastFailureReason;
   StreamSubscription<BleConnectionState>? subscription;
+  StreamSubscription<Map<String, dynamic>>? telemetrySubscription;
+  Map<String, dynamic> deviceInfo;
+  DateTime connectedAt;
 
   BleManagedConnection get snapshot => BleManagedConnection(
     logicalDeviceId: logicalDeviceId,
@@ -1056,9 +1121,19 @@ class _ManagedEntry {
     state: state,
     displayName: candidate.device.name,
     isOutputAvailable: target != null && state == BleConnectionState.ready,
+    deviceInfo: deviceInfo,
+    serialNumber: manager.deviceSerialNumber,
+    connectionRecord: BleConnectionRecordContext(
+      profileId: profileId,
+      connectionSessionId: manager.connectionSessionId,
+      connectedAt: connectedAt,
+    ),
     lastFailureReason: lastFailureReason,
   );
 }
+
+Map<String, dynamic> _immutableDeviceInfo(Map<String, dynamic> deviceInfo) =>
+    Map<String, dynamic>.unmodifiable(Map<String, dynamic>.from(deviceInfo));
 
 enum _ProfileSlotState { reserved, ready, reconnecting, released }
 

@@ -360,9 +360,15 @@ void main() {
         (database) => database.close(),
       );
       final manager = resources.own(
-        _RecordingBleConnectionManager(),
+        _RecordingBleConnectionManager(
+          deviceInfo: const <String, dynamic>{
+            'deviceName': 'Registry device',
+            'batteryLevel': 72,
+          },
+        ),
         (manager) => manager.dispose(),
       );
+      final history = _RecordingDeviceHistoryRepository();
       final repository = ControllerRepositoryImpl(
         database.db.controllerDao,
         database.db.userDao,
@@ -375,6 +381,7 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(history),
           userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
         ],
       );
@@ -394,6 +401,29 @@ void main() {
       expect(binding?.logicalDeviceId, 'device-1');
       expect(binding?.platformDeviceId, 'device-1');
       expect(binding?.serialNumber, isNull);
+      expect(binding?.deviceName, 'Registry device');
+      expect(
+        history.records,
+        contains(
+          const _ConnectionRecord(
+            deviceSn: 'device-1',
+            logicalDeviceId: 'device-1',
+            platformDeviceId: 'device-1',
+            deviceModel: 'Registry device',
+          ),
+        ),
+      );
+      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 72);
+      manager.emitDeviceInfo(<String, dynamic>{
+        'deviceName': 'Telemetry update',
+        'batteryLevel': 88,
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(controllerConnectionFlowProvider).deviceName,
+        'Telemetry update',
+      );
+      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 88);
       manager.emitConnectionState(BleConnectionState.reconnecting);
       await Future<void>.delayed(Duration.zero);
 
@@ -633,8 +663,12 @@ void main() {
 }
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
+  _RecordingBleConnectionManager({Map<String, dynamic> deviceInfo = const {}})
+    : _deviceInfoSnapshot = Map<String, dynamic>.from(deviceInfo);
+
   final _connectionStates = StreamController<BleConnectionState>.broadcast();
   final _deviceInfo = StreamController<Map<String, dynamic>>.broadcast();
+  Map<String, dynamic> _deviceInfoSnapshot;
   late final _RecordingDiscovery _discovery = _RecordingDiscovery(
     onStop: () => disconnectAndScanEvents.add('stopScan'),
   );
@@ -682,6 +716,10 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
 
   @override
   Stream<Map<String, dynamic>> get deviceInfoStream => _deviceInfo.stream;
+
+  @override
+  Map<String, dynamic> get deviceInfoSnapshot =>
+      Map<String, dynamic>.unmodifiable(_deviceInfoSnapshot);
 
   @override
   Future<BleDeviceProfile> connectDiscoveredDevice(
@@ -766,6 +804,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
 
   void emitDeviceInfo(Map<String, dynamic> info) {
     if (_disposed) return;
+    _deviceInfoSnapshot = Map<String, dynamic>.from(info);
     _deviceInfo.add(info);
   }
 
@@ -886,4 +925,59 @@ class _NoopDeviceHistoryRepository implements DeviceHistoryRepository {
     String? deviceModel,
     String? brand,
   }) async {}
+}
+
+class _RecordingDeviceHistoryRepository implements DeviceHistoryRepository {
+  final records = <_ConnectionRecord>[];
+
+  @override
+  Future<List<DeviceHistoryRecord>> fetchMyDevices() async =>
+      const <DeviceHistoryRecord>[];
+
+  @override
+  Future<bool> hasEverConnected() async => false;
+
+  @override
+  Future<void> recordConnection({
+    required String deviceSn,
+    String? logicalDeviceId,
+    String? platformDeviceId,
+    String? deviceModel,
+    String? brand,
+  }) async {
+    records.add(
+      _ConnectionRecord(
+        deviceSn: deviceSn,
+        logicalDeviceId: logicalDeviceId,
+        platformDeviceId: platformDeviceId,
+        deviceModel: deviceModel,
+      ),
+    );
+  }
+}
+
+class _ConnectionRecord {
+  const _ConnectionRecord({
+    required this.deviceSn,
+    required this.logicalDeviceId,
+    required this.platformDeviceId,
+    required this.deviceModel,
+  });
+
+  final String deviceSn;
+  final String? logicalDeviceId;
+  final String? platformDeviceId;
+  final String? deviceModel;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ConnectionRecord &&
+      other.deviceSn == deviceSn &&
+      other.logicalDeviceId == logicalDeviceId &&
+      other.platformDeviceId == platformDeviceId &&
+      other.deviceModel == deviceModel;
+
+  @override
+  int get hashCode =>
+      Object.hash(deviceSn, logicalDeviceId, platformDeviceId, deviceModel);
 }

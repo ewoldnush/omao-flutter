@@ -347,23 +347,44 @@ class ControllerConnectionFlowController
       }
       _activeLogicalDeviceId = logicalDeviceId;
       _knownLogicalDeviceIds.add(logicalDeviceId);
-      final platformDeviceId =
-          success.platformDeviceId?.trim().isNotEmpty == true
-              ? success.platformDeviceId!.trim()
-              : connectedDevice.id;
-      final serialNumber = success.serialNumber?.trim();
+      // A Registry success is not complete for feature consumption until the
+      // matching Entry snapshot is available. Bindings, UI details and backend
+      // history must all use this one logical-device-scoped source rather than
+      // the transient result or a legacy singleton Manager.
+      final connection = registry.connectionOf(logicalDeviceId);
+      if (connection == null) {
+        _activeLogicalDeviceId = null;
+        await registry.requestDisconnect(logicalDeviceId);
+        state = state.copyWith(
+          isSearching: false,
+          connectionStatus: DeviceConnectionStatus.disconnected,
+          connectingDeviceId: null,
+          errorMessage: '设备连接状态同步失败，请重试',
+        );
+        return;
+      }
+      final record = connection.connectionRecord;
+      AppLogger().info(
+        '[ControllerConnectionFlow] registry connection confirmed '
+        'logicalDeviceId=${connection.logicalDeviceId} '
+        'profileId=${record.profileId} '
+        'sessionId=${record.connectionSessionId}',
+      );
+      final platformDeviceId = connection.platformDeviceId;
+      final serialNumber = connection.serialNumber?.trim();
+      final deviceName = _deviceNameFromConnection(connection);
 
       final repository = ref.read(controllerRepositoryProvider);
       await repository.saveDeviceBinding(
         DeviceBinding(
-          deviceId: connectedDevice.id,
+          deviceId: platformDeviceId,
           logicalDeviceId: logicalDeviceId,
           platformDeviceId: platformDeviceId,
           serialNumber:
               serialNumber == null || serialNumber.isEmpty
                   ? null
                   : serialNumber,
-          deviceName: connectedDevice.name,
+          deviceName: deviceName,
           boundAt: DateTime.now(),
         ),
       );
@@ -375,13 +396,7 @@ class ControllerConnectionFlowController
         return;
       }
       ref.invalidate(activeDeviceBindingProvider);
-      await _recordDeviceConnectionToBackend(
-        ref,
-        connectedDevice,
-        logicalDeviceId: logicalDeviceId,
-        platformDeviceId: platformDeviceId,
-        serialNumber: serialNumber,
-      );
+      await _recordDeviceConnectionToBackend(ref, connection);
       if (!lease.isCurrent) return;
       ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
 
@@ -389,7 +404,8 @@ class ControllerConnectionFlowController
         isSearching: false,
         connectionStatus: DeviceConnectionStatus.connected,
         connectedDevice: connectedDevice,
-        deviceName: connectedDevice.name,
+        deviceName: deviceName,
+        batteryLevel: _batteryLevelFromConnection(connection),
         devices: const [],
         connectingDeviceId: null,
         pendingSingleDevice: null,
@@ -651,6 +667,12 @@ class ControllerConnectionFlowController
       );
       return;
     }
+    // Device information UI is projected from the active Entry snapshot. A
+    // telemetry update for another connected device must not alter this page.
+    state = state.copyWith(
+      deviceName: _deviceNameFromConnection(connection),
+      batteryLevel: _batteryLevelFromConnection(connection),
+    );
     _handleConnectionState(_featureConnectionState(connection.state));
   }
 
@@ -769,18 +791,15 @@ String _connectionFailureMessage(BleConnectionFailureReason reason) =>
 
 Future<void> _recordDeviceConnectionToBackend(
   Ref ref,
-  BleDevice device, {
-  required String logicalDeviceId,
-  required String platformDeviceId,
-  String? serialNumber,
-}) async {
+  BleManagedConnection connection,
+) async {
   // Keep the historical backend contract unchanged: it expects the confirmed
   // serial when available and otherwise the platform id. The Registry id is
   // sent separately as an additive field.
   final deviceSn =
-      serialNumber?.trim().isNotEmpty == true
-          ? serialNumber!.trim()
-          : platformDeviceId.trim();
+      connection.serialNumber?.trim().isNotEmpty == true
+          ? connection.serialNumber!.trim()
+          : connection.platformDeviceId.trim();
   if (deviceSn.isEmpty) {
     AppLogger().warning(
       '[ControllerConnectionFlow] recordConnection skipped: empty deviceSn',
@@ -788,14 +807,33 @@ Future<void> _recordDeviceConnectionToBackend(
     return;
   }
 
-  final deviceName = device.name.trim();
+  final deviceName = _deviceNameFromConnection(connection);
   await ref
       .read(deviceHistoryRepositoryProvider)
       .recordConnection(
         deviceSn: deviceSn,
-        logicalDeviceId: logicalDeviceId,
-        platformDeviceId: platformDeviceId,
+        logicalDeviceId: connection.logicalDeviceId,
+        platformDeviceId: connection.platformDeviceId,
         deviceModel: deviceName.isNotEmpty ? deviceName : null,
       );
   ref.invalidate(hasEverConnectedDeviceProvider);
+}
+
+String _deviceNameFromConnection(BleManagedConnection connection) {
+  final telemetryName = connection.deviceInfo['deviceName'];
+  if (telemetryName is String && telemetryName.trim().isNotEmpty) {
+    return telemetryName.trim();
+  }
+  return connection.displayName;
+}
+
+int _batteryLevelFromConnection(BleManagedConnection connection) {
+  final value = connection.deviceInfo['batteryLevel'];
+  final batteryLevel = switch (value) {
+    int() => value,
+    num() => value.toInt(),
+    String() => int.tryParse(value),
+    _ => null,
+  };
+  return batteryLevel?.clamp(0, 100) ?? 0;
 }
