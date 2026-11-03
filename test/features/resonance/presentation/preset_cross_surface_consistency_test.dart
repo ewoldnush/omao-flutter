@@ -25,6 +25,8 @@ import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
+import 'package:omao_app/features/controller/presentation/screens/controller_product_page.dart';
+import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
@@ -441,7 +443,13 @@ class _CrossSurfaceHarness {
   Future<void> pumpController(WidgetTester tester) => tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: const MaterialApp(home: ControllerScreen()),
+      child: MaterialApp(
+        home: ControllerScreen(
+          products: const [ControllerProduct.omaoOne],
+          productPageBuilder:
+              (_, product) => ControllerProductPage(product: product),
+        ),
+      ),
     ),
   );
 

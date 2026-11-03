@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
@@ -179,6 +180,7 @@ void main() {
         ),
         connectionSessionId: 41,
       );
+      harness.container.invalidate(activeSignalDeviceConnectionProvider);
       harness.updateConnection(DeviceConnectionStatus.connected);
       await _flush();
 
@@ -718,6 +720,27 @@ class _SignalModeHarness {
                 ),
               ),
         ),
+        activeSignalDeviceConnectionProvider.overrideWith((ref) {
+          final device = manager.connectedDevice;
+          final sessionId = manager.connectionSessionId;
+          if (device == null || sessionId <= 0) return null;
+          return BleManagedConnection(
+            logicalDeviceId: device.id,
+            platformDeviceId: device.id,
+            identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+            connectionSessionId: sessionId,
+            state: BleConnectionState.ready,
+            displayName: device.name,
+            isOutputAvailable: true,
+            deviceInfo: const <String, dynamic>{},
+            serialNumber: null,
+            connectionRecord: BleConnectionRecordContext(
+              profileId: 'test-profile',
+              connectionSessionId: sessionId,
+              connectedAt: DateTime(2026),
+            ),
+          );
+        }),
         controllerRepositoryProvider.overrideWithValue(repository),
         resonanceRepositoryProvider.overrideWithValue(resonanceRepository),
         // Signal-mode tests do not exercise catalog initialization or user
