@@ -8,12 +8,16 @@ Core BLE 按职责分层：业务 Feature 只提交连接意图和逻辑信号�
 
 | 类别 | 组件 | 职责 |
 |---|---|---|
-| 协议契约与数据模型 | `DeviceSignal`、`BleDeviceOutput`、`BleGattFacts`、Profile 配置与角色 | 表达不可变事实与协议声明，不做 I/O。 |
-| Profile 与纯转换 | `BleDeviceProfile`、`BleDeviceOutputEncoder`、`BleDeviceProfileResolver` | 编码、匹配、校验；输入确定则输出确定。 |
-| 平台 BLE I/O | `BlePlatformAdapter`、`BleScanner`、`BleGattSession`、`GattCommandQueue` | 隔离插件，执行扫描及 GATT 操作。 |
-| 发现与连接会话 | `BleDeviceDiscoveryService`、`BleDeviceSession` | 将广播候选建成一台已确认的设备会话。 |
-| 连接管理 | `BleConnectionManager`、未来 `BleConnectionRegistry` | 管理连接意图、会话、重连策略与输出路由。 |
-| 信号输出控制 | `BleSignalArbitrator`、`BleSignalSender`、transport | 决定何时发送、发送什么、如何安全停止。 |
+| 业务控制 | `SignalModeNotifier`、`SignalControlCoordinator`、`StoryControlLeaseCoordinator` | 对接业务层，决定谁可控制外设、切换模式、停止旧输出、清理强度。 |
+| 输出仲裁 | `BleSignalArbitrator`、`BleOutputLease` | 签发/撤销控制 lease，拒绝旧回调、未授权信号、断连后信号；负责安全停止边界。 |
+| 信号发送 | `BleSignalSender` | 保存最新 DeviceSignal，按约 200 ms 节流发送，全零信号后停止发送器。 |
+| 协议及编码 | `BleDeviceProfile`、`BleDeviceOutputEncoder`、`BleSignalFrameEncoder` | 根据已确认设备 Profile，把 DeviceSignal 编码为 payload，并确定 Profile ID 与 GATT 写入端点。 |
+| Profile 匹配与校验 | `BleDeviceProfileResolver` | 根据广播、GATT 结构和身份值筛选、确认、校验 Profile；不做 I/O、不编码。 |
+| 连接与会话 | `BleConnectionRegistry`、`BleConnectionManager`、`BleDeviceSession`、`BleDeviceDiscoveryService` | 扫描候选、连接、GATT 发现、Profile 确认、重连、连接状态与候选缓存。 |
+| 数据模型 | `DeviceSignal`、`BleDeviceOutput`、`BleGattFacts` | 表达不可变事实与协议声明，不做 I/O。 |
+| 平台 BLE I/O | `BlePlatformAdapter`、`BleGattSession`、`GattCommandQueue` | 隔离插件，执行扫描及 GATT 操作。 |
+| 扫描执行 | `BleScanner` | 调用 Adapter 启停一次平台扫描，把插件 ScanResult 转为无业务语义的广播事实；不筛 Profile、不连接。 |
+
 
 ```text
 业务 Feature → BleSignalArbitrator → BleSignalSender → BleDeviceOutput
@@ -368,29 +372,32 @@ BleConnectionManager
 
 `BleConnectionRecoveryCoordinator` 已接入候选/Profile Session 链路，是唯一的自动恢复机制。
 
-### 2.4 待办：控制信号写入
+### 2.4 控制信号写入（当前生产链路）
 
-业务模块只产生“谁在控制、各逻辑通道的强度与时序”，不持有 Profile、UUID、特征对象或 payload。一次候选连接只有返回 `BleConnectionSucceeded`、Core 已持有已确认 Profile/Session 后，才允许进入下列输出链路。
+业务模块只产生各逻辑通道的强度与时序，写入通过 BLE 层统一校验、管理、编码、发送。
+- 控制身份由 `BleSignalArbitrator` 签发的 `BleOutputLease` 表示。
+- 一次候选连接只有返回 `BleConnectionSucceeded`、Core 已持有已确认 Profile/Session 后，才允许申请 lease 并进入下列输出链路。
 
 ```text
 Controller / Resonance / Story
-  │
   │ 业务动作：预设强度、音频同步强度、剧情信号
   ▼
-SignalModeNotifier / StoryBridgeService
-  ├─ 切换输出模式、清零旧强度
-  └─ 授权 preset / resonance，或建立 story 独占
-  │
+SignalModeNotifier / StoryControlLeaseCoordinator
+  ├─ 切换业务模式，停止旧生产者并清理旧强度
+  └─ SignalControlCoordinator.acquire(BleOutputOwner)
+       │ 安全停止旧输出后签发当前 owner 的 BleOutputLease
+       ▼
+业务生产者持有 lease
+  │ BleSignalArbitrator.submit(lease, DeviceSignal)
   ▼
-BleSignalArbitrator.submitSignal(BleSignal)
-  ├─ 拒绝未授权、非独占来源和已终止账户会话的信号
-  └─ 只把当前获准来源的最新逻辑信号交给 Sender
-  │
+BleSignalArbitrator
+  ├─ 校验账户输出门禁、连接 ready、lease 身份与 generation
+  ├─ 拒绝已撤销、已替换或不属于当前 owner 的迟到信号
+  └─ 将当前 lease 的 DeviceSignal 交给 Sender
   ▼
 BleSignalSender（已绑定当前 confirmedProfile）
-  ├─ 迁移适配：现有 BleSignal → DeviceSignal
-  ├─ 保留最新一条；每 200ms 串行发送，不重叠写入
-  └─ 零强度/结束会话走安全停止包
+  ├─ 保留最新一条 DeviceSignal；每 200ms 串行发送，不重叠写入
+  └─ release / stop / 全零信号时发送一次安全停止包
   │
   ▼
 BleDeviceOutputEncoder.encode(DeviceSignal)
@@ -407,19 +414,21 @@ BleConnectionManager.writeOutput[ForSession](output)
   │
   ▼
 BleGattSession.write(serviceUuid + characteristicUuid, payload)
-  │
   ▼
-BlePlatformCharacteristic.write(...)
+BlePlatformAdapter → FlutterBluePlus BluetoothCharacteristic.write(...)
   └─ 实际 BLE 特征写入
 ```
 
-当前业务生产者仍提交带来源的 `BleSignal`，以便仲裁器执行授权；Profile-aware Sender 在自身边界把它适配为 `DeviceSignal`。以后若业务入口改为直接表达 `DeviceSignal`，应先扩展 `BleSignalArbitrator` 的带来源输入 API，再由它转交 Sender；业务代码不能绕过仲裁器直接调用 Sender 或 Manager。
+业务的生产输出均使用 `submit(lease, DeviceSignal)`；`lease.owner` 既是生产者身份，也是仲裁授权凭据。业务代码不能绕过仲裁器直接调用 Sender 或 Manager。
+
+`BleSignal`、`SignalSource` 与 `submitSignal(BleSignal)` 仍保留在 Core 中，仅用于旧兼容状态、迁移期保护与部分底层测试；它们不是上述三个业务生产者的生产输出入口。若以后新增没有 lease 的旧式生产者，必须先迁移为申请 `BleOutputLease` 后提交 `DeviceSignal`，不得恢复“业务层直接调用 Sender/Manager”或按枚举优先级猜测授权的路径。
 
 关键门禁如下：
 
 - `BleConnectionSucceeded` 前不得发送；Manager 没有 ready 的已确认 Session 时拒绝普通输出。
-- 仲裁器未授权、剧情独占不匹配或账户输出已终止时，业务信号在写入前被拒绝。
-- Sender 在链路未就绪时只保留最新的普通逻辑信号，不写入；没有活动物理链路时，零强度安全包也只停止 Sender，不做空写。
+- 未激活账户输出、连接未 ready、lease 已撤销/替换或 generation 不匹配时，仲裁器拒绝信号。
+- lease 交接、释放、全局停止与会话终止均先废弃旧 lease，并通过 Sender 尽力写入全零安全停止包；旧业务的迟到定时器不能恢复输出。
+- Sender 在链路未就绪时不写入普通信号；没有活动物理链路时，零强度安全包也只停止 Sender，不做空写。
 - Manager 只接受当前已确认 Profile 的 `profileId + signalEndpoints`；业务层无法凭 UUID 向任意特征写入。
 
 ```text
@@ -683,11 +692,13 @@ DeviceSignal(
 
 缺失输出为 `0`，`levelOf` 统一限制到 `0..100`；构造时冻结输入 Map。单电机 Profile 只读取其配置的一条逻辑输出。
 
+<br>
+
 ### 3.2 蓝牙设备配置 `BleDeviceProfile`
 
 路径：`lib/core/bluetooth/ble_device_profile.dart`
 
-Profile 描述一种设备协议：如何识别、信号应写入哪个 GATT 端点，以及使用哪一个控制帧编码器。它不连接、不排队、不写 GATT。
+Profile 描述一种设备协议：如何识别、信号应写入哪个 GATT 端点，以及使用哪一个控制帧编码器。
 
 ```dart
 abstract interface class BleDeviceProfile {
@@ -707,9 +718,13 @@ abstract interface class BleDeviceProfile {
 
 同一控制帧规则的不同型号复用同一个 `BleSignalFrameEncoder`，只增加不同的 `BleDeviceProfileConfig`。只有帧格式不同，才新增编码器。
 
+<br>
+
 ### 3.3 GATT 语义与匹配规则
 
-业务层不应感知 GATT UUID、原始字节或平台特征对象，也不应直接进行 GATT 读写。特征必须在 `BleDeviceProfileConfig.characteristics` 中以 `BleCharacteristicRole` 为 key，集中声明 service UUID、characteristic UUID、`read` / `write` / `notify` 权限与必需性。Core BLE 的会话和连接组件通过角色查询该配置，再执行实际 I/O。
+业务层不应感知 GATT UUID、原始字节或平台特征对象，也不应直接进行 GATT 读写。特征必须在 `BleDeviceProfileConfig.characteristics` 中以 `BleCharacteristicRole` 为 key，集中声明 service UUID、characteristic UUID、`read` / `write` / `notify` 权限与必需性。
+
+Core BLE 的会话和连接组件通过角色查询该配置，再执行实际 I/O。
 
 | 对象 | 用途 |
 |---|---|
@@ -721,11 +736,13 @@ abstract interface class BleDeviceProfile {
 
 OMAO-ONE 配置唯一来源为 `OmaoOneBleProfileConfiguration.profile`。OMAO-MIO 以 `2A24 = SL261CLWWST` 校验型号，`F222` 为震动类型，`F320` 为控制端点；帧格式确认前不注册为可发送 Profile。
 
+<br>
+
 ### 3.4 电机信号编码组件 `BleDeviceOutputEncoder`
 
 路径：`lib/core/bluetooth/ble_device_output_encoder.dart`
 
-`BleDeviceOutputEncoder` 是已实现的纯转换组件。它持有一个已选定的 `BleDeviceProfile`，只将设备协议无关的 `DeviceSignal` 转换为 `signalWrite` 控制端点可消费的输出对象；不连接设备、不排队、不写 GATT，也不处理其他特征的读写。
+`BleDeviceOutputEncoder` 是纯转换组件，它持有一个已选定的 `BleDeviceProfile`，只负责将设备协议无关的 `DeviceSignal` 转换为 `signalWrite` 控制端点可消费的输出对象。
 
 ```text
 DeviceSignal
@@ -737,6 +754,8 @@ DeviceSignal
 `BleSignalSender` 在初始状态不持有任何 Profile；Manager 发布 `ready` 后，`BleSignalArbitrator` 只消费该 Manager 已确认的 `activeProfile` 并调用 `bindProfile(...)`。断线、降级或 Session 替换时立即 `unbindProfile()` 并清空缓存。Encoder 只能从该 Profile 取得控制端点与帧编码规则，不能自行硬编码 UUID；Manager 在真正写入前仍校验当前会话/活动 Profile 与输出端点是否匹配。
 
 待机时间、控制来源等未来若需要写入，应按各自的语义另建命令编码器或命令对象；不能把它们塞入电机信号 Encoder。
+
+<br>
 
 ### 3.5 控制帧编码器 `BleSignalFrameEncoder`
 
@@ -765,6 +784,8 @@ ConfiguredBleDeviceProfile
 | 其他双电机 Encoder | 仅在控制帧规则不同于已有双电机协议时新增。 |
 
 同一帧格式、但型号 UUID 或身份校验不同的设备，不需要新建 Encoder：复用已有 `BleSignalFrameEncoder`，并提供不同的 `BleDeviceProfileConfig` 即可。`LegacyDualMotorBleDeviceProfile` 组合 `LegacyDualMotorSignalFrameEncoder`，后者适配旧 `BleDeviceProtocol`；`SingleMotorBleDeviceProfile` 组合 `SingleMotorSignalFrameEncoder`。两者均通过同一接口被 `BleDeviceOutputEncoder` 调用。
+
+<br>
 
 ### 3.6 特征值读取解码组件 `BleDeviceReadDecoder`
 
