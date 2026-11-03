@@ -165,7 +165,7 @@ void main() {
     expect(find.text('初始化测试设备'), findsOneWidget);
   });
 
-  testWidgets('controller.product-page.mio-renders-only-unavailable-motor', (
+  testWidgets('controller.product-page.mio-composes-single-motor-content', (
     tester,
   ) async {
     final resources = TestResources();
@@ -185,6 +185,14 @@ void main() {
       find.bySemanticsIdentifier('controller.motor-card.mio-vibration'),
       findsOneWidget,
     );
+    expect(find.byType(SingleChildScrollView), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('controller.content.mio.scroll'),
+      findsOneWidget,
+    );
+    expect(find.text('初始化测试设备'), findsOneWidget);
+    expect(find.text('MIO 单电机设置'), findsOneWidget);
+    expect(find.text('OMAO-MIO 单电机控制器'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier('controller.motor-card.one-swing'),
       findsNothing,

@@ -3,6 +3,7 @@ import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/features/device/data/device_product_history_repository_impl.dart';
 
+import '../../../support/fake_user_storage.dart';
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
@@ -120,5 +121,32 @@ void main() {
     );
 
     expect(await coordinatedRepository.getConnectedProductHistories(), isEmpty);
+  });
+
+  test('device.product-history.record.isolated-by-user-storage', () async {
+    final storageFixture = resources.own(
+      await FakeUserStorage.create(),
+      (value) => value.dispose(),
+    );
+    final firstUserStorage = await storageFixture.open('history-user-one');
+    final secondUserStorage = await storageFixture.open('history-user-two');
+    final firstUserRepository = DeviceProductHistoryRepositoryImpl(
+      firstUserStorage.db.userDao,
+    );
+    final secondUserRepository = DeviceProductHistoryRepositoryImpl(
+      secondUserStorage.db.userDao,
+    );
+
+    await firstUserRepository.recordProductConnected(
+      product: OmaoProductId.omaoOne,
+      connectedAt: DateTime.utc(2026, 1, 2),
+      deviceId: 'one-device',
+    );
+
+    expect(
+      await firstUserRepository.getConnectedProductHistories(),
+      hasLength(1),
+    );
+    expect(await secondUserRepository.getConnectedProductHistories(), isEmpty);
   });
 }

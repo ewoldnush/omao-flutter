@@ -40,6 +40,28 @@ void main() {
     expect(_pageIndicator(tester, 1).properties.selected, isTrue);
   });
 
+  testWidgets('controller.screen.product-update-resets-invalid-active-page', (
+    tester,
+  ) async {
+    await _pumpScreen(tester, const [
+      ControllerProduct.omaoOne,
+      ControllerProduct.omaoMio,
+    ]);
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+
+    await _pumpScreen(tester, const [ControllerProduct.omaoOne]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-ONE 内容'), findsOneWidget);
+    expect(find.text('OMAO-MIO 内容'), findsNothing);
+    expect(
+      find.bySemanticsIdentifier('controller.products.page-indicator'),
+      findsNothing,
+    );
+  });
+
   testWidgets('controller.screen.back.invokes-provided-intent', (tester) async {
     var backInvoked = false;
     await tester.pumpWidget(

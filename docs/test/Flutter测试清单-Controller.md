@@ -975,6 +975,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-history.record.preserves-first-connection` | 真实 UserDao/Device Repository 写入 ONE、MIO 产品历史；同一产品再次成功连接时保留首次连接时间，仅更新最近连接时间和设备元数据，并将空白设备元数据规范为 `null`。 | Data/Repository + 内存 Drift | ✅ | `test/features/device/data/device_product_history_repository_test.dart` |
 | `device.product-history.record.failure-preserves-existing-history` | 数据库拒绝既有产品行的更新时，Repository 将错误上抛且已保存的首次/最近连接时间、设备元数据保持不变。 | 同上 | ✅ | 同上 |
 | `device.product-history.record.rejects-expired-write-lease` | 写队列租约失效后拒绝产品历史写入，且不产生历史行。 | Data/Repository + 写队列 | ✅ | 同上 |
+| `device.product-history.record.isolated-by-user-storage` | 两个账号使用独立用户库时，一个账号写入的产品连接历史不得被另一账号读取。 | Data/Repository + 两个隔离 UserStorage | ✅ | 同上 |
 | `device.product-profile.resolve.maps-known-profiles` | 已确认的 OMAO-ONE legacy 与 OMAO-MIO v5.3 Profile 分别映射为稳定产品 ID。 | Domain | ✅ | `test/features/device/domain/services/ble_profile_product_resolver_test.dart` |
 | `device.product-profile.resolve.rejects-unknown-profile` | 不在产品目录中的 Profile 明确不映射为产品。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称；持久化成功后发布产品集合读取刷新。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
@@ -994,6 +995,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.reads-waits-for-user-storage` | 用户数据库尚在打开时 Provider 保持 loading；存储就绪后才读取产品历史，不能提前使用未初始化数据库。 | Provider + 可控 UserStorage | ✅ | 同上 |
 | `controller.product-page.reads-refreshes-after-confirmed-connection` | 本地成功连接写入后发布轻量读取刷新，已被监听的产品集合必须重新读取并出现新产品；刷新不能通过提前打开未被监听的用户存储实现。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-exposes-user-storage-failure` | 用户数据库初始化失败必须作为 Provider error 暴露，不能降级为空产品集合或继续调用历史 Repository。 | 同上 | ✅ | 同上 |
+| `controller.product-page.reads-persisted-current-user-history` | 产品集合 Provider 必须通过当前用户存储创建的真实 Device Repository 读取持久化历史，而非仅依赖 fake Repository。 | Provider + 隔离内存 Drift | ✅ | 同上 |
 | `controller.motor-waveform-card.unavailable-hides-unimplemented-controls` | MIO 单电机卡在能力未接入时展示独立不可用说明，不创建波形分页、设置或强度控件，并具有产品专属根语义标识。 | Widget | ✅ | `test/features/controller/presentation/controller_motor_waveform_card_test.dart` |
 | `controller.motor-waveform-card.ready-forwards-waveform-selection` | 通用卡片在 ready 状态按显式 `cardId` 生成波形语义标识，并只将选择位置回调给父页面。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.disabled-prevents-strength-change` | 通用卡片处于 disabled 状态时强度控件必须禁用，用户操作不得触发回调。 | 同上 | ✅ | 同上 |
@@ -1002,12 +1004,13 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.screen.renders-single-product-page` | 统一产品容器只有一个产品时仍创建唯一的产品 `PageView` 页面，但不显示页码指示器。 | Widget | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.screen.orders-and-pages-products` | 统一产品容器按稳定的 ONE→MIO 顺序去重后渲染多个产品，初始页为 ONE，左滑后切换至 MIO 并同步页码指示器。 | 同上 | ✅ | 同上 |
 | `controller.screen.back.invokes-provided-intent` | 调用方提供返回意图时，固定 AppBar 的返回操作必须只转发该意图。 | 同上 | ✅ | 同上 |
+| `controller.screen.product-update-resets-invalid-active-page` | 已在 MIO 页时产品集合缩减为仅 ONE，容器必须回到 ONE 页并移除多页指示器，不能保留越界 MIO 页。 | 同上 | ✅ | 同上 |
 | `controller.entry.routes-history-products-to-unified-container` | 控制器入口必须根据已连接产品历史而非活动绑定进入统一产品容器；乱序的 ONE/MIO 历史仍由容器以 ONE 为第一页展示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
 | `controller.entry.history-empty.shows-first-connection` | 当前账号没有产品连接历史时，入口必须展示首次连接页，不能创建完整控制器页面。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-load-failure.keeps-loading-state` | 产品历史读取失败时入口保持加载占位，不能误展示首次连接页或控制器页面。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-change.updates-product-pages` | 已展示入口收到产品历史更新后，必须将新集合传给完整控制器页面并出现相应的多页指示器。 | 同上 | ✅ | 同上 |
 | `controller.product-page.composes-scrollable-product-content` | 单个产品页必须直接持有独立纵向滚动容器、产品滚动语义和状态卡；不再依赖额外的通用内容容器组件。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
-| `controller.product-page.mio-renders-only-unavailable-motor` | MIO 产品页只渲染一张 `mio-vibration` 不可用电机卡，不得渲染 ONE 的摇摆或震动电机卡。 | 同上 | ✅ | 同上 |
+| `controller.product-page.mio-composes-single-motor-content` | MIO 产品页持有独立滚动容器和状态卡，只渲染一张具有 MIO 标题/描述的 `mio-vibration` 不可用电机卡，且不得渲染 ONE 的摇摆或震动卡。 | 同上 | ✅ | 同上 |
 
 <br>
 
