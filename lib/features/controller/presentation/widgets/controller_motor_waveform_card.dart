@@ -208,6 +208,18 @@ class _ControllerMotorWaveformCardState
                 width: double.infinity,
                 fit: BoxFit.fill,
               ),
+              if (widget.description case final description?) ...[
+                const SizedBox(height: 10),
+                Text(
+                  description,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
               if (_isReady) ...[
                 const SizedBox(height: 10),
                 const Text(

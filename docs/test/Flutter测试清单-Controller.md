@@ -209,7 +209,7 @@
 | `controller.waveform.empty-slot-cannot-select` | 没有配置波形的常用槽位不可触发选中回调 | Widget | ✅ | 同上 |
 | `controller.waveform.no-config-disables-strength` | 页面没有任何配置波形时，传入禁用状态的强度控件为不可用语义，点击不得改变强度 | Widget | ✅ | 同上 |
 | `controller.connection.flow-disconnect-stops-output-and-keeps-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零、播放器停止；后台悬浮控制保持开启，并同步未连接状态 | Widget + Provider + fake BLE / 悬浮桥 | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
-| `controller.screen.selected-waveforms-resolve-to-their-slot-pages` | ControllerScreen 根据已选摇摆/震动波形及其常用槽位，分别自动展示第 3 页对应卡片，而非仅由卡片接收页码 | Widget + Provider | ✅ | 同上 |
+| `controller.screen.selected-waveforms-resolve-to-their-slot-pages` | ControllerProductPage 根据已选摇摆/震动波形及其常用槽位，分别自动展示第 3 页对应卡片，而非仅由卡片接收页码 | Widget + Provider | ✅ | 同上 |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.swing` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.vibration` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | 同上 |
 
@@ -998,14 +998,15 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.motor-waveform-card.disabled-prevents-strength-change` | 通用卡片处于 disabled 状态时强度控件必须禁用，用户操作不得触发回调。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.disabled-prevents-settings-navigation` | 设置入口显式禁用时必须暴露不可用语义，点击不得进入配置页或触发父页面回调。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.parent-selection-updates-visible-page` | 父页面更新选中页后，通用卡片必须切换可见波形页并同步对应分页语义的选中状态。 | 同上 | ✅ | 同上 |
-| `controller.page-shell.renders-shared-layout-and-content` | 页面壳共享背景与导航栏，并将产品内容保持在公共顶部区域下方；设备状态卡属于产品内容。 | Widget | ✅ | `test/features/controller/presentation/controller_page_shell_test.dart` |
-| `controller.page-shell.forwards-navigation-intent` | 页面壳只转发顶部导航意图；调用方可替换标题和返回语义标识而不影响公共布局，连接意图属于产品页状态卡。 | 同上 | ✅ | 同上 |
-| `controller.one-content.renders-two-motor-cards` | ONE 产品内容以独立 `PageStorageKey` 的纵向滚动容器组合 ONE 状态卡、摇摆与震动两张具有稳定语义身份的电机卡片。 | Widget | ✅ | `test/features/controller/presentation/controller_one_product_content_test.dart` |
-| `controller.one-content.forwards-channel-specific-selection` | 点击 ONE 的两张卡片时，产品内容必须以对应频道及槽位位置回调给父页面，不能混用摇摆和震动。 | 同上 | ✅ | 同上 |
-| `controller.one-content.maps-strength-per-channel` | ONE 的摇摆与震动强度滑杆必须分别将档位映射为对应频道的业务强度值，最高档为 100。 | 同上 | ✅ | 同上 |
-| `controller.one-content.disconnected-forwards-disabled-intent` | 设备未连接时，ONE 内容不应修改强度；用户操作禁用滑杆只向父页面转发“需连接设备”意图。 | 同上 | ✅ | 同上 |
-| `controller.one-content.forwards-status-card-connection-intent` | ONE 状态卡的连接操作必须原样回调给页面级连接流程，产品内容不得自行扫描或断开。 | 同上 | ✅ | 同上 |
-| `controller.one-content.reports-own-scroll-position` | ONE 产品内容滚动时只向父页面报告本页纵向位置，用于本产品的渐变等视觉效果。 | 同上 | ✅ | 同上 |
+| `controller.screen.renders-single-product-page` | 统一产品容器只有一个产品时仍创建唯一的产品 `PageView` 页面，但不显示页码指示器。 | Widget | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.orders-and-pages-products` | 统一产品容器按稳定的 ONE→MIO 顺序去重后渲染多个产品，初始页为 ONE，左滑后切换至 MIO 并同步页码指示器。 | 同上 | ✅ | 同上 |
+| `controller.screen.back.invokes-provided-intent` | 调用方提供返回意图时，固定 AppBar 的返回操作必须只转发该意图。 | 同上 | ✅ | 同上 |
+| `controller.entry.routes-history-products-to-unified-container` | 控制器入口必须根据已连接产品历史而非活动绑定进入统一产品容器；乱序的 ONE/MIO 历史仍由容器以 ONE 为第一页展示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
+| `controller.entry.history-empty.shows-first-connection` | 当前账号没有产品连接历史时，入口必须展示首次连接页，不能创建完整控制器页面。 | 同上 | ✅ | 同上 |
+| `controller.entry.history-load-failure.keeps-loading-state` | 产品历史读取失败时入口保持加载占位，不能误展示首次连接页或控制器页面。 | 同上 | ✅ | 同上 |
+| `controller.entry.history-change.updates-product-pages` | 已展示入口收到产品历史更新后，必须将新集合传给完整控制器页面并出现相应的多页指示器。 | 同上 | ✅ | 同上 |
+| `controller.product-page.composes-scrollable-product-content` | 单个产品页必须直接持有独立纵向滚动容器、产品滚动语义和状态卡；不再依赖额外的通用内容容器组件。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
+| `controller.product-page.mio-renders-only-unavailable-motor` | MIO 产品页只渲染一张 `mio-vibration` 不可用电机卡，不得渲染 ONE 的摇摆或震动电机卡。 | 同上 | ✅ | 同上 |
 
 <br>
 

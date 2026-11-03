@@ -14,7 +14,7 @@
 | 打开控制器、编辑页或同步会话 | `controllerCatalogInitializationProvider`、`ControllerCatalogInitializationCoordinator`、`ControllerConfigurationRepairCoordinator` | 按当前 `storageEpoch` 合并初始化请求；选择并校验 Authority，在用户库事务内对账/修复官方与 custom 波形、常用槽位。成功后才发布读取刷新；过期会话结果静默丢弃。 |
 | 官方目录与默认布局 | `BundledOfficialCatalogLoader`、`BundledOfficialCatalogSnapshot`、`OfficialCatalogAuthorityResolver` | 从 JSON 读取 bundled 官方目录及每频道默认槽位；已验证远程目录缓存优先，bundled 为离线兜底。 |
 | 读取控制器数据并展示候选 | `waveformsProvider`、`favoriteSlotsProvider`、`FavoriteSlotPresetResolver`、`controllerPresetCandidatesProvider` | 读取 Provider 先等待初始化成功，再读当前用户库；Resolver 将有效同频道的“槽位 + 可播放波形”解析为控制器和 resonance 共用的预设集合。 |
-| 主页与设备状态 | `ControllerScreen`、`FirstConnectionScreen`、`ControllerSettingCard`、`activeDeviceBindingProvider`、`connectedControllerProductHistoriesProvider`（待接入） | 当前根据活动设备绑定显示首次连接页或控制器主页；新增产品历史读取后，入口将按已连接产品集合决定未连接页、单产品页或 OMAO-ONE / OMAO-MIO 横向分页。产品历史只表示“曾成功连接”，不表示当前 BLE 在线。 |
+| 主页与设备状态 | `ControllerProductPage`、`FirstConnectionScreen`、`ControllerScreen`、`ControllerMotorWaveformCard`、`connectedControllerProductsProvider` | 控制器入口已按当前账号的成功连接历史决定未连接页或统一产品容器；ONE 页面使用带 `one-swing` / `one-vibration` 身份的通用电机卡，MIO 使用独立单卡内容。产品集合固定 ONE→MIO 顺序；单产品直接显示，多产品横向分页。产品历史只表示“曾成功连接”，不表示当前 BLE 在线。 |
 | 选择波形、调整强度和蓝牙播放 | `ControllerStateNotifier`、`WaveformPlayerService`、`WaveformPlaybackRegistry` | 维护双频道内存选中/强度，按波形关键帧产生实际输出；Registry 对外公布正在播放的稳定身份，供编辑保护与 resonance 共用。 |
 | 编辑常用波形布局 | `FavoriteSlotConfigurationEditor`、`FavoriteSlotNormalizer`、`FavoriteSlotValidator`、`WaveformMutationCoordinator.commitFavoriteSlotConfiguration` | 页面先维护内存草稿；提交期检查播放中的波形仍被保留，在 Repository 事务内复核、规整并原子写入槽位与必要的同步状态。 |
 | 新建、修改、删除自定义波形 | `CustomWaveformEditor`、`WaveformContentValidator`、`WaveformCollectionValidator`、`WaveformMutationCoordinator` | 编辑器提供草稿与即时提示；Coordinator 取得播放/并发 mutation lease 后交给 Repository 作最终事务复核、写入波形/关键帧，并在影响常用配置时更新 outbox。 |
@@ -346,7 +346,7 @@ WaveformConfigSyncCoordinator.startForActiveSession()
     │       └─ 不同 ───────────────────► Repository 写 pending/deferred 远端快照
     │
     ▼
-ControllerScreen
+ControllerProductPage
     │ 只读取同步状态；在页面可见、未编辑等条件满足时显示选择弹窗
     │
     ├─ 用户选择“保留本地” ────────────► WaveformConfigSyncCoordinator.keepLatestLocal()
@@ -486,7 +486,7 @@ Repository 按 key/名称关联 custom、仅按本地 officialKey 关联官方�
 
 #### 1.6.1 无连接记录页面
 
-“无连接记录”指当前账号的 `activeDeviceBinding` 为空。它是控制器入口的**首次连接页**，不是 `ControllerScreen` 中设备暂时断开的状态：入口不会构建主页，也不会显示常用波形、强度控制或控制器配置失败/重置 UI。
+“无连接记录”指当前账号的 `connectedControllerProductsProvider` 为空。它是控制器入口的**首次连接页**，不是某个产品内容中设备暂时断开的状态：入口不会构建产品容器，也不会显示常用波形、强度控制或控制器配置失败/重置 UI。
 
 ```text
 进入控制器路由
@@ -495,19 +495,19 @@ Repository 按 key/名称关联 custom、仅按本地 officialKey 关联官方�
 ControllerEntryScreen
         │
         ▼
-activeDeviceBindingProvider
+connectedControllerProductsProvider
         │
         ▼
-AsyncValue<DeviceBinding?>
+AsyncValue<List<ControllerProduct>>
         │
         ├─ loading / error ──────────────► 加载占位
         │
-        └─ data(binding)
+        └─ data(products)
               │
-              ├─ binding != null ────────► ControllerScreen
-              │                            （进入 1.6.2 主页加载）
+              ├─ products.isNotEmpty ────► ControllerScreen
+              │                            （ONE 进入 1.6.2 主页加载）
               │
-              └─ binding == null
+              └─ products.isEmpty
                                       │
                                       ▼
                          FirstConnectionScreen（首次连接页）
@@ -525,7 +525,7 @@ AsyncValue<DeviceBinding?>
           │                                                     │
           └───────────────────────────┬─────────────────────────┘
                                       ▼
-                    成功：写入 DeviceBinding 并失效绑定 Provider
+                    成功：写入已识别产品历史并发布读取刷新
                                       │
                                       ▼
                     ControllerEntryScreen 改为 ControllerScreen
@@ -536,18 +536,18 @@ AsyncValue<DeviceBinding?>
 - 初始内容展示“暂无已配对设备，快快添加吧～”、连接前检查说明、打开系统蓝牙设置入口、`开始连接设备` 按钮和购买入口。
 - 用户点击“开始连接设备”后，页面使用同一个 `ControllerConnectionFlowController` 启动扫描，并以动画切换到搜索内容。搜索中显示“设备搜索中…”，多个设备时显示可选择的设备列表；发现单个设备的短暂窗口结束后自动发起连接。
 - 搜索失败或连接失败只显示 Toast 并留在首次连接页；返回操作会停止正在进行的扫描/设备选择，再离开路由。蓝牙设置和购买链接失败也以 Toast 告知，不影响会话或用户库。
-- 连接成功时，连接流在当前会话中保存 `DeviceBinding`，并失效 `activeDeviceBindingProvider`；入口随后从 `FirstConnectionScreen` 切换到 `ControllerScreen`。从这一步起才允许执行 **1.6.2 控制器主页加载** 的初始化、候选读取和控制器功能。
-- 当前入口以本地 `activeDeviceBinding` 作为是否进入首次连接页的判据。Provider 仍在 loading/error 时仅展示加载占位，不把读取错误误判为“从未连接”；账号切换或登出后旧会话的扫描/连接回调必须因 lease 失效而被丢弃，新的账号重新走自己的入口判定。
+- 连接成功时，连接流仍会在当前会话中保存 `DeviceBinding`，但入口切换依据是已识别产品历史写入后发布的读取刷新；入口随后从 `FirstConnectionScreen` 切换到 `ControllerScreen`。从这一步起，ONE 内容才执行 **1.6.2 控制器主页加载** 的初始化、候选读取和控制器功能。
+- 当前入口以本地产品历史集合是否为空作为是否进入首次连接页的判据。Provider 仍在 loading/error 时仅展示加载占位，不把读取错误误判为“从未连接”；账号切换或登出后旧会话的扫描/连接回调必须因 lease 失效而被丢弃，新的账号重新走自己的入口判定。
 
 <br>
 <br>
 
 #### 1.6.2 控制器主页加载
 
-`ControllerScreen` 的主页加载分为“让用户库达到可读状态”和“构造可播放候选”两段。蓝牙设备卡片、扫描与连接流独立显示；控制卡片只有在第二段成功后才显示。因此远端常用配置检查、蓝牙连接或播放失败不会作为主页配置加载失败处理。
+`ControllerProductPage` 的主页加载分为“让用户库达到可读状态”和“构造可播放候选”两段。蓝牙设备卡片、扫描与连接流独立显示；控制卡片只有在第二段成功后才显示。因此远端常用配置检查、蓝牙连接或播放失败不会作为主页配置加载失败处理。
 
 ```text
-进入 ControllerScreen
+进入 ControllerProductPage
         │
         ▼
 controllerCatalogInitializationProvider
@@ -578,7 +578,7 @@ controllerCatalogInitializationProvider
                                       ControllerStateNotifier 同步当前选择
                                                      │
                                                      ▼
-                                      ControllerScreen 渲染摇摆、震动卡片
+                                      ControllerProductPage 渲染摇摆、震动卡片
 ```
 
 **加载中与成功状态**
@@ -605,7 +605,7 @@ controllerCatalogInitializationProvider
 
 任何控制器配置事务成功提交后，由写入协调器发布 `ControllerConfigurationReadRefresh`。主页不直接监听 revision，而是通过 `waveformsProvider`、`favoriteSlotsProvider` 和 `controllerPresetCandidatesProvider` 自动重读当前用户库；这不会再次执行目录初始化，也不会重新拉取远端配置。
 
-初始化成功后，`WaveformConfigSyncLauncher` 才可在后台启动远端常用配置检查与 durable outbox 上传。远端检查不阻塞主页候选加载；若发现待处理远端快照，`ControllerScreen` 仅在页面前台、路由可见、未编辑且未被设备选择/搜索等交互遮挡时再展示同步选择弹窗。网络失败保留本地健康配置和 outbox，不把主页改为加载失败。
+初始化成功后，`WaveformConfigSyncLauncher` 才可在后台启动远端常用配置检查与 durable outbox 上传。远端检查不阻塞主页候选加载；若发现待处理远端快照，`ControllerProductPage` 仅在页面前台、路由可见、未编辑且未被设备选择/搜索等交互遮挡时再展示同步选择弹窗。网络失败保留本地健康配置和 outbox，不把主页改为加载失败。
 
 <br>
 <br>
@@ -618,7 +618,7 @@ controllerCatalogInitializationProvider
 用户点击某频道的非空常用槽位
         │
         ▼
-ControllerScreen 从 ControllerPresetCandidates
+ControllerProductPage 从 ControllerPresetCandidates
 按 page + index 找到 ResolvedFavoriteSlotPreset
         │
         ▼
@@ -1129,7 +1129,6 @@ succeeded(commit result, readRefreshRevision)
 finally：已有 custom 的 mutation lease 在所有结果路径释放
 ```
 
-<<<<<<< Updated upstream
 `NewWaveformScreen` 将 `CustomWaveformEditor` 已通过即时校验的候选或删除确认交给 `WaveformMutationCoordinator`。
 - Coordinator 是 custom 波形唯一最终写入入口：它完成播放/并发保护，调用 `ControllerRepository.commitCustomWaveformConfiguration()` 或 `deleteCustomWaveformConfiguration()`，并仅在 Repository 事务成功提交后发布读取刷新。
   - 既有 custom （修改/删除）在提交期以 waveformId + waveformKey 获取 `WaveformPlaybackRegistry` mutation lease；
@@ -1264,7 +1263,7 @@ waveformConfigSyncLauncherProvider
         ▼
 WaveformConfigSyncCoordinator
         ├─ 拉取、校验、比较远端快照
-        ├─ 不同：仅写 remote pending，交由 ControllerScreen 确认
+        ├─ 不同：仅写 remote pending，交由 ControllerProductPage 确认
         └─ 用户确认应用后：事务提交 + ControllerConfigurationReadRefresh
                                            │
                                            ▼
@@ -1272,7 +1271,7 @@ WaveformConfigSyncCoordinator
 ```
 
 - `PlayerBottomDevicePanel` 不发远端请求、不调用 Repository 写库、不手动 `invalidate` 波形或槽位 Provider，也不展示远端 pending 的“使用云端/保留本地”确认。
-- 远端发现、比较、确认、应用和上传只属于 `WaveformConfigSyncCoordinator` 与 `ControllerScreen` 的既有流程；网络失败不能影响当前已提交的本地预设或正在播放的输出。
+- 远端发现、比较、确认、应用和上传只属于 `WaveformConfigSyncCoordinator` 与 `ControllerProductPage` 的既有流程；网络失败不能影响当前已提交的本地预设或正在播放的输出。
 - 已删除旧的 `_syncPresetsFromRemote()` 弹窗路径。`syncWaveformsFromRemote()`、`syncChannelConfigFromRemoteResponse()` 与 `ensureLocalChannelConfig()` 仍是待清理的遗留兼容入口，不能作为 resonance 的新入口。
 
 #### 1.9.4 Resonance 调用接口契约
@@ -1892,7 +1891,7 @@ AsyncValue<List<Waveform>>
 - 它依赖 `ControllerConfigurationReadRefresh` 发布的 revision：任一已提交的波形/槽位配置变更发布新版本后，下一次读取必须重新从当前用户库加载，不能复用旧列表。
 - 它先通过初始化门控，再调用 Repository；因此用户库存储仍在 loading、初始化失败或会话结果 stale 时，不能提前读库。
 - 它不做内容/集合校验、不排序或筛选候选，也不保存远程快照；消费者按自身场景调用 `WaveformContentValidator`、`WaveformCollectionValidator` 或槽位规则。
-- `ControllerScreen`、常用槽配置页和自定义波形编辑页可订阅它。自定义波形编辑页当前将其结果传给 `customWaveformEditorProvider` 的初始化/集合刷新入口；后续会把这一监听收敛到该路由级 Provider 内部。
+- `ControllerProductPage`、常用槽配置页和自定义波形编辑页可订阅它。自定义波形编辑页当前将其结果传给 `customWaveformEditorProvider` 的初始化/集合刷新入口；后续会把这一监听收敛到该路由级 Provider 内部。
 
 <br>
 <br>
@@ -1918,7 +1917,7 @@ AsyncValue<ControllerPresetCandidates>
 
 - 它通过下游读取 Provider 间接依赖 `ControllerConfigurationReadRefresh`；任一控制器配置事务提交并发布刷新后，波形或槽位读取重新执行，候选 Provider 随之重建。它不自行发布刷新、不重新执行初始化，也不访问远端。
 - `loading` 表示初始化或本地读取尚未完成，`error` 表示初始化门控或下游读取失败，成功后的空频道列表只表示该频道当前没有可播放预设。调用方不得将前两者伪装为“空候选”。
-- `ControllerScreen` 消费 `resolvedForChannel()` 渲染非空槽位并处理选择；`ControllerStateNotifier` 消费 `forChannel()` 维持当前选择与默认回退；Resonance 的 `PlayerBottomDevicePanel` 消费同一输出展示和暂存选择。三者不得从原始 `FavoriteSlot` 重新建立候选集合。
+- `ControllerProductPage` 消费 `resolvedForChannel()` 渲染非空槽位并处理选择；`ControllerStateNotifier` 消费 `forChannel()` 维持当前选择与默认回退；Resonance 的 `PlayerBottomDevicePanel` 消费同一输出展示和暂存选择。三者不得从原始 `FavoriteSlot` 重新建立候选集合。
 - 它不审计或修复用户库，不补槽位、不规整 page/index、不创建默认槽位，也不读写 Repository、DAO、同步 state 或 outbox。这些职责分别属于初始化/保存事务及对应的规则组件。
 
 <br>
@@ -1983,12 +1982,12 @@ AsyncValue<DeviceBinding?>
             ├─ binding == null ────────────► FirstConnectionScreen
             │                                （首次连接流程）
             │
-            └─ binding != null ────────────► ControllerScreen
+            └─ binding != null ────────────► ControllerProductPage
                                              （进入 1.6.2 主页加载）
 ```
 
 - `DeviceBinding` 仅表达该账号已有一条当前有效的本地绑定记录，包含设备 ID、名称和绑定时间等持久化身份信息；它不能替代 `ControllerConnectionFlowState.isConnected`，更不能作为 BLE 可用、已连接或可播放的判断。
-- `ControllerEntryScreen` 用它决定首次进入控制器路由时展示 `FirstConnectionScreen` 还是 `ControllerScreen`。`null` 是正常的首次使用结果；loading/error 均不能被 UI 降级解释为 `null`。
+- `ControllerEntryScreen` 用它决定首次进入控制器路由时展示 `FirstConnectionScreen` 还是 `ControllerProductPage`。`null` 是正常的首次使用结果；loading/error 均不能被 UI 降级解释为 `null`。
 - 连接成功后，`ControllerConnectionFlowController` 通过 Repository 保存 `DeviceBinding` 并 `invalidate(activeDeviceBindingProvider)`，使入口自动重新判断并切换到主页。该 Provider 不负责这一写入，也不发布 `ControllerConfigurationReadRefresh`。
 - 它不依赖控制器目录初始化、波形、常用槽、远端同步或读取刷新 revision；设备绑定变化与控制器配置变更是两条独立数据流。调用它仍要求当前用户库已可访问，用户库打开失败应作为 Provider error 交给入口的加载/恢复边界处理。
 
@@ -2051,7 +2050,7 @@ ControllerConfigurationReadRefresh.publishCommittedChange()
 
 - 对外最小接口为 `int publishCommittedChange()`：只在写入事务成功提交后递增并返回新 revision。事务回滚、校验拒绝、网络拉取失败或仅内存草稿变化均不得发布。
 - 初始化/完全重置协调器、`WaveformMutationCoordinator` 和远程常用配置协调器不依赖 Riverpod 类型；由 Provider 装配层向它们注入 `FutureOr<int> Function()` 发布回调。这样单测可替换回调，并保留“已提交但读取刷新发布失败”的显式结果。
-- `waveformsProvider`、`favoriteSlotsProvider` 和 `favoriteSlotsByChannelProvider` watch 此 revision。版本变化只会使读取 Provider 重新查询本地库，不会再次初始化、再次写库或再次请求远端；`ControllerScreen`、编辑页等 UI 只订阅这些实际数据 Provider，不直接 watch 或发布 refresh。
+- `waveformsProvider`、`favoriteSlotsProvider` 和 `favoriteSlotsByChannelProvider` watch 此 revision。版本变化只会使读取 Provider 重新查询本地库，不会再次初始化、再次写库或再次请求远端；`ControllerProductPage`、编辑页等 UI 只订阅这些实际数据 Provider，不直接 watch 或发布 refresh。
 - 不要与 `waveformConfigSyncVersionProvider` 混淆：后者用于远程 pending/同步展示状态变化；本组件只表示本地 waveform/slot 数据已提交。
 
 <br>
@@ -2139,7 +2138,7 @@ WaveformConfigSyncCoordinator.startForActiveSession()
 **用户决策**
 
 ```text
-ControllerScreen 展示已校验的 remote pending
+ControllerProductPage 展示已校验的 remote pending
     │
     ├─ 用户选择“保留本地”
     │       │
@@ -2430,7 +2429,7 @@ Repair Coordinator 的 repair() ──┼→ UserDatabaseWriteCoordinator.run(..
 
 为支持 OMAO-ONE 与 OMAO-MIO 的控制器入口，产品是否可展示必须来自账号隔离的 `controller_product_histories`，而不是从当前活动 `DeviceBinding`、蓝牙扫描结果或设备名称推断。该表只保存产品维度的连接历史；它与“当前连接的设备”是两条独立数据流。
 
-已新增中性产品身份 `OmaoProductId`（仅 `omaoOne` / `omaoMio`，持有稳定存储码 `omao_one` / `omao_mio`）及 Device 领域模型 `DeviceProductHistory`。它是用户可见产品与页面能力的稳定分组，不是 BLE 协议对象；后续控制器入口根据它决定产品页、标题和电机卡片数量。存储码的编解码只能位于该领域模型/Repository 边界，Widget、Provider 和连接流程不得直接比较字符串。
+已新增中性产品身份 `OmaoProductId`（仅 `omaoOne` / `omaoMio`，持有稳定存储码 `omao_one` / `omao_mio`）及 Device 领域模型 `DeviceProductHistory`。它是用户可见产品与页面能力的稳定分组，不是 BLE 协议对象；`ControllerProduct` 则在 Controller 展示层将该稳定身份映射为标题、说明、无障碍标签和电机卡片数量。存储码的编解码只能位于该领域模型/Repository 边界，Widget、Provider 和连接流程不得直接比较字符串。
 
 `OmaoProductId` 与已确认的 `BleDeviceProfile` 通过 Device 领域的 `BleProfileProductResolver` 建立**多对一**映射，但两者不能互相替代：
 
@@ -3363,7 +3362,7 @@ CustomWaveformIntegrityPlan
 
 #### 4.2.12 常用预设候选解析器 `FavoriteSlotPresetResolver`
 
-`FavoriteSlotPresetResolver` 是“完整控制器读取数据”到“可播放常用预设”的纯业务规则组件。本组件只在读取时对已提交槽位做安全投影，提供合法的可展示可操作的常用配置波形集合。接入包含控制器主页 `ControllerScreen` 的主页波形和共鸣 resonance 模块预设波形。
+`FavoriteSlotPresetResolver` 是“完整控制器读取数据”到“可播放常用预设”的纯业务规则组件。本组件只在读取时对已提交槽位做安全投影，提供合法的可展示可操作的常用配置波形集合。接入包含控制器主页 `ControllerProductPage` 的主页波形和共鸣 resonance 模块预设波形。
 
 `FavoriteSlotPresetResolver` 只负责过滤非法波形，不做槽位重排，不修改数据，因此槽位上索引保持和实际槽位索引保持一致，错误波形过滤后槽位出现空缺，可能导致主页展示标签页非连续。槽位规则仅由初始化和操作校验进行保证。常用配置也不接入本组件，因此异常情况下常用配置页会展示异常波形。
 
@@ -3401,7 +3400,7 @@ ResolvedFavoriteSlotPreset
 - 它不接收 `Ref`、Repository、DAO、网络客户端或播放服务，因此可在纯单元测试中验证排序和过滤。
 - `controllerPresetCandidatesProvider` 负责 Provider 生命周期和初始化门控：初始化成功后读取 `waveformsProvider`、`favoriteSlotsProvider`，再调用本 Resolver；它把 loading/error 包装为 `AsyncValue`。Resolver 本身不等待初始化。
 - `ControllerStateNotifier` 通过 `forChannel(channel)` 取得波形列表以维持当前选择或回退第一个候选；`PlayerBottomDevicePanel` 用同一投影展示/暂存选择。二者不得再次从原始 `FavoriteSlot` 自行映射候选。
-- `ControllerScreen` 用同一组 `ResolvedFavoriteSlotPreset` 渲染全部**非空**槽位、定位当前选中项并响应点击；网格中的空位置仍由页面按固定 `page/index` 补出。页面不得再以原始槽位自行执行 `waveformId → Waveform` 映射。
+- `ControllerProductPage` 用同一组 `ResolvedFavoriteSlotPreset` 渲染全部**非空**槽位、定位当前选中项并响应点击；网格中的空位置仍由页面按固定 `page/index` 补出。页面不得再以原始槽位自行执行 `waveformId → Waveform` 映射。
 
 ```text
 waveformsProvider: Future<List<Waveform>>
@@ -3415,7 +3414,7 @@ controllerPresetCandidatesProvider
                   ▼
 AsyncValue<ControllerPresetCandidates>
        ├─ ControllerStateNotifier（默认/当前选择）
-       ├─ ControllerScreen（非空槽位卡片、选中定位与点击）
+       ├─ ControllerProductPage（非空槽位卡片、选中定位与点击）
        └─ Resonance PlayerBottomDevicePanel（候选展示）
 ```
 
@@ -3859,9 +3858,147 @@ Controller UI / Sync coordinator / Usage-log service
 
 ## 7. UI 控件
 
-### 7.1 控制器页 `ControllerScreen`
+### 7.1 控制器入口 `ControllerEntryScreen`
+
+`ControllerEntryScreen` 是控制器 UI 入口，负责根据连接历史路由到指定场景并创建页面：
+- 监听当前账号的 `connectedControllerProductsProvider`。
+- 没有任何已连接产品历史时，展示 `FirstConnectionScreen`。
+- 有产品历史时，创建单例 `ControllerScreen`，并传入可展示的产品集合。
+- 负责把产品映射为对应内容：
+    - ONE → ControllerProductPage 的 ONE 内容
+    - MIO → ControllerProductPage 的 MIO 内容
+- 将 Provider 的 loading/error 保持为加载态，避免读取失败误判成“从未连接”。
+
+
+**页面层级**
+
+```
+ControllerEntryScreen
+│
+├─ 无产品连接历史
+│   └─ FirstConnectionScreen
+│
+└─ 有产品连接历史
+    └─ ControllerScreen
+        ├─ 固定背景 ControllerPageBackground
+        ├─ 固定顶部 OmaoAppBar
+        └─ PageView（页数 = 已连接产品数）
+            │
+            ├─ ControllerProductPage(product: OMAO-ONE)
+            │   └─ SingleChildScrollView
+            │       ├─ ONE 状态卡
+            │       ├─ ControllerMotorWaveformCard(one-swing)
+            │       ├─ ControllerMotorWaveformCard(one-vibration)
+            │       └─ Android 后台控制卡（如适用）
+            │
+            ├─ ControllerProductPage(product: OMAO-MIO)
+            │   └─ SingleChildScrollView
+            │       ├─ MIO 状态卡
+            │       └─ ControllerMotorWaveformCard(mio-vibration)
+            │           └─ 当前为 unavailable，不接入 ONE 的波形、
+            │               强度、编辑或 BLE 控制逻辑
+            ├─ ...
+            └─ 页码指示器
+```
+
+<br>
+<br>
+
+### 7.2 首次连接页 `FirstConnectionScreen`
+
+`FirstConnectionScreen` 是当前账号没有任何产品连接历史时的首次连接 UI。`ControllerEntryScreen` 订阅 `connectedControllerProductsProvider`：集合为空时构造本组件；集合非空时构造 `ControllerScreen`。入口 Provider 处于 loading 或 error 时仅显示加载占位，不能把读取失败错误地展示成首次连接页。
+
+```text
+ControllerEntryScreen
+        │
+        ├─ products.isNotEmpty ──► ControllerScreen
+        │
+        └─ products.isEmpty ─────► FirstConnectionScreen
+                                             │
+                    ┌────────────────────────┼─────────────────────────┐
+                    ▼                        ▼                         ▼
+              首次连接说明              开始连接设备                  前往购买
+                    │                        │                         │
+              打开应用设置                startScan()                外部浏览器
+                                             │
+                                             ▼
+                             搜索动画 / 单设备自动连接 / 多设备选择
+                                             │
+                              ┌──────────────┴──────────────┐
+                              ▼                             ▼
+                           失败 Toast               成功写入 DeviceBinding
+                                                            │
+                                                            ▼
+                         controllerProductHistoryReadRefreshProvider 发布后
+                         由入口切换到 ControllerScreen
+```
+
+- 初始视图包含“暂无已配对设备，快快添加吧～”、设备连接前检查说明、`controller.first-connection.start` 开始连接按钮、系统设置入口和购买入口；它不读取 `waveformsProvider`、`favoriteSlotsProvider`、初始化结果或远端配置。
+- 点击开始连接调用 `ControllerConnectionFlowController.startScan()`。扫描、待选择设备或已发现设备时，页面从初始内容动画切换为搜索内容；单一设备在发现窗口结束后自动连接，多设备显示 `ControllerDeviceConnectItem` 列表供用户选择。
+- 页面监听连接流的 `isSearching` 驱动搜索动画，并监听新的 `errorMessage` 显示 Toast 后清除该错误。扫描或连接失败不创建绑定，页面回到/停留在首次连接流程；用户可再次发起搜索。
+- 返回时，若仍在扫描或等待设备选择，先调用 `stopScan()`，再离开当前路由。打开蓝牙设置实际调用系统应用设置入口；购买链接在外部应用打开，二者失败仅显示 Toast。
+- 成功连接由连接流写入 `DeviceBinding` 和已识别产品历史，并发布 `controllerProductHistoryReadRefreshProvider`；`FirstConnectionScreen` 本身不导航、不写波形库。入口重建后自动显示 `ControllerScreen`；ONE 内容从该时刻开始控制器目录初始化，MIO 保持独立不可用卡片。
+
+<br>
+<br>
+
+### 7.3 控制器页面 `ControllerScreen`
 
 控制器页是用户选择常用波形、调整强度、连接设备和进入波形编辑的主入口。页面不直接访问数据库；它订阅控制器初始化状态以及波形、常用槽位读取结果，并随 Provider 状态自动刷新。
+
+`ControllerScreen` 是有连接历史后的完整页面容器：它持有背景、AppBar 与产品 `PageView`，并根据 `ControllerEntryScreen` 传入的产品集合决定 `ControllerProductPage` 数量。并由 `ControllerProductPage` 持有某一产品的生命周期、设备连接意图、恢复流程和纵向滚动内容。
+
+```text
+ControllerScreen
+  └─ AppearanceScope / Scaffold
+      └─ Stack
+          ├─ ControllerPageBackground（整页背景）
+          └─ SafeArea / Column
+              ├─ OmaoAppBar（固定顶部）
+              └─ Expanded 
+                  └─ Stack
+                    └─ PageView（页数等于产品数；不含背景/AppBar）
+                    |     ├─ ControllerProductPage1
+                    |     ├─ ControllerProductPage2
+                    |     └─ ...
+                    └─ 页码指示器
+
+```
+
+- `ControllerScreen` 是唯一的产品数量容器：按 `ControllerProduct.values` 固定顺序去重，并始终创建页数等于产品数的横向 `PageView`；单产品只含一页且隐藏页码指示器，两个及以上产品才显示指示器。
+- 它接收产品集合、产品页构造器及可选的返回意图；不读取产品历史、设备状态、波形候选、强度、BLE、Repository 或播放器状态。
+- 初始页固定 ONE。新增产品只需补产品配置和内容映射，不能再新增按产品数量区分的页面容器。
+- 产品内容只根据 `ControllerProduct` 选择状态卡与电机卡片模型和数量，并持有自己的 `SingleChildScrollView`。各产品保有独立纵向滚动位置。
+- `ControllerScreen` 同时负责页面固定视觉层：背景铺满整个 `Stack`，AppBar 固定在 `Column` 顶部，`PageView` 位于 AppBar 下方的 `Expanded` 内容槽。
+- `ControllerDeviceStatusCard` 保持“纯输入 + 连接意图回调”职责，但产品页负责选择具体状态卡实现。当前 ONE 使用既有卡片；MIO 可替换为不同信息或布局的卡片。产品历史表示可展示资格，BLE 在线/断开仍由对应产品页的连接流显示。
+- `ControllerStrengthSlider`、波形槽位单元、编辑按钮等现有下层视觉组件可继续由通用卡片复用；它们不得新增产品识别、Repository 或 BLE 依赖。
+- 背景保持在外层 `Stack`、AppBar 保持在 `Column` 顶部，二者不参与横向滚动；`PageView` 固定在 AppBar 下方的 `Expanded` 区域。状态卡随各产品内容横向切换。
+- 容器不维护产品内容的滚动位置、设备状态、波形选中或强度等业务状态。每个 `ControllerProductPage` 自己创建 `SingleChildScrollView`，并构造本产品专属的 `ControllerDeviceStatusCard` 与电机卡片。
+
+<br>
+
+**对外接口与默认行为**
+
+调用方可通过构造参数提供产品集合、产品页构造器和可选的导航展示配置。页面控制器、当前页码和产品去重排序均为内部状态，调用方不得直接控制或持有它们。
+
+| 构造参数 | 是否必填 | 当前行为与约束 |
+| --- | --- | --- |
+| `products` | 是 | 当前账号可展示的 `ControllerProduct` 集合，至少含一个元素。`ControllerScreen` 按 `ControllerProduct.values` 固定顺序去重；当前为 ONE→MIO。更新该参数后，组件重新规范化页集合；当前页越界时回到第一页。产品历史由 `ControllerEntryScreen` 持续监听并传入，容器本身不读取历史 Provider。 |
+| `productPageBuilder` | 是 | `Widget Function(BuildContext, ControllerProduct)`。对每个规范化后的产品创建一个 `ControllerProductPage`；构造器只负责“产品 → 页面”的映射，不得在其中决定产品排序、背景、AppBar 或产品页数量。当前入口映射 ONE/MIO 到 `ControllerProductPage(product: ...)`。 |
+| `onBack` | 否 | 顶部返回按钮的导航意图。传入时只调用该回调；未传入时默认执行 `Navigator.of(context).maybePop()`。它不处理断连、扫描或产品切换。当前 `ControllerEntryScreen` 未覆盖，使用默认返回行为。 |
+| `title` | 否 | `OmaoAppBar` 标题，默认“控制”。当前入口未覆盖，保持默认值；不能作为产品标题或分页标题使用。 |
+| `backSemanticsIdentifier` | 否 | 返回按钮的稳定无障碍/测试标识，默认 `controller.screen.back`。当前入口未覆盖，保持默认值。 |
+
+- `products` 至少包含一个 `ControllerProduct`。传入后容器会按 `ControllerProduct.values` 进行固定顺序去重，因此当前始终为 ONE 在前、MIO 在后；不能按最近连接时间、当前 BLE 在线状态或传入列表的偶然顺序决定首页。
+- `products.length >= 1` 时 `PageView` 始终创建，页数等于产品数，初始页为索引 0当前页索引和 `PageController` 为内部实现细节，没有公共跳页 API。
+- 每个 `PageView` 子项只是一份产品内容 Widget。`PageView` 是外壳 `Expanded` 内容槽中的唯一产品级横向滚动区，不包含背景或 AppBar；各内容自己持有状态卡和独立 `PageStorageKey` 的纵向滚动容器。`ControllerScreen` 不读取波形候选、强度、BLE 状态或编辑路由，也不解释卡片动作。
+- 每个产品页会被包装为稳定的 `ValueKey('controller.product.<storageCode>')`，供页面状态和测试定位；该 Key 不表示 BLE 在线状态或设备绑定。
+- 产品集合更新时，容器重新规范化产品顺序；若当前页索引已越界则回到第一页。账号切换、入口离开或产品集合刷新导致该页面重建，属于正常 Flutter 生命周期。
+- 未来新增产品时，只需新增 `ControllerProduct` 配置及“产品 → `ControllerProductPage`”的构造映射；不新增按产品数量区分的容器。
+
+<br>
+
+**布局**
 
 ```text
 顶部：设备状态卡
@@ -3876,7 +4013,11 @@ Controller UI / Sync coordinator / Usage-log service
 
 底部（Android）：后台控制开关
   - 未连接、剧情模式或权限未授予时给出对应提示
+
+多设备页面：左右滑动切换设备
 ```
+
+<br>
 
 **初始化与恢复状态**
 
@@ -3888,6 +4029,8 @@ Controller UI / Sync coordinator / Usage-log service
 - 用户库不可打开、迁移/结构失败或不可写：由应用级用户库恢复界面处理，控制器页不提供局部重置。
 - 旧账号或旧 storage epoch 的异步结果：静默丢弃，不展示错误、Toast 或重置入口。
 
+<br>
+
 **交互约束**
 
 - 连接、播放、权限、远程同步错误与控制器配置初始化错误分开呈现，不能以“重置控制器配置”掩盖前述非配置问题。
@@ -3897,37 +4040,9 @@ Controller UI / Sync coordinator / Usage-log service
 <br>
 <br>
 
-#### 7.1.1 单频道设置卡 `ControllerSettingCard`
+#### 7.3.1 设备蓝牙状态卡 `ControllerDeviceStatusCard`
 
-`ControllerSettingCard` 是控制器主页中“摇摆设置”或“震动设置”的纯展示与交互转发组件。`ControllerScreen` 为每个频道各创建一个实例；组件不读取候选 Provider、不解析槽位引用、不持有选中波形或强度的业务状态，也不直接调用播放器、BLE、Repository 或同步服务。
-
-```text
-ControllerScreen
-  ├─ ControllerPresetCandidates → 三页 × 四格 ControllerWaveformItemData
-  ├─ ControllerUiState + 槽位位置 → selectedPageIndex / selectedItemIndex
-  ├─ 当前强度 → strengthIndex
-  └─ 回调 → ControllerSettingCard
-                    │
-                    ├─ PageView：展示当前页四个槽位
-                    ├─ 页码指示器：仅切换本卡片视觉页
-                    ├─ 非空槽位点击：onWaveformSelected(page, index)
-                    ├─ 强度滑杆：onStrengthChanged(index)
-                    └─ 设置按钮：onSettingsTap()
-```
-
-- 输入 `waveformPages` 是固定的二维展示模型：最多三页、每页四项；`ControllerScreen` 已把无效引用过滤并将空位映射为 `ControllerWaveformItemData(isEmpty: true)`。空位显示为不可选，卡片不尝试补位、压缩位置或构造默认波形。
-- 卡片在 `initState` 用 `selectedPageIndex` 建立自己的 `PageController`。当主页因选中波形改变或候选刷新而传入新的 `selectedPageIndex` 时，`didUpdateWidget` 更新内部当前页并 `jumpToPage`；因此进入主页或选择跨页波形时，标签页定位到该波形所在页。摇摆和震动卡片的视觉翻页相互独立。
-- 用户手动滑动或点击页码指示器只更新该卡片的内部 `_currentPageIndex`，不修改 `ControllerUiState`、不写库，也不改变当前选中波形；卡片重建后仍以外部传入的“选中波形所在页”为准。
-- 槽位选中态完全由 `selectedPageIndex + selectedItemIndex` 决定。点击有效项只回调位置，调用方负责解析对应预设并更新 `ControllerStateNotifier`；卡片本身不能选择波形。
-- 强度控件的 enabled、禁用提示和语义提示均由父页面传入。卡片只将滑杆 index 回调给父页面；连接状态、剧情锁、信号模式仲裁与实际 BLE 输出都在父页面及服务层处理。
-- 对外语义标识按标题派生为 `controller.waveform.swing|vibration.item.<page>.<index>`、页码标识和 `controller.swing|vibration.strength`，供无障碍与 Widget 测试定位；标题目前也是其频道语义的展示输入，调用方应保持摇摆/震动标题一致。
-
-<br>
-<br>
-
-#### 7.1.2 设备蓝牙状态卡 `ControllerDeviceStatusCard`
-
-`ControllerDeviceStatusCard` 是 `ControllerScreen` 顶部的设备蓝牙状态展示组件。它接收父页面从 `ControllerConnectionFlowState` 取得的设备名称、电量和 `DeviceConnectionStatus`，显示当前连接状态与单个主操作按钮；它不是扫描页、设备选择器或 BLE 服务，不直接读取 Provider、发起蓝牙调用或写入设备绑定。
+`ControllerDeviceStatusCard` 是产品内容纵向滚动区域顶部的设备蓝牙状态展示组件。它接收父页面从 `ControllerConnectionFlowState` 取得的设备名称、电量和 `DeviceConnectionStatus`，显示当前连接状态与单个主操作按钮；它不是扫描页、设备选择器或 BLE 服务，不直接读取 Provider、发起蓝牙调用或写入设备绑定。
 
 ```text
 ControllerConnectionFlowState
@@ -3936,7 +4051,7 @@ ControllerConnectionFlowState
   └─ connectionStatus
              │
              ▼
-ControllerScreen
+ControllerProductPage
              │  传入展示数据与 onConnectionTap
              ▼
 ControllerDeviceStatusCard
@@ -3945,7 +4060,7 @@ ControllerDeviceStatusCard
   └─ connected ────► “设备已连接” + “断开连接”
              │
              ▼
-onConnectionTap 回到 ControllerScreen
+onConnectionTap 回到 ControllerProductPage
   ├─ disconnected ─► ControllerConnectionFlowController.startScan()
   ├─ connecting ───► 忽略重复点击
   └─ connected ────► ControllerConnectionFlowController.disconnect()
@@ -3953,46 +4068,128 @@ onConnectionTap 回到 ControllerScreen
 
 - 卡片仅负责设备名称、电量、状态胶囊、状态图标和按钮的视觉与无障碍呈现；`controller.connection.status` 与 `controller.connection.toggle` 是对应的语义标识。设备名称可来自当前连接设备、设备信息回调或历史绑定回填；卡片本身不判断来源。
 - `connecting` 时卡片内部启动旋转动画，同时禁用按钮，防止同一连接请求被重复提交。状态切换离开 `connecting` 时停止并重置动画。
-- 点击意图由 `ControllerScreen._handleConnectionTap` 解释：未连接启动扫描，已连接请求断开；扫描、权限、设备选择、连接超时和错误 Toast 都属于 `ControllerConnectionFlowController` 与页面层，不能放进卡片。
+- 点击意图由 `ControllerProductPage._handleConnectionTap` 解释：未连接启动扫描，已连接请求断开；扫描、权限、设备选择、连接超时和错误 Toast 都属于 `ControllerConnectionFlowController` 与页面层，不能放进卡片。
 - 卡片不控制波形、强度、播放或 `WaveformPlaybackRegistry`。断连导致的强度清零、播放器停止和信号模式关闭由连接流、`ControllerStateNotifier` 与 `SignalModeNotifier` 的监听链路处理。
 
 <br>
 <br>
 
-### 7.2 首次连接页 `FirstConnectionScreen`
+#### 7.3.2 电机波形卡 ControllerMotorWaveformCard
 
-`FirstConnectionScreen` 是没有本地活动设备绑定时的首次连接 UI。`ControllerEntryScreen` 先订阅 `activeDeviceBindingProvider`：值为 `null` 时构造本组件；存在绑定时才构造 `ControllerScreen`。入口 Provider 处于 loading 或 error 时仅显示加载占位，不能把读取失败错误地展示成首次连接页。
+现有卡片视觉已抽为 `ControllerMotorWaveformCard`，ONE 页面及 MIO 的单电机占位页均直接使用它。它复用的是卡片视觉与无障碍骨架；只有 `ready` 状态才按产品内容传入的数据显示波形槽位、强度控件和设置入口，**不**复用 ONE 的 `WaveformChannel`、双通道状态或 BLE 输出。
+
+**组件职责。** `ControllerMotorWaveformCard` 是单个电机的纯 UI 组件。它接收已准备好的展示模型，渲染标题、说明、波形槽位、卡片内页码、选中态、强度和设置入口，并将用户意图经回调返回父级。它不读取任何 Provider，不持有产品、频道、BLE、Repository、播放器或编辑路由依赖，也不自行决定 MIO 是否可控制。
 
 ```text
-ControllerEntryScreen
-        │
-        ├─ activeDeviceBinding != null ──► ControllerScreen
-        │
-        └─ activeDeviceBinding == null ─► FirstConnectionScreen
-                                             │
-                    ┌────────────────────────┼─────────────────────────┐
-                    ▼                        ▼                         ▼
-              首次连接说明              开始连接设备              前往购买
-                    │                        │                         │
-              打开应用设置                startScan()            外部浏览器
-                                             │
-                                             ▼
-                             搜索动画 / 单设备自动连接 / 多设备选择
-                                             │
-                              ┌──────────────┴──────────────┐
-                              ▼                             ▼
-                           失败 Toast               成功写入 DeviceBinding
-                                                            │
-                                                            ▼
-                                      activeDeviceBindingProvider 失效后
-                                      由入口切换到 ControllerScreen
+父产品内容页
+  ├─ 解析产品与现有业务状态
+  ├─ 构造 MotorWaveformCardViewModel
+  ├─ 传入 UI 回调
+  ▼
+ControllerMotorWaveformCard
+  ├─ 标题 / 说明 / 产品图标或标签
+  ├─ 可选的波形槽位 PageView 与页码
+  ├─ 可选的强度显示与滑杆
+  ├─ 可选的设置入口
+  ├─ 仅回调用户意图
+  ▼
+父产品内容页 / 对应 Application 层
+  └─ 选择、强度、编辑、提示或未来 MIO 动作
 ```
 
-- 初始视图包含“暂无已配对设备，快快添加吧～”、设备连接前检查说明、`controller.first-connection.start` 开始连接按钮、系统设置入口和购买入口；它不读取 `waveformsProvider`、`favoriteSlotsProvider`、初始化结果或远端配置。
-- 点击开始连接调用 `ControllerConnectionFlowController.startScan()`。扫描、待选择设备或已发现设备时，页面从初始内容动画切换为搜索内容；单一设备在发现窗口结束后自动连接，多设备显示 `ControllerDeviceConnectItem` 列表供用户选择。
-- 页面监听连接流的 `isSearching` 驱动搜索动画，并监听新的 `errorMessage` 显示 Toast 后清除该错误。扫描或连接失败不创建绑定，页面回到/停留在首次连接流程；用户可再次发起搜索。
-- 返回时，若仍在扫描或等待设备选择，先调用 `stopScan()`，再离开当前路由。打开蓝牙设置实际调用系统应用设置入口；购买链接在外部应用打开，二者失败仅显示 Toast。
-- 成功连接由连接流写入 `DeviceBinding` 并使 `activeDeviceBindingProvider` 失效；`FirstConnectionScreen` 本身不导航、不写波形库、不发布读取刷新。入口重建后自动显示 `ControllerScreen`，控制器初始化从该时刻才开始。
+<br>
+
+**公开输入。** 实际构造函数可按 Flutter 类型拆分，但必须覆盖下列语义，且只接受展示数据和回调：
+
+| 输入 | 含义与约束 |
+| --- | --- |
+| `cardId` | 必填稳定身份：`one-swing`、`one-vibration`、`mio-vibration`。仅用于 Key、语义和测试定位，不能由文案或 `WaveformChannel` 推导。 |
+| `title`、`description`、`semanticLabel` | 必填的产品专属展示与无障碍文案；MIO 不能沿用 ONE 震动的文案或语义。 |
+| `visualState` | 必填状态：`loading`、`ready`、`disabled`、`unavailable`。状态决定骨架、内容可见性和控件可用性，但不触发数据加载。 |
+| `waveformPages`、`selectedPosition` | `ready` 时可传入固定三页 × 四格模型与选中位置；`disabled` / `unavailable` 时允许为空。卡片不补位、不解析波形 ID。 |
+| `strength`、`strengthEnabled` | 可选的展示强度与控件可用性。缺失时不显示可操作强度控件；不得以 0 冒充“尚无 MIO 强度模型”。 |
+| `showSettings`、`settingsEnabled` | 是否展示及是否允许进入设置。MIO 协议/配置规则未接入时应隐藏或禁用，而不是跳转 ONE 编辑页。 |
+| `onWaveformSelected`、`onStrengthChanged`、`onSettingsTap` | 可选 UI 回调。只有当前状态与能力允许时才触发；回调不携带/不解析 BLE 指令。 |
+
+<br>
+
+**状态和交互**
+
+- `loading`：显示卡片占位，不显示可点击波形、强度或设置操作；不因页面重建丢失父级正在等待的状态。
+- `ready`：显示传入的波形分页、选中态和已授权的强度/设置操作。卡片内横向翻页只改变自己的视觉页；选择波形、修改强度和点击设置仅回调给父级。
+- `disabled`：展示产品已知但当前不可操作的原因和禁用语义；可以显示静态摘要，不能触发任何业务动作。
+- `unavailable`：展示该产品能力尚未接入或数据不可用的说明；MIO 当前阶段使用此状态或 `disabled`，不渲染假的 ONE 波形/强度数据。
+- 仅卡片内部的 `PageController`、当前视觉页和动画可以是 Stateful；这些状态不得写库、不得进入 `ControllerUiState`，也不得跨产品共享。
+
+<br>
+
+**无障碍与测试标识。** 根节点语义为 `controller.motor-card.<cardId>`；波形项为 `controller.waveform.<cardId>.item.<page>.<index>`，强度为 `controller.motor-card.<cardId>.strength`，设置入口为 `controller.motor-card.<cardId>.settings`。`disabled` / `unavailable` 必须暴露相应不可用语义和说明，不能仅通过降低透明度表达。Widget 测试应按这些稳定标识验证 ONE 两卡、MIO 单卡、禁用态和回调转发。
+
+<br>
+
+**明确不负责。** 此组件不得：读取 `connectedControllerProductsProvider` 或任一波形 Provider；将 `cardId` 反向转换为 `WaveformChannel`；调用 `ControllerStateNotifier`、`WaveformPlayerService`、BLE、Repository 或导航；决定产品页面数量；在 MIO 未接入时复用 ONE 的编辑入口或控制回调。
+
+```text
+产品内容（产品专属）
+  ├─ OMAO-ONE
+  │   ├─ ControllerMotorWaveformCard(one-swing)
+  │   └─ ControllerMotorWaveformCard(one-vibration)
+  │
+  └─ OMAO-MIO
+      └─ ControllerMotorWaveformCard(mio-vibration)
+```
+
+卡片的输入应收敛为纯展示/回调模型（名称可随实现调整），而不是直接传入 `WaveformChannel`：
+
+```text
+MotorWaveformCardViewModel
+  cardId             稳定页面身份：one-swing / one-vibration / mio-vibration
+  title/description  产品专属文案
+  semanticLabel      产品专属无障碍语义
+  visualState        loading / ready / disabled / unavailable
+  waveformPages      可选的三页 × 四格展示数据
+  selectedPosition   可选的当前选中位置
+  strength           可选的展示强度
+  actions            onWaveformSelected / onStrengthChanged / onSettingsTap
+```
+
+- 卡片可继续在内部持有仅用于视觉翻页的 `PageController`，但不得把该页码、选中态或强度写回业务层；所有动作仍经回调由产品内容页解释。
+- `cardId` 必须由产品页显式传入，不能由标题或 `WaveformChannel` 推导。语义 Key 随 `cardId` 生成，例如 `controller.waveform.mio-vibration.item.<page>.<index>`，避免 MIO 与 ONE 震动发生无障碍和测试定位冲突。
+- ONE 产品内容把既有 `ControllerPresetCandidates`、`ControllerUiState`、`ControllerStateNotifier` 和编辑路由适配成两份卡片模型；现有波形选择、强度、设置入口和 BLE 行为保持原样。
+- MIO 产品内容仅提供 MIO 自己的卡片模型。协议、波形库和交互规则尚未接入时，模型必须为 `disabled` 或 `unavailable`，且动作回调为空；不得临时把 MIO 映射为 `WaveformChannel.vibration` 或调用 ONE 的编辑、强度、播放器、BLE 输出链路。
+- 硬编码 `swing|vibration` 的语义标识、按频道推断标题/动作、以及“必有双频道候选与强度”的输入假设已移除。ONE 页面已经显式传入 `one-swing` / `one-vibration`；最终仅由 `ControllerMotorWaveformCard` 维护卡片布局，避免两套 UI 分叉。
+
+<br>
+<br>
+
+#### 7.3.3 产品内容容器 `ControllerProductPage` 及 `SingleChildScrollView`
+
+`ControllerProductPage` 是 `PageView` 的单个产品容器。它直接持有产品自己的 `SingleChildScrollView`，并在其中依次渲染：
+1. ONE 专属 ControllerDeviceStatusCard
+2. 摇摆卡
+3. 震动卡
+4. Android 后台控制卡（仅 Android）
+
+ONE 滚动容器使用稳定的 PageStorageKey('controller.product.one.scroll')，多产品分页保留独立滚动位置记忆。滚动容器是产品页面的一部分，不属于 `ControllerScreen` 的固定视觉层。它的固定结构为：
+
+```text
+产品内容(product)
+  └─ SingleChildScrollView（该产品独立 controller / PageStorageKey）
+      └─ Column
+          ├─ 产品专属 ControllerDeviceStatusCard
+          ├─ 间距
+          ├─ ControllerMotorWaveformCard × 产品电机数
+          └─ 产品专属的可选附加卡片
+```
+
+- 状态卡必须置于同一滚动容器的首项，使其与该产品的波形卡一起上下滚动；不能作为 `ControllerScreen` 中固定的兄弟节点。
+- `PageView` 的每个产品页各自创建滚动容器并使用稳定 `PageStorageKey`（例如 `controller.product.one.scroll`、`controller.product.mio.scroll`）。横向切到另一产品再切回时，应保留原产品的纵向位置，不能共享或重置为另一页的位置。
+- 纵向滚动通知、渐变遮罩或吸顶等视觉效果只能消费当前产品页自己的滚动位置；不得回写 `ControllerUiState`、产品历史或 BLE 状态。
+- 内容超出视口时由该容器负责滚动；内容不足一屏时仍保留相同的顶部顺序和内边距。产品页不得嵌套第二个可滚动主视图，避免与横向 `PageView` 的手势竞争。
+
+ONE 与 MIO 都由同一个 `ControllerProductPage(product: ...)` 类创建，但每个实例在内部按产品选择不同的 `PageStorageKey`、状态卡和卡片列表。MIO 只创建单张固定为 `unavailable` 的 `mio-vibration` 卡，因此不具备 ONE 的候选波形、频道、强度、编辑路由或 BLE 回调。设计资源尚未交付时，允许其使用通用卡片的既有震动图标维持布局，但不得将该图标登记为 MIO 专属资源。
+
+Widget 测试以 `controller.screen.internal-app-bar-keeps-background-fullscreen` 验证统一完整页面的背景与 AppBar，以 `controller.screen.renders-single-product-page` 和 `controller.screen.orders-and-pages-products` 验证分页结构及顺序；产品页的波形、强度、编辑、断连和滚动行为由 `controller_product_page_test.dart` 的既有回归覆盖。测试不得通过 Widget 层级或像素位置推断产品业务。
 
 <br>
 <br>
@@ -4181,7 +4378,6 @@ CustomWaveformEditorState
 
 ## 8. Resonance 预设接入迁移
 
-<<<<<<< Updated upstream
 ### 8.1 已完成的读取与选择链路
 
 播放器的“使用预设”并没有独立的 resonance 波形库；它应始终展示并播放当前用户库中**已提交的常用槽位**。摇摆、震动候选都来自 `favorite_slots`，再按 `waveformId` 关联到 `waveforms`；官方与 custom 只要位于常用槽位中，均可作为预设。
@@ -4262,7 +4458,7 @@ WaveformConfigSyncCoordinator.startForActiveSession()
        │
        ├─ 拉取、解码、校验并比较远端频道快照
        ├─ 不一致：仅持久化 remote pending，并通知控制器页
-       ├─ 用户在 ControllerScreen 选择“保留本地 / 使用云端”
+       ├─ 用户在 ControllerProductPage 选择“保留本地 / 使用云端”
        └─ 事务应用或上传后发布读取刷新
                          │
                          ▼
@@ -4270,7 +4466,7 @@ controllerPresetCandidatesProvider 自动得到新的已提交候选
 ```
 
 - `PlayerBottomDevicePanel` 打开选择器时只读取候选 Provider：首次打开可因此触发并等待控制器初始化；加载时显示加载态或禁用“完成”，初始化/读取失败时显示重试或不可用状态；不得把 `valueOrNull ?? []` 伪装成“当前没有预设”。
-- 远端 pending 的确认弹窗只由 `ControllerScreen` 的展示门控提供；播放器不重复展示、不隐式接受、不隐式覆盖本地槽位。
+- 远端 pending 的确认弹窗只由 `ControllerProductPage` 的展示门控提供；播放器不重复展示、不隐式接受、不隐式覆盖本地槽位。
 - 用户正在播放器选择预设时若远端应用、初始化修复、重置或本地编辑已提交，候选 Provider 刷新。弹窗应保留仍有效的临时选择；临时选择已失效则清空该频道选择并要求重新选择，不能把失效 `Waveform` 交给 `ControllerStateNotifier`。
 - 已处于实际输出的波形被已提交配置移除时，`ControllerStateNotifier` 通过同一候选刷新回退/清零并调用 `WaveformPlayerService.update()`；波形编辑的 `WaveformPlaybackRegistry` 保护仍以真实输出为准，不由弹窗选择状态推断。
 

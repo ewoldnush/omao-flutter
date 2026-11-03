@@ -6,7 +6,7 @@ import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../controller_assets.dart';
 
-/// ControllerScreen 底部后台控制开关卡片，布局参考 view_sync.xml。
+/// ControllerProductPage 底部后台控制开关卡片，布局参考 view_sync.xml。
 class ControllerBackgroundControlCard extends ConsumerWidget {
   const ControllerBackgroundControlCard({
     required this.isSwitchOn,

@@ -5,7 +5,7 @@ import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 
 /// Controller 模块页面统一背景（ColoredBox + 顶部渐变 + radial 光晕）。
-/// 色值随 [appAppearanceProvider] 切换，供 ControllerScreen / FirstConnectionScreen 等复用。
+/// 色值随 [appAppearanceProvider] 切换，供 ControllerProductPage / FirstConnectionScreen 等复用。
 class ControllerPageBackground extends ConsumerWidget {
   const ControllerPageBackground({super.key});
 

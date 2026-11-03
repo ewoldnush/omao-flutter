@@ -16,7 +16,7 @@ import '../../domain/models/background_control_strength.dart';
 import 'controller_connection_flow.dart';
 import 'controller_providers.dart';
 
-/// 控制页底部悬浮开关状态。仅在 ControllerScreen 存活期间有意义。
+/// 控制页底部悬浮开关状态。仅在 ControllerProductPage 存活期间有意义。
 class BackgroundDeviceControlUiState {
   const BackgroundDeviceControlUiState({
     this.isSwitchOn = false,

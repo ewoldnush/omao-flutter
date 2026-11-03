@@ -1,4 +1,4 @@
-/// 后台悬浮控制强度档位，与 ControllerScreen 的 0/33/66/100 对齐。
+/// 后台悬浮控制强度档位，与 ControllerProductPage 的 0/33/66/100 对齐。
 enum BackgroundStrengthLevel {
   off,
   weak,

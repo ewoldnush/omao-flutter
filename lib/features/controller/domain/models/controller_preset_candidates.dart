@@ -23,7 +23,7 @@ class ControllerPresetCandidates {
   }) : swingSlots = List.unmodifiable(swingSlots),
        vibrationSlots = List.unmodifiable(vibrationSlots);
 
-  /// Ordered resolved slots for layout-aware consumers such as ControllerScreen.
+  /// Ordered resolved slots for layout-aware consumers such as ControllerProductPage.
   final List<ResolvedFavoriteSlotPreset> swingSlots;
   final List<ResolvedFavoriteSlotPreset> vibrationSlots;
 

@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 
-/// Decides whether ControllerScreen may present the remote-config dialog.
+/// Decides whether ControllerProductPage may present the remote-config dialog.
 ///
 /// Pending data is deliberately kept outside this gate. A blocked presentation
 /// must be retried after the blocking condition clears, never discarded.

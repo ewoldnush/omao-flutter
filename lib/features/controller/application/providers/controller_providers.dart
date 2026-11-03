@@ -82,7 +82,7 @@ final networkAvailabilityServiceProvider = Provider<NetworkAvailabilityService>(
 );
 
 /// Monotonically changes after remote configuration state is persisted.
-/// ControllerScreen uses it to consume a background result that arrives after
+/// ControllerProductPage uses it to consume a background result that arrives after
 /// the screen has already been displayed.
 final waveformConfigSyncVersionProvider = StateProvider<int>((ref) => 0);
 
