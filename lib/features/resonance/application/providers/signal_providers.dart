@@ -42,6 +42,22 @@ final requestedSignalModeProvider = Provider<SignalMode>((ref) {
   return ref.read(signalModeNotifierProvider.notifier).requestedMode;
 });
 
+/// The currently usable Registry Entry for the legacy single-control surface.
+/// Multi-device selection will override this product choice without exposing a
+/// Manager to signal-mode consumers.
+final activeSignalDeviceConnectionProvider = Provider<BleManagedConnection?>((
+  ref,
+) {
+  for (final connection
+      in ref.watch(bleConnectionRegistryProvider).connectionsSnapshot) {
+    if (connection.state == BleConnectionState.ready &&
+        connection.isOutputAvailable) {
+      return connection;
+    }
+  }
+  return null;
+});
+
 @Riverpod(keepAlive: true)
 SignalSyncService signalSyncService(Ref ref) {
   final arbitrator = ref.watch(bleSignalArbitratorProvider);
@@ -426,16 +442,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   }
 
   void _registerDeviceControlTarget() {
-    final connectionRegistry = ref.read(bleConnectionRegistryProvider);
-    BleManagedConnection? connection;
-    for (final candidate in connectionRegistry.connectionsSnapshot) {
-      if (candidate.state == BleConnectionState.ready &&
-          candidate.isOutputAvailable) {
-        connection = candidate;
-        break;
-      }
-    }
-    final targetConnection = connection;
+    final targetConnection = ref.read(activeSignalDeviceConnectionProvider);
     if (targetConnection == null || targetConnection.connectionSessionId <= 0) {
       return;
     }
@@ -455,11 +462,10 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       arbitrator: ref.read(bleSignalArbitratorProvider),
       isSessionOutputEnabled: () => _hasActiveSessionLease,
       isDeviceReady: () {
-        final current = connectionRegistry.connectionOf(
-          targetConnection.logicalDeviceId,
-        );
+        final current = ref.read(activeSignalDeviceConnectionProvider);
         return current?.state == BleConnectionState.ready &&
-            current?.isOutputAvailable == true;
+            current?.isOutputAvailable == true &&
+            current?.logicalDeviceId == targetConnection.logicalDeviceId;
       },
     );
     unawaited(_controlStateSubscription?.cancel());
