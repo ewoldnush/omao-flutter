@@ -43,6 +43,24 @@ void main() {
   );
 
   test(
+    'core.bluetooth.connection.profile-session.exposes-confirmed-serial-for-registry-identity',
+    () async {
+      final fixture = _fixture(
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        serialReadValues: <List<int>>['SERIAL-42'.codeUnits],
+      );
+      addTearDown(fixture.manager.dispose);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+
+      expect(fixture.manager.deviceSerialNumber, 'SERIAL-42');
+    },
+  );
+
+  test(
     'core.bluetooth.connection.profile-output.rejects-without-confirmed-session',
     () async {
       final fixture = _fixture();
@@ -750,7 +768,6 @@ _Fixture _fixture({
     profiles: <BleDeviceProfile>[profile],
     isSessionGenerationActive: isSessionGenerationActive,
     recoveryDelay: recoveryDelay,
-    scanSource: scanSource,
     recoveryCandidateLocator:
         bindRecoveryCandidateLocator
             ? (expected) async {

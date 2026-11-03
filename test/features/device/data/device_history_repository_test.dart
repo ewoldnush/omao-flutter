@@ -18,6 +18,8 @@ void main() {
             {
               'id': '7',
               'device_sn': ' SN-7 ',
+              'logical_device_id': ' omao.one:SN-7 ',
+              'platform_device_id': ' AA:BB ',
               'device_model': ' M1 ',
               'brand': ' OMAO ',
               'first_connection_at': '2026-09-01 10:20:30',
@@ -34,6 +36,8 @@ void main() {
       expect(records, hasLength(1));
       expect(records.single.id, 7);
       expect(records.single.deviceSn, 'SN-7');
+      expect(records.single.logicalDeviceId, 'omao.one:SN-7');
+      expect(records.single.platformDeviceId, 'AA:BB');
       expect(records.single.deviceModel, 'M1');
       expect(records.single.brand, 'OMAO');
       expect(
@@ -95,12 +99,19 @@ void main() {
                 'data': [
                   null,
                   'invalid',
-                  {'id': 2, 'deviceSn': 'SN-2'},
+                  {
+                    'id': 2,
+                    'deviceSn': 'SN-2',
+                    'logical_device_id': 'omao.one:SN-2',
+                    'platform_device_id': 'platform-2',
+                  },
                 ],
               }),
             ),
           ).fetchMyDevices();
       expect(mixed.map((record) => record.deviceSn), ['SN-2']);
+      expect(mixed.single.logicalDeviceId, 'omao.one:SN-2');
+      expect(mixed.single.platformDeviceId, 'platform-2');
     });
   });
 
@@ -138,6 +149,8 @@ void main() {
 
       await _repository(adapter).recordConnection(
         deviceSn: ' SN-9 ',
+        logicalDeviceId: ' omao.one:SN-9 ',
+        platformDeviceId: ' AA:BB:CC:DD:EE:FF ',
         deviceModel: ' M2 ',
         brand: ' OMAO ',
       );
@@ -147,6 +160,8 @@ void main() {
       expect(request.method, 'POST');
       expect(request.path, '/userDevices');
       expect(body['deviceSn'], 'SN-9');
+      expect(body['logicalDeviceId'], 'omao.one:SN-9');
+      expect(body['platformDeviceId'], 'AA:BB:CC:DD:EE:FF');
       expect(body['deviceModel'], 'M2');
       expect(body['brand'], 'OMAO');
       expect(body['connectionCount'], 1);
@@ -164,6 +179,41 @@ void main() {
       await _repository(adapter).recordConnection(deviceSn: '   ');
 
       expect(adapter.requests, isEmpty);
+    });
+
+    test('legacy-contract-omits-new-identity-fields', () async {
+      final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 0}));
+
+      await _repository(adapter).recordConnection(deviceSn: 'legacy-device');
+
+      final body = adapter.requests.single.data as Map<String, dynamic>;
+      expect(body['deviceSn'], 'legacy-device');
+      expect(body, isNot(contains('logicalDeviceId')));
+      expect(body, isNot(contains('platformDeviceId')));
+    });
+
+    test('identity-field-rejection-retries-legacy-contract', () async {
+      var requests = 0;
+      final adapter = RecordingHttpAdapter((_) {
+        requests++;
+        return _jsonResponse({'code': requests == 1 ? 400 : 0});
+      });
+
+      await _repository(adapter).recordConnection(
+        deviceSn: 'SN-9',
+        logicalDeviceId: 'omao.one:SN-9',
+        platformDeviceId: 'AA:BB',
+      );
+
+      expect(adapter.requests, hasLength(2));
+      expect(
+        adapter.requests.first.data as Map<String, dynamic>,
+        containsPair('logicalDeviceId', 'omao.one:SN-9'),
+      );
+      final fallback = adapter.requests.last.data as Map<String, dynamic>;
+      expect(fallback['deviceSn'], 'SN-9');
+      expect(fallback, isNot(contains('logicalDeviceId')));
+      expect(fallback, isNot(contains('platformDeviceId')));
     });
 
     test('failure-is-contained', () async {

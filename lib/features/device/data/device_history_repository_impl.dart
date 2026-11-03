@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
@@ -32,9 +33,9 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
       if (data is! List) return const [];
       return data
           .whereType<Map>()
-          .map((e) => DeviceHistoryRecord.fromJson(
-                Map<String, dynamic>.from(e),
-              ))
+          .map(
+            (e) => DeviceHistoryRecord.fromJson(Map<String, dynamic>.from(e)),
+          )
           .toList(growable: false);
     } catch (e, st) {
       debugPrint('[DeviceHistory] fetchMyDevices failed: $e\n$st');
@@ -52,6 +53,8 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
   @override
   Future<void> recordConnection({
     required String deviceSn,
+    String? logicalDeviceId,
+    String? platformDeviceId,
     String? deviceModel,
     String? brand,
   }) async {
@@ -70,15 +73,52 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
         if (deviceModel != null && deviceModel.trim().isNotEmpty)
           'deviceModel': deviceModel.trim(),
         if (brand != null && brand.trim().isNotEmpty) 'brand': brand.trim(),
+        if (logicalDeviceId != null && logicalDeviceId.trim().isNotEmpty)
+          'logicalDeviceId': logicalDeviceId.trim(),
+        if (platformDeviceId != null && platformDeviceId.trim().isNotEmpty)
+          'platformDeviceId': platformDeviceId.trim(),
       };
-      final json = await _apiClient.post(
-        ApiEndpoints.userDevices,
-        data: body,
-      );
-      final code = json['code'];
-      final numericCode =
-          code is int ? code : int.tryParse('${code ?? ''}'.trim());
-      if (numericCode != 200 && numericCode != 0) {
+      final hasExtendedIdentity =
+          body.containsKey('logicalDeviceId') ||
+          body.containsKey('platformDeviceId');
+      Map<String, dynamic> json;
+      try {
+        json = await _apiClient.post(
+          ApiEndpoints.userDevices,
+          data: Map<String, dynamic>.from(body),
+        );
+      } on DioException catch (error) {
+        final statusCode = error.response?.statusCode;
+        if (!hasExtendedIdentity ||
+            statusCode == null ||
+            statusCode < 400 ||
+            statusCode >= 500) {
+          rethrow;
+        }
+        // Strict older servers can reject unknown JSON fields at HTTP level.
+        // Retry the exact historical request shape in that case as well.
+        body
+          ..remove('logicalDeviceId')
+          ..remove('platformDeviceId');
+        json = await _apiClient.post(
+          ApiEndpoints.userDevices,
+          data: Map<String, dynamic>.from(body),
+        );
+      }
+      if (!_isSuccess(json) && hasExtendedIdentity) {
+        // Older deployments can reject unknown JSON fields. Retry the exact
+        // historical request shape so the additive identity metadata never
+        // prevents the pre-existing device-history behavior.
+        body
+          ..remove('logicalDeviceId')
+          ..remove('platformDeviceId');
+        json = await _apiClient.post(
+          ApiEndpoints.userDevices,
+          data: Map<String, dynamic>.from(body),
+        );
+      }
+      if (!_isSuccess(json)) {
+        final code = json['code'];
         debugPrint(
           '[DeviceHistory] recordConnection failed code=$code '
           'msg=${json['message'] ?? json['msg']}',
@@ -92,5 +132,12 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
     } catch (e, st) {
       debugPrint('[DeviceHistory] recordConnection error: $e\n$st');
     }
+  }
+
+  static bool _isSuccess(Map<String, dynamic> json) {
+    final code = json['code'];
+    final numericCode =
+        code is int ? code : int.tryParse('${code ?? ''}'.trim());
+    return numericCode == 200 || numericCode == 0;
   }
 }

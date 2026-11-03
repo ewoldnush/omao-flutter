@@ -1,4 +1,5 @@
 import 'ble_device_profile.dart';
+import 'ble_gatt_characteristic_key.dart';
 import 'ble_gatt_facts.dart';
 
 /// Advertisement and optional GATT-read facts used for profile resolution.
@@ -11,7 +12,7 @@ class BleDeviceProfileResolutionInput {
     required this.name,
     Map<int, List<int>> manufacturerData = const {},
     Iterable<String> serviceUuids = const [],
-    Map<String, List<int>> characteristicValues = const {},
+    Map<BleGattCharacteristicKey, List<int>> characteristicValues = const {},
   }) : manufacturerData = Map<int, List<int>>.unmodifiable({
          for (final entry in manufacturerData.entries)
            entry.key: List<int>.unmodifiable(entry.value),
@@ -19,15 +20,16 @@ class BleDeviceProfileResolutionInput {
        serviceUuids = Set<String>.unmodifiable(
          serviceUuids.map(_normalizeUuid),
        ),
-       characteristicValues = Map<String, List<int>>.unmodifiable({
-         for (final entry in characteristicValues.entries)
-           _normalizeUuid(entry.key): List<int>.unmodifiable(entry.value),
-       });
+       characteristicValues =
+           Map<BleGattCharacteristicKey, List<int>>.unmodifiable({
+             for (final entry in characteristicValues.entries)
+               entry.key: List<int>.unmodifiable(entry.value),
+           });
 
   final String name;
   final Map<int, List<int>> manufacturerData;
   final Set<String> serviceUuids;
-  final Map<String, List<int>> characteristicValues;
+  final Map<BleGattCharacteristicKey, List<int>> characteristicValues;
 }
 
 /// A resolved profile and the optional services observed for this device.
@@ -97,11 +99,7 @@ class BleDeviceProfileResolver {
   ) {
     return List<BleDeviceProfile>.unmodifiable(
       _profiles.where(
-        (profile) => _matches(
-          profile.configuration.matchRule,
-          input,
-          includeReadExpectations: false,
-        ),
+        (profile) => _matches(profile, input, includeReadExpectations: false),
       ),
     );
   }
@@ -118,7 +116,7 @@ class BleDeviceProfileResolver {
         return false;
       }
       return _matches(
-        rule,
+        profile,
         input,
         includeServices: false,
         includeReadExpectations: false,
@@ -188,18 +186,14 @@ class BleDeviceProfileResolver {
 
   bool validateIdentity(
     BleDeviceProfile profile,
-    Map<String, List<int>> characteristicValues,
+    Map<BleGattCharacteristicKey, List<int>> characteristicValues,
   ) {
-    final values = <String, List<int>>{
-      for (final entry in characteristicValues.entries)
-        _normalizeUuid(entry.key): entry.value,
-    };
     return profile.configuration.matchRule.readExpectations.every((
       expectation,
     ) {
       final value =
-          values[_normalizeUuid(
-            expectation.resolveCharacteristicUuid(profile.configuration),
+          characteristicValues[expectation.resolveCharacteristicKey(
+            profile.configuration,
           )];
       return value != null && _isEqual(value, expectation.expectedValue);
     });
@@ -210,7 +204,7 @@ class BleDeviceProfileResolver {
   BleDeviceProfile? confirmUnique({
     required Iterable<BleDeviceProfile> candidates,
     required BleGattFacts facts,
-    Map<String, List<int>> characteristicValues = const {},
+    Map<BleGattCharacteristicKey, List<int>> characteristicValues = const {},
   }) {
     final matches = candidates.where(
       (profile) =>
@@ -234,7 +228,7 @@ class BleDeviceProfileResolver {
   ) {
     for (final profile in _profiles) {
       final rule = profile.configuration.matchRule;
-      if (!_matches(rule, input)) continue;
+      if (!_matches(profile, input)) continue;
       final available = rule.optionalServiceUuids.where(
         (uuid) => input.serviceUuids.contains(_normalizeUuid(uuid)),
       );
@@ -251,11 +245,12 @@ class BleDeviceProfileResolver {
   }
 
   bool _matches(
-    BleDeviceMatchRule rule,
+    BleDeviceProfile profile,
     BleDeviceProfileResolutionInput input, {
     bool includeReadExpectations = true,
     bool includeServices = true,
   }) {
+    final rule = profile.configuration.matchRule;
     final name = input.name.trim();
     if (rule.namePrefixes.isNotEmpty &&
         !rule.namePrefixes.any(name.startsWith)) {
@@ -285,9 +280,10 @@ class BleDeviceProfileResolver {
 
     return !includeReadExpectations ||
         rule.readExpectations.every((expectation) {
-          final uuid = expectation.characteristicUuid;
-          if (uuid == null) return false;
-          final value = input.characteristicValues[_normalizeUuid(uuid)];
+          final value =
+              input.characteristicValues[expectation.resolveCharacteristicKey(
+                profile.configuration,
+              )];
           return value != null && _isEqual(value, expectation.expectedValue);
         });
   }

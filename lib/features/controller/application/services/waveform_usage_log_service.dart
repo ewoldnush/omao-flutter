@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:intl/intl.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
@@ -15,11 +16,13 @@ class WaveformUsageLogService {
   WaveformUsageLogService({
     required ControllerRepository repository,
     required ApiClient apiClient,
-    required BleConnectionManager bleConnectionManager,
+    BleConnectionManager? bleConnectionManager,
+    BleConnectionRegistry? connectionRegistry,
     SessionLifecycle? sessionLifecycle,
   }) : _repository = repository,
        _apiClient = apiClient,
        _bleConnectionManager = bleConnectionManager,
+       _connectionRegistry = connectionRegistry,
        _sessionLifecycle = sessionLifecycle;
 
   static final DateFormat _timestampFormatter = DateFormat(
@@ -28,7 +31,10 @@ class WaveformUsageLogService {
 
   final ControllerRepository _repository;
   final ApiClient _apiClient;
-  final BleConnectionManager _bleConnectionManager;
+
+  /// Kept only for legacy unit-test migration. Production injects Registry.
+  final BleConnectionManager? _bleConnectionManager;
+  final BleConnectionRegistry? _connectionRegistry;
   final SessionLifecycle? _sessionLifecycle;
 
   Future<void> _operationChain = Future<void>.value();
@@ -269,15 +275,30 @@ class WaveformUsageLogService {
   }
 
   Future<_DeviceContext> _resolveDeviceContext() async {
-    final connectedDevice = _bleConnectionManager.connectedDevice;
+    BleManagedConnection? connection;
+    for (final candidate
+        in _connectionRegistry?.connectionsSnapshot ??
+            const <BleManagedConnection>[]) {
+      if (candidate.state == BleConnectionState.ready) {
+        connection = candidate;
+        break;
+      }
+    }
+    final connectedDevice = _bleConnectionManager?.connectedDevice;
     final activeBinding = await _repository.getActiveDeviceBinding();
     return _DeviceContext(
       deviceModel:
-          connectedDevice?.name.trim().isNotEmpty == true
+          connection?.displayName.trim().isNotEmpty == true
+              ? connection?.displayName
+              : connectedDevice?.name.trim().isNotEmpty == true
               ? connectedDevice?.name
               : activeBinding?.deviceName,
       deviceSerial:
-          connectedDevice?.id.trim().isNotEmpty == true
+          connection?.serialNumber?.trim().isNotEmpty == true
+              ? connection?.serialNumber
+              : connection?.platformDeviceId.trim().isNotEmpty == true
+              ? connection?.platformDeviceId
+              : connectedDevice?.id.trim().isNotEmpty == true
               ? connectedDevice?.id
               : activeBinding?.deviceId,
     );

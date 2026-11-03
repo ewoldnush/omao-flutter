@@ -54,7 +54,7 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
   return WaveformUsageLogService(
     repository: ref.watch(controllerRepositoryProvider),
     apiClient: ref.watch(apiClientProvider),
-    bleConnectionManager: ref.watch(bleConnectionManagerProvider),
+    connectionRegistry: ref.watch(bleConnectionRegistryProvider),
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
   );
 });

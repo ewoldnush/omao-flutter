@@ -73,10 +73,14 @@ void main() {
       expect(
         await database.customSelect('PRAGMA foreign_key_check').get(),
         isEmpty,
-        reason: 'v14 → v15 的完整控制器重建和产品历史建表不得留下孤儿引用',
+        reason: 'v14 起连续升级至当前版本时，控制器重建和产品历史建表不得留下孤儿引用',
       );
       final version = await database.customSelect('PRAGMA user_version').get();
-      expect(version.single.read<int>('user_version'), 15);
+      expect(
+        version.single.read<int>('user_version'),
+        16,
+        reason: '从 v14 打开数据库会依次执行 v15 产品历史迁移和 v16 设备身份迁移',
+      );
     });
   });
 }

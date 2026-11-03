@@ -1,3 +1,4 @@
+import 'ble_gatt_characteristic_key.dart';
 import 'ble_signal_frame_encoder.dart';
 
 /// Describes the GATT endpoint and frame encoder for one BLE device protocol.
@@ -408,14 +409,27 @@ class BleDeviceMatchRule {
 class BleCharacteristicReadExpectation {
   factory BleCharacteristicReadExpectation({
     BleCharacteristicRole? role,
+    String? serviceUuid,
     String? characteristicUuid,
     required List<int> expectedValue,
   }) {
-    if (role == null && characteristicUuid == null) {
-      throw ArgumentError('role or characteristicUuid is required');
+    final hasRole = role != null;
+    final hasExplicitLocation =
+        serviceUuid != null || characteristicUuid != null;
+    if (hasRole == hasExplicitLocation) {
+      throw ArgumentError(
+        'Provide either role or serviceUuid + characteristicUuid',
+      );
+    }
+    if (!hasRole && (serviceUuid == null || characteristicUuid == null)) {
+      throw ArgumentError(
+        'An explicit read expectation requires serviceUuid and '
+        'characteristicUuid',
+      );
     }
     return BleCharacteristicReadExpectation._(
       role: role,
+      serviceUuid: serviceUuid,
       characteristicUuid: characteristicUuid,
       expectedValue: List.unmodifiable(expectedValue),
     );
@@ -423,22 +437,35 @@ class BleCharacteristicReadExpectation {
 
   const BleCharacteristicReadExpectation._({
     required this.role,
+    required this.serviceUuid,
     required this.characteristicUuid,
     required this.expectedValue,
   });
 
   final BleCharacteristicRole? role;
+  final String? serviceUuid;
   final String? characteristicUuid;
   final List<int> expectedValue;
 
-  String resolveCharacteristicUuid(BleDeviceProfileConfig profile) {
-    final uuid = characteristicUuid;
-    if (uuid != null) return uuid;
+  BleGattCharacteristicKey resolveCharacteristicKey(
+    BleDeviceProfileConfig profile,
+  ) {
+    final explicitServiceUuid = serviceUuid;
+    final explicitCharacteristicUuid = characteristicUuid;
+    if (explicitServiceUuid != null && explicitCharacteristicUuid != null) {
+      return BleGattCharacteristicKey(
+        serviceUuid: explicitServiceUuid,
+        characteristicUuid: explicitCharacteristicUuid,
+      );
+    }
     final definition = profile.characteristicFor(role!);
-    if (definition == null) {
+    if (definition == null || definition.serviceUuid == null) {
       throw StateError('Read expectation role is not configured: $role');
     }
-    return definition.characteristicUuid;
+    return BleGattCharacteristicKey(
+      serviceUuid: definition.serviceUuid!,
+      characteristicUuid: definition.characteristicUuid,
+    );
   }
 }
 

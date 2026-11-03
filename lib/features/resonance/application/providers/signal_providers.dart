@@ -6,6 +6,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
@@ -425,13 +426,22 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   }
 
   void _registerDeviceControlTarget() {
-    final manager = ref.read(bleConnectionManagerProvider);
-    final device = manager.connectedDevice;
-    final connectionSessionId = manager.connectionSessionId;
-    if (device == null || connectionSessionId <= 0) return;
+    final connectionRegistry = ref.read(bleConnectionRegistryProvider);
+    BleManagedConnection? connection;
+    for (final candidate in connectionRegistry.connectionsSnapshot) {
+      if (candidate.state == BleConnectionState.ready &&
+          candidate.isOutputAvailable) {
+        connection = candidate;
+        break;
+      }
+    }
+    final targetConnection = connection;
+    if (targetConnection == null || targetConnection.connectionSessionId <= 0) {
+      return;
+    }
     final target = DeviceSignalControlTarget(
-      platformDeviceId: device.id,
-      connectionSessionId: connectionSessionId,
+      platformDeviceId: targetConnection.platformDeviceId,
+      connectionSessionId: targetConnection.connectionSessionId,
     );
     final previousTarget = _controlTarget;
     if (previousTarget?.key == target.key) return;
@@ -444,7 +454,13 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       coordinator: ref.read(signalControlCoordinatorProvider),
       arbitrator: ref.read(bleSignalArbitratorProvider),
       isSessionOutputEnabled: () => _hasActiveSessionLease,
-      isDeviceReady: () => ref.read(bleConnectionManagerProvider).isConnected,
+      isDeviceReady: () {
+        final current = connectionRegistry.connectionOf(
+          targetConnection.logicalDeviceId,
+        );
+        return current?.state == BleConnectionState.ready &&
+            current?.isOutputAvailable == true;
+      },
     );
     unawaited(_controlStateSubscription?.cancel());
     _controlTarget = target;

@@ -19,7 +19,8 @@ void main() {
     });
     final participant = BleSessionParticipant(
       signalArbitrator: arbitrator,
-      connectionManager: manager,
+      stopDiscovery: manager.stopDiscovery,
+      disconnectAll: (reason) => manager.requestDisconnect(reason: reason),
     );
     final lifecycle = SessionLifecycle();
     addTearDown(lifecycle.dispose);
@@ -44,7 +45,8 @@ void main() {
     });
     final participant = BleSessionParticipant(
       signalArbitrator: arbitrator,
-      connectionManager: manager,
+      stopDiscovery: manager.stopDiscovery,
+      disconnectAll: (reason) => manager.requestDisconnect(reason: reason),
     );
     final lifecycle = SessionLifecycle();
     addTearDown(lifecycle.dispose);
@@ -71,7 +73,8 @@ void main() {
     });
     final participant = BleSessionParticipant(
       signalArbitrator: arbitrator,
-      connectionManager: manager,
+      stopDiscovery: manager.stopDiscovery,
+      disconnectAll: (reason) => manager.requestDisconnect(reason: reason),
     );
     final lifecycle = SessionLifecycle();
     addTearDown(lifecycle.dispose);
@@ -105,7 +108,6 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   final List<String> events = [];
   bool stopDiscoveryError = false;
 
-  @override
   Future<void> stopDiscovery() async {
     events.add('scanStopped');
     if (stopDiscoveryError) throw StateError('scan stop failed');

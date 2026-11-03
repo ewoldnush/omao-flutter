@@ -212,7 +212,5 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   }
 
   @override
-  void dispose() {
-    _states.close();
-  }
+  Future<void> dispose() => _states.close();
 }

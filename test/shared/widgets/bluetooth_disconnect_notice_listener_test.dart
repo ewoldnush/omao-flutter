@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/platform/unity_surface_visibility.dart';
 import 'package:omao_app/core/router/app_router.dart';
 import 'package:omao_app/shared/widgets/bluetooth_disconnect_notice_listener.dart';
@@ -12,12 +13,12 @@ void main() {
   testWidgets('core.bluetooth.disconnect-notice.shows-on-flutter-surfaces', (
     tester,
   ) async {
-    final manager = _NoticeBleConnectionManager();
-    addTearDown(manager.dispose);
+    final connections = _NoticeConnections();
+    addTearDown(connections.dispose);
 
-    await _pumpListener(tester, manager: manager, unityVisible: false);
-    manager.emit(BleConnectionState.ready);
-    manager.emit(BleConnectionState.disconnected);
+    await _pumpListener(tester, connections: connections, unityVisible: false);
+    connections.emit(BleConnectionState.ready);
+    connections.emit(BleConnectionState.disconnected);
     await tester.pump();
 
     expect(find.text('蓝牙已断开'), findsOneWidget);
@@ -28,12 +29,12 @@ void main() {
   testWidgets(
     'core.bluetooth.disconnect-notice.suppresses-while-unity-visible',
     (tester) async {
-      final manager = _NoticeBleConnectionManager();
-      addTearDown(manager.dispose);
+      final connections = _NoticeConnections();
+      addTearDown(connections.dispose);
 
-      await _pumpListener(tester, manager: manager, unityVisible: true);
-      manager.emit(BleConnectionState.ready);
-      manager.emit(BleConnectionState.disconnected);
+      await _pumpListener(tester, connections: connections, unityVisible: true);
+      connections.emit(BleConnectionState.ready);
+      connections.emit(BleConnectionState.disconnected);
       await tester.pump();
 
       expect(find.text('蓝牙已断开'), findsNothing);
@@ -43,13 +44,15 @@ void main() {
 
 Future<void> _pumpListener(
   WidgetTester tester, {
-  required _NoticeBleConnectionManager manager,
+  required _NoticeConnections connections,
   required bool unityVisible,
 }) {
   return tester.pumpWidget(
     ProviderScope(
       overrides: [
-        bleConnectionManagerProvider.overrideWithValue(manager),
+        bleManagedConnectionsStreamProvider.overrideWithValue(
+          connections.stream,
+        ),
         unitySurfaceVisibleProvider.overrideWith((ref) => unityVisible),
       ],
       child: MaterialApp(
@@ -62,25 +65,29 @@ Future<void> _pumpListener(
   );
 }
 
-class _NoticeBleConnectionManager extends BleConnectionManager {
-  _NoticeBleConnectionManager();
+class _NoticeConnections {
+  final _controller = StreamController<List<BleManagedConnection>>.broadcast();
 
-  final _states = StreamController<BleConnectionState>.broadcast();
-  BleConnectionState _state = BleConnectionState.disconnected;
+  Stream<List<BleManagedConnection>> get stream => _controller.stream;
 
-  @override
-  BleConnectionState get connectionState => _state;
+  void emit(BleConnectionState state) => _controller.add(<BleManagedConnection>[
+    BleManagedConnection(
+      logicalDeviceId: 'logical-device',
+      platformDeviceId: 'platform-device',
+      identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+      connectionSessionId: 1,
+      state: state,
+      displayName: 'Test device',
+      isOutputAvailable: state == BleConnectionState.ready,
+      deviceInfo: const <String, dynamic>{},
+      serialNumber: null,
+      connectionRecord: BleConnectionRecordContext(
+        profileId: 'test-profile',
+        connectionSessionId: 1,
+        connectedAt: DateTime(2026),
+      ),
+    ),
+  ]);
 
-  @override
-  Stream<BleConnectionState> get connectionStateStream => _states.stream;
-
-  void emit(BleConnectionState state) {
-    _state = state;
-    _states.add(state);
-  }
-
-  @override
-  Future<void> dispose() async {
-    await _states.close();
-  }
+  Future<void> dispose() => _controller.close();
 }

@@ -825,8 +825,8 @@ class _FakeBleConnectionManager extends BleConnectionManager {
   }
 
   @override
-  void dispose() {
-    _states.close();
-    super.dispose();
+  Future<void> dispose() async {
+    await _states.close();
+    await super.dispose();
   }
 }
