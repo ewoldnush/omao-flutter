@@ -10,14 +10,10 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/app_storage.dart';
 import '../../../../core/storage/user_storage_service.dart';
-import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_task_progress_dialog.dart';
 import '../../../../shared/widgets/omao_primary_button.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
-import '../../../../core/theme/appearance/app_appearance_provider.dart';
-import '../../../../core/theme/appearance/appearance_scope.dart';
-import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
@@ -36,8 +32,9 @@ import '../widgets/android_overlay_permission_sheet.dart';
 import '../widgets/controller_background_control_card.dart';
 import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_device_status_card.dart';
-import '../widgets/controller_page_background.dart';
 import '../widgets/controller_motor_waveform_card.dart';
+import '../widgets/controller_page_shell.dart';
+import '../widgets/controller_one_product_content.dart';
 
 class ControllerScreen extends ConsumerStatefulWidget {
   const ControllerScreen({super.key});
@@ -398,125 +395,143 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
   Widget build(BuildContext context) {
     final connectionFlow = ref.watch(controllerConnectionFlowProvider);
     ref.watch(backgroundDeviceControlProvider);
-    // Phase 1 示例：监听全局外观模式，解析 Controller Token。
-    final appearanceMode = ref.watch(appAppearanceProvider);
-    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
-
-    return AppearanceScope.controller(
-      mode: appearanceMode,
-      tokens: controllerTokens,
-      child: Scaffold(
-        extendBodyBehindAppBar: true,
-        body: Stack(
-          children: [
-            const ControllerPageBackground(),
-            SafeArea(
-              child: Column(
-                children: [
-                  OmaoAppBar(
-                    primary: false,
-                    title: '控制',
-                    backStyle: OmaoBackStyle.white,
-                    foregroundColor: Colors.white,
-                    titleTextStyle: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    onBack: () => Navigator.of(context).maybePop(),
-                    semanticsIdentifier: 'controller.screen.back',
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-                    child: ControllerDeviceStatusCard(
-                      deviceName: connectionFlow.deviceName,
-                      batteryLevel: connectionFlow.batteryLevel,
-                      connectionStatus: connectionFlow.connectionStatus,
-                      onConnectionTap:
-                          () => _handleConnectionTap(connectionFlow),
-                      onEditTap: () {},
-                    ),
-                  ),
-                  Expanded(
-                    child: _buildWaveformContent(connectionFlow.isConnected),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    return ControllerPageShell(content: _buildWaveformContent(connectionFlow));
   }
 
-  Widget _buildWaveformContent(bool isConnected) {
+  Widget _buildWaveformContent(ControllerConnectionFlowState connectionFlow) {
     final initialization = ref.watch(controllerCatalogInitializationProvider);
     return initialization.when(
-      loading: () => const Center(),
-      error: (_, __) => _buildStorageRecoveryFailure(),
+      loading: () => _buildOneProductFallback(connectionFlow, const Center()),
+      error:
+          (_, __) => _buildOneProductFallback(
+            connectionFlow,
+            _buildStorageRecoveryFailure(),
+          ),
       data:
           (result) => _buildInitializedWaveformContent(
             result: result,
-            isConnected: isConnected,
+            connectionFlow: connectionFlow,
           ),
     );
   }
 
   Widget _buildInitializedWaveformContent({
     required ControllerCatalogInitializationResult result,
-    required bool isConnected,
+    required ControllerConnectionFlowState connectionFlow,
   }) {
     if (result is ControllerCatalogInitializationSucceeded ||
         result is ControllerCatalogInitializationFailed &&
             result.code ==
                 ControllerCatalogInitializationFailureCode
                     .readRefreshPublicationFailed) {
-      return _buildWaveformReadContent(isConnected);
+      return _buildWaveformReadContent(connectionFlow);
     }
     if (result is ControllerCatalogInitializationStale) {
-      return const Center();
+      return _buildOneProductFallback(connectionFlow, const Center());
     }
     final failure = result as ControllerCatalogInitializationFailed;
     return switch (const ControllerCatalogInitializationRecoveryPolicy()
         .actionFor(failure)) {
       ControllerCatalogInitializationRecoveryAction.retryOnly =>
-        _buildWaveformLoadFailure(
-          message: '控制器官方目录暂不可用',
-          retryLabel: '重试',
-          onRetry: _retryCatalogInitialization,
+        _buildOneProductFallback(
+          connectionFlow,
+          _buildWaveformLoadFailure(
+            message: '控制器官方目录暂不可用',
+            retryLabel: '重试',
+            onRetry: _retryCatalogInitialization,
+          ),
         ),
       ControllerCatalogInitializationRecoveryAction.retryAndReset =>
-        _buildWaveformLoadFailure(
-          message: '控制器配置修复失败',
-          retryLabel: '重试',
-          onRetry: _retryCatalogInitialization,
-          showReset: _hasRetriedConfigurationRepair,
+        _buildOneProductFallback(
+          connectionFlow,
+          _buildWaveformLoadFailure(
+            message: '控制器配置修复失败',
+            retryLabel: '重试',
+            onRetry: _retryCatalogInitialization,
+            showReset: _hasRetriedConfigurationRepair,
+          ),
         ),
       ControllerCatalogInitializationRecoveryAction.storageRecovery =>
-        _buildStorageRecoveryFailure(),
+        _buildOneProductFallback(
+          connectionFlow,
+          _buildStorageRecoveryFailure(),
+        ),
       ControllerCatalogInitializationRecoveryAction.none ||
-      ControllerCatalogInitializationRecoveryAction
-          .refreshReadsOnly => const Center(),
+      ControllerCatalogInitializationRecoveryAction.refreshReadsOnly =>
+        _buildOneProductFallback(connectionFlow, const Center()),
     };
   }
 
-  Widget _buildWaveformReadContent(bool isConnected) {
+  Widget _buildWaveformReadContent(
+    ControllerConnectionFlowState connectionFlow,
+  ) {
     final uiState = ref.watch(controllerStateNotifierProvider);
     final candidatesAsync = ref.watch(controllerPresetCandidatesProvider);
     return candidatesAsync.when(
       data: (candidates) {
         _clearWaveformReadFailureRecoveryAfterSuccess();
-        return _buildControlContent(candidates, uiState, isConnected);
+        return ControllerOneProductContent(
+          candidates: candidates,
+          uiState: uiState,
+          isConnected: connectionFlow.isConnected,
+          deviceName: connectionFlow.deviceName,
+          batteryLevel: connectionFlow.batteryLevel,
+          connectionStatus: connectionFlow.connectionStatus,
+          onConnectionTap: () => _handleConnectionTap(connectionFlow),
+          showTopGradient: _showTopGradient,
+          onContentScroll: _handleContentScroll,
+          onWaveformSelected: (channel, pageIndex, itemIndex, presets) {
+            _selectWaveform(
+              channel: channel,
+              pageIndex: pageIndex,
+              itemIndex: itemIndex,
+              presets: presets,
+            );
+          },
+          onSwingIntensityChanged: _setPresetSwingIntensity,
+          onVibrationIntensityChanged: _setPresetVibrationIntensity,
+          onConnectRequired: _showConnectRequiredToast,
+          onStoryControlLocked: _showStoryControlLockedToast,
+          onBackgroundControlSwitchTap:
+              (isConnected, isSwitchOn) => _handleBackgroundControlSwitchTap(
+                isConnected: isConnected,
+                isSwitchOn: isSwitchOn,
+              ),
+        );
       },
-      loading: () => const Center(),
+      loading: () => _buildOneProductFallback(connectionFlow, const Center()),
       error:
-          (error, _) => _buildWaveformLoadFailure(
-            onRetry: _retryWaveformReads,
-            retryLabel: '重新加载',
-            showReset: _hasRetriedWaveformRead,
+          (error, _) => _buildOneProductFallback(
+            connectionFlow,
+            _buildWaveformLoadFailure(
+              onRetry: _retryWaveformReads,
+              retryLabel: '重新加载',
+              showReset: _hasRetriedWaveformRead,
+            ),
           ),
     );
   }
+
+  Widget _buildOneProductFallback(
+    ControllerConnectionFlowState connectionFlow,
+    Widget content,
+  ) => SingleChildScrollView(
+    key: const PageStorageKey('controller.product.one.scroll'),
+    padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+    child: Column(
+      children: [
+        ControllerDeviceStatusCard(
+          deviceName: connectionFlow.deviceName,
+          batteryLevel: connectionFlow.batteryLevel,
+          connectionStatus: connectionFlow.connectionStatus,
+          onConnectionTap: () => _handleConnectionTap(connectionFlow),
+          onEditTap: () {},
+        ),
+        const SizedBox(height: 12),
+        content,
+      ],
+    ),
+  );
 
   /// A first transient DAO/read failure is retried without interruption. If
   /// the explicit retry also fails, offer the same user-confirmed, scoped
@@ -706,6 +721,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     );
   }
 
+  // Kept temporarily while the split is reviewed against existing history;
+  // ControllerOneProductContent is the active ONE product-content path.
+  // ignore: unused_element
   Widget _buildControlContent(
     ControllerPresetCandidates candidates,
     ControllerUiState uiState,
@@ -1040,6 +1058,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     notifier.selectVibrationWaveform(selectedPreset.waveform);
   }
 
+  // ignore: unused_element
   List<List<ControllerWaveformItemData>> _buildWaveformPages(
     List<ResolvedFavoriteSlotPreset> presets,
   ) {
@@ -1062,6 +1081,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     });
   }
 
+  // ignore: unused_element
   _WaveformSelection _resolveSelection({
     required Waveform? selectedWaveform,
     required List<ResolvedFavoriteSlotPreset> presets,
@@ -1082,6 +1102,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen>
     return const _WaveformSelection(pageIndex: 0, itemIndex: 0);
   }
 
+  // ignore: unused_element
   int _strengthIndexFromValue(int value) {
     if (value <= 0) {
       return 0;

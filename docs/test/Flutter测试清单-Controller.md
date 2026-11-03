@@ -998,6 +998,14 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.motor-waveform-card.disabled-prevents-strength-change` | 通用卡片处于 disabled 状态时强度控件必须禁用，用户操作不得触发回调。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.disabled-prevents-settings-navigation` | 设置入口显式禁用时必须暴露不可用语义，点击不得进入配置页或触发父页面回调。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.parent-selection-updates-visible-page` | 父页面更新选中页后，通用卡片必须切换可见波形页并同步对应分页语义的选中状态。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.renders-shared-layout-and-content` | 页面壳共享背景与导航栏，并将产品内容保持在公共顶部区域下方；设备状态卡属于产品内容。 | Widget | ✅ | `test/features/controller/presentation/controller_page_shell_test.dart` |
+| `controller.page-shell.forwards-navigation-intent` | 页面壳只转发顶部导航意图；调用方可替换标题和返回语义标识而不影响公共布局，连接意图属于产品页状态卡。 | 同上 | ✅ | 同上 |
+| `controller.one-content.renders-two-motor-cards` | ONE 产品内容以独立 `PageStorageKey` 的纵向滚动容器组合 ONE 状态卡、摇摆与震动两张具有稳定语义身份的电机卡片。 | Widget | ✅ | `test/features/controller/presentation/controller_one_product_content_test.dart` |
+| `controller.one-content.forwards-channel-specific-selection` | 点击 ONE 的两张卡片时，产品内容必须以对应频道及槽位位置回调给父页面，不能混用摇摆和震动。 | 同上 | ✅ | 同上 |
+| `controller.one-content.maps-strength-per-channel` | ONE 的摇摆与震动强度滑杆必须分别将档位映射为对应频道的业务强度值，最高档为 100。 | 同上 | ✅ | 同上 |
+| `controller.one-content.disconnected-forwards-disabled-intent` | 设备未连接时，ONE 内容不应修改强度；用户操作禁用滑杆只向父页面转发“需连接设备”意图。 | 同上 | ✅ | 同上 |
+| `controller.one-content.forwards-status-card-connection-intent` | ONE 状态卡的连接操作必须原样回调给页面级连接流程，产品内容不得自行扫描或断开。 | 同上 | ✅ | 同上 |
+| `controller.one-content.reports-own-scroll-position` | ONE 产品内容滚动时只向父页面报告本页纵向位置，用于本产品的渐变等视觉效果。 | 同上 | ✅ | 同上 |
 
 <br>
 
