@@ -127,18 +127,18 @@ void main() {
     });
 
     test(
-      'v15-to-v16-retains-legacy-device-binding-and-adds-identities',
+      'v14-to-v15-retains-legacy-device-binding-and-adds-identities',
       () async {
         configureSqliteForTests();
         final resources = TestResources();
         addTearDown(resources.dispose);
         final directory = await resources.temporaryDirectory(
-          'omao-v15-device-',
+          'omao-v14-device-',
         );
         final databaseFile = File('${directory.path}/app.db');
         final legacy = sqlite3.open(databaseFile.path);
         try {
-          legacy.execute('PRAGMA user_version = 15');
+          legacy.execute('PRAGMA user_version = 14');
           _createLegacyDeviceBindingsTable(legacy);
           legacy.execute(
             'INSERT INTO device_bindings (device_id, device_name, bound_at, is_active) '
@@ -158,23 +158,23 @@ void main() {
         expect(binding?.logicalDeviceId, isNull);
         expect(binding?.platformDeviceId, isNull);
         expect(binding?.serialNumber, isNull);
-        expect(await _schemaVersion(databaseFile), 16);
+        expect(await _schemaVersion(databaseFile), 15);
       },
     );
 
     test(
-      'v15-to-v16-creates-device-bindings-when-legacy-table-is-missing',
+      'v14-to-v15-creates-device-bindings-when-legacy-table-is-missing',
       () async {
         configureSqliteForTests();
         final resources = TestResources();
         addTearDown(resources.dispose);
         final directory = await resources.temporaryDirectory(
-          'omao-v15-missing-device-binding-',
+          'omao-v14-missing-device-binding-',
         );
         final databaseFile = File('${directory.path}/app.db');
         final legacy = sqlite3.open(databaseFile.path);
         try {
-          legacy.execute('PRAGMA user_version = 15');
+          legacy.execute('PRAGMA user_version = 14');
         } finally {
           legacy.dispose();
         }
@@ -197,14 +197,14 @@ void main() {
             'serial_number',
           ]),
         );
-        expect(await _schemaVersion(databaseFile), 16);
+        expect(await _schemaVersion(databaseFile), 15);
       },
     );
   });
 
   group('core.database.migration', () {
     for (final version in Iterable<int>.generate(7, (index) => index + 1)) {
-      test('v$version-to-v14.initializes-controller-cards', () async {
+      test('v$version-to-v15.initializes-controller-cards', () async {
         final fixture = await _createLegacyV1ToV7Fixture(version);
         final repository = ControllerRepositoryImpl(
           fixture.database.controllerDao,
@@ -272,12 +272,12 @@ void main() {
             reason: '无匹配槽位移除后，只保留并前移同页后方的可恢复槽位',
           );
         }
-        expect(await _schemaVersion(fixture.databaseFile), 16);
+        expect(await _schemaVersion(fixture.databaseFile), 15);
       });
     }
   });
 
-  group('core.database.migration.v8-to-v14', () {
+  group('core.database.migration.v8-to-v15', () {
     test('removes-residual-controller-trigger-before-migration', () async {
       final fixture = await _createV8Fixture(residualControllerTrigger: true);
       final database = fixture.database;
@@ -286,7 +286,7 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(
         await database
             .customSelect(
@@ -447,7 +447,7 @@ void main() {
         (await reopenedRepository.getWaveformById(_customWaveformId))!.name,
         'v8 用户自定义',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
     });
 
     test('enforces-official-key-uniqueness', () async {
@@ -538,7 +538,7 @@ void main() {
     });
   });
 
-  group('core.database.migration.v8-to-v14-compatibility', () {
+  group('core.database.migration.v8-to-v15-compatibility', () {
     test('deduplicates-official-key-before-index', () async {
       final fixture = await _createV8PartialV9Fixture(
         duplicateOfficialKey: true,
@@ -612,7 +612,7 @@ void main() {
         isNull,
         reason: '没有 bundled 映射的历史官方项必须在 v15 删除',
       );
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       _expectCompletedV15Schema(fixture.databaseFile);
       expect(
         await _waveformIds(database, 'waveform_keyframes'),
@@ -625,7 +625,7 @@ void main() {
 
       await fixture.closeDatabase();
       final reopened = fixture.openCurrentDatabase();
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       _expectCompletedV15Schema(fixture.databaseFile);
       expect(
         (await reopened.controllerDao.getWaveformById(
@@ -649,7 +649,7 @@ void main() {
         END
       ''');
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       _expectCompletedV15Schema(fixture.databaseFile);
 
       final legacy = sqlite3.open(fixture.databaseFile.path);
@@ -688,11 +688,11 @@ void main() {
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
     });
   });
 
-  group('core.database.migration.v13-to-v14', () {
+  group('core.database.migration.v13-to-v15', () {
     test('repairs-controller-schema', () async {
       final fixture = await _createBrokenV12ControllerSchemaFixture();
       final database = fixture.database;
@@ -701,7 +701,7 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       final waveformColumns =
           await database.customSelect('PRAGMA table_info(waveforms)').get();
       expect(
@@ -738,7 +738,7 @@ void main() {
         database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(await database.controllerDao.getWaveformById(51), isNull);
       final survivor = await database.controllerDao.getWaveformById(52);
       expect(survivor, isNull);
@@ -768,7 +768,7 @@ void main() {
       final fixture = await _createIncompatibleV12WaveformSchemaFixture();
       final database = fixture.database;
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       final custom = await database.controllerDao.getWaveformById(61);
       expect(custom, isNotNull);
       expect(custom!.waveform.kind, 'custom');
@@ -854,7 +854,7 @@ void main() {
         ''');
       }, schemaVersion: 14);
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(
         await fixture.database.controllerDao.getWaveformById(141),
         isNotNull,
@@ -1241,7 +1241,7 @@ void main() {
       final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(await recovered.controllerDao.getWaveformById(101), isNotNull);
     });
 
@@ -1563,7 +1563,7 @@ void main() {
         final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
         addTearDown(recovered.close);
         await recovered.customSelect('SELECT 1').get();
-        expect(await _schemaVersion(fixture.databaseFile), 16);
+        expect(await _schemaVersion(fixture.databaseFile), 15);
         expect(
           await recovered.controllerDao.getWaveformById(87),
           isNotNull,
@@ -1758,7 +1758,7 @@ void main() {
     });
   });
 
-  group('core.database.migration.v12-to-v14', () {
+  group('core.database.migration.v12-to-v15', () {
     test('normalizes-unsupported-waveform-kind-to-custom', () async {
       final fixture = await _createV12ControllerFixture((legacy) {
         _createCurrentControllerTables(
@@ -1845,7 +1845,7 @@ void main() {
         ''');
       });
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(
         await fixture.database.controllerDao.getWaveformById(151),
         isNotNull,
@@ -1963,7 +1963,7 @@ void main() {
         fixture.database.userDao,
       );
 
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(
         await repository.getFavoriteSlotsByChannel(WaveformChannel.swing),
         [
@@ -2025,7 +2025,7 @@ void main() {
       final recovered = AppDatabase(NativeDatabase(fixture.databaseFile));
       addTearDown(recovered.close);
       await recovered.customSelect('SELECT 1').get();
-      expect(await _schemaVersion(fixture.databaseFile), 16);
+      expect(await _schemaVersion(fixture.databaseFile), 15);
       expect(await recovered.controllerDao.getWaveformById(101), isNotNull);
     });
   });
@@ -2919,7 +2919,7 @@ bool _v8ColumnsAndRecordsAreUntouched(File databaseFile) {
 void _expectCompletedV15Schema(File databaseFile) {
   final database = sqlite3.open(databaseFile.path);
   try {
-    expect(database.select('PRAGMA user_version').single['user_version'], 16);
+    expect(database.select('PRAGMA user_version').single['user_version'], 15);
     final waveformColumns =
         database
             .select('PRAGMA table_info(waveforms)')

@@ -54,7 +54,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 16;
+  int get schemaVersion => 15;
 
   @override
   MigrationStrategy get migration {
@@ -156,31 +156,30 @@ class AppDatabase extends _$AppDatabase {
             // This release's product-history table belongs to the same
             // v14 → v15 upgrade as the controller identity schema. v15 has
             // not shipped yet, so keeping them in one transaction avoids a
-            // synthetic v16 boundary for production users.
+            // second migration boundary for production users.
             await m.createTable(controllerProductHistories);
-          }
-          // v15 → v16: retain Registry/runtime identity independently from
-          // the historical platform device id used by existing bindings.
-          if (from < 16) {
-            // Some historical installations predate device binding, and a
-            // few recoverable legacy databases were persisted without this
-            // table. Do not make the identity migration depend on its
-            // presence: preserve and extend it when present, otherwise
-            // create the current empty table.
-            if (await _tableExists('device_bindings')) {
-              await m.addColumn(deviceBindings, deviceBindings.logicalDeviceId);
-              await m.addColumn(
-                deviceBindings,
-                deviceBindings.platformDeviceId,
-              );
-              await m.addColumn(deviceBindings, deviceBindings.serialNumber);
-            } else {
-              await m.createTable(deviceBindings);
-            }
+            // Registry/runtime identity fields are part of the same v15
+            // release. Production is currently v14, so do not introduce a
+            // second schema release that users would have to cross.
+            await _migrateDeviceBindingsToV15(m);
           }
         });
       },
     );
+  }
+
+  Future<void> _migrateDeviceBindingsToV15(Migrator migrator) async {
+    // Some historical installations predate device binding, and a few
+    // recoverable legacy databases were persisted without this table. Do not
+    // make the v15 identity migration depend on its presence: preserve and
+    // extend it when present, otherwise create the current empty table.
+    if (await _tableExists('device_bindings')) {
+      await migrator.addColumn(deviceBindings, deviceBindings.logicalDeviceId);
+      await migrator.addColumn(deviceBindings, deviceBindings.platformDeviceId);
+      await migrator.addColumn(deviceBindings, deviceBindings.serialNumber);
+    } else {
+      await migrator.createTable(deviceBindings);
+    }
   }
 
   Future<void> _migrateControllerIdentityToV15(Migrator migrator) async {

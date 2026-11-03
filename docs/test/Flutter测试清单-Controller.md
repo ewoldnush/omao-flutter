@@ -978,7 +978,8 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-profile.resolve.maps-known-profiles` | 已确认的 OMAO-ONE legacy 与 OMAO-MIO v5.3 Profile 分别映射为稳定产品 ID。 | Domain | ✅ | `test/features/device/domain/services/ble_profile_product_resolver_test.dart` |
 | `device.product-profile.resolve.rejects-unknown-profile` | 不在产品目录中的 Profile 明确不映射为产品。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称；持久化成功后发布产品集合读取刷新。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
-| `device.product-history.connection.skips-unknown-and-failed-profile` | 未知 Profile 即使连接成功也不写产品历史；连接失败同样零写入。 | 同上 | ✅ | 同上 |
+| `device.product-history.connection.skips-unknown-profile` | 未知 Profile 即使连接成功也不写产品历史。 | 同上 | ✅ | 同上 |
+| `device.product-history.connection.skips-failed-profile` | 连接失败时不得写入产品历史。 | 同上 | ✅ | 同上 |
 
 <br>
 

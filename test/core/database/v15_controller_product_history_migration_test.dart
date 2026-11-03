@@ -78,8 +78,8 @@ void main() {
       final version = await database.customSelect('PRAGMA user_version').get();
       expect(
         version.single.read<int>('user_version'),
-        16,
-        reason: '从 v14 打开数据库会依次执行 v15 产品历史迁移和 v16 设备身份迁移',
+        15,
+        reason: '从 v14 打开数据库会在同一次 v15 迁移中完成产品历史和设备身份字段升级',
       );
     });
   });

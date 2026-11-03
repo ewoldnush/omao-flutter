@@ -10,7 +10,7 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
-  test('v14-to-v16.keeps-mapped-official-id-and-creates-custom-key', () async {
+  test('v14-to-v15.keeps-mapped-official-id-and-creates-custom-key', () async {
     configureSqliteForTests();
     final resources = TestResources();
     addTearDown(resources.dispose);
@@ -103,6 +103,6 @@ void main() {
       reason: 'v15 迁移只能补写官方波形身份占位；目录状态由后续初始化读取并校验 Flutter asset 后发布。',
     );
     final version = await database.customSelect('PRAGMA user_version').get();
-    expect(version.single.read<int>('user_version'), 16);
+    expect(version.single.read<int>('user_version'), 15);
   });
 }
