@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_device_discovery_service.dart';
 import '../../../../core/bluetooth/ble_scanner.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
@@ -28,6 +29,7 @@ class ControllerConnectionFlowState {
     this.connectedDevice,
     this.pendingSingleDevice,
     this.connectingDeviceId,
+    this.connectionStatesByLogicalDeviceId = const {},
     this.deviceSheetRequestToken = 0,
     this.isAwaitingDeviceSelection = false,
   });
@@ -44,6 +46,12 @@ class ControllerConnectionFlowState {
   final BleDevice? connectedDevice;
   final BleDeviceCandidate? pendingSingleDevice;
   final String? connectingDeviceId;
+
+  /// Latest Registry lifecycle state for every logical device seen by this
+  /// session. Entries that leave a Registry snapshot remain observable as
+  /// [BleConnectionState.disconnected], so consumers do not need to infer a
+  /// terminal state from a missing map key.
+  final Map<String, BleConnectionState> connectionStatesByLogicalDeviceId;
   final int deviceSheetRequestToken;
   final bool isAwaitingDeviceSelection;
 
@@ -57,6 +65,10 @@ class ControllerConnectionFlowState {
       connectionStatus == DeviceConnectionStatus.connecting;
 
   bool get hasPendingSingleDevice => pendingSingleDevice != null;
+
+  BleConnectionState connectionStateFor(String logicalDeviceId) =>
+      connectionStatesByLogicalDeviceId[logicalDeviceId] ??
+      BleConnectionState.disconnected;
 
   bool get shouldKeepSearchContent =>
       isSearching ||
@@ -76,6 +88,7 @@ class ControllerConnectionFlowState {
     Object? connectedDevice = _sentinel,
     Object? pendingSingleDevice = _sentinel,
     Object? connectingDeviceId = _sentinel,
+    Map<String, BleConnectionState>? connectionStatesByLogicalDeviceId,
     int? deviceSheetRequestToken,
     bool? isAwaitingDeviceSelection,
   }) {
@@ -106,6 +119,9 @@ class ControllerConnectionFlowState {
           identical(connectingDeviceId, _sentinel)
               ? this.connectingDeviceId
               : connectingDeviceId as String?,
+      connectionStatesByLogicalDeviceId:
+          connectionStatesByLogicalDeviceId ??
+          this.connectionStatesByLogicalDeviceId,
       deviceSheetRequestToken:
           deviceSheetRequestToken ?? this.deviceSheetRequestToken,
       isAwaitingDeviceSelection:
@@ -124,37 +140,21 @@ final controllerConnectionFlowProvider = NotifierProvider<
 class ControllerConnectionFlowController
     extends Notifier<ControllerConnectionFlowState> {
   StreamSubscription<List<BleDeviceCandidate>>? _scanSub;
-  StreamSubscription<BleConnectionState>? _connectionSub;
-  StreamSubscription<Map<String, dynamic>>? _deviceInfoSub;
+  StreamSubscription<List<BleManagedConnection>>? _connectionsSub;
   StreamSubscription<SessionSnapshot>? _sessionSub;
   SessionLease? _connectionSessionLease;
   String? _activeLogicalDeviceId;
+  final Set<String> _knownLogicalDeviceIds = <String>{};
   Timer? _firstDeviceWindowTimer;
   Timer? _timeoutTimer;
 
   @override
   ControllerConnectionFlowState build() {
-    final manager = ref.read(bleConnectionManagerProvider);
-    final activeLease = _activeSessionLease;
-    final cachedInfo =
-        activeLease != null
-            ? manager.lastDeviceInfo
-            : const <String, dynamic>{};
-    final initialConnectedDevice =
-        activeLease != null && manager.isConnected
-            ? manager.connectedDevice
-            : null;
-    if (initialConnectedDevice != null) {
-      _connectionSessionLease ??= activeLease;
-    }
-
-    _connectionSub?.cancel();
-    _deviceInfoSub?.cancel();
-
-    _connectionSub = manager.connectionStateStream.listen(
-      _handleConnectionState,
+    final registry = ref.read(bleConnectionRegistryProvider);
+    _connectionsSub?.cancel();
+    _connectionsSub = registry.watchConnections().listen(
+      _handleManagedConnections,
     );
-    _deviceInfoSub = manager.deviceInfoStream.listen(_handleDeviceInfo);
     _sessionSub ??= ref.read(sessionLifecycleProvider).changes.listen((
       snapshot,
     ) {
@@ -164,8 +164,7 @@ class ControllerConnectionFlowController
     });
     ref.onDispose(() {
       _scanSub?.cancel();
-      _connectionSub?.cancel();
-      _deviceInfoSub?.cancel();
+      _connectionsSub?.cancel();
       _sessionSub?.cancel();
       _firstDeviceWindowTimer?.cancel();
       _timeoutTimer?.cancel();
@@ -173,17 +172,8 @@ class ControllerConnectionFlowController
 
     Future<void>.microtask(_loadActiveBinding);
 
-    return ControllerConnectionFlowState(
-      deviceName:
-          (cachedInfo['deviceName'] as String?) ??
-          initialConnectedDevice?.name ??
-          'OMAO',
-      batteryLevel: (cachedInfo['batteryLevel'] as int?) ?? 0,
-      connectionStatus:
-          initialConnectedDevice != null
-              ? DeviceConnectionStatus.connected
-              : DeviceConnectionStatus.disconnected,
-      connectedDevice: initialConnectedDevice,
+    return const ControllerConnectionFlowState(
+      connectionStatus: DeviceConnectionStatus.disconnected,
     );
   }
 
@@ -297,7 +287,6 @@ class ControllerConnectionFlowController
       return;
     }
 
-    final manager = ref.read(bleConnectionManagerProvider);
     final registry = ref.read(bleConnectionRegistryProvider);
     await _stopScanInternal(
       clearDevices: false,
@@ -346,12 +335,34 @@ class ControllerConnectionFlowController
       }
       final success = result as BleConnectionSucceeded;
       final connectedDevice = success.device;
-      _activeLogicalDeviceId = success.logicalDeviceId;
+      final logicalDeviceId = success.logicalDeviceId?.trim();
+      if (logicalDeviceId == null || logicalDeviceId.isEmpty) {
+        state = state.copyWith(
+          isSearching: false,
+          connectionStatus: DeviceConnectionStatus.disconnected,
+          connectingDeviceId: null,
+          errorMessage: '设备身份确认失败，请重试',
+        );
+        return;
+      }
+      _activeLogicalDeviceId = logicalDeviceId;
+      _knownLogicalDeviceIds.add(logicalDeviceId);
+      final platformDeviceId =
+          success.platformDeviceId?.trim().isNotEmpty == true
+              ? success.platformDeviceId!.trim()
+              : connectedDevice.id;
+      final serialNumber = success.serialNumber?.trim();
 
       final repository = ref.read(controllerRepositoryProvider);
       await repository.saveDeviceBinding(
         DeviceBinding(
           deviceId: connectedDevice.id,
+          logicalDeviceId: logicalDeviceId,
+          platformDeviceId: platformDeviceId,
+          serialNumber:
+              serialNumber == null || serialNumber.isEmpty
+                  ? null
+                  : serialNumber,
           deviceName: connectedDevice.name,
           boundAt: DateTime.now(),
         ),
@@ -364,7 +375,13 @@ class ControllerConnectionFlowController
         return;
       }
       ref.invalidate(activeDeviceBindingProvider);
-      await _recordDeviceConnectionToBackend(ref, manager, connectedDevice);
+      await _recordDeviceConnectionToBackend(
+        ref,
+        connectedDevice,
+        logicalDeviceId: logicalDeviceId,
+        platformDeviceId: platformDeviceId,
+        serialNumber: serialNumber,
+      );
       if (!lease.isCurrent) return;
       ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
 
@@ -377,6 +394,10 @@ class ControllerConnectionFlowController
         connectingDeviceId: null,
         pendingSingleDevice: null,
         isAwaitingDeviceSelection: false,
+        connectionStatesByLogicalDeviceId: _withConnectionState(
+          logicalDeviceId,
+          BleConnectionState.ready,
+        ),
       );
     } catch (_) {
       // A disconnect caused by logout can make the old connect future fail
@@ -395,7 +416,6 @@ class ControllerConnectionFlowController
   }
 
   Future<void> disconnect() async {
-    final manager = ref.read(bleConnectionManagerProvider);
     final registry = ref.read(bleConnectionRegistryProvider);
     // requestDisconnect synchronously invalidates the user connection intent
     // before it starts the asynchronous physical disconnect. Do this before
@@ -410,7 +430,7 @@ class ControllerConnectionFlowController
     final logicalDeviceId = _activeLogicalDeviceId;
     final disconnectFuture =
         logicalDeviceId == null
-            ? manager.requestDisconnect()
+            ? Future<void>.value()
             : registry.requestDisconnect(logicalDeviceId);
 
     try {
@@ -434,6 +454,13 @@ class ControllerConnectionFlowController
           devices: const [],
           pendingSingleDevice: null,
           isAwaitingDeviceSelection: false,
+          connectionStatesByLogicalDeviceId:
+              logicalDeviceId == null
+                  ? null
+                  : _withConnectionState(
+                    logicalDeviceId,
+                    BleConnectionState.disconnected,
+                  ),
         );
       }
     }
@@ -505,6 +532,7 @@ class ControllerConnectionFlowController
   Future<void> _stopForSessionTermination() {
     _connectionSessionLease = null;
     _activeLogicalDeviceId = null;
+    _knownLogicalDeviceIds.clear();
     // Do not leave a connected/searching UI visible while the platform scan
     // call is still awaiting. The lifecycle gate is already closed here.
     state = state.copyWith(
@@ -520,6 +548,7 @@ class ControllerConnectionFlowController
       errorMessage: null,
       infoMessage: null,
       didTimeout: false,
+      connectionStatesByLogicalDeviceId: const {},
     );
     return _stopScanInternal(
       clearDevices: true,
@@ -579,24 +608,78 @@ class ControllerConnectionFlowController
     state = state.copyWith(deviceName: binding.deviceName);
   }
 
-  void _handleConnectionState(BleConnectionState connectionState) {
-    final lease = _connectionSessionLease;
-    if (lease == null || !lease.isCurrent) {
+  void _handleManagedConnections(List<BleManagedConnection> connections) {
+    final activeSessionLease = _activeSessionLease;
+    if (activeSessionLease == null || !activeSessionLease.isCurrent) {
       return;
     }
-    AppLogger().info(
-      '[BT-Sync] ControllerConnectionFlow state=$connectionState '
-      'managerConnected=${ref.read(bleConnectionManagerProvider).isConnected} '
-      'ts=${DateTime.now().toIso8601String()}',
+
+    final connectionStates = <String, BleConnectionState>{
+      for (final logicalDeviceId in _knownLogicalDeviceIds)
+        logicalDeviceId: BleConnectionState.disconnected,
+    };
+    for (final connection in connections) {
+      _knownLogicalDeviceIds.add(connection.logicalDeviceId);
+      connectionStates[connection.logicalDeviceId] = _featureConnectionState(
+        connection.state,
+      );
+    }
+    state = state.copyWith(
+      connectionStatesByLogicalDeviceId: Map.unmodifiable(connectionStates),
     );
+
+    final lease = _connectionSessionLease;
+    final logicalDeviceId = _activeLogicalDeviceId;
+    if (lease == null || !lease.isCurrent || logicalDeviceId == null) {
+      return;
+    }
+    final connection =
+        connections
+            .where(
+              (connection) => connection.logicalDeviceId == logicalDeviceId,
+            )
+            .firstOrNull;
+    if (connection == null) {
+      state = state.copyWith(
+        connectionStatus: DeviceConnectionStatus.disconnected,
+        connectedDevice: null,
+        isSearching: false,
+        devices: const [],
+        pendingSingleDevice: null,
+        connectingDeviceId: null,
+        isAwaitingDeviceSelection: false,
+      );
+      return;
+    }
+    _handleConnectionState(_featureConnectionState(connection.state));
+  }
+
+  Map<String, BleConnectionState> _withConnectionState(
+    String logicalDeviceId,
+    BleConnectionState connectionState,
+  ) {
+    _knownLogicalDeviceIds.add(logicalDeviceId);
+    return Map.unmodifiable(<String, BleConnectionState>{
+      ...state.connectionStatesByLogicalDeviceId,
+      logicalDeviceId: connectionState,
+    });
+  }
+
+  BleConnectionState _featureConnectionState(
+    BleConnectionState connectionState,
+  ) => switch (connectionState) {
+    // Controller has no separate discovery/degraded visual state. Expose the
+    // five product lifecycle states consistently for every logical device.
+    BleConnectionState.discovering => BleConnectionState.connecting,
+    BleConnectionState.degraded => BleConnectionState.disconnected,
+    _ => connectionState,
+  };
+
+  void _handleConnectionState(BleConnectionState connectionState) {
     switch (connectionState) {
       case BleConnectionState.ready:
-        final connectedDevice =
-            ref.read(bleConnectionManagerProvider).connectedDevice;
         state = state.copyWith(
           connectionStatus: DeviceConnectionStatus.connected,
-          connectedDevice: connectedDevice,
-          deviceName: connectedDevice?.name ?? state.deviceName,
           devices: const [],
           connectingDeviceId: null,
           pendingSingleDevice: null,
@@ -628,15 +711,6 @@ class ControllerConnectionFlowController
         );
         return;
     }
-  }
-
-  void _handleDeviceInfo(Map<String, dynamic> info) {
-    final lease = _connectionSessionLease;
-    if (lease == null || !lease.isCurrent) return;
-    state = state.copyWith(
-      deviceName: (info['deviceName'] as String?) ?? state.deviceName,
-      batteryLevel: (info['batteryLevel'] as int?) ?? state.batteryLevel,
-    );
   }
 
   Future<void> _stopScanInternal({
@@ -695,12 +769,18 @@ String _connectionFailureMessage(BleConnectionFailureReason reason) =>
 
 Future<void> _recordDeviceConnectionToBackend(
   Ref ref,
-  BleConnectionManager manager,
-  BleDevice device,
-) async {
-  final serial = manager.deviceSerialNumber?.trim();
+  BleDevice device, {
+  required String logicalDeviceId,
+  required String platformDeviceId,
+  String? serialNumber,
+}) async {
+  // Keep the historical backend contract unchanged: it expects the confirmed
+  // serial when available and otherwise the platform id. The Registry id is
+  // sent separately as an additive field.
   final deviceSn =
-      serial != null && serial.isNotEmpty ? serial : device.id.trim();
+      serialNumber?.trim().isNotEmpty == true
+          ? serialNumber!.trim()
+          : platformDeviceId.trim();
   if (deviceSn.isEmpty) {
     AppLogger().warning(
       '[ControllerConnectionFlow] recordConnection skipped: empty deviceSn',
@@ -713,6 +793,8 @@ Future<void> _recordDeviceConnectionToBackend(
       .read(deviceHistoryRepositoryProvider)
       .recordConnection(
         deviceSn: deviceSn,
+        logicalDeviceId: logicalDeviceId,
+        platformDeviceId: platformDeviceId,
         deviceModel: deviceName.isNotEmpty ? deviceName : null,
       );
   ref.invalidate(hasEverConnectedDeviceProvider);

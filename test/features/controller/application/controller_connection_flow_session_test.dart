@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:riverpod/riverpod.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_recovery_coordinator.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
@@ -12,6 +13,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
@@ -24,6 +26,33 @@ import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'controller-connection.flow-uses-registry-not-legacy-manager-provider',
+    () async {
+      final observer = _ProviderCreationObserver();
+      final discovery = _RecordingDiscovery(onStop: () {});
+      final container = ProviderContainer(
+        observers: <ProviderObserver>[observer],
+        overrides: <Override>[
+          bleDeviceDiscoveryProvider.overrideWithValue(discovery),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        discovery.dispose();
+      });
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      container.read(controllerConnectionFlowProvider);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(observer.created, contains(bleConnectionRegistryProvider));
+      expect(observer.created, isNot(contains(bleConnectionManagerProvider)));
+    },
+  );
+
   test(
     'controller-connection.termination-rejects-late-scan-and-connect',
     () async {
@@ -48,6 +77,10 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          // This test projects Registry lifecycle only. It has no user
+          // storage fixture, so keep Flow's optional binding lookup from
+          // invoking the SharedPreferences platform channel.
+          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
         ],
       );
       addTearDown(resources.dispose);
@@ -105,6 +138,7 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
         ],
       );
       addTearDown(resources.dispose);
@@ -148,7 +182,7 @@ void main() {
   );
 
   test(
-    'controller-connection.disconnect-revokes-intent-before-stopping-scan',
+    'controller-connection.disconnect-without-active-logical-device-does-not-use-legacy-manager',
     () async {
       final resources = TestResources();
       final database = resources.own(
@@ -180,7 +214,7 @@ void main() {
 
       await flow.disconnect();
 
-      expect(manager.disconnectAndScanEvents, ['disconnect', 'stopScan']);
+      expect(manager.disconnectAndScanEvents, ['stopScan']);
     },
   );
 
@@ -341,6 +375,7 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
         ],
       );
       addTearDown(resources.dispose);
@@ -350,15 +385,27 @@ void main() {
         device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
       );
       final flow = container.read(controllerConnectionFlowProvider.notifier);
-      // Even a failed initial attempt establishes the active UI/session lease;
-      // subsequent Manager lifecycle events must then be projected to UI.
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
       await flow.connectCandidate(candidate);
+      final binding = await repository.getActiveDeviceBinding();
+      expect(binding?.logicalDeviceId, 'device-1');
+      expect(binding?.platformDeviceId, 'device-1');
+      expect(binding?.serialNumber, isNull);
       manager.emitConnectionState(BleConnectionState.reconnecting);
       await Future<void>.delayed(Duration.zero);
 
       expect(
         container.read(controllerConnectionFlowProvider).connectionStatus,
         DeviceConnectionStatus.connecting,
+      );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .connectionStateFor('device-1'),
+        BleConnectionState.reconnecting,
       );
 
       manager.emitConnectionState(BleConnectionState.disconnected);
@@ -368,6 +415,12 @@ void main() {
         container.read(controllerConnectionFlowProvider).connectionStatus,
         DeviceConnectionStatus.disconnected,
       );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .connectionStateFor('device-1'),
+        BleConnectionState.disconnected,
+      );
 
       manager.emitConnectionState(BleConnectionState.ready);
       await Future<void>.delayed(Duration.zero);
@@ -375,6 +428,12 @@ void main() {
       expect(
         container.read(controllerConnectionFlowProvider).connectionStatus,
         DeviceConnectionStatus.connected,
+      );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .connectionStateFor('device-1'),
+        BleConnectionState.ready,
       );
     },
   );
@@ -492,12 +551,24 @@ void main() {
         container.read(controllerConnectionFlowProvider).connectionStatus,
         DeviceConnectionStatus.disconnecting,
       );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .connectionStateFor('device-1'),
+        BleConnectionState.disconnecting,
+      );
 
       manager.emitConnectionState(BleConnectionState.disconnected);
       await Future<void>.delayed(Duration.zero);
       expect(
         container.read(controllerConnectionFlowProvider).connectionStatus,
         DeviceConnectionStatus.disconnected,
+      );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .connectionStateFor('device-1'),
+        BleConnectionState.disconnected,
       );
     },
   );
@@ -591,6 +662,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   BleRecoveryCandidateLocator? _recoveryCandidateLocator;
   BleDiscoveredDevice? _lastDiscoveredDevice;
   var _sessionId = 0;
+  var _hasConnectionIntent = false;
   var _disposed = false;
 
   BleDeviceDiscovery get discoveryService => _discovery;
@@ -600,6 +672,9 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
 
   @override
   int get connectionSessionId => _sessionId;
+
+  @override
+  bool get hasConnectionIntent => _hasConnectionIntent;
 
   @override
   Stream<BleConnectionState> get connectionStateStream =>
@@ -617,6 +692,8 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     _lastDiscoveredDevice = discoveredDevice;
     lastConnectedCandidate = discoveredDevice.candidate;
     lastConnectionRequest = request;
+    _hasConnectionIntent =
+        request.reconnectPolicy == BleReconnectPolicy.whileRequestIsActive;
     connectStarted.complete();
     final blocker = _connectBlocker;
     if (blocker != null) return blocker.future;
@@ -657,6 +734,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   Future<void> requestDisconnect({
     BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
   }) async {
+    _hasConnectionIntent = false;
     disconnectAndScanEvents.add('disconnect');
   }
 
@@ -769,9 +847,27 @@ class _TestFrameEncoder implements BleSignalFrameEncoder {
   Uint8List encode(DeviceSignal signal) => Uint8List(0);
 }
 
+class _ProviderCreationObserver extends ProviderObserver {
+  final created = <ProviderBase<Object?>>[];
+
+  @override
+  void didAddProvider(
+    ProviderBase<Object?> provider,
+    Object? value,
+    ProviderContainer container,
+  ) {
+    created.add(provider);
+  }
+}
+
 class _FixedControllerStateNotifier extends ControllerStateNotifier {
   @override
   ControllerUiState build() => const ControllerUiState();
+}
+
+class _LoadingUserStorage extends UserStorageNotifier {
+  @override
+  AsyncValue<UserStorageService> build() => const AsyncLoading();
 }
 
 class _NoopDeviceHistoryRepository implements DeviceHistoryRepository {
@@ -785,6 +881,8 @@ class _NoopDeviceHistoryRepository implements DeviceHistoryRepository {
   @override
   Future<void> recordConnection({
     required String deviceSn,
+    String? logicalDeviceId,
+    String? platformDeviceId,
     String? deviceModel,
     String? brand,
   }) async {}

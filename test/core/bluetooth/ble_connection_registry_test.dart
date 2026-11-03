@@ -15,6 +15,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 
 void main() {
   group('core.bluetooth.connection-registry', () {
@@ -67,9 +68,12 @@ void main() {
       final success = result as BleConnectionSucceeded;
       expect(success.logicalDeviceId, 'logical-a');
       expect(fixture.managers.single.connectCalls, 1);
+      final connection = fixture.registry.connectionOf('logical-a');
+      expect(connection?.state, BleConnectionState.ready);
+      expect(connection?.platformDeviceId, 'device-a');
       expect(
-        fixture.registry.connectionOf('logical-a')?.state,
-        BleConnectionState.ready,
+        connection?.identityType,
+        BleLogicalDeviceIdentityType.platformDeviceId,
       );
       expect(
         fixture.router.availabilityOf(
@@ -81,6 +85,155 @@ void main() {
         DeviceOutputAvailability.ready,
       );
     });
+
+    test(
+      'profile-identity-resolver-uses-confirmed-platform-or-serial-facts',
+      () async {
+        const resolver = BleProfileConfirmedDeviceIdentityResolver();
+        final androidConnection = _confirmedConnection(
+          profile: LegacyDualMotorBleDeviceProfile(),
+          platformDeviceId: 'AA:BB:CC:DD:EE:FF',
+        );
+        final androidIdentity = await resolver.resolve(androidConnection);
+
+        expect(androidIdentity.logicalDeviceId, 'AA:BB:CC:DD:EE:FF');
+        expect(androidIdentity.platformDeviceId, 'AA:BB:CC:DD:EE:FF');
+        expect(
+          androidIdentity.type,
+          BleLogicalDeviceIdentityType.platformDeviceId,
+        );
+
+        final iosIdentity = await resolver.resolve(
+          _confirmedConnection(
+            profile: LegacyDualMotorBleDeviceProfile(),
+            platformDeviceId: 'e006b3a7-ef7b-4980-a668-1f8005f84383',
+          ),
+        );
+        expect(
+          iosIdentity.logicalDeviceId,
+          'e006b3a7-ef7b-4980-a668-1f8005f84383',
+        );
+
+        final serialConnection = _confirmedConnection(
+          profile: _serialProfile(),
+          platformDeviceId: 'rotating-platform-id',
+          serialNumber: '  SERIAL-42  ',
+        );
+        final serialIdentity = await resolver.resolve(serialConnection);
+
+        expect(serialIdentity.logicalDeviceId, 'profile-serial:SERIAL-42');
+        expect(serialIdentity.platformDeviceId, 'rotating-platform-id');
+        expect(serialIdentity.type, BleLogicalDeviceIdentityType.serialNumber);
+        await expectLater(
+          resolver.resolve(
+            _confirmedConnection(
+              profile: _serialProfile(),
+              platformDeviceId: 'platform-id',
+            ),
+          ),
+          throwsStateError,
+        );
+      },
+    );
+
+    test('concurrent-same-platform-candidate-reuses-pending-manager', () async {
+      final fixture = _Fixture(blockManagerConnect: true);
+      addTearDown(fixture.dispose);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+
+      final first = fixture.registry.connectCandidate(
+        candidate,
+        const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      await _flush();
+      final manager = fixture.managers.single;
+      await manager.connectStarted;
+
+      final second = fixture.registry.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(identical(first, second), isTrue);
+      expect(fixture.managers, hasLength(1));
+      expect(manager.connectCalls, 1);
+      expect(manager.hasConnectionIntent, isTrue);
+
+      manager.completeConnect();
+      final results = await Future.wait<BleConnectionResult>(
+        <Future<BleConnectionResult>>[first, second],
+      );
+      expect(results, everyElement(isA<BleConnectionSucceeded>()));
+      expect(
+        (results.first as BleConnectionSucceeded).logicalDeviceId,
+        (results.last as BleConnectionSucceeded).logicalDeviceId,
+      );
+      expect(fixture.managers, hasLength(1));
+      expect(manager.connectCalls, 1);
+    });
+
+    test('pending-platform-lock-releases-after-failed-connection', () async {
+      final fixture = _Fixture(
+        connectFailures: const <BleDeviceSessionFailureReason>[
+          BleDeviceSessionFailureReason.missingRequiredService,
+        ],
+      );
+      addTearDown(fixture.dispose);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+
+      final failed = await fixture.registry.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+      final retried = await fixture.registry.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+
+      expect(failed, isA<BleConnectionFailed>());
+      expect(retried, isA<BleConnectionSucceeded>());
+      expect(fixture.managers, hasLength(2));
+      expect(fixture.managers.first.disconnectCalls, 1);
+      expect(fixture.managers.first.disposeCalls, 1);
+      expect(fixture.managers.last.connectCalls, 1);
+    });
+
+    test(
+      'registry-uses-confirmed-manager-serial-for-logical-identity',
+      () async {
+        final fixture = _Fixture(
+          profiles: <BleDeviceProfile>[_serialProfile()],
+          managerSerialNumber: 'SERIAL-42',
+          identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+        );
+        addTearDown(fixture.dispose);
+        final candidate =
+            (await fixture.discover(<String, String>{
+              'device-a': 'Serial',
+            })).single;
+
+        final result = await fixture.registry.connectCandidate(
+          candidate,
+          const BleConnectionRequest(),
+        );
+
+        expect(result, isA<BleConnectionSucceeded>());
+        final success = result as BleConnectionSucceeded;
+        expect(success.logicalDeviceId, 'profile-serial:SERIAL-42');
+        final connection = fixture.registry.connectionOf(
+          success.logicalDeviceId!,
+        );
+        expect(connection?.platformDeviceId, 'device-a');
+        expect(
+          connection?.identityType,
+          BleLogicalDeviceIdentityType.serialNumber,
+        );
+      },
+    );
 
     test('recovery-discovery-is-shared-with-ui-rescan', () async {
       final fixture = _Fixture();
@@ -270,6 +423,74 @@ void main() {
       expect(second, isA<BleConnectionSucceeded>());
       expect(fixture.registry.connectionOf('logical-a'), isNotNull);
       expect(fixture.registry.connectionOf('logical-b'), isNotNull);
+      expect(fixture.managers, hasLength(2));
+    });
+
+    test('different-profiles-connect-concurrently', () async {
+      final fixture = _Fixture(blockManagerConnect: true);
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover(<String, String>{
+        'device-a': 'A',
+        'device-b': 'B',
+      });
+
+      final first = fixture.registry.connectCandidate(
+        candidates.first,
+        const BleConnectionRequest(),
+      );
+      final second = fixture.registry.connectCandidate(
+        candidates.last,
+        const BleConnectionRequest(),
+      );
+      await _flush();
+
+      expect(fixture.managers, hasLength(2));
+      await Future.wait<void>(
+        fixture.managers.map((manager) => manager.connectStarted),
+      );
+      expect(fixture.managers[0].connectCalls, 1);
+      expect(fixture.managers[1].connectCalls, 1);
+
+      for (final manager in fixture.managers) {
+        manager.completeConnect();
+      }
+      final results = await Future.wait<BleConnectionResult>(
+        <Future<BleConnectionResult>>[first, second],
+      );
+      expect(results, everyElement(isA<BleConnectionSucceeded>()));
+      expect(
+        fixture.registry.connectionOf('logical-a')?.state,
+        BleConnectionState.ready,
+      );
+      expect(
+        fixture.registry.connectionOf('logical-b')?.state,
+        BleConnectionState.ready,
+      );
+    });
+
+    test('profile-policy-can-raise-a-profile-connection-limit', () async {
+      final fixture = _Fixture(
+        profileConnectionPolicy: FixedBleProfileConnectionPolicy(
+          limits: const <String, int>{'profile-a': 2},
+        ),
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover(<String, String>{
+        'device-a': 'A',
+        'device-b': 'A',
+      });
+
+      final first = await fixture.registry.connectCandidate(
+        candidates.first,
+        const BleConnectionRequest(),
+      );
+      final second = await fixture.registry.connectCandidate(
+        candidates.last,
+        const BleConnectionRequest(),
+      );
+
+      expect(first, isA<BleConnectionSucceeded>());
+      expect(second, isA<BleConnectionSucceeded>());
       expect(fixture.managers, hasLength(2));
     });
 
@@ -709,13 +930,12 @@ void main() {
         'device-b': 'B',
       });
 
-      expect(
-        await fixture.registry.connectCandidate(
-          candidates.first,
-          const BleConnectionRequest(),
-        ),
-        isA<BleConnectionSucceeded>(),
+      final first = await fixture.registry.connectCandidate(
+        candidates.first,
+        const BleConnectionRequest(),
       );
+      expect(first, isA<BleConnectionSucceeded>());
+      final firstSuccess = first as BleConnectionSucceeded;
       final duplicate = await fixture.registry.connectCandidate(
         candidates.last,
         const BleConnectionRequest(),
@@ -726,9 +946,22 @@ void main() {
         BleConnectionFailureReason.logicalDeviceAlreadyManaged,
       );
       expect(fixture.managers, hasLength(2));
+      expect(fixture.managers.first.disconnectCalls, 0);
+      expect(fixture.managers.first.disposeCalls, 0);
       expect(fixture.managers.last.disconnectCalls, 1);
       expect(fixture.managers.last.disposeCalls, 1);
-      expect(fixture.registry.connectionOf('logical-shared'), isNotNull);
+      final retained = fixture.registry.connectionOf('logical-shared');
+      expect(retained?.connectionSessionId, firstSuccess.sessionId);
+      expect(retained?.state, BleConnectionState.ready);
+      expect(
+        fixture.router.availabilityOf(
+          BleDeviceOutputTarget(
+            logicalDeviceId: 'logical-shared',
+            connectionSessionId: firstSuccess.sessionId,
+          ),
+        ),
+        DeviceOutputAvailability.ready,
+      );
     });
   });
 }
@@ -743,29 +976,41 @@ class _Fixture {
     BleLogicalDeviceIdentityResolver? identityResolver,
     List<BleDeviceSessionFailureReason> connectFailures =
         const <BleDeviceSessionFailureReason>[],
+    this.blockManagerConnect = false,
+    this.profileConnectionPolicy,
+    List<BleDeviceProfile>? profiles,
+    this.managerSerialNumber,
   }) : _connectFailures = List<BleDeviceSessionFailureReason>.of(
          connectFailures,
        ),
        discovery = _Discovery(),
        router = BleDeviceOutputRouter(),
-       profiles = <BleDeviceProfile>[_profile('a', 'A'), _profile('b', 'B')] {
+       profiles =
+           profiles ??
+           <BleDeviceProfile>[_profile('a', 'A'), _profile('b', 'B')] {
     registry = BleConnectionRegistry(
       discoveryService: discovery,
       managerFactory: () {
         final manager = _Manager(
           connectFailure:
               _connectFailures.isEmpty ? null : _connectFailures.removeAt(0),
+          serialNumber: managerSerialNumber,
         );
+        if (blockManagerConnect) manager.blockConnect();
         managers.add(manager);
         return manager;
       },
       identityResolver: identityResolver ?? _IdentityResolver(),
       outputRouter: router,
+      profileConnectionPolicy: profileConnectionPolicy,
     );
   }
 
   final _Discovery discovery;
   final List<BleDeviceSessionFailureReason> _connectFailures;
+  final bool blockManagerConnect;
+  final BleProfileConnectionPolicy? profileConnectionPolicy;
+  final String? managerSerialNumber;
   final BleDeviceOutputRouter router;
   final List<BleDeviceProfile> profiles;
   final List<_Manager> managers = <_Manager>[];
@@ -804,6 +1049,45 @@ ConfiguredBleDeviceProfile _profile(String id, String deviceName) =>
       ),
       signalFrameEncoder: const _Encoder(),
     );
+
+ConfiguredBleDeviceProfile _serialProfile() => ConfiguredBleDeviceProfile(
+  configuration: BleDeviceProfileConfig(
+    id: 'profile-serial',
+    modelName: 'Serial Profile',
+    recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+    characteristics: <BleCharacteristicRole, BleCharacteristicDefinition>{
+      BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
+        serviceUuid: 'serial-service',
+        characteristicUuid: 'serial-write',
+        access: const <BleGattAccess>{BleGattAccess.write},
+        required: true,
+      ),
+      BleCharacteristicRole.serialNumber: BleCharacteristicDefinition(
+        serviceUuid: 'device-information',
+        characteristicUuid: '2A25',
+        access: const <BleGattAccess>{BleGattAccess.read},
+        required: true,
+      ),
+    },
+    matchRule: BleDeviceMatchRule(deviceNames: <String>['Serial']),
+  ),
+  signalFrameEncoder: const _Encoder(),
+);
+
+BleConfirmedDeviceConnection _confirmedConnection({
+  required BleDeviceProfile profile,
+  required String platformDeviceId,
+  String? serialNumber,
+}) {
+  final device = BleDevice(id: platformDeviceId, name: 'Device', rssi: -40);
+  return BleConfirmedDeviceConnection(
+    candidate: BleDeviceCandidate(device: device),
+    device: device,
+    profile: profile,
+    connectionSessionId: 1,
+    serialNumber: serialNumber,
+  );
+}
 
 class _Encoder implements BleSignalFrameEncoder {
   const _Encoder();
@@ -862,31 +1146,41 @@ class _Discovery implements BleDeviceDiscovery {
 
 class _IdentityResolver implements BleLogicalDeviceIdentityResolver {
   @override
-  Future<String> resolveLogicalDeviceId(
+  Future<BleLogicalDeviceIdentity> resolve(
     BleConfirmedDeviceConnection connection,
-  ) async =>
-      'logical-${connection.device.id.substring(connection.device.id.length - 1)}';
+  ) async => BleLogicalDeviceIdentity(
+    logicalDeviceId:
+        'logical-${connection.device.id.substring(connection.device.id.length - 1)}',
+    platformDeviceId: connection.platformDeviceId,
+    type: BleLogicalDeviceIdentityType.platformDeviceId,
+  );
 }
 
 class _FailingIdentityResolver implements BleLogicalDeviceIdentityResolver {
   @override
-  Future<String> resolveLogicalDeviceId(
+  Future<BleLogicalDeviceIdentity> resolve(
     BleConfirmedDeviceConnection connection,
-  ) => Future<String>.error(StateError('identity unavailable'));
+  ) => Future<BleLogicalDeviceIdentity>.error(
+    StateError('identity unavailable'),
+  );
 }
 
 class _SharedIdentityResolver implements BleLogicalDeviceIdentityResolver {
   @override
-  Future<String> resolveLogicalDeviceId(
+  Future<BleLogicalDeviceIdentity> resolve(
     BleConfirmedDeviceConnection connection,
-  ) async => 'logical-shared';
+  ) async => BleLogicalDeviceIdentity(
+    logicalDeviceId: 'logical-shared',
+    platformDeviceId: connection.platformDeviceId,
+    type: BleLogicalDeviceIdentityType.platformDeviceId,
+  );
 }
 
 class _Manager
     implements
         BleRegistryDeviceConnectionManager,
         BleRecoveryCandidateLocatorBindable {
-  _Manager({this.connectFailure});
+  _Manager({this.connectFailure, this.serialNumber});
 
   final _states = StreamController<BleConnectionState>.broadcast();
   final _transport = _Transport();
@@ -905,7 +1199,10 @@ class _Manager
   Completer<void>? _disposeStarted;
   Completer<void>? _recoveryCandidateLocated;
   Completer<void>? _recoveryCommitGate;
+  Completer<void>? _connectBlocker;
+  Completer<void>? _connectStarted;
   final BleDeviceSessionFailureReason? connectFailure;
+  final String? serialNumber;
   BleRecoveryCandidateLocator? _recoveryCandidateLocator;
   BleDiscoveredDevice? _lastDiscovered;
 
@@ -917,6 +1214,8 @@ class _Manager
   Stream<BleConnectionState> get connectionStateStream => _states.stream;
   @override
   int get connectionSessionId => _sessionId;
+  @override
+  String? get deviceSerialNumber => serialNumber;
   @override
   bool get hasConnectionIntent => hasIntent;
   @override
@@ -932,6 +1231,9 @@ class _Manager
     _lastDiscovered = discoveredDevice;
     hasIntent =
         request.reconnectPolicy == BleReconnectPolicy.whileRequestIsActive;
+    _connectStarted?.complete();
+    final blocker = _connectBlocker;
+    if (blocker != null) await blocker.future;
     final failure = connectFailure;
     if (failure != null) {
       throw BleDeviceSessionException('connect failed', reason: failure);
@@ -940,6 +1242,19 @@ class _Manager
     _sessionId++;
     _state = BleConnectionState.ready;
     return _activeProfile!;
+  }
+
+  Future<void> get connectStarted =>
+      (_connectStarted ??= Completer<void>()).future;
+
+  void blockConnect() {
+    _connectBlocker = Completer<void>();
+    _connectStarted = Completer<void>();
+  }
+
+  void completeConnect() {
+    _connectBlocker?.complete();
+    _connectBlocker = null;
   }
 
   @override

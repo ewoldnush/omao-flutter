@@ -77,5 +77,26 @@ void main() {
         isTrue,
       );
     });
+
+    test(
+      'device-binding.retains-logical-platform-and-serial-identities',
+      () async {
+        await database.db.userDao.saveDeviceBinding(
+          DeviceBindingsCompanion.insert(
+            deviceId: 'legacy-platform-id',
+            logicalDeviceId: const Value('omao.one:SN-9'),
+            platformDeviceId: const Value('AA:BB:CC:DD:EE:FF'),
+            serialNumber: const Value('SN-9'),
+            deviceName: 'OMAO Test',
+          ),
+        );
+
+        final binding = (await database.db.userDao.getActiveDeviceBinding())!;
+        expect(binding.deviceId, 'legacy-platform-id');
+        expect(binding.logicalDeviceId, 'omao.one:SN-9');
+        expect(binding.platformDeviceId, 'AA:BB:CC:DD:EE:FF');
+        expect(binding.serialNumber, 'SN-9');
+      },
+    );
   });
 }

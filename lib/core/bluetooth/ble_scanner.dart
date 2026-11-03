@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import 'ble_platform_adapter.dart';
+import 'ble_platform_device_identity.dart';
 
 class BleScannerException implements Exception {
   const BleScannerException(this.message);
@@ -79,6 +80,7 @@ class BleScanner implements BleScanSource {
 
   bool get isScanning => _platform.isScanningNow;
 
+  @override
   Stream<BleScanAdvertisement> scan(BleScanRequest request) async* {
     if (_stopActiveScan != null || _platform.isScanningNow) {
       throw StateError('A BLE scan is already active');
@@ -190,6 +192,7 @@ class BleScanner implements BleScanSource {
     }
   }
 
+  @override
   Future<void> stop() async {
     final stopActiveScan = _stopActiveScan;
     if (stopActiveScan != null) {
@@ -201,12 +204,18 @@ class BleScanner implements BleScanSource {
 
   BleScanAdvertisement _advertisementFrom(ScanResult result) {
     final advertisementData = result.advertisementData;
+    final identity = BlePlatformDeviceIdentity.fromPlatformId(
+      result.device.remoteId.str,
+    );
     final name = BleScanAdvertisement.resolveName(
       advertisedName: advertisementData.advName,
       platformName: result.device.platformName,
     );
     return BleScanAdvertisement(
-      deviceId: result.device.remoteId.str,
+      // Android remote IDs are MAC addresses. On iOS FlutterBluePlus provides
+      // the CoreBluetooth system identifier; adapters that expose a broadcast
+      // MAC retain it as a MAC-shaped value.
+      deviceId: identity.value,
       name: name,
       rssi: result.rssi,
       manufacturerData: advertisementData.manufacturerData,

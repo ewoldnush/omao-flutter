@@ -9,13 +9,13 @@ import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_pr
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/network/api_client.dart';
-import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/controller_preset_candidates.dart';
+import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:riverpod/riverpod.dart';
@@ -76,10 +76,12 @@ void main() {
   });
 
   test('controller.connection.disconnected-resets-intensity', () async {
-    harness.container
-        .read(sessionLifecycleProvider)
-        .beginSession('controller-state-test');
-    harness.container.invalidate(controllerConnectionFlowProvider);
+    await harness.dispose();
+    harness = _ControllerHarness(
+      initialConnectionState: const ControllerConnectionFlowState(
+        connectionStatus: DeviceConnectionStatus.connected,
+      ),
+    );
     expect(
       harness.container.read(controllerConnectionFlowProvider).isConnected,
       isTrue,
@@ -92,10 +94,14 @@ void main() {
     notifier.setVibrationIntensity(60);
     expect(harness.player.isPlaying, isTrue);
 
-    // 控制状态只根据 controllerConnectionFlowProvider 的状态变化清零；
-    // 底层 BLE 事件会先被 flow 纳入会话保护并转换为连接状态。
+    // 控制状态只消费 Flow 投影后的状态；底层 BLE 事件由 Registry 先
+    // 转换为按 logicalDeviceId 维护的连接状态。
     await Future<void>.delayed(Duration.zero);
-    harness.manager.emitDisconnected();
+    harness.connectionFlow.update(
+      const ControllerConnectionFlowState(
+        connectionStatus: DeviceConnectionStatus.disconnected,
+      ),
+    );
     await Future<void>.delayed(const Duration(milliseconds: 10));
 
     final state = harness.container.read(controllerStateNotifierProvider);
@@ -546,6 +552,7 @@ class _ControllerHarness {
     this.favoriteSlots = const [],
     this.waveformSource,
     this.favoriteSlotsSource,
+    this.initialConnectionState = const ControllerConnectionFlowState(),
   }) : resources = TestResources() {
     database = resources.own(TestDatabase(), (database) => database.close());
     manager = resources.own(_TestBleConnectionManager(), (manager) {
@@ -591,6 +598,12 @@ class _ControllerHarness {
             slots: currentSlots,
           );
         }),
+        controllerConnectionFlowProvider.overrideWith(
+          () =>
+              connectionFlow = _MutableControllerConnectionFlow(
+                initialConnectionState,
+              ),
+        ),
         bleConnectionManagerProvider.overrideWithValue(manager),
         waveformPlayerServiceProvider.overrideWithValue(player),
         waveformUsageLogServiceProvider.overrideWithValue(
@@ -615,13 +628,27 @@ class _ControllerHarness {
   final List<FavoriteSlot> favoriteSlots;
   final StateProvider<List<Waveform>>? waveformSource;
   final StateProvider<List<FavoriteSlot>>? favoriteSlotsSource;
+  final ControllerConnectionFlowState initialConnectionState;
   late final ControllerRepositoryImpl repository;
   late final WaveformPlayerService player;
   late final ProviderContainer container;
+  late final _MutableControllerConnectionFlow connectionFlow;
 
   Future<void> dispose() async {
     await resources.dispose();
   }
+}
+
+class _MutableControllerConnectionFlow
+    extends ControllerConnectionFlowController {
+  _MutableControllerConnectionFlow(this._initialState);
+
+  final ControllerConnectionFlowState _initialState;
+
+  @override
+  ControllerConnectionFlowState build() => _initialState;
+
+  void update(ControllerConnectionFlowState next) => state = next;
 }
 
 ControllerPresetCandidates _testPresetCandidates({

@@ -56,6 +56,8 @@ class BleConnectionSucceeded extends BleConnectionResult {
     required this.device,
     required this.sessionId,
     this.logicalDeviceId,
+    this.platformDeviceId,
+    this.serialNumber,
   });
 
   final BleDevice device;
@@ -64,6 +66,13 @@ class BleConnectionSucceeded extends BleConnectionResult {
   /// Set by the multi-device registry after stable identity resolution.
   /// The single-device manager intentionally leaves it null.
   final String? logicalDeviceId;
+
+  /// Platform connection identifier retained alongside the logical identity.
+  final String? platformDeviceId;
+
+  /// Confirmed Device Information serial number (`2A25`), when the Profile
+  /// exposes one. This remains distinct from [logicalDeviceId].
+  final String? serialNumber;
 }
 
 class BleConnectionFailed extends BleConnectionResult {
@@ -203,6 +212,7 @@ class BleConnectionManager
   bool get hasConnectionIntent => _recoveryCoordinator.hasRecoveryAuthorization;
 
   /// 已连接设备的序列号（如 DVS251NRWWST20250930001）
+  @override
   String? get deviceSerialNumber => _deviceSerialNumber;
 
   /// Profile selected for the active GATT session, if one has been resolved.
@@ -1080,19 +1090,9 @@ final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
   final registry = BleConnectionRegistry(
     discoveryService: discoveryService,
     managerFactory: managerFactory,
-    identityResolver: const _CurrentConnectionIdentityResolver(),
+    identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
     outputRouter: outputRouter,
   );
   ref.onDispose(registry.dispose);
   return registry;
 });
-
-class _CurrentConnectionIdentityResolver
-    implements BleLogicalDeviceIdentityResolver {
-  const _CurrentConnectionIdentityResolver();
-
-  @override
-  Future<String> resolveLogicalDeviceId(
-    BleConfirmedDeviceConnection connection,
-  ) async => connection.device.id;
-}

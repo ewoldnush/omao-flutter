@@ -22,6 +22,8 @@ abstract class DeviceHistoryRepository {
   /// （UUID=0x2A25），拿不到则退而用蓝牙 MAC / iOS UUID。
   Future<void> recordConnection({
     required String deviceSn,
+    String? logicalDeviceId,
+    String? platformDeviceId,
     String? deviceModel,
     String? brand,
   });

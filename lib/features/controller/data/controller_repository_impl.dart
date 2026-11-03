@@ -1887,6 +1887,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
       await _userDao.saveDeviceBinding(
         DeviceBindingsCompanion.insert(
           deviceId: binding.deviceId,
+          logicalDeviceId: Value(binding.logicalDeviceId),
+          platformDeviceId: Value(binding.platformDeviceId),
+          serialNumber: Value(binding.serialNumber),
           deviceName: binding.deviceName,
         ),
       );
@@ -2107,6 +2110,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
   DeviceBinding _toDeviceBindingDomain(dynamic row) {
     return DeviceBinding(
       deviceId: row.deviceId as String,
+      logicalDeviceId: row.logicalDeviceId as String?,
+      platformDeviceId: row.platformDeviceId as String?,
+      serialNumber: row.serialNumber as String?,
       deviceName: row.deviceName as String,
       boundAt: row.boundAt as DateTime,
       isActive: row.isActive as bool,

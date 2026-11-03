@@ -6,6 +6,8 @@ class DeviceHistoryRecord {
   const DeviceHistoryRecord({
     required this.id,
     required this.deviceSn,
+    this.logicalDeviceId,
+    this.platformDeviceId,
     this.deviceModel,
     this.brand,
     this.firstConnectionAt,
@@ -14,7 +16,15 @@ class DeviceHistoryRecord {
   });
 
   final int id;
+
+  /// Historical backend identity: confirmed serial, or a platform fallback.
   final String deviceSn;
+
+  /// Optional Registry identity returned by newer backend deployments.
+  final String? logicalDeviceId;
+
+  /// Optional platform BLE identity returned by newer backend deployments.
+  final String? platformDeviceId;
   final String? deviceModel;
   final String? brand;
   final DateTime? firstConnectionAt;
@@ -34,16 +44,24 @@ class DeviceHistoryRecord {
     return DeviceHistoryRecord(
       id: _readInt(json, const ['id']) ?? 0,
       deviceSn: _readString(json, const ['deviceSn', 'device_sn']) ?? '',
+      logicalDeviceId: _readString(json, const [
+        'logicalDeviceId',
+        'logical_device_id',
+      ]),
+      platformDeviceId: _readString(json, const [
+        'platformDeviceId',
+        'platform_device_id',
+      ]),
       deviceModel: _readString(json, const ['deviceModel', 'device_model']),
       brand: _readString(json, const ['brand']),
-      firstConnectionAt: _readDateTime(
-        json,
-        const ['firstConnectionAt', 'first_connection_at'],
-      ),
-      lastConnectionAt: _readDateTime(
-        json,
-        const ['lastConnectionAt', 'last_connection_at'],
-      ),
+      firstConnectionAt: _readDateTime(json, const [
+        'firstConnectionAt',
+        'first_connection_at',
+      ]),
+      lastConnectionAt: _readDateTime(json, const [
+        'lastConnectionAt',
+        'last_connection_at',
+      ]),
       connectionCount:
           _readInt(json, const ['connectionCount', 'connection_count']) ?? 0,
     );
@@ -71,10 +89,7 @@ class DeviceHistoryRecord {
     return null;
   }
 
-  static DateTime? _readDateTime(
-    Map<String, dynamic> json,
-    List<String> keys,
-  ) {
+  static DateTime? _readDateTime(Map<String, dynamic> json, List<String> keys) {
     final raw = _readString(json, keys);
     if (raw == null) return null;
     // 兼容后端 yyyy-MM-dd HH:mm:ss 与 ISO 8601。
