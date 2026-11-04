@@ -2414,6 +2414,7 @@ class _ControllerProductPageHost extends StatelessWidget {
     products: [product],
     productPageBuilder:
         (context, product) => ControllerProductPage(product: product),
+    connectDevicePageBuilder: (_) => const SizedBox(),
   );
 }
 

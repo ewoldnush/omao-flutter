@@ -18,15 +18,74 @@ import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_page_background.dart';
 import '../../../../core/logging/app_logger.dart';
 
-class FirstConnectionScreen extends ConsumerStatefulWidget {
+/// Complete first-connection page used only when the account has no product
+/// connection history.
+class FirstConnectionScreen extends ConsumerWidget {
   const FirstConnectionScreen({super.key});
 
   @override
-  ConsumerState<FirstConnectionScreen> createState() =>
-      _FirstConnectionScreen();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appearanceMode = ref.watch(appAppearanceProvider);
+    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
+
+    return AppearanceScope.controller(
+      mode: appearanceMode,
+      tokens: controllerTokens,
+      child: Scaffold(
+        extendBodyBehindAppBar: true,
+        body: Stack(
+          children: [
+            const ControllerPageBackground(),
+            SafeArea(
+              child: Column(
+                children: [
+                  OmaoAppBar(
+                    primary: false,
+                    title: '控制',
+                    backStyle: OmaoBackStyle.white,
+                    foregroundColor: Colors.white,
+                    titleTextStyle: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    onBack: () => _handleBackTap(context, ref),
+                    semanticsIdentifier: 'controller.first-connection.back',
+                  ),
+                  const Expanded(child: ControllerConnectDevicePage()),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleBackTap(BuildContext context, WidgetRef ref) async {
+    final connectionFlow = ref.read(controllerConnectionFlowProvider);
+    if (connectionFlow.isSearching ||
+        connectionFlow.isAwaitingDeviceSelection) {
+      await ref.read(controllerConnectionFlowProvider.notifier).stopScan();
+    }
+    if (context.mounted) Navigator.of(context).maybePop();
+  }
 }
 
-class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
+/// Reusable controller content for scanning and connecting another device.
+///
+/// It intentionally excludes page chrome so it can become the final page of
+/// [ControllerScreen]'s product pager without nesting a Scaffold or AppBar.
+class ControllerConnectDevicePage extends ConsumerStatefulWidget {
+  const ControllerConnectDevicePage({super.key});
+
+  @override
+  ConsumerState<ControllerConnectDevicePage> createState() =>
+      _ControllerConnectDevicePageState();
+}
+
+class _ControllerConnectDevicePageState
+    extends ConsumerState<ControllerConnectDevicePage>
     with SingleTickerProviderStateMixin {
   static const _noDeviceAsset = ControllerAssets.noDevice;
   static const _connectButtonAsset = ControllerAssets.connectButton;
@@ -79,18 +138,6 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
     await openAppSettings();
   }
 
-  Future<void> _handleBackTap() async {
-    final connectionFlow = ref.read(controllerConnectionFlowProvider);
-    if (connectionFlow.isSearching ||
-        connectionFlow.isAwaitingDeviceSelection) {
-      await ref.read(controllerConnectionFlowProvider.notifier).stopScan();
-    }
-
-    if (mounted) {
-      Navigator.of(context).maybePop();
-    }
-  }
-
   void _handleConnectTap() {
     final notifier = ref.read(controllerConnectionFlowProvider.notifier);
     final connectionFlow = ref.read(controllerConnectionFlowProvider);
@@ -129,106 +176,81 @@ class _FirstConnectionScreen extends ConsumerState<FirstConnectionScreen>
   @override
   Widget build(BuildContext context) {
     final connectionFlow = ref.watch(controllerConnectionFlowProvider);
-    final appearanceMode = ref.watch(appAppearanceProvider);
-    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
-
-    return AppearanceScope.controller(
-      mode: appearanceMode,
-      tokens: controllerTokens,
-      child: Scaffold(
-        extendBodyBehindAppBar: true,
-        body: Stack(
-          children: [
-            const ControllerPageBackground(),
-            SafeArea(
-              child: Column(
-                children: [
-                  OmaoAppBar(
-                    primary: false,
-                    title: '控制',
-                    backStyle: OmaoBackStyle.white,
-                    foregroundColor: Colors.white,
-                    titleTextStyle: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    onBack: _handleBackTap,
-                    semanticsIdentifier: 'controller.first-connection.back',
-                  ),
-                  Expanded(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 250),
-                      child:
-                          connectionFlow.shouldKeepSearchContent
-                              ? _buildSearchingContent(connectionFlow)
-                              : _buildInitialContent(),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                    child: _buildShopEntry(),
-                  ),
-                ],
-              ),
+    return Semantics(
+      container: true,
+      identifier: 'controller.content.connect-device',
+      child: Column(
+        children: [
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child:
+                  connectionFlow.shouldKeepSearchContent
+                      ? _buildSearchingContent(connectionFlow)
+                      : _buildInitialContent(),
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+            child: _buildShopEntry(),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildInitialContent() {
-    return Padding(
+    return SingleChildScrollView(
       key: const ValueKey('initial-content'),
-      padding: const EdgeInsets.symmetric(horizontal: 32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          const SizedBox(height: 44),
-          Image.asset(_noDeviceAsset, width: 140, fit: BoxFit.contain),
-          const SizedBox(height: 12),
-          const Text(
-            '暂无已配对设备，快快添加吧～',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: _bodyTextColor,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 70),
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              '为了更好的体验产品，请确保您的设备您满足以下要求：',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(height: 44),
+            Image.asset(_noDeviceAsset, width: 140, fit: BoxFit.contain),
+            const SizedBox(height: 12),
+            const Text(
+              '暂无已配对设备，快快添加吧～',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: _bodyTextColor,
-                fontSize: 12,
-                height: 1.2,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          _buildRequirementList(),
-          const Spacer(),
-          Semantics(
-            button: true,
-            label: '开始连接设备',
-            identifier: 'controller.first-connection.start',
-            onTap: _handleConnectTap,
-            child: ExcludeSemantics(
-              child: GestureDetector(
-                onTap: _handleConnectTap,
-                child: AspectRatio(
-                  aspectRatio: 960 / 156,
-                  child: Image.asset(_connectButtonAsset, fit: BoxFit.cover),
+            const SizedBox(height: 70),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '为了更好的体验产品，请确保您的设备您满足以下要求：',
+                style: TextStyle(
+                  color: _bodyTextColor,
+                  fontSize: 12,
+                  height: 1.2,
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-        ],
+            const SizedBox(height: 12),
+            _buildRequirementList(),
+            Semantics(
+              button: true,
+              label: '开始连接设备',
+              identifier: 'controller.first-connection.start',
+              onTap: _handleConnectTap,
+              child: ExcludeSemantics(
+                child: GestureDetector(
+                  onTap: _handleConnectTap,
+                  child: AspectRatio(
+                    aspectRatio: 960 / 156,
+                    child: Image.asset(_connectButtonAsset, fit: BoxFit.cover),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
       ),
     );
   }

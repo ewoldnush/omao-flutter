@@ -448,6 +448,7 @@ class _CrossSurfaceHarness {
           products: const [ControllerProduct.omaoOne],
           productPageBuilder:
               (_, product) => ControllerProductPage(product: product),
+          connectDevicePageBuilder: (_) => const SizedBox(),
         ),
       ),
     ),
