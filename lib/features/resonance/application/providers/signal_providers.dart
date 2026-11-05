@@ -7,6 +7,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_connection_registry.dart';
+import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
@@ -42,14 +43,36 @@ final requestedSignalModeProvider = Provider<SignalMode>((ref) {
   return ref.read(signalModeNotifierProvider.notifier).requestedMode;
 });
 
-/// The currently usable Registry Entry for the legacy single-control surface.
-/// Multi-device selection will override this product choice without exposing a
-/// Manager to signal-mode consumers.
+/// The Registry Entry selected as the current Controller operation target.
+///
+/// Selection chooses where this control surface sends output. It remains a
+/// Controller UI/business concern and never takes ownership of a Registry
+/// Entry's connection or recovery lifecycle.
 final activeSignalDeviceConnectionProvider = Provider<BleManagedConnection?>((
   ref,
 ) {
-  for (final connection
-      in ref.watch(bleConnectionRegistryProvider).connectionsSnapshot) {
+  final flow = ref.watch(controllerConnectionFlowProvider);
+  final selectedLogicalDeviceId = flow.selectedLogicalDeviceId;
+  if (selectedLogicalDeviceId != null) {
+    final selected =
+        flow.managedConnections
+            .where(
+              (connection) =>
+                  connection.logicalDeviceId == selectedLogicalDeviceId,
+            )
+            .firstOrNull;
+    if (selected == null ||
+        selected.state != BleConnectionState.ready ||
+        !selected.isOutputAvailable) {
+      return null;
+    }
+    return selected;
+  }
+
+  // Compatibility for a surface which becomes active before the user has
+  // selected a Controller target. Once selected, never silently route output
+  // to another ready device.
+  for (final connection in flow.managedConnections) {
     if (connection.state == BleConnectionState.ready &&
         connection.isOutputAvailable) {
       return connection;
@@ -443,13 +466,21 @@ class SignalModeNotifier extends _$SignalModeNotifier {
 
   void _registerDeviceControlTarget() {
     final targetConnection = ref.read(activeSignalDeviceConnectionProvider);
+    final arbitrator = ref.read(bleSignalArbitratorProvider);
     if (targetConnection == null || targetConnection.connectionSessionId <= 0) {
+      arbitrator.replaceOutputTargets(const <BleDeviceOutputTarget>[]);
       return;
     }
     final target = DeviceSignalControlTarget(
-      platformDeviceId: targetConnection.platformDeviceId,
+      logicalDeviceId: targetConnection.logicalDeviceId,
       connectionSessionId: targetConnection.connectionSessionId,
     );
+    arbitrator.replaceOutputTargets(<BleDeviceOutputTarget>[
+      BleDeviceOutputTarget(
+        logicalDeviceId: targetConnection.logicalDeviceId,
+        connectionSessionId: targetConnection.connectionSessionId,
+      ),
+    ]);
     final previousTarget = _controlTarget;
     if (previousTarget?.key == target.key) return;
     final registry = ref.read(deviceSignalControlRegistryProvider);
@@ -459,7 +490,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     registry.register(
       target: target,
       coordinator: ref.read(signalControlCoordinatorProvider),
-      arbitrator: ref.read(bleSignalArbitratorProvider),
+      arbitrator: arbitrator,
       isSessionOutputEnabled: () => _hasActiveSessionLease,
       isDeviceReady: () {
         final current = ref.read(activeSignalDeviceConnectionProvider);
@@ -483,6 +514,14 @@ class SignalModeNotifier extends _$SignalModeNotifier {
             .read(playerStateNotifierProvider.notifier)
             .setSignalMode(controlState.effectiveMode);
       case DeviceControlStatus.idle:
+        // `watch()` first yields the slot's current idle snapshot. That
+        // asynchronous initial delivery may arrive after a user has already
+        // requested a non-off mode, while the coordinator is acquiring its
+        // target-scoped lease. It is not a revocation fact and must not
+        // overwrite the pending UI intent. A completed off transition has
+        // already synchronously set [state] to off, so it remains safe to
+        // project idle in that case.
+        if (state != SignalMode.off) return;
         state = SignalMode.off;
         ref
             .read(playerStateNotifierProvider.notifier)

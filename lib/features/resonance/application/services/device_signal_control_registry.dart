@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
+import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../domain/models/player_state.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
@@ -8,17 +9,21 @@ import 'signal_control_coordinator.dart';
 /// One currently connected BLE device session that may receive control.
 class DeviceSignalControlTarget {
   const DeviceSignalControlTarget({
-    required this.platformDeviceId,
+    required this.logicalDeviceId,
     required this.connectionSessionId,
   });
 
-  /// Platform identifier is suitable for this connection lifecycle only.
-  final String platformDeviceId;
+  /// Registry-confirmed logical identity. Platform identifiers may rotate and
+  /// must never be used to select a business control domain.
+  final String logicalDeviceId;
 
   /// Monotonically increasing [BleConnectionManager] connection generation.
   final int connectionSessionId;
 
-  String get key => '$platformDeviceId#$connectionSessionId';
+  String get key => '$logicalDeviceId#$connectionSessionId';
+
+  bool get isValid =>
+      logicalDeviceId.trim().isNotEmpty && connectionSessionId > 0;
 }
 
 enum DeviceControlStatus { idle, transitioning, granted, revoked, unavailable }
@@ -82,6 +87,8 @@ class DeviceControlState {
 /// introduced.
 class DeviceSignalControlRegistry {
   final Map<String, _DeviceControlSlot> _slots = {};
+  final Map<BleSignalArbitrator, String> _arbitratorOwners = {};
+  final Map<SignalControlCoordinator, String> _coordinatorOwners = {};
 
   void register({
     required DeviceSignalControlTarget target,
@@ -90,10 +97,24 @@ class DeviceSignalControlRegistry {
     required bool Function() isSessionOutputEnabled,
     required bool Function() isDeviceReady,
   }) {
+    if (!target.isValid) {
+      throw ArgumentError.value(
+        target,
+        'target',
+        'A control target requires a non-empty logicalDeviceId and a positive '
+            'connectionSessionId.',
+      );
+    }
     final existing = _slots[target.key];
     if (existing != null) {
+      _releaseOwnership(existing);
       existing.dispose();
     }
+    _assertIndependentDomain(
+      target: target,
+      coordinator: coordinator,
+      arbitrator: arbitrator,
+    );
     final slot = _DeviceControlSlot(
       target: target,
       coordinator: coordinator,
@@ -102,6 +123,14 @@ class DeviceSignalControlRegistry {
       isDeviceReady: isDeviceReady,
     );
     _slots[target.key] = slot;
+    _arbitratorOwners[arbitrator] = target.key;
+    _coordinatorOwners[coordinator] = target.key;
+    coordinator.bindOutputTarget(
+      BleDeviceOutputTarget(
+        logicalDeviceId: target.logicalDeviceId,
+        connectionSessionId: target.connectionSessionId,
+      ),
+    );
     slot.start();
   }
 
@@ -119,25 +148,87 @@ class DeviceSignalControlRegistry {
   Stream<DeviceControlState> watch(DeviceSignalControlTarget target) =>
       _slotFor(target).states;
 
-  Future<void> invalidateSession(int connectionSessionId) async {
-    final slots = _slots.values.where(
-      (slot) => slot.target.connectionSessionId == connectionSessionId,
+  /// Invalidates only the exact logical-device session.
+  ///
+  /// Session counters belong to individual Managers, so equal numeric values
+  /// across two devices are expected and must never form an invalidation key.
+  Future<void> invalidateTarget(
+    DeviceSignalControlTarget target, {
+    ControlRevocationReason reason = ControlRevocationReason.sessionTerminated,
+  }) async {
+    await _slots[target.key]?.invalidate(reason);
+  }
+
+  /// Ends exactly one physical control session before its Registry entry is
+  /// removed. Other logical-device control domains remain untouched.
+  Future<void> disconnectTarget(DeviceSignalControlTarget target) async {
+    await invalidateTarget(
+      target,
+      reason: ControlRevocationReason.disconnected,
     );
-    for (final slot in slots) {
-      slot.revoke(ControlRevocationReason.sessionTerminated);
-    }
+    await removeTarget(target);
   }
 
   Future<void> removeTarget(DeviceSignalControlTarget target) async {
     final slot = _slots.remove(target.key);
+    if (slot != null) {
+      _releaseOwnership(slot);
+      _unbindCoordinatorTarget(slot);
+    }
     slot?.dispose();
   }
 
   void dispose() {
     for (final slot in _slots.values) {
+      _unbindCoordinatorTarget(slot);
       slot.dispose();
     }
     _slots.clear();
+    _arbitratorOwners.clear();
+    _coordinatorOwners.clear();
+  }
+
+  void _assertIndependentDomain({
+    required DeviceSignalControlTarget target,
+    required SignalControlCoordinator coordinator,
+    required BleSignalArbitrator arbitrator,
+  }) {
+    final existingArbitratorTarget = _arbitratorOwners[arbitrator];
+    if (existingArbitratorTarget != null &&
+        existingArbitratorTarget != target.key) {
+      throw StateError(
+        'BleSignalArbitrator is already bound to '
+        '$existingArbitratorTarget; each control target requires an '
+        'independent arbitration domain.',
+      );
+    }
+    final existingCoordinatorTarget = _coordinatorOwners[coordinator];
+    if (existingCoordinatorTarget != null &&
+        existingCoordinatorTarget != target.key) {
+      throw StateError(
+        'SignalControlCoordinator is already bound to '
+        '$existingCoordinatorTarget; each control target requires an '
+        'independent control domain.',
+      );
+    }
+  }
+
+  void _releaseOwnership(_DeviceControlSlot slot) {
+    if (_arbitratorOwners[slot.arbitrator] == slot.target.key) {
+      _arbitratorOwners.remove(slot.arbitrator);
+    }
+    if (_coordinatorOwners[slot.coordinator] == slot.target.key) {
+      _coordinatorOwners.remove(slot.coordinator);
+    }
+  }
+
+  void _unbindCoordinatorTarget(_DeviceControlSlot slot) {
+    slot.coordinator.unbindOutputTarget(
+      BleDeviceOutputTarget(
+        logicalDeviceId: slot.target.logicalDeviceId,
+        connectionSessionId: slot.target.connectionSessionId,
+      ),
+    );
   }
 
   _DeviceControlSlot _slotFor(DeviceSignalControlTarget target) {
@@ -266,6 +357,14 @@ class _DeviceControlSlot {
     );
   }
 
+  /// Closes this target's output authority and pending sender work before
+  /// clearing the feature producers. The arbitrator is unique per Registry
+  /// target, so this cannot invalidate another device's lease or queue.
+  Future<void> invalidate(ControlRevocationReason reason) async {
+    await arbitrator.invalidateSession(_sessionInvalidationFor(reason));
+    revoke(reason);
+  }
+
   void _setState(DeviceControlState next) {
     state = next;
     if (!_states.isClosed) _states.add(next);
@@ -285,6 +384,17 @@ class _DeviceControlSlot {
     BleOutputLeaseRevocationReason.sessionTerminated =>
       ControlRevocationReason.sessionTerminated,
     null => ControlRevocationReason.released,
+  };
+
+  BleSessionInvalidation _sessionInvalidationFor(
+    ControlRevocationReason reason,
+  ) => switch (reason) {
+    ControlRevocationReason.disconnected => BleSessionInvalidation.disconnected,
+    ControlRevocationReason.degraded => BleSessionInvalidation.degraded,
+    ControlRevocationReason.sessionReplaced => BleSessionInvalidation.replaced,
+    ControlRevocationReason.sessionTerminated =>
+      BleSessionInvalidation.terminated,
+    _ => BleSessionInvalidation.terminated,
   };
 
   void dispose() {

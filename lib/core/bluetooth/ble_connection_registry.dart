@@ -2,7 +2,6 @@ import 'dart:async';
 
 import '../logging/app_logger.dart';
 import 'ble_connection_manager.dart';
-import 'ble_connection_recovery_coordinator.dart';
 import 'ble_device_discovery_service.dart';
 import 'ble_device_output_router.dart';
 import 'ble_device_profile.dart';
@@ -994,77 +993,6 @@ class BleConnectionRegistry {
   void _ensureNotDisposed() {
     if (_disposed) throw StateError('BleConnectionRegistry has been disposed');
   }
-}
-
-/// Adapts the current single-device manager to the Registry's per-device
-/// contract during the migration period.
-///
-/// The adapter never disposes the delegate because its Riverpod provider owns
-/// it. It rejects attempts to reuse an active delegate for a second device;
-/// true multi-device operation will instead create one extracted manager per
-/// Registry entry.
-class BleConnectionManagerRegistryAdapter
-    implements
-        BleRegistryDeviceConnectionManager,
-        BleRecoveryCandidateLocatorBindable {
-  const BleConnectionManagerRegistryAdapter(this._manager);
-
-  final BleConnectionManager _manager;
-
-  @override
-  BleDeviceProfile? get activeProfile => _manager.activeProfile;
-
-  @override
-  BleConnectionState get connectionState => _manager.connectionState;
-
-  @override
-  Stream<BleConnectionState> get connectionStateStream =>
-      _manager.connectionStateStream;
-
-  @override
-  Stream<Map<String, dynamic>> get deviceInfoStream =>
-      _manager.deviceInfoStream;
-
-  @override
-  int get connectionSessionId => _manager.connectionSessionId;
-
-  @override
-  String? get deviceSerialNumber => _manager.deviceSerialNumber;
-
-  @override
-  Map<String, dynamic> get deviceInfoSnapshot => _manager.deviceInfoSnapshot;
-
-  @override
-  bool get hasConnectionIntent => _manager.hasConnectionIntent;
-
-  @override
-  BleDeviceOutputTransport get outputTransport => _manager;
-
-  @override
-  void bindRecoveryCandidateLocator(BleRecoveryCandidateLocator locator) =>
-      _manager.bindRecoveryCandidateLocator(locator);
-
-  @override
-  Future<BleDeviceProfile> connectDiscoveredDevice(
-    BleDiscoveredDevice discoveredDevice, {
-    required BleConnectionRequest request,
-  }) {
-    if (_manager.activeSession != null ||
-        _manager.connectionState != BleConnectionState.disconnected) {
-      return Future<BleDeviceProfile>.error(
-        StateError('The single-device connection manager is already active'),
-      );
-    }
-    return _manager.connectDiscoveredDevice(discoveredDevice, request: request);
-  }
-
-  @override
-  Future<void> requestDisconnect({
-    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
-  }) => _manager.requestDisconnect(reason: reason);
-
-  @override
-  Future<void> dispose() async {}
 }
 
 class _PendingConnection {

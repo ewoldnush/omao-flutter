@@ -8,7 +8,9 @@ import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_scanner.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
+import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 
 void main() {
@@ -16,16 +18,13 @@ void main() {
     'core.bluetooth.composition.registry-owns-independent-discovery-provider',
     () async {
       final discovery = _RecordingDiscovery();
-      final manager = BleConnectionManager();
       final container = ProviderContainer(
         overrides: <Override>[
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleDeviceDiscoveryProvider.overrideWithValue(discovery),
         ],
       );
       addTearDown(() async {
         container.dispose();
-        manager.dispose();
         await discovery.dispose();
       });
 
@@ -79,9 +78,13 @@ void main() {
       await router.dispose();
     });
 
-    final manager = container.read(bleConnectionManagerProvider);
+    final manager =
+        container.read(bleRegistryManagerFactoryProvider)()
+            as BleConnectionManager;
+    addTearDown(manager.dispose);
 
     expect(manager.outputRouter, same(router));
+    expect(manager.managesOutputTargets, isFalse);
     expect(container.read(bleDeviceOutputRouterProvider), same(router));
     // Creating the Registry must consume the same composition-level router,
     // not recover one from the single-device Manager.
@@ -100,7 +103,98 @@ void main() {
       container.read(bleConnectionRegistryProvider);
 
       expect(observer.created, contains(bleRegistryManagerFactoryProvider));
-      expect(observer.created, isNot(contains(bleConnectionManagerProvider)));
+    },
+  );
+
+  test(
+    'core.bluetooth.composition.arbitrator-uses-router-not-legacy-manager',
+    () {
+      final observer = _ProviderCreationObserver();
+      final container = ProviderContainer(
+        observers: <ProviderObserver>[observer],
+      );
+      addTearDown(container.dispose);
+
+      container.read(bleSignalArbitratorProvider);
+
+      expect(observer.created, contains(bleDeviceOutputRouterProvider));
+    },
+  );
+
+  test(
+    'core.bluetooth.composition.production-arbitrator-and-factory-share-router-targets',
+    () async {
+      final router = BleDeviceOutputRouter();
+      final transport = _Transport();
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleDeviceOutputRouterProvider.overrideWithValue(router),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await router.dispose();
+      });
+
+      final manager =
+          container.read(bleRegistryManagerFactoryProvider)()
+              as BleConnectionManager;
+      addTearDown(manager.dispose);
+      final arbitrator = container.read(bleSignalArbitratorProvider);
+      const target = BleDeviceOutputTarget(
+        logicalDeviceId: 'confirmed-logical-device',
+        connectionSessionId: 7,
+      );
+      await router.registerReadySession(
+        target: target,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transport,
+      );
+
+      arbitrator
+        ..activateSessionOutput()
+        ..replaceOutputTargets(<BleDeviceOutputTarget>[target])
+        ..authorizeSource(SignalSource.preset)
+        ..submitSignal(
+          const BleSignal(
+            swing: 30,
+            vibration: 12,
+            source: SignalSource.preset,
+          ),
+        );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(manager.outputRouter, same(router));
+      expect(container.read(bleConnectionRegistryProvider), isNotNull);
+      expect(transport.outputs, hasLength(1));
+      expect(transport.outputs.single.payload.sublist(0, 2), <int>[30, 12]);
+    },
+  );
+
+  test(
+    'core.bluetooth.composition.shared-router-provider-disposal-cleans-targets',
+    () async {
+      final transport = _Transport();
+      final container = ProviderContainer();
+      final router = container.read(bleDeviceOutputRouterProvider);
+      const target = BleDeviceOutputTarget(
+        logicalDeviceId: 'confirmed-logical-device',
+        connectionSessionId: 1,
+      );
+      await router.registerReadySession(
+        target: target,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transport,
+      );
+
+      container.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        router.availabilityOf(target),
+        DeviceOutputAvailability.unavailable,
+      );
+      expect(transport.outputSafetyFlags, contains(true));
     },
   );
 
@@ -129,6 +223,8 @@ void main() {
       expect(first, isNot(same(second)));
       expect(first.outputRouter, same(router));
       expect(second.outputRouter, same(router));
+      expect(first.managesOutputTargets, isFalse);
+      expect(second.managesOutputTargets, isFalse);
       expect(first.profileResolver, same(second.profileResolver));
       expect(first.platformDeviceFinder, same(second.platformDeviceFinder));
     },
@@ -189,11 +285,18 @@ class _Transport implements BleDeviceOutputTransport {
   @override
   bool get isConnected => true;
 
+  final outputs = <BleDeviceOutput>[];
+  final outputSafetyFlags = <bool>[];
+
   @override
   Future<bool> writeOutput(
     BleDeviceOutput output, {
     bool isSafetyStop = false,
-  }) async => true;
+  }) async {
+    outputs.add(output);
+    outputSafetyFlags.add(isSafetyStop);
+    return true;
+  }
 }
 
 class _ProviderCreationObserver extends ProviderObserver {

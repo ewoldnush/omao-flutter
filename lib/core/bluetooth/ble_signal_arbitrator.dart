@@ -5,7 +5,10 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../logging/app_logger.dart';
 import 'ble_connection_manager.dart';
-import 'ble_signal_sender.dart';
+import 'ble_device_profile.dart';
+import 'ble_device_output_router.dart';
+import 'ble_signal_output_dispatcher.dart';
+import 'ble_signal_transport.dart';
 import 'models/ble_signal.dart';
 import 'models/device_signal.dart';
 
@@ -34,12 +37,21 @@ class BleOutputLease {
     required this.owner,
     required this.generation,
     required this.exclusive,
+    required this.target,
   });
 
   final int id;
   final BleOutputOwner owner;
   final int generation;
   final bool exclusive;
+
+  /// Exact Registry entry and Manager connection generation authorized to
+  /// receive output. A lease must never survive a reconnect to the same
+  /// logical device.
+  final BleDeviceOutputTarget target;
+
+  String get logicalDeviceId => target.logicalDeviceId;
+  int get connectionSessionId => target.connectionSessionId;
 }
 
 enum BleOutputAcquireFailure {
@@ -69,6 +81,7 @@ enum BleOutputSubmitRejection {
   sessionOutputInactive,
   leaseInvalid,
   sessionNotReady,
+  targetMismatch,
 }
 
 sealed class BleOutputSubmitResult {
@@ -143,10 +156,9 @@ class BleOutputArbitrationEvent {
 class BleSignalArbitrator {
   static const _tag = 'BleSignalArbitrator';
 
-  final BleSignalSender _sender;
-  final BleConnectionManager _connectionManager;
+  final BleSignalOutputDispatcher _dispatcher;
+  final BleDeviceOutputRouter? _ownedTestRouter;
 
-  StreamSubscription<BleConnectionState>? _connectionSub;
   SignalSource? _activeSource;
   SignalSource? _exclusiveSource;
   SignalSource? _authorizedSource;
@@ -158,44 +170,62 @@ class BleSignalArbitrator {
   int _leaseSequence = 0;
   int _outputGeneration = 0;
 
-  BleSignalArbitrator(this._sender, this._connectionManager) {
-    _connectionSub = _connectionManager.connectionStateStream.listen((state) {
-      AppLogger().info(
-        '$_tag: [BT-Sync] connectionState=$state '
-        'isConnected=${_connectionManager.isConnected} '
-        'ts=${DateTime.now().toIso8601String()}',
+  /// Production Router-based constructor. It owns no Manager and can fan one
+  /// arbitrated signal out to one or more explicit output targets.
+  BleSignalArbitrator.forRouter(BleDeviceOutputRouter router)
+    : _dispatcher = BleRouterSignalOutputDispatcher(router),
+      _ownedTestRouter = null;
+
+  /// Test-only single-target composition.
+  ///
+  /// It intentionally uses the same Router registration path as production,
+  /// while keeping fixture setup compact for feature tests that only need one
+  /// fake peripheral. The router is owned and disposed with this arbitrator.
+  factory BleSignalArbitrator.forTestTarget({
+    required BleDeviceOutputTransport transport,
+    required BleDeviceProfile profile,
+    String logicalDeviceId = 'test-logical-device',
+    int connectionSessionId = 1,
+  }) {
+    final router = BleDeviceOutputRouter();
+    final manager = transport is BleConnectionManager ? transport : null;
+    final confirmedDevice = manager?.connectedDevice;
+    final target = BleDeviceOutputTarget(
+      logicalDeviceId: confirmedDevice?.id ?? logicalDeviceId,
+      connectionSessionId:
+          manager != null && manager.connectionSessionId > 0
+              ? manager.connectionSessionId
+              : connectionSessionId,
+    );
+    // Production Registry registers output only after its Entry is ready.
+    // Keep an offline fake unregistered so lease tests exercise the same
+    // unavailable-target branch rather than a synthetic connected sender.
+    if (transport.isConnected) {
+      unawaited(
+        router.registerReadySession(
+          target: target,
+          profile: profile,
+          transport: transport,
+        ),
       );
-      if (state == BleConnectionState.disconnected ||
-          state == BleConnectionState.degraded) {
-        unawaited(
-          invalidateSession(
-            state == BleConnectionState.degraded
-                ? BleSessionInvalidation.degraded
-                : BleSessionInvalidation.disconnected,
-          ),
-        );
-        _sender.unbindProfile();
-      } else if (state == BleConnectionState.ready) {
-        _bindConfirmedProfile();
-        // Every new/recovered connection session starts from zero. This avoids
-        // replaying a stale non-zero signal after a link loss.
-        _activeSource = null;
-        _sender.updateSignal(
-          const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
-        );
-      }
-    });
-    if (_connectionManager.connectionState == BleConnectionState.ready) {
-      _bindConfirmedProfile();
     }
+    return BleSignalArbitrator._withOwnedTestRouter(router, target);
   }
 
-  void _bindConfirmedProfile() {
-    final profile = _connectionManager.activeProfile;
-    if (profile != null) {
-      _sender.bindProfile(profile);
-    } else {
-      _sender.unbindProfile();
+  BleSignalArbitrator._withOwnedTestRouter(
+    BleDeviceOutputRouter router,
+    BleDeviceOutputTarget target,
+  ) : _dispatcher = BleRouterSignalOutputDispatcher(
+        router,
+        testFallbackTargets: [target],
+      ),
+      _ownedTestRouter = router;
+
+  /// Replaces the explicit output set without changing source arbitration.
+  void replaceOutputTargets(Iterable<BleDeviceOutputTarget> targets) {
+    final dispatcher = _dispatcher;
+    if (dispatcher is BleRouterSignalOutputDispatcher) {
+      dispatcher.replaceTargets(targets);
     }
   }
 
@@ -207,7 +237,17 @@ class BleSignalArbitrator {
   /// normal source is allowed.
   SignalSource? get authorizedSource => _authorizedSource;
 
-  BleSignalSender get sender => _sender;
+  /// Last logical signal accepted by the Router dispatcher.
+  ///
+  /// This is diagnostic state only. Consumers must not use it to select a
+  /// device or access a sender; actual delivery always remains target-based.
+  DeviceSignal? get lastDispatchedDeviceSignal =>
+      _dispatcher is BleRouterSignalOutputDispatcher
+          ? _routerDispatcher.lastSignal
+          : null;
+
+  BleRouterSignalOutputDispatcher get _routerDispatcher =>
+      _dispatcher as BleRouterSignalOutputDispatcher;
 
   bool get isSessionOutputEnabled => _sessionOutputEnabled;
 
@@ -221,7 +261,7 @@ class BleSignalArbitrator {
   /// Reopens BLE output only after a new account session is initialized.
   void activateSessionOutput({int? sessionGeneration}) {
     _sessionOutputEnabled = true;
-    _sender.activateSessionOutput(sessionGeneration: sessionGeneration);
+    _dispatcher.activateSessionOutput(sessionGeneration: sessionGeneration);
   }
 
   /// Revokes all producers and sends a best-effort zero-strength packet.
@@ -235,7 +275,7 @@ class BleSignalArbitrator {
     _exclusiveSource = null;
     _activeSource = null;
     _invalidateLeaseState(BleSessionInvalidation.terminated);
-    return _sender.terminateSessionOutput();
+    return _dispatcher.terminateSessionOutput();
   }
 
   /// Acquires exclusive or ordinary output ownership for the active session.
@@ -245,6 +285,7 @@ class BleSignalArbitrator {
   Future<BleOutputAcquireResult> acquire(
     BleOutputOwner owner, {
     required bool exclusive,
+    required BleDeviceOutputTarget target,
   }) async {
     if (!_sessionOutputEnabled) {
       _emit(BleOutputArbitrationEventType.leaseRejected, owner: owner);
@@ -252,7 +293,7 @@ class BleSignalArbitrator {
         BleOutputAcquireFailure.sessionOutputInactive,
       );
     }
-    if (!_connectionManager.isConnected) {
+    if (!_dispatcher.isReadyFor(target)) {
       _emit(BleOutputArbitrationEventType.leaseRejected, owner: owner);
       return const BleOutputLeaseRejected(
         BleOutputAcquireFailure.sessionNotReady,
@@ -263,7 +304,8 @@ class BleSignalArbitrator {
     final hadLegacyProducer = _activeSource != null || _exclusiveSource != null;
     if (previousLease != null &&
         previousLease.owner == owner &&
-        previousLease.exclusive == exclusive) {
+        previousLease.exclusive == exclusive &&
+        previousLease.target == target) {
       return BleOutputLeaseGranted(previousLease);
     }
 
@@ -283,7 +325,12 @@ class BleSignalArbitrator {
     _authorizedSource = compatibilitySource;
     _exclusiveSource = exclusive ? compatibilitySource : null;
     if (previousLease != null || hadLegacyProducer) {
-      final stopped = await _sender.stopAndSendSafetyStop();
+      final stopped =
+          previousLease == null
+              ? await _dispatcher.stopAndSendSafetyStop()
+              : await _dispatcher.stopAndSendSafetyStopForTarget(
+                previousLease.target,
+              );
       if (requestGeneration != _outputGeneration) {
         return const BleOutputLeaseRejected(BleOutputAcquireFailure.superseded);
       }
@@ -297,7 +344,7 @@ class BleSignalArbitrator {
       }
     }
 
-    if (!_sessionOutputEnabled || !_connectionManager.isConnected) {
+    if (!_sessionOutputEnabled || !_dispatcher.isReadyFor(target)) {
       _clearPendingHandoff(requestGeneration);
       _emit(BleOutputArbitrationEventType.leaseRejected, owner: owner);
       return const BleOutputLeaseRejected(BleOutputAcquireFailure.superseded);
@@ -307,6 +354,7 @@ class BleSignalArbitrator {
       owner: owner,
       generation: requestGeneration,
       exclusive: exclusive,
+      target: target,
     );
     _activeLease = lease;
     _leaseHandoffInProgress = false;
@@ -319,15 +367,14 @@ class BleSignalArbitrator {
   }
 
   /// Accepts one profile-independent signal only from the current lease.
-  BleOutputSubmitResult submit(BleOutputLease lease, DeviceSignal signal) {
+  BleOutputSubmitResult submit(
+    BleOutputLease lease,
+    DeviceSignal signal, {
+    required String logicalDeviceId,
+  }) {
     if (!_sessionOutputEnabled) {
       return const BleOutputSubmitRejected(
         BleOutputSubmitRejection.sessionOutputInactive,
-      );
-    }
-    if (!_connectionManager.isConnected) {
-      return const BleOutputSubmitRejected(
-        BleOutputSubmitRejection.sessionNotReady,
       );
     }
     if (!identical(_activeLease, lease) ||
@@ -336,11 +383,25 @@ class BleSignalArbitrator {
         BleOutputSubmitRejection.leaseInvalid,
       );
     }
-    final alreadyRunning = _sender.isRunning;
-    if (_sender.isProfileAware) {
-      _sender.updateDeviceSignal(signal);
+    if (logicalDeviceId != lease.logicalDeviceId) {
+      return const BleOutputSubmitRejected(
+        BleOutputSubmitRejection.targetMismatch,
+      );
+    }
+    if (!_dispatcher.isReadyFor(lease.target)) {
+      return const BleOutputSubmitRejected(
+        BleOutputSubmitRejection.sessionNotReady,
+      );
+    }
+    final alreadyRunning = _dispatcher.isRunning;
+    if (_dispatcher.isProfileAware) {
+      _dispatcher.updateDeviceSignalForTarget(
+        lease.target,
+        signal,
+        source: _sourceForOwner(lease.owner) ?? SignalSource.preset,
+      );
     } else {
-      _sender.updateSignal(
+      _dispatcher.updateSignal(
         BleSignal(
           swing: signal.levelOf(DeviceSignalOutput.swing),
           vibration: signal.levelOf(DeviceSignalOutput.vibration),
@@ -363,9 +424,14 @@ class BleSignalArbitrator {
     }
     _activeLease = null;
     _leaseHandoffInProgress = false;
+    _activeSource = null;
+    _authorizedSource = null;
+    _exclusiveSource = null;
     _outputGeneration += 1;
-    final stopped = await _sender.stopAndSendSafetyStop();
-    if (!stopped && _connectionManager.hasActiveLink) {
+    final stopped = await _dispatcher.stopAndSendSafetyStopForTarget(
+      lease.target,
+    );
+    if (!stopped && _dispatcher.isReadyFor(lease.target)) {
       _emit(BleOutputArbitrationEventType.safetyStopFailed, owner: lease.owner);
       return BleOutputReleaseResult.safetyStopFailed;
     }
@@ -395,11 +461,11 @@ class BleSignalArbitrator {
     _authorizedSource = null;
     _exclusiveSource = null;
     _outputGeneration += 1;
-    if (!hadOutput || !_connectionManager.hasActiveLink) {
-      _sender.stop();
+    if (!hadOutput || !_dispatcher.hasActiveLink) {
+      _dispatcher.stop();
       return true;
     }
-    final stopped = await _sender.stopAndSendSafetyStop();
+    final stopped = await _dispatcher.stopAndSendSafetyStop();
     if (!stopped) {
       _emit(BleOutputArbitrationEventType.safetyStopFailed);
     }
@@ -413,9 +479,9 @@ class BleSignalArbitrator {
     _activeSource = null;
     _authorizedSource = null;
     _exclusiveSource = null;
-    _sender.stop();
-    if (hadLease && _connectionManager.hasActiveLink) {
-      final stopped = await _sender.stopAndSendSafetyStop();
+    _dispatcher.stop();
+    if (hadLease && _dispatcher.hasActiveLink) {
+      final stopped = await _dispatcher.stopAndSendSafetyStop();
       if (!stopped) {
         _emit(BleOutputArbitrationEventType.safetyStopFailed);
       }
@@ -436,7 +502,7 @@ class BleSignalArbitrator {
     if (_exclusiveSource != null || _activeSource == source) return;
 
     _activeSource = null;
-    _sender.updateSignal(
+    _dispatcher.updateSignal(
       const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
     );
   }
@@ -465,16 +531,16 @@ class BleSignalArbitrator {
         );
         return;
       }
-      _sender.updateSignal(signal);
+      _dispatcher.updateSignal(signal);
       return;
     }
     if (_shouldAccept(signal.source)) {
       _activeSource = signal.source;
-      _sender.updateSignal(signal);
+      _dispatcher.updateSignal(signal);
       AppLogger().info(
         '$_tag: [BT-Sync] accepted ${signal.source.name} '
         'swing=${signal.swing} vibration=${signal.vibration} '
-        'connected=${_connectionManager.isConnected} '
+        'connected=${_dispatcher.isReady} '
         'ts=${DateTime.now().toIso8601String()}',
       );
     } else {
@@ -495,7 +561,7 @@ class BleSignalArbitrator {
         'ts=${DateTime.now().toIso8601String()}',
       );
       _activeSource = null;
-      _sender.updateSignal(
+      _dispatcher.updateSignal(
         const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
       );
     }
@@ -511,7 +577,7 @@ class BleSignalArbitrator {
     _exclusiveSource = source;
     if (_activeSource != source) {
       _activeSource = null;
-      _sender.updateSignal(
+      _dispatcher.updateSignal(
         const BleSignal(swing: 0, vibration: 0, source: SignalSource.preset),
       );
     }
@@ -531,7 +597,7 @@ class BleSignalArbitrator {
       );
       return;
     }
-    if (!_connectionManager.isConnected) {
+    if (!_dispatcher.isReady) {
       AppLogger().info(
         '$_tag: [BT-Sync] prepareForStorySession skipped, not connected '
         'ts=${DateTime.now().toIso8601String()}',
@@ -539,10 +605,10 @@ class BleSignalArbitrator {
       return;
     }
 
-    _sender.start();
+    _dispatcher.start();
     AppLogger().info(
       '$_tag: [BT-Sync] prepareForStorySession sender restarted '
-      'running=${_sender.isRunning} ts=${DateTime.now().toIso8601String()}',
+      'running=${_dispatcher.isRunning} ts=${DateTime.now().toIso8601String()}',
     );
   }
 
@@ -631,17 +697,19 @@ class BleSignalArbitrator {
   };
 
   void dispose() {
-    _connectionSub?.cancel();
-    _sender.stop();
+    _dispatcher.stop();
     _events.close();
+    final ownedRouter = _ownedTestRouter;
+    if (ownedRouter != null) {
+      unawaited(ownedRouter.dispose());
+    }
   }
 }
 
 @Riverpod(keepAlive: true)
 BleSignalArbitrator bleSignalArbitrator(Ref ref) {
-  final connectionManager = ref.watch(bleConnectionManagerProvider);
-  final sender = BleSignalSender.unbound(connectionManager);
-  final arbitrator = BleSignalArbitrator(sender, connectionManager);
+  final router = ref.watch(bleDeviceOutputRouterProvider);
+  final arbitrator = BleSignalArbitrator.forRouter(router);
   ref.onDispose(arbitrator.dispose);
   return arbitrator;
 }

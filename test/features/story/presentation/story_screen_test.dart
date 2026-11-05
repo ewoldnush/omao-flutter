@@ -38,9 +38,9 @@ void main() {
     (tester) async {
       final unityBridge = _FakeUnityBridge();
       final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       var showStoryMenuCalls = 0;
       var deviceHistoryReads = 0;
@@ -111,9 +111,9 @@ void main() {
   ) async {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     var exitCalls = 0;
@@ -179,9 +179,9 @@ void main() {
   ) async {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     var exitCalls = 0;
@@ -247,9 +247,9 @@ void main() {
   testWidgets('story.control.exit-paths.release-durable-lease', (tester) async {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     var exitCalls = 0;
     final sentMessages = <UnityMessage>[];
@@ -386,9 +386,9 @@ void main() {
     (tester) async {
       final unityBridge = _FakeUnityBridge();
       final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       var exitCalls = 0;
@@ -506,9 +506,9 @@ void main() {
       );
       final unityBridge = UnityBridge();
       final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       arbitrator.activateSessionOutput(sessionGeneration: lifecycle.generation);
@@ -566,7 +566,6 @@ void main() {
           userStorageNotifierProvider.overrideWith(() => storageNotifier),
           unityBridgeProvider.overrideWithValue(unityBridge),
           storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           sessionLifecycleProvider.overrideWithValue(lifecycle),
           signalModeNotifierProvider.overrideWith(() => signalMode),
@@ -629,7 +628,7 @@ void main() {
         contains('${services.indexOf(rebuiltService) + 1}:false'),
       );
       await tester.pump(BleSignalSender.sendInterval);
-      expect(arbitrator.sender.isRunning, isFalse);
+      expect(arbitrator.lastDispatchedDeviceSignal, isNotNull);
       expect(tester.takeException(), isNull);
     },
   );

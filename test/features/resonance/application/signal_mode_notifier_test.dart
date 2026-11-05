@@ -185,7 +185,7 @@ void main() {
       await _flush();
 
       const target = DeviceSignalControlTarget(
-        platformDeviceId: 'ios-peripheral-identifier',
+        logicalDeviceId: 'ios-peripheral-identifier',
         connectionSessionId: 41,
       );
       final registry = harness.container.read(
@@ -196,6 +196,24 @@ void main() {
       await harness.mode.setMode(SignalMode.preset);
       expect(registry.stateOf(target)!.effectiveMode, SignalMode.preset);
       expect(registry.stateOf(target)!.status, DeviceControlStatus.granted);
+    },
+  );
+
+  test(
+    'signal.mode.initial-target-idle-does-not-overwrite-preset-intent',
+    () async {
+      expect(harness.mode.setPresetSwingIntensity(66), isTrue);
+
+      // The Registry watch stream first publishes its current `idle` state.
+      // It may be delivered after user input, while the target lease is being
+      // granted; that stale snapshot must not reset the requested preset mode.
+      await _flush();
+
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.preset,
+      );
+      expect(harness.arbitrator.authorizedSource, SignalSource.preset);
     },
   );
 
@@ -312,7 +330,7 @@ void main() {
     } finally {
       // Do not leak periodic producers if an assertion fails.
       harness.player.stop();
-      harness.arbitrator.sender.stop();
+      await harness.arbitrator.stopAllOutput();
     }
   });
 
@@ -622,7 +640,7 @@ void main() {
     },
   );
 
-  test('signal.mode.background-keeps-active-output', () {
+  test('signal.mode.background-keeps-active-output', () async {
     final mode = harness.mode;
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
     try {
@@ -645,7 +663,7 @@ void main() {
       );
     } finally {
       harness.player.stop();
-      harness.arbitrator.sender.stop();
+      await harness.arbitrator.stopAllOutput();
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     }
   });
@@ -698,9 +716,11 @@ class _SignalModeHarness {
       ),
     );
     arbitrator = resources.own(
-      BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        logicalDeviceId: 'test-logical-device',
+        connectionSessionId: 1,
       ),
       (arbitrator) => arbitrator.dispose(),
     );
@@ -756,7 +776,6 @@ class _SignalModeHarness {
             readRefreshRevision: 0,
           );
         }),
-        bleConnectionManagerProvider.overrideWithValue(manager),
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         waveformPlayerServiceProvider.overrideWithValue(player),
         waveformUsageLogServiceProvider.overrideWithValue(
@@ -894,8 +913,13 @@ class _MutableControllerConnectionFlow
 class _TestBleConnectionManager extends BleConnectionManager {
   final _states = StreamController<BleConnectionState>.broadcast();
   final payloads = <Uint8List>[];
-  BleDevice? _connectedDevice;
-  var _connectionSessionId = 0;
+  BleDevice? _connectedDevice = const BleDevice(
+    id: 'ios-peripheral-identifier',
+    name: 'OMAO-ONE',
+    rssi: -42,
+    isConnected: true,
+  );
+  var _connectionSessionId = 41;
 
   @override
   bool get isConnected => true;

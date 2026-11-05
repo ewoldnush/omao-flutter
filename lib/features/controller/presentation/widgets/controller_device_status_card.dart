@@ -130,20 +130,28 @@ class _ControllerDeviceStatusCardState
                           ),
                         ),
                       ),
-                      // const SizedBox(width: 6),
-                      // GestureDetector(
-                      //   behavior: HitTestBehavior.opaque,
-                      //   onTap: widget.onEditTap,
-                      //   child: Padding(
-                      //     padding: const EdgeInsets.all(2),
-                      //     child: Image.asset(
-                      //       ControllerAssets.edit,
-                      //       width: 16,
-                      //       height: 16,
-                      //       fit: BoxFit.contain,
-                      //     ),
-                      //   ),
-                      // ),
+                      const SizedBox(width: 6),
+                      Semantics(
+                        button: true,
+                        label: '选择当前操作设备',
+                        identifier: 'controller.connection.device-selector',
+                        onTap: widget.onEditTap,
+                        child: ExcludeSemantics(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onEditTap,
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: Image.asset(
+                                ControllerAssets.edit,
+                                width: 16,
+                                height: 16,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 10),

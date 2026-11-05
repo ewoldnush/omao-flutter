@@ -1,4 +1,5 @@
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
+import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../domain/models/player_state.dart';
 import 'signal_arbitration_policy.dart';
 
@@ -57,6 +58,26 @@ class SignalControlCoordinator {
   final void Function(BleOutputLease? lease) _bindResonanceLease;
   final void Function(BleOutputLease? lease) _bindStoryLease;
   int _transitionGeneration = 0;
+  BleDeviceOutputTarget? _outputTarget;
+
+  /// Binds this independent coordinator domain to one Registry-confirmed
+  /// logical-device session. The registry forbids sharing a coordinator
+  /// across targets, so this cannot retarget a live producer accidentally.
+  void bindOutputTarget(BleDeviceOutputTarget target) {
+    final existing = _outputTarget;
+    if (existing != null && existing != target) {
+      throw StateError(
+        'SignalControlCoordinator is already bound to '
+        '${existing.logicalDeviceId}/${existing.connectionSessionId}.',
+      );
+    }
+    _outputTarget = target;
+  }
+
+  /// Releases the binding only when Registry removes this exact target.
+  void unbindOutputTarget(BleDeviceOutputTarget target) {
+    if (_outputTarget == target) _outputTarget = null;
+  }
 
   Future<SignalControlResult> handle({
     required SignalControlState state,
@@ -83,9 +104,17 @@ class SignalControlCoordinator {
           : const SignalControlRejected(SignalControlFailure.safetyStopFailed);
     }
 
+    final target = _outputTarget;
+    if (target == null) {
+      return const SignalControlRejected(
+        SignalControlFailure.connectionUnavailable,
+        reason: 'outputTargetUnavailable',
+      );
+    }
     final acquired = await _arbitrator.acquire(
       BleOutputOwner(decision.nextMode.name),
       exclusive: decision.exclusive,
+      target: target,
     );
     if (transition != _transitionGeneration) {
       if (acquired case BleOutputLeaseGranted(:final lease)) {

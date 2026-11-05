@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:riverpod/riverpod.dart';
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../logging/app_logger.dart';
 import '../session/session_lifecycle.dart';
@@ -126,6 +125,7 @@ class BleConnectionManager
     Future<void> Function(int attempt)? recoveryDelay,
     bool Function(int sessionGeneration)? isSessionGenerationActive,
     BleDeviceOutputRouter? outputRouter,
+    bool managesOutputTargets = true,
     BleRecoveryCandidateLocator? recoveryCandidateLocator,
   }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
        _profiles = List<BleDeviceProfile>.unmodifiable(
@@ -137,7 +137,8 @@ class BleConnectionManager
        _recoveryDelayOverride = recoveryDelay,
        _isSessionGenerationActive = isSessionGenerationActive,
        _outputRouter = outputRouter ?? BleDeviceOutputRouter(),
-       _ownsOutputRouter = outputRouter == null {
+       _ownsOutputRouter = outputRouter == null,
+       _managesOutputTargets = managesOutputTargets {
     _profileResolver = profileResolver ?? BleDeviceProfileResolver(_profiles);
     _platformDeviceFinder = platformDeviceFinder ?? _platform.deviceFromId;
     _recoveryCandidateLocator = recoveryCandidateLocator;
@@ -157,6 +158,10 @@ class BleConnectionManager
   final bool Function(int sessionGeneration)? _isSessionGenerationActive;
   final BleDeviceOutputRouter _outputRouter;
   final bool _ownsOutputRouter;
+
+  /// Registry-managed Managers do not register Router targets themselves:
+  /// only Registry knows the Profile-confirmed logical-device identity.
+  final bool _managesOutputTargets;
   late final BleConnectionRecoveryCoordinator _recoveryCoordinator;
   BleRecoveryCandidateLocator? _recoveryCandidateLocator;
 
@@ -232,6 +237,12 @@ class BleConnectionManager
 
   /// The current session-scoped output target, if its Profile was confirmed.
   BleDeviceOutputTarget? get activeOutputTarget => _activeOutputTarget;
+
+  /// Whether this standalone Manager owns output-target registration.
+  ///
+  /// The production Registry factory sets this to false so every production
+  /// target is registered exactly once as `logicalDeviceId + connectionSessionId`.
+  bool get managesOutputTargets => _managesOutputTargets;
 
   /// Core-owned router registered from the active Session lifecycle.
   BleDeviceOutputRouter get outputRouter => _outputRouter;
@@ -366,16 +377,18 @@ class BleConnectionManager
       _lastDeviceInfo = {'deviceName': discoveredDevice.device.name};
       await _startSessionTelemetry(session, profile);
       _connectionSessionId++;
-      final target = BleDeviceOutputTarget(
-        logicalDeviceId: discoveredDevice.device.id,
-        connectionSessionId: _connectionSessionId,
-      );
-      await _outputRouter.registerReadySession(
-        target: target,
-        profile: profile,
-        transport: this,
-      );
-      _activeOutputTarget = target;
+      if (_managesOutputTargets) {
+        final target = BleDeviceOutputTarget(
+          logicalDeviceId: discoveredDevice.device.id,
+          connectionSessionId: _connectionSessionId,
+        );
+        await _outputRouter.registerReadySession(
+          target: target,
+          profile: profile,
+          transport: this,
+        );
+        _activeOutputTarget = target;
+      }
       _transition(BleConnectionState.ready, reason: 'profileConfirmed');
       return profile;
     } catch (_) {
@@ -385,9 +398,7 @@ class BleConnectionManager
         _deviceSessionSub = null;
         await session.close();
         _activeProfile = null;
-        final target = _activeOutputTarget;
-        _activeOutputTarget = null;
-        if (target != null) unawaited(_outputRouter.invalidate(target));
+        _invalidateOwnedOutputTarget();
         _currentDevice = null;
         _transition(
           isRecovery
@@ -421,11 +432,7 @@ class BleConnectionManager
         return;
       case BleDeviceSessionState.failed:
       case BleDeviceSessionState.closed:
-        final target = _activeOutputTarget;
-        _activeOutputTarget = null;
-        if (target != null) {
-          unawaited(_outputRouter.invalidate(target));
-        }
+        _invalidateOwnedOutputTarget();
         _activeProfile = null;
         _currentDevice = null;
         final shouldRecover =
@@ -672,16 +679,25 @@ class BleConnectionManager
     return _runSupervisor(() => _disconnectLocked(reason));
   }
 
+  Future<void> _invalidateOwnedOutputTarget({bool waitForCompletion = false}) {
+    final target = _activeOutputTarget;
+    _activeOutputTarget = null;
+    if (target == null) return Future<void>.value();
+
+    final invalidation = _outputRouter.invalidate(target);
+    if (!waitForCompletion) {
+      unawaited(invalidation);
+      return Future<void>.value();
+    }
+    return invalidation;
+  }
+
   Future<void> _disconnectLocked(
     BleDisconnectReason reason, {
     bool publishDisconnected = true,
   }) async {
     _connectionGeneration++;
-    final target = _activeOutputTarget;
-    _activeOutputTarget = null;
-    if (target != null) {
-      await _outputRouter.invalidate(target);
-    }
+    await _invalidateOwnedOutputTarget(waitForCompletion: true);
     // Notification cancellation disables CCCD at the platform layer. It must
     // happen while the GATT link is still valid; cancelling after session.close
     // can call setNotifyValue(false) on an already disconnected device.
@@ -998,20 +1014,6 @@ class _RecoveryDeviceIdentity {
   int get hashCode => Object.hash(profileId, kind, value);
 }
 
-@Riverpod(keepAlive: true)
-BleConnectionManager bleConnectionManager(Ref ref) {
-  final lifecycle = ref.watch(sessionLifecycleProvider);
-  final profiles = ref.watch(bleDeviceProfilesProvider);
-  final outputRouter = ref.watch(bleDeviceOutputRouterProvider);
-  final manager = BleConnectionManager(
-    isSessionGenerationActive: lifecycle.isActiveGeneration,
-    profiles: profiles,
-    outputRouter: outputRouter,
-  );
-  ref.onDispose(manager.dispose);
-  return manager;
-}
-
 /// Shared Profile catalog for Discovery and all connection managers.
 final bleDeviceProfilesProvider = Provider<List<BleDeviceProfile>>(
   (ref) => createSupportedBleDeviceProfiles(),
@@ -1070,6 +1072,7 @@ final bleRegistryManagerFactoryProvider = Provider<BleRegistryManagerFactory>((
     profileResolver: profileResolver,
     platformDeviceFinder: platformDeviceFinder,
     outputRouter: outputRouter,
+    managesOutputTargets: false,
   );
 });
 
@@ -1086,11 +1089,9 @@ final bleDeviceDiscoveryProvider = Provider<BleDeviceDiscovery>((ref) {
   );
 });
 
-/// Migration entry point for feature scanning and candidate connection.
-///
-/// Each Entry receives a fresh manager from [bleRegistryManagerFactoryProvider].
-/// The legacy [bleConnectionManagerProvider] remains available only while
-/// Feature code is migrated in stage 3; Registry must never use it.
+/// Registry composition entry point for feature scanning and candidate
+/// connection. Each Entry receives a fresh manager from
+/// [bleRegistryManagerFactoryProvider].
 final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
   final discoveryService = ref.watch(bleDeviceDiscoveryProvider);
   final managerFactory = ref.watch(bleRegistryManagerFactoryProvider);

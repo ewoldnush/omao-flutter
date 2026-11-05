@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
@@ -147,15 +146,13 @@ void main() {
     () async {
       final fixture = _fixture(withTelemetry: true);
       addTearDown(fixture.manager.dispose);
-      final adapter = BleConnectionManagerRegistryAdapter(fixture.manager);
-
-      await adapter.connectDiscoveredDevice(
+      await fixture.manager.connectDiscoveredDevice(
         fixture.discovered,
         request: const BleConnectionRequest(),
       );
       expect(fixture.telemetryCharacteristic?.notify, <bool>[true]);
 
-      await adapter.requestDisconnect();
+      await fixture.manager.requestDisconnect();
 
       expect(
         fixture.events,
@@ -164,7 +161,7 @@ void main() {
       expect(fixture.manager.activeSession, isNull);
       expect(fixture.manager.connectionState, BleConnectionState.disconnected);
 
-      await adapter.connectDiscoveredDevice(
+      await fixture.manager.connectDiscoveredDevice(
         fixture.discovered,
         request: const BleConnectionRequest(),
       );

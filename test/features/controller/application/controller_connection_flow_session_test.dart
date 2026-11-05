@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_recovery_coordinator.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
@@ -27,6 +28,7 @@ import 'package:omao_app/features/device/domain/repositories/device_history_repo
 import 'package:omao_app/features/device/domain/repositories/device_product_history_repository.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
+import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -55,7 +57,6 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(observer.created, contains(bleConnectionRegistryProvider));
-      expect(observer.created, isNot(contains(bleConnectionManagerProvider)));
     },
   );
 
@@ -77,7 +78,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -138,7 +138,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -205,7 +204,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -221,6 +219,102 @@ void main() {
       await flow.disconnect();
 
       expect(manager.disconnectAndScanEvents, ['stopScan']);
+    },
+  );
+
+  test(
+    'controller-connection.selects-current-device-without-changing-registry-lifecycle',
+    () async {
+      final registry = _SnapshotRegistry();
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      registry.emitConnections(<BleManagedConnection>[
+        _managedConnection(
+          logicalDeviceId: 'logical-one',
+          platformDeviceId: 'platform-one',
+          displayName: '设备一',
+          batteryLevel: 30,
+        ),
+        _managedConnection(
+          logicalDeviceId: 'logical-two',
+          platformDeviceId: 'platform-two',
+          displayName: '设备二',
+          batteryLevel: 80,
+        ),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      flow.selectCurrentDevice('logical-two');
+
+      final state = container.read(controllerConnectionFlowProvider);
+      expect(state.selectedLogicalDeviceId, 'logical-two');
+      expect(state.deviceName, '设备二');
+      expect(state.batteryLevel, 80);
+      expect(state.connectionStatus, DeviceConnectionStatus.connected);
+      expect(
+        container.read(activeSignalDeviceConnectionProvider)?.logicalDeviceId,
+        'logical-two',
+      );
+      expect(registry.lifecycleOperations, isEmpty);
+    },
+  );
+
+  test(
+    'controller-connection.selected-unavailable-device-never-falls-back-to-another-output',
+    () async {
+      final registry = _SnapshotRegistry();
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      registry.emitConnections(<BleManagedConnection>[
+        _managedConnection(
+          logicalDeviceId: 'logical-ready',
+          platformDeviceId: 'platform-ready',
+          displayName: '可用设备',
+          batteryLevel: 90,
+        ),
+        _managedConnection(
+          logicalDeviceId: 'logical-reconnecting',
+          platformDeviceId: 'platform-reconnecting',
+          displayName: '恢复中设备',
+          batteryLevel: 20,
+          state: BleConnectionState.reconnecting,
+          isOutputAvailable: false,
+        ),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      flow.selectCurrentDevice('logical-reconnecting');
+
+      expect(
+        container.read(activeSignalDeviceConnectionProvider),
+        isNull,
+        reason: '用户已选择不可用设备时，控制输出不能静默改发给另一台设备。',
+      );
+      expect(registry.lifecycleOperations, isEmpty);
     },
   );
 
@@ -242,7 +336,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -311,7 +404,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -381,7 +473,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -492,7 +583,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -554,7 +644,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -629,7 +718,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -688,7 +776,6 @@ void main() {
       );
       final container = resources.providerContainer(
         overrides: [
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
           bleDeviceDiscoveryProvider.overrideWithValue(
             manager.discoveryService,
@@ -741,7 +828,6 @@ void main() {
     );
     final container = resources.providerContainer(
       overrides: [
-        bleConnectionManagerProvider.overrideWithValue(manager),
         bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
         bleDeviceDiscoveryProvider.overrideWithValue(manager.discoveryService),
         controllerRepositoryProvider.overrideWithValue(repository),
@@ -787,7 +873,6 @@ void main() {
     );
     final container = resources.providerContainer(
       overrides: [
-        bleConnectionManagerProvider.overrideWithValue(manager),
         bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
         bleDeviceDiscoveryProvider.overrideWithValue(manager.discoveryService),
         controllerRepositoryProvider.overrideWithValue(repository),
@@ -815,6 +900,79 @@ void main() {
     expect(products.records, isEmpty);
   });
 }
+
+BleManagedConnection _managedConnection({
+  required String logicalDeviceId,
+  required String platformDeviceId,
+  required String displayName,
+  required int batteryLevel,
+  BleConnectionState state = BleConnectionState.ready,
+  bool isOutputAvailable = true,
+}) => BleManagedConnection(
+  logicalDeviceId: logicalDeviceId,
+  platformDeviceId: platformDeviceId,
+  identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+  connectionSessionId: 1,
+  state: state,
+  displayName: displayName,
+  isOutputAvailable: isOutputAvailable,
+  deviceInfo: <String, dynamic>{
+    'deviceName': displayName,
+    'batteryLevel': batteryLevel,
+  },
+  serialNumber: null,
+  connectionRecord: BleConnectionRecordContext(
+    profileId: 'test.profile',
+    connectionSessionId: 1,
+    connectedAt: DateTime(2026),
+  ),
+);
+
+class _SnapshotRegistry extends BleConnectionRegistry {
+  _SnapshotRegistry()
+    : super(
+        discoveryService: _RecordingDiscovery(onStop: () {}),
+        managerFactory: _unusedManagerFactory,
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+      );
+
+  final _connections = StreamController<List<BleManagedConnection>>.broadcast();
+  final lifecycleOperations = <String>[];
+  List<BleManagedConnection> _snapshot = const <BleManagedConnection>[];
+
+  @override
+  Stream<List<BleManagedConnection>> watchConnections() async* {
+    yield List<BleManagedConnection>.unmodifiable(_snapshot);
+    yield* _connections.stream;
+  }
+
+  @override
+  BleManagedConnection? connectionOf(String logicalDeviceId) =>
+      _snapshot
+          .where((connection) => connection.logicalDeviceId == logicalDeviceId)
+          .firstOrNull;
+
+  @override
+  Future<void> requestDisconnect(
+    String logicalDeviceId, {
+    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+  }) async {
+    lifecycleOperations.add('disconnect:$logicalDeviceId');
+  }
+
+  void emitConnections(List<BleManagedConnection> connections) {
+    _snapshot = List<BleManagedConnection>.unmodifiable(connections);
+    _connections.add(_snapshot);
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _connections.close();
+    await super.dispose();
+  }
+}
+
+Never _unusedManagerFactory() => throw UnimplementedError();
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   _RecordingBleConnectionManager({

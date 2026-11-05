@@ -4,9 +4,9 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/platform/native_bridge.dart';
@@ -30,9 +30,9 @@ void main() {
   test('story.entry.interrupts-preset-before-first-story-signal', () async {
     final messages = StreamController<UnityMessage>();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     arbitrator.activateSessionOutput();
     final calls = <String>[];
@@ -64,9 +64,9 @@ void main() {
   test('story.exit.unity-request-releases-exclusive-control', () async {
     final messages = StreamController<UnityMessage>();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     arbitrator.activateSessionOutput();
     final calls = <String>[];
@@ -118,9 +118,9 @@ void main() {
   test('story.exit.flutter-return-releases-exclusive-control', () async {
     final messages = StreamController<UnityMessage>();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     arbitrator.activateSessionOutput();
     final calls = <String>[];
@@ -324,6 +324,7 @@ void main() {
     final acquired = await harness.arbitrator.acquire(
       const BleOutputOwner('story'),
       exclusive: true,
+      target: _testTarget,
     );
     harness.service.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
 
@@ -346,7 +347,7 @@ void main() {
     );
     await _flushUnityMessage();
     expect(
-      harness.arbitrator.sender.currentDeviceSignal?.levelOf(
+      harness.arbitrator.lastDispatchedDeviceSignal?.levelOf(
         DeviceSignalOutput.swing,
       ),
       40,
@@ -360,7 +361,7 @@ void main() {
     );
     await _flushUnityMessage();
     expect(
-      harness.arbitrator.sender.currentDeviceSignal?.levelOf(
+      harness.arbitrator.lastDispatchedDeviceSignal?.levelOf(
         DeviceSignalOutput.swing,
       ),
       0,
@@ -371,7 +372,7 @@ void main() {
     );
     await _flushUnityMessage();
     expect(
-      harness.arbitrator.sender.currentDeviceSignal?.levelOf(
+      harness.arbitrator.lastDispatchedDeviceSignal?.levelOf(
         DeviceSignalOutput.vibration,
       ),
       0,
@@ -385,7 +386,7 @@ void main() {
     );
     await _flushUnityMessage();
     expect(
-      harness.arbitrator.sender.currentDeviceSignal?.levelOf(
+      harness.arbitrator.lastDispatchedDeviceSignal?.levelOf(
         DeviceSignalOutput.swing,
       ),
       50,
@@ -403,7 +404,7 @@ void main() {
       ),
     );
 
-    expect(harness.arbitrator.sender.currentDeviceSignal, isNull);
+    expect(harness.arbitrator.lastDispatchedDeviceSignal, isNull);
   });
 
   test('story.bridge.story-entered-restores-progress-for-menu-entry', () async {
@@ -846,6 +847,11 @@ void main() {
   });
 }
 
+const _testTarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'test-logical-device',
+  connectionSessionId: 1,
+);
+
 Future<void> _flushUnityMessage() async {
   await Future<void>.delayed(Duration.zero);
   await Future<void>.delayed(Duration.zero);
@@ -869,9 +875,9 @@ class _StoryHarness {
        ),
        manager = _FakeBleConnectionManager(),
        messages = StreamController<UnityMessage>() {
-    arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     arbitrator.activateSessionOutput();
     service = StoryBridgeService(

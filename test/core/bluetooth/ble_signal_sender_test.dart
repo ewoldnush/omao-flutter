@@ -410,43 +410,6 @@ void main() {
       expect(transport.sessionGenerations, [23]);
     },
   );
-
-  test(
-    'core.bluetooth.sender.unbound-profile-rejects-output-until-bound-and-clears-on-unbind',
-    () async {
-      final transport = _ProfileTransport();
-      final sender = BleSignalSender.unbound(transport);
-      sender.activateSessionOutput();
-      addTearDown(sender.stop);
-
-      sender.updateDeviceSignal(
-        DeviceSignal(levels: const {DeviceSignalOutput.swing: 60}),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-
-      expect(sender.isProfileBound, isFalse);
-      expect(sender.isRunning, isFalse);
-      expect(transport.outputs, isEmpty);
-
-      sender.bindProfile(LegacyDualMotorBleDeviceProfile());
-      sender.updateDeviceSignal(
-        DeviceSignal(levels: const {DeviceSignalOutput.vibration: 45}),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-
-      expect(sender.isProfileBound, isTrue);
-      expect(transport.outputs.single.payload, <int>[0, 45, 0, 200, 0]);
-
-      sender.unbindProfile();
-      sender.updateDeviceSignal(
-        DeviceSignal(levels: const {DeviceSignalOutput.vibration: 90}),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-
-      expect(sender.isProfileBound, isFalse);
-      expect(transport.outputs, hasLength(1));
-    },
-  );
 }
 
 BleSignalSender _legacyProfileSender(BleDeviceOutputTransport transport) =>

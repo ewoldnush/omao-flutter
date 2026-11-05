@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/domain/models/signal_timeline.dart';
 
@@ -20,9 +20,9 @@ void main() {
       (manager) => manager.dispose(),
     );
     final arbitrator = resources.own(
-      BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       ),
       (arbitrator) => arbitrator.dispose(),
     );
@@ -36,6 +36,7 @@ void main() {
     final acquired = await arbitrator.acquire(
       const BleOutputOwner('resonance'),
       exclusive: false,
+      target: _testTarget,
     );
     final lease = (acquired as BleOutputLeaseGranted).lease;
     service.bindOutputLease(lease);
@@ -81,9 +82,9 @@ void main() {
       (manager) => manager.dispose(),
     );
     final arbitrator = resources.own(
-      BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       ),
       (arbitrator) => arbitrator.dispose(),
     );
@@ -100,6 +101,7 @@ void main() {
     final acquired = await arbitrator.acquire(
       const BleOutputOwner('resonance'),
       exclusive: false,
+      target: _testTarget,
     );
     final lease = (acquired as BleOutputLeaseGranted).lease;
     service.bindOutputLease(lease);
@@ -135,12 +137,9 @@ void main() {
         (manager) => manager.dispose(),
       );
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (arbitrator) => arbitrator.dispose(),
       );
@@ -154,6 +153,7 @@ void main() {
       final acquired = await arbitrator.acquire(
         const BleOutputOwner('resonance'),
         exclusive: false,
+        target: _testTarget,
       );
       final lease = (acquired as BleOutputLeaseGranted).lease;
       service.bindOutputLease(lease);
@@ -184,6 +184,11 @@ void main() {
     },
   );
 }
+
+const _testTarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'test-logical-device',
+  connectionSessionId: 1,
+);
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   final _states = StreamController<BleConnectionState>.broadcast();

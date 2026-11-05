@@ -1,568 +1,231 @@
-import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import '../../support/router_signal_arbitrator_harness.dart';
 
 void main() {
   Logger.level = Level.off;
 
-  group('core.bluetooth.arbitrator', () {
-    test('unauthorized-source.cannot-start-output-before-authorization', () {
-      final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender.forProfile(
-        manager,
-        LegacyDualMotorBleDeviceProfile(),
-      );
-      final arbitrator = BleSignalArbitrator(sender, manager);
-      arbitrator.activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
+  group('core.bluetooth.arbitrator.router', () {
+    test(
+      'unauthorized-source.cannot-start-output-before-authorization',
+      () async {
+        final fixture = await _Fixture.create();
+        addTearDown(fixture.dispose);
+        fixture.arbitrator.activateSessionOutput();
+        fixture.arbitrator.submitSignal(
+          const BleSignal(swing: 10, vibration: 0, source: SignalSource.preset),
+        );
+        await _flushOutput();
+        expect(fixture.arbitrator.activeSource, isNull);
+        expect(fixture.transport.outputs, isEmpty);
+      },
+    );
 
-      arbitrator.submitSignal(
-        const BleSignal(swing: 10, vibration: 0, source: SignalSource.preset),
-      );
-      expect(arbitrator.activeSource, isNull);
-      expect(sender.currentDeviceSignal, isNull);
-    });
-
-    test('authorized-source.rejects-unexpected-higher-source', () {
-      final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender.forProfile(
-        manager,
-        LegacyDualMotorBleDeviceProfile(),
-      );
-      final arbitrator = BleSignalArbitrator(sender, manager);
-      arbitrator.activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
+    test('authorized-source.accepts-only-the-selected-source', () async {
+      final fixture = await _Fixture.create();
+      addTearDown(fixture.dispose);
+      final arbitrator = fixture.arbitrator..activateSessionOutput();
       arbitrator.authorizeSource(SignalSource.preset);
       arbitrator.submitSignal(
         const BleSignal(swing: 10, vibration: 0, source: SignalSource.preset),
-      );
-      arbitrator.submitSignal(
-        const BleSignal(
-          swing: 20,
-          vibration: 0,
-          source: SignalSource.resonance,
-        ),
       );
       arbitrator.submitSignal(
         const BleSignal(swing: 30, vibration: 0, source: SignalSource.story),
       );
-
-      expect(arbitrator.authorizedSource, SignalSource.preset);
+      await _flushOutput();
       expect(arbitrator.activeSource, SignalSource.preset);
-      expect(sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing), 10);
-
-      arbitrator.authorizeSource(SignalSource.resonance);
-      expect(arbitrator.activeSource, isNull);
-      expect(sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing), 0);
-      arbitrator.submitSignal(
-        const BleSignal(
-          swing: 40,
-          vibration: 0,
-          source: SignalSource.resonance,
-        ),
-      );
-      expect(arbitrator.activeSource, SignalSource.resonance);
-      expect(sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing), 40);
-    });
-
-    test('connection.disconnected.releases-source', () async {
-      final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender.forProfile(
-        manager,
-        LegacyDualMotorBleDeviceProfile(),
-      );
-      final arbitrator = BleSignalArbitrator(sender, manager);
-      arbitrator.activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      arbitrator.authorizeSource(SignalSource.preset);
-      arbitrator.submitSignal(
-        const BleSignal(swing: 10, vibration: 20, source: SignalSource.preset),
-      );
-      expect(sender.isRunning, isTrue);
-
-      manager.emit(BleConnectionState.disconnected);
-      await Future<void>.delayed(Duration.zero);
-
-      expect(arbitrator.activeSource, isNull);
-      expect(sender.isRunning, isFalse);
-      expect(sender.currentDeviceSignal, isNull);
+      expect(fixture.transport.outputs.last.payload.sublist(0, 2), <int>[
+        10,
+        0,
+      ]);
     });
 
     test(
-      'connection.ready-binds-confirmed-profile-and-disconnect-unbinds',
+      'authorization-change-stops-old-source-before-new-source-writes',
       () async {
-        final manager =
-            _FakeBleConnectionManager()
-              ..profile = LegacyDualMotorBleDeviceProfile();
-        final sender = BleSignalSender.unbound(manager);
-        final arbitrator = BleSignalArbitrator(sender, manager);
-        addTearDown(() {
-          arbitrator.dispose();
-          manager.dispose();
-        });
-
-        arbitrator.activateSessionOutput();
-        manager.emit(BleConnectionState.ready);
-        await Future<void>.delayed(Duration.zero);
-
-        expect(sender.isProfileBound, isTrue);
+        final fixture = await _Fixture.create();
+        addTearDown(fixture.dispose);
+        final arbitrator = fixture.arbitrator..activateSessionOutput();
         arbitrator.authorizeSource(SignalSource.preset);
         arbitrator.submitSignal(
+          const BleSignal(swing: 40, vibration: 0, source: SignalSource.preset),
+        );
+        await _flushOutput();
+        arbitrator.authorizeSource(SignalSource.resonance);
+        await _flushOutput();
+        expect(fixture.transport.safetyStops, isNotEmpty);
+        arbitrator.submitSignal(
           const BleSignal(
-            swing: 10,
-            vibration: 20,
-            source: SignalSource.preset,
+            swing: 0,
+            vibration: 70,
+            source: SignalSource.resonance,
           ),
         );
-        expect(
-          sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing),
-          10,
-        );
-
-        manager.emit(BleConnectionState.disconnected);
-        await Future<void>.delayed(Duration.zero);
-
-        expect(sender.isProfileBound, isFalse);
-        expect(sender.currentDeviceSignal, isNull);
-      },
-    );
-
-    test('connection.initial-ready-binds-confirmed-profile', () {
-      final manager =
-          _FakeBleConnectionManager()
-            ..profile = LegacyDualMotorBleDeviceProfile()
-            ..state = BleConnectionState.ready;
-      final sender = BleSignalSender.unbound(manager);
-      final arbitrator = BleSignalArbitrator(sender, manager);
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      expect(sender.isProfileBound, isTrue);
-    });
-
-    test(
-      'story-exclusive-control.rejects-other-sources-before-first-story-packet',
-      () {
-        final manager = _FakeBleConnectionManager();
-        final sender = BleSignalSender.forProfile(
-          manager,
-          LegacyDualMotorBleDeviceProfile(),
-        );
-        final arbitrator = BleSignalArbitrator(sender, manager);
-        arbitrator.activateSessionOutput();
-        addTearDown(() {
-          arbitrator.dispose();
-          manager.dispose();
-        });
-
-        arbitrator.beginExclusiveControl(SignalSource.story);
-        arbitrator.submitSignal(
-          const BleSignal(swing: 70, vibration: 0, source: SignalSource.preset),
-        );
-
-        expect(arbitrator.exclusiveSource, SignalSource.story);
-        expect(arbitrator.activeSource, isNull);
-        expect(
-          sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing),
+        await _flushOutput();
+        expect(arbitrator.activeSource, SignalSource.resonance);
+        expect(fixture.transport.outputs.last.payload.sublist(0, 2), <int>[
           0,
-        );
-
-        arbitrator.submitSignal(
-          const BleSignal(swing: 0, vibration: 70, source: SignalSource.story),
-        );
-        expect(arbitrator.activeSource, SignalSource.story);
-
-        arbitrator.endExclusiveControl(SignalSource.story);
-        expect(arbitrator.exclusiveSource, isNull);
-        expect(arbitrator.activeSource, isNull);
+          70,
+        ]);
       },
     );
 
-    test('anonymous-session-rejects-all-producers', () {
-      final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender.forProfile(
-        manager,
-        LegacyDualMotorBleDeviceProfile(),
-      );
-      final arbitrator = BleSignalArbitrator(sender, manager);
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      arbitrator.authorizeSource(SignalSource.preset);
-      arbitrator.submitSignal(
-        const BleSignal(swing: 60, vibration: 0, source: SignalSource.preset),
-      );
+    test('exclusive-story-control-rejects-other-sources', () async {
+      final fixture = await _Fixture.create();
+      addTearDown(fixture.dispose);
+      final arbitrator = fixture.arbitrator..activateSessionOutput();
       arbitrator.beginExclusiveControl(SignalSource.story);
-
-      expect(arbitrator.isSessionOutputEnabled, isFalse);
-      expect(arbitrator.authorizedSource, isNull);
-      expect(sender.currentDeviceSignal, isNull);
+      arbitrator.submitSignal(
+        const BleSignal(swing: 70, vibration: 0, source: SignalSource.preset),
+      );
+      await _flushOutput();
+      expect(arbitrator.exclusiveSource, SignalSource.story);
+      expect(fixture.transport.safetyStops, isNotEmpty);
+      expect(
+        fixture.transport.outputs,
+        everyElement(isIn(fixture.transport.safetyStops)),
+      );
+      arbitrator.submitSignal(
+        const BleSignal(swing: 0, vibration: 70, source: SignalSource.story),
+      );
+      await _flushOutput();
+      expect(fixture.transport.outputs.last.payload.sublist(0, 2), <int>[
+        0,
+        70,
+      ]);
     });
 
     test(
-      'terminated-session-rejects-stale-producers-until-reactivated',
+      'session-termination-rejects-stale-producers-until-reactivated',
       () async {
-        final manager = _FakeBleConnectionManager();
-        final sender = BleSignalSender.forProfile(
-          manager,
-          LegacyDualMotorBleDeviceProfile(),
-        );
-        final arbitrator = BleSignalArbitrator(sender, manager);
-        addTearDown(() {
-          arbitrator.dispose();
-          manager.dispose();
-        });
-
+        final fixture = await _Fixture.create();
+        addTearDown(fixture.dispose);
+        final arbitrator = fixture.arbitrator..activateSessionOutput();
         await arbitrator.terminateSessionOutput();
         arbitrator.authorizeSource(SignalSource.preset);
         arbitrator.submitSignal(
           const BleSignal(swing: 70, vibration: 0, source: SignalSource.preset),
         );
-        arbitrator.beginExclusiveControl(SignalSource.story);
-        arbitrator.prepareForStorySession();
-
-        expect(arbitrator.isSessionOutputEnabled, isFalse);
-        expect(arbitrator.authorizedSource, isNull);
-        expect(arbitrator.exclusiveSource, isNull);
-        expect(sender.currentDeviceSignal, isNull);
-
+        await _flushOutput();
+        expect(fixture.transport.safetyStops, isNotEmpty);
+        expect(
+          fixture.transport.outputs,
+          everyElement(isIn(fixture.transport.safetyStops)),
+        );
         arbitrator.activateSessionOutput();
         arbitrator.authorizeSource(SignalSource.preset);
         arbitrator.submitSignal(
           const BleSignal(swing: 70, vibration: 0, source: SignalSource.preset),
         );
-
-        expect(arbitrator.activeSource, SignalSource.preset);
-        expect(
-          sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing),
+        await _flushOutput();
+        expect(fixture.transport.outputs.last.payload.sublist(0, 2), <int>[
           70,
-        );
+          0,
+        ]);
       },
     );
 
-    test('lease.handoff-stops-before-granting-the-next-owner', () async {
-      final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender.forProfile(
-        manager,
-        LegacyDualMotorBleDeviceProfile(),
-      );
-      final arbitrator = BleSignalArbitrator(sender, manager);
-      arbitrator.activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      final first = await arbitrator.acquire(
-        const BleOutputOwner('preset'),
-        exclusive: false,
-      );
-      final firstLease = (first as BleOutputLeaseGranted).lease;
-      expect(
-        arbitrator.submit(
-          firstLease,
-          DeviceSignal(levels: const {DeviceSignalOutput.swing: 40}),
-        ),
-        isA<BleOutputSubmitAccepted>(),
-      );
-
-      final second = await arbitrator.acquire(
-        const BleOutputOwner('resonance'),
-        exclusive: false,
-      );
-      final secondLease = (second as BleOutputLeaseGranted).lease;
-
-      expect(manager.safetyWrites, 1);
-      expect(
-        arbitrator.submit(
-          firstLease,
-          DeviceSignal(levels: const {DeviceSignalOutput.swing: 70}),
-        ),
-        isA<BleOutputSubmitRejected>(),
-      );
-      expect(
-        arbitrator.submit(
-          secondLease,
-          DeviceSignal(levels: const {DeviceSignalOutput.vibration: 70}),
-        ),
-        isA<BleOutputSubmitAccepted>(),
-      );
-    });
-
-    test('lease.connection-loss-invalidates-previous-owner', () async {
-      final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender.forProfile(
-        manager,
-        LegacyDualMotorBleDeviceProfile(),
-      );
-      final arbitrator = BleSignalArbitrator(sender, manager);
-      arbitrator.activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      final acquired = await arbitrator.acquire(
-        const BleOutputOwner('preset'),
-        exclusive: false,
-      );
-      final lease = (acquired as BleOutputLeaseGranted).lease;
-      manager.emit(BleConnectionState.disconnected);
-      await Future<void>.delayed(Duration.zero);
-
-      expect(arbitrator.activeLease, isNull);
-      expect(
-        arbitrator.submit(
-          lease,
-          DeviceSignal(levels: const {DeviceSignalOutput.swing: 50}),
-        ),
-        isA<BleOutputSubmitRejected>(),
-      );
-    });
-
-    test('lease.rejects-legacy-source-that-does-not-match-owner', () async {
-      final manager = _FakeBleConnectionManager();
-      final sender = BleSignalSender.forProfile(
-        manager,
-        LegacyDualMotorBleDeviceProfile(),
-      );
-      final arbitrator = BleSignalArbitrator(sender, manager);
-      arbitrator.activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      await arbitrator.acquire(const BleOutputOwner('story'), exclusive: true);
-      arbitrator.submitSignal(
-        const BleSignal(swing: 70, vibration: 0, source: SignalSource.preset),
-      );
-      expect(sender.currentDeviceSignal, isNull);
-
-      arbitrator.submitSignal(
-        const BleSignal(swing: 0, vibration: 70, source: SignalSource.story),
-      );
-      expect(arbitrator.activeSource, SignalSource.story);
-    });
-
-    test('lease.acquire.rejects-when-session-output-is-inactive', () async {
-      final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      );
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      final result = await arbitrator.acquire(
-        const BleOutputOwner('preset'),
-        exclusive: false,
-      );
-
-      expect(
-        result,
-        isA<BleOutputLeaseRejected>().having(
-          (value) => value.reason,
-          'reason',
-          BleOutputAcquireFailure.sessionOutputInactive,
-        ),
-      );
-      expect(arbitrator.activeLease, isNull);
-    });
-
-    test('lease.acquire.rejects-when-link-is-not-ready', () async {
-      final manager = _FakeBleConnectionManager()..connected = false;
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      )..activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      final result = await arbitrator.acquire(
-        const BleOutputOwner('preset'),
-        exclusive: false,
-      );
-
-      expect(
-        result,
-        isA<BleOutputLeaseRejected>().having(
-          (value) => value.reason,
-          'reason',
-          BleOutputAcquireFailure.sessionNotReady,
-        ),
-      );
-    });
-
-    test('lease.handoff.rejects-new-owner-when-safety-stop-fails', () async {
-      final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      )..activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      await arbitrator.acquire(
-        const BleOutputOwner('preset'),
-        exclusive: false,
-      );
-      manager.writeSucceeds = false;
-      final result = await arbitrator.acquire(
-        const BleOutputOwner('resonance'),
-        exclusive: false,
-      );
-
-      expect(
-        result,
-        isA<BleOutputLeaseRejected>().having(
-          (value) => value.reason,
-          'reason',
-          BleOutputAcquireFailure.safetyStopFailed,
-        ),
-      );
-      expect(arbitrator.activeLease, isNull);
-      expect(arbitrator.authorizedSource, isNull);
-    });
-
-    test('lease.submit.rejects-invalid-and-not-ready-states', () async {
-      final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      )..activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
+    test('lease.handoff-stops-before-granting-next-owner', () async {
+      final fixture = await _Fixture.create();
+      addTearDown(fixture.dispose);
+      final arbitrator = fixture.arbitrator..activateSessionOutput();
       final first =
           await arbitrator.acquire(
                 const BleOutputOwner('preset'),
                 exclusive: false,
+                target: _deviceATarget,
               )
               as BleOutputLeaseGranted;
-      await arbitrator.acquire(
-        const BleOutputOwner('resonance'),
-        exclusive: false,
-      );
       expect(
         arbitrator.submit(
           first.lease,
-          DeviceSignal(levels: const {DeviceSignalOutput.swing: 10}),
+          DeviceSignal(levels: const {DeviceSignalOutput.swing: 40}),
+          logicalDeviceId: _deviceATarget.logicalDeviceId,
         ),
-        isA<BleOutputSubmitRejected>().having(
-          (value) => value.reason,
-          'reason',
-          BleOutputSubmitRejection.leaseInvalid,
-        ),
+        isA<BleOutputSubmitAccepted>(),
       );
-
-      final activeLease = arbitrator.activeLease!;
-      manager.connected = false;
-      expect(
-        arbitrator.submit(
-          activeLease,
-          DeviceSignal(levels: const {DeviceSignalOutput.swing: 10}),
-        ),
-        isA<BleOutputSubmitRejected>().having(
-          (value) => value.reason,
-          'reason',
-          BleOutputSubmitRejection.sessionNotReady,
-        ),
-      );
-    });
-
-    test('lease.release.is-idempotent-after-another-handoff', () async {
-      final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      )..activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      final first =
+      final second =
           await arbitrator.acquire(
-                const BleOutputOwner('preset'),
+                const BleOutputOwner('resonance'),
                 exclusive: false,
+                target: _deviceATarget,
               )
               as BleOutputLeaseGranted;
-      await arbitrator.acquire(
-        const BleOutputOwner('resonance'),
-        exclusive: false,
-      );
-
+      expect(fixture.transport.safetyStops, isNotEmpty);
       expect(
-        await arbitrator.release(first.lease),
-        BleOutputReleaseResult.alreadyInvalid,
+        arbitrator.submit(
+          first.lease,
+          DeviceSignal(levels: const {DeviceSignalOutput.swing: 70}),
+          logicalDeviceId: _deviceATarget.logicalDeviceId,
+        ),
+        isA<BleOutputSubmitRejected>(),
+      );
+      expect(
+        arbitrator.submit(
+          second.lease,
+          DeviceSignal(levels: const {DeviceSignalOutput.vibration: 70}),
+          logicalDeviceId: _deviceATarget.logicalDeviceId,
+        ),
+        isA<BleOutputSubmitAccepted>(),
       );
     });
 
     test(
-      'lease.release.reports-safety-stop-failure-and-keeps-lease-invalid',
+      'lease.acquire-rejects-when-no-explicit-ready-target-exists',
       () async {
-        final manager = _FakeBleConnectionManager();
-        final arbitrator = BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
-        )..activateSessionOutput();
-        addTearDown(() {
+        final router = BleDeviceOutputRouter();
+        final arbitrator = BleSignalArbitrator.forRouter(router)
+          ..activateSessionOutput();
+        addTearDown(() async {
           arbitrator.dispose();
-          manager.dispose();
+          await router.dispose();
         });
+        final result = await arbitrator.acquire(
+          const BleOutputOwner('preset'),
+          exclusive: false,
+          target: _deviceATarget,
+        );
+        expect(
+          result,
+          isA<BleOutputLeaseRejected>().having(
+            (value) => value.reason,
+            'reason',
+            BleOutputAcquireFailure.sessionNotReady,
+          ),
+        );
+      },
+    );
 
+    test(
+      'lease.release-sends-a-safety-stop-and-invalidates-the-lease',
+      () async {
+        final fixture = await _Fixture.create();
+        addTearDown(fixture.dispose);
+        final arbitrator = fixture.arbitrator..activateSessionOutput();
         final granted =
             await arbitrator.acquire(
                   const BleOutputOwner('preset'),
                   exclusive: false,
+                  target: _deviceATarget,
                 )
                 as BleOutputLeaseGranted;
-        manager.writeSucceeds = false;
-
         expect(
           await arbitrator.release(granted.lease),
-          BleOutputReleaseResult.safetyStopFailed,
+          BleOutputReleaseResult.released,
         );
-        expect(arbitrator.activeLease, isNull);
+        expect(fixture.transport.safetyStops, isNotEmpty);
         expect(
           arbitrator.submit(
             granted.lease,
             DeviceSignal(levels: const {DeviceSignalOutput.swing: 50}),
+            logicalDeviceId: _deviceATarget.logicalDeviceId,
           ),
           isA<BleOutputSubmitRejected>(),
         );
@@ -570,263 +233,275 @@ void main() {
     );
 
     test(
-      'lease.stop-all-without-link-clears-ownership-without-write',
+      'lease.rejects-a-logical-device-id-that-does-not-own-the-lease',
       () async {
-        final manager = _FakeBleConnectionManager();
-        final arbitrator = BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
-        )..activateSessionOutput();
-        addTearDown(() {
-          arbitrator.dispose();
-          manager.dispose();
-        });
-
-        await arbitrator.acquire(
-          const BleOutputOwner('preset'),
-          exclusive: false,
-        );
-        manager.activeLink = false;
-
-        expect(await arbitrator.stopAllOutput(), isTrue);
-        expect(arbitrator.activeLease, isNull);
-        expect(manager.safetyWrites, 0);
-      },
-    );
-
-    test(
-      'lease.submit.buffers-latest-signal-while-sender-is-running',
-      () async {
-        final manager = _FakeBleConnectionManager();
-        final sender = BleSignalSender.forProfile(
-          manager,
-          LegacyDualMotorBleDeviceProfile(),
-        );
-        final arbitrator = BleSignalArbitrator(sender, manager)
-          ..activateSessionOutput();
-        addTearDown(() {
-          arbitrator.dispose();
-          manager.dispose();
-        });
-
+        final fixture = await _Fixture.create();
+        addTearDown(fixture.dispose);
+        final arbitrator = fixture.arbitrator..activateSessionOutput();
         final granted =
             await arbitrator.acquire(
                   const BleOutputOwner('preset'),
                   exclusive: false,
+                  target: _deviceATarget,
                 )
                 as BleOutputLeaseGranted;
+
+        final result = arbitrator.submit(
+          granted.lease,
+          DeviceSignal(levels: const {DeviceSignalOutput.swing: 50}),
+          logicalDeviceId: 'device-b',
+        );
+
         expect(
-          arbitrator.submit(
-            granted.lease,
-            DeviceSignal(levels: const {DeviceSignalOutput.swing: 10}),
+          result,
+          isA<BleOutputSubmitRejected>().having(
+            (value) => value.reason,
+            'reason',
+            BleOutputSubmitRejection.targetMismatch,
           ),
-          isA<BleOutputSubmitAccepted>(),
         );
-        expect(
-          arbitrator.submit(
-            granted.lease,
-            DeviceSignal(levels: const {DeviceSignalOutput.swing: 80}),
-          ),
-          isA<BleOutputSubmitBuffered>(),
-        );
-        expect(
-          sender.currentDeviceSignal?.levelOf(DeviceSignalOutput.swing),
-          80,
-        );
+        await _flushOutput();
+        expect(fixture.transport.outputs, isEmpty);
       },
     );
 
     test(
-      'lease.acquire.reuses-same-owner-without-an-extra-safety-stop',
+      'lease.rejects-late-output-after-the-target-session-is-replaced',
       () async {
-        final manager = _FakeBleConnectionManager();
-        final arbitrator = BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
+        final fixture = await _Fixture.create();
+        addTearDown(fixture.dispose);
+        final arbitrator = fixture.arbitrator..activateSessionOutput();
+        final granted =
+            await arbitrator.acquire(
+                  const BleOutputOwner('preset'),
+                  exclusive: false,
+                  target: _deviceATarget,
+                )
+                as BleOutputLeaseGranted;
+        final replacement = _Transport();
+        await fixture.harness.router.registerReadySession(
+          target: const BleDeviceOutputTarget(
+            logicalDeviceId: 'device-a',
+            connectionSessionId: 2,
           ),
-          manager,
-        )..activateSessionOutput();
-        addTearDown(() {
-          arbitrator.dispose();
-          manager.dispose();
-        });
+          profile: LegacyDualMotorBleDeviceProfile(),
+          transport: replacement,
+        );
 
-        final first =
-            await arbitrator.acquire(
-                  const BleOutputOwner('preset'),
-                  exclusive: false,
-                )
-                as BleOutputLeaseGranted;
-        final second =
-            await arbitrator.acquire(
-                  const BleOutputOwner('preset'),
-                  exclusive: false,
-                )
-                as BleOutputLeaseGranted;
+        final result = arbitrator.submit(
+          granted.lease,
+          DeviceSignal(levels: const {DeviceSignalOutput.swing: 50}),
+          logicalDeviceId: _deviceATarget.logicalDeviceId,
+        );
 
-        expect(second.lease, same(first.lease));
-        expect(manager.safetyWrites, 0);
+        expect(
+          result,
+          isA<BleOutputSubmitRejected>().having(
+            (value) => value.reason,
+            'reason',
+            BleOutputSubmitRejection.sessionNotReady,
+          ),
+        );
+        await _flushOutput();
+        expect(
+          fixture.transport.outputs,
+          everyElement(isIn(fixture.transport.safetyStops)),
+        );
+        expect(replacement.outputs, isEmpty);
       },
     );
 
-    test('lease.submit.rejects-after-session-termination', () async {
-      final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      )..activateSessionOutput();
-      addTearDown(() {
-        arbitrator.dispose();
-        manager.dispose();
-      });
+    test(
+      'lease.release-after-session-replacement-does-not-stop-the-new-session',
+      () async {
+        final fixture = await _Fixture.create();
+        addTearDown(fixture.dispose);
+        final arbitrator = fixture.arbitrator..activateSessionOutput();
+        final granted =
+            await arbitrator.acquire(
+                  const BleOutputOwner('preset'),
+                  exclusive: false,
+                  target: _deviceATarget,
+                )
+                as BleOutputLeaseGranted;
+        final replacement = _Transport();
+        const replacementTarget = BleDeviceOutputTarget(
+          logicalDeviceId: 'device-a',
+          connectionSessionId: 2,
+        );
+        await fixture.harness.router.registerReadySession(
+          target: replacementTarget,
+          profile: LegacyDualMotorBleDeviceProfile(),
+          transport: replacement,
+        );
 
-      final granted =
-          await arbitrator.acquire(
-                const BleOutputOwner('preset'),
-                exclusive: false,
-              )
-              as BleOutputLeaseGranted;
-      await arbitrator.terminateSessionOutput();
+        expect(
+          await arbitrator.release(granted.lease),
+          BleOutputReleaseResult.released,
+        );
+        final replacementLease =
+            await arbitrator.acquire(
+                  const BleOutputOwner('resonance'),
+                  exclusive: false,
+                  target: replacementTarget,
+                )
+                as BleOutputLeaseGranted;
+        expect(
+          arbitrator.submit(
+            replacementLease.lease,
+            DeviceSignal(levels: const {DeviceSignalOutput.vibration: 70}),
+            logicalDeviceId: replacementTarget.logicalDeviceId,
+          ),
+          isA<BleOutputSubmitAccepted>(),
+        );
+        await _flushOutput();
 
-      expect(
-        arbitrator.submit(
-          granted.lease,
-          DeviceSignal(levels: const {DeviceSignalOutput.swing: 50}),
-        ),
-        isA<BleOutputSubmitRejected>().having(
-          (value) => value.reason,
-          'reason',
-          BleOutputSubmitRejection.sessionOutputInactive,
-        ),
-      );
-    });
+        expect(replacement.safetyStops, isEmpty);
+        expect(replacement.outputs.single.payload.sublist(0, 2), <int>[0, 70]);
+      },
+    );
 
-    test('lease.events.publish-grant-and-release-lifecycle', () async {
-      final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      )..activateSessionOutput();
+    test('lease.events-publish-grant-revocation-and-release', () async {
+      final fixture = await _Fixture.create();
+      addTearDown(fixture.dispose);
+      final arbitrator = fixture.arbitrator..activateSessionOutput();
       final events = <BleOutputArbitrationEvent>[];
       final subscription = arbitrator.events.listen(events.add);
-      addTearDown(() async {
-        await subscription.cancel();
-        arbitrator.dispose();
-        manager.dispose();
-      });
-
-      final granted =
+      addTearDown(subscription.cancel);
+      final first =
           await arbitrator.acquire(
                 const BleOutputOwner('preset'),
                 exclusive: false,
+                target: _deviceATarget,
               )
               as BleOutputLeaseGranted;
-      await arbitrator.release(granted.lease);
+      final second =
+          await arbitrator.acquire(
+                const BleOutputOwner('resonance'),
+                exclusive: false,
+                target: _deviceATarget,
+              )
+              as BleOutputLeaseGranted;
+      await arbitrator.release(second.lease);
       await Future<void>.delayed(Duration.zero);
-
       expect(
         events.map((event) => event.type),
         containsAll(<BleOutputArbitrationEventType>[
           BleOutputArbitrationEventType.leaseGranted,
+          BleOutputArbitrationEventType.leaseRevoked,
           BleOutputArbitrationEventType.leaseReleased,
         ]),
       );
+      expect(
+        events
+            .where((event) => event.lease == first.lease)
+            .single
+            .revocationReason,
+        BleOutputLeaseRevocationReason.replaced,
+      );
+    });
+
+    test('one-authorized-signal-fans-out-to-all-explicit-targets', () async {
+      final first = _Transport();
+      final second = _Transport();
+      final harness = await RouterSignalArbitratorHarness.create(
+        targets: <RouterSignalTargetFixture>[
+          _target('device-a', first),
+          _target('device-b', second),
+        ],
+      );
+      addTearDown(harness.dispose);
+      final arbitrator = harness.arbitrator..activateSessionOutput();
+      arbitrator.authorizeSource(SignalSource.preset);
+      arbitrator.submitSignal(
+        const BleSignal(swing: 25, vibration: 10, source: SignalSource.preset),
+      );
+      await _flushOutput();
+      expect(first.outputs.last.payload.sublist(0, 2), <int>[25, 10]);
+      expect(second.outputs.last.payload.sublist(0, 2), <int>[25, 10]);
     });
 
     test(
-      'lease.events.identify-revoked-lease-and-reason-during-handoff',
+      'test-target-fixture-registers-an-independent-router-target',
       () async {
-        final manager = _FakeBleConnectionManager();
-        final arbitrator = BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
+        final transport = _Transport();
+        final arbitrator = BleSignalArbitrator.forTestTarget(
+          transport: transport,
+          profile: LegacyDualMotorBleDeviceProfile(),
+        );
+        addTearDown(arbitrator.dispose);
+        arbitrator.activateSessionOutput();
+        arbitrator.authorizeSource(SignalSource.preset);
+        arbitrator.submitSignal(
+          const BleSignal(
+            swing: 32,
+            vibration: 18,
+            source: SignalSource.preset,
           ),
-          manager,
-        )..activateSessionOutput();
-        final events = <BleOutputArbitrationEvent>[];
-        final subscription = arbitrator.events.listen(events.add);
-        addTearDown(() async {
-          await subscription.cancel();
-          arbitrator.dispose();
-          manager.dispose();
-        });
+        );
+        await _flushOutput();
 
-        final first =
-            await arbitrator.acquire(
-                  const BleOutputOwner('preset'),
-                  exclusive: false,
-                )
-                as BleOutputLeaseGranted;
-        await arbitrator.acquire(
-          const BleOutputOwner('resonance'),
-          exclusive: false,
-        );
-        await Future<void>.delayed(Duration.zero);
-
-        final revoked = events.singleWhere(
-          (event) => event.type == BleOutputArbitrationEventType.leaseRevoked,
-        );
-        expect(revoked.lease, same(first.lease));
-        expect(revoked.owner, const BleOutputOwner('preset'));
-        expect(
-          revoked.revocationReason,
-          BleOutputLeaseRevocationReason.replaced,
-        );
+        expect(transport.outputs.last.payload.sublist(0, 2), <int>[32, 18]);
       },
     );
   });
 }
 
-class _FakeBleConnectionManager extends BleConnectionManager {
-  final StreamController<BleConnectionState> _states =
-      StreamController.broadcast();
+class _Fixture {
+  _Fixture(this.harness, this.transport);
+
+  final RouterSignalArbitratorHarness harness;
+  final _Transport transport;
+
+  BleSignalArbitrator get arbitrator => harness.arbitrator;
+
+  static Future<_Fixture> create() async {
+    final transport = _Transport();
+    return _Fixture(
+      await RouterSignalArbitratorHarness.create(
+        targets: <RouterSignalTargetFixture>[_target('device-a', transport)],
+      ),
+      transport,
+    );
+  }
+
+  Future<void> dispose() => harness.dispose();
+}
+
+RouterSignalTargetFixture _target(
+  String id,
+  BleDeviceOutputTransport transport,
+) => RouterSignalTargetFixture(
+  target: BleDeviceOutputTarget(logicalDeviceId: id, connectionSessionId: 1),
+  profile: LegacyDualMotorBleDeviceProfile(),
+  transport: transport,
+);
+
+const _deviceATarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'device-a',
+  connectionSessionId: 1,
+);
+
+Future<void> _flushOutput() =>
+    Future<void>.delayed(const Duration(milliseconds: 250));
+
+class _Transport implements BleDeviceOutputTransport {
+  final List<BleDeviceOutput> outputs = <BleDeviceOutput>[];
+  final List<BleDeviceOutput> safetyStops = <BleDeviceOutput>[];
 
   @override
-  Stream<BleConnectionState> get connectionStateStream => _states.stream;
-
-  var connected = true;
-  var activeLink = true;
-  var writeSucceeds = true;
-  BleDeviceProfile? profile;
-  var state = BleConnectionState.disconnected;
+  bool get hasActiveLink => true;
 
   @override
-  BleDeviceProfile? get activeProfile => profile;
+  bool get isConnected => true;
 
-  @override
-  BleConnectionState get connectionState => state;
-
-  @override
-  bool get isConnected => connected;
-
-  @override
-  bool get hasActiveLink => activeLink;
-
-  var safetyWrites = 0;
-
-  @override
   @override
   Future<bool> writeOutput(
     BleDeviceOutput output, {
     bool isSafetyStop = false,
   }) async {
-    if (isSafetyStop) safetyWrites += 1;
-    return writeSucceeds;
-  }
-
-  void emit(BleConnectionState state) {
-    this.state = state;
-    _states.add(state);
-  }
-
-  @override
-  Future<void> dispose() async {
-    await _states.close();
-    await super.dispose();
+    outputs.add(output);
+    if (isSafetyStop) safetyStops.add(output);
+    return true;
   }
 }
