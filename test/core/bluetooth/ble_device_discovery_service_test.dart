@@ -34,6 +34,35 @@ void main() {
       await source.close();
       expect((await values).single.single.candidateProfiles, hasLength(1));
     });
+    test(
+      'advertisement.omao-one-exact-name-filtering-keeps-unconstrained-facts',
+      () async {
+        final source = _Source();
+        final values =
+            _service(source).discover(const BleScanRequest()).take(1).toList();
+        await Future<void>.delayed(Duration.zero);
+        source.add(_ad('suffix', 'OMAO-ONE-TEST'));
+        source.add(_ad('empty', ''));
+        source.add(
+          _ad(
+            'exact',
+            'OMAO-ONE',
+            manufacturerData: const <int, List<int>>{
+              999: <int>[0xDE, 0xAD],
+            },
+          ),
+        );
+        await source.close();
+
+        final result = (await values).single;
+        expect(result, hasLength(1));
+        expect(result.single.device.id, 'exact');
+        expect(result.single.advertisement.serviceUuids, isEmpty);
+        expect(result.single.advertisement.manufacturerData, {
+          999: <int>[0xDE, 0xAD],
+        });
+      },
+    );
     test('advertisement.enforces-required-manufacturer-evidence', () async {
       final source = _Source();
       final strict = _profile('strict', manufacturerId: 7);
@@ -144,8 +173,19 @@ _Profile _profile(String id, {int? manufacturerId}) => _Profile(
   ),
 );
 
-BleScanAdvertisement _ad(String id, String name, {int rssi = -40}) =>
-    BleScanAdvertisement(deviceId: id, name: name, rssi: rssi);
+BleScanAdvertisement _ad(
+  String id,
+  String name, {
+  int rssi = -40,
+  Map<int, List<int>> manufacturerData = const <int, List<int>>{},
+  Iterable<String> serviceUuids = const <String>[],
+}) => BleScanAdvertisement(
+  deviceId: id,
+  name: name,
+  rssi: rssi,
+  manufacturerData: manufacturerData,
+  serviceUuids: serviceUuids,
+);
 
 class _Source implements BleScanSource {
   _Source() {
