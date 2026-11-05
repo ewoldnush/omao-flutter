@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/presentation/screens/first_connection_screen.dart';
@@ -212,6 +213,7 @@ class _RecordingConnectionFlow extends ControllerConnectionFlowController {
 
   @override
   Future<void> startScan({
+    OmaoProductId? targetProduct,
     Duration timeout = const Duration(seconds: 30),
   }) async {
     startScanCalls++;

@@ -722,6 +722,10 @@ void main() {
       expect(products.records.single.lastDeviceId, 'one-device');
       expect(products.records.single.lastDeviceName, 'OMAO-ONE');
       expect(container.read(controllerProductHistoryReadRefreshProvider), 1);
+      expect(
+        container.read(controllerConnectionFlowProvider).connectedProduct,
+        OmaoProductId.omaoOne,
+      );
     },
   );
 
@@ -778,6 +782,69 @@ void main() {
       expect(products.records.single.product, OmaoProductId.omaoMio);
       expect(products.records.single.lastDeviceId, 'mio-device');
       expect(container.read(controllerProductHistoryReadRefreshProvider), 1);
+      expect(
+        container.read(controllerConnectionFlowProvider).connectedProduct,
+        OmaoProductId.omaoMio,
+      );
+    },
+  );
+
+  test(
+    'controller.connection.product-intent.rejects-mismatched-profile',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+        (manager) => manager.dispose(),
+      );
+      final products = _RecordingDeviceProductHistoryRepository();
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleConnectionManagerProvider.overrideWithValue(manager),
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(products),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'one-device', name: 'OMAO-ONE', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await flow.startScan(targetProduct: OmaoProductId.omaoMio);
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+
+      final state = container.read(controllerConnectionFlowProvider);
+      expect(state.connectionStatus, DeviceConnectionStatus.disconnected);
+      expect(state.connectedProduct, isNull);
+      expect(state.operationProduct, isNull);
+      expect(state.errorMessage, '搜索到的设备与当前产品不匹配，请重新选择');
+      expect(products.records, isEmpty);
+      expect(manager.disconnectAndScanEvents, contains('disconnect'));
     },
   );
 

@@ -13,6 +13,7 @@ import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_pr
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/platform/background_device_control_bridge.dart';
@@ -90,6 +91,7 @@ void main() {
                 deviceName: '布局测试设备',
                 batteryLevel: 80,
                 connectionStatus: DeviceConnectionStatus.connected,
+                connectedProduct: OmaoProductId.omaoOne,
               ),
             ),
           ),
@@ -173,6 +175,7 @@ void main() {
     final fixture = _createControllerProductPageFixture(
       resources,
       overrides: [_catalogAlreadyInitializedOverride()],
+      connectedProduct: OmaoProductId.omaoMio,
     );
 
     await _pumpControllerProductPage(
@@ -202,6 +205,26 @@ void main() {
       findsNothing,
     );
     expect(find.text('OMAO-MIO 控制功能即将开放'), findsOneWidget);
+  });
+
+  testWidgets('controller.product-page.mio-hides-one-connection-state', (
+    tester,
+  ) async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final fixture = _createControllerProductPageFixture(
+      resources,
+      overrides: [_catalogAlreadyInitializedOverride()],
+    );
+
+    await _pumpControllerProductPage(
+      tester,
+      fixture.container,
+      product: ControllerProduct.omaoMio,
+    );
+
+    expect(find.text('初始化测试设备'), findsNothing);
+    expect(find.text('OMAO'), findsOneWidget);
   });
 
   testWidgets(
@@ -245,6 +268,7 @@ void main() {
                     deviceName: 'Flow device',
                     batteryLevel: 88,
                     connectionStatus: DeviceConnectionStatus.connected,
+                    connectedProduct: OmaoProductId.omaoOne,
                   ),
                 ),
           ),
@@ -397,6 +421,7 @@ void main() {
                 deviceName: '仍可连接的设备',
                 batteryLevel: 66,
                 connectionStatus: DeviceConnectionStatus.connected,
+                connectedProduct: OmaoProductId.omaoOne,
               ),
             ),
           ),
@@ -789,6 +814,7 @@ void main() {
                 deviceName: '重置测试设备',
                 batteryLevel: 80,
                 connectionStatus: DeviceConnectionStatus.connected,
+                connectedProduct: OmaoProductId.omaoOne,
               ),
             ),
           ),
@@ -2326,6 +2352,7 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
   required List<Override> overrides,
   List<Override> Function(TestDatabase database)? databaseOverrides,
   ApiClient? apiClient,
+  OmaoProductId connectedProduct = OmaoProductId.omaoOne,
 }) {
   final database = resources.own(
     TestDatabase(),
@@ -2354,10 +2381,11 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
     overrides: [
       controllerConnectionFlowProvider.overrideWith(
         () => _MutableControllerConnectionFlow(
-          const ControllerConnectionFlowState(
+          ControllerConnectionFlowState(
             deviceName: '初始化测试设备',
             batteryLevel: 72,
             connectionStatus: DeviceConnectionStatus.connected,
+            connectedProduct: connectedProduct,
           ),
         ),
       ),

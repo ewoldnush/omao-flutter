@@ -983,6 +983,11 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-history.connection.failure-skips-read-refresh` | 产品历史持久化失败时，连接流程必须保持产品集合读取 revision 不变并进入连接失败状态，不能将未持久化产品暴露给入口页面。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-unknown-profile` | 未知 Profile 即使连接成功也不写产品历史。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-failed-profile` | 连接失败时不得写入产品历史。 | 同上 | ✅ | 同上 |
+| `device.runtime-product-connections.filters-ready-known-products` | 运行时产品集合只接受 `ready` 且 `isOutputAvailable` 的已识别 ONE/MIO Profile；未知 Profile、连接中和不可输出连接均不得出现，并固定输出 ONE→MIO 顺序。 | Device Provider / Registry 快照 fake | ✅ | `test/features/device/application/connected_omao_product_connections_provider_test.dart` |
+| `device.runtime-product-connections.returns-empty-without-ready-products` | 当所有连接均为 degraded/reconnecting 等非 ready 状态，或虽 ready 但 Profile 未知时，运行时产品集合必须为空，不能借用历史产品填充。 | 同上 | ✅ | 同上 |
+| `device.runtime-product-connections.deduplicates-stable-target` | 同一产品意外存在多个 ready 连接时，集合只能保留一个可路由目标，按最新 connection session、再按 logical device ID 作确定性选择。 | 同上 | ✅ | 同上 |
+| `device.runtime-product-connections.removes-disconnected-product` | Registry 发布连接断开后，运行时集合必须移除对应产品，不能依赖本地产品历史保留已断开设备。 | 同上 | ✅ | 同上 |
+| `device.runtime-product-connections.propagates-registry-error` | Registry 连接流异常必须作为 Provider error 暴露，不能被错误降级为空集合或历史产品集合。 | 同上 | ✅ | 同上 |
 
 <br>
 
@@ -1026,6 +1031,10 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.first-connection.back-stops-active-scan` | 首次连接完整页面返回时，若扫描仍在进行，必须先停止扫描再执行返回意图。 | 同上 | ✅ | 同上 |
 | `controller.product-page.composes-scrollable-product-content` | 单个产品页必须直接持有独立纵向滚动容器、产品滚动语义和状态卡；不再依赖额外的通用内容容器组件。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `controller.product-page.mio-composes-single-motor-content` | MIO 产品页持有独立滚动容器和状态卡，只渲染一张具有 MIO 标题/描述的 `mio-vibration` 不可用电机卡，且不得渲染 ONE 的摇摆或震动卡。 | 同上 | ✅ | 同上 |
+| `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
+| `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
+| `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
+| `controller.connection.product-intent.rejects-mismatched-profile` | 从 MIO 页面发起连接而最终确认 ONE Profile 时，连接流必须主动断开、清除产品操作/连接身份并且不写产品历史。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 
 <br>
 

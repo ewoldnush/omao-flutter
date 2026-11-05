@@ -161,6 +161,16 @@
 | `resonance.player.fullscreen.short-title-static` | 歌名和歌手文本未超过可显示长度时保持固定显示，不触发滚动 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.long-title-marquee-loops` | 歌名和歌手文本超过可显示长度时，从开头滚动到末尾后跳回开头并循环显示全名 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.bottom-control-panel` | 全屏页底部显示播放控制面板，并与当前播放状态保持同步 | Widget + fake player state | ✅ | 同上 | 无 |
+| `resonance.active-motors.maps-ready-products-to-stable-motor-order` | 当前 ready 的 ONE/MIO 产品连接映射为稳定顺序的 `oneSwing`、`oneVibration`、`mioSuction` descriptor，并提供对应产品标题。 | Provider + runtime 连接 fake | ✅ | `test/features/resonance/application/resonance_motor_providers_test.dart` | 无 |
+| `resonance.active-motors.returns-empty-while-runtime-connections-are-unavailable` | 运行时连接处于 loading 或 error 时，电机 Provider 返回空集合，不得借用产品历史或虚构 ONE/MIO 控件。 | 同上 | ✅ | 同上 | 无 |
+| `resonance.active-motors.updates-with-runtime-product-change` | 运行时连接产品由 ONE 切换为 MIO 时，电机描述集合必须同步从 ONE 双电机变为仅 MIO 吮吸，不能缓存旧产品。 | 同上 | ✅ | 同上 | 无 |
+| `resonance.player.active-one-motors.render-in-sync-controls` | 同步共鸣根据 ONE descriptor 渲染 `OMAO-ONE 摇摆`、`OMAO-ONE 震动` 及各自稳定强度语义；不改变现有共鸣模式切换。 | Widget + fake signal/controller state | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` | 无 |
+| `resonance.motor-controls.keeps-mio-selection-and-intensity-independent-from-one` | MIO-only control 使用独立候选、选择和强度状态；拒绝 ONE preset id，强度会钳制，且明确标识尚无输出实现。 | Provider | ✅ | `test/features/resonance/application/resonance_motor_providers_test.dart` | 无 |
+| `resonance.motor-controls.resets-mio-state-when-account-session-terminates` | 账号会话终止时，MIO 的本地已选预设和强度立即恢复默认值，不能泄漏到后续账号会话。 | Provider + SessionLifecycle | ✅ | 同上 | 无 |
+| `resonance.player.active-mio-motor.uses-independent-preset-controls` | 当前只有 MIO descriptor 时，同步共鸣和使用预设渲染一个 `OMAO-MIO 吮吸` 区块；调节强度、切换本地 MIO 预设均不改写 ONE 双通道，且不产生 BLE payload。 | Widget + fake signal/controller state + recording BLE transport | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` | 无 |
+| `resonance.player.active-product-motors.preset-picker-renders-every-motor` | ONE+MIO 同时活跃时，选择弹窗按稳定产品电机顺序展示 ONE 摇摆、ONE 震动、MIO 吮吸三组候选；提交 MIO 选择不覆盖 ONE 已选波形。 | Widget + fake signal/controller state | ✅ | 同上 | 无 |
+| `resonance.player.preset-picker.rejects-new-unselected-active-motor` | 弹窗打开后运行时新增 ONE 电机时，旧草稿缺少新活跃电机的选择，点击完成必须保持弹窗并拒绝提交。 | Widget + fake signal/controller state | ✅ | 同上 | 无 |
+| `resonance.player.preset-picker.rejects-when-no-active-motor-remains` | 弹窗打开后全部电机断开时，点击完成必须保持弹窗，不能把空集合当作有效预设提交。 | Widget + fake signal/controller state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.cover-subtitle-horizontal-swipe` | 封面页和字幕页支持左右滑动切换显示模式 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.script-horizontal-swipe-disabled` | 台本页不响应页面级左右滑动，手势保留给台本内部渲染器 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.play-pause` | 全屏页播放/暂停按钮根据当前状态显示，并正确委派播放和暂停操作 | Widget + fake audio service | ✅ | `test/features/resonance/presentation/player_controls_test.dart` | 无 |

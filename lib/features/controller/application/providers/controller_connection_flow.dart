@@ -7,6 +7,7 @@ import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_device_discovery_service.dart';
 import '../../../../core/bluetooth/ble_scanner.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
+import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
@@ -30,6 +31,8 @@ class ControllerConnectionFlowState {
     this.errorMessage,
     this.infoMessage,
     this.connectedDevice,
+    this.connectedProduct,
+    this.operationProduct,
     this.pendingSingleDevice,
     this.connectingDeviceId,
     this.connectionStatesByLogicalDeviceId = const {},
@@ -47,6 +50,13 @@ class ControllerConnectionFlowState {
   final String? errorMessage;
   final String? infoMessage;
   final BleDevice? connectedDevice;
+
+  /// Confirmed product of the single device currently connected by this flow.
+  final OmaoProductId? connectedProduct;
+
+  /// Product page that started the current scan or connection operation.
+  /// This is UI intent, not a BLE profile-selection rule.
+  final OmaoProductId? operationProduct;
   final BleDeviceCandidate? pendingSingleDevice;
   final String? connectingDeviceId;
 
@@ -69,6 +79,25 @@ class ControllerConnectionFlowState {
 
   bool get hasPendingSingleDevice => pendingSingleDevice != null;
 
+  bool isConnectedTo(OmaoProductId product) =>
+      isConnected && connectedProduct == product;
+
+  bool isOperatingFor(OmaoProductId product) =>
+      operationProduct == product && !isConnected;
+
+  bool isConnectedToAnotherProduct(OmaoProductId product) =>
+      isConnected && connectedProduct != null && connectedProduct != product;
+
+  /// Returns the state a single product page is allowed to render.
+  ///
+  /// The actual connection flow remains global and single-device. A page that
+  /// does not own the connected device or active operation must not display
+  /// another product's device details or busy state.
+  ControllerConnectionFlowState forProduct(OmaoProductId product) {
+    if (isConnectedTo(product) || isOperatingFor(product)) return this;
+    return const ControllerConnectionFlowState();
+  }
+
   BleConnectionState connectionStateFor(String logicalDeviceId) =>
       connectionStatesByLogicalDeviceId[logicalDeviceId] ??
       BleConnectionState.disconnected;
@@ -89,6 +118,8 @@ class ControllerConnectionFlowState {
     Object? errorMessage = _sentinel,
     Object? infoMessage = _sentinel,
     Object? connectedDevice = _sentinel,
+    Object? connectedProduct = _sentinel,
+    Object? operationProduct = _sentinel,
     Object? pendingSingleDevice = _sentinel,
     Object? connectingDeviceId = _sentinel,
     Map<String, BleConnectionState>? connectionStatesByLogicalDeviceId,
@@ -114,6 +145,14 @@ class ControllerConnectionFlowState {
           identical(connectedDevice, _sentinel)
               ? this.connectedDevice
               : connectedDevice as BleDevice?,
+      connectedProduct:
+          identical(connectedProduct, _sentinel)
+              ? this.connectedProduct
+              : connectedProduct as OmaoProductId?,
+      operationProduct:
+          identical(operationProduct, _sentinel)
+              ? this.operationProduct
+              : operationProduct as OmaoProductId?,
       pendingSingleDevice:
           identical(pendingSingleDevice, _sentinel)
               ? this.pendingSingleDevice
@@ -181,6 +220,7 @@ class ControllerConnectionFlowController
   }
 
   Future<void> startScan({
+    OmaoProductId? targetProduct,
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final lease = _activeSessionLease;
@@ -210,6 +250,7 @@ class ControllerConnectionFlowController
       connectingDeviceId: null,
       isAwaitingDeviceSelection: false,
       connectionStatus: DeviceConnectionStatus.connecting,
+      operationProduct: targetProduct,
     );
 
     _timeoutTimer = Timer(timeout, () {
@@ -224,6 +265,7 @@ class ControllerConnectionFlowController
         didTimeout: true,
         infoMessage: '未搜索到设备',
         connectionStatus: DeviceConnectionStatus.disconnected,
+        operationProduct: null,
       );
     });
 
@@ -243,6 +285,7 @@ class ControllerConnectionFlowController
               isSearching: false,
               connectionStatus: DeviceConnectionStatus.disconnected,
               errorMessage: errorMessage,
+              operationProduct: null,
             );
           },
         );
@@ -333,6 +376,7 @@ class ControllerConnectionFlowController
           connectionStatus: DeviceConnectionStatus.disconnected,
           connectingDeviceId: null,
           errorMessage: _connectionFailureMessage(reason),
+          operationProduct: null,
         );
         return;
       }
@@ -345,6 +389,7 @@ class ControllerConnectionFlowController
           connectionStatus: DeviceConnectionStatus.disconnected,
           connectingDeviceId: null,
           errorMessage: '设备身份确认失败，请重试',
+          operationProduct: null,
         );
         return;
       }
@@ -363,10 +408,28 @@ class ControllerConnectionFlowController
           connectionStatus: DeviceConnectionStatus.disconnected,
           connectingDeviceId: null,
           errorMessage: '设备连接状态同步失败，请重试',
+          operationProduct: null,
         );
         return;
       }
       final record = connection.connectionRecord;
+      final confirmedProduct = BleProfileProductResolver.tryResolveProfileId(
+        record.profileId,
+      );
+      final operationProduct = state.operationProduct;
+      if (operationProduct != null && confirmedProduct != operationProduct) {
+        _activeLogicalDeviceId = null;
+        await registry.requestDisconnect(logicalDeviceId);
+        state = state.copyWith(
+          isSearching: false,
+          connectionStatus: DeviceConnectionStatus.disconnected,
+          connectedDevice: null,
+          connectingDeviceId: null,
+          operationProduct: null,
+          errorMessage: '搜索到的设备与当前产品不匹配，请重新选择',
+        );
+        return;
+      }
       AppLogger().info(
         '[ControllerConnectionFlow] registry connection confirmed '
         'logicalDeviceId=${connection.logicalDeviceId} '
@@ -415,6 +478,8 @@ class ControllerConnectionFlowController
         isSearching: false,
         connectionStatus: DeviceConnectionStatus.connected,
         connectedDevice: connectedDevice,
+        connectedProduct: confirmedProduct,
+        operationProduct: null,
         deviceName: deviceName,
         batteryLevel: _batteryLevelFromConnection(connection),
         devices: const [],
@@ -436,6 +501,7 @@ class ControllerConnectionFlowController
         connectionStatus: DeviceConnectionStatus.disconnected,
         connectingDeviceId: null,
         errorMessage: '连接失败，请重试',
+        operationProduct: null,
       );
     } finally {
       registration.complete();
@@ -476,6 +542,8 @@ class ControllerConnectionFlowController
         state = state.copyWith(
           connectionStatus: DeviceConnectionStatus.disconnected,
           connectedDevice: null,
+          connectedProduct: null,
+          operationProduct: null,
           connectingDeviceId: null,
           isSearching: false,
           devices: const [],
@@ -567,6 +635,8 @@ class ControllerConnectionFlowController
       devices: const [],
       connectionStatus: DeviceConnectionStatus.disconnected,
       connectedDevice: null,
+      connectedProduct: null,
+      operationProduct: null,
       deviceName: 'OMAO',
       batteryLevel: 0,
       pendingSingleDevice: null,
@@ -670,6 +740,8 @@ class ControllerConnectionFlowController
       state = state.copyWith(
         connectionStatus: DeviceConnectionStatus.disconnected,
         connectedDevice: null,
+        connectedProduct: null,
+        operationProduct: null,
         isSearching: false,
         devices: const [],
         pendingSingleDevice: null,
@@ -731,6 +803,8 @@ class ControllerConnectionFlowController
         state = state.copyWith(
           connectionStatus: DeviceConnectionStatus.disconnected,
           connectedDevice: null,
+          connectedProduct: null,
+          operationProduct: null,
           isSearching: false,
           devices: const [],
           pendingSingleDevice: null,
@@ -778,6 +852,10 @@ class ControllerConnectionFlowController
       connectingDeviceId:
           nextStatus == DeviceConnectionStatus.connecting
               ? state.connectingDeviceId
+              : null,
+      operationProduct:
+          nextStatus == DeviceConnectionStatus.connecting
+              ? state.operationProduct
               : null,
     );
   }
