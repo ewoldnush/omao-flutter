@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/storage/user_storage_service.dart';
 import '../../application/providers/controller_product_providers.dart';
 import '../models/controller_product.dart';
 import 'controller_product_page.dart';
@@ -21,29 +22,77 @@ final controllerProductPageBuilderProvider =
       };
     });
 
-class ControllerEntryScreen extends ConsumerWidget {
+/// Builds the reusable final page for adding another Controller product.
+///
+/// Keeping this at the entry boundary makes the complete page composition
+/// explicit and lets widget tests replace only this content when needed.
+final controllerConnectDevicePageBuilderProvider =
+    Provider<ControllerConnectDevicePageBuilder>((ref) {
+      return (_) => const ControllerConnectDevicePage();
+    });
+
+class ControllerEntryScreen extends ConsumerStatefulWidget {
   const ControllerEntryScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ControllerEntryScreen> createState() =>
+      _ControllerEntryScreenState();
+}
+
+class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
+  _ControllerProductsSnapshot? _lastSuccessfulProducts;
+
+  @override
+  Widget build(BuildContext context) {
     final productsAsync = ref.watch(connectedControllerProductsProvider);
+    final storageEpoch = ref.watch(userStorageEpochProvider);
 
     return productsAsync.when(
       data: (products) {
-        if (products.isEmpty) {
-          return const FirstConnectionScreen();
-        }
-        return ControllerScreen(
+        _lastSuccessfulProducts = _ControllerProductsSnapshot(
+          storageEpoch: storageEpoch,
           products: products,
-          productPageBuilder: ref.watch(controllerProductPageBuilderProvider),
         );
+        return _buildProductsPage(products, storageEpoch);
       },
-      loading:
-          () =>
-              const Scaffold(body: Center(child: CircularProgressIndicator())),
+      loading: () {
+        final lastSuccessfulProducts = _lastSuccessfulProducts;
+        if (lastSuccessfulProducts?.storageEpoch == storageEpoch) {
+          return _buildProductsPage(
+            lastSuccessfulProducts!.products,
+            storageEpoch,
+          );
+        }
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      },
       error:
           (_, __) =>
               const Scaffold(body: Center(child: CircularProgressIndicator())),
     );
   }
+
+  Widget _buildProductsPage(
+    List<ControllerProduct> products,
+    int storageEpoch,
+  ) {
+    if (products.isEmpty) return const FirstConnectionScreen();
+    return ControllerScreen(
+      key: ValueKey('controller.screen.storage-epoch.$storageEpoch'),
+      products: products,
+      productPageBuilder: ref.watch(controllerProductPageBuilderProvider),
+      connectDevicePageBuilder: ref.watch(
+        controllerConnectDevicePageBuilderProvider,
+      ),
+    );
+  }
+}
+
+class _ControllerProductsSnapshot {
+  const _ControllerProductsSnapshot({
+    required this.storageEpoch,
+    required this.products,
+  });
+
+  final int storageEpoch;
+  final List<ControllerProduct> products;
 }

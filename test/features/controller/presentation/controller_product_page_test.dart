@@ -13,6 +13,7 @@ import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/platform/background_device_control_bridge.dart';
@@ -88,6 +89,7 @@ void main() {
                 deviceName: '布局测试设备',
                 batteryLevel: 80,
                 connectionStatus: DeviceConnectionStatus.connected,
+                connectedProduct: OmaoProductId.omaoOne,
               ),
             ),
           ),
@@ -162,6 +164,66 @@ void main() {
     expect(find.text('初始化测试设备'), findsOneWidget);
   });
 
+  testWidgets('controller.product-page.mio-composes-single-motor-content', (
+    tester,
+  ) async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final fixture = _createControllerProductPageFixture(
+      resources,
+      overrides: [_catalogAlreadyInitializedOverride()],
+      connectedProduct: OmaoProductId.omaoMio,
+    );
+
+    await _pumpControllerProductPage(
+      tester,
+      fixture.container,
+      product: ControllerProduct.omaoMio,
+    );
+
+    expect(
+      find.bySemanticsIdentifier('controller.motor-card.mio-vibration'),
+      findsOneWidget,
+    );
+    expect(find.byType(SingleChildScrollView), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('controller.content.mio.scroll'),
+      findsOneWidget,
+    );
+    expect(find.text('初始化测试设备'), findsOneWidget);
+    expect(find.text('MIO 单电机设置'), findsOneWidget);
+    expect(find.text('OMAO-MIO 单电机控制器'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('controller.motor-card.one-swing'),
+      findsNothing,
+    );
+    expect(
+      find.bySemanticsIdentifier('controller.motor-card.one-vibration'),
+      findsNothing,
+    );
+    expect(find.text('OMAO-MIO 控制功能即将开放'), findsOneWidget);
+  });
+
+  testWidgets('controller.product-page.mio-hides-one-connection-state', (
+    tester,
+  ) async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final fixture = _createControllerProductPageFixture(
+      resources,
+      overrides: [_catalogAlreadyInitializedOverride()],
+    );
+
+    await _pumpControllerProductPage(
+      tester,
+      fixture.container,
+      product: ControllerProduct.omaoMio,
+    );
+
+    expect(find.text('初始化测试设备'), findsNothing);
+    expect(find.text('OMAO'), findsOneWidget);
+  });
+
   testWidgets(
     'controller.connection.current-device-picker.selects-page-target-without-registry-action',
     (tester) async {
@@ -175,6 +237,7 @@ void main() {
           deviceName: '设备一',
           batteryLevel: 30,
           connectionStatus: DeviceConnectionStatus.connected,
+          connectedProduct: OmaoProductId.omaoOne,
           selectedLogicalDeviceId: 'logical-one',
           managedConnections: <BleManagedConnection>[
             _pickerConnection(
@@ -218,37 +281,6 @@ void main() {
     },
   );
 
-  testWidgets('controller.product-page.mio-renders-only-unavailable-motor', (
-    tester,
-  ) async {
-    final resources = TestResources();
-    addTearDown(resources.dispose);
-    final fixture = _createControllerProductPageFixture(
-      resources,
-      overrides: [_catalogAlreadyInitializedOverride()],
-    );
-
-    await _pumpControllerProductPage(
-      tester,
-      fixture.container,
-      product: ControllerProduct.omaoMio,
-    );
-
-    expect(
-      find.bySemanticsIdentifier('controller.motor-card.mio-vibration'),
-      findsOneWidget,
-    );
-    expect(
-      find.bySemanticsIdentifier('controller.motor-card.one-swing'),
-      findsNothing,
-    );
-    expect(
-      find.bySemanticsIdentifier('controller.motor-card.one-vibration'),
-      findsNothing,
-    );
-    expect(find.text('OMAO-MIO 控制功能即将开放'), findsOneWidget);
-  });
-
   testWidgets(
     'controller.connection.flow-disconnect-stops-output-and-keeps-background-control',
     (tester) async {
@@ -287,6 +319,7 @@ void main() {
                     deviceName: 'Flow device',
                     batteryLevel: 88,
                     connectionStatus: DeviceConnectionStatus.connected,
+                    connectedProduct: OmaoProductId.omaoOne,
                   ),
                 ),
           ),
@@ -435,6 +468,7 @@ void main() {
                 deviceName: '仍可连接的设备',
                 batteryLevel: 66,
                 connectionStatus: DeviceConnectionStatus.connected,
+                connectedProduct: OmaoProductId.omaoOne,
               ),
             ),
           ),
@@ -823,6 +857,7 @@ void main() {
                 deviceName: '重置测试设备',
                 batteryLevel: 80,
                 connectionStatus: DeviceConnectionStatus.connected,
+                connectedProduct: OmaoProductId.omaoOne,
               ),
             ),
           ),
@@ -2343,6 +2378,7 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
   required List<Override> overrides,
   List<Override> Function(TestDatabase database)? databaseOverrides,
   ApiClient? apiClient,
+  OmaoProductId connectedProduct = OmaoProductId.omaoOne,
   ControllerConnectionFlowState? connectionFlowState,
 }) {
   final database = resources.own(
@@ -2373,10 +2409,11 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
       controllerConnectionFlowProvider.overrideWith(
         () => _MutableControllerConnectionFlow(
           connectionFlowState ??
-              const ControllerConnectionFlowState(
+              ControllerConnectionFlowState(
                 deviceName: '初始化测试设备',
                 batteryLevel: 72,
                 connectionStatus: DeviceConnectionStatus.connected,
+                connectedProduct: connectedProduct,
               ),
         ),
       ),
@@ -2432,6 +2469,7 @@ class _ControllerProductPageHost extends StatelessWidget {
     products: [product],
     productPageBuilder:
         (context, product) => ControllerProductPage(product: product),
+    connectDevicePageBuilder: (_) => const SizedBox(),
   );
 }
 

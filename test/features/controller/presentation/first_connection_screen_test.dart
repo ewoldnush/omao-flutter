@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
+import 'package:omao_app/core/bluetooth/models/ble_device.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/presentation/screens/first_connection_screen.dart';
+import 'package:omao_app/features/controller/presentation/widgets/controller_device_connect_item.dart';
 import 'package:omao_app/shared/widgets/omao_back_button.dart';
 
 void main() {
@@ -38,6 +42,147 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('controller.connect-device.content-excludes-page-chrome', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () => _FirstConnectionFlow(),
+          ),
+        ],
+        child: const MaterialApp(home: ControllerConnectDevicePage()),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(Scaffold), findsNothing);
+    expect(find.byType(AppBar), findsNothing);
+    expect(
+      find.bySemanticsIdentifier('controller.first-connection.start'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier('controller.content.connect-device'),
+      findsOneWidget,
+    );
+    expect(find.text('暂无已配对设备，快快添加吧～'), findsOneWidget);
+  });
+
+  testWidgets('controller.connect-device.initial-content.scrolls', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () => _FirstConnectionFlow(),
+          ),
+        ],
+        child: const MaterialApp(
+          home: SizedBox(height: 504, child: ControllerConnectDevicePage()),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('initial-content')), findsOneWidget);
+    expect(find.byType(SingleChildScrollView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('controller.connect-device.start-begins-scan-and-shows-search', (
+    tester,
+  ) async {
+    late _RecordingConnectionFlow flow;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () => flow = _RecordingConnectionFlow(),
+          ),
+        ],
+        child: const MaterialApp(home: ControllerConnectDevicePage()),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(
+      find.bySemanticsIdentifier('controller.first-connection.start'),
+    );
+    await tester.pump();
+
+    expect(flow.startScanCalls, 1);
+    expect(find.text('设备搜索中...'), findsOneWidget);
+  });
+
+  testWidgets('controller.first-connection.back-stops-active-scan', (
+    tester,
+  ) async {
+    late _RecordingConnectionFlow flow;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () => flow = _RecordingConnectionFlow(isSearching: true),
+          ),
+        ],
+        child: const MaterialApp(home: FirstConnectionScreen()),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(
+      find.bySemanticsIdentifier('controller.first-connection.back'),
+    );
+    await tester.pump();
+
+    expect(flow.stopScanCalls, 1);
+  });
+
+  testWidgets(
+    'controller.connect-device.candidate-selection-forwards-candidate',
+    (tester) async {
+      const firstCandidate = BleDeviceCandidate(
+        device: BleDevice(id: 'device-one', name: 'OMAO ONE', rssi: -40),
+      );
+      const secondCandidate = BleDeviceCandidate(
+        device: BleDevice(id: 'device-mio', name: 'OMAO MIO', rssi: -42),
+      );
+      late _RecordingConnectionFlow flow;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerConnectionFlowProvider.overrideWith(
+              () =>
+                  flow = _RecordingConnectionFlow(
+                    isSearching: true,
+                    candidates: [firstCandidate, secondCandidate],
+                  ),
+            ),
+          ],
+          child: const MaterialApp(home: ControllerConnectDevicePage()),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.bySemanticsIdentifier('controller.connection.connect.device-mio'),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ControllerDeviceConnectItem).last,
+          matching: find.text('连接'),
+        ),
+      );
+      await tester.pump();
+
+      expect(flow.connectedCandidates, [secondCandidate]);
+    },
+  );
 }
 
 class _FirstConnectionFlow extends ControllerConnectionFlowController {
@@ -45,4 +190,44 @@ class _FirstConnectionFlow extends ControllerConnectionFlowController {
   ControllerConnectionFlowState build() => const ControllerConnectionFlowState(
     connectionStatus: DeviceConnectionStatus.disconnected,
   );
+}
+
+class _RecordingConnectionFlow extends ControllerConnectionFlowController {
+  _RecordingConnectionFlow({
+    this.isSearching = false,
+    this.candidates = const [],
+  });
+
+  final bool isSearching;
+  final List<BleDeviceCandidate> candidates;
+  var startScanCalls = 0;
+  var stopScanCalls = 0;
+  final connectedCandidates = <BleDeviceCandidate>[];
+
+  @override
+  ControllerConnectionFlowState build() => ControllerConnectionFlowState(
+    connectionStatus: DeviceConnectionStatus.disconnected,
+    isSearching: isSearching,
+    devices: candidates,
+  );
+
+  @override
+  Future<void> startScan({
+    OmaoProductId? targetProduct,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    startScanCalls++;
+    state = state.copyWith(isSearching: true);
+  }
+
+  @override
+  Future<void> stopScan({bool clearDevices = true}) async {
+    stopScanCalls++;
+    state = state.copyWith(isSearching: false);
+  }
+
+  @override
+  Future<void> connectCandidate(BleDeviceCandidate candidate) async {
+    connectedCandidates.add(candidate);
+  }
 }

@@ -11,14 +11,18 @@ import '../widgets/controller_page_background.dart';
 
 typedef ControllerProductPageBuilder =
     Widget Function(BuildContext context, ControllerProduct product);
+typedef ControllerConnectDevicePageBuilder =
+    Widget Function(BuildContext context);
 
 /// Presents one or more Controller product contents in their fixed UI order.
 ///
-/// The complete Controller page and its product [PageView].
+/// The complete Controller page and its product [PageView], followed by a
+/// fixed page for connecting another device.
 class ControllerScreen extends ConsumerStatefulWidget {
   const ControllerScreen({
     required this.products,
     required this.productPageBuilder,
+    required this.connectDevicePageBuilder,
     this.onBack,
     this.title = '控制',
     this.backSemanticsIdentifier = 'controller.screen.back',
@@ -27,6 +31,7 @@ class ControllerScreen extends ConsumerStatefulWidget {
 
   final List<ControllerProduct> products;
   final ControllerProductPageBuilder productPageBuilder;
+  final ControllerConnectDevicePageBuilder connectDevicePageBuilder;
   final VoidCallback? onBack;
   final String title;
   final String backSemanticsIdentifier;
@@ -38,6 +43,7 @@ class ControllerScreen extends ConsumerStatefulWidget {
 class _ControllerScreenState extends ConsumerState<ControllerScreen> {
   late final PageController _pageController;
   late List<ControllerProduct> _products;
+  late _ControllerPageIdentity _currentPage;
   var _currentPageIndex = 0;
 
   @override
@@ -45,6 +51,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
     super.initState();
     _products = _normalizeProducts(widget.products);
     _pageController = PageController();
+    _currentPage = _ProductControllerPage(_products.first);
   }
 
   @override
@@ -53,11 +60,22 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
     final nextProducts = _normalizeProducts(widget.products);
     if (listEquals(_products, nextProducts)) return;
 
+    final previousProducts = _products;
+    final nextPage = _resolveUpdatedPage(
+      currentPage: _currentPage,
+      previousProducts: previousProducts,
+      nextProducts: nextProducts,
+    );
     _products = nextProducts;
-    if (_currentPageIndex >= _products.length) {
-      _currentPageIndex = 0;
+    final nextPageIndex = _pageIndexFor(nextPage);
+    _currentPage = nextPage;
+    _currentPageIndex = nextPageIndex;
+    if (_pageController.hasClients &&
+        _pageController.page?.round() != nextPageIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_pageController.hasClients) _pageController.jumpToPage(0);
+        if (_pageController.hasClients) {
+          _pageController.jumpToPage(nextPageIndex);
+        }
       });
     }
   }
@@ -112,18 +130,22 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
       PageView.builder(
         key: const PageStorageKey('controller.products.page-view'),
         controller: _pageController,
-        itemCount: _products.length,
+        itemCount: _pageCount,
         onPageChanged: (pageIndex) {
           setState(() {
             _currentPageIndex = pageIndex;
+            _currentPage = _pageIdentityAt(pageIndex);
           });
         },
         itemBuilder:
-            (context, index) => _buildProductPage(context, _products[index]),
+            (context, index) =>
+                index == _products.length
+                    ? _buildConnectDevicePage(context)
+                    : _buildProductPage(context, _products[index]),
       ),
-      if (_products.length > 1)
+      if (_pageCount > 1)
         _ControllerProductPageIndicator(
-          productCount: _products.length,
+          pageCount: _pageCount,
           currentPageIndex: _currentPageIndex,
         ),
     ],
@@ -135,19 +157,67 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
         child: widget.productPageBuilder(context, product),
       );
 
+  Widget _buildConnectDevicePage(BuildContext context) => KeyedSubtree(
+    key: const ValueKey('controller.page.connect-device'),
+    child: widget.connectDevicePageBuilder(context),
+  );
+
+  int get _pageCount => _products.length + 1;
+
+  _ControllerPageIdentity _pageIdentityAt(int pageIndex) =>
+      pageIndex == _products.length
+          ? const _ConnectDeviceControllerPage()
+          : _ProductControllerPage(_products[pageIndex]);
+
+  int _pageIndexFor(_ControllerPageIdentity page) => switch (page) {
+    _ProductControllerPage(:final product) => _products.indexOf(product),
+    _ConnectDeviceControllerPage() => _products.length,
+  };
+
+  static _ControllerPageIdentity _resolveUpdatedPage({
+    required _ControllerPageIdentity currentPage,
+    required List<ControllerProduct> previousProducts,
+    required List<ControllerProduct> nextProducts,
+  }) => switch (currentPage) {
+    _ProductControllerPage(:final product)
+        when nextProducts.contains(product) =>
+      _ProductControllerPage(product),
+    _ProductControllerPage() => _ProductControllerPage(nextProducts.first),
+    _ConnectDeviceControllerPage() => switch (nextProducts
+        .where((product) => !previousProducts.contains(product))
+        .toList()) {
+      [final addedProduct, ...] => _ProductControllerPage(addedProduct),
+      [] => const _ConnectDeviceControllerPage(),
+    },
+  };
+
   static List<ControllerProduct> _normalizeProducts(
     List<ControllerProduct> products,
   ) =>
       ControllerProduct.values.where(products.contains).toList(growable: false);
 }
 
+sealed class _ControllerPageIdentity {
+  const _ControllerPageIdentity();
+}
+
+class _ProductControllerPage extends _ControllerPageIdentity {
+  const _ProductControllerPage(this.product);
+
+  final ControllerProduct product;
+}
+
+class _ConnectDeviceControllerPage extends _ControllerPageIdentity {
+  const _ConnectDeviceControllerPage();
+}
+
 class _ControllerProductPageIndicator extends StatelessWidget {
   const _ControllerProductPageIndicator({
-    required this.productCount,
+    required this.pageCount,
     required this.currentPageIndex,
   });
 
-  final int productCount;
+  final int pageCount;
   final int currentPageIndex;
 
   @override
@@ -162,10 +232,10 @@ class _ControllerProductPageIndicator extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: List.generate(
-          productCount,
+          pageCount,
           (index) => Semantics(
             selected: index == currentPageIndex,
-            label: '第${index + 1}个产品页',
+            label: '第${index + 1}页',
             identifier: 'controller.products.page-indicator.$index',
             child: Container(
               width: index == currentPageIndex ? 18 : 7,

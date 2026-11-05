@@ -26,6 +26,7 @@ import 'package:omao_app/features/device/domain/models/device_history_record.dar
 import 'package:omao_app/features/device/domain/models/device_product_history.dart';
 import 'package:omao_app/features/device/domain/repositories/device_history_repository.dart';
 import 'package:omao_app/features/device/domain/repositories/device_product_history_repository.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
@@ -809,6 +810,190 @@ void main() {
       expect(products.records.single.lastDeviceId, 'one-device');
       expect(products.records.single.lastDeviceName, 'OMAO-ONE');
       expect(container.read(controllerProductHistoryReadRefreshProvider), 1);
+      expect(
+        container.read(controllerConnectionFlowProvider).connectedProduct,
+        OmaoProductId.omaoOne,
+      );
+    },
+  );
+
+  test(
+    'device.product-history.connection.records-confirmed-mio-product',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+        ),
+        (manager) => manager.dispose(),
+      );
+      final products = _RecordingDeviceProductHistoryRepository();
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(products),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'mio-device', name: 'OMAO MIO', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+
+      expect(products.records, hasLength(1));
+      expect(products.records.single.product, OmaoProductId.omaoMio);
+      expect(products.records.single.lastDeviceId, 'mio-device');
+      expect(container.read(controllerProductHistoryReadRefreshProvider), 1);
+      expect(
+        container.read(controllerConnectionFlowProvider).connectedProduct,
+        OmaoProductId.omaoMio,
+      );
+    },
+  );
+
+  test(
+    'controller.connection.product-intent.rejects-mismatched-profile',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+        (manager) => manager.dispose(),
+      );
+      final products = _RecordingDeviceProductHistoryRepository();
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(products),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'one-device', name: 'OMAO-ONE', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await flow.startScan(targetProduct: OmaoProductId.omaoMio);
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+
+      final state = container.read(controllerConnectionFlowProvider);
+      expect(state.connectionStatus, DeviceConnectionStatus.disconnected);
+      expect(state.connectedProduct, isNull);
+      expect(state.operationProduct, isNull);
+      expect(state.errorMessage, '搜索到的设备与当前产品不匹配，请重新选择');
+      expect(products.records, isEmpty);
+      expect(manager.disconnectAndScanEvents, contains('disconnect'));
+    },
+  );
+
+  test(
+    'device.product-history.connection.failure-skips-read-refresh',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+        (manager) => manager.dispose(),
+      );
+      final products = _RecordingDeviceProductHistoryRepository(
+        recordError: StateError('history persistence failed'),
+      );
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(products),
+          controllerStateNotifierProvider.overrideWith(
+            _FixedControllerStateNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'one-device', name: 'OMAO-ONE', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+      await flow.connectCandidate(candidate);
+
+      expect(products.records, isEmpty);
+      expect(container.read(controllerProductHistoryReadRefreshProvider), 0);
+      expect(
+        container.read(controllerConnectionFlowProvider).connectionStatus,
+        DeviceConnectionStatus.disconnected,
+      );
+      expect(
+        container.read(controllerConnectionFlowProvider).errorMessage,
+        '连接失败，请重试',
+      );
     },
   );
 
@@ -1245,6 +1430,9 @@ class _NoopDeviceHistoryRepository implements DeviceHistoryRepository {
 
 class _RecordingDeviceProductHistoryRepository
     implements DeviceProductHistoryRepository {
+  _RecordingDeviceProductHistoryRepository({this.recordError});
+
+  final Object? recordError;
   final List<DeviceProductHistory> records = <DeviceProductHistory>[];
 
   @override
@@ -1258,6 +1446,7 @@ class _RecordingDeviceProductHistoryRepository
     String? deviceId,
     String? deviceName,
   }) async {
+    if (recordError != null) throw recordError!;
     records.add(
       DeviceProductHistory(
         product: product,

@@ -27,6 +27,8 @@ import 'package:omao_app/features/controller/presentation/screens/controller_scr
 import 'package:omao_app/features/controller/presentation/screens/controller_product_page.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
+import 'package:omao_app/features/resonance/application/models/resonance_motor.dart';
+import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
@@ -62,6 +64,18 @@ void main() {
 
     expect(find.text(harness.swingA.name), findsOneWidget);
     expect(find.text(harness.vibrationA.name), findsOneWidget);
+    expect(find.text('OMAO-ONE 摇摆'), findsOneWidget);
+    expect(find.text('OMAO-ONE 震动'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('resonance.player.preset.one-swing.strength'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(
+        'resonance.player.preset.one-vibration.strength',
+      ),
+      findsOneWidget,
+    );
     expect(_strengthLabels(tester), ['中', '弱']);
     expect(harness.modeState, SignalMode.preset);
     expect(harness.arbitrator.authorizedSource, isNull);
@@ -186,6 +200,244 @@ void main() {
     await harness.stopOutput(tester);
   });
 
+  testWidgets('resonance.player.active-one-motors.render-in-sync-controls', (
+    tester,
+  ) async {
+    final harness = _CrossSurfaceHarness();
+    _registerHarnessTearDown(tester, harness);
+    await _setSurfaceSize(tester);
+
+    await harness.pumpPlayerPanel(tester);
+    await _openDevicePanel(tester);
+    await harness.container
+        .read(signalModeNotifierProvider.notifier)
+        .setMode(SignalMode.resonance);
+    await tester.pumpAndSettle();
+
+    expect(harness.modeState, SignalMode.resonance);
+    expect(find.text('OMAO-ONE 摇摆'), findsOneWidget);
+    expect(find.text('OMAO-ONE 震动'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(
+        'resonance.player.resonance.one-swing.strength',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(
+        'resonance.player.resonance.one-vibration.strength',
+      ),
+      findsOneWidget,
+    );
+    await harness.stopOutput(tester);
+  });
+
+  testWidgets(
+    'resonance.player.active-mio-motor.uses-independent-preset-controls',
+    (tester) async {
+      final harness = _CrossSurfaceHarness(
+        motorDescriptors: const [
+          ResonanceMotorDescriptor(ResonanceMotorId.mioSuction),
+        ],
+      );
+      _registerHarnessTearDown(tester, harness);
+      await _setSurfaceSize(tester);
+
+      await harness.pumpPlayerPanel(tester);
+      await _openDevicePanel(tester);
+      await harness.container
+          .read(signalModeNotifierProvider.notifier)
+          .setMode(SignalMode.resonance);
+      await tester.pumpAndSettle();
+
+      expect(harness.modeState, SignalMode.resonance);
+      expect(find.text('OMAO-MIO 吮吸'), findsOneWidget);
+      expect(find.text('OMAO-ONE 摇摆'), findsNothing);
+      expect(find.byType(ScalingSlider), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(
+          'resonance.player.resonance.mio-suction.strength',
+        ),
+        findsOneWidget,
+      );
+
+      harness.manager.payloads.clear();
+      await _setStrength(tester, sliderIndex: 0, valueIndex: 3);
+      await tester.pump();
+      expect(
+        harness.container.read(mioSuctionPresetNotifierProvider).intensity,
+        100,
+      );
+      expect(harness.controllerState.swingIntensity, 0);
+      expect(harness.controllerState.vibrationIntensity, 0);
+      expect(harness.player.isPlaying, isFalse);
+      expect(harness.manager.payloads, isEmpty);
+
+      await harness.container
+          .read(signalModeNotifierProvider.notifier)
+          .setMode(SignalMode.preset);
+      await tester.pumpAndSettle();
+
+      expect(harness.modeState, SignalMode.preset);
+      expect(find.text('默认吮吸'), findsOneWidget);
+      expect(find.text('OMAO-MIO 吮吸'), findsOneWidget);
+      expect(find.byType(ScalingSlider), findsOneWidget);
+      await _openPresetSelection(tester, harness);
+      harness.manager.payloads.clear();
+      final rhythmPreset = find.bySemanticsLabel('律动吮吸');
+      await tester.ensureVisible(rhythmPreset);
+      tester
+          .widget<GestureDetector>(
+            find.descendant(
+              of: rhythmPreset,
+              matching: find.byType(GestureDetector),
+            ),
+          )
+          .onTap!
+          .call();
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('完成使用预设'));
+      await tester.pumpAndSettle();
+
+      expect(
+        harness.container
+            .read(mioSuctionPresetNotifierProvider)
+            .selectedPresetId,
+        'mio.suction.rhythm',
+      );
+      expect(harness.controllerState.swingIntensity, 0);
+      expect(harness.controllerState.vibrationIntensity, 0);
+      expect(harness.player.isPlaying, isFalse);
+      expect(harness.manager.payloads, isEmpty);
+      await harness.stopOutput(tester);
+    },
+  );
+
+  testWidgets(
+    'resonance.player.active-product-motors.preset-picker-renders-every-motor',
+    (tester) async {
+      final harness = _CrossSurfaceHarness(
+        includeSecondaryFavorites: true,
+        motorDescriptors: const [
+          ResonanceMotorDescriptor(ResonanceMotorId.oneSwing),
+          ResonanceMotorDescriptor(ResonanceMotorId.oneVibration),
+          ResonanceMotorDescriptor(ResonanceMotorId.mioSuction),
+        ],
+      );
+      _registerHarnessTearDown(tester, harness);
+      await _setSurfaceSize(tester);
+
+      await harness.pumpPlayerPanel(tester);
+      await _openDevicePanel(tester);
+      await _openPresetSelection(tester, harness);
+
+      expect(find.text('OMAO-ONE 摇摆预设'), findsOneWidget);
+      expect(find.text('OMAO-ONE 震动预设'), findsOneWidget);
+      final mioHeading = find.text('OMAO-MIO 吮吸预设');
+      await tester.scrollUntilVisible(
+        mioHeading,
+        160,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(mioHeading, findsOneWidget);
+
+      final rhythmPreset = find.bySemanticsLabel('律动吮吸');
+      await tester.ensureVisible(rhythmPreset);
+      tester
+          .widget<GestureDetector>(
+            find.descendant(
+              of: rhythmPreset,
+              matching: find.byType(GestureDetector),
+            ),
+          )
+          .onTap!
+          .call();
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('完成使用预设'));
+      await tester.pumpAndSettle();
+
+      expect(
+        harness.container
+            .read(mioSuctionPresetNotifierProvider)
+            .selectedPresetId,
+        'mio.suction.rhythm',
+      );
+      expect(harness.controllerState.selectedSwingWaveform, harness.swingA);
+      expect(
+        harness.controllerState.selectedVibrationWaveform,
+        harness.vibrationA,
+      );
+      await harness.stopOutput(tester);
+    },
+  );
+
+  testWidgets(
+    'resonance.player.preset-picker.rejects-new-unselected-active-motor',
+    (tester) async {
+      final harness = _CrossSurfaceHarness(
+        motorDescriptors: const [
+          ResonanceMotorDescriptor(ResonanceMotorId.mioSuction),
+        ],
+      );
+      _registerHarnessTearDown(tester, harness);
+      await _setSurfaceSize(tester);
+
+      await harness.pumpPlayerPanel(tester);
+      await _openDevicePanel(tester);
+      await _openPresetSelection(tester, harness);
+
+      harness.setActiveMotors(const [
+        ResonanceMotorDescriptor(ResonanceMotorId.oneSwing),
+        ResonanceMotorDescriptor(ResonanceMotorId.oneVibration),
+        ResonanceMotorDescriptor(ResonanceMotorId.mioSuction),
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('完成使用预设'));
+      await tester.pump();
+
+      expect(find.bySemanticsLabel('完成使用预设'), findsOneWidget);
+      expect(
+        harness.container
+            .read(mioSuctionPresetNotifierProvider)
+            .selectedPresetId,
+        'mio.suction.default',
+      );
+      await harness.stopOutput(tester);
+    },
+  );
+
+  testWidgets(
+    'resonance.player.preset-picker.rejects-when-no-active-motor-remains',
+    (tester) async {
+      final harness = _CrossSurfaceHarness(
+        motorDescriptors: const [
+          ResonanceMotorDescriptor(ResonanceMotorId.mioSuction),
+        ],
+      );
+      _registerHarnessTearDown(tester, harness);
+      await _setSurfaceSize(tester);
+
+      await harness.pumpPlayerPanel(tester);
+      await _openDevicePanel(tester);
+      await _openPresetSelection(tester, harness);
+
+      harness.setActiveMotors(const []);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('完成使用预设'));
+      await tester.pump();
+
+      expect(find.bySemanticsLabel('完成使用预设'), findsOneWidget);
+      expect(
+        harness.container
+            .read(mioSuctionPresetNotifierProvider)
+            .selectedPresetId,
+        'mio.suction.default',
+      );
+      await harness.stopOutput(tester);
+    },
+  );
+
   testWidgets(
     'controller.resonance.preset-state.cross-surface-observation-preserves-state-without-ready-target',
     (tester) async {
@@ -300,8 +552,16 @@ bool _isIdlePayload(String payload) =>
     payload.length >= 6 && payload.substring(0, 6) == '000000';
 
 class _CrossSurfaceHarness {
-  _CrossSurfaceHarness({this.includeSecondaryFavorites = false})
-    : manager = _RecordingBleConnectionManager() {
+  _CrossSurfaceHarness({
+    this.includeSecondaryFavorites = false,
+    List<ResonanceMotorDescriptor>? motorDescriptors,
+  }) : activeMotors =
+           motorDescriptors ??
+           const [
+             ResonanceMotorDescriptor(ResonanceMotorId.oneSwing),
+             ResonanceMotorDescriptor(ResonanceMotorId.oneVibration),
+           ],
+       manager = _RecordingBleConnectionManager() {
     database = resources.own(TestDatabase(), (database) => database.close());
     resources.own(manager, (manager) => manager.dispose());
     repository = ControllerRepositoryImpl(
@@ -318,6 +578,9 @@ class _CrossSurfaceHarness {
     resources.own(player, (player) => player.dispose());
     sync = _NoopSignalSyncService(arbitrator);
     apiClient = _NoRemoteConfigApiClient();
+    runtimeMotorDescriptors = StateProvider<List<ResonanceMotorDescriptor>>(
+      (ref) => activeMotors,
+    );
     container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
@@ -394,6 +657,9 @@ class _CrossSurfaceHarness {
             bleConnectionManager: manager,
           ),
         ),
+        activeResonanceMotorsProvider.overrideWith(
+          (ref) => ref.watch(runtimeMotorDescriptors),
+        ),
         playerStateNotifierProvider.overrideWith(_TestPlayerStateNotifier.new),
       ],
     );
@@ -405,6 +671,9 @@ class _CrossSurfaceHarness {
   final TestResources resources = TestResources();
   late final TestDatabase database;
   final bool includeSecondaryFavorites;
+  final List<ResonanceMotorDescriptor> activeMotors;
+  late final StateProvider<List<ResonanceMotorDescriptor>>
+  runtimeMotorDescriptors;
   final _RecordingBleConnectionManager manager;
   late final ControllerRepositoryImpl repository;
   late final BleSignalArbitrator arbitrator;
@@ -436,6 +705,10 @@ class _CrossSurfaceHarness {
 
   SignalMode get modeState => container.read(signalModeNotifierProvider);
 
+  void setActiveMotors(List<ResonanceMotorDescriptor> motors) {
+    container.read(runtimeMotorDescriptors.notifier).state = motors;
+  }
+
   ControllerUiState get controllerState =>
       container.read(controllerStateNotifierProvider);
 
@@ -447,6 +720,7 @@ class _CrossSurfaceHarness {
           products: const [ControllerProduct.omaoOne],
           productPageBuilder:
               (_, product) => ControllerProductPage(product: product),
+          connectDevicePageBuilder: (_) => const SizedBox(),
         ),
       ),
     ),

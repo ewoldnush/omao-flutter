@@ -21,8 +21,6 @@ import 'ble_signal_transport.dart';
 import 'gatt_command_queue.dart';
 import 'models/ble_device.dart';
 
-part 'ble_connection_manager.g.dart';
-
 enum BleConnectionState {
   disconnected,
   connecting,

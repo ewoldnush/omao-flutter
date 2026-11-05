@@ -3,17 +3,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
+import 'package:omao_app/features/controller/presentation/screens/first_connection_screen.dart';
+import 'package:omao_app/features/controller/presentation/widgets/controller_page_background.dart';
+import 'package:omao_app/shared/widgets/omao_app_bar.dart';
 
 void main() {
-  testWidgets('controller.screen.renders-single-product-page', (tester) async {
+  testWidgets('controller.screen.appends-connect-device-page', (tester) async {
     await _pumpScreen(tester, const [ControllerProduct.omaoMio]);
 
     expect(find.text('OMAO-MIO 内容'), findsOneWidget);
     expect(find.byType(PageView), findsOneWidget);
+    expect(_pageIndicator(tester, 0).properties.selected, isTrue);
+    expect(_pageIndicator(tester, 1).properties.selected, isFalse);
+
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+
     expect(
-      find.bySemanticsIdentifier('controller.products.page-indicator'),
-      findsNothing,
+      find.byKey(const ValueKey('controller.page.connect-device')),
+      findsOneWidget,
     );
+    expect(find.text('新增设备内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
   });
 
   testWidgets('controller.screen.orders-and-pages-products', (tester) async {
@@ -38,6 +49,88 @@ void main() {
       findsOneWidget,
     );
     expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('controller.page.connect-device')),
+      findsOneWidget,
+    );
+    expect(_pageIndicator(tester, 2).properties.selected, isTrue);
+  });
+
+  testWidgets('controller.screen.product-update-resets-invalid-active-page', (
+    tester,
+  ) async {
+    await _pumpScreen(tester, const [
+      ControllerProduct.omaoOne,
+      ControllerProduct.omaoMio,
+    ]);
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+
+    await _pumpScreen(tester, const [ControllerProduct.omaoOne]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-ONE 内容'), findsOneWidget);
+    expect(find.text('OMAO-MIO 内容'), findsNothing);
+    expect(_pageIndicator(tester, 0).properties.selected, isTrue);
+    expect(_pageIndicator(tester, 1).properties.selected, isFalse);
+  });
+
+  testWidgets('controller.screen.product-update.preserves-current-product', (
+    tester,
+  ) async {
+    await _pumpScreen(tester, const [ControllerProduct.omaoOne]);
+
+    await _pumpScreen(tester, const [
+      ControllerProduct.omaoOne,
+      ControllerProduct.omaoMio,
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-ONE 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 0).properties.selected, isTrue);
+    expect(_pageIndicator(tester, 1).properties.selected, isFalse);
+    expect(_pageIndicator(tester, 2).properties.selected, isFalse);
+  });
+
+  testWidgets('controller.screen.connect-page.focuses-new-product', (
+    tester,
+  ) async {
+    await _pumpScreen(tester, const [ControllerProduct.omaoOne]);
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('新增设备内容'), findsOneWidget);
+
+    await _pumpScreen(tester, const [
+      ControllerProduct.omaoOne,
+      ControllerProduct.omaoMio,
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+    expect(_pageIndicator(tester, 2).properties.selected, isFalse);
+  });
+
+  testWidgets('controller.screen.connect-page.known-product.stays', (
+    tester,
+  ) async {
+    await _pumpScreen(tester, const [ControllerProduct.omaoOne]);
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+
+    await _pumpScreen(tester, const [
+      ControllerProduct.omaoOne,
+      ControllerProduct.omaoOne,
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('新增设备内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
   });
 
   testWidgets('controller.screen.back.invokes-provided-intent', (tester) async {
@@ -49,6 +142,7 @@ void main() {
             products: const [ControllerProduct.omaoOne],
             onBack: () => backInvoked = true,
             productPageBuilder: (_, _) => const SizedBox(),
+            connectDevicePageBuilder: (_) => const SizedBox(),
           ),
         ),
       ),
@@ -57,6 +151,45 @@ void main() {
     await tester.tap(find.bySemanticsIdentifier('controller.screen.back'));
 
     expect(backInvoked, isTrue);
+  });
+
+  testWidgets('controller.screen.connect-page.reuses-fixed-shell', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: ControllerScreen(
+            products: const [ControllerProduct.omaoOne],
+            productPageBuilder: (_, _) => const SizedBox(),
+            connectDevicePageBuilder:
+                (_) => const ControllerConnectDevicePage(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ControllerPageBackground), findsOneWidget);
+    expect(find.byType(OmaoAppBar), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('controller.screen.back'),
+      findsOneWidget,
+    );
+
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.bySemanticsIdentifier('controller.content.connect-device'),
+      findsOneWidget,
+    );
+    expect(find.byType(ControllerPageBackground), findsOneWidget);
+    expect(find.byType(OmaoAppBar), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('controller.screen.back'),
+      findsOneWidget,
+    );
   });
 }
 
@@ -71,6 +204,7 @@ Future<void> _pumpScreen(
         productPageBuilder:
             (_, product) =>
                 Center(child: Text('${product.pageConfiguration.title} 内容')),
+        connectDevicePageBuilder: (_) => const Center(child: Text('新增设备内容')),
       ),
     ),
   ),

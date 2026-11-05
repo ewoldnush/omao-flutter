@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/route_names.dart';
+import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
@@ -12,7 +13,9 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../controller/application/providers/controller_providers.dart';
-import '../../../controller/domain/models/waveform.dart';
+import '../../application/models/resonance_motor.dart';
+import '../../application/models/resonance_motor_preset.dart';
+import '../../application/providers/resonance_motor_providers.dart';
 import '../../application/providers/signal_providers.dart';
 import '../../../device/application/control/device_control_providers.dart';
 import '../../domain/models/player_state.dart';
@@ -408,11 +411,7 @@ class _PlayerBottomDevicePanelState
     final isResonanceMode = signalMode == SignalMode.resonance;
     final isPresetMode = signalMode == SignalMode.preset;
     final isStoryControl = signalMode == SignalMode.story;
-    final controllerState = ref.watch(controllerStateNotifierProvider);
-    final resonanceIntensity = ref.watch(resonanceIntensityNotifierProvider);
-    final swingName = controllerState.selectedSwingWaveform?.name ?? '预设名1';
-    final vibrationName =
-        controllerState.selectedVibrationWaveform?.name ?? '预设名1';
+    final controls = ref.watch(activeResonanceMotorControlsProvider);
 
     if (isStoryControl) {
       return Semantics(
@@ -480,44 +479,14 @@ class _PlayerBottomDevicePanelState
                     ),
                   ),
                   SizedBox(height: metrics.cardHeaderGap),
-                  _buildPresetSection(
-                    title: '摇摆',
-                    strengthSemanticsIdentifier:
-                        'resonance.player.resonance.swing.strength',
-                    svgPath: AppIcons.swing,
-                    metrics: metrics,
-                    playerTokens: playerTokens,
-                    value:
-                        _strengthIndexFromValue(
-                          resonanceIntensity.swing,
-                        ).toDouble(),
-                    enabled: true,
-                    onChanged: (value) {
-                      final intensity = _strengthValues[value.round()];
-                      ref
-                          .read(signalModeNotifierProvider.notifier)
-                          .setResonanceSwingIntensity(intensity);
-                    },
-                  ),
-                  SizedBox(height: metrics.sectionGap),
-                  _buildPresetSection(
-                    title: '震动',
-                    strengthSemanticsIdentifier:
-                        'resonance.player.resonance.vibration.strength',
-                    svgPath: AppIcons.vibration,
-                    metrics: metrics,
-                    playerTokens: playerTokens,
-                    value:
-                        _strengthIndexFromValue(
-                          resonanceIntensity.vibration,
-                        ).toDouble(),
-                    enabled: true,
-                    onChanged: (value) {
-                      final intensity = _strengthValues[value.round()];
-                      ref
-                          .read(signalModeNotifierProvider.notifier)
-                          .setResonanceVibrationIntensity(intensity);
-                    },
+                  ..._buildMotorControlSections(
+                    controls,
+                    (control) => _buildResonanceMotorSection(
+                      control: control,
+                      metrics: metrics,
+                      playerTokens: playerTokens,
+                    ),
+                    metrics,
                   ),
                 ],
               ),
@@ -549,54 +518,14 @@ class _PlayerBottomDevicePanelState
               ),
               child: Column(
                 children: [
-                  _buildPresetSectionWithName(
-                    presetName: swingName,
-                    selectedWaveformSemanticsIdentifier:
-                        'resonance.player.preset.swing.selected-waveform',
-                    switchSemanticsIdentifier:
-                        'resonance.player.preset.swing.switch',
-                    title: '摇摆',
-                    strengthSemanticsIdentifier:
-                        'resonance.player.preset.swing.strength',
-                    svgPath: AppIcons.swing,
-                    metrics: metrics,
-                    playerTokens: playerTokens,
-                    value:
-                        _strengthIndexFromValue(
-                          controllerState.swingIntensity,
-                        ).toDouble(),
-                    onChanged: (value) {
-                      final intensity = _strengthValues[value.round()];
-                      ref
-                          .read(signalModeNotifierProvider.notifier)
-                          .setPresetSwingIntensity(intensity);
-                    },
-                    onSettingsTap: _showPresetSelection,
-                  ),
-                  SizedBox(height: metrics.sectionGap),
-                  _buildPresetSectionWithName(
-                    presetName: vibrationName,
-                    selectedWaveformSemanticsIdentifier:
-                        'resonance.player.preset.vibration.selected-waveform',
-                    switchSemanticsIdentifier:
-                        'resonance.player.preset.vibration.switch',
-                    title: '震动',
-                    strengthSemanticsIdentifier:
-                        'resonance.player.preset.vibration.strength',
-                    svgPath: AppIcons.vibration,
-                    metrics: metrics,
-                    playerTokens: playerTokens,
-                    value:
-                        _strengthIndexFromValue(
-                          controllerState.vibrationIntensity,
-                        ).toDouble(),
-                    onChanged: (value) {
-                      final intensity = _strengthValues[value.round()];
-                      ref
-                          .read(signalModeNotifierProvider.notifier)
-                          .setPresetVibrationIntensity(intensity);
-                    },
-                    onSettingsTap: _showPresetSelection,
+                  ..._buildMotorControlSections(
+                    controls,
+                    (control) => _buildPresetMotorSection(
+                      control: control,
+                      metrics: metrics,
+                      playerTokens: playerTokens,
+                    ),
+                    metrics,
                   ),
                 ],
               ),
@@ -613,6 +542,162 @@ class _PlayerBottomDevicePanelState
       ),
     );
   }
+
+  List<Widget> _withSectionGaps(Iterable<Widget> sections, double gap) {
+    final result = <Widget>[];
+    for (final section in sections) {
+      if (result.isNotEmpty) result.add(SizedBox(height: gap));
+      result.add(section);
+    }
+    return result;
+  }
+
+  List<Widget> _buildMotorControlSections(
+    AsyncValue<List<ResonanceMotorControlState>> controls,
+    Widget Function(ResonanceMotorControlState control) buildSection,
+    _DevicePanelMetrics metrics,
+  ) => controls.when(
+    data:
+        (value) =>
+            _withSectionGaps(value.map(buildSection), metrics.sectionGap),
+    loading:
+        () => const [
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+    error:
+        (_, __) => const [
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Center(child: Text('预设加载失败，请稍后重试')),
+          ),
+        ],
+  );
+
+  Widget _buildResonanceMotorSection({
+    required ResonanceMotorControlState control,
+    required _DevicePanelMetrics metrics,
+    required PlayerAppearanceTokens playerTokens,
+  }) => switch (control.motor.id) {
+    ResonanceMotorId.oneSwing => _buildPresetSection(
+      title: control.motor.title,
+      strengthSemanticsIdentifier:
+          'resonance.player.resonance.${control.motor.semanticsKey}.strength',
+      svgPath: AppIcons.swing,
+      metrics: metrics,
+      playerTokens: playerTokens,
+      value: _strengthIndexFromValue(control.intensity).toDouble(),
+      enabled: true,
+      onChanged: (value) {
+        final intensity = _strengthValues[value.round()];
+        ref
+            .read(signalModeNotifierProvider.notifier)
+            .setResonanceSwingIntensity(intensity);
+      },
+    ),
+    ResonanceMotorId.oneVibration => _buildPresetSection(
+      title: control.motor.title,
+      strengthSemanticsIdentifier:
+          'resonance.player.resonance.${control.motor.semanticsKey}.strength',
+      svgPath: AppIcons.vibration,
+      metrics: metrics,
+      playerTokens: playerTokens,
+      value: _strengthIndexFromValue(control.intensity).toDouble(),
+      enabled: true,
+      onChanged: (value) {
+        final intensity = _strengthValues[value.round()];
+        ref
+            .read(signalModeNotifierProvider.notifier)
+            .setResonanceVibrationIntensity(intensity);
+      },
+    ),
+    ResonanceMotorId.mioSuction => _buildPresetSection(
+      title: control.motor.title,
+      strengthSemanticsIdentifier:
+          'resonance.player.resonance.${control.motor.semanticsKey}.strength',
+      svgPath: AppIcons.vibration,
+      metrics: metrics,
+      playerTokens: playerTokens,
+      value: _strengthIndexFromValue(control.intensity).toDouble(),
+      enabled: true,
+      onChanged: (value) {
+        ref
+            .read(mioSuctionPresetNotifierProvider.notifier)
+            .setIntensity(_strengthValues[value.round()]);
+      },
+    ),
+  };
+
+  Widget _buildPresetMotorSection({
+    required ResonanceMotorControlState control,
+    required _DevicePanelMetrics metrics,
+    required PlayerAppearanceTokens playerTokens,
+  }) => switch (control.motor.id) {
+    ResonanceMotorId.oneSwing => _buildPresetSectionWithName(
+      presetName: control.selectedPreset?.name ?? '请选择预设',
+      selectedWaveformSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.selected-waveform',
+      switchSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.switch',
+      title: control.motor.title,
+      strengthSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.strength',
+      svgPath: AppIcons.swing,
+      metrics: metrics,
+      playerTokens: playerTokens,
+      value: _strengthIndexFromValue(control.intensity).toDouble(),
+      onChanged: (value) {
+        final intensity = _strengthValues[value.round()];
+        ref
+            .read(signalModeNotifierProvider.notifier)
+            .setPresetSwingIntensity(intensity);
+      },
+      onSettingsTap: _showPresetSelection,
+    ),
+    ResonanceMotorId.oneVibration => _buildPresetSectionWithName(
+      presetName: control.selectedPreset?.name ?? '请选择预设',
+      selectedWaveformSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.selected-waveform',
+      switchSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.switch',
+      title: control.motor.title,
+      strengthSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.strength',
+      svgPath: AppIcons.vibration,
+      metrics: metrics,
+      playerTokens: playerTokens,
+      value: _strengthIndexFromValue(control.intensity).toDouble(),
+      onChanged: (value) {
+        final intensity = _strengthValues[value.round()];
+        ref
+            .read(signalModeNotifierProvider.notifier)
+            .setPresetVibrationIntensity(intensity);
+      },
+      onSettingsTap: _showPresetSelection,
+    ),
+    ResonanceMotorId.mioSuction => _buildPresetSectionWithName(
+      presetName: control.selectedPreset?.name ?? '请选择预设',
+      selectedWaveformSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.selected-waveform',
+      switchSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.switch',
+      title: control.motor.title,
+      strengthSemanticsIdentifier:
+          'resonance.player.preset.${control.motor.semanticsKey}.strength',
+      svgPath: AppIcons.vibration,
+      metrics: metrics,
+      playerTokens: playerTokens,
+      value: _strengthIndexFromValue(control.intensity).toDouble(),
+      onChanged: (value) {
+        ref
+            .read(mioSuctionPresetNotifierProvider.notifier)
+            .setIntensity(_strengthValues[value.round()]);
+      },
+      onSettingsTap: _showPresetSelection,
+    ),
+  };
 
   Widget _buildModeCard({
     required String label,
@@ -990,9 +1075,10 @@ class _PlayerBottomDevicePanelState
   }
 
   void _activateOrPickPreset() {
-    final state = ref.read(controllerStateNotifierProvider);
-    if (state.selectedSwingWaveform != null &&
-        state.selectedVibrationWaveform != null) {
+    final controls = ref.read(activeResonanceMotorControlsProvider).valueOrNull;
+    if (controls != null &&
+        controls.isNotEmpty &&
+        controls.every((control) => control.selectedPreset != null)) {
       ref.read(signalModeNotifierProvider.notifier).setMode(SignalMode.preset);
     } else {
       _showPresetSelection();
@@ -1000,18 +1086,18 @@ class _PlayerBottomDevicePanelState
   }
 
   void _showPresetSelection() {
-    final controllerNotifier = ref.read(
-      controllerStateNotifierProvider.notifier,
-    );
-    final currentState = ref.read(controllerStateNotifierProvider);
-
-    Waveform? selectedSwing = currentState.selectedSwingWaveform;
-    Waveform? selectedVibration = currentState.selectedVibrationWaveform;
+    final initialControls =
+        ref.read(activeResonanceMotorControlsProvider).valueOrNull ??
+        const <ResonanceMotorControlState>[];
+    final selectedPresetIds = <ResonanceMotorId, String?>{
+      for (final control in initialControls)
+        control.motor.id: control.selectedPresetId,
+    };
 
     void Function(void Function())? sheetSetState;
 
     final candidatesSubscription = ref.listenManual(
-      controllerPresetCandidatesProvider,
+      activeResonanceMotorControlsProvider,
       (_, __) {
         sheetSetState?.call(() {});
       },
@@ -1034,26 +1120,8 @@ class _PlayerBottomDevicePanelState
         return StatefulBuilder(
           builder: (context, setSheetState) {
             sheetSetState = setSheetState;
-
-            final candidates = ref.read(controllerPresetCandidatesProvider);
-            final presetData = candidates.valueOrNull;
-            final swingPresets = presetData?.swing ?? const <Waveform>[];
-            final vibrationPresets =
-                presetData?.vibration ?? const <Waveform>[];
-            final selectedSwingForSubmission =
-                selectedSwing != null &&
-                        swingPresets.any(
-                          (candidate) => candidate.id == selectedSwing!.id,
-                        )
-                    ? selectedSwing
-                    : null;
-            final selectedVibrationForSubmission =
-                selectedVibration != null &&
-                        vibrationPresets.any(
-                          (candidate) => candidate.id == selectedVibration!.id,
-                        )
-                    ? selectedVibration
-                    : null;
+            final controls = ref.read(activeResonanceMotorControlsProvider);
+            final controlData = controls.valueOrNull;
 
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
@@ -1089,18 +1157,13 @@ class _PlayerBottomDevicePanelState
                         child: ExcludeSemantics(
                           child: GestureDetector(
                             onTap:
-                                presetData == null
+                                controlData == null
                                     ? null
                                     : () {
-                                      final selectionResult = controllerNotifier
-                                          .applyPresetSelection(
-                                            swing: selectedSwingForSubmission,
-                                            vibration:
-                                                selectedVibrationForSubmission,
-                                          );
-                                      if (selectionResult !=
-                                          ControllerPresetSelectionApplyResult
-                                              .applied) {
+                                      if (!_applyPresetSelections(
+                                        controlData,
+                                        selectedPresetIds,
+                                      )) {
                                         return;
                                       }
                                       Navigator.of(sheetContext).pop();
@@ -1128,78 +1191,56 @@ class _PlayerBottomDevicePanelState
                     child: ListView(
                       padding: EdgeInsets.zero,
                       children: [
-                        if (candidates.isLoading)
+                        if (controls.isLoading)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 32),
                             child: Center(child: CircularProgressIndicator()),
                           )
-                        else if (candidates.hasError)
+                        else if (controls.hasError)
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 24),
                             child: Center(
                               child: TextButton(
                                 onPressed:
                                     () => ref.invalidate(
-                                      controllerPresetCandidatesProvider,
+                                      activeResonanceMotorControlsProvider,
                                     ),
                                 child: const Text('预设加载失败，点击重试'),
                               ),
                             ),
                           )
                         else ...[
-                          const Padding(
-                            padding: EdgeInsets.only(bottom: 8),
-                            child: Text(
-                              '摇摆预设',
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Color(0xFF797979),
+                          for (final control in controlData!) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                '${control.motor.title}预设',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  color: Color(0xFF797979),
+                                ),
                               ),
                             ),
-                          ),
-                          ...swingPresets.map((w) {
-                            final isSelected =
-                                selectedSwingForSubmission?.id == w.id;
-                            return _PresetRow(
-                              name: w.name,
-                              semanticsIdentifier:
-                                  'resonance.player.preset.swing.${w.id}',
-                              isSelected: isSelected,
-                              playerTokens: AppearanceTokenCatalog.player(
-                                ref.read(appAppearanceProvider),
+                            for (final candidate in control.candidates)
+                              _PresetRow(
+                                name: candidate.name,
+                                semanticsIdentifier:
+                                    'resonance.player.preset.${control.motor.semanticsKey}.${candidate.id}',
+                                isSelected:
+                                    selectedPresetIds[control.motor.id] ==
+                                    candidate.id,
+                                playerTokens: AppearanceTokenCatalog.player(
+                                  ref.read(appAppearanceProvider),
+                                ),
+                                onTap:
+                                    () => setSheetState(
+                                      () =>
+                                          selectedPresetIds[control.motor.id] =
+                                              candidate.id,
+                                    ),
                               ),
-                              onTap:
-                                  () => setSheetState(() => selectedSwing = w),
-                            );
-                          }),
-                          const SizedBox(height: 16),
-                          const Padding(
-                            padding: EdgeInsets.only(bottom: 8),
-                            child: Text(
-                              '震动预设',
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Color(0xFF797979),
-                              ),
-                            ),
-                          ),
-                          ...vibrationPresets.map((w) {
-                            final isSelected =
-                                selectedVibrationForSubmission?.id == w.id;
-                            return _PresetRow(
-                              name: w.name,
-                              semanticsIdentifier:
-                                  'resonance.player.preset.vibration.${w.id}',
-                              isSelected: isSelected,
-                              playerTokens: AppearanceTokenCatalog.player(
-                                ref.read(appAppearanceProvider),
-                              ),
-                              onTap:
-                                  () => setSheetState(
-                                    () => selectedVibration = w,
-                                  ),
-                            );
-                          }),
+                            const SizedBox(height: 16),
+                          ],
                         ],
                         const SizedBox(height: 20),
                       ],
@@ -1215,6 +1256,56 @@ class _PlayerBottomDevicePanelState
       sheetSetState = null;
       candidatesSubscription.close();
     });
+  }
+
+  bool _applyPresetSelections(
+    List<ResonanceMotorControlState> controls,
+    Map<ResonanceMotorId, String?> selectedPresetIds,
+  ) {
+    if (controls.isEmpty) return false;
+    if (controls.any(
+      (control) => !control.containsPreset(selectedPresetIds[control.motor.id]),
+    )) {
+      return false;
+    }
+
+    final oneControls = controls.where(
+      (control) => control.motor.product == OmaoProductId.omaoOne,
+    );
+    if (oneControls.isNotEmpty) {
+      final candidates =
+          ref.read(controllerPresetCandidatesProvider).valueOrNull;
+      if (candidates == null) return false;
+      final swingId = selectedPresetIds[ResonanceMotorId.oneSwing];
+      final vibrationId = selectedPresetIds[ResonanceMotorId.oneVibration];
+      final swing =
+          candidates.swing
+              .where((waveform) => oneResonancePresetId(waveform) == swingId)
+              .firstOrNull;
+      final vibration =
+          candidates.vibration
+              .where(
+                (waveform) => oneResonancePresetId(waveform) == vibrationId,
+              )
+              .firstOrNull;
+      if (ref
+              .read(controllerStateNotifierProvider.notifier)
+              .applyPresetSelection(swing: swing, vibration: vibration) !=
+          ControllerPresetSelectionApplyResult.applied) {
+        return false;
+      }
+    }
+
+    if (controls.any(
+      (control) => control.motor.id == ResonanceMotorId.mioSuction,
+    )) {
+      if (!ref
+          .read(mioSuctionPresetNotifierProvider.notifier)
+          .applySelection(selectedPresetIds[ResonanceMotorId.mioSuction])) {
+        return false;
+      }
+    }
+    return true;
   }
 }
 

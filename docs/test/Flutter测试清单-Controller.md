@@ -975,11 +975,19 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-history.record.preserves-first-connection` | 真实 UserDao/Device Repository 写入 ONE、MIO 产品历史；同一产品再次成功连接时保留首次连接时间，仅更新最近连接时间和设备元数据，并将空白设备元数据规范为 `null`。 | Data/Repository + 内存 Drift | ✅ | `test/features/device/data/device_product_history_repository_test.dart` |
 | `device.product-history.record.failure-preserves-existing-history` | 数据库拒绝既有产品行的更新时，Repository 将错误上抛且已保存的首次/最近连接时间、设备元数据保持不变。 | 同上 | ✅ | 同上 |
 | `device.product-history.record.rejects-expired-write-lease` | 写队列租约失效后拒绝产品历史写入，且不产生历史行。 | Data/Repository + 写队列 | ✅ | 同上 |
+| `device.product-history.record.isolated-by-user-storage` | 两个账号使用独立用户库时，一个账号写入的产品连接历史不得被另一账号读取。 | Data/Repository + 两个隔离 UserStorage | ✅ | 同上 |
 | `device.product-profile.resolve.maps-known-profiles` | 已确认的 OMAO-ONE legacy 与 OMAO-MIO v5.3 Profile 分别映射为稳定产品 ID。 | Domain | ✅ | `test/features/device/domain/services/ble_profile_product_resolver_test.dart` |
 | `device.product-profile.resolve.rejects-unknown-profile` | 不在产品目录中的 Profile 明确不映射为产品。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称；持久化成功后发布产品集合读取刷新。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `device.product-history.connection.records-confirmed-mio-product` | 已确认 OMAO-MIO v5.3 Profile 成功连接后，连接流程必须记录 MIO 稳定产品 ID 与设备身份，并发布产品集合读取刷新。 | 同上 | ✅ | 同上 |
+| `device.product-history.connection.failure-skips-read-refresh` | 产品历史持久化失败时，连接流程必须保持产品集合读取 revision 不变并进入连接失败状态，不能将未持久化产品暴露给入口页面。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-unknown-profile` | 未知 Profile 即使连接成功也不写产品历史。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-failed-profile` | 连接失败时不得写入产品历史。 | 同上 | ✅ | 同上 |
+| `device.runtime-product-connections.filters-ready-known-products` | 运行时产品集合只接受 `ready` 且 `isOutputAvailable` 的已识别 ONE/MIO Profile；未知 Profile、连接中和不可输出连接均不得出现，并固定输出 ONE→MIO 顺序。 | Device Provider / Registry 快照 fake | ✅ | `test/features/device/application/connected_omao_product_connections_provider_test.dart` |
+| `device.runtime-product-connections.returns-empty-without-ready-products` | 当所有连接均为 degraded/reconnecting 等非 ready 状态，或虽 ready 但 Profile 未知时，运行时产品集合必须为空，不能借用历史产品填充。 | 同上 | ✅ | 同上 |
+| `device.runtime-product-connections.deduplicates-stable-target` | 同一产品意外存在多个 ready 连接时，集合只能保留一个可路由目标，按最新 connection session、再按 logical device ID 作确定性选择。 | 同上 | ✅ | 同上 |
+| `device.runtime-product-connections.removes-disconnected-product` | Registry 发布连接断开后，运行时集合必须移除对应产品，不能依赖本地产品历史保留已断开设备。 | 同上 | ✅ | 同上 |
+| `device.runtime-product-connections.propagates-registry-error` | Registry 连接流异常必须作为 Provider error 暴露，不能被错误降级为空集合或历史产品集合。 | 同上 | ✅ | 同上 |
 
 <br>
 
@@ -994,20 +1002,39 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.reads-waits-for-user-storage` | 用户数据库尚在打开时 Provider 保持 loading；存储就绪后才读取产品历史，不能提前使用未初始化数据库。 | Provider + 可控 UserStorage | ✅ | 同上 |
 | `controller.product-page.reads-refreshes-after-confirmed-connection` | 本地成功连接写入后发布轻量读取刷新，已被监听的产品集合必须重新读取并出现新产品；刷新不能通过提前打开未被监听的用户存储实现。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-exposes-user-storage-failure` | 用户数据库初始化失败必须作为 Provider error 暴露，不能降级为空产品集合或继续调用历史 Repository。 | 同上 | ✅ | 同上 |
+| `controller.product-page.reads-persisted-current-user-history` | 产品集合 Provider 必须通过当前用户存储创建的真实 Device Repository 读取持久化历史，而非仅依赖 fake Repository。 | Provider + 隔离内存 Drift | ✅ | 同上 |
 | `controller.motor-waveform-card.unavailable-hides-unimplemented-controls` | MIO 单电机卡在能力未接入时展示独立不可用说明，不创建波形分页、设置或强度控件，并具有产品专属根语义标识。 | Widget | ✅ | `test/features/controller/presentation/controller_motor_waveform_card_test.dart` |
 | `controller.motor-waveform-card.ready-forwards-waveform-selection` | 通用卡片在 ready 状态按显式 `cardId` 生成波形语义标识，并只将选择位置回调给父页面。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.disabled-prevents-strength-change` | 通用卡片处于 disabled 状态时强度控件必须禁用，用户操作不得触发回调。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.disabled-prevents-settings-navigation` | 设置入口显式禁用时必须暴露不可用语义，点击不得进入配置页或触发父页面回调。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.parent-selection-updates-visible-page` | 父页面更新选中页后，通用卡片必须切换可见波形页并同步对应分页语义的选中状态。 | 同上 | ✅ | 同上 |
-| `controller.screen.renders-single-product-page` | 统一产品容器只有一个产品时仍创建唯一的产品 `PageView` 页面，但不显示页码指示器。 | Widget | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
-| `controller.screen.orders-and-pages-products` | 统一产品容器按稳定的 ONE→MIO 顺序去重后渲染多个产品，初始页为 ONE，左滑后切换至 MIO 并同步页码指示器。 | 同上 | ✅ | 同上 |
+| `controller.screen.appends-connect-device-page` | 统一产品容器只有一个产品时，必须渲染产品页与固定新增设备末页共两页，并同步两个页码指示点。 | Widget | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.screen.orders-and-pages-products` | 统一产品容器按稳定的 ONE→MIO 顺序去重后渲染产品页，并将新增设备页固定追加在末尾；左滑依次进入 MIO 与新增设备页并同步页码指示器。 | 同上 | ✅ | 同上 |
 | `controller.screen.back.invokes-provided-intent` | 调用方提供返回意图时，固定 AppBar 的返回操作必须只转发该意图。 | 同上 | ✅ | 同上 |
+| `controller.screen.product-update-resets-invalid-active-page` | 已在 MIO 页时产品集合缩减为仅 ONE，容器必须回到 ONE 页且保留产品页与新增设备页的两个指示点，不能保留失效 MIO 页。 | 同上 | ✅ | 同上 |
+| `controller.screen.product-update.preserves-current-product` | 当前停留在仍存在的产品页时，产品集合增加新型号后必须继续展示该产品，不能按旧索引或新增型号改变焦点。 | 同上 | ✅ | 同上 |
+| `controller.screen.connect-page.focuses-new-product` | 当前停留新增设备页且集合刷新出现新产品时，必须自动跳到该新产品页，新增设备页仍为最后一页。 | 同上 | ✅ | 同上 |
+| `controller.screen.connect-page.known-product.stays` | 当前停留新增设备页且重复连接已有产品型号时，不能新增产品页或改变当前新增设备页焦点。 | 同上 | ✅ | 同上 |
+| `controller.screen.connect-page.reuses-fixed-shell` | 使用默认新增设备内容时，滑到新增设备末页后必须出现连接内容根语义，且整页背景、固定 AppBar 与返回语义均只保留一份。 | 同上 | ✅ | 同上 |
 | `controller.entry.routes-history-products-to-unified-container` | 控制器入口必须根据已连接产品历史而非活动绑定进入统一产品容器；乱序的 ONE/MIO 历史仍由容器以 ONE 为第一页展示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
 | `controller.entry.history-empty.shows-first-connection` | 当前账号没有产品连接历史时，入口必须展示首次连接页，不能创建完整控制器页面。 | 同上 | ✅ | 同上 |
+| `controller.entry.connect-page.injects-builder` | 有产品历史时入口必须显式注入新增设备内容 Builder；末页仍由容器提供稳定新增设备页面 Key。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-load-failure.keeps-loading-state` | 产品历史读取失败时入口保持加载占位，不能误展示首次连接页或控制器页面。 | 同上 | ✅ | 同上 |
-| `controller.entry.history-change.updates-product-pages` | 已展示入口收到产品历史更新后，必须将新集合传给完整控制器页面并出现相应的多页指示器。 | 同上 | ✅ | 同上 |
+| `controller.entry.history-change.updates-product-pages` | 已展示入口收到产品历史更新后，必须将新集合传给完整控制器页面；单产品时已有产品页与新增设备页两个指示点，双产品更新后展示三个指示点。 | 同上 | ✅ | 同上 |
+| `controller.entry.history-change.focuses-new-product` | 入口持续监听产品历史；用户停留新增设备页时，历史新增 MIO 后必须将更新传给容器并自动显示 MIO 页。 | 同上 | ✅ | 同上 |
+| `controller.entry.storage-epoch.hides-previous-products` | 存储 epoch 切换且新账号产品历史仍在读取时，入口必须隐藏旧账号的产品容器并显示加载态。 | 同上 | ✅ | 同上 |
+| `controller.first-connection.internal-app-bar-keeps-content-below-toolbar` | 无产品历史时，首次连接完整页面必须保留透明 AppBar、返回按钮和位于工具栏下方的连接内容。 | Widget | ✅ | `test/features/controller/presentation/first_connection_screen_test.dart` |
+| `controller.connect-device.content-excludes-page-chrome` | 可复用新增设备内容只提供带 `controller.content.connect-device` 根语义的连接内容与稳定开始连接语义，不得创建 Scaffold 或 AppBar，以便嵌入控制器分页。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.initial-content.scrolls` | 新增设备初始内容在受限页面高度内必须提供独立滚动容器，不能因说明、连接按钮和购买入口同时存在而发生纵向溢出。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.start-begins-scan-and-shows-search` | 点击可复用连接内容的开始连接入口必须调用连接流扫描，并切换到搜索中内容。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.candidate-selection-forwards-candidate` | 搜索到多个候选设备时，用户点击某一设备的连接入口必须将同一个候选交给连接流，不能按列表位置或名称重新构造。 | 同上 | ✅ | 同上 |
+| `controller.first-connection.back-stops-active-scan` | 首次连接完整页面返回时，若扫描仍在进行，必须先停止扫描再执行返回意图。 | 同上 | ✅ | 同上 |
 | `controller.product-page.composes-scrollable-product-content` | 单个产品页必须直接持有独立纵向滚动容器、产品滚动语义和状态卡；不再依赖额外的通用内容容器组件。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
-| `controller.product-page.mio-renders-only-unavailable-motor` | MIO 产品页只渲染一张 `mio-vibration` 不可用电机卡，不得渲染 ONE 的摇摆或震动电机卡。 | 同上 | ✅ | 同上 |
+| `controller.product-page.mio-composes-single-motor-content` | MIO 产品页持有独立滚动容器和状态卡，只渲染一张具有 MIO 标题/描述的 `mio-vibration` 不可用电机卡，且不得渲染 ONE 的摇摆或震动卡。 | 同上 | ✅ | 同上 |
+| `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
+| `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
+| `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
+| `controller.connection.product-intent.rejects-mismatched-profile` | 从 MIO 页面发起连接而最终确认 ONE Profile 时，连接流必须主动断开、清除产品操作/连接身份并且不写产品历史。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 
 <br>
 

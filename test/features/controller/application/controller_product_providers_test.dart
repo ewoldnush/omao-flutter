@@ -5,6 +5,7 @@ import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_product_providers.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/device/application/providers/device_product_history_providers.dart';
+import 'package:omao_app/features/device/data/device_product_history_repository_impl.dart';
 import 'package:omao_app/features/device/domain/models/device_product_history.dart';
 import 'package:omao_app/features/device/domain/repositories/device_product_history_repository.dart';
 
@@ -137,6 +138,29 @@ void main() {
     );
     expect(repository.getConnectedProductHistoriesCalls, 0);
   });
+
+  test(
+    'controller.product-page.reads-persisted-current-user-history',
+    () async {
+      final repository = DeviceProductHistoryRepositoryImpl(storage.db.userDao);
+      await repository.recordProductConnected(
+        product: OmaoProductId.omaoMio,
+        connectedAt: DateTime.utc(2026, 1, 2),
+        deviceId: 'mio-device',
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          userStorageNotifierProvider.overrideWith(
+            () => _ReadyUserStorageNotifier(storage),
+          ),
+        ],
+      );
+
+      expect(await container.read(connectedControllerProductsProvider.future), [
+        ControllerProduct.omaoMio,
+      ]);
+    },
+  );
 }
 
 ProviderContainer _containerFor(

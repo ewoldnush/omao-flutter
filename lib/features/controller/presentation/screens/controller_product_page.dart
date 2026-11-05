@@ -72,6 +72,8 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   bool _hasRetriedWaveformRead = false;
   bool _publicationRefreshScheduled = false;
 
+  bool get _isOneProduct => widget.product == ControllerProduct.omaoOne;
+
   @override
   void initState() {
     super.initState();
@@ -86,59 +88,71 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     _backgroundControlNotifier = ref.read(
       backgroundDeviceControlProvider.notifier,
     );
-    ref.listenManual<AsyncValue<ControllerCatalogInitializationResult>>(
-      controllerCatalogInitializationProvider,
-      (_, next) => _handleCatalogInitializationStateChanged(next),
-      fireImmediately: true,
-    );
-    // 每次进入控制页都关闭开关与悬浮框，需重新打开才能后台控制。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        return;
-      }
-      unawaited(_backgroundControlNotifier.disableSwitch());
-      _retryFailedCatalogInitializationIfAllowed();
-    });
+    if (_isOneProduct) {
+      ref.listenManual<AsyncValue<ControllerCatalogInitializationResult>>(
+        controllerCatalogInitializationProvider,
+        (_, next) => _handleCatalogInitializationStateChanged(next),
+        fireImmediately: true,
+      );
+      // 每次进入 ONE 控制页都关闭开关与悬浮框，需重新打开才能后台控制。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        unawaited(_backgroundControlNotifier.disableSwitch());
+        _retryFailedCatalogInitializationIfAllowed();
+      });
+    }
 
     ref.listenManual<ControllerConnectionFlowState>(
       controllerConnectionFlowProvider,
       (previous, next) {
         final errorMessage = next.errorMessage;
-        if (errorMessage != null &&
+        final ownsConnectionEvent =
+            next.operationProduct == widget.product.productId ||
+            previous?.operationProduct == widget.product.productId ||
+            next.connectedProduct == widget.product.productId ||
+            previous?.connectedProduct == widget.product.productId;
+        if (ownsConnectionEvent &&
+            errorMessage != null &&
             errorMessage != previous?.errorMessage &&
             mounted) {
           TopBannerToast.show(context, message: errorMessage);
           ref.read(controllerConnectionFlowProvider.notifier).clearError();
         }
 
-        if (next.deviceSheetRequestToken != previous?.deviceSheetRequestToken &&
+        if (next.operationProduct == widget.product.productId &&
+            next.deviceSheetRequestToken != previous?.deviceSheetRequestToken &&
             next.deviceSheetRequestToken > 0 &&
             mounted) {
           unawaited(_showDeviceSheet());
         }
 
-        if (_wasConnectionPresentationBlocked(previous) &&
+        if (_isOneProduct &&
+            _wasConnectionPresentationBlocked(previous) &&
             !_isConnectionPresentationBlocked(next)) {
           unawaited(_offerPendingRemoteConfig());
         }
       },
     );
-    ref.listenManual<int>(waveformConfigSyncVersionProvider, (_, __) {
-      unawaited(_offerPendingRemoteConfig());
-    });
+    if (_isOneProduct) {
+      ref.listenManual<int>(waveformConfigSyncVersionProvider, (_, __) {
+        unawaited(_offerPendingRemoteConfig());
+      });
 
-    unawaited(ref.read(waveformUsageLogServiceProvider).flushPendingLogs());
-    // A failed local edit may have left a durable outbox while the app stayed
-    // in the same authenticated session. Page entry is a safe extra retry
-    // trigger; the coordinator deduplicates concurrent attempts per channel.
-    unawaited(
-      ref
-          .read(waveformConfigSyncCoordinatorProvider)
-          .retryPendingLocalUploads(),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_offerPendingRemoteConfig());
-    });
+      unawaited(ref.read(waveformUsageLogServiceProvider).flushPendingLogs());
+      // A failed local edit may have left a durable outbox while the app stayed
+      // in the same authenticated session. Page entry is a safe extra retry
+      // trigger; the coordinator deduplicates concurrent attempts per channel.
+      unawaited(
+        ref
+            .read(waveformConfigSyncCoordinatorProvider)
+            .retryPendingLocalUploads(),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_offerPendingRemoteConfig());
+      });
+    }
   }
 
   Future<void> _offerPendingRemoteConfig() async {
@@ -313,12 +327,15 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     _sessionSubscription.cancel();
     _editingSession.removeListener(_onEditingSessionChanged);
     _connectRequiredToastTimer?.cancel();
-    unawaited(_backgroundControlNotifier.disableSwitch());
+    if (_isOneProduct) {
+      unawaited(_backgroundControlNotifier.disableSwitch());
+    }
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_isOneProduct) return;
     _syncPresentationGate.updateAppLifecycle(state);
     if (state != AppLifecycleState.resumed || !mounted) {
       return;
@@ -399,7 +416,9 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   @override
   Widget build(BuildContext context) {
-    final connectionFlow = ref.watch(controllerConnectionFlowProvider);
+    final connectionFlow = ref
+        .watch(controllerConnectionFlowProvider)
+        .forProduct(widget.product.productId);
     final content = switch (widget.product) {
       ControllerProduct.omaoOne => _buildWaveformContent(connectionFlow),
       ControllerProduct.omaoMio => _buildMioProductContent(connectionFlow),
@@ -990,17 +1009,27 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     ControllerConnectionFlowState connectionFlow,
   ) async {
     final notifier = ref.read(controllerConnectionFlowProvider.notifier);
+    final globalFlow = ref.read(controllerConnectionFlowProvider);
 
     if (connectionFlow.isConnected) {
       await notifier.disconnect();
       return;
     }
 
-    if (connectionFlow.isConnecting) {
+    if (globalFlow.isConnectedToAnotherProduct(widget.product.productId)) {
+      final connectedName =
+          globalFlow.connectedProduct == ControllerProduct.omaoOne.productId
+              ? 'OMAO-ONE'
+              : 'OMAO-MIO';
+      TopBannerToast.show(context, message: '当前已连接 $connectedName，请先断开后再连接');
       return;
     }
 
-    await notifier.startScan();
+    if (globalFlow.isConnecting) {
+      return;
+    }
+
+    await notifier.startScan(targetProduct: widget.product.productId);
   }
 
   void _showConnectRequiredToast() {
@@ -1057,7 +1086,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
-        builder: (context) => const _ControllerDeviceSheet(),
+        builder: (context) => _ControllerDeviceSheet(product: widget.product),
       );
     } finally {
       _isDeviceSheetOpen = false;
@@ -1065,10 +1094,11 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
     final notifier = ref.read(controllerConnectionFlowProvider.notifier);
     final latestState = ref.read(controllerConnectionFlowProvider);
-    if (!latestState.isConnected && latestState.isAwaitingDeviceSelection) {
+    if (latestState.isOperatingFor(widget.product.productId) &&
+        latestState.isAwaitingDeviceSelection) {
       await notifier.cancelDeviceSelection();
     }
-    if (mounted) unawaited(_offerPendingRemoteConfig());
+    if (_isOneProduct && mounted) unawaited(_offerPendingRemoteConfig());
   }
 
   /// Lets the user choose the Entry this Controller page operates on. This is
@@ -1193,7 +1223,9 @@ class _ControllerCurrentDevicePicker extends StatelessWidget {
 }
 
 class _ControllerDeviceSheet extends ConsumerStatefulWidget {
-  const _ControllerDeviceSheet();
+  const _ControllerDeviceSheet({required this.product});
+
+  final ControllerProduct product;
 
   @override
   ConsumerState<_ControllerDeviceSheet> createState() =>
@@ -1206,7 +1238,9 @@ class _ControllerDeviceSheetState
 
   @override
   Widget build(BuildContext context) {
-    final connectionFlow = ref.watch(controllerConnectionFlowProvider);
+    final connectionFlow = ref
+        .watch(controllerConnectionFlowProvider)
+        .forProduct(widget.product.productId);
 
     if (connectionFlow.isConnected && !_closeRequested) {
       _closeRequested = true;
