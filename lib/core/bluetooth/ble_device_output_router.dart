@@ -32,6 +32,29 @@ class BleDeviceOutputTarget {
 
 enum DeviceOutputAvailability { unavailable, ready }
 
+/// Per-target outcome for one already-arbitrated output dispatch.
+///
+/// A failed target never prevents another ready target from receiving the
+/// same logical signal. Callers can use [failedTargets] for diagnostics and
+/// decide independently whether a partial delivery is acceptable.
+class BleDeviceOutputBatchResult {
+  BleDeviceOutputBatchResult(Map<BleDeviceOutputTarget, bool> outcomes)
+    : outcomes = Map<BleDeviceOutputTarget, bool>.unmodifiable(outcomes);
+
+  final Map<BleDeviceOutputTarget, bool> outcomes;
+
+  Iterable<BleDeviceOutputTarget> get acceptedTargets =>
+      outcomes.entries.where((entry) => entry.value).map((entry) => entry.key);
+
+  Iterable<BleDeviceOutputTarget> get failedTargets =>
+      outcomes.entries.where((entry) => !entry.value).map((entry) => entry.key);
+
+  bool get hasAcceptedTarget => outcomes.values.any((value) => value);
+
+  bool get allAccepted =>
+      outcomes.isNotEmpty && outcomes.values.every((value) => value);
+}
+
 /// Routes authorized logical signals to the sender belonging to one confirmed
 /// device session.
 ///
@@ -55,6 +78,7 @@ class BleDeviceOutputRouter {
     required BleDeviceOutputTransport transport,
     int? sessionGeneration,
   }) async {
+    _validateTarget(target);
     final existing = _domains[target.logicalDeviceId];
     if (existing != null) {
       await existing.sender.terminateSessionOutput();
@@ -76,6 +100,7 @@ class BleDeviceOutputRouter {
     required SignalSource source,
     required DeviceSignal signal,
   }) {
+    if (!_isValidTarget(target)) return false;
     final domain = _domains[target.logicalDeviceId];
     if (domain == null || domain.target != target) {
       AppLogger().info(
@@ -88,14 +113,50 @@ class BleDeviceOutputRouter {
     return true;
   }
 
+  /// Fans one already-arbitrated signal out to explicit current targets.
+  ///
+  /// This does not choose targets or arbitrate sources. A stale, unavailable,
+  /// or failed target is reported in the result while remaining targets are
+  /// still attempted.
+  BleDeviceOutputBatchResult submitAll(
+    Iterable<BleDeviceOutputTarget> targets, {
+    required SignalSource source,
+    required DeviceSignal signal,
+  }) {
+    final outcomes = <BleDeviceOutputTarget, bool>{};
+    for (final target in targets.toSet()) {
+      outcomes[target] = submit(target, source: source, signal: signal);
+    }
+    return BleDeviceOutputBatchResult(outcomes);
+  }
+
   /// Stops output only for the exact current target.
   Future<bool> stop(BleDeviceOutputTarget target) async {
+    if (!_isValidTarget(target)) return false;
     final domain = _domains[target.logicalDeviceId];
     if (domain == null || domain.target != target) return false;
     return domain.sender.stopAndSendSafetyStop();
   }
 
+  /// Sends an independent safety stop to every explicit target.
+  ///
+  /// All targets are attempted even if one stop fails; callers receive a
+  /// per-target result rather than losing the successful stops.
+  Future<BleDeviceOutputBatchResult> stopAll(
+    Iterable<BleDeviceOutputTarget> targets,
+  ) async {
+    final uniqueTargets = targets.toSet();
+    final outcomes = await Future.wait(
+      uniqueTargets.map(
+        (target) async =>
+            MapEntry<BleDeviceOutputTarget, bool>(target, await stop(target)),
+      ),
+    );
+    return BleDeviceOutputBatchResult(Map.fromEntries(outcomes));
+  }
+
   DeviceOutputAvailability availabilityOf(BleDeviceOutputTarget target) {
+    if (!_isValidTarget(target)) return DeviceOutputAvailability.unavailable;
     final domain = _domains[target.logicalDeviceId];
     return domain != null && domain.target == target
         ? DeviceOutputAvailability.ready
@@ -113,6 +174,7 @@ class BleDeviceOutputRouter {
 
   /// Removes a target only when its connection generation still matches.
   Future<void> invalidate(BleDeviceOutputTarget target) async {
+    if (!_isValidTarget(target)) return;
     final domain = _domains[target.logicalDeviceId];
     if (domain == null || domain.target != target) return;
     _domains.remove(target.logicalDeviceId);
@@ -139,6 +201,20 @@ class BleDeviceOutputRouter {
     if (!_availabilityController.isClosed) {
       _availabilityController.add(_AvailabilityEvent(target, availability));
     }
+  }
+
+  static bool _isValidTarget(BleDeviceOutputTarget target) =>
+      target.logicalDeviceId.trim().isNotEmpty &&
+      target.connectionSessionId > 0;
+
+  static void _validateTarget(BleDeviceOutputTarget target) {
+    if (_isValidTarget(target)) return;
+    throw ArgumentError.value(
+      target,
+      'target',
+      'A Router target requires a non-empty logicalDeviceId and a positive '
+          'connectionSessionId.',
+    );
   }
 }
 

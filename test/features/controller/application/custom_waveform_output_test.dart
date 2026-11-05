@@ -5,9 +5,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_playback_registry.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
@@ -82,9 +82,9 @@ void main() {
     'controller.waveform-player.requires-output-lease-for-device-output',
     (tester) async {
       final manager = _RecordingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       final player = WaveformPlayerService(arbitrator);
 
@@ -174,9 +174,9 @@ void main() {
 class _OutputHarness {
   _OutputHarness._({WaveformPlaybackRegistry? playbackRegistry}) {
     manager = _RecordingBleConnectionManager();
-    arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     arbitrator.activateSessionOutput();
     player = WaveformPlayerService(
@@ -192,6 +192,7 @@ class _OutputHarness {
     final acquired = await harness.arbitrator.acquire(
       const BleOutputOwner('preset'),
       exclusive: false,
+      target: _testTarget,
     );
     harness.player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
     return harness;
@@ -208,6 +209,11 @@ class _OutputHarness {
     arbitrator.dispose();
   }
 }
+
+const _testTarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'test-logical-device',
+  connectionSessionId: 1,
+);
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   _RecordingBleConnectionManager();

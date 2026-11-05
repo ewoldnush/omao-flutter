@@ -889,6 +889,7 @@ class StoryBridgeService {
         durationMs: durationMs,
         delayMs: delayMs,
       ),
+      logicalDeviceId: lease.logicalDeviceId,
     );
   }
 
@@ -1221,7 +1222,11 @@ class StoryBridgeService {
       '[BT-Sync] submit Story idle output reason=$reason '
       'visit=$_unityVisitCount',
     );
-    _signalArbitrator.submit(lease, DeviceSignal(levels: const {}));
+    _signalArbitrator.submit(
+      lease,
+      DeviceSignal(levels: const {}),
+      logicalDeviceId: lease.logicalDeviceId,
+    );
   }
 
   _ProgressPublishGuard? _captureProgressPublishGuard() {

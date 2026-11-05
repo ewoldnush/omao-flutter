@@ -1,11 +1,10 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/features/resonance/application/services/signal_arbitration_policy.dart';
 import 'package:omao_app/features/resonance/application/services/signal_control_coordinator.dart';
@@ -110,7 +109,7 @@ void main() {
     });
 
     test('maps-unavailable-link-to-connection-failure', () async {
-      final harness = _Harness()..manager.connected = false;
+      final harness = _Harness(connected: false);
       addTearDown(harness.dispose);
 
       final result = await harness.coordinator.handle(
@@ -239,12 +238,12 @@ SignalControlState _state({
 );
 
 class _Harness {
-  _Harness() {
-    sender = BleSignalSender.forProfile(
-      manager,
-      LegacyDualMotorBleDeviceProfile(),
-    );
-    arbitrator = BleSignalArbitrator(sender, manager)..activateSessionOutput();
+  _Harness({bool connected = true}) {
+    manager.connected = connected;
+    arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
+    )..activateSessionOutput();
     coordinator = SignalControlCoordinator(
       arbitrator: arbitrator,
       policy: const SignalArbitrationPolicy(),
@@ -256,11 +255,10 @@ class _Harness {
       bindPresetLease: presetBindings.add,
       bindResonanceLease: resonanceBindings.add,
       bindStoryLease: storyBindings.add,
-    );
+    )..bindOutputTarget(_testTarget);
   }
 
   final manager = _FakeManager();
-  late final BleSignalSender sender;
   late final BleSignalArbitrator arbitrator;
   late final SignalControlCoordinator coordinator;
   final calls = <String>[];
@@ -273,6 +271,11 @@ class _Harness {
     manager.dispose();
   }
 }
+
+const _testTarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'test-logical-device',
+  connectionSessionId: 1,
+);
 
 class _FakeManager extends BleConnectionManager {
   var connected = true;
@@ -291,17 +294,6 @@ class _FakeManager extends BleConnectionManager {
   @override
   Future<bool> writeOutput(
     BleDeviceOutput output, {
-    bool isSafetyStop = false,
-  }) async {
-    if (isSafetyStop) safetyWrites += 1;
-    final gate = safetyWriteGate;
-    if (isSafetyStop && gate != null) return gate.future;
-    return writeSucceeds;
-  }
-
-  @override
-  Future<bool> writePayload(
-    Uint8List payload, {
     bool isSafetyStop = false,
   }) async {
     if (isSafetyStop) safetyWrites += 1;

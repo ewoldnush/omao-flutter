@@ -138,13 +138,18 @@ class SignalSyncService {
           DeviceSignalOutput.vibration: vibration,
         },
       ),
+      logicalDeviceId: lease.logicalDeviceId,
     );
   }
 
   void _submitIdleOutput() {
     final lease = _outputLease;
     if (lease == null) return;
-    _arbitrator.submit(lease, DeviceSignal(levels: const {}));
+    _arbitrator.submit(
+      lease,
+      DeviceSignal(levels: const {}),
+      logicalDeviceId: lease.logicalDeviceId,
+    );
   }
 
   int _applyIntensity({required int rawValue, required int intensityPercent}) {

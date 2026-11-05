@@ -8,10 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/network/api_client.dart';
@@ -68,12 +68,9 @@ void main() {
         database.db.userDao,
       );
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (arbitrator) => arbitrator.dispose(),
       );
@@ -101,7 +98,6 @@ void main() {
           favoriteSlotsProvider.overrideWith(
             (ref) async => const <FavoriteSlot>[],
           ),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           apiClientProvider.overrideWithValue(apiClient),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -228,6 +224,63 @@ void main() {
   });
 
   testWidgets(
+    'controller.connection.current-device-picker.selects-page-target-without-registry-action',
+    (tester) async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      late _MutableControllerConnectionFlow flow;
+      final fixture = _createControllerProductPageFixture(
+        resources,
+        overrides: [_catalogAlreadyInitializedOverride()],
+        connectionFlowState: ControllerConnectionFlowState(
+          deviceName: '设备一',
+          batteryLevel: 30,
+          connectionStatus: DeviceConnectionStatus.connected,
+          connectedProduct: OmaoProductId.omaoOne,
+          selectedLogicalDeviceId: 'logical-one',
+          managedConnections: <BleManagedConnection>[
+            _pickerConnection(
+              logicalDeviceId: 'logical-one',
+              displayName: '设备一',
+              batteryLevel: 30,
+            ),
+            _pickerConnection(
+              logicalDeviceId: 'logical-two',
+              displayName: '设备二',
+              batteryLevel: 80,
+            ),
+          ],
+        ),
+      );
+      flow =
+          fixture.container.read(controllerConnectionFlowProvider.notifier)
+              as _MutableControllerConnectionFlow;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+
+      await _pumpControllerProductPage(tester, fixture.container);
+      await tester.tap(
+        find.bySemanticsIdentifier('controller.connection.device-selector'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('选择当前操作设备'), findsOneWidget);
+      await tester.tap(
+        find.bySemanticsIdentifier(
+          'controller.connection.device-option.logical-two',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(flow.state.selectedLogicalDeviceId, 'logical-two');
+      expect(flow.state.deviceName, '设备二');
+      expect(flow.state.batteryLevel, 80);
+    },
+  );
+
+  testWidgets(
     'controller.connection.flow-disconnect-stops-output-and-keeps-background-control',
     (tester) async {
       final resources = TestResources();
@@ -243,12 +296,9 @@ void main() {
         database.db.userDao,
       );
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (arbitrator) => arbitrator.dispose(),
       );
@@ -278,7 +328,6 @@ void main() {
           favoriteSlotsProvider.overrideWith(
             (ref) async => const <FavoriteSlot>[],
           ),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           apiClientProvider.overrideWithValue(apiClient),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -389,12 +438,9 @@ void main() {
         database.db.userDao,
       );
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (arbitrator) => arbitrator.dispose(),
       );
@@ -444,7 +490,6 @@ void main() {
               ),
             ],
           ),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           apiClientProvider.overrideWithValue(apiClient),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -779,12 +824,9 @@ void main() {
         database.db.userDao,
       );
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (arbitrator) => arbitrator.dispose(),
       );
@@ -848,7 +890,6 @@ void main() {
               ),
             ],
           ),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           apiClientProvider.overrideWithValue(apiClient),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -1457,12 +1498,9 @@ void main() {
         database.db.userDao,
       );
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (arbitrator) => arbitrator.dispose(),
       );
@@ -1513,7 +1551,6 @@ void main() {
             _catalogAlreadyInitializedOverride(),
             waveformsProvider.overrideWith((ref) async => [swing, vibration]),
             favoriteSlotsProvider.overrideWith((ref) async => slots),
-            bleConnectionManagerProvider.overrideWithValue(manager),
             apiClientProvider.overrideWithValue(apiClient),
             waveformPlayerServiceProvider.overrideWithValue(player),
             waveformUsageLogServiceProvider.overrideWithValue(
@@ -1550,9 +1587,9 @@ void main() {
       database.db.userDao,
     );
     final arbitrator = resources.own(
-      BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       ),
       (arbitrator) => arbitrator.dispose(),
     );
@@ -1617,7 +1654,6 @@ void main() {
           _catalogAlreadyInitializedOverride(),
           waveformsProvider.overrideWith((ref) async => [swing, vibration]),
           favoriteSlotsProvider.overrideWith((ref) async => slots),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           apiClientProvider.overrideWithValue(apiClient),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -1654,101 +1690,107 @@ void main() {
     expect(_isSelected(tester, 'controller.waveform.channel.swing'), isFalse);
   });
 
-  testWidgets('signal.mode.non-story-navigation-keeps-active-output', (
-    tester,
-  ) async {
-    final resources = TestResources();
-    final database = resources.own(
-      TestDatabase(),
-      (database) => database.close(),
-    );
-    final manager = resources.own(_TestBleConnectionManager(), (manager) {
-      manager.dispose();
-    });
-    final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
-      database.db.userDao,
-    );
-    final arbitrator = resources.own(
-      BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      ),
-      (arbitrator) => arbitrator.dispose(),
-    );
-    final player = resources.own(
-      WaveformPlayerService(arbitrator),
-      (player) => player.dispose(),
-    );
-    final apiClient = _NoRemoteConfigApiClient();
-    final container = resources.providerContainer(
-      overrides: [
-        controllerRepositoryProvider.overrideWithValue(repository),
-        _catalogAlreadyInitializedOverride(),
-        waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
-        favoriteSlotsProvider.overrideWith(
-          (ref) async => const <FavoriteSlot>[],
+  testWidgets(
+    'signal.mode.non-story-navigation-keeps-selected-mode-and-intensity-without-ready-target',
+    (tester) async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(_TestBleConnectionManager(), (manager) {
+        manager.dispose();
+      });
+      final repository = ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      final arbitrator = resources.own(
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
-        bleConnectionManagerProvider.overrideWithValue(manager),
-        apiClientProvider.overrideWithValue(apiClient),
-        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
-        waveformPlayerServiceProvider.overrideWithValue(player),
-        waveformUsageLogServiceProvider.overrideWithValue(
-          WaveformUsageLogService(
-            repository: repository,
-            apiClient: apiClient,
-            bleConnectionManager: manager,
+        (arbitrator) => arbitrator.dispose(),
+      );
+      final player = resources.own(
+        WaveformPlayerService(arbitrator),
+        (player) => player.dispose(),
+      );
+      final apiClient = _NoRemoteConfigApiClient();
+      final container = resources.providerContainer(
+        overrides: [
+          controllerRepositoryProvider.overrideWithValue(repository),
+          _catalogAlreadyInitializedOverride(),
+          waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsProvider.overrideWith(
+            (ref) async => const <FavoriteSlot>[],
           ),
-        ),
-      ],
-    );
-    addTearDown(resources.dispose);
-    final router = resources.own(
-      GoRouter(
-        initialLocation: '/controller',
-        routes: [
-          GoRoute(
-            path: '/controller',
-            builder: (_, _) => const ControllerProductPage(),
-          ),
-          GoRoute(
-            path: '/other',
-            builder: (_, _) => const Scaffold(body: Text('其他页面')),
+          apiClientProvider.overrideWithValue(apiClient),
+          bleSignalArbitratorProvider.overrideWithValue(arbitrator),
+          waveformPlayerServiceProvider.overrideWithValue(player),
+          waveformUsageLogServiceProvider.overrideWithValue(
+            WaveformUsageLogService(
+              repository: repository,
+              apiClient: apiClient,
+              bleConnectionManager: manager,
+            ),
           ),
         ],
-      ),
-      (router) => router.dispose(),
-    );
+      );
+      addTearDown(resources.dispose);
+      final router = resources.own(
+        GoRouter(
+          initialLocation: '/controller',
+          routes: [
+            GoRoute(
+              path: '/controller',
+              builder: (_, _) => const ControllerProductPage(),
+            ),
+            GoRoute(
+              path: '/other',
+              builder: (_, _) => const Scaffold(body: Text('其他页面')),
+            ),
+          ],
+        ),
+        (router) => router.dispose(),
+      );
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp.router(routerConfig: router),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    final mode = container.read(signalModeNotifierProvider.notifier);
-    // This navigation test models an already authenticated user. The session
-    // gate is deliberately closed by default in anonymous test containers.
-    container.read(sessionLifecycleProvider).beginSession('controller-user');
-    mode.activateSessionOutput();
-    expect(mode.setPresetSwingIntensity(66), isTrue);
-    expect(container.read(signalModeNotifierProvider), SignalMode.preset);
+      final mode = container.read(signalModeNotifierProvider.notifier);
+      // This navigation test models an already authenticated user. The session
+      // gate is deliberately closed by default in anonymous test containers.
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      mode.activateSessionOutput();
+      expect(mode.setPresetSwingIntensity(66), isTrue);
+      expect(container.read(signalModeNotifierProvider), SignalMode.preset);
 
-    router.go('/other');
-    await tester.pumpAndSettle();
+      router.go('/other');
+      await tester.pumpAndSettle();
 
-    expect(find.text('其他页面'), findsOneWidget);
-    expect(container.read(signalModeNotifierProvider), SignalMode.preset);
-    expect(container.read(controllerStateNotifierProvider).swingIntensity, 66);
-    expect(arbitrator.authorizedSource, SignalSource.preset);
+      expect(find.text('其他页面'), findsOneWidget);
+      expect(container.read(signalModeNotifierProvider), SignalMode.preset);
+      expect(
+        container.read(controllerStateNotifierProvider).swingIntensity,
+        66,
+      );
+      // This fixture deliberately has no Registry ready Entry. Navigation must
+      // preserve the UI intent, but must not authorize a fallback singleton
+      // output path when there is no exact logical-device target.
+      expect(arbitrator.authorizedSource, isNull);
 
-    // Stop the periodic fixture before WidgetTester verifies pending timers.
-    player.stop();
-    arbitrator.sender.stop();
-    await tester.pump();
-  });
+      // Stop the periodic fixture before WidgetTester verifies pending timers.
+      player.stop();
+      await arbitrator.stopAllOutput();
+      await tester.pump();
+    },
+  );
 
   testWidgets(
     'controller.config.screen.renders-local-cards-during-remote-check',
@@ -1766,12 +1808,9 @@ void main() {
         value.dispose();
       });
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (value) => value.dispose(),
       );
@@ -1792,7 +1831,6 @@ void main() {
             (ref) async => const <FavoriteSlot>[],
           ),
           apiClientProvider.overrideWithValue(api),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -1912,12 +1950,9 @@ void main() {
         value.dispose();
       });
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (value) => value.dispose(),
       );
@@ -1938,7 +1973,6 @@ void main() {
             (ref) async => const <FavoriteSlot>[],
           ),
           apiClientProvider.overrideWithValue(api),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -2022,12 +2056,9 @@ void main() {
         value.dispose();
       });
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (value) => value.dispose(),
       );
@@ -2048,7 +2079,6 @@ void main() {
             (ref) async => const <FavoriteSlot>[],
           ),
           apiClientProvider.overrideWithValue(api),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -2127,12 +2157,9 @@ void main() {
         value.dispose();
       });
       final arbitrator = resources.own(
-        BleSignalArbitrator(
-          BleSignalSender.forProfile(
-            manager,
-            LegacyDualMotorBleDeviceProfile(),
-          ),
-          manager,
+        BleSignalArbitrator.forTestTarget(
+          transport: manager,
+          profile: LegacyDualMotorBleDeviceProfile(),
         ),
         (value) => value.dispose(),
       );
@@ -2153,7 +2180,6 @@ void main() {
             (ref) async => const <FavoriteSlot>[],
           ),
           apiClientProvider.overrideWithValue(api),
-          bleConnectionManagerProvider.overrideWithValue(manager),
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
@@ -2244,9 +2270,9 @@ void main() {
       value.dispose();
     });
     final arbitrator = resources.own(
-      BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       ),
       (value) => value.dispose(),
     );
@@ -2279,7 +2305,6 @@ void main() {
           (ref) async => const <FavoriteSlot>[],
         ),
         apiClientProvider.overrideWithValue(api),
-        bleConnectionManagerProvider.overrideWithValue(manager),
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         waveformPlayerServiceProvider.overrideWithValue(player),
         waveformUsageLogServiceProvider.overrideWithValue(
@@ -2353,6 +2378,7 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
   List<Override> Function(TestDatabase database)? databaseOverrides,
   ApiClient? apiClient,
   OmaoProductId connectedProduct = OmaoProductId.omaoOne,
+  ControllerConnectionFlowState? connectionFlowState,
 }) {
   final database = resources.own(
     TestDatabase(),
@@ -2366,9 +2392,9 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
     database.db.userDao,
   );
   final arbitrator = resources.own(
-    BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     ),
     (arbitrator) => arbitrator.dispose(),
   );
@@ -2381,18 +2407,18 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
     overrides: [
       controllerConnectionFlowProvider.overrideWith(
         () => _MutableControllerConnectionFlow(
-          ControllerConnectionFlowState(
-            deviceName: '初始化测试设备',
-            batteryLevel: 72,
-            connectionStatus: DeviceConnectionStatus.connected,
-            connectedProduct: connectedProduct,
-          ),
+          connectionFlowState ??
+              ControllerConnectionFlowState(
+                deviceName: '初始化测试设备',
+                batteryLevel: 72,
+                connectionStatus: DeviceConnectionStatus.connected,
+                connectedProduct: connectedProduct,
+              ),
         ),
       ),
       controllerRepositoryProvider.overrideWithValue(repository),
       waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
       favoriteSlotsProvider.overrideWith((ref) async => const <FavoriteSlot>[]),
-      bleConnectionManagerProvider.overrideWithValue(manager),
       bleSignalArbitratorProvider.overrideWithValue(arbitrator),
       apiClientProvider.overrideWithValue(configuredApiClient),
       waveformPlayerServiceProvider.overrideWithValue(player),
@@ -2755,6 +2781,30 @@ class _TestBleConnectionManager extends BleConnectionManager {
   @override
   Future<void> dispose() => _states.close();
 }
+
+BleManagedConnection _pickerConnection({
+  required String logicalDeviceId,
+  required String displayName,
+  required int batteryLevel,
+}) => BleManagedConnection(
+  logicalDeviceId: logicalDeviceId,
+  platformDeviceId: 'platform-$logicalDeviceId',
+  identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+  connectionSessionId: 1,
+  state: BleConnectionState.ready,
+  displayName: displayName,
+  isOutputAvailable: true,
+  deviceInfo: <String, dynamic>{
+    'deviceName': displayName,
+    'batteryLevel': batteryLevel,
+  },
+  serialNumber: null,
+  connectionRecord: BleConnectionRecordContext(
+    profileId: 'test.profile',
+    connectionSessionId: 1,
+    connectedAt: DateTime(2026),
+  ),
+);
 
 class _MutableControllerConnectionFlow
     extends ControllerConnectionFlowController {

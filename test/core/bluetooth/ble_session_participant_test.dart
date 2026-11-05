@@ -1,21 +1,19 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_session_participant.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
-import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 
 void main() {
   test('BLE-participant-closes-output-before-disconnecting', () async {
     final manager = _RecordingBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
-    );
-    addTearDown(() {
+    final router = BleDeviceOutputRouter();
+    final arbitrator = BleSignalArbitrator.forRouter(router);
+    addTearDown(() async {
       arbitrator.dispose();
       manager.dispose();
+      await router.dispose();
     });
     final participant = BleSessionParticipant(
       signalArbitrator: arbitrator,
@@ -38,10 +36,12 @@ void main() {
 
   test('BLE-participant-disconnects-when-safety-stop-throws', () async {
     final manager = _RecordingBleConnectionManager();
-    final arbitrator = _ThrowingBleSignalArbitrator(manager);
-    addTearDown(() {
+    final router = BleDeviceOutputRouter();
+    final arbitrator = _ThrowingBleSignalArbitrator(router);
+    addTearDown(() async {
       arbitrator.dispose();
       manager.dispose();
+      await router.dispose();
     });
     final participant = BleSessionParticipant(
       signalArbitrator: arbitrator,
@@ -63,13 +63,12 @@ void main() {
 
   test('BLE-participant-disconnects-when-stop-discovery-throws', () async {
     final manager = _RecordingBleConnectionManager()..stopDiscoveryError = true;
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
-    );
-    addTearDown(() {
+    final router = BleDeviceOutputRouter();
+    final arbitrator = BleSignalArbitrator.forRouter(router);
+    addTearDown(() async {
       arbitrator.dispose();
       manager.dispose();
+      await router.dispose();
     });
     final participant = BleSessionParticipant(
       signalArbitrator: arbitrator,
@@ -91,11 +90,7 @@ void main() {
 }
 
 class _ThrowingBleSignalArbitrator extends BleSignalArbitrator {
-  _ThrowingBleSignalArbitrator(BleConnectionManager manager)
-    : super(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
-      );
+  _ThrowingBleSignalArbitrator(super.router) : super.forRouter();
 
   @override
   Future<bool> terminateSessionOutput() async {

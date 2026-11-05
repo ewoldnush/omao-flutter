@@ -11,7 +11,6 @@ import 'package:omao_app/app.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
 import 'package:omao_app/core/router/app_router.dart';
@@ -147,9 +146,9 @@ void main() {
       final bridge = UnityBridge();
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       final surfaceVisibility = <bool>[];
       var returnRequests = 0;
@@ -208,9 +207,9 @@ void main() {
       final bridge = UnityBridge();
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       var exitCalls = 0;
       var returnRequests = 0;
@@ -428,95 +427,104 @@ void main() {
     },
   );
 
-  test('story.bridge.unity-ready-prepares-one-ble-session-per-visit', () async {
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
-    final bridge = UnityBridge();
-    final manager = _CountingBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
-    );
-    final container = _container(
-      bridge: bridge,
-      manager: manager,
-      arbitrator: arbitrator,
-    );
+  test(
+    'story.bridge.unity-ready-does-not-touch-a-single-peripheral-manager',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
+      final bridge = UnityBridge();
+      final manager = _CountingBleConnectionManager();
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
+      );
+      final container = _container(
+        bridge: bridge,
+        manager: manager,
+        arbitrator: arbitrator,
+      );
 
-    container.read(sessionLifecycleProvider).beginSession('story-user');
-    container.read(storyUnitySyncCoordinatorProvider);
-    final service = container.read(storyBridgeServiceProvider);
-    service.onUnitySurfaceShown();
-    await _emitUnityMessage(
-      messenger,
-      const UnityMessage(type: UnityToFlutterMessages.unityReady),
-    );
-    await _emitUnityMessage(
-      messenger,
-      const UnityMessage(type: UnityToFlutterMessages.unityReady),
-    );
+      container.read(sessionLifecycleProvider).beginSession('story-user');
+      container.read(storyUnitySyncCoordinatorProvider);
+      final service = container.read(storyBridgeServiceProvider);
+      service.onUnitySurfaceShown();
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.unityReady),
+      );
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.unityReady),
+      );
 
-    expect(manager.ensureReadyCalls, 1);
-  });
+      expect(manager.ensureReadyCalls, 0);
+    },
+  );
 
-  test('story.bridge.unity-ready.processes-before-account-session', () async {
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
-    final bridge = UnityBridge();
-    final manager = _CountingBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
-    );
-    final container = _container(
-      bridge: bridge,
-      manager: manager,
-      arbitrator: arbitrator,
-    );
+  test(
+    'story.bridge.unity-ready-before-account-session-keeps-manager-isolated',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
+      final bridge = UnityBridge();
+      final manager = _CountingBleConnectionManager();
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
+      );
+      final container = _container(
+        bridge: bridge,
+        manager: manager,
+        arbitrator: arbitrator,
+      );
 
-    container.read(storyUnitySyncCoordinatorProvider);
-    container.read(storyBridgeServiceProvider).onUnitySurfaceShown();
-    await _emitUnityMessage(
-      messenger,
-      const UnityMessage(type: UnityToFlutterMessages.unityReady),
-    );
+      container.read(storyUnitySyncCoordinatorProvider);
+      container.read(storyBridgeServiceProvider).onUnitySurfaceShown();
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.unityReady),
+      );
 
-    expect(manager.ensureReadyCalls, 1);
-  });
+      expect(manager.ensureReadyCalls, 0);
+    },
+  );
 
-  test('story.bridge.unity-ready-retries-a-failed-ble-preparation', () async {
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
-    final bridge = UnityBridge();
-    final manager = _CountingBleConnectionManager(results: [false, true]);
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
-    );
-    final container = _container(
-      bridge: bridge,
-      manager: manager,
-      arbitrator: arbitrator,
-    );
+  test(
+    'story.bridge.unity-ready-does-not-retry-a-legacy-manager-preparation',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
+      final bridge = UnityBridge();
+      final manager = _CountingBleConnectionManager(results: [false, true]);
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
+      );
+      final container = _container(
+        bridge: bridge,
+        manager: manager,
+        arbitrator: arbitrator,
+      );
 
-    container.read(sessionLifecycleProvider).beginSession('story-user');
-    container.read(storyUnitySyncCoordinatorProvider);
-    final service = container.read(storyBridgeServiceProvider);
-    service.onUnitySurfaceShown();
-    await _emitUnityMessage(
-      messenger,
-      const UnityMessage(type: UnityToFlutterMessages.unityReady),
-    );
-    await _emitUnityMessage(
-      messenger,
-      const UnityMessage(type: UnityToFlutterMessages.unityReady),
-    );
+      container.read(sessionLifecycleProvider).beginSession('story-user');
+      container.read(storyUnitySyncCoordinatorProvider);
+      final service = container.read(storyBridgeServiceProvider);
+      service.onUnitySurfaceShown();
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.unityReady),
+      );
+      await _emitUnityMessage(
+        messenger,
+        const UnityMessage(type: UnityToFlutterMessages.unityReady),
+      );
 
-    expect(manager.ensureReadyCalls, 2);
-  });
+      expect(manager.ensureReadyCalls, 0);
+    },
+  );
 
   test('story.bridge.config-ready.publishes-account-progress', () async {
     final messenger =
@@ -532,9 +540,9 @@ void main() {
     });
     final bridge = UnityBridge();
     final manager = _CountingBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     final container = _container(
       bridge: bridge,
@@ -578,9 +586,9 @@ void main() {
       });
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       final container = _container(
         bridge: bridge,
@@ -621,9 +629,9 @@ void main() {
       final repository = _FakeStoryRepository(syncBarrier: barrier);
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       final container = _container(
         bridge: bridge,
@@ -669,9 +677,9 @@ void main() {
       final barrier = Completer<void>();
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       );
       final container = _container(
         bridge: bridge,
@@ -828,7 +836,6 @@ ProviderContainer _container({
       storyRepositoryProvider.overrideWithValue(
         repository ?? _FakeStoryRepository(),
       ),
-      bleConnectionManagerProvider.overrideWithValue(manager),
       bleSignalArbitratorProvider.overrideWithValue(arbitrator),
       sessionLifecycleProvider.overrideWithValue(lifecycle),
       // This harness supplies a fake repository directly, so it can exercise
@@ -957,9 +964,9 @@ class _StorageTransitionHarness {
       (value) => value.dispose(),
     );
     final arbitrator = resources.own(
-      BleSignalArbitrator(
-        BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-        manager,
+      BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
       ),
       (value) => value.dispose(),
     );
@@ -972,7 +979,6 @@ class _StorageTransitionHarness {
         userStorageNotifierProvider.overrideWith(() => notifier),
         unityBridgeProvider.overrideWithValue(bridge),
         storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-        bleConnectionManagerProvider.overrideWithValue(manager),
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         ...additionalOverrides,

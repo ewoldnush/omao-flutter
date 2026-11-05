@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -685,7 +686,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
               batteryLevel: connectionFlow.batteryLevel,
               connectionStatus: connectionFlow.connectionStatus,
               onConnectionTap: () => _handleConnectionTap(connectionFlow),
-              onEditTap: () {},
+              onEditTap: () => _showCurrentDevicePicker(connectionFlow),
             ),
             ..._withSpacing(cards),
             ..._withSpacing(footer),
@@ -1100,6 +1101,32 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     if (_isOneProduct && mounted) unawaited(_offerPendingRemoteConfig());
   }
 
+  /// Lets the user choose the Entry this Controller page operates on. This is
+  /// intentionally a UI/business selection only; the callback below never
+  /// requests a Registry connect, disconnect, replacement, or disposal.
+  Future<void> _showCurrentDevicePicker(
+    ControllerConnectionFlowState connectionFlow,
+  ) async {
+    final connections = connectionFlow.managedConnections;
+    if (connections.isEmpty || !mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder:
+          (context) => _ControllerCurrentDevicePicker(
+            connections: connections,
+            selectedLogicalDeviceId: connectionFlow.selectedLogicalDeviceId,
+            onSelected: (logicalDeviceId) {
+              ref
+                  .read(controllerConnectionFlowProvider.notifier)
+                  .selectCurrentDevice(logicalDeviceId);
+              Navigator.of(context).pop();
+            },
+          ),
+    );
+  }
+
   void _selectWaveform({
     required WaveformChannel channel,
     required int pageIndex,
@@ -1129,6 +1156,70 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     }
     notifier.selectVibrationWaveform(selectedPreset.waveform);
   }
+}
+
+class _ControllerCurrentDevicePicker extends StatelessWidget {
+  const _ControllerCurrentDevicePicker({
+    required this.connections,
+    required this.selectedLogicalDeviceId,
+    required this.onSelected,
+  });
+
+  final List<BleManagedConnection> connections;
+  final String? selectedLogicalDeviceId;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+    child: SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '选择当前操作设备',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '切换不会改变其他设备的蓝牙连接。',
+            style: TextStyle(color: Color(0xFF666666), fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          ...connections.map(
+            (connection) => Semantics(
+              button: true,
+              selected: connection.logicalDeviceId == selectedLogicalDeviceId,
+              identifier:
+                  'controller.connection.device-option.'
+                  '${connection.logicalDeviceId}',
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(connection.displayName),
+                subtitle: Text(
+                  '${connection.state.name} · ${connection.logicalDeviceId}',
+                ),
+                trailing:
+                    connection.logicalDeviceId == selectedLogicalDeviceId
+                        ? const Icon(
+                          Icons.check,
+                          color: ControllerAssets.accent,
+                        )
+                        : null,
+                onTap: () => onSelected(connection.logicalDeviceId),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _ControllerDeviceSheet extends ConsumerStatefulWidget {

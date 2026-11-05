@@ -5,10 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dio/dio.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/theme/app_colors.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
@@ -339,7 +339,7 @@ void main() {
         database.db.controllerDao,
         database.db.userDao,
       );
-      final swingWaveform = Waveform(
+      const swingWaveform = Waveform(
         id: 0,
         name: '摇摆已有波形',
         channel: WaveformChannel.swing,
@@ -1110,9 +1110,9 @@ void main() {
     );
 
     final manager = _RecordingBleConnectionManager();
-    final arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     // This fixture represents an authenticated user controlling a waveform.
     arbitrator.activateSessionOutput();
@@ -1120,6 +1120,7 @@ void main() {
     final acquired = await arbitrator.acquire(
       const BleOutputOwner('preset'),
       exclusive: false,
+      target: _testTarget,
     );
     player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
     player.update(
@@ -1253,6 +1254,11 @@ void main() {
     },
   );
 }
+
+const _testTarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'test-logical-device',
+  connectionSessionId: 1,
+);
 
 Future<ControllerRepositoryImpl> _createLiveReadRepository() async {
   SharedPreferences.setMockInitialValues({});

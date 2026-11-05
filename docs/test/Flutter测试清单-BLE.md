@@ -24,24 +24,17 @@
 | `signal.mode.bluetooth-stop.never-restores-preset-strength-automatically` | 蓝牙停止后，预设强度被清零、播放器停止；音频等自动状态变化不得重新开启预设强度或输出 | Provider / 状态机 | ✅ | 同上 |
 | `signal.mode.bluetooth-stop.never-restores-sync-strength-automatically` | 蓝牙停止后，同步共鸣强度被清零、同步服务停止；后续音频播放状态变化不得恢复同步强度或输出 | Provider / 状态机 | ✅ | 同上 |
 | `signal.mode.story-exclusive.clears-output-and-blocks-user-input` | 进入剧情立即清零并停止既有输出；剧情独占期间拒绝预设和同步共鸣的强度写入；退出后恢复用户原先选择的模式上下文，但绝不恢复旧强度 | Provider + 仲裁器 | ✅ | 同上；`test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `story-exclusive-control.rejects-other-sources-before-first-story-packet` | 剧情进入独占到 Unity 首包到达前，预设和同步共鸣的遗留信号均不得恢复输出 | 单元 / 仲裁器 | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `authorized-source.rejects-unexpected-higher-source` | 已由协调器授权预设或同步来源后，未获当前授权的其他来源不能抢占；切换授权会先发送停止信号 | 单元 / 仲裁器 | ✅ | 同上 |
-| `unauthorized-source.cannot-start-output-before-authorization` | 协调器尚未授权时，任何普通来源的信号均被拒绝，不启动发送器或产生输出 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.handoff-stops-before-granting-the-next-owner` | 新 owner 申请输出时，旧 lease 必须立即失效；全零安全包成功写入后才签发新 lease，旧 lease 不得继续提交信号 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.connection-loss-invalidates-previous-owner` | 连接断开后必须废弃全部 lease；旧 lease 即使持有引用也不得在后续提交中恢复输出 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.rejects-legacy-source-that-does-not-match-owner` | lease 迁移期间仅允许与当前 owner 相同的受限兼容来源提交；预设、共振等其他遗留来源不能绕过 lease 抢占 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.acquire.rejects-when-session-output-is-inactive` | 账户输出门禁未开启时，申请 lease 必须以稳定原因拒绝，且不得留下活动 lease | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.acquire.rejects-when-link-is-not-ready` | Session 输出已开启但物理链路未 ready 时，申请 lease 必须拒绝，不得授权离线输出 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.handoff.rejects-new-owner-when-safety-stop-fails` | 已有 owner 切换时全零安全停止写入失败，必须拒绝新 owner 并清除旧 lease/兼容授权 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.submit.rejects-invalid-and-not-ready-states` | 被替代的 lease 及链路失去 ready 后的当前 lease 都不得提交输出，并返回对应拒绝原因 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.release.is-idempotent-after-another-handoff` | 旧 owner 在已被后续 handoff 取代后再次 release，必须幂等返回 alreadyInvalid，不能停止新 owner | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.release.reports-safety-stop-failure-and-keeps-lease-invalid` | release 的安全停止失败必须显式返回失败，但 lease 已立即失效，后续 submit 仍被拒绝 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.stop-all-without-link-clears-ownership-without-write` | 物理链路已消失时关闭全部输出必须清除 owner/lease 而不尝试写入安全包 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.submit.buffers-latest-signal-while-sender-is-running` | Sender 已运行时，新 lease 信号仅覆盖为最新值并返回 buffered，不创建并行发送 | 单元 / 仲裁器 + Sender | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.acquire.reuses-same-owner-without-an-extra-safety-stop` | owner 与独占属性未变化时重复申请必须复用原 lease，不额外写入全零安全包 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.submit.rejects-after-session-termination` | 账户控制会话结束后，曾获准的 lease 必须以 sessionOutputInactive 被拒绝 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.events.publish-grant-and-release-lifecycle` | 仲裁器必须在授权与释放后发布可订阅的生命周期事件，事件仅用于诊断而不构成授权 | 单元 / 仲裁器 | ✅ | 同上 |
-| `core.bluetooth.arbitrator.lease.events.identify-revoked-lease-and-reason-during-handoff` | 新 owner 取代旧 owner 时，仲裁器必须发布指向旧 lease 的 `leaseRevoked` 事件，并给出 `replaced` 原因；业务层不得靠迟到 submit 被拒绝猜测失权 | 单元 / 仲裁器 | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.unauthorized-source.cannot-start-output-before-authorization` | 未授权来源不得写入任何显式 Router target | 单元 / 仲裁器 + Router fake target | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `core.bluetooth.arbitrator.router.authorized-source.accepts-only-the-selected-source` | 仅当前授权来源可向已确认 target 输出 | 单元 / 仲裁器 + Router fake target | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.authorization-change-stops-old-source-before-new-source-writes` | 切换授权必须先向旧显式 target 写出安全停止 | 单元 / 仲裁器 + Router fake target | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.exclusive-story-control-rejects-other-sources` | 剧情独占期间其他来源不可写入 target | 单元 / 仲裁器 + Router fake target | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.session-termination-rejects-stale-producers-until-reactivated` | 会话关闭后拒绝陈旧生产者，重新激活后才可输出 | 单元 / 仲裁器 + Router fake target | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.lease.handoff-stops-before-granting-next-owner` | lease 交接先安全停止、废弃旧 lease，再向新 owner 授权 | 单元 / 仲裁器 + Router fake target | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.lease.acquire-rejects-when-no-explicit-ready-target-exists` | 没有显式 ready target 时不得签发 lease | 单元 / 仲裁器 + Router | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.lease.release-sends-a-safety-stop-and-invalidates-the-lease` | 释放 lease 必须对 target 安全停止且旧 lease 无效 | 单元 / 仲裁器 + Router fake target | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.lease.events-publish-grant-revocation-and-release` | Router 迁移后仍发布 grant/revoke/release 诊断事件 | 单元 / 仲裁器 + Router fake target | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.one-authorized-signal-fans-out-to-all-explicit-targets` | 一个已授权信号可扇出到多个明确 target | 单元 / 仲裁器 + two Router fake targets | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router.test-target-fixture-registers-an-independent-router-target` | Feature 测试注入入口必须创建独立 Router 并登记 fake transport target；不得回退为单例 Manager/Sender | 单元 / 仲裁器 + fake target | ✅ | 同上 |
 | `signal.policy.preset-stops-and-clears-resonance` | 策略决定进入预设时停止并清零共振，保留预设控制上下文 | 单元 / 纯业务规则 | ✅ | `test/features/resonance/application/signal_arbitration_policy_test.dart` |
 | `signal.policy.story-is-exclusive-and-clears-normal-controls` | 策略决定进入剧情时建立独占并要求停止、清零全部普通控制 | 单元 / 纯业务规则 | ✅ | 同上 |
 | `signal.policy-rejects-normal-switch-during-story` | 剧情独占期间策略拒绝预设/共振等普通模式切换 | 单元 / 纯业务规则 | ✅ | 同上 |
@@ -53,11 +46,20 @@
 | `resonance.signal-control-coordinator.maps-safety-stop-failure-without-binding-new-owner` | 切换中的安全停止失败必须映射为 safetyStopFailed，目标生产者不得获得 lease | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
 | `resonance.signal-control-coordinator.story-binds-exclusive-lease-only-to-story-producer` | 剧情意图必须停止/清零普通控制，并仅向剧情生产者绑定独占 lease | 单元 / 业务协调器 + 仲裁器 fake | ✅ | 同上 |
 | `resonance.signal-control-coordinator.newer-off-intent-supersedes-pending-mode-handoff` | 安全停止等待中收到更新的关闭意图时，旧模式切换必须返回 superseded，且不得迟到绑定目标生产者 | 单元 / 业务协调器 + 可控 transport fake | ✅ | 同上 |
-| `resonance.device-signal-control-registry.handoff.publishes-granted-target-state-after-replacing-old-owner` | 单设备 Registry 处理模式切换时，必须先发布 `transitioning`，成功后仅发布目标设备的 `granted` 状态；旧 owner 的撤销事件不得覆盖新 owner 状态 | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | `test/features/resonance/application/device_signal_control_registry_test.dart` |
+| `resonance.device-signal-control-registry.handoff.publishes-granted-target-state-after-replacing-old-owner` | 单设备 Registry 处理模式切换时，必须先发布 `transitioning`，成功后仅发布目标设备的 `granted` 状态；颁发 Lease 必须携带该 target 的逻辑 ID 与连接代次，旧 owner 的撤销事件不得覆盖新 owner 状态 | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | `test/features/resonance/application/device_signal_control_registry_test.dart` |
 | `resonance.device-signal-control-registry.lease-revocation.stops-old-producer-and-publishes-unavailable` | 已授权设备发生断连撤销时，Registry 必须停止/解绑旧生产者，并将该设备状态更新为 `off + unavailable + disconnected`，供 UI 刷新 | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | 同上 |
-| `resonance.device-signal-control-registry.target.rejects-session-mismatch-instead-of-routing-to-old-context` | 同一平台设备 ID 但 `connectionSessionId` 已替换的控制请求不得路由到旧 Coordinator 或旧 lease | 单元 / 业务状态路由 | ✅ | 同上 |
-| `resonance.device-signal-control-registry.target.keeps-different-platform-devices-in-independent-slots` | 不同 `platformDeviceId` 即使连接代次相同，也必须维护独立控制状态与 Coordinator；设备 A 的控制不得停止或改写设备 B | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | 同上 |
-| `signal.mode.ready-connection-registers-real-device-session-target` | 账户会话激活本身不得注册临时设备 key；连接进入 ready 后，Notifier 必须以 Manager 提供的 `platformDeviceId + connectionSessionId` 注册 Registry，后续控制状态只写入该真实连接 target | Provider / 状态机 + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `resonance.device-signal-control-registry.target.rejects-session-mismatch-instead-of-routing-to-old-context` | 同一 `logicalDeviceId` 但 `connectionSessionId` 已替换的控制请求不得路由到旧 Coordinator 或旧 lease | 单元 / 业务状态路由 | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.keeps-different-logical-devices-in-independent-slots` | 不同 `logicalDeviceId` 即使连接代次相同，也必须维护独立控制状态与 Coordinator；设备 A 的控制不得停止或改写设备 B | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.rejects-reusing-an-arbitrator-or-coordinator-across-domains` | 同一仲裁器或协调器不得注册到两个逻辑设备 target，避免共享 lease、授权和安全停止状态 | 单元 / 业务状态路由 + 仲裁器 fake | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.invalidation-does-not-cross-logical-devices-with-equal-session-id` | 两台设备的 Manager 即使都有相同数值 `connectionSessionId`，撤销 A 的 target 只能令 A 不可用，B 的 lease、模式和生产者不变 | 单元 / 业务状态路由 + two arbitrator fakes | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.safety-stop-and-revocation-preserve-other-device-strength-lease-and-output` | A 的安全停止与控制权撤销只能清 A 的生产者、Lease 和发送器；B 的预设/共鸣强度、当前 Lease、绑定和后续输出必须保持有效，且不得收到安全停止 | 单元 / 双设备控制域 + recording transports | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.disconnect-and-reconnect-preserve-other-device-domain` | A 断连并以新 `connectionSessionId` 重连时，只移除/新建 A 的控制域；B 的强度、Lease、绑定与输出域不得被清理或停止，且 B 仍可继续写入 | 单元 / 双设备控制域 + recording transports | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.safety-stop-failure-does-not-revoke-or-stop-other-device-domain` | A 的安全停止写入失败必须仅返回 A 的 `safetyStopFailed`；B 的强度、Lease、绑定和后续输出均不得被撤销、停止或清理 | 单元 / 双设备控制域 + failing/recording transports | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.removal-releases-domain-for-a-later-session` | 移除 Entry 后必须释放该 slot 对仲裁器/协调器的所有权；后续 target 可以安全登记新的同一域对象，不遗留所有权冲突 | 单元 / 业务状态路由 | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.rejects-retargeting-a-live-coordinator-outside-the-registry` | 已由 Registry 绑定的 Coordinator 不得被直接改绑到另一逻辑设备；必须先移除旧 target，避免绕过独立控制域约束 | 单元 / 业务状态路由 | ✅ | 同上 |
+| `resonance.device-signal-control-registry.target.rejects-empty-logical-id-or-nonpositive-session-id` | 控制域不得登记空逻辑 ID 或非正 session ID，避免无效 key 进入 lease/撤销路由 | 单元 / 业务状态路由 | ✅ | 同上 |
+| `signal.mode.ready-connection-registers-real-device-session-target` | 账户会话激活本身不得注册临时设备 key；连接进入 ready 后，Notifier 必须以已确认的 `logicalDeviceId + connectionSessionId` 注册 Registry，后续控制状态只写入该真实连接 target | Provider / 状态机 + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `signal.mode.initial-target-idle-does-not-overwrite-preset-intent` | target Registry 的初始 `idle` 快照若在用户预设意图之后异步送达，不得把刚获取 target Lease 的 `preset` 状态覆盖为 `off` | Provider / 状态机 + ready target fake | ✅ | 同上 |
 | `controller.mode.resonance-leaves-controller-defaults-and-intensities-off` | 当前为同步共鸣时进入控制器，两个频道仍显示各自默认选中波形，但摇摆、震动强度均为 0，不启动预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `controller.screen.strength-change-activates-preset-mode` | 当前为同步共鸣时，在控制器页打开任一电机强度，必须停止同步、清零同步强度，并切换为预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `resonance.player.preset-strength-change-activates-preset-mode` | 当前为同步共鸣时，在共鸣页切到预设并打开任一电机强度，必须停止同步、清零同步强度，并使用全局已选预设输出 | Provider / 状态机 | ✅ | 同上 |
@@ -65,7 +67,7 @@
 | `story.entry.interrupts-preset-before-first-story-signal` | 从预设波形进入剧情选择/剧情会话时，路由事件即清零预设、停止预设输出并授予剧情独占；不等待 Unity 首包 | Story service | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
 | `story.exit.unity-request-releases-exclusive-control` | Unity 发出 `requestExit` 后，Flutter 切回自身界面但不回发退出消息；剧情仲裁独占与授权必须释放 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.flutter-return-releases-exclusive-control` | Flutter 主动返回时，向 Unity 发送 `exitScene`、切回 Flutter，并释放剧情仲裁独占与授权 | Story service + fake BLE 仲裁器 | ✅ | 同上 |
-| `signal.mode.non-story-navigation-keeps-active-output` | 预设或同步共鸣输出中进入任意非剧情页面，不得切换模式、清零强度或停止当前蓝牙输出 | Widget + Provider + fake BLE | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `signal.mode.non-story-navigation-keeps-selected-mode-and-intensity-without-ready-target` | 未存在 Registry ready Entry 时进入任意非剧情页面，必须保留用户已选模式和强度；不得因页面导航回退到旧单例输出路径或伪造 BLE 授权 | Widget + Provider + fake BLE | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
 
 <br>
 <br>
@@ -75,11 +77,11 @@
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.resonance.preset-state.controller-to-player-panel` | 控制器页已选定摇摆、震动预设并以非零强度播放时，进入共鸣模块及展开其底部设备控制面板，均必须直接展示“使用预设”及两个频道相同的名称、选中项和强度档位；两个动作都不得重置强度、切换为同步共鸣或重启预设播放器 | Widget + Provider + fake BLE | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` |
+| `controller.resonance.preset-state.controller-to-player-panel` | 未有 Registry ready Entry 时，控制器页已选定摇摆、震动预设及非零强度后，进入共鸣模块及展开其底部设备控制面板，均必须展示相同的名称、选中项和强度档位；不得重置强度、切换为同步共鸣或回退到旧单例 BLE 授权路径 | Widget + Provider + fake BLE | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` |
 | `controller.resonance.preset-state.player-panel-to-controller` | 在共鸣模块的“使用预设”中分别选择摇摆、震动的已配置常用波形并调整强度后，进入控制器页必须选中同一对常用槽位、保持同一强度档位，且输出所用波形不变 | Widget + Provider + fake BLE | ✅ | 同上 |
 | `controller.resonance.preset-candidates.matches-favorite-slots` | 共鸣模块“使用预设”的摇摆、震动候选必须严格等于各频道 `favorite_slots` 所关联的有效波形；未加入常用配置的波形不得展示或被选择 | Widget + Provider | ✅ | 同上 |
 | `controller.resonance.preset-state.channels-remain-independent` | 跨模块同步时摇摆与震动必须独立：只修改一个频道的波形或强度，另一频道的波形、强度和当前输出不得被覆盖或清零 | Widget + Provider + fake BLE | ✅ | 同上 |
-| `controller.resonance.preset-state.cross-surface-observation-preserves-output` | 预设正在输出时，在控制器页与共鸣模块之间往返查看预设设置，授权来源保持 `preset`、强度和选中波形保持不变，且不会额外产生模式切换的停止包 | Widget + Provider + fake BLE | ✅ | 同上 |
+| `controller.resonance.preset-state.cross-surface-observation-preserves-state-without-ready-target` | 未有 Registry ready Entry 时，在控制器页与共鸣模块之间往返查看预设设置，模式、强度和选中波形保持不变；不得产生旧单例来源授权或伪造停止包 | Widget + Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.selection-is-shared-between-controller-and-resonance` | 用户当前使用预设时，在控制器页或共鸣页切换选中波形后，另一页面读取同一摇摆/震动选中波形与所在常用页 | Provider / 全局状态 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 
 <br>
@@ -288,7 +290,6 @@
 | `core.bluetooth.sender.profile-output.requires-active-session` | 未显式激活账户会话时，Profile-aware sender 必须拒绝 `DeviceSignal`，不保存待发信号、不启动定时器且不路由输出 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 | `core.bluetooth.sender.profile-output.adapts-existing-ble-signal-producers` | 既有业务仍提交 `BleSignal` 时，Profile-aware sender 必须在 sender 边界转换为 `DeviceSignal`，并保持强度、时长和延迟的旧五字节编码结果 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 | `core.bluetooth.sender.profile-output.forwards-session-generation` | Profile-aware sender 在 transport 支持会话代数校验时，必须将激活时捕获的 generation 透传到最终输出写入，避免已注销会话的迟到包写入 | Service + session-aware fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
-| `core.bluetooth.sender.unbound-profile-rejects-output-until-bound-and-clears-on-unbind` | 未绑定已确认 Profile 的 Sender 必须拒绝普通输出；绑定后按该 Profile 编码；解绑时必须清空缓存，不能将旧 Session 强度写到后续设备 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 
 #### 3.1.15 设备输出路由 `BleDeviceOutputRouter`
 
@@ -296,18 +297,25 @@
 |---|---|---|---|---|
 | `core.bluetooth.output-router.routes-each-target-to-its-own-sender` | 两个 ready 目标提交逻辑信号时，Router 必须只驱动目标设备自己的 Sender/transport，设备 A 不得向设备 B 输出 | BLE Core service + two fake profile transports | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
 | `core.bluetooth.output-router.rejects-stale-or-unregistered-target` | 未登记目标或同一逻辑设备的过期 `connectionSessionId` 必须拒绝，不得启动 Sender 或写入 transport | BLE Core service + fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
-| `core.bluetooth.output-router.replacement-invalidates-old-generation` | 为同一逻辑设备登记新连接代次时，Router 必须先停止/解绑旧 Sender，旧 target 后续提交不得写入新 Session | BLE Core service + two fake profile transports | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.requires-logical-id-and-positive-session-id` | Router 不得登记空 `logicalDeviceId` 或非正 `connectionSessionId` 的 target；无效 target 的提交必须被拒绝 | BLE Core service + fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.replacement-invalidates-old-generation` | 为同一逻辑设备登记新连接代次时，Router 必须先停止/解绑旧 Sender；旧 target 的提交和安全停止均不得写入新 Session | BLE Core service + two fake profile transports | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
 | `core.bluetooth.output-router.stop-invalidate-and-publish-availability` | 精确目标的停止与失效必须只影响该域、发送安全停止并将 availability 从 ready 发布为 unavailable | BLE Core service + fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
 | `core.bluetooth.output-router.forwards-session-generation-to-transport` | 目标域带有账户 session generation 且 transport 支持校验时，Router 创建的 Sender 必须将 generation 透传到最终 Profile 输出写入 | BLE Core service + session-aware fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
 | `core.bluetooth.output-router.stale-invalidate-does-not-remove-replacement` | 同一逻辑设备已被新连接代次替换后，旧 target 的失效回调不得移除或停止新域 | BLE Core service + replacement fake transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
 | `core.bluetooth.output-router.replacement-publishes-old-target-unavailable` | Session 替换时旧 target 的 availability 必须从 ready 变为 unavailable，避免旧页面继续将其显示为可控 | BLE Core service + fake profile transport | ✅ | `test/core/bluetooth/ble_device_output_router_test.dart` |
+| `core.bluetooth.output-router.fans-single-arbitrated-signal-to-explicit-targets` | 同一已仲裁信号发往显式多目标时，Router 必须分别驱动每台 ready 外设的独立 Sender/transport | BLE Core service + Router + two fake targets | ✅ | 同上 |
+| `core.bluetooth.arbitrator.router-dispatches-authorized-source-to-explicit-targets` | Router 构造的仲裁器只接受已授权来源，并将同一信号分发到显式的多个 ready target | BLE Core integration + Router + two fake targets | ✅ | 同上 |
+| `core.bluetooth.output-router.partial-target-failure-preserves-ready-deliveries` | 部分 target 过期或不可用时，Router 必须返回逐目标结果，并继续向其余 ready target 投递 | BLE Core service + Router + ready/unavailable fake targets | ✅ | 同上 |
+| `core.bluetooth.output-router.safety-stop-attempts-every-explicit-target` | 多目标安全停止必须尝试每一台显式 target；个别写入失败必须在逐目标结果中可见，不能阻断其他停止 | BLE Core service + Router + failing fake target | ✅ | 同上 |
 
 #### 3.1.16 信号仲裁 `BleSignalArbitrator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `core.bluetooth.arbitrator.prioritizes-source` | story、resonance、preset 多来源同时发信时按优先级接收、释放和停止 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
-| `core.bluetooth.arbitrator.connection.ready-binds-confirmed-profile-and-disconnect-unbinds` | Arbitrator 只消费 Manager 已确认的 active Profile：初始已 ready 或后续进入 ready 时绑定 Sender，断链时解绑；不得自行解析或硬编码设备 Profile | Service + fake manager/profile sender | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `core.bluetooth.arbitrator.router.*` | 仲裁器仅面向共享 Router 的显式 confirmed target；覆盖授权、独占、会话终止、lease 安全停止与多目标扇出 | Service + Router fake targets | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `core.bluetooth.arbitrator.lease.rejects-logical-device-mismatch` | 业务提交必须显式携带 `logicalDeviceId`；与 Lease 所属逻辑设备不一致时，仲裁器必须拒绝，且不得写入任何 transport | Service + Router fake target | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `core.bluetooth.arbitrator.lease.rejects-late-session-output` | Router 将同一逻辑设备替换为新 `connectionSessionId` 后，旧 Lease 的迟到输出必须被拒绝，既不得写到旧连接，也不得误写到新连接 | Service + replacement Router targets | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
+| `core.bluetooth.arbitrator.lease.release-after-session-replacement-preserves-new-session` | 旧 Lease 在 Session 替换后释放时只能尝试旧 target 的安全停止；新 Session 不得收到错误停止，且随后可正常取得新 Lease 并输出 | Service + replacement Router targets | ✅ | 同上 |
 
 ### 3.2 流程集成测试
 
@@ -364,12 +372,19 @@
 | `core.bluetooth.composition.registry-owns-independent-discovery-provider` | 生产组合中 Registry 必须直接使用独立 Discovery provider；替换单例 Manager 不得改变扫描来源或重新把 Discovery 绑定回 Manager | Provider composition + fake discovery + real manager | ✅ | `test/core/bluetooth/ble_connection_composition_test.dart` |
 | `core.bluetooth.composition.profile-catalog-is-shared-and-immutable` | 共享 Profile catalog 必须是不可变的唯一配置来源，供 Registry Discovery 与各 Manager 使用，避免广播筛选与连接确认的 Profile 集合漂移 | Provider composition | ✅ | 同上 |
 | `core.bluetooth.composition.injects-shared-output-router` | Core BLE 组合层必须创建唯一 Router，并把同一实例注入单设备 Manager 与 Registry；Router 不得再由 Manager 创建或拥有生命周期 | Provider composition | ✅ | `test/core/bluetooth/ble_connection_composition_test.dart` |
+| `core.bluetooth.composition.production-arbitrator-and-factory-share-router-targets` | 生产仲裁器、Registry Factory 和 Registry 必须使用同一全局 Router；仲裁器向确认的 `logicalDeviceId + connectionSessionId` target 提交后，仅该 target 的 transport 收到输出 | Provider composition + Router + recording transport | ✅ | `test/core/bluetooth/ble_connection_composition_test.dart` |
+| `core.bluetooth.composition.shared-router-provider-disposal-cleans-targets` | 应用容器销毁时，共享 Router 必须撤销所有 target 并对仍可用的 transport 尝试安全停止；不得遗留可输出域 | Provider lifecycle + Router + recording transport | ✅ | 同上 |
 | `core.bluetooth.composition.registry-uses-manager-factory-not-legacy-manager` | 生产 Registry 初始化必须读取 Manager Factory，且不得实例化迁移期的单例 Manager Provider 或使用其 Adapter | Provider composition | 🟡 | 同上 |
+| `core.bluetooth.composition.arbitrator-uses-router-not-legacy-manager` | 生产仲裁器必须只注入共享 OutputRouter；初始化仲裁器不得创建或读取单例 Manager Provider | Provider composition + observer | 🟡 | 同上 |
 | `core.bluetooth.composition.manager-disposal-preserves-injected-router` | 注入共享 Router 的 Manager 销毁时不得关闭 Router；其他设备 Entry 仍必须能够登记 ready target 并继续路由输出 | Provider composition + shared Router | ✅ | `test/core/bluetooth/ble_connection_composition_test.dart` |
 | `core.bluetooth.composition.manager-factory.creates-independent-managers` | Registry Manager Factory 每次调用必须生成不同的 Manager；每个实例共享同一 Platform Adapter 派生的设备查找器、Profile Resolver 与 OutputRouter，但不得共享连接生命周期状态 | Provider composition | 🟡 | 同上 |
 | `device-binding.retains-logical-platform-and-serial-identities` | 本地设备绑定必须同时保留旧 `deviceId`、运行期 `logicalDeviceId`、平台设备 ID 与确认序列号；新增字段不得破坏旧绑定读取 | DAO + current schema | 🟡 | `test/core/database/user_dao_test.dart` |
 | `core.bluetooth.connection-registry.publishes-entry-scoped-immutable-telemetry-snapshots` | Registry 必须将每个 Entry Manager 的 telemetry 合并为按 `logicalDeviceId` 隔离的不可变快照，并通过 `watchConnections()` 重新发布；设备信息和连接记录不得读取单例 Manager | Registry + fake per-entry manager | 🟡 | `test/core/bluetooth/ble_connection_registry_test.dart` |
 | `controller-connection.projects-profile-recovery-lifecycle-to-ui` | Controller 设备信息 UI、本地绑定、连接日志与后端连接记录必须读取当前 `logicalDeviceId` 的 Registry Entry 快照；telemetry 更新只影响该设备，后端保留旧 `deviceSn` 并追加逻辑/平台 ID | Flow + Registry fake manager + recording history repository | 🟡 | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `controller-connection.selects-current-device-without-changing-registry-lifecycle` | 用户切换 Controller 的当前操作 `logicalDeviceId` 时，页面和控制输出必须投影到所选 Entry；不得发起任何 Registry 连接、断开、替换或销毁操作，其他设备生命周期保持不变 | Provider/Flow + Registry snapshot fake | 🟡 | 同上 |
+| `controller-connection.selected-unavailable-device-never-falls-back-to-another-output` | 已选 Entry 处于恢复中、断开或不可输出时，Controller 控制输出必须不可用；不得因另一台设备 ready 而隐式换目标 | Provider/Flow + Registry snapshot fake | 🟡 | 同上 |
+| `controller.connection.current-device-selector.invokes-target-picker` | 设备状态卡必须提供可访问的“选择当前操作设备”入口，并把用户操作交给 Controller 页面目标选择器 | Widget + callback fake | 🟡 | `test/features/controller/presentation/controller_device_status_card_test.dart` |
+| `controller.connection.current-device-picker.selects-page-target-without-registry-action` | 用户从 Controller 页面设备选择器选中另一台 Entry 后，页面必须更新到该 Entry；选择器本身不得触发 BLE 生命周期操作 | Widget + mutable Flow | 🟡 | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `v14-to-v15-retains-legacy-device-binding-and-adds-identities` | v14 旧 `device_bindings` 表升级后必须保留历史 `device_id`，并新增可空的逻辑 ID、平台 ID 与序列号列；若可恢复的旧库缺失该表，迁移必须创建当前表而非失败 | Database migration | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `device.history.connection.serializes-contract` | 后端连接记录必须保留旧 `deviceSn`，并在有值时追加 `logicalDeviceId`、`platformDeviceId`；未提供新字段时请求体必须保持旧契约 | Repository + recording HTTP adapter | 🟡 | `test/features/device/data/device_history_repository_test.dart` |
 | `core.bluetooth.connection-registry.recovery-discovery-is-shared-with-ui-rescan` | 自动恢复与 UI 重扫必须加入同一 Registry Discovery；不同展示 timeout 不得导致第二个底层扫描 | Registry + recovery-aware fake manager + shared fake discovery | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
@@ -395,7 +410,7 @@
 | `controller-connection.projects-profile-recovery-lifecycle-to-ui` | Flow 必须订阅 Registry 快照，并以 `logicalDeviceId` 保存每台已确认设备的状态；验证 `reconnecting → disconnected → ready` 的逐设备投影。成功结果的非空 ID 还必须写入当前目标和本地绑定，后者同时保留平台 ID 与可用序列号 | Feature integration + Registry + fake Manager + ProviderContainer | 🟡 | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller-connection.projects-disconnecting-before-terminal-disconnected` | Registry Entry 发布 `disconnecting` 时，Flow 的对应 `logicalDeviceId` 必须先投影为 `disconnecting`；随后 Entry 移除后的空快照必须保留该 ID 的 `disconnected` 终态，不能继续显示“连接中” | Feature integration + Registry + fake Manager + ProviderContainer | 🟡 | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller-connection.disconnect-without-active-logical-device-does-not-use-legacy-manager` | 尚未选择当前 `logicalDeviceId` 时，断开操作只能停止 Controller 的扫描/选择状态，不得调用全局单例 Manager 的无范围断开 | Feature integration + Registry + fake legacy Manager | 🟡 | 同上 |
-| `controller-connection.flow-uses-registry-not-legacy-manager-provider` | 初始化 Controller 连接流时必须创建并订阅 Registry，且不得读取或实例化 `bleConnectionManagerProvider` | Provider composition + observer | 🟡 | 同上 |
+| `controller-connection.flow-uses-registry-not-legacy-manager-provider` | 初始化 Controller 连接流必须创建并订阅 Registry；测试容器不需要 legacy Manager override | Provider composition + observer | ✅ | 同上 |
 
 #### 3.2.4 Flutter / Unity 状态反馈
 

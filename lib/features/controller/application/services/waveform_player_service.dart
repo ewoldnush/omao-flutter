@@ -107,6 +107,7 @@ class WaveformPlayerService {
           DeviceSignalOutput.vibration: vibration,
         },
       ),
+      logicalDeviceId: lease.logicalDeviceId,
     );
 
     _elapsedMs += _defaultTickInterval.inMilliseconds;
@@ -115,7 +116,11 @@ class WaveformPlayerService {
   void _submitIdleOutput() {
     final lease = _outputLease;
     if (lease == null) return;
-    _arbitrator.submit(lease, DeviceSignal(levels: const {}));
+    _arbitrator.submit(
+      lease,
+      DeviceSignal(levels: const {}),
+      logicalDeviceId: lease.logicalDeviceId,
+    );
   }
 
   void _syncPlaybackRegistry() {

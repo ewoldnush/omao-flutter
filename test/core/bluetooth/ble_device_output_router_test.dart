@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
+import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
@@ -90,6 +91,49 @@ void main() {
   );
 
   test(
+    'core.bluetooth.output-router.requires-logical-id-and-positive-session-id',
+    () async {
+      final router = BleDeviceOutputRouter();
+      addTearDown(router.dispose);
+
+      await expectLater(
+        router.registerReadySession(
+          target: const BleDeviceOutputTarget(
+            logicalDeviceId: ' ',
+            connectionSessionId: 1,
+          ),
+          profile: LegacyDualMotorBleDeviceProfile(),
+          transport: _Transport(),
+        ),
+        throwsArgumentError,
+      );
+      await expectLater(
+        router.registerReadySession(
+          target: const BleDeviceOutputTarget(
+            logicalDeviceId: 'device-a',
+            connectionSessionId: 0,
+          ),
+          profile: LegacyDualMotorBleDeviceProfile(),
+          transport: _Transport(),
+        ),
+        throwsArgumentError,
+      );
+
+      expect(
+        router.submit(
+          const BleDeviceOutputTarget(
+            logicalDeviceId: 'device-a',
+            connectionSessionId: 0,
+          ),
+          source: SignalSource.preset,
+          signal: DeviceSignal(levels: const {}),
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test(
     'core.bluetooth.output-router.replacement-invalidates-old-generation',
     () async {
       final router = BleDeviceOutputRouter();
@@ -129,9 +173,11 @@ void main() {
         ),
         isTrue,
       );
+      expect(await router.stop(targetA), isFalse);
       await Future<void>.delayed(const Duration(milliseconds: 250));
 
       expect(newTransport.outputs.single.payload.sublist(0, 2), <int>[0, 70]);
+      expect(newTransport.outputSafetyFlags, everyElement(isFalse));
       expect(oldTransport.outputs, isNotEmpty); // replacement safety stop
     },
   );
@@ -266,6 +312,133 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'core.bluetooth.output-router.fans-single-arbitrated-signal-to-explicit-targets',
+    () async {
+      final router = BleDeviceOutputRouter();
+      final transportA = _Transport();
+      final transportB = _Transport();
+      addTearDown(router.dispose);
+      await router.registerReadySession(
+        target: targetA,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transportA,
+      );
+      await router.registerReadySession(
+        target: targetB,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transportB,
+      );
+
+      final result = router.submitAll(
+        <BleDeviceOutputTarget>[targetA, targetB],
+        source: SignalSource.story,
+        signal: DeviceSignal(levels: const {DeviceSignalOutput.vibration: 60}),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(result.allAccepted, isTrue);
+      expect(transportA.outputs.single.payload.sublist(0, 2), <int>[0, 60]);
+      expect(transportB.outputs.single.payload.sublist(0, 2), <int>[0, 60]);
+    },
+  );
+
+  test(
+    'core.bluetooth.arbitrator.router-dispatches-authorized-source-to-explicit-targets',
+    () async {
+      final router = BleDeviceOutputRouter();
+      final transportA = _Transport();
+      final transportB = _Transport();
+      final arbitrator =
+          BleSignalArbitrator.forRouter(router)
+            ..activateSessionOutput()
+            ..replaceOutputTargets(<BleDeviceOutputTarget>[targetA, targetB])
+            ..authorizeSource(SignalSource.preset);
+      addTearDown(() {
+        arbitrator.dispose();
+        return router.dispose();
+      });
+      await router.registerReadySession(
+        target: targetA,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transportA,
+      );
+      await router.registerReadySession(
+        target: targetB,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transportB,
+      );
+
+      arbitrator.submitSignal(
+        const BleSignal(swing: 25, vibration: 10, source: SignalSource.preset),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(transportA.outputs.single.payload.sublist(0, 2), <int>[25, 10]);
+      expect(transportB.outputs.single.payload.sublist(0, 2), <int>[25, 10]);
+    },
+  );
+
+  test(
+    'core.bluetooth.output-router.partial-target-failure-preserves-ready-deliveries',
+    () async {
+      final router = BleDeviceOutputRouter();
+      final transport = _Transport();
+      const unavailable = BleDeviceOutputTarget(
+        logicalDeviceId: 'missing-device',
+        connectionSessionId: 1,
+      );
+      addTearDown(router.dispose);
+      await router.registerReadySession(
+        target: targetA,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transport,
+      );
+
+      final result = router.submitAll(
+        <BleDeviceOutputTarget>[targetA, unavailable],
+        source: SignalSource.resonance,
+        signal: DeviceSignal(levels: const {DeviceSignalOutput.swing: 45}),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(result.acceptedTargets, contains(targetA));
+      expect(result.failedTargets, contains(unavailable));
+      expect(result.allAccepted, isFalse);
+      expect(transport.outputs, isNotEmpty);
+    },
+  );
+
+  test(
+    'core.bluetooth.output-router.safety-stop-attempts-every-explicit-target',
+    () async {
+      final router = BleDeviceOutputRouter();
+      final transportA = _Transport();
+      final transportB = _FailingTransport();
+      addTearDown(router.dispose);
+      await router.registerReadySession(
+        target: targetA,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transportA,
+      );
+      await router.registerReadySession(
+        target: targetB,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: transportB,
+      );
+
+      final result = await router.stopAll(<BleDeviceOutputTarget>[
+        targetA,
+        targetB,
+      ]);
+
+      expect(result.acceptedTargets, contains(targetA));
+      expect(result.failedTargets, contains(targetB));
+      expect(transportA.outputSafetyFlags, contains(true));
+      expect(transportB.outputSafetyFlags, contains(true));
+    },
+  );
 }
 
 class _Transport implements BleDeviceOutputTransport {
@@ -301,5 +474,17 @@ class _SessionAwareTransport extends _Transport
   }) {
     sessionGenerations.add(sessionGeneration);
     return writeOutput(output, isSafetyStop: isSafetyStop);
+  }
+}
+
+class _FailingTransport extends _Transport {
+  @override
+  Future<bool> writeOutput(
+    BleDeviceOutput output, {
+    bool isSafetyStop = false,
+  }) async {
+    outputs.add(output);
+    outputSafetyFlags.add(isSafetyStop);
+    return false;
   }
 }

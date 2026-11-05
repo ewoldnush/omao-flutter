@@ -40,12 +40,6 @@ class BleSignalSender {
   ) : _connectionManager = transport,
       _outputEncoder = BleDeviceOutputEncoder(profile);
 
-  /// Profile-aware sender that remains inert until a confirmed device session
-  /// binds its Profile after GATT verification.
-  BleSignalSender.unbound(BleDeviceOutputTransport transport)
-    : _connectionManager = transport,
-      _outputEncoder = null;
-
   bool get isRunning => _timer != null;
 
   Uint8List? get lastPayload => _lastPayload;

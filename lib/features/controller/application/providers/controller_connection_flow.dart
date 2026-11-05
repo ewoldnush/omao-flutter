@@ -36,6 +36,8 @@ class ControllerConnectionFlowState {
     this.pendingSingleDevice,
     this.connectingDeviceId,
     this.connectionStatesByLogicalDeviceId = const {},
+    this.managedConnections = const [],
+    this.selectedLogicalDeviceId,
     this.deviceSheetRequestToken = 0,
     this.isAwaitingDeviceSelection = false,
   });
@@ -65,6 +67,19 @@ class ControllerConnectionFlowState {
   /// [BleConnectionState.disconnected], so consumers do not need to infer a
   /// terminal state from a missing map key.
   final Map<String, BleConnectionState> connectionStatesByLogicalDeviceId;
+
+  /// Registry entries currently available for the Controller target picker.
+  ///
+  /// This is a read-only projection: selecting one of these entries changes
+  /// only the Controller page target. It never connects, disconnects, or
+  /// otherwise changes the lifecycle of any Registry entry.
+  final List<BleManagedConnection> managedConnections;
+
+  /// The in-memory logical device selected for Controller operations.
+  ///
+  /// This is deliberately distinct from Registry ownership. It is cleared on
+  /// account-session termination, not when another Registry entry changes.
+  final String? selectedLogicalDeviceId;
   final int deviceSheetRequestToken;
   final bool isAwaitingDeviceSelection;
 
@@ -123,6 +138,8 @@ class ControllerConnectionFlowState {
     Object? pendingSingleDevice = _sentinel,
     Object? connectingDeviceId = _sentinel,
     Map<String, BleConnectionState>? connectionStatesByLogicalDeviceId,
+    List<BleManagedConnection>? managedConnections,
+    Object? selectedLogicalDeviceId = _sentinel,
     int? deviceSheetRequestToken,
     bool? isAwaitingDeviceSelection,
   }) {
@@ -164,6 +181,11 @@ class ControllerConnectionFlowState {
       connectionStatesByLogicalDeviceId:
           connectionStatesByLogicalDeviceId ??
           this.connectionStatesByLogicalDeviceId,
+      managedConnections: managedConnections ?? this.managedConnections,
+      selectedLogicalDeviceId:
+          identical(selectedLogicalDeviceId, _sentinel)
+              ? this.selectedLogicalDeviceId
+              : selectedLogicalDeviceId as String?,
       deviceSheetRequestToken:
           deviceSheetRequestToken ?? this.deviceSheetRequestToken,
       isAwaitingDeviceSelection:
@@ -184,7 +206,6 @@ class ControllerConnectionFlowController
   StreamSubscription<List<BleDeviceCandidate>>? _scanSub;
   StreamSubscription<List<BleManagedConnection>>? _connectionsSub;
   StreamSubscription<SessionSnapshot>? _sessionSub;
-  SessionLease? _connectionSessionLease;
   String? _activeLogicalDeviceId;
   final Set<String> _knownLogicalDeviceIds = <String>{};
   Timer? _firstDeviceWindowTimer;
@@ -352,7 +373,6 @@ class ControllerConnectionFlowController
       connectingDeviceId: device.id,
       isAwaitingDeviceSelection: false,
     );
-    _connectionSessionLease = lease;
     final registration = ref
         .read(sessionTaskRegistryProvider)
         .register(lease, label: 'ble-connect');
@@ -490,6 +510,7 @@ class ControllerConnectionFlowController
           logicalDeviceId,
           BleConnectionState.ready,
         ),
+        selectedLogicalDeviceId: logicalDeviceId,
       );
     } catch (_) {
       // A disconnect caused by logout can make the old connect future fail
@@ -535,7 +556,6 @@ class ControllerConnectionFlowController
       try {
         await disconnectFuture;
       } finally {
-        _activeLogicalDeviceId = null;
         // The Registry state stream is the normal source of this terminal
         // update. Still converge locally when the entry was already removed
         // by an external disconnect or a race, so UI never stays busy.
@@ -566,6 +586,23 @@ class ControllerConnectionFlowController
       return;
     }
     state = state.copyWith(didTimeout: false);
+  }
+
+  /// Changes the Controller page's current-operation target without changing
+  /// any BLE connection lifecycle. Callers may only select an Entry present
+  /// in the latest Registry snapshot.
+  void selectCurrentDevice(String logicalDeviceId) {
+    final connection =
+        state.managedConnections
+            .where(
+              (connection) => connection.logicalDeviceId == logicalDeviceId,
+            )
+            .firstOrNull;
+    if (connection == null) return;
+
+    _activeLogicalDeviceId = logicalDeviceId;
+    state = state.copyWith(selectedLogicalDeviceId: logicalDeviceId);
+    _projectSelectedConnection(connection);
   }
 
   void clearError() {
@@ -625,7 +662,6 @@ class ControllerConnectionFlowController
       ref.read(sessionLifecycleProvider).activeLease;
 
   Future<void> _stopForSessionTermination() {
-    _connectionSessionLease = null;
     _activeLogicalDeviceId = null;
     _knownLogicalDeviceIds.clear();
     // Do not leave a connected/searching UI visible while the platform scan
@@ -646,6 +682,8 @@ class ControllerConnectionFlowController
       infoMessage: null,
       didTimeout: false,
       connectionStatesByLogicalDeviceId: const {},
+      managedConnections: const [],
+      selectedLogicalDeviceId: null,
     );
     return _stopScanInternal(
       clearDevices: true,
@@ -723,11 +761,11 @@ class ControllerConnectionFlowController
     }
     state = state.copyWith(
       connectionStatesByLogicalDeviceId: Map.unmodifiable(connectionStates),
+      managedConnections: List<BleManagedConnection>.unmodifiable(connections),
     );
 
-    final lease = _connectionSessionLease;
     final logicalDeviceId = _activeLogicalDeviceId;
-    if (lease == null || !lease.isCurrent || logicalDeviceId == null) {
+    if (logicalDeviceId == null) {
       return;
     }
     final connection =
@@ -750,6 +788,10 @@ class ControllerConnectionFlowController
       );
       return;
     }
+    _projectSelectedConnection(connection);
+  }
+
+  void _projectSelectedConnection(BleManagedConnection connection) {
     // Device information UI is projected from the active Entry snapshot. A
     // telemetry update for another connected device must not alter this page.
     state = state.copyWith(

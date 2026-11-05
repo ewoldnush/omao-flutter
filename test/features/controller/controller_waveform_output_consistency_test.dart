@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_device_protocol.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
@@ -225,11 +226,10 @@ class _OutputHarness {
   _OutputHarness._()
     : manager = _RecordingBleConnectionManager(),
       protocol = BleDeviceProtocol() {
-    sender = BleSignalSender.forProfile(
-      manager,
-      LegacyDualMotorBleDeviceProfile(),
+    arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
-    arbitrator = BleSignalArbitrator(sender, manager);
     // Payload baselines describe normal output from an authenticated session.
     arbitrator.activateSessionOutput();
     player = WaveformPlayerService(arbitrator);
@@ -240,6 +240,7 @@ class _OutputHarness {
     final acquired = await harness.arbitrator.acquire(
       const BleOutputOwner('preset'),
       exclusive: false,
+      target: _testTarget,
     );
     harness.player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
     return harness;
@@ -247,7 +248,6 @@ class _OutputHarness {
 
   final _RecordingBleConnectionManager manager;
   final BleDeviceProtocol protocol;
-  late final BleSignalSender sender;
   late final BleSignalArbitrator arbitrator;
   late final WaveformPlayerService player;
 
@@ -275,6 +275,11 @@ class _OutputHarness {
     manager.dispose();
   }
 }
+
+const _testTarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'test-logical-device',
+  connectionSessionId: 1,
+);
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   final List<String> payloads = [];

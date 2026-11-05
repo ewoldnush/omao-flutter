@@ -7,7 +7,6 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/platform/background_device_control_bridge.dart';
@@ -78,7 +77,7 @@ void main() {
     );
     expect(_strengthLabels(tester), ['中', '弱']);
     expect(harness.modeState, SignalMode.preset);
-    expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+    expect(harness.arbitrator.authorizedSource, isNull);
     expect(harness.player.isPlaying, isTrue);
     expect(harness.controllerState.swingIntensity, 66);
     expect(harness.controllerState.vibrationIntensity, 33);
@@ -439,7 +438,7 @@ void main() {
   );
 
   testWidgets(
-    'controller.resonance.preset-state.cross-surface-observation-preserves-output',
+    'controller.resonance.preset-state.cross-surface-observation-preserves-state-without-ready-target',
     (tester) async {
       final harness = _CrossSurfaceHarness();
       _registerHarnessTearDown(tester, harness);
@@ -456,7 +455,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(harness.modeState, SignalMode.preset);
-      expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+      expect(harness.arbitrator.authorizedSource, isNull);
       expect(harness.controllerState.selectedSwingWaveform, harness.swingA);
       expect(
         harness.controllerState.selectedVibrationWaveform,
@@ -568,9 +567,9 @@ class _CrossSurfaceHarness {
       database.db.controllerDao,
       database.db.userDao,
     );
-    arbitrator = BleSignalArbitrator(
-      BleSignalSender.forProfile(manager, LegacyDualMotorBleDeviceProfile()),
-      manager,
+    arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: manager,
+      profile: LegacyDualMotorBleDeviceProfile(),
     );
     resources.own(arbitrator, (arbitrator) => arbitrator.dispose());
     arbitrator.activateSessionOutput();
@@ -643,7 +642,6 @@ class _CrossSurfaceHarness {
             ],
           ),
         ),
-        bleConnectionManagerProvider.overrideWithValue(manager),
         backgroundDeviceControlBridgeProvider.overrideWithValue(
           _NoopBackgroundDeviceControlBridge(),
         ),
@@ -747,13 +745,13 @@ class _CrossSurfaceHarness {
 
   Future<void> stopOutput(WidgetTester tester) async {
     player.stop();
-    arbitrator.sender.stop();
+    await arbitrator.stopAllOutput();
     await tester.pump();
   }
 
   Future<void> dispose() async {
     player.stop();
-    arbitrator.sender.stop();
+    await arbitrator.stopAllOutput();
     await resources.dispose();
   }
 }
