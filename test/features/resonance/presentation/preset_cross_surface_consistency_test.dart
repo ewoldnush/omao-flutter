@@ -28,6 +28,7 @@ import 'package:omao_app/features/controller/presentation/screens/controller_pro
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_device_panel.dart';

@@ -1,4 +1,4 @@
-import '../../domain/models/player_state.dart';
+import '../../../resonance/domain/models/player_state.dart';
 
 /// Business intent submitted by signal-control surfaces.
 sealed class SignalControlIntent {

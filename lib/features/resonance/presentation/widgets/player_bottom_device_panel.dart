@@ -14,6 +14,7 @@ import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../../controller/domain/models/waveform.dart';
 import '../../application/providers/signal_providers.dart';
+import '../../../device/application/control/device_control_providers.dart';
 import '../../domain/models/player_state.dart';
 
 /// 播放器底部设备控制面板：连接设备按钮、同步共鸣 / 使用预设展开区及预设选择弹框。

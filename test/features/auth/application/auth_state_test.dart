@@ -15,6 +15,7 @@ import 'package:omao_app/features/auth/domain/repositories/auth_repository.dart'
 import 'package:omao_app/features/controller/application/providers/background_device_control_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/features/resonance/application/services/signal_arbitration_policy.dart';
+import 'package:omao_app/features/device/application/control/signal_arbitration_policy.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 
 void main() {

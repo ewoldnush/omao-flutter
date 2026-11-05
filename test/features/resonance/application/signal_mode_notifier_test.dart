@@ -29,8 +29,9 @@ import 'package:omao_app/features/controller/domain/services/official_catalog_au
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/resonance_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
-import 'package:omao_app/features/resonance/application/services/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart';
 import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
 import 'package:omao_app/features/resonance/domain/repositories/resonance_repository.dart';

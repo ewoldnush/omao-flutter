@@ -41,6 +41,7 @@ import 'package:omao_app/features/controller/presentation/screens/controller_pro
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/shared/widgets/omao_app_bar.dart';
 import 'package:omao_app/shared/widgets/omao_back_button.dart';

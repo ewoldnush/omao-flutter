@@ -12,7 +12,7 @@ import '../../../../core/platform/background_device_control_bridge.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/session/session_shutdown_coordinator.dart';
-import '../../../resonance/application/providers/signal_providers.dart';
+import '../../../device/application/control/device_control_providers.dart';
 import '../../domain/models/background_control_strength.dart';
 import 'controller_connection_flow.dart';
 import 'controller_providers.dart';
