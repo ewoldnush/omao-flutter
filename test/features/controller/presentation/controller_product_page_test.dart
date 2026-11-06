@@ -11,6 +11,7 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
@@ -42,6 +43,7 @@ import 'package:omao_app/features/controller/presentation/screens/controller_pro
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/shared/widgets/omao_app_bar.dart';
@@ -309,6 +311,7 @@ void main() {
       );
       final apiClient = _NoRemoteConfigApiClient();
       late _MutableControllerConnectionFlow flow;
+      late _MutableDeviceConnectionStore connectionStore;
       final bridge = _RecordingBackgroundDeviceControlBridge();
       final container = resources.providerContainer(
         overrides: [
@@ -321,6 +324,12 @@ void main() {
                     connectionStatus: DeviceConnectionStatus.connected,
                     connectedProduct: OmaoProductId.omaoOne,
                   ),
+                ),
+          ),
+          deviceConnectionStoreProvider.overrideWith(
+            () =>
+                connectionStore = _MutableDeviceConnectionStore(
+                  _readyDeviceConnectionStoreState(),
                 ),
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
@@ -343,10 +352,25 @@ void main() {
         ],
       );
       addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+      expect(
+        container
+            .read(deviceConnectionStoreProvider)
+            .activeDeviceForProduct(OmaoProductId.omaoOne)
+            ?.displayName,
+        'Flow device',
+      );
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(home: _ControllerProductPageHost()),
+          // This case owns the product page's connection projection and
+          // disconnect side effects. Keep the fixture at that boundary: the
+          // surrounding PageView has a second, offstage page and is covered
+          // by ControllerScreen tests below.
+          child: const MaterialApp(home: ControllerProductPage()),
         ),
       );
       await tester.pumpAndSettle();
@@ -389,6 +413,7 @@ void main() {
           connectionStatus: DeviceConnectionStatus.disconnected,
         ),
       );
+      connectionStore.update(DeviceConnectionStoreState());
       await tester.pump();
 
       expect(tester.getSemantics(status).label, '设备未连接');
@@ -2787,6 +2812,7 @@ BleManagedConnection _pickerConnection({
   required String logicalDeviceId,
   required String displayName,
   required int batteryLevel,
+  String profileId = 'test.profile',
 }) => BleManagedConnection(
   logicalDeviceId: logicalDeviceId,
   platformDeviceId: 'platform-$logicalDeviceId',
@@ -2801,7 +2827,7 @@ BleManagedConnection _pickerConnection({
   },
   serialNumber: null,
   connectionRecord: BleConnectionRecordContext(
-    profileId: 'test.profile',
+    profileId: profileId,
     connectionSessionId: 1,
     connectedAt: DateTime(2026),
   ),
@@ -2819,6 +2845,62 @@ class _MutableControllerConnectionFlow
   void update(ControllerConnectionFlowState next) {
     state = next;
   }
+
+  @override
+  void selectCurrentDevice(String logicalDeviceId) {
+    BleManagedConnection? selected;
+    for (final connection in state.managedConnections) {
+      if (connection.logicalDeviceId == logicalDeviceId) {
+        selected = connection;
+        break;
+      }
+    }
+    if (selected == null) return;
+    final batteryValue = selected.deviceInfo['batteryLevel'];
+    state = state.copyWith(
+      selectedLogicalDeviceId: logicalDeviceId,
+      deviceName: selected.displayName,
+      batteryLevel: batteryValue is num ? batteryValue.toInt() : 0,
+      connectionStatus: DeviceConnectionStatus.connected,
+    );
+  }
+}
+
+class _MutableDeviceConnectionStore extends DeviceConnectionStore {
+  _MutableDeviceConnectionStore(this._initialState);
+
+  final DeviceConnectionStoreState _initialState;
+
+  @override
+  DeviceConnectionStoreState build() => _initialState;
+
+  void update(DeviceConnectionStoreState next) => state = next;
+}
+
+DeviceConnectionStoreState _readyDeviceConnectionStoreState() {
+  final connection = _pickerConnection(
+    logicalDeviceId: 'logical-one',
+    displayName: 'Flow device',
+    batteryLevel: 88,
+    profileId: OmaoOneBleProfileConfiguration.profileId,
+  );
+  return DeviceConnectionStoreState(
+    devicesByLogicalDeviceId: <String, DeviceConnectionViewState>{
+      connection.logicalDeviceId: DeviceConnectionViewState(
+        logicalDeviceId: connection.logicalDeviceId,
+        platformDeviceId: connection.platformDeviceId,
+        connectionSessionId: connection.connectionSessionId,
+        connectionState: connection.state,
+        displayName: 'Flow device',
+        batteryLevel: 88,
+        isOutputAvailable: true,
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        product: OmaoProductId.omaoOne,
+        managedConnection: connection,
+      ),
+    },
+    selectedLogicalDeviceId: connection.logicalDeviceId,
+  );
 }
 
 class _RecordingBackgroundDeviceControlBridge

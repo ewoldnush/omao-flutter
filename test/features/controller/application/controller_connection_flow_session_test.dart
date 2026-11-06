@@ -220,7 +220,7 @@ void main() {
 
       await flow.disconnect();
 
-      expect(manager.disconnectAndScanEvents, ['stopScan']);
+      expect(manager.disconnectAndScanEvents, isEmpty);
     },
   );
 

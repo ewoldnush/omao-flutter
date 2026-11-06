@@ -24,6 +24,7 @@ import '../../application/services/controller_configuration_reset_coordinator.da
 import '../../application/services/controller_sync_presentation_gate.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
+import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/control/device_control_providers.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
@@ -328,7 +329,10 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     _editingSession.removeListener(_onEditingSessionChanged);
     _connectRequiredToastTimer?.cancel();
     if (_isOneProduct) {
-      unawaited(_backgroundControlNotifier.disableSwitch());
+      // A test host can tear down its ProviderContainer before Flutter
+      // unmounts this page. The notifier preserves normal switch cleanup and
+      // safely falls back to its cached native bridge in that order.
+      unawaited(_backgroundControlNotifier.disableSwitchForPageDisposal());
     }
     super.dispose();
   }
@@ -416,9 +420,11 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   @override
   Widget build(BuildContext context) {
-    final connectionFlow = ref
-        .watch(controllerConnectionFlowProvider)
-        .forProduct(widget.product.productId);
+    final flow = ref.watch(controllerConnectionFlowProvider);
+    final connectionFlow = flow.productView(
+      widget.product.productId,
+      ref.watch(deviceConnectionStoreProvider),
+    );
     final content = switch (widget.product) {
       ControllerProduct.omaoOne => _buildWaveformContent(connectionFlow),
       ControllerProduct.omaoMio => _buildMioProductContent(connectionFlow),
@@ -426,7 +432,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     return content;
   }
 
-  Widget _buildWaveformContent(ControllerConnectionFlowState connectionFlow) {
+  Widget _buildWaveformContent(ControllerProductConnectionView connectionFlow) {
     final initialization = ref.watch(controllerCatalogInitializationProvider);
     return initialization.when(
       loading: () => _buildOneProductFallback(connectionFlow, const Center()),
@@ -445,7 +451,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   Widget _buildInitializedWaveformContent({
     required ControllerCatalogInitializationResult result,
-    required ControllerConnectionFlowState connectionFlow,
+    required ControllerProductConnectionView connectionFlow,
   }) {
     if (result is ControllerCatalogInitializationSucceeded ||
         result is ControllerCatalogInitializationFailed &&
@@ -491,7 +497,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   }
 
   Widget _buildWaveformReadContent(
-    ControllerConnectionFlowState connectionFlow,
+    ControllerProductConnectionView connectionFlow,
   ) {
     final uiState = ref.watch(controllerStateNotifierProvider);
     final candidatesAsync = ref.watch(controllerPresetCandidatesProvider);
@@ -514,7 +520,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   }
 
   Widget _buildOneProductFallback(
-    ControllerConnectionFlowState connectionFlow,
+    ControllerProductConnectionView connectionFlow,
     Widget content,
   ) => _buildProductContent(
     product: ControllerProduct.omaoOne,
@@ -523,7 +529,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   );
 
   Widget _buildMioProductContent(
-    ControllerConnectionFlowState connectionFlow,
+    ControllerProductConnectionView connectionFlow,
   ) => _buildProductContent(
     product: ControllerProduct.omaoMio,
     connectionFlow: connectionFlow,
@@ -546,12 +552,19 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   Widget _buildOneProductContent(
     ControllerPresetCandidates candidates,
     ControllerUiState uiState,
-    ControllerConnectionFlowState connectionFlow,
+    ControllerProductConnectionView connectionFlow,
   ) {
     final isStoryControl =
         ref.watch(signalModeNotifierProvider) == SignalMode.story;
-    final strengthEnabled = connectionFlow.isConnected && !isStoryControl;
-    final disabledHint = isStoryControl ? '剧情进行中，暂不可调整设备控制' : '请先连接设备';
+    final strengthEnabled =
+        connectionFlow.isConnected &&
+        connectionFlow.isSelectedControlTarget &&
+        !isStoryControl;
+    final disabledHint = isStoryControl
+        ? '剧情进行中，暂不可调整设备控制'
+        : connectionFlow.isConnected
+        ? '请将该设备设为当前控制设备'
+        : '请先连接设备';
     final swingPresets = candidates.resolvedForChannel(WaveformChannel.swing);
     final vibrationPresets = candidates.resolvedForChannel(
       WaveformChannel.vibration,
@@ -647,7 +660,9 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
             onHelpTap: () => context.pushNamed(RouteNames.overlayHelp),
             onSwitchTap:
                 () => _handleBackgroundControlSwitchTap(
-                  isConnected: connectionFlow.isConnected,
+                  isConnected:
+                      connectionFlow.isConnected &&
+                      connectionFlow.isSelectedControlTarget,
                   isSwitchOn:
                       ref.read(backgroundDeviceControlProvider).isSwitchOn,
                 ),
@@ -660,7 +675,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   Widget _buildProductContent({
     required ControllerProduct product,
-    required ControllerConnectionFlowState connectionFlow,
+    required ControllerProductConnectionView connectionFlow,
     required List<Widget> cards,
     List<Widget> footer = const [],
     ValueChanged<double>? onContentScroll,
@@ -1006,26 +1021,35 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   }
 
   Future<void> _handleConnectionTap(
-    ControllerConnectionFlowState connectionFlow,
+    ControllerProductConnectionView connectionFlow,
   ) async {
     final notifier = ref.read(controllerConnectionFlowProvider.notifier);
     final globalFlow = ref.read(controllerConnectionFlowProvider);
 
+    if (connectionFlow.hasConflictingDevices) {
+      if (mounted) {
+        TopBannerToast.show(context, message: '该型号存在多个连接设备，请先断开后重试');
+      }
+      return;
+    }
+
     if (connectionFlow.isConnected) {
-      await notifier.disconnect();
+      final logicalDeviceId = connectionFlow.productLogicalDeviceId;
+      if (logicalDeviceId == null) return;
+      if (connectionFlow.isSelectedControlTarget) {
+        await notifier.disconnectDevice(logicalDeviceId);
+      } else {
+        notifier.selectCurrentDevice(logicalDeviceId);
+        if (mounted) {
+          TopBannerToast.show(context, message: '已切换为当前控制设备', isError: false);
+        }
+      }
       return;
     }
 
-    if (globalFlow.isConnectedToAnotherProduct(widget.product.productId)) {
-      final connectedName =
-          globalFlow.connectedProduct == ControllerProduct.omaoOne.productId
-              ? 'OMAO-ONE'
-              : 'OMAO-MIO';
-      TopBannerToast.show(context, message: '当前已连接 $connectedName，请先断开后再连接');
-      return;
-    }
-
-    if (globalFlow.isConnecting) {
+    if (connectionFlow.isConnecting ||
+        (globalFlow.isSearching &&
+            globalFlow.operationProduct != widget.product.productId)) {
       return;
     }
 
@@ -1105,7 +1129,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   /// intentionally a UI/business selection only; the callback below never
   /// requests a Registry connect, disconnect, replacement, or disposal.
   Future<void> _showCurrentDevicePicker(
-    ControllerConnectionFlowState connectionFlow,
+    ControllerProductConnectionView connectionFlow,
   ) async {
     final connections = connectionFlow.managedConnections;
     if (connections.isEmpty || !mounted) return;
@@ -1238,11 +1262,13 @@ class _ControllerDeviceSheetState
 
   @override
   Widget build(BuildContext context) {
-    final connectionFlow = ref
-        .watch(controllerConnectionFlowProvider)
-        .forProduct(widget.product.productId);
+    final connectionFlow = ref.watch(controllerConnectionFlowProvider);
+    final productView = connectionFlow.productView(
+      widget.product.productId,
+      ref.watch(deviceConnectionStoreProvider),
+    );
 
-    if (connectionFlow.isConnected && !_closeRequested) {
+    if (productView.isConnected && !_closeRequested) {
       _closeRequested = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
