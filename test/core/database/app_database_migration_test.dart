@@ -127,7 +127,36 @@ void main() {
     });
 
     test(
-      'v14-to-v15-retains-legacy-device-binding-and-adds-identities',
+      'core.database.schema.v15.device-binding-enforces-logical-uniqueness',
+      () async {
+        final database = TestDatabase();
+        addTearDown(database.close);
+        await database.db.customSelect('SELECT 1').get();
+        await database.db.customStatement('''
+          INSERT INTO device_bindings
+            (device_id, logical_device_id, profile_id, identity_status,
+             device_name, bound_at, is_active)
+          VALUES
+            ('first-device', 'one-logical', 'omao.dual-motor.legacy-v1',
+             'resolved', 'ONE', 1, 1)
+        ''');
+
+        await expectLater(
+          database.db.customStatement('''
+            INSERT INTO device_bindings
+              (device_id, logical_device_id, profile_id, identity_status,
+               device_name, bound_at, is_active)
+            VALUES
+              ('duplicate-device', 'one-logical', 'omao.dual-motor.legacy-v1',
+               'resolved', 'Duplicate ONE', 2, 1)
+          '''),
+          throwsA(isA<SqliteException>()),
+        );
+      },
+    );
+
+    test(
+      'core.database.migration.v14-to-v15.device-binding-preserves-legacy',
       () async {
         configureSqliteForTests();
         final resources = TestResources();
@@ -152,18 +181,20 @@ void main() {
           AppDatabase(NativeDatabase(databaseFile)),
           (database) => database.close(),
         );
-        final binding = await database.userDao.getActiveDeviceBinding();
+        final binding = (await database.userDao.getLegacyDeviceBindings()).single;
 
-        expect(binding?.deviceId, 'legacy-platform-id');
-        expect(binding?.logicalDeviceId, isNull);
-        expect(binding?.platformDeviceId, isNull);
-        expect(binding?.serialNumber, isNull);
+        expect(binding.deviceId, 'legacy-platform-id');
+        expect(binding.logicalDeviceId, isNull);
+        expect(binding.platformDeviceId, isNull);
+        expect(binding.serialNumber, isNull);
+        expect(binding.profileId, isNull);
+        expect(binding.identityStatus, 'legacy');
         expect(await _schemaVersion(databaseFile), 15);
       },
     );
 
     test(
-      'v14-to-v15-creates-device-bindings-when-legacy-table-is-missing',
+      'core.database.migration.v14-to-v15.device-binding-creates-missing-table',
       () async {
         configureSqliteForTests();
         final resources = TestResources();
@@ -195,9 +226,210 @@ void main() {
             'logical_device_id',
             'platform_device_id',
             'serial_number',
+            'profile_id',
+            'identity_status',
+            'write_token',
           ]),
         );
         expect(await _schemaVersion(databaseFile), 15);
+      },
+    );
+
+    test(
+      'core.database.migration.v14-to-v15.device-binding-restores-profile-serial',
+      () async {
+        configureSqliteForTests();
+        final resources = TestResources();
+        addTearDown(resources.dispose);
+        final directory = await resources.temporaryDirectory(
+          'omao-v14-profile-serial-binding-',
+        );
+        final databaseFile = File('${directory.path}/app.db');
+        final legacy = sqlite3.open(databaseFile.path);
+        try {
+          legacy.execute('PRAGMA user_version = 14');
+          legacy.execute('''
+            CREATE TABLE device_bindings (
+              id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+              device_id TEXT NOT NULL,
+              serial_number TEXT,
+              profile_id TEXT,
+              device_name TEXT NOT NULL,
+              bound_at INTEGER NOT NULL,
+              is_active INTEGER NOT NULL DEFAULT 1
+            )
+          ''');
+          legacy.execute('''
+            INSERT INTO device_bindings
+              (device_id, serial_number, profile_id, device_name, bound_at, is_active)
+            VALUES
+              ('platform-id', 'SN-9', 'omao.mio.single-motor.v5.3', 'MIO', 1, 1)
+          ''');
+        } finally {
+          legacy.dispose();
+        }
+
+        final database = resources.own(
+          AppDatabase(NativeDatabase(databaseFile)),
+          (database) => database.close(),
+        );
+        final binding = await database.userDao.getDeviceBinding(
+          'omao.mio.single-motor.v5.3:SN-9',
+        );
+
+        expect(binding?.identityStatus, 'resolved');
+        expect(binding?.profileId, 'omao.mio.single-motor.v5.3');
+        expect(binding?.serialNumber, 'SN-9');
+      },
+    );
+
+    test(
+      'core.database.migration.v14-to-v15.device-binding-preserves-identity-conflict',
+      () async {
+        configureSqliteForTests();
+        final resources = TestResources();
+        addTearDown(resources.dispose);
+        final directory = await resources.temporaryDirectory(
+          'omao-v14-binding-identity-conflict-',
+        );
+        final databaseFile = File('${directory.path}/app.db');
+        final legacy = sqlite3.open(databaseFile.path);
+        try {
+          legacy.execute('PRAGMA user_version = 14');
+          legacy.execute('''
+            CREATE TABLE device_bindings (
+              id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+              device_id TEXT NOT NULL,
+              logical_device_id TEXT,
+              serial_number TEXT,
+              profile_id TEXT,
+              device_name TEXT NOT NULL,
+              bound_at INTEGER NOT NULL,
+              is_active INTEGER NOT NULL DEFAULT 1
+            )
+          ''');
+          legacy.execute('''
+            INSERT INTO device_bindings
+              (device_id, logical_device_id, serial_number, profile_id,
+               device_name, bound_at, is_active)
+            VALUES
+              ('resolved-platform', 'omao.mio.single-motor.v5.3:SN-9', 'SN-9',
+               'omao.mio.single-motor.v5.3', 'Resolved MIO', 2, 1),
+              ('ambiguous-platform', NULL, 'SN-9', 'omao.mio.single-motor.v5.3',
+               'Ambiguous MIO', 1, 1)
+          ''');
+        } finally {
+          legacy.dispose();
+        }
+
+        final database = resources.own(
+          AppDatabase(NativeDatabase(databaseFile)),
+          (database) => database.close(),
+        );
+        final resolved = await database.userDao.getDeviceBinding(
+          'omao.mio.single-motor.v5.3:SN-9',
+        );
+        final legacyRows = await database.userDao.getLegacyDeviceBindings();
+
+        expect(resolved?.deviceId, 'resolved-platform');
+        expect(legacyRows, hasLength(1));
+        expect(legacyRows.single.deviceId, 'ambiguous-platform');
+        expect(legacyRows.single.logicalDeviceId, isNull);
+        expect(legacyRows.single.identityStatus, 'legacy');
+        expect(await database.userDao.getAllDeviceBindings(), hasLength(2));
+      },
+    );
+
+    test(
+      'core.database.migration.v14-to-v15.device-binding-normalizes-empty-identity',
+      () async {
+        configureSqliteForTests();
+        final resources = TestResources();
+        addTearDown(resources.dispose);
+        final directory = await resources.temporaryDirectory(
+          'omao-v14-binding-empty-identity-',
+        );
+        final databaseFile = File('${directory.path}/app.db');
+        final legacy = sqlite3.open(databaseFile.path);
+        try {
+          legacy.execute('PRAGMA user_version = 14');
+          legacy.execute('''
+            CREATE TABLE device_bindings (
+              id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+              device_id TEXT NOT NULL,
+              logical_device_id TEXT,
+              device_name TEXT NOT NULL,
+              bound_at INTEGER NOT NULL,
+              is_active INTEGER NOT NULL DEFAULT 1
+            )
+          ''');
+          legacy.execute('''
+            INSERT INTO device_bindings
+              (device_id, logical_device_id, device_name, bound_at, is_active)
+            VALUES
+              ('blank-device-a', '', 'Blank A', 1, 1),
+              ('blank-device-b', '   ', 'Blank B', 2, 1)
+          ''');
+        } finally {
+          legacy.dispose();
+        }
+
+        final database = resources.own(
+          AppDatabase(NativeDatabase(databaseFile)),
+          (database) => database.close(),
+        );
+        final legacyRows = await database.userDao.getLegacyDeviceBindings();
+
+        expect(legacyRows, hasLength(2));
+        expect(
+          legacyRows.map((binding) => binding.logicalDeviceId),
+          everyElement(isNull),
+        );
+      },
+    );
+
+    test(
+      'core.database.migration.v14-to-v15.device-binding-enforces-logical-uniqueness',
+      () async {
+        configureSqliteForTests();
+        final resources = TestResources();
+        addTearDown(resources.dispose);
+        final directory = await resources.temporaryDirectory(
+          'omao-v14-binding-logical-unique-',
+        );
+        final databaseFile = File('${directory.path}/app.db');
+        final legacy = sqlite3.open(databaseFile.path);
+        try {
+          legacy.execute('PRAGMA user_version = 14');
+          _createLegacyDeviceBindingsTable(legacy);
+        } finally {
+          legacy.dispose();
+        }
+
+        final database = resources.own(
+          AppDatabase(NativeDatabase(databaseFile)),
+          (database) => database.close(),
+        );
+        await database.customStatement('''
+          INSERT INTO device_bindings
+            (device_id, logical_device_id, profile_id, identity_status,
+             device_name, bound_at, is_active)
+          VALUES
+            ('first-device', 'one-logical', 'omao.dual-motor.legacy-v1',
+             'resolved', 'ONE', 1, 1)
+        ''');
+
+        await expectLater(
+          database.customStatement('''
+            INSERT INTO device_bindings
+              (device_id, logical_device_id, profile_id, identity_status,
+               device_name, bound_at, is_active)
+            VALUES
+              ('duplicate-device', 'one-logical', 'omao.dual-motor.legacy-v1',
+               'resolved', 'Duplicate ONE', 2, 1)
+          '''),
+          throwsA(isA<SqliteException>()),
+        );
       },
     );
   });

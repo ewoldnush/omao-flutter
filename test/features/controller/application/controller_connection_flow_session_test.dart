@@ -18,6 +18,7 @@ import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_product_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/domain/models/device_binding.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/device/application/providers/device_history_providers.dart';
@@ -496,10 +497,12 @@ void main() {
       manager.emitScanResult(<BleDeviceCandidate>[candidate]);
       await Future<void>.delayed(Duration.zero);
       await flow.connectCandidate(candidate);
-      final binding = await repository.getActiveDeviceBinding();
+      final binding = await repository.getDeviceBinding('device-1');
       expect(binding?.logicalDeviceId, 'device-1');
       expect(binding?.platformDeviceId, 'device-1');
       expect(binding?.serialNumber, isNull);
+      expect(binding?.profileId, manager.profileId);
+      expect(binding?.identityStatus, DeviceBindingIdentityStatus.resolved);
       expect(binding?.deviceName, 'Registry device');
       expect(
         history.records,
@@ -563,6 +566,74 @@ void main() {
             .read(controllerConnectionFlowProvider)
             .connectionStateFor('device-1'),
         BleConnectionState.ready,
+      );
+    },
+  );
+
+  test(
+    'controller.connection.logout.keeps-other-product-binding',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
+      final repository = _BlockingBindingRepository(
+        database.db.controllerDao,
+        database.db.userDao,
+      );
+      await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'mio-platform',
+          logicalDeviceId: 'mio-logical',
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+          deviceName: 'MIO',
+          boundAt: DateTime(2026),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
+        ),
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
+          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _NoopDeviceHistoryRepository(),
+          ),
+          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      const candidate = BleDeviceCandidate(
+        device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
+      );
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+      await flow.startScan();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await Future<void>.delayed(Duration.zero);
+
+      repository.blockNextBindingWrite();
+      final connecting = flow.connectCandidate(candidate);
+      await repository.bindingWriteCompleted.future;
+      container.read(sessionLifecycleProvider).beginTermination(
+        SessionTerminationReason.userLogout,
+      );
+      repository.releaseBindingWrite();
+      await connecting;
+
+      expect(await repository.getDeviceBinding('device-1'), isNull);
+      expect(
+        (await repository.getDeviceBinding('mio-logical'))?.deviceName,
+        'MIO',
       );
     },
   );
@@ -1113,6 +1184,34 @@ BleManagedConnection _managedConnection({
     connectedAt: DateTime(2026),
   ),
 );
+
+class _BlockingBindingRepository extends ControllerRepositoryImpl {
+  _BlockingBindingRepository(super.controllerDao, super.userDao);
+
+  final bindingWriteCompleted = Completer<void>();
+  final _bindingWriteRelease = Completer<void>();
+  var _shouldBlockNextWrite = false;
+
+  @override
+  Future<BindingWriteReceipt> saveDeviceBinding(DeviceBinding binding) async {
+    final receipt = await super.saveDeviceBinding(binding);
+    if (!_shouldBlockNextWrite) return receipt;
+    _shouldBlockNextWrite = false;
+    bindingWriteCompleted.complete();
+    await _bindingWriteRelease.future;
+    return receipt;
+  }
+
+  void blockNextBindingWrite() {
+    _shouldBlockNextWrite = true;
+  }
+
+  void releaseBindingWrite() {
+    if (!_bindingWriteRelease.isCompleted) {
+      _bindingWriteRelease.complete();
+    }
+  }
+}
 
 class _SnapshotRegistry extends BleConnectionRegistry {
   _SnapshotRegistry()

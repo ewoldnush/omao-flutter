@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/device_binding.dart';
@@ -27,6 +29,194 @@ void main() {
   });
 
   tearDown(() => resources.dispose());
+
+  test('controller.device-binding.save.preserves-products', () async {
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'one-platform',
+        logicalDeviceId: 'one-logical',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        deviceName: 'ONE',
+        boundAt: DateTime(2026, 1, 1),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'mio-platform',
+        logicalDeviceId: 'mio-logical',
+        profileId: OmaoMioBleProfileConfiguration.profileId,
+        deviceName: 'MIO',
+        boundAt: DateTime(2026, 1, 2),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+
+    expect(
+      (await repository.getActiveDeviceBindings())
+          .map((binding) => binding.logicalDeviceId)
+          .toSet(),
+      {'one-logical', 'mio-logical'},
+    );
+
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'one-platform-new',
+        logicalDeviceId: 'one-logical',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        deviceName: 'ONE updated',
+        boundAt: DateTime(2026, 1, 3),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+
+    final one = await repository.getDeviceBinding('one-logical');
+    final mio = await repository.getDeviceBinding('mio-logical');
+    expect(one?.deviceName, 'ONE updated');
+    expect(one?.deviceId, 'one-platform-new');
+    expect(mio?.deviceName, 'MIO');
+    expect((await repository.getAllDeviceBindings()), hasLength(2));
+  });
+
+  test('controller.device-binding.write-token.protects-newer-binding', () async {
+    final first = await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'one-platform',
+        logicalDeviceId: 'one-logical',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        deviceName: 'ONE',
+        boundAt: DateTime(2026, 1, 1),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+    final second = await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'one-platform-new',
+        logicalDeviceId: 'one-logical',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        deviceName: 'ONE newer session',
+        boundAt: DateTime(2026, 1, 2),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+
+    expect(
+      await repository.deleteBindingIfWriteTokenMatches(
+        first.logicalDeviceId,
+        first.writeToken,
+      ),
+      isFalse,
+    );
+    expect((await repository.getDeviceBinding('one-logical'))?.deviceName,
+        'ONE newer session');
+    expect(
+      await repository.deleteBindingIfWriteTokenMatches(
+        second.logicalDeviceId,
+        second.writeToken,
+      ),
+      isTrue,
+    );
+    expect(await repository.getDeviceBinding('one-logical'), isNull);
+  });
+
+  test('controller.device-binding.replace-product.keeps-other-product', () async {
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'one-old-platform',
+        logicalDeviceId: 'one-old-logical',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        deviceName: 'ONE old',
+        boundAt: DateTime(2026, 1, 1),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'mio-platform',
+        logicalDeviceId: 'mio-logical',
+        profileId: OmaoMioBleProfileConfiguration.profileId,
+        deviceName: 'MIO',
+        boundAt: DateTime(2026, 1, 2),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'one-new-platform',
+        logicalDeviceId: 'one-new-logical',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        deviceName: 'ONE new',
+        boundAt: DateTime(2026, 1, 3),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+
+    expect(await repository.getDeviceBinding('one-old-logical'), isNull);
+    expect(
+      (await repository.getDeviceBinding('one-new-logical'))?.deviceName,
+      'ONE new',
+    );
+    expect(
+      (await repository.getDeviceBinding('mio-logical'))?.deviceName,
+      'MIO',
+    );
+  });
+
+  test('controller.device-binding.save.rejects-unresolved-identity', () async {
+    await expectLater(
+      repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'platform-id',
+          deviceName: 'Missing logical id',
+          boundAt: DateTime(2026),
+        ),
+      ),
+      throwsArgumentError,
+    );
+    await expectLater(
+      repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'platform-id',
+          logicalDeviceId: 'logical-id',
+          deviceName: 'Missing profile id',
+          boundAt: DateTime(2026),
+        ),
+      ),
+      throwsArgumentError,
+    );
+
+    expect(await repository.getActiveDeviceBindings(), isEmpty);
+  });
+
+  test('controller.device-binding.unknown-profile.keeps-independent-bindings', () async {
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'unknown-a',
+        logicalDeviceId: 'unknown-logical-a',
+        profileId: 'future.unknown.profile',
+        deviceName: 'Unknown A',
+        boundAt: DateTime(2026, 1, 1),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'unknown-b',
+        logicalDeviceId: 'unknown-logical-b',
+        profileId: 'future.unknown.profile',
+        deviceName: 'Unknown B',
+        boundAt: DateTime(2026, 1, 2),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+
+    expect(
+      (await repository.getActiveDeviceBindings())
+          .map((binding) => binding.logicalDeviceId)
+          .toSet(),
+      {'unknown-logical-a', 'unknown-logical-b'},
+    );
+  });
 
   test(
     'controller.config.reset-to-official-defaults.clears-only-waveform-configuration',
@@ -307,11 +497,12 @@ void main() {
   );
 
   test(
-    'controller.device-binding.save-rolls-back-deactivation-on-failure',
+    'controller.device-binding.save.failure-preserves-replaced-product',
     () async {
       await database.db.customStatement('''
-      INSERT INTO device_bindings (device_id, device_name, is_active)
-      VALUES ('old-device', 'Old device', 1)
+      INSERT INTO device_bindings
+        (device_id, logical_device_id, profile_id, identity_status, device_name, is_active)
+      VALUES ('old-device', 'old-logical', 'omao.dual-motor.legacy-v1', 'resolved', 'Old device', 1)
     ''');
       await database.db.customStatement('''
       CREATE TRIGGER abort_blocked_device_binding
@@ -326,14 +517,17 @@ void main() {
         repository.saveDeviceBinding(
           DeviceBinding(
             deviceId: 'blocked-device',
+            logicalDeviceId: 'blocked-logical',
+            profileId: OmaoOneBleProfileConfiguration.profileId,
             deviceName: 'Blocked device',
             boundAt: DateTime(2026),
+            identityStatus: DeviceBindingIdentityStatus.resolved,
           ),
         ),
         throwsA(anything),
       );
 
-      final active = await repository.getActiveDeviceBinding();
+      final active = await repository.getDeviceBinding('old-logical');
       expect(active?.deviceId, 'old-device');
       expect(active?.isActive, isTrue);
     },
