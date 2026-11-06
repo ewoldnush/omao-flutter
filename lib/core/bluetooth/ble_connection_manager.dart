@@ -435,11 +435,9 @@ class BleConnectionManager
       case BleDeviceSessionState.failed:
       case BleDeviceSessionState.closed:
         // A Session can terminate itself after a link loss, without a caller
-        // first entering [_disconnectLocked]. Close the whole telemetry
-        // monitor on that path as well: Profile-session notifications belong
-        // to the monitor, not only to the legacy [_deviceInfoSubs] list.
-        // The helper clears both owners synchronously, so a later
-        // recovery/reset cannot cancel the same subscription twice.
+        // first entering [_disconnectLocked]. Close the monitor on that path
+        // as well: it owns current GATT notification subscriptions and clears
+        // any legacy Manager-owned subscriptions.
         unawaited(_closeTelemetryMonitor());
         _invalidateOwnedOutputTarget();
         _activeProfile = null;

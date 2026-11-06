@@ -5,6 +5,7 @@ import 'package:omao_app/features/controller/presentation/models/controller_prod
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/first_connection_screen.dart';
 import 'package:omao_app/features/controller/presentation/widgets/controller_page_background.dart';
+import 'package:omao_app/features/controller/presentation/widgets/controller_page_shell.dart';
 import 'package:omao_app/shared/widgets/omao_app_bar.dart';
 
 void main() {
@@ -170,6 +171,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.byType(ControllerPageShell), findsOneWidget);
     expect(find.byType(ControllerPageBackground), findsOneWidget);
     expect(find.byType(OmaoAppBar), findsOneWidget);
     expect(

@@ -1015,7 +1015,14 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.screen.product-update.preserves-current-product` | 当前停留在仍存在的产品页时，产品集合增加新型号后必须继续展示该产品，不能按旧索引或新增型号改变焦点。 | 同上 | ✅ | 同上 |
 | `controller.screen.connect-page.focuses-new-product` | 当前停留新增设备页且集合刷新出现新产品时，必须自动跳到该新产品页，新增设备页仍为最后一页。 | 同上 | ✅ | 同上 |
 | `controller.screen.connect-page.known-product.stays` | 当前停留新增设备页且重复连接已有产品型号时，不能新增产品页或改变当前新增设备页焦点。 | 同上 | ✅ | 同上 |
-| `controller.screen.connect-page.reuses-fixed-shell` | 使用默认新增设备内容时，滑到新增设备末页后必须出现连接内容根语义，且整页背景、固定 AppBar 与返回语义均只保留一份。 | 同上 | ✅ | 同上 |
+| `controller.screen.connect-page.reuses-fixed-shell` | 使用默认新增设备内容时，滑到新增设备末页后必须出现连接内容根语义；产品容器必须通过 `ControllerPageShell` 提供唯一的背景、固定 AppBar 与返回语义。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.composes-shared-chrome` | 页面外壳必须提供控制器背景、固定 AppBar、默认标题、稳定返回语义、内容 body 与状态栏样式；未提供 overlay 时不得创建额外覆盖内容。 | Widget + ProviderScope | ✅ | `test/features/controller/presentation/controller_page_shell_test.dart` |
+| `controller.page-shell.appearance.uses-current-controller-mode` | 外壳必须将当前全局外观模式注入控制器 AppearanceScope；暗色持久化状态 hydrate 后不得继续使用亮色 scope/token。 | Widget + Provider override | ✅ | 同上 |
+| `controller.page-shell.body.fills-content-region` | body 必须位于 AppBar 下方，并填满标题栏以下的可用宽度/高度，保证首次连接页和产品分页页拥有相同内容坐标系。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.customization.applies` | 调用方传入标题和返回语义标识时，外壳必须替换默认值且不得保留默认返回标识。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.back.forwards-provided-intent` | 调用方提供返回回调时，返回操作只能透传该回调。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.back.pops-current-route-by-default` | 未提供返回回调时，返回操作必须仅弹出当前路由，不影响前一页。 | Widget + Navigator | ✅ | 同上 |
+| `controller.page-shell.overlay.layers-above-body` | 提供 bodyOverlay 时，覆盖层必须与 body 同处内容区并绘制在 body 上方，供产品分页指示器等局部覆盖层使用。 | Widget + ProviderScope | ✅ | 同上 |
 | `controller.entry.routes-history-products-to-unified-container` | 控制器入口必须根据已连接产品历史而非活动绑定进入统一产品容器；乱序的 ONE/MIO 历史仍由容器以 ONE 为第一页展示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
 | `controller.entry.history-empty.shows-first-connection` | 当前账号没有产品连接历史时，入口必须展示首次连接页，不能创建完整控制器页面。 | 同上 | ✅ | 同上 |
 | `controller.entry.connect-page.injects-builder` | 有产品历史时入口必须显式注入新增设备内容 Builder；末页仍由容器提供稳定新增设备页面 Key。 | 同上 | ✅ | 同上 |
@@ -1023,9 +1030,10 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.entry.history-change.updates-product-pages` | 已展示入口收到产品历史更新后，必须将新集合传给完整控制器页面；单产品时已有产品页与新增设备页两个指示点，双产品更新后展示三个指示点。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-change.focuses-new-product` | 入口持续监听产品历史；用户停留新增设备页时，历史新增 MIO 后必须将更新传给容器并自动显示 MIO 页。 | 同上 | ✅ | 同上 |
 | `controller.entry.storage-epoch.hides-previous-products` | 存储 epoch 切换且新账号产品历史仍在读取时，入口必须隐藏旧账号的产品容器并显示加载态。 | 同上 | ✅ | 同上 |
-| `controller.first-connection.internal-app-bar-keeps-content-below-toolbar` | 无产品历史时，首次连接完整页面必须保留透明 AppBar、返回按钮和位于工具栏下方的连接内容。 | Widget | ✅ | `test/features/controller/presentation/first_connection_screen_test.dart` |
+| `controller.first-connection.internal-app-bar-keeps-content-below-toolbar` | 无产品历史时，首次连接完整页面必须通过 `ControllerPageShell` 提供透明 AppBar、返回按钮和位于工具栏下方的连接内容。 | Widget | ✅ | `test/features/controller/presentation/first_connection_screen_test.dart` |
 | `controller.connect-device.content-excludes-page-chrome` | 可复用新增设备内容只提供带 `controller.content.connect-device` 根语义的连接内容与稳定开始连接语义，不得创建 Scaffold 或 AppBar，以便嵌入控制器分页。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.initial-content.scrolls` | 新增设备初始内容在受限页面高度内必须提供独立滚动容器，不能因说明、连接按钮和购买入口同时存在而发生纵向溢出。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.initial-content.separates-connect-action` | 初始说明必须位于独立滚动视口，去连接按钮固定在视口外且不得与其重叠；说明区保留底部空隙，受限高度时允许滚动查看。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.start-begins-scan-and-shows-search` | 点击可复用连接内容的开始连接入口必须调用连接流扫描，并切换到搜索中内容。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.candidate-selection-forwards-candidate` | 搜索到多个候选设备时，用户点击某一设备的连接入口必须将同一个候选交给连接流，不能按列表位置或名称重新构造。 | 同上 | ✅ | 同上 |
 | `controller.first-connection.back-stops-active-scan` | 首次连接完整页面返回时，若扫描仍在进行，必须先停止扫描再执行返回意图。 | 同上 | ✅ | 同上 |
