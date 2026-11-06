@@ -317,6 +317,15 @@
 | `core.bluetooth.arbitrator.lease.rejects-late-session-output` | Router 将同一逻辑设备替换为新 `connectionSessionId` 后，旧 Lease 的迟到输出必须被拒绝，既不得写到旧连接，也不得误写到新连接 | Service + replacement Router targets | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `core.bluetooth.arbitrator.lease.release-after-session-replacement-preserves-new-session` | 旧 Lease 在 Session 替换后释放时只能尝试旧 target 的安全停止；新 Session 不得收到错误停止，且随后可正常取得新 Lease 并输出 | Service + replacement Router targets | ✅ | 同上 |
 
+#### 3.1.17 Telemetry 解码 `BleDeviceReadDecoder`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.bluetooth.telemetry.decoder.decodes-registered-values` | 已注册的 serial number、battery level 等语义 role 必须解码为中立 telemetry 值，不向调用方暴露 UUID 或原始 GATT 特征 | Domain / pure decoder | ✅ | `test/core/bluetooth/ble_device_read_decoder_test.dart` |
+| `core.bluetooth.telemetry.decoder.ignores-unregistered-role` | 工厂码等未注册 role 必须返回未处理结果，不能作为协议错误或遥测事件发布 | 同上 | ✅ | 同上 |
+| `core.bluetooth.telemetry.decoder.rejects-invalid-length-and-range` | 已注册的单字节 telemetry 在空值、多字节或电量超出 0–100 时，必须返回带 role 和原因的结构化 decode failure | 同上 | ✅ | 同上 |
+| `core.bluetooth.telemetry.decoder.rejects-invalid-utf8` | 已注册的文本 telemetry 遇到非法 UTF-8 时，必须返回结构化 decode failure，不能以替换字符伪造设备资料 | 同上 | ✅ | 同上 |
+
 ### 3.2 流程集成测试
 
 #### 3.2.1 候选 → 会话 → 输出

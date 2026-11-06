@@ -14,7 +14,9 @@ import 'ble_device_discovery_service.dart';
 import 'ble_device_session.dart';
 import 'ble_device_output_encoder.dart';
 import 'ble_device_output_router.dart';
+import 'ble_device_read_decoder.dart';
 import 'ble_gatt_session.dart';
+import 'ble_device_telemetry_monitor.dart';
 import 'ble_platform_adapter.dart';
 import 'ble_scanner.dart';
 import 'ble_signal_transport.dart';
@@ -175,6 +177,8 @@ class BleConnectionManager
 
   final List<StreamSubscription<List<int>>> _deviceInfoSubs =
       <StreamSubscription<List<int>>>[];
+  BleDeviceTelemetryMonitor? _telemetryMonitor;
+  StreamSubscription<BleTelemetryDecodeResult>? _telemetryMonitorSub;
 
   final GattCommandQueue _gattQueue = GattCommandQueue();
   Future<void> _supervisorTail = Future<void>.value();
@@ -593,59 +597,29 @@ class BleConnectionManager
     BleDeviceSession session,
     BleDeviceProfile profile,
   ) async {
-    final gatt = session.gattSession;
-    if (gatt == null) return;
-    await _cancelDeviceInfoSubs();
-    const roles = <BleCharacteristicRole>[
-      BleCharacteristicRole.serialNumber,
-      BleCharacteristicRole.batteryLevel,
-      BleCharacteristicRole.deviceName,
-      BleCharacteristicRole.currentGear,
-      BleCharacteristicRole.vibrationType,
-      BleCharacteristicRole.remainingTime,
-      BleCharacteristicRole.controlSource,
-    ];
-    for (final role in roles) {
-      final definition = profile.configuration.characteristicFor(role);
-      final serviceUuid = definition?.serviceUuid;
-      if (definition == null || serviceUuid == null) continue;
-      final ref = BleGattCharacteristicRef(
-        serviceUuid: serviceUuid,
-        characteristicUuid: definition.characteristicUuid,
-      );
-      if (definition.supports(BleGattAccess.read)) {
-        try {
-          _handleTelemetryValue(role, await gatt.read(ref));
-        } catch (error) {
-          AppLogger().warning(
-            '$_tag: session telemetry read $role failed: $error',
-          );
-        }
-      }
-      if (definition.supports(BleGattAccess.notify)) {
-        try {
-          final subscription = gatt
-              .subscribe(ref)
-              .listen(
-                (value) {
-                  if (identical(session, _deviceSession)) {
-                    _handleTelemetryValue(role, value);
-                  }
-                },
-                onError: (Object error, StackTrace stackTrace) {
-                  AppLogger().warning(
-                    '$_tag: session telemetry notification $role failed: $error',
-                  );
-                },
-              );
-          _deviceInfoSubs.add(subscription);
-        } catch (error) {
-          AppLogger().warning(
-            '$_tag: session telemetry subscribe $role failed: $error',
-          );
-        }
-      }
+    await _closeTelemetryMonitor();
+    final monitor = BleDeviceTelemetryMonitor();
+    _telemetryMonitor = monitor;
+    _telemetryMonitorSub = monitor.events.listen(_handleTelemetryEvent);
+    await monitor.start(session);
+  }
+
+  void _handleTelemetryEvent(BleTelemetryDecodeResult event) {
+    if (event case BleTelemetryDecodeFailure(:final role, :final reason)) {
+      AppLogger().warning('$_tag: telemetry decode $role failed: $reason');
+      return;
     }
+    final value = event as BleTelemetryValue;
+    if (value.role == BleCharacteristicRole.serialNumber) {
+      _deviceSerialNumber = value.value as String;
+      return;
+    }
+    _handleCharacteristicValue(value.role, switch (value.value) {
+      List<int> bytes => bytes,
+      int byte => <int>[byte],
+      String text => text.codeUnits,
+      _ => const <int>[],
+    });
   }
 
   void _handleTelemetryValue(BleCharacteristicRole role, List<int> value) {
@@ -699,7 +673,7 @@ class BleConnectionManager
     // Notification cancellation disables CCCD at the platform layer. It must
     // happen while the GATT link is still valid; cancelling after session.close
     // can call setNotifyValue(false) on an already disconnected device.
-    await _cancelDeviceInfoSubs();
+    await _closeTelemetryMonitor();
     final session = _deviceSession;
     if (session != null) {
       _deviceSession = null;
@@ -838,7 +812,7 @@ class BleConnectionManager
     _deviceSession = null;
     await _deviceSessionSub?.cancel();
     _deviceSessionSub = null;
-    await _cancelDeviceInfoSubs();
+    await _closeTelemetryMonitor();
     if (session != null) await session.close();
     if (_ownsOutputRouter) await _outputRouter.dispose();
     await _connectionStateController.close();
@@ -863,6 +837,14 @@ class BleConnectionManager
         );
       }
     }
+  }
+
+  Future<void> _closeTelemetryMonitor() async {
+    await _telemetryMonitorSub?.cancel();
+    _telemetryMonitorSub = null;
+    await _telemetryMonitor?.close();
+    _telemetryMonitor = null;
+    await _cancelDeviceInfoSubs();
   }
 
   void _handleCharacteristicValue(BleCharacteristicRole role, List<int> value) {
