@@ -1,0 +1,6 @@
+# 镜像只接收工具链脚本；源码由运行入口单独打包。
+**
+!docker/
+!docker/Dockerfile
+!docker/test-entrypoint.sh
+!docker/runtime_config.py
