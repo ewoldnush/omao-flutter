@@ -4,3 +4,8 @@ ios/Unity/UnityFramework.framework/UnityFramework filter=lfs diff=lfs merge=lfs 
 ios/Unity/UnityFramework.framework/*.dylib filter=lfs diff=lfs merge=lfs -text
 ios/Unity/Data/** filter=lfs diff=lfs merge=lfs -text
 android/unityLibrary/unityLibrary-release-1.1.0_0.0.1_2606101-1.aar filter=lfs diff=lfs merge=lfs -text
+
+# Docker 入口需要在 Linux / WSL 中保持 LF。
+docker/*.sh text eol=lf
+scripts/docker_dev.sh text eol=lf
+scripts/docker_test_color.awk text eol=lf
