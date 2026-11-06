@@ -434,6 +434,12 @@ class BleConnectionManager
         return;
       case BleDeviceSessionState.failed:
       case BleDeviceSessionState.closed:
+        // A Session can terminate itself after a link loss, without a caller
+        // first entering [_disconnectLocked]. Clear Manager-owned telemetry
+        // subscriptions on that path as well. The helper clears its list
+        // synchronously, so a subsequent recovery/reset cannot cancel the
+        // same subscription twice.
+        unawaited(_cancelDeviceInfoSubs());
         _invalidateOwnedOutputTarget();
         _activeProfile = null;
         _currentDevice = null;

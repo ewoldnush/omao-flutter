@@ -24,7 +24,7 @@ import '../../application/services/controller_configuration_reset_coordinator.da
 import '../../application/services/controller_sync_presentation_gate.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
-import '../../../resonance/application/providers/signal_providers.dart';
+import '../../../device/application/control/device_control_providers.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
 import '../../domain/models/controller_preset_candidates.dart';

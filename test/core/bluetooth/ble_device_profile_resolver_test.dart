@@ -5,6 +5,7 @@ import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile_resolver.dart';
 import 'package:omao_app/core/bluetooth/ble_gatt_characteristic_key.dart';
 import 'package:omao_app/core/bluetooth/ble_gatt_facts.dart';
+import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 
@@ -241,6 +242,47 @@ void main() {
         [profile],
       );
     });
+
+    test(
+      'advertisement.omao-one-requires-exact-name-but-not-manufacturer-or-advertised-services',
+      () {
+        final profile = LegacyDualMotorBleDeviceProfile();
+        final resolver = BleDeviceProfileResolver(<BleDeviceProfile>[profile]);
+
+        List<BleDeviceProfile> candidates({
+          required String name,
+          Map<int, List<int>> manufacturerData = const <int, List<int>>{},
+          Iterable<String> serviceUuids = const <String>[],
+        }) => resolver.matchAdvertisement(
+          BleDeviceProfileResolutionInput(
+            name: name,
+            manufacturerData: manufacturerData,
+            serviceUuids: serviceUuids,
+          ),
+        );
+
+        expect(candidates(name: 'OMAO-ONE'), <BleDeviceProfile>[profile]);
+        expect(candidates(name: 'OMAO-ONE-TEST'), isEmpty);
+        expect(candidates(name: ''), isEmpty);
+
+        // OMAO-ONE declares no manufacturer constraint, and advertisements do
+        // not need to contain the complete GATT service table. Those facts are
+        // preserved for later Profile-session confirmation instead.
+        expect(
+          candidates(
+            name: 'OMAO-ONE',
+            manufacturerData: const <int, List<int>>{
+              999: <int>[0xDE, 0xAD],
+            },
+          ),
+          <BleDeviceProfile>[profile],
+        );
+        expect(
+          candidates(name: 'OMAO-ONE', serviceUuids: const <String>[]),
+          <BleDeviceProfile>[profile],
+        );
+      },
+    );
 
     test('gatt-validation.rejects-missing-required-structure', () {
       final profile = _profileForGatt();

@@ -52,6 +52,34 @@ void main() {
       );
     });
 
+    test('forwards-profile-evidence-unfiltered', () async {
+      final adapter = _FakeBlePlatformAdapter();
+      final scanner = BleScanner(platform: adapter);
+      final advertisements =
+          scanner.scan(const BleScanRequest()).take(1).toList();
+
+      await adapter.startScanStarted.future;
+      adapter.emitResults(<ScanResult>[
+        _scanResult(
+          id: 'unfiltered-device',
+          name: 'OMAO-ONE-TEST',
+          rssi: -55,
+          manufacturerData: const <int, List<int>>{
+            999: <int>[0xDE, 0xAD],
+          },
+          serviceUuids: const <Guid>[],
+          serviceData: const <Guid, List<int>>{},
+        ),
+      ]);
+
+      final advertisement = (await advertisements).single;
+      expect(advertisement.name, 'OMAO-ONE-TEST');
+      expect(advertisement.serviceUuids, isEmpty);
+      expect(advertisement.manufacturerData, {
+        999: <int>[0xDE, 0xAD],
+      });
+    });
+
     test('rejects-unsupported-or-disabled-adapter-before-starting', () async {
       final unsupported = _FakeBlePlatformAdapter(isSupported: false);
       final disabled = _FakeBlePlatformAdapter(

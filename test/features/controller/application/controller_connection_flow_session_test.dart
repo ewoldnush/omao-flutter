@@ -30,6 +30,7 @@ import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configurat
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';

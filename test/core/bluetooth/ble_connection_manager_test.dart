@@ -219,6 +219,112 @@ void main() {
   );
 
   test(
+    'core.bluetooth.connection.profile-session.nonrecovering-link-loss-cancels-telemetry-and-ignores-late-notifications',
+    () async {
+      final fixture = _fixture(withTelemetry: true);
+      addTearDown(fixture.manager.dispose);
+      final telemetry = <Map<String, dynamic>>[];
+      final subscription = fixture.manager.deviceInfoStream.listen(
+        telemetry.add,
+      );
+      addTearDown(subscription.cancel);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+      fixture.device.loseLink();
+
+      await _waitFor(
+        () => fixture.telemetryCharacteristic!.notificationCancels == 1,
+      );
+      expect(fixture.manager.connectionState, BleConnectionState.disconnected);
+      expect(fixture.telemetryCharacteristic!.notify, <bool>[true]);
+
+      fixture.telemetryCharacteristic!.emit(<int>[77]);
+      await Future<void>.delayed(Duration.zero);
+      expect(telemetry, isEmpty);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.candidate-replacement-cancels-old-telemetry-before-subscribing-new-session',
+    () async {
+      final fixture = _fixture(withTelemetry: true);
+      addTearDown(fixture.manager.dispose);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+
+      expect(fixture.telemetryCharacteristic!.notificationCancels, 1);
+      expect(
+        fixture.events,
+        containsAllInOrder(<String>[
+          'telemetryNotify:true',
+          'telemetryNotify:false',
+          'disconnect',
+          'telemetryNotify:true',
+        ]),
+      );
+      expect(fixture.manager.connectionSessionId, 2);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.profile-session.link-loss-cancels-old-telemetry-before-recovery-and-new-session-only-receives-new-notifications',
+    () async {
+      final fixture = _fixture(withTelemetry: true);
+      addTearDown(fixture.manager.dispose);
+      final telemetry = <Map<String, dynamic>>[];
+      final telemetrySubscription = fixture.manager.deviceInfoStream.listen(
+        telemetry.add,
+      );
+      addTearDown(telemetrySubscription.cancel);
+      final recovered = Completer<void>();
+      var readyCount = 0;
+      final stateSubscription = fixture.manager.connectionStateStream.listen((
+        state,
+      ) {
+        if (state == BleConnectionState.ready && ++readyCount == 2) {
+          recovered.complete();
+        }
+      });
+      addTearDown(stateSubscription.cancel);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(
+          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+        ),
+      );
+      fixture.device.blockNextConnect();
+      fixture.device.loseLink();
+
+      await fixture.device.blockedConnectStarted;
+      await _waitFor(
+        () => fixture.telemetryCharacteristic!.notificationCancels == 1,
+      );
+      fixture.telemetryCharacteristic!.emit(<int>[77]);
+      await Future<void>.delayed(Duration.zero);
+      expect(telemetry, isEmpty);
+
+      fixture.device.releaseBlockedConnect();
+      await recovered.future.timeout(const Duration(seconds: 2));
+      fixture.telemetryCharacteristic!.emit(<int>[88]);
+      await _waitFor(
+        () => telemetry.any((value) => value['batteryLevel'] == 88),
+      );
+      expect(fixture.telemetryCharacteristic!.notificationCancels, 1);
+    },
+  );
+
+  test(
     'core.bluetooth.connection.profile-session.link-loss-recovers-active-request',
     () async {
       final fixture = _fixture();
@@ -974,20 +1080,27 @@ class _Characteristic implements BlePlatformCharacteristic {
     List<List<int>> readValues = const <List<int>>[],
     Set<int> readErrorNumbers = const <int>{},
   }) : _readValues = readValues.map(List<int>.from).toList(),
-       _readErrorNumbers = Set<int>.from(readErrorNumbers);
+       _readErrorNumbers = Set<int>.from(readErrorNumbers) {
+    _notifications = StreamController<List<int>>.broadcast(
+      onCancel: () => notificationCancels++,
+    );
+  }
   @override
   final String uuid;
   final writes = <List<int>>[];
   final notify = <bool>[];
-  final _notifications = StreamController<List<int>>.broadcast();
+  late final StreamController<List<int>> _notifications;
   final void Function(bool enabled)? onNotify;
   final List<List<int>> _readValues;
   final Set<int> _readErrorNumbers;
+  var notificationCancels = 0;
   var _readIndex = 0;
   @override
   final BlePlatformCharacteristicProperties properties;
   @override
   Stream<List<int>> get lastValueStream => _notifications.stream;
+
+  void emit(List<int> value) => _notifications.add(List<int>.from(value));
   @override
   Future<List<int>> read() async {
     final readNumber = ++_readIndex;
@@ -1012,4 +1125,12 @@ class _Characteristic implements BlePlatformCharacteristic {
   Future<void> write(List<int> value, {required bool withoutResponse}) async {
     writes.add(List<int>.from(value));
   }
+}
+
+Future<void> _waitFor(bool Function() condition) async {
+  for (var attempt = 0; attempt < 20; attempt++) {
+    if (condition()) return;
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(condition(), isTrue, reason: 'condition did not become true');
 }

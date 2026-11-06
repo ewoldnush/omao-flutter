@@ -8,9 +8,9 @@ import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
-import 'package:omao_app/features/resonance/application/services/device_signal_control_registry.dart';
-import 'package:omao_app/features/resonance/application/services/signal_arbitration_policy.dart';
-import 'package:omao_app/features/resonance/application/services/signal_control_coordinator.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/signal_arbitration_policy.dart';
+import 'package:omao_app/features/device/application/control/signal_control_coordinator.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 
 void main() {

@@ -30,6 +30,7 @@ import 'package:omao_app/features/resonance/application/providers/player_provide
 import 'package:omao_app/features/resonance/application/models/resonance_motor.dart';
 import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
+import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_device_panel.dart';

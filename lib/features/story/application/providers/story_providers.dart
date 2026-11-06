@@ -19,7 +19,7 @@ import '../../../../core/platform/unity_bridge.dart';
 import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
-import '../../../resonance/application/providers/signal_providers.dart';
+import '../../../device/application/control/device_control_providers.dart';
 import '../services/story_bridge_service.dart';
 import '../services/story_control_lease_coordinator.dart';
 
