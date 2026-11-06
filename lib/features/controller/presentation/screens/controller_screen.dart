@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
@@ -93,33 +94,40 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
     return AppearanceScope.controller(
       mode: appearanceMode,
       tokens: tokens,
-      child: Scaffold(
-        extendBodyBehindAppBar: true,
-        body: Stack(
-          children: [
-            const ControllerPageBackground(),
-            SafeArea(
-              child: Column(
-                children: [
-                  OmaoAppBar(
-                    primary: false,
-                    title: widget.title,
-                    backStyle: OmaoBackStyle.white,
-                    foregroundColor: Colors.white,
-                    titleTextStyle: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w500,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light.copyWith(
+          statusBarColor: Colors.transparent,
+          systemStatusBarContrastEnforced: false,
+        ),
+        child: Scaffold(
+          extendBodyBehindAppBar: true,
+          body: Stack(
+            children: [
+              const ControllerPageBackground(),
+              SafeArea(
+                child: Column(
+                  children: [
+                    OmaoAppBar(
+                      primary: false,
+                      title: widget.title,
+                      backStyle: OmaoBackStyle.white,
+                      foregroundColor: Colors.white,
+                      titleTextStyle: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      onBack:
+                          widget.onBack ??
+                          () => Navigator.of(context).maybePop(),
+                      semanticsIdentifier: widget.backSemanticsIdentifier,
                     ),
-                    onBack:
-                        widget.onBack ?? () => Navigator.of(context).maybePop(),
-                    semanticsIdentifier: widget.backSemanticsIdentifier,
-                  ),
-                  Expanded(child: _buildPageView()),
-                ],
+                    Expanded(child: _buildPageView()),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
