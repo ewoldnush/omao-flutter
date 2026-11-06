@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../../resonance/domain/models/player_state.dart';
+import 'device_control_domain.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
 
@@ -87,8 +88,17 @@ class DeviceControlState {
 /// introduced.
 class DeviceSignalControlRegistry {
   final Map<String, _DeviceControlSlot> _slots = {};
+  final Map<String, DeviceControlDomain> _domains = {};
   final Map<BleSignalArbitrator, String> _arbitratorOwners = {};
   final Map<SignalControlCoordinator, String> _coordinatorOwners = {};
+  final _domainRegisteredController =
+      StreamController<DeviceControlDomain>.broadcast();
+
+  /// Published after an exact target's production domain has replaced any
+  /// compatibility slot. UI adapters use it to attach target-local producers
+  /// without polling or inferring readiness from a connection projection.
+  Stream<DeviceControlDomain> get domainRegistered =>
+      _domainRegisteredController.stream;
 
   void register({
     required DeviceSignalControlTarget target,
@@ -134,6 +144,36 @@ class DeviceSignalControlRegistry {
     slot.start();
   }
 
+  /// Registers an owned, per-target runtime domain.
+  ///
+  /// This is the production entry point: it makes the Registry responsible for
+  /// disposing the exact arbitrator and producers when that Session ends.
+  /// The lower-level [register] remains available for focused unit fixtures.
+  void registerDomain({
+    required DeviceControlDomain domain,
+    required bool Function() isSessionOutputEnabled,
+    required bool Function() isDeviceReady,
+  }) {
+    final previous = _domains.remove(domain.target.key);
+    if (previous != null && !identical(previous, domain)) {
+      previous.dispose();
+    }
+    _domains[domain.target.key] = domain;
+    register(
+      target: domain.target,
+      coordinator: domain.coordinator,
+      arbitrator: domain.arbitrator,
+      isSessionOutputEnabled: isSessionOutputEnabled,
+      isDeviceReady: isDeviceReady,
+    );
+    if (!_domainRegisteredController.isClosed) {
+      _domainRegisteredController.add(domain);
+    }
+  }
+
+  DeviceControlDomain? domainOf(DeviceSignalControlTarget target) =>
+      _domains[target.key];
+
   Future<SignalControlResult> handle(
     DeviceSignalControlTarget target,
     SignalControlIntent intent,
@@ -176,6 +216,7 @@ class DeviceSignalControlRegistry {
       _unbindCoordinatorTarget(slot);
     }
     slot?.dispose();
+    _domains.remove(target.key)?.dispose();
   }
 
   void dispose() {
@@ -184,8 +225,13 @@ class DeviceSignalControlRegistry {
       slot.dispose();
     }
     _slots.clear();
+    for (final domain in _domains.values) {
+      domain.dispose();
+    }
+    _domains.clear();
     _arbitratorOwners.clear();
     _coordinatorOwners.clear();
+    _domainRegisteredController.close();
   }
 
   void _assertIndependentDomain({

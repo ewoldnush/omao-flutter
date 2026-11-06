@@ -20,6 +20,7 @@ import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../device/application/control/device_control_providers.dart';
+import '../../../device/application/control/device_signal_control_registry.dart';
 import '../services/story_bridge_service.dart';
 import '../services/story_control_lease_coordinator.dart';
 
@@ -74,7 +75,8 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final unityBridge = ref.watch(unityBridgeProvider);
   final storyRepository = ref.watch(storyRepositoryProvider);
   final signalArbitrator = ref.watch(bleSignalArbitratorProvider);
-  final outputLeaseBinding = ref.read(storyOutputLeaseBindingProvider);
+  final fallbackOutputLeaseBinding = ref.read(storyOutputLeaseBindingProvider);
+  final controlRegistry = ref.watch(deviceSignalControlRegistryProvider);
   final connectionRegistry = ref.watch(bleConnectionRegistryProvider);
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
@@ -86,6 +88,45 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final playerStateNotifier = ref.read(playerStateNotifierProvider.notifier);
 
   late final StoryBridgeService service;
+  late final void Function(BleOutputLease? lease) bindOutputLease;
+  StoryOutputLeaseBinding? attachedOutputLeaseBinding;
+  var selectedControlConnection = ref.read(
+    activeSignalDeviceConnectionProvider,
+  );
+
+  BleSignalArbitrator arbitratorForTarget(DeviceSignalControlTarget? target) =>
+      target == null
+          ? signalArbitrator
+          : controlRegistry.domainOf(target)?.arbitrator ?? signalArbitrator;
+
+  BleSignalArbitrator arbitratorForLease(BleOutputLease lease) =>
+      arbitratorForTarget(
+        DeviceSignalControlTarget(
+          logicalDeviceId: lease.logicalDeviceId,
+          connectionSessionId: lease.connectionSessionId,
+        ),
+      );
+
+  void syncSelectedStoryBinding() {
+    final connection = selectedControlConnection;
+    final target =
+        connection == null
+            ? null
+            : DeviceSignalControlTarget(
+              logicalDeviceId: connection.logicalDeviceId,
+              connectionSessionId: connection.connectionSessionId,
+            );
+    final next =
+        target == null
+            ? fallbackOutputLeaseBinding
+            : controlRegistry.domainOf(target)?.storyLeaseBinding ??
+                fallbackOutputLeaseBinding;
+    if (identical(attachedOutputLeaseBinding, next)) return;
+    final previous = attachedOutputLeaseBinding;
+    if (previous != null) previous.detach(bindOutputLease);
+    attachedOutputLeaseBinding = next;
+    next.attach(bindOutputLease);
+  }
 
   BleManagedConnection? currentReadyConnection() {
     for (final connection in connectionRegistry.connectionsSnapshot) {
@@ -214,6 +255,22 @@ StoryBridgeService storyBridgeService(Ref ref) {
     initUnityEngine: nativeBridge.initUnityEngine,
     storyRepository: storyRepository,
     signalArbitrator: signalArbitrator,
+    prepareStoryOutput: () {
+      final connection = selectedControlConnection;
+      final target =
+          connection == null
+              ? null
+              : DeviceSignalControlTarget(
+                logicalDeviceId: connection.logicalDeviceId,
+                connectionSessionId: connection.connectionSessionId,
+              );
+      arbitratorForTarget(target).prepareForStorySession();
+    },
+    submitStoryOutput: (lease, signal) {
+      arbitratorForLease(
+        lease,
+      ).submit(lease, signal, logicalDeviceId: lease.logicalDeviceId);
+    },
     pauseResonancePlayback: () async {
       if (!playerStateNotifier.isPlaying) return;
       await playerStateNotifier.pause();
@@ -233,8 +290,19 @@ StoryBridgeService storyBridgeService(Ref ref) {
     // Keeping this service passive prevents duplicate progress publishes.
     listenToUnityMessages: false,
   );
-  final bindOutputLease = service.bindOutputLease;
-  outputLeaseBinding.attach(bindOutputLease);
+  bindOutputLease = service.bindOutputLease;
+  syncSelectedStoryBinding();
+  ref.listen(activeSignalDeviceConnectionProvider, (_, next) {
+    selectedControlConnection = next;
+    syncSelectedStoryBinding();
+  });
+  final domainSubscription = controlRegistry.domainRegistered.listen((domain) {
+    final selected = selectedControlConnection;
+    if (selected?.logicalDeviceId == domain.target.logicalDeviceId &&
+        selected?.connectionSessionId == domain.target.connectionSessionId) {
+      syncSelectedStoryBinding();
+    }
+  });
 
   Future<void> syncBluetoothState(BleManagedConnection? connection) {
     final state = connection?.state ?? BleConnectionState.disconnected;
@@ -272,7 +340,8 @@ StoryBridgeService storyBridgeService(Ref ref) {
 
   ref.onDispose(() {
     bluetoothConnectionSub.cancel();
-    outputLeaseBinding.detach(bindOutputLease);
+    unawaited(domainSubscription.cancel());
+    attachedOutputLeaseBinding?.detach(bindOutputLease);
     // A storage-driven provider rebuild may already have attached the lease to
     // its replacement service. Do not let this stale instance submit an idle
     // frame while disposing.

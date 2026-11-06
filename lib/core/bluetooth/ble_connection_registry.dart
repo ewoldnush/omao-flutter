@@ -163,6 +163,33 @@ abstract interface class BleRegistryDeviceConnectionManager {
 typedef BleRegistryManagerFactory =
     BleRegistryDeviceConnectionManager Function();
 
+/// A Core-only fact about the exact Router target owned by one Registry Entry.
+///
+/// It deliberately contains no business lease, producer, or UI state. Feature
+/// code consumes this stream to create and invalidate its own control domain.
+sealed class BleOutputTargetLifecycleEvent {
+  const BleOutputTargetLifecycleEvent(this.target);
+
+  final BleDeviceOutputTarget target;
+}
+
+final class BleOutputTargetReady extends BleOutputTargetLifecycleEvent {
+  const BleOutputTargetReady(super.target);
+}
+
+enum BleOutputTargetInvalidationReason {
+  disconnected,
+  degraded,
+  replaced,
+  terminated,
+}
+
+final class BleOutputTargetInvalidated extends BleOutputTargetLifecycleEvent {
+  const BleOutputTargetInvalidated(super.target, this.reason);
+
+  final BleOutputTargetInvalidationReason reason;
+}
+
 /// Context required to record a Registry-owned connection without reaching
 /// into a per-device Manager. Identity and telemetry remain on the enclosing
 /// [BleManagedConnection].
@@ -274,6 +301,8 @@ class BleConnectionRegistry {
       StreamController<List<BleManagedConnection>>.broadcast();
   final _discoveryController =
       StreamController<List<BleDeviceCandidate>>.broadcast();
+  final _outputTargetLifecycleController =
+      StreamController<BleOutputTargetLifecycleEvent>.broadcast();
 
   StreamSubscription<List<BleDiscoveredDevice>>? _discoverySub;
   BleScanRequest? _activeScanRequest;
@@ -511,6 +540,7 @@ class BleConnectionRegistry {
       _entries[identity.logicalDeviceId] = entry;
       _pending.remove(operation.id);
       _bindProfileSlot(profile.id, operation.id, identity.logicalDeviceId);
+      _publishOutputTargetLifecycle(BleOutputTargetReady(target));
       _publishConnections();
       return BleConnectionSucceeded(
         candidate: candidate,
@@ -650,6 +680,25 @@ class BleConnectionRegistry {
   /// [watchConnections] so telemetry and lifecycle updates are observed.
   List<BleManagedConnection> get connectionsSnapshot => _connectionSnapshot();
 
+  /// Ordered facts published only after Router registration/invalidation has
+  /// completed for an exact target.
+  Stream<BleOutputTargetLifecycleEvent> get outputTargetLifecycle =>
+      _outputTargetLifecycleController.stream;
+
+  /// Exact targets that are currently ready in the Router.
+  ///
+  /// This is intentionally a snapshot rather than a replaying event stream.
+  /// Consumers that own long-lived lifecycle state must first subscribe to
+  /// [outputTargetLifecycle] and then reconcile this snapshot, so a target
+  /// which became ready before their subscription is not silently omitted.
+  List<BleDeviceOutputTarget> get outputTargetsSnapshot =>
+      List<BleDeviceOutputTarget>.unmodifiable(
+        _entries.values
+            .where((entry) => entry.state == BleConnectionState.ready)
+            .map((entry) => entry.target)
+            .whereType<BleDeviceOutputTarget>(),
+      );
+
   Stream<List<BleManagedConnection>> watchConnections() async* {
     _ensureNotDisposed();
     yield _connectionSnapshot();
@@ -667,7 +716,10 @@ class BleConnectionRegistry {
     // jump from ready to absent and left connection UIs without a reliable
     // `disconnecting` state.
     entry.state = BleConnectionState.disconnecting;
-    await _invalidateEntryOutput(entry);
+    await _invalidateEntryOutput(
+      entry,
+      reason: BleOutputTargetInvalidationReason.terminated,
+    );
     _publishConnections();
     try {
       await entry.manager.requestDisconnect(reason: reason);
@@ -706,6 +758,7 @@ class BleConnectionRegistry {
     if (_ownsOutputRouter) await _outputRouter.dispose();
     await _connectionsController.close();
     await _discoveryController.close();
+    await _outputTargetLifecycleController.close();
   }
 
   Future<void> _handleManagerState(
@@ -723,7 +776,10 @@ class BleConnectionRegistry {
       }
       final sessionId = entry.manager.connectionSessionId;
       if (entry.target?.connectionSessionId != sessionId) {
-        await _invalidateEntryOutput(entry);
+        await _invalidateEntryOutput(
+          entry,
+          reason: BleOutputTargetInvalidationReason.replaced,
+        );
         final target = BleDeviceOutputTarget(
           logicalDeviceId: entry.logicalDeviceId,
           connectionSessionId: sessionId,
@@ -735,6 +791,7 @@ class BleConnectionRegistry {
             transport: entry.manager.outputTransport,
           );
           entry.target = target;
+          _publishOutputTargetLifecycle(BleOutputTargetReady(target));
           entry.profileId = profile.id;
           _setProfileSlotState(
             profile.id,
@@ -750,7 +807,13 @@ class BleConnectionRegistry {
     } else if (state == BleConnectionState.disconnected ||
         state == BleConnectionState.degraded ||
         state == BleConnectionState.reconnecting) {
-      await _invalidateEntryOutput(entry);
+      await _invalidateEntryOutput(
+        entry,
+        reason:
+            state == BleConnectionState.degraded
+                ? BleOutputTargetInvalidationReason.degraded
+                : BleOutputTargetInvalidationReason.disconnected,
+      );
       _setProfileSlotState(
         entry.profileId,
         entry.logicalDeviceId,
@@ -769,10 +832,22 @@ class BleConnectionRegistry {
     _publishConnections();
   }
 
-  Future<void> _invalidateEntryOutput(_ManagedEntry entry) async {
+  Future<void> _invalidateEntryOutput(
+    _ManagedEntry entry, {
+    BleOutputTargetInvalidationReason reason =
+        BleOutputTargetInvalidationReason.terminated,
+  }) async {
     final target = entry.target;
     entry.target = null;
-    if (target != null) await _outputRouter.invalidate(target);
+    if (target == null) return;
+    await _outputRouter.invalidate(target);
+    _publishOutputTargetLifecycle(BleOutputTargetInvalidated(target, reason));
+  }
+
+  void _publishOutputTargetLifecycle(BleOutputTargetLifecycleEvent event) {
+    if (!_outputTargetLifecycleController.isClosed) {
+      _outputTargetLifecycleController.add(event);
+    }
   }
 
   void _handleManagerTelemetry(

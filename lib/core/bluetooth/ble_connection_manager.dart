@@ -435,11 +435,12 @@ class BleConnectionManager
       case BleDeviceSessionState.failed:
       case BleDeviceSessionState.closed:
         // A Session can terminate itself after a link loss, without a caller
-        // first entering [_disconnectLocked]. Clear Manager-owned telemetry
-        // subscriptions on that path as well. The helper clears its list
-        // synchronously, so a subsequent recovery/reset cannot cancel the
-        // same subscription twice.
-        unawaited(_cancelDeviceInfoSubs());
+        // first entering [_disconnectLocked]. Close the whole telemetry
+        // monitor on that path as well: Profile-session notifications belong
+        // to the monitor, not only to the legacy [_deviceInfoSubs] list.
+        // The helper clears both owners synchronously, so a later
+        // recovery/reset cannot cancel the same subscription twice.
+        unawaited(_closeTelemetryMonitor());
         _invalidateOwnedOutputTarget();
         _activeProfile = null;
         _currentDevice = null;
@@ -626,16 +627,6 @@ class BleConnectionManager
       String text => text.codeUnits,
       _ => const <int>[],
     });
-  }
-
-  void _handleTelemetryValue(BleCharacteristicRole role, List<int> value) {
-    if (role == BleCharacteristicRole.serialNumber) {
-      if (value.isNotEmpty) {
-        _deviceSerialNumber = String.fromCharCodes(value).trim();
-      }
-      return;
-    }
-    _handleCharacteristicValue(role, value);
   }
 
   @override

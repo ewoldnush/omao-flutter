@@ -30,6 +30,7 @@ import 'package:omao_app/features/resonance/application/providers/player_provide
 import 'package:omao_app/features/resonance/application/providers/resonance_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
+import 'package:omao_app/features/device/application/control/device_control_domain.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart';
@@ -197,6 +198,47 @@ void main() {
       await harness.mode.setMode(SignalMode.preset);
       expect(registry.stateOf(target)!.effectiveMode, SignalMode.preset);
       expect(registry.stateOf(target)!.status, DeviceControlStatus.granted);
+    },
+  );
+
+  test(
+    'signal.mode.selected-domain-mirrors-direct-controller-ui-changes',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      final registry = harness.container.read(
+        deviceSignalControlRegistryProvider,
+      );
+      final domain = DeviceControlDomain(
+        target: target,
+        router: harness.container.read(bleDeviceOutputRouterProvider),
+        getPlaybackPosition: () => Duration.zero,
+      )..activateSessionOutput(sessionGeneration: 1);
+      registry.registerDomain(
+        domain: domain,
+        isSessionOutputEnabled: () => true,
+        isDeviceReady: () => true,
+      );
+      await _flush();
+
+      const waveform = Waveform(
+        id: 932,
+        name: 'Domain picker waveform',
+        channel: WaveformChannel.swing,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 80)],
+      );
+      harness.container
+          .read(controllerStateNotifierProvider.notifier)
+          .selectSwingWaveform(waveform);
+      harness.container
+          .read(controllerStateNotifierProvider.notifier)
+          .setSwingIntensity(66);
+      await _flush();
+
+      expect(domain.presetProducer.swingWaveform?.id, waveform.id);
+      expect(domain.presetProducer.isPlaying, isTrue);
     },
   );
 
@@ -459,6 +501,101 @@ void main() {
       );
       expect(harness.player.isPlaying, isFalse);
       expect(harness.arbitrator.authorizedSource, isNull);
+    },
+  );
+
+  test(
+    'signal.mode.link-loss-revokes-selected-target-lease-and-publishes-unavailable',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      final registry = harness.container.read(
+        deviceSignalControlRegistryProvider,
+      );
+      final mode = harness.mode;
+
+      expect(mode.setPresetSwingIntensity(66), isTrue);
+      await _flush();
+      expect(registry.stateOf(target)!.status, DeviceControlStatus.granted);
+      expect(harness.arbitrator.activeLease, isNotNull);
+
+      harness.updateConnection(DeviceConnectionStatus.disconnected);
+      await _flush();
+
+      expect(registry.stateOf(target)!.effectiveMode, SignalMode.off);
+      expect(registry.stateOf(target)!.status, DeviceControlStatus.unavailable);
+      expect(
+        registry.stateOf(target)!.revocationReason,
+        ControlRevocationReason.disconnected,
+      );
+      expect(harness.arbitrator.activeLease, isNull);
+      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(harness.player.isPlaying, isFalse);
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        0,
+      );
+    },
+  );
+
+  test(
+    'signal.mode.reconnect-registers-new-target-without-restoring-old-output',
+    () async {
+      const disconnectedTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      const reconnectedTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 42,
+      );
+      final registry = harness.container.read(
+        deviceSignalControlRegistryProvider,
+      );
+
+      expect(harness.mode.setPresetSwingIntensity(66), isTrue);
+      await _flush();
+      expect(
+        registry.stateOf(disconnectedTarget)!.status,
+        DeviceControlStatus.granted,
+      );
+
+      harness.updateConnection(DeviceConnectionStatus.disconnected);
+      await _flush();
+      harness.manager.setConnectionTarget(
+        const BleDevice(
+          id: 'ios-peripheral-identifier',
+          name: 'OMAO-ONE',
+          rssi: -42,
+          isConnected: true,
+        ),
+        connectionSessionId: 42,
+      );
+      harness.updateConnection(DeviceConnectionStatus.connected);
+      await _flush();
+
+      expect(registry.stateOf(disconnectedTarget), isNull);
+      expect(
+        registry.stateOf(reconnectedTarget)!.effectiveMode,
+        SignalMode.off,
+      );
+      expect(
+        registry.stateOf(reconnectedTarget)!.status,
+        DeviceControlStatus.idle,
+      );
+      expect(harness.arbitrator.activeLease, isNull);
+      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.off,
+      );
+      expect(harness.player.isPlaying, isFalse);
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        0,
+      );
     },
   );
 
@@ -742,6 +879,9 @@ class _SignalModeHarness {
               ),
         ),
         activeSignalDeviceConnectionProvider.overrideWith((ref) {
+          if (!ref.watch(controllerConnectionFlowProvider).isConnected) {
+            return null;
+          }
           final device = manager.connectedDevice;
           final sessionId = manager.connectionSessionId;
           if (device == null || sessionId <= 0) return null;

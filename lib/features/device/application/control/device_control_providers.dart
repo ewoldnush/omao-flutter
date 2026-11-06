@@ -25,9 +25,12 @@ import '../../../resonance/application/providers/signal_providers.dart'
         resonanceIntensityNotifierProvider,
         signalAnalysisStatusProvider,
         signalSyncServiceProvider;
+import '../../../resonance/application/services/signal_sync_service.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../../resonance/domain/models/signal_timeline.dart';
 import 'device_signal_control_registry.dart';
+import 'device_control_domain.dart';
+import 'device_control_domain_lifecycle.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
 
@@ -119,6 +122,50 @@ final deviceSignalControlRegistryProvider =
       return registry;
     });
 
+/// App-session owner of domains created from Registry-confirmed Router targets.
+///
+/// It has no UI selection policy: every ready target receives an independent
+/// domain, while the current Controller UI may project just one of them.
+final deviceControlDomainLifecycleProvider = Provider<
+  DeviceControlDomainLifecycle
+>((ref) {
+  final connectionRegistry = ref.watch(bleConnectionRegistryProvider);
+  final controlRegistry = ref.watch(deviceSignalControlRegistryProvider);
+  final router = ref.watch(bleDeviceOutputRouterProvider);
+  final playbackRegistry = ref.watch(waveformPlaybackRegistryProvider);
+  final sessionLifecycle = ref.watch(sessionLifecycleProvider);
+  final lifecycle = DeviceControlDomainLifecycle(
+    targetLifecycle: connectionRegistry.outputTargetLifecycle,
+    readyTargetsSnapshot: () => connectionRegistry.outputTargetsSnapshot,
+    controlRegistry: controlRegistry,
+    createDomain:
+        (target) => DeviceControlDomain(
+          target: target,
+          router: router,
+          playbackRegistry: playbackRegistry,
+          getPlaybackPosition:
+              () => ref.read(audioPlayerServiceProvider).player.position,
+        ),
+  );
+  lifecycle.start();
+  final activeLease = sessionLifecycle.activeLease;
+  if (activeLease != null) {
+    lifecycle.activateSessionOutput(sessionGeneration: activeLease.generation);
+  }
+  final sessionSubscription = sessionLifecycle.changes.listen((snapshot) {
+    if (snapshot.isActive) {
+      lifecycle.activateSessionOutput(sessionGeneration: snapshot.generation);
+    } else {
+      unawaited(lifecycle.terminateSessionOutput());
+    }
+  });
+  ref.onDispose(() {
+    unawaited(sessionSubscription.cancel());
+    unawaited(lifecycle.dispose());
+  });
+  return lifecycle;
+});
+
 @Riverpod(keepAlive: true)
 class SignalModeNotifier extends _$SignalModeNotifier {
   SignalMode _requestedMode = SignalMode.off;
@@ -127,6 +174,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   SessionLease? _sessionLease;
   DeviceSignalControlTarget? _controlTarget;
   StreamSubscription<DeviceControlState>? _controlStateSubscription;
+  bool _usesLegacyControlTarget = false;
 
   /// The mode last chosen by the user. During a story, [state] becomes
   /// [SignalMode.story] while this value preserves the mode whose controls the
@@ -168,11 +216,12 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     _controlTarget = null;
     unawaited(_controlStateSubscription?.cancel());
     _controlStateSubscription = null;
-    if (target != null) {
+    if (target != null && _usesLegacyControlTarget) {
       unawaited(
         ref.read(deviceSignalControlRegistryProvider).removeTarget(target),
       );
     }
+    _usesLegacyControlTarget = false;
     _requestedMode = SignalMode.off;
     ref.read(signalSyncServiceProvider).stop();
     ref.read(waveformPlayerServiceProvider).stop();
@@ -197,10 +246,12 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     _sessionOutputEnabled = true;
     _requestedMode = SignalMode.off;
     state = SignalMode.off;
-    ref
-        .read(bleSignalArbitratorProvider)
-        .activateSessionOutput(sessionGeneration: lease.generation);
     _registerDeviceControlTarget();
+    if (_usesLegacyControlTarget) {
+      ref
+          .read(bleSignalArbitratorProvider)
+          .activateSessionOutput(sessionGeneration: lease.generation);
+    }
     ref
         .read(playerStateNotifierProvider.notifier)
         .setSignalMode(SignalMode.off);
@@ -212,7 +263,8 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // migrated to this dependency incrementally as producers gain lease
     // binding support.
     ref.watch(signalControlCoordinatorProvider);
-    ref.watch(deviceSignalControlRegistryProvider);
+    final controlRegistry = ref.watch(deviceSignalControlRegistryProvider);
+    ref.watch(deviceControlDomainLifecycleProvider);
     _authorizeMode(SignalMode.off);
     ref.listen(playerStateNotifierProvider, (prev, next) {
       if (prev?.currentEntry?.id != next.currentEntry?.id) {
@@ -222,20 +274,28 @@ class SignalModeNotifier extends _$SignalModeNotifier {
         _onPlayingChanged(next);
       }
     });
+    // Controller and Resonance screens may update their UI state directly
+    // (for example a waveform picker). Mirror those changes only into the
+    // selected production domain; other ready devices retain their own
+    // producer state and lease.
+    ref.listen(controllerStateNotifierProvider, (_, __) {
+      _syncSelectedPresetProducer();
+    });
+    ref.listen(resonanceIntensityNotifierProvider, (_, __) {
+      _syncSelectedResonanceProducer();
+    });
 
-    // 连接 flow 已处理底层 degraded/disconnected 及会话租约；信号状态
-    // 只响应其归一化后的断连，避免绕过连接状态边界。
+    // Connection Flow is the feature-safe projection of Registry lifecycle.
+    // Once its selected target is no longer ready, revoke the target-scoped
+    // lease before projecting the UI back to off. A recovery may create a new
+    // target later, but it must never retain this physical Session's lease.
     ref.listen(controllerConnectionFlowProvider, (prev, next) {
       if (next.isConnected) {
         _registerDeviceControlTarget();
+      } else {
+        _invalidateCurrentDeviceControlTarget();
       }
       if (!next.isConnected && state != SignalMode.off) {
-        unawaited(
-          _coordinate(
-            const SelectSignalMode(SignalMode.off),
-            currentMode: state,
-          ),
-        );
         _requestedMode = SignalMode.off;
         state = SignalMode.off;
         ref
@@ -243,10 +303,19 @@ class SignalModeNotifier extends _$SignalModeNotifier {
             .setSignalMode(SignalMode.off);
       }
     });
+    final domainSubscription = controlRegistry.domainRegistered.listen((
+      domain,
+    ) {
+      final currentTarget = _controlTarget;
+      if (currentTarget?.key == domain.target.key) {
+        _adoptDomainIfAvailable(controlRegistry, currentTarget!);
+      }
+    });
 
     ref.onDispose(() {
       unawaited(_controlStateSubscription?.cancel());
       _controlStateSubscription = null;
+      unawaited(domainSubscription.cancel());
     });
 
     return SignalMode.off;
@@ -302,7 +371,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (state == SignalMode.resonance) {
       final playerState = ref.read(playerStateNotifierProvider);
-      final syncService = ref.read(signalSyncServiceProvider);
+      final SignalSyncService syncService =
+          _selectedDomain?.resonanceProducer ??
+          ref.read(signalSyncServiceProvider)!;
       if (!syncService.isActive &&
           playerState.isPlaying &&
           playerState.currentEntry != null) {
@@ -319,6 +390,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (value > 0 && !activatePresetForUserInput()) return false;
     ref.read(controllerStateNotifierProvider.notifier).setSwingIntensity(value);
+    _syncSelectedPresetProducer();
     _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
   }
@@ -330,6 +402,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(controllerStateNotifierProvider.notifier)
         .setVibrationIntensity(value);
+    _syncSelectedPresetProducer();
     _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
   }
@@ -342,6 +415,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(resonanceIntensityNotifierProvider.notifier)
         .setSwingIntensity(value);
+    _syncSelectedResonanceProducer();
     _stopResonanceOutputWhenAllStrengthsAreZero();
     return true;
   }
@@ -354,6 +428,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(resonanceIntensityNotifierProvider.notifier)
         .setVibrationIntensity(value);
+    _syncSelectedResonanceProducer();
     _stopResonanceOutputWhenAllStrengthsAreZero();
     return true;
   }
@@ -413,6 +488,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   }
 
   void _authorizeMode(SignalMode mode) {
+    if (!_usesLegacyControlTarget) return;
     final source = switch (mode) {
       SignalMode.off => null,
       SignalMode.preset => SignalSource.preset,
@@ -428,6 +504,10 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   }) {
     final target = _controlTarget;
     if (target != null) {
+      _adoptDomainIfAvailable(
+        ref.read(deviceSignalControlRegistryProvider),
+        target,
+      );
       return ref
           .read(deviceSignalControlRegistryProvider)
           .handle(target, intent);
@@ -450,27 +530,48 @@ class SignalModeNotifier extends _$SignalModeNotifier {
 
   void _registerDeviceControlTarget() {
     final targetConnection = ref.read(activeSignalDeviceConnectionProvider);
-    final arbitrator = ref.read(bleSignalArbitratorProvider);
     if (targetConnection == null || targetConnection.connectionSessionId <= 0) {
-      arbitrator.replaceOutputTargets(const <BleDeviceOutputTarget>[]);
+      _invalidateCurrentDeviceControlTarget();
       return;
     }
     final target = DeviceSignalControlTarget(
       logicalDeviceId: targetConnection.logicalDeviceId,
       connectionSessionId: targetConnection.connectionSessionId,
     );
+    final registry = ref.read(deviceSignalControlRegistryProvider);
+    final previousTarget = _controlTarget;
+    if (previousTarget?.key == target.key) {
+      _adoptDomainIfAvailable(registry, target);
+      return;
+    }
+    if (previousTarget != null && _usesLegacyControlTarget) {
+      unawaited(registry.removeTarget(previousTarget));
+    }
+    unawaited(_controlStateSubscription?.cancel());
+    _controlStateSubscription = null;
+    _controlTarget = target;
+
+    // Registry lifecycle owns production domains. The notifier only selects
+    // one of those domains for the current UI; it must not replace its
+    // arbitrator, target set, or producers with the former global instances.
+    if (registry.domainOf(target) != null) {
+      _usesLegacyControlTarget = false;
+      _controlStateSubscription = registry
+          .watch(target)
+          .listen(_onDeviceControlStateChanged);
+      return;
+    }
+
+    // Compatibility for focused legacy fixtures and startup paths where the
+    // Registry lifecycle has not yet supplied a ready target. Production
+    // ready targets are reconciled by [DeviceControlDomainLifecycle].
+    final arbitrator = ref.read(bleSignalArbitratorProvider);
     arbitrator.replaceOutputTargets(<BleDeviceOutputTarget>[
       BleDeviceOutputTarget(
         logicalDeviceId: targetConnection.logicalDeviceId,
         connectionSessionId: targetConnection.connectionSessionId,
       ),
     ]);
-    final previousTarget = _controlTarget;
-    if (previousTarget?.key == target.key) return;
-    final registry = ref.read(deviceSignalControlRegistryProvider);
-    if (previousTarget != null) {
-      unawaited(registry.removeTarget(previousTarget));
-    }
     registry.register(
       target: target,
       coordinator: ref.read(signalControlCoordinatorProvider),
@@ -483,11 +584,29 @@ class SignalModeNotifier extends _$SignalModeNotifier {
             current?.logicalDeviceId == targetConnection.logicalDeviceId;
       },
     );
-    unawaited(_controlStateSubscription?.cancel());
-    _controlTarget = target;
+    _usesLegacyControlTarget = true;
     _controlStateSubscription = registry
         .watch(target)
         .listen(_onDeviceControlStateChanged);
+  }
+
+  /// Ends the output authority for exactly the target that was selected while
+  /// it was ready. This is deliberately target-scoped: a later reconnect must
+  /// register a new connectionSessionId and acquire a new lease.
+  void _invalidateCurrentDeviceControlTarget() {
+    final target = _controlTarget;
+    if (target == null || !_usesLegacyControlTarget) return;
+    ref
+        .read(bleSignalArbitratorProvider)
+        .replaceOutputTargets(const <BleDeviceOutputTarget>[]);
+    unawaited(
+      ref
+          .read(deviceSignalControlRegistryProvider)
+          .invalidateTarget(
+            target,
+            reason: ControlRevocationReason.disconnected,
+          ),
+    );
   }
 
   void _onDeviceControlStateChanged(DeviceControlState controlState) {
@@ -524,6 +643,51 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     }
   }
 
+  DeviceControlDomain? get _selectedDomain {
+    final target = _controlTarget;
+    if (target == null || _usesLegacyControlTarget) return null;
+    return ref.read(deviceSignalControlRegistryProvider).domainOf(target);
+  }
+
+  void _adoptDomainIfAvailable(
+    DeviceSignalControlRegistry registry,
+    DeviceSignalControlTarget target,
+  ) {
+    if (!_usesLegacyControlTarget || registry.domainOf(target) == null) return;
+    // registerDomain has already replaced the compatibility slot for this
+    // exact key. Removing it here would dispose the newly created domain.
+    ref
+        .read(bleSignalArbitratorProvider)
+        .replaceOutputTargets(const <BleDeviceOutputTarget>[]);
+    _usesLegacyControlTarget = false;
+    unawaited(_controlStateSubscription?.cancel());
+    _controlStateSubscription = registry
+        .watch(target)
+        .listen(_onDeviceControlStateChanged);
+  }
+
+  void _syncSelectedPresetProducer() {
+    final domain = _selectedDomain;
+    if (domain == null) return;
+    final controllerState = ref.read(controllerStateNotifierProvider);
+    domain.presetProducer.update(
+      swingWaveform: controllerState.selectedSwingWaveform,
+      vibrationWaveform: controllerState.selectedVibrationWaveform,
+      swingIntensity: controllerState.swingIntensity,
+      vibrationIntensity: controllerState.vibrationIntensity,
+    );
+  }
+
+  void _syncSelectedResonanceProducer() {
+    final domain = _selectedDomain;
+    if (domain == null) return;
+    final intensity = ref.read(resonanceIntensityNotifierProvider);
+    domain.resonanceProducer.setIntensity(
+      swingPercent: intensity.swing,
+      vibrationPercent: intensity.vibration,
+    );
+  }
+
   Future<void> _startSync(int entryId) async {
     final lease = _activeSessionLease;
     if (lease == null) return;
@@ -531,7 +695,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
         .read(sessionTaskRegistryProvider)
         .register(lease, label: 'resonance-signal-sync');
     final repo = ref.read(resonanceRepositoryProvider);
-    final syncService = ref.read(signalSyncServiceProvider);
+    final SignalSyncService syncService =
+        _selectedDomain?.resonanceProducer ??
+        ref.read(signalSyncServiceProvider)!;
 
     try {
       var signalPath = await repo.getSignalFilePathForEntry(entryId);
@@ -598,7 +764,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   }
 
   void _onPlayingChanged(PlayerState playerState) {
-    final syncService = ref.read(signalSyncServiceProvider);
+    final SignalSyncService syncService =
+        _selectedDomain?.resonanceProducer ??
+        ref.read(signalSyncServiceProvider)!;
     if (!_hasActiveSessionLease || state != SignalMode.resonance) return;
 
     if (playerState.isPlaying) {
