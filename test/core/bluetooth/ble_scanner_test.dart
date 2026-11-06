@@ -52,7 +52,7 @@ void main() {
       );
     });
 
-    test('does-not-apply-profile-name-or-service-filtering', () async {
+    test('forwards-profile-evidence-unfiltered', () async {
       final adapter = _FakeBlePlatformAdapter();
       final scanner = BleScanner(platform: adapter);
       final advertisements =
