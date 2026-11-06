@@ -199,6 +199,7 @@
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller-connection.multiple-candidate-selection-keeps-discovery-records` | 扫描发现多个候选后停止底层扫描并展示选择列表时，必须保留 Registry 候选记录；用户选择任一已展示项仍可进入连接，不能误报“设备已离开搜索范围”。 | Provider + Registry + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `controller.connection.logout.keeps-other-product-binding` | 当前会话在 binding 写入后失效时，仅允许按该写入 receipt 的 token 清理该 logicalDeviceId；已存在的其他产品 binding 不得被停用或删除 | Flow + SessionLifecycle + 真实 SQLite + 可控写入 | 🟡 | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | 同上 |
 | `controller.favorite-slot.removing-selected-falls-back-to-next` | 移除当前选中的常用槽位后，自动选中同频道下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.deleting-selected-falls-back-to-next` | 当前选中波形被删除、旧槽位短暂残留时，自动跳过失效引用并回退到下一个有效波形 | Provider + fake BLE | ✅ | 同上 |

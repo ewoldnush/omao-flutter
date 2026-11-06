@@ -20,6 +20,21 @@ class DeviceBindings extends Table {
 
   /// Confirmed Device Information serial number (`2A25`) when available.
   TextColumn get serialNumber => text().nullable()();
+
+  /// Confirmed BLE profile. Product identity is resolved in application code.
+  TextColumn get profileId => text().nullable()();
+
+  /// `legacy` rows have no reliable logical identity and must not be merged
+  /// with a newly connected device automatically.
+  TextColumn get identityStatus =>
+      text()
+          .customConstraint(
+            "CHECK (identity_status IN ('resolved', 'legacy'))",
+          )
+          .withDefault(const Constant('legacy'))();
+
+  /// Token of the write that last activated this binding.
+  TextColumn get writeToken => text().nullable()();
   TextColumn get deviceName => text()();
   DateTimeColumn get boundAt => dateTime().withDefault(currentDateAndTime)();
   BoolColumn get isActive => boolean().withDefault(const Constant(true))();
@@ -30,7 +45,7 @@ class DeviceBindings extends Table {
 /// This is deliberately product-scoped rather than device-scoped: the
 /// controller entry only needs to know whether OMAO-ONE and/or OMAO-MIO have
 /// been connected before. [DeviceBindings] continues to represent the active
-/// local device binding and may contain only one active row.
+/// local device bindings and may contain one active row per product.
 class ControllerProductHistories extends Table {
   TextColumn get productCode =>
       text().customConstraint(

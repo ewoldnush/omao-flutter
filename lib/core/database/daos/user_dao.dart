@@ -20,18 +20,105 @@ class UserDao extends DatabaseAccessor<AppDatabase> with _$UserDaoMixin {
 
   // --- 设备绑定 ---
 
+  /// Compatibility read for legacy callers. New code must select a binding by
+  /// logical device or product instead of relying on recency.
   Future<DeviceBinding?> getActiveDeviceBinding() =>
       (select(deviceBindings)
-        ..where((t) => t.isActive.equals(true))).getSingleOrNull();
+          ..where((t) => t.isActive.equals(true))
+          ..where((t) => t.identityStatus.equals('resolved'))
+          ..orderBy([(t) => OrderingTerm.desc(t.boundAt)])
+          ..limit(1))
+      .getSingleOrNull();
+
+  Future<DeviceBinding?> getDeviceBinding(String logicalDeviceId) =>
+      (select(deviceBindings)
+            ..where((t) => t.logicalDeviceId.equals(logicalDeviceId))
+            ..where((t) => t.isActive.equals(true)))
+          .getSingleOrNull();
+
+  Future<List<DeviceBinding>> getActiveDeviceBindings() {
+    final query = select(deviceBindings)
+      ..where((t) => t.isActive.equals(true))
+      ..orderBy([(t) => OrderingTerm.desc(t.boundAt)]);
+    return query.get();
+  }
+
+  Future<List<DeviceBinding>> getLegacyDeviceBindings() {
+    final query = select(deviceBindings)
+      ..where((t) => t.identityStatus.equals('legacy'))
+      ..orderBy([(t) => OrderingTerm.desc(t.boundAt)]);
+    return query.get();
+  }
 
   Future<List<DeviceBinding>> getAllDeviceBindings() =>
       (select(deviceBindings)
         ..orderBy([(t) => OrderingTerm.desc(t.boundAt)])).get();
 
   Future<void> saveDeviceBinding(DeviceBindingsCompanion binding) async {
-    await into(deviceBindings).insertOnConflictUpdate(binding);
+    // This compatibility API still accepts companions created by legacy
+    // callers. `insertOnConflictUpdate` must not persist an absent new
+    // identity field as null, because the v15 row mapper treats it as
+    // non-null. New resolved writes use `upsertResolvedDeviceBinding`.
+    await into(deviceBindings).insertOnConflictUpdate(
+      binding.copyWith(
+        identityStatus:
+            binding.identityStatus.present
+                ? binding.identityStatus
+                : const Value('legacy'),
+      ),
+    );
   }
 
+  /// Updates the row for [binding.logicalDeviceId], including an inactive row,
+  /// or inserts it when no such row exists. The partial unique index installed
+  /// in v15 is the database-level guard for this contract.
+  Future<void> upsertResolvedDeviceBinding(
+    DeviceBindingsCompanion binding,
+  ) async {
+    final logicalDeviceId = binding.logicalDeviceId.value;
+    if (logicalDeviceId == null || logicalDeviceId.isEmpty) {
+      throw ArgumentError.value(
+        logicalDeviceId,
+        'binding.logicalDeviceId',
+        'A resolved binding requires a logical device id',
+      );
+    }
+    final existing = await (select(deviceBindings)
+          ..where((t) => t.logicalDeviceId.equals(logicalDeviceId)))
+        .getSingleOrNull();
+    if (existing == null) {
+      await into(deviceBindings).insert(binding);
+      return;
+    }
+    await update(deviceBindings).replace(
+      binding.copyWith(id: Value(existing.id)),
+    );
+  }
+
+  Future<void> deactivateBinding(String logicalDeviceId) async {
+    await (update(deviceBindings)
+          ..where((t) => t.logicalDeviceId.equals(logicalDeviceId)))
+        .write(const DeviceBindingsCompanion(isActive: Value(false)));
+  }
+
+  Future<void> deleteBinding(String logicalDeviceId) async {
+    await (delete(deviceBindings)
+          ..where((t) => t.logicalDeviceId.equals(logicalDeviceId)))
+        .go();
+  }
+
+  Future<bool> deleteBindingIfWriteTokenMatches(
+    String logicalDeviceId,
+    String writeToken,
+  ) async {
+    final deleted = await (delete(deviceBindings)
+          ..where((t) => t.logicalDeviceId.equals(logicalDeviceId))
+          ..where((t) => t.writeToken.equals(writeToken)))
+        .go();
+    return deleted > 0;
+  }
+
+  @Deprecated('Only account-storage teardown may clear all bindings.')
   Future<void> deactivateAllBindings() async {
     await update(
       deviceBindings,

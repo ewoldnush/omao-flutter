@@ -27,12 +27,17 @@ void main() {
       runApp(
         ProviderScope(
           overrides: [
-            activeDeviceBindingProvider.overrideWith(
-              (ref) async => DeviceBinding(
-                deviceId: 'debug-controller-device',
-                deviceName: 'Debug OMAO',
-                boundAt: DateTime.fromMillisecondsSinceEpoch(0),
-              ),
+            deviceBindingsProvider.overrideWith(
+              (ref) async => <DeviceBinding>[
+                DeviceBinding(
+                  deviceId: 'debug-controller-device',
+                  logicalDeviceId: 'debug-controller-logical-device',
+                  profileId: 'debug.profile',
+                  deviceName: 'Debug OMAO',
+                  boundAt: DateTime.fromMillisecondsSinceEpoch(0),
+                  identityStatus: DeviceBindingIdentityStatus.resolved,
+                ),
+              ],
             ),
           ],
           child: const OmaoApp(),

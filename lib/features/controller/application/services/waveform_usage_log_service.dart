@@ -18,13 +18,11 @@ class WaveformUsageLogService {
     required ControllerRepository repository,
     required ApiClient apiClient,
     BleConnectionManager? bleConnectionManager,
-    BleConnectionRegistry? connectionRegistry,
     DeviceConnectionStore? deviceConnectionStore,
     SessionLifecycle? sessionLifecycle,
   }) : _repository = repository,
        _apiClient = apiClient,
        _bleConnectionManager = bleConnectionManager,
-       _connectionRegistry = connectionRegistry,
        _deviceConnectionStore = deviceConnectionStore,
        _sessionLifecycle = sessionLifecycle;
 
@@ -37,7 +35,6 @@ class WaveformUsageLogService {
 
   /// Kept only for legacy unit-test migration. Production injects Store.
   final BleConnectionManager? _bleConnectionManager;
-  final BleConnectionRegistry? _connectionRegistry;
   final DeviceConnectionStore? _deviceConnectionStore;
   final SessionLifecycle? _sessionLifecycle;
 
@@ -279,30 +276,22 @@ class WaveformUsageLogService {
   }
 
   Future<_DeviceContext> _resolveDeviceContext() async {
-    // Production records usage for the explicit current control target. The
-    // Registry fallback exists only for legacy service tests that predate the
-    // shared Device Connection Store.
+    // Production records usage for the explicit current control target.
+    // Never select the first ready Registry entry or latest persisted binding:
+    // both are ambiguous when more than one product is connected.
     BleManagedConnection? connection =
         _deviceConnectionStore?.selectedDevice?.managedConnection;
-    if (connection == null && _deviceConnectionStore == null) {
-      for (final candidate
-          in _connectionRegistry?.connectionsSnapshot ??
-              const <BleManagedConnection>[]) {
-        if (candidate.state == BleConnectionState.ready) {
-          connection = candidate;
-          break;
-        }
-      }
-    }
     final connectedDevice = _bleConnectionManager?.connectedDevice;
-    final activeBinding = await _repository.getActiveDeviceBinding();
+    final binding = connection == null
+        ? null
+        : await _repository.getDeviceBinding(connection.logicalDeviceId);
     return _DeviceContext(
       deviceModel:
           connection?.displayName.trim().isNotEmpty == true
               ? connection?.displayName
               : connectedDevice?.name.trim().isNotEmpty == true
               ? connectedDevice?.name
-              : activeBinding?.deviceName,
+              : binding?.deviceName,
       deviceSerial:
           connection?.serialNumber?.trim().isNotEmpty == true
               ? connection?.serialNumber
@@ -310,7 +299,7 @@ class WaveformUsageLogService {
               ? connection?.platformDeviceId
               : connectedDevice?.id.trim().isNotEmpty == true
               ? connectedDevice?.id
-              : activeBinding?.deviceId,
+              : binding?.deviceId,
     );
   }
 

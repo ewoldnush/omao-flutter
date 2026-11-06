@@ -600,7 +600,7 @@ class ControllerConnectionFlowController
       final deviceName = _deviceNameFromConnection(connection);
 
       final repository = ref.read(controllerRepositoryProvider);
-      await repository.saveDeviceBinding(
+      final bindingWrite = await repository.saveDeviceBinding(
         DeviceBinding(
           deviceId: platformDeviceId,
           logicalDeviceId: logicalDeviceId,
@@ -609,18 +609,24 @@ class ControllerConnectionFlowController
               serialNumber == null || serialNumber.isEmpty
                   ? null
                   : serialNumber,
+          profileId: record.profileId,
           deviceName: deviceName,
           boundAt: DateTime.now(),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
         ),
       );
       if (!lease.isCurrent) {
-        // The write may have completed while logout was clearing this user's
-        // storage. Compensate on the repository instance captured for the old
-        // session; never leave an active binding behind for that session.
-        await repository.deactivateAllBindings();
+        // A write may finish after logout. The receipt limits compensation to
+        // this exact write, so another product or a newer session cannot be
+        // deactivated by a stale connection task.
+        await repository.deleteBindingIfWriteTokenMatches(
+          bindingWrite.logicalDeviceId,
+          bindingWrite.writeToken,
+        );
         return;
       }
-      ref.invalidate(activeDeviceBindingProvider);
+      ref.invalidate(deviceBindingsProvider);
+      ref.invalidate(deviceBindingByLogicalDeviceProvider(logicalDeviceId));
       final didRecordProduct = await _recordConfirmedProductConnection(
         ref,
         connection,

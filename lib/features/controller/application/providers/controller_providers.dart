@@ -53,7 +53,6 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
   return WaveformUsageLogService(
     repository: ref.watch(controllerRepositoryProvider),
     apiClient: ref.watch(apiClientProvider),
-    connectionRegistry: ref.watch(bleConnectionRegistryProvider),
     deviceConnectionStore: ref.watch(deviceConnectionStoreProvider.notifier),
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
   );
@@ -569,6 +568,22 @@ void _requireSuccessfulCatalogInitialization(
   throw ControllerCatalogInitializationReadBlocked(result);
 }
 
+@riverpod
+Future<List<domain.DeviceBinding>> deviceBindings(Ref ref) {
+  return ref.watch(controllerRepositoryProvider).getActiveDeviceBindings();
+}
+
+@riverpod
+Future<domain.DeviceBinding?> deviceBindingByLogicalDevice(
+  Ref ref,
+  String logicalDeviceId,
+) {
+  return ref
+      .watch(controllerRepositoryProvider)
+      .getDeviceBinding(logicalDeviceId);
+}
+
+@Deprecated('Use deviceBindingsProvider or deviceBindingByLogicalDeviceProvider.')
 @riverpod
 Future<domain.DeviceBinding?> activeDeviceBinding(Ref ref) {
   return ref.watch(controllerRepositoryProvider).getActiveDeviceBinding();
