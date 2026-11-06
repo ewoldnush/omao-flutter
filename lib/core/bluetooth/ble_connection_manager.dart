@@ -435,9 +435,10 @@ class BleConnectionManager
       case BleDeviceSessionState.failed:
       case BleDeviceSessionState.closed:
         // A Session can terminate itself after a link loss, without a caller
-        // first entering [_disconnectLocked]. Close the monitor on that path
-        // as well: it owns current GATT notification subscriptions and clears
-        // any legacy Manager-owned subscriptions.
+        // first entering [_disconnectLocked]. Clear both the profile-session
+        // telemetry monitor and legacy subscriptions on that path. Otherwise
+        // a monitor-created notification stream outlives the failed session
+        // and can deliver stale telemetry after a terminal disconnect.
         unawaited(_closeTelemetryMonitor());
         _invalidateOwnedOutputTarget();
         _activeProfile = null;

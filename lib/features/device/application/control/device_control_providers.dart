@@ -14,7 +14,7 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/storage/file_manager.dart';
-import '../../../controller/application/providers/controller_connection_flow.dart';
+import '../connection/device_connection_store.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../../resonance/application/providers/audio_analysis_providers.dart';
 import '../../../resonance/application/providers/player_providers.dart';
@@ -50,34 +50,13 @@ final requestedSignalModeProvider = Provider<SignalMode>((ref) {
 final activeSignalDeviceConnectionProvider = Provider<BleManagedConnection?>((
   ref,
 ) {
-  final flow = ref.watch(controllerConnectionFlowProvider);
-  final selectedLogicalDeviceId = flow.selectedLogicalDeviceId;
-  if (selectedLogicalDeviceId != null) {
-    final selected =
-        flow.managedConnections
-            .where(
-              (connection) =>
-                  connection.logicalDeviceId == selectedLogicalDeviceId,
-            )
-            .firstOrNull;
-    if (selected == null ||
-        selected.state != BleConnectionState.ready ||
-        !selected.isOutputAvailable) {
-      return null;
-    }
-    return selected;
+  final selected = ref.watch(deviceConnectionStoreProvider).selectedDevice;
+  if (selected == null ||
+      selected.connectionState != BleConnectionState.ready ||
+      !selected.isOutputAvailable) {
+    return null;
   }
-
-  // Compatibility for a surface which becomes active before the user has
-  // selected a Controller target. Once selected, never silently route output
-  // to another ready device.
-  for (final connection in flow.managedConnections) {
-    if (connection.state == BleConnectionState.ready &&
-        connection.isOutputAvailable) {
-      return connection;
-    }
-  }
-  return null;
+  return selected.managedConnection;
 });
 
 final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
@@ -285,17 +264,22 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       _syncSelectedResonanceProducer();
     });
 
-    // Connection Flow is the feature-safe projection of Registry lifecycle.
-    // Once its selected target is no longer ready, revoke the target-scoped
-    // lease before projecting the UI back to off. A recovery may create a new
-    // target later, but it must never retain this physical Session's lease.
-    ref.listen(controllerConnectionFlowProvider, (prev, next) {
-      if (next.isConnected) {
+    // Shared Device Connection Store is the only connection fact consumed by
+    // signal control. Controller Flow owns scan UI, not BLE lifecycle truth.
+    ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
+      prev,
+      next,
+    ) {
+      final selected = next.selectedDevice;
+      final isSelectedTargetReady =
+          selected?.connectionState == BleConnectionState.ready &&
+          selected?.isOutputAvailable == true;
+      if (isSelectedTargetReady) {
         _registerDeviceControlTarget();
       } else {
         _invalidateCurrentDeviceControlTarget();
       }
-      if (!next.isConnected && state != SignalMode.off) {
+      if (!isSelectedTargetReady && state != SignalMode.off) {
         _requestedMode = SignalMode.off;
         state = SignalMode.off;
         ref
@@ -522,7 +506,12 @@ class SignalModeNotifier extends _$SignalModeNotifier {
             mode: currentMode,
             requestedMode: _requestedMode,
             sessionOutputEnabled: _hasActiveSessionLease,
-            deviceReady: ref.read(controllerConnectionFlowProvider).isConnected,
+            deviceReady:
+                ref
+                    .read(deviceConnectionStoreProvider)
+                    .selectedDevice
+                    ?.isOutputAvailable ==
+                true,
           ),
           intent: intent,
         );

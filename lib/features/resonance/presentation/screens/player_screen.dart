@@ -18,7 +18,7 @@ import '../../../../shared/widgets/marquee_text.dart';
 import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
-import '../../../controller/application/providers/controller_connection_flow.dart';
+import '../../../device/application/connection/device_connection_store.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/signal_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
@@ -142,9 +142,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       playerStateNotifierProvider.select((state) => state.playlistTitle),
     );
     final hasEntry = currentEntry != null;
-    final connectionFlow = ref.watch(controllerConnectionFlowProvider);
-    final isDeviceConnected =
-        connectionFlow.isConnected && connectionFlow.connectedDevice != null;
+    final selectedDevice = ref.watch(deviceConnectionStoreProvider).selectedDevice;
+    final isDeviceConnected = selectedDevice?.isOutputAvailable == true;
     final showSubtitleStage = hasEntry && _displayMode == 1;
     final showScriptStage = hasEntry && _displayMode == 2;
     final bottomInset = MediaQuery.of(context).padding.bottom;
@@ -357,7 +356,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               appearanceMode: appearanceMode,
               hasEntry: hasEntry,
               isDeviceConnected: isDeviceConnected,
-              deviceName: connectionFlow.connectedDevice?.name,
+              deviceName: selectedDevice?.displayName,
             ),
           ],
         ),

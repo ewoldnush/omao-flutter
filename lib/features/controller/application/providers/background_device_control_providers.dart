@@ -12,9 +12,9 @@ import '../../../../core/platform/background_device_control_bridge.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/session/session_shutdown_coordinator.dart';
+import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/control/device_control_providers.dart';
 import '../../domain/models/background_control_strength.dart';
-import 'controller_connection_flow.dart';
 import 'controller_providers.dart';
 
 /// 控制页底部悬浮开关状态。仅在 ControllerProductPage 存活期间有意义。
@@ -160,7 +160,7 @@ class BackgroundDeviceControlNotifier
       unawaited(_syncFloatingUi());
     });
 
-    ref.listen(controllerConnectionFlowProvider, (previous, next) {
+    ref.listen(deviceConnectionStoreProvider, (previous, next) {
       if (!state.isSwitchOn) {
         return;
       }
@@ -173,8 +173,8 @@ class BackgroundDeviceControlNotifier
   Future<bool> tryEnableSwitch() async {
     final lease = _sessionLease;
     if (lease == null || !_isCurrentLease(lease)) return false;
-    final connectionFlow = ref.read(controllerConnectionFlowProvider);
-    if (!connectionFlow.isConnected) {
+    final selected = ref.read(deviceConnectionStoreProvider).selectedDevice;
+    if (selected == null || !selected.isOutputAvailable) {
       return false;
     }
 
@@ -262,6 +262,18 @@ class BackgroundDeviceControlNotifier
     AppLogger().info('$_tag: switch disabled, device intensity kept');
   }
 
+  /// Normal page disposal disables the switch as usual. Some test hosts tear
+  /// down their ProviderContainer before Flutter unmounts the page; in that
+  /// order, use the cached bridge to perform the required native cleanup
+  /// without attempting another provider read.
+  Future<void> disableSwitchForPageDisposal() async {
+    try {
+      await disableSwitch();
+    } on StateError {
+      await _bridge.hideFloatingWindow();
+    }
+  }
+
   Future<bool> _activate(SessionLease lease) async {
     if (!_isCurrentLease(lease)) return false;
     final registration = ref
@@ -306,7 +318,9 @@ class BackgroundDeviceControlNotifier
     final activeLease = lease ?? _sessionLease;
     if (activeLease == null || !_isCurrentLease(activeLease)) return;
     final controller = ref.read(controllerStateNotifierProvider);
-    final connected = ref.read(controllerConnectionFlowProvider).isConnected;
+    final connected =
+        ref.read(deviceConnectionStoreProvider).selectedDevice?.isOutputAvailable ==
+        true;
     final swing = BackgroundStrengthLevelX.fromIntensity(
       controller.swingIntensity,
     );

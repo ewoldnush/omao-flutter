@@ -8,6 +8,7 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import '../../../device/application/connection/device_connection_store.dart';
 import '../../domain/models/usage_log.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
@@ -18,11 +19,13 @@ class WaveformUsageLogService {
     required ApiClient apiClient,
     BleConnectionManager? bleConnectionManager,
     BleConnectionRegistry? connectionRegistry,
+    DeviceConnectionStore? deviceConnectionStore,
     SessionLifecycle? sessionLifecycle,
   }) : _repository = repository,
        _apiClient = apiClient,
        _bleConnectionManager = bleConnectionManager,
        _connectionRegistry = connectionRegistry,
+       _deviceConnectionStore = deviceConnectionStore,
        _sessionLifecycle = sessionLifecycle;
 
   static final DateFormat _timestampFormatter = DateFormat(
@@ -32,9 +35,10 @@ class WaveformUsageLogService {
   final ControllerRepository _repository;
   final ApiClient _apiClient;
 
-  /// Kept only for legacy unit-test migration. Production injects Registry.
+  /// Kept only for legacy unit-test migration. Production injects Store.
   final BleConnectionManager? _bleConnectionManager;
   final BleConnectionRegistry? _connectionRegistry;
+  final DeviceConnectionStore? _deviceConnectionStore;
   final SessionLifecycle? _sessionLifecycle;
 
   Future<void> _operationChain = Future<void>.value();
@@ -275,13 +279,19 @@ class WaveformUsageLogService {
   }
 
   Future<_DeviceContext> _resolveDeviceContext() async {
-    BleManagedConnection? connection;
-    for (final candidate
-        in _connectionRegistry?.connectionsSnapshot ??
-            const <BleManagedConnection>[]) {
-      if (candidate.state == BleConnectionState.ready) {
-        connection = candidate;
-        break;
+    // Production records usage for the explicit current control target. The
+    // Registry fallback exists only for legacy service tests that predate the
+    // shared Device Connection Store.
+    BleManagedConnection? connection =
+        _deviceConnectionStore?.selectedDevice?.managedConnection;
+    if (connection == null && _deviceConnectionStore == null) {
+      for (final candidate
+          in _connectionRegistry?.connectionsSnapshot ??
+              const <BleManagedConnection>[]) {
+        if (candidate.state == BleConnectionState.ready) {
+          connection = candidate;
+          break;
+        }
       }
     }
     final connectedDevice = _bleConnectionManager?.connectedDevice;
