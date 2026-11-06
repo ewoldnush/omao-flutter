@@ -6,16 +6,13 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../../../shared/widgets/omao_app_bar.dart';
-import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
-import '../../../../core/theme/appearance/appearance_scope.dart';
-import '../../../../core/theme/appearance/appearance_tokens.dart';
+import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../controller_assets.dart';
 import '../widgets/controller_device_connect_item.dart';
-import '../widgets/controller_page_background.dart';
+import '../widgets/controller_page_shell.dart';
 import '../../../../core/logging/app_logger.dart';
 
 /// Complete first-connection page used only when the account has no product
@@ -24,43 +21,11 @@ class FirstConnectionScreen extends ConsumerWidget {
   const FirstConnectionScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final appearanceMode = ref.watch(appAppearanceProvider);
-    final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
-
-    return AppearanceScope.controller(
-      mode: appearanceMode,
-      tokens: controllerTokens,
-      child: Scaffold(
-        extendBodyBehindAppBar: true,
-        body: Stack(
-          children: [
-            const ControllerPageBackground(),
-            SafeArea(
-              child: Column(
-                children: [
-                  OmaoAppBar(
-                    primary: false,
-                    title: '控制',
-                    backStyle: OmaoBackStyle.white,
-                    foregroundColor: Colors.white,
-                    titleTextStyle: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    onBack: () => _handleBackTap(context, ref),
-                    semanticsIdentifier: 'controller.first-connection.back',
-                  ),
-                  const Expanded(child: ControllerConnectDevicePage()),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context, WidgetRef ref) => ControllerPageShell(
+    onBack: () => _handleBackTap(context, ref),
+    backSemanticsIdentifier: 'controller.first-connection.back',
+    body: const ControllerConnectDevicePage(),
+  );
 
   Future<void> _handleBackTap(BuildContext context, WidgetRef ref) async {
     final connectionFlow = ref.read(controllerConnectionFlowProvider);
@@ -182,12 +147,15 @@ class _ControllerConnectDevicePageState
       child: Column(
         children: [
           Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 250),
-              child:
-                  connectionFlow.shouldKeepSearchContent
-                      ? _buildSearchingContent(connectionFlow)
-                      : _buildInitialContent(),
+            child: LayoutBuilder(
+              builder:
+                  (context, constraints) => AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 250),
+                    child:
+                        connectionFlow.shouldKeepSearchContent
+                            ? _buildSearchingContent(connectionFlow)
+                            : _buildInitialContent(constraints.maxHeight),
+                  ),
             ),
           ),
           Padding(
@@ -199,61 +167,72 @@ class _ControllerConnectDevicePageState
     );
   }
 
-  Widget _buildInitialContent() {
-    return SingleChildScrollView(
-      key: const ValueKey('initial-content'),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const SizedBox(height: 44),
-            Image.asset(_noDeviceAsset, width: 140, fit: BoxFit.contain),
-            const SizedBox(height: 12),
-            const Text(
-              '暂无已配对设备，快快添加吧～',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: _bodyTextColor,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 70),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '为了更好的体验产品，请确保您的设备您满足以下要求：',
-                style: TextStyle(
-                  color: _bodyTextColor,
-                  fontSize: 12,
-                  height: 1.2,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _buildRequirementList(),
-            Semantics(
-              button: true,
-              label: '开始连接设备',
-              identifier: 'controller.first-connection.start',
-              onTap: _handleConnectTap,
-              child: ExcludeSemantics(
-                child: GestureDetector(
-                  onTap: _handleConnectTap,
-                  child: AspectRatio(
-                    aspectRatio: 960 / 156,
-                    child: Image.asset(_connectButtonAsset, fit: BoxFit.cover),
+  Widget _buildInitialContent(double contentHeight) => SizedBox(
+    height: contentHeight,
+    child: Column(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            key: const ValueKey('initial-content'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const SizedBox(height: 44),
+                  Image.asset(_noDeviceAsset, width: 140, fit: BoxFit.contain),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '暂无已配对设备，快快添加吧～',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _bodyTextColor,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
+                  const SizedBox(height: 70),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '为了更好的体验产品，请确保您的设备您满足以下要求：',
+                      style: TextStyle(
+                        color: _bodyTextColor,
+                        fontSize: 12,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  _buildRequirementList(),
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Semantics(
+            button: true,
+            label: '开始连接设备',
+            identifier: 'controller.first-connection.start',
+            onTap: _handleConnectTap,
+            child: ExcludeSemantics(
+              child: GestureDetector(
+                onTap: _handleConnectTap,
+                child: AspectRatio(
+                  aspectRatio: 960 / 156,
+                  child: Image.asset(_connectButtonAsset, fit: BoxFit.cover),
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-          ],
+          ),
         ),
-      ),
-    );
-  }
+        const SizedBox(height: 12),
+      ],
+    ),
+  );
 
   Widget _buildRequirementList() {
     const textStyle = TextStyle(

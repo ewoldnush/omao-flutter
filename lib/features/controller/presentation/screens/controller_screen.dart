@@ -1,14 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/theme/appearance/app_appearance_provider.dart';
-import '../../../../core/theme/appearance/appearance_scope.dart';
-import '../../../../core/theme/appearance/appearance_tokens.dart';
-import '../../../../shared/widgets/omao_app_bar.dart';
 import '../models/controller_product.dart';
-import '../widgets/controller_page_background.dart';
+import '../widgets/controller_page_shell.dart';
 
 typedef ControllerProductPageBuilder =
     Widget Function(BuildContext context, ControllerProduct product);
@@ -88,75 +83,35 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final appearanceMode = ref.watch(appAppearanceProvider);
-    final tokens = AppearanceTokenCatalog.controller(appearanceMode);
-    return AppearanceScope.controller(
-      mode: appearanceMode,
-      tokens: tokens,
-      child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle.light.copyWith(
-          statusBarColor: Colors.transparent,
-          systemStatusBarContrastEnforced: false,
-        ),
-        child: Scaffold(
-          extendBodyBehindAppBar: true,
-          body: Stack(
-            children: [
-              const ControllerPageBackground(),
-              SafeArea(
-                child: Column(
-                  children: [
-                    OmaoAppBar(
-                      primary: false,
-                      title: widget.title,
-                      backStyle: OmaoBackStyle.white,
-                      foregroundColor: Colors.white,
-                      titleTextStyle: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      onBack:
-                          widget.onBack ??
-                          () => Navigator.of(context).maybePop(),
-                      semanticsIdentifier: widget.backSemanticsIdentifier,
-                    ),
-                    Expanded(child: _buildPageView()),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ControllerPageShell(
+    title: widget.title,
+    onBack: widget.onBack,
+    backSemanticsIdentifier: widget.backSemanticsIdentifier,
+    body: _buildPageView(),
+    bodyOverlay:
+        _pageCount > 1
+            ? _ControllerProductPageIndicator(
+              pageCount: _pageCount,
+              currentPageIndex: _currentPageIndex,
+            )
+            : null,
+  );
 
-  Widget _buildPageView() => Stack(
-    children: [
-      PageView.builder(
-        key: const PageStorageKey('controller.products.page-view'),
-        controller: _pageController,
-        itemCount: _pageCount,
-        onPageChanged: (pageIndex) {
-          setState(() {
-            _currentPageIndex = pageIndex;
-            _currentPage = _pageIdentityAt(pageIndex);
-          });
-        },
-        itemBuilder:
-            (context, index) =>
-                index == _products.length
-                    ? _buildConnectDevicePage(context)
-                    : _buildProductPage(context, _products[index]),
-      ),
-      if (_pageCount > 1)
-        _ControllerProductPageIndicator(
-          pageCount: _pageCount,
-          currentPageIndex: _currentPageIndex,
-        ),
-    ],
+  Widget _buildPageView() => PageView.builder(
+    key: const PageStorageKey('controller.products.page-view'),
+    controller: _pageController,
+    itemCount: _pageCount,
+    onPageChanged: (pageIndex) {
+      setState(() {
+        _currentPageIndex = pageIndex;
+        _currentPage = _pageIdentityAt(pageIndex);
+      });
+    },
+    itemBuilder:
+        (context, index) =>
+            index == _products.length
+                ? _buildConnectDevicePage(context)
+                : _buildProductPage(context, _products[index]),
   );
 
   Widget _buildProductPage(BuildContext context, ControllerProduct product) =>
