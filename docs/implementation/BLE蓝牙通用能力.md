@@ -8,7 +8,7 @@ Core BLE 按职责分层：业务 Feature 只提交连接意图和逻辑信号�
 
 | 类别 | 组件 | 职责 |
 |---|---|---|
-| 业务控制 | `SignalModeNotifier`、`SignalControlCoordinator`、`StoryControlLeaseCoordinator` | 对接业务层，决定谁可控制外设、切换模式、停止旧输出、清理强度。 |
+| 业务控制 | `SignalModeNotifier`、`DeviceSignalControlRegistry`、`DeviceControlDomain`、`DeviceControlDomainLifecycle`、`SignalControlCoordinator`、`StoryControlLeaseCoordinator` | 对接业务层，决定谁可控制外设、切换模式、停止旧输出、清理强度；多设备下的控制域组成与生命周期见 [6.3](#63-每设备控制域-devicecontroldomain)。 |
 | 输出仲裁 | `BleSignalArbitrator`、`BleOutputLease` | 签发/撤销控制 lease，拒绝旧回调、未授权信号、断连后信号；负责安全停止边界。 |
 | 信号发送 | `BleSignalSender` | 保存最新 DeviceSignal，按约 200 ms 节流发送，全零信号后停止发送器。 |
 | 协议及编码 | `BleDeviceProfile`、`BleDeviceOutputEncoder`、`BleSignalFrameEncoder` | 根据已确认设备 Profile，把 DeviceSignal 编码为 payload，并确定 Profile ID 与 GATT 写入端点。 |
@@ -45,7 +45,7 @@ ControllerConnectionFlow
 BleConnectionRegistry
   ├─ 共享 BleDeviceDiscoveryService，缓存完整 BleDiscoveredDevice
   ├─ 连接时保留候选缓存、停止扫描，再按 Profile 名额准入
-  │    └─ 包装现有单实例 BleConnectionManager
+  │    └─ 为每个受管 Entry 创建独立 BleConnectionManager
   └─ 确认 Session/Profile 后登记 logicalDeviceId + sessionId 的 Router target
        ▼
 BleConnectionManager → BleDeviceSession → BleGattSession
@@ -54,17 +54,16 @@ BleConnectionManager → BleDeviceSession → BleGattSession
 
 【当前生产：信号输出】
 控制器 / 共鸣 / Story
-  │ BleSignal
+  │ 指定 target 的控制意图 / 已授权信号
   ▼
-BleSignalArbitrator
-  │ 来源授权、独占、停止
+DeviceSignalControlRegistry → DeviceControlDomain(target)
+  │ 独立 lease、模式编排与生产者绑定
   ▼
-BleSignalSender.unbound
-  │ Manager ready 后绑定 confirmedProfile
-  │ BleSignal → DeviceSignal → BleDeviceOutputEncoder
+BleSignalArbitrator → BleDeviceOutputRouter
+  │ 精确 target 的 Sender 编码 DeviceSignal
   ▼ BleDeviceOutput(profileId + endpoint + payload)
-BleConnectionManager.writeOutput()
-  │ 校验 activeProfile 与 endpoint，复用 GATT 队列/会话校验
+该 Entry 的 BleConnectionManager.writeOutput()
+  │ 校验 activeProfile 与 endpoint，复用该 Session 的 GATT 队列/会话校验
   ▼
 BlePlatformAdapter 的平台特征写入
 
@@ -75,7 +74,7 @@ BleScanner → BleDeviceDiscoveryService → BleDiscoveredDevice
              BleConnectionRegistry.connectCandidate(...)
                                       │ 从共享发现缓存取回完整候选
                                       ▼
-      BleConnectionManager.connectDiscoveredDevice(...)
+      每 Entry 的 BleConnectionManager.connectDiscoveredDevice(...)
                                       │
                                       ▼
                            BleDeviceSession → BleGattSession
@@ -84,39 +83,73 @@ BleScanner → BleDeviceDiscoveryService → BleDiscoveredDevice
                               confirmedProfile → writeOutput()
 ```
 
+
+- BleConnectionRegistry：发布 target 生命周期事实，不碰业务 lease。
+- DeviceSignalControlRegistry：订阅事实，执行 lease 撤销、生产者解绑与 DeviceControlState 更新。
+- SignalModeNotifier：只投影当前选中设备的控制状态；不自行猜测断链或保留旧 lease。
+
+
 | 当前调用关系 | 状态 | 说明 |
 |---|---|---|
 | `ControllerConnectionFlow → BleConnectionRegistry.discoverDevices/connectCandidate` | 生产使用中 | Flow 只消费 `BleDeviceCandidate` 与结构化连接结果；Registry 保留候选发现上下文，确认成功前不保存绑定或开放控制。 |
-| `BleSignalArbitrator → BleSignalSender.bindProfile(confirmedProfile) → writeOutput` | 生产使用中 | Sender 初始未绑定；只在 Manager 已确认 Session/Profile 后绑定对应编码器与端点。 |
-| `BleConnectionRegistry → BleDeviceDiscoveryService / BleConnectionManager → BleDeviceSession` | 生产使用中（单设备迁移） | Registry 负责共享发现、候选缓存、建链结果与 Router target；现阶段适配到一个既有 Manager，尚未获得多个独立 Manager 的并发能力。 |
-
-
-  断连、替换与重连：
-
-  某设备 Session 断开
-    → 该设备 Manager 立即使自己的 transport 不可写
-    → Registry 撤销该 logicalDeviceId 的 Router target
-    → 该设备的 Arbitrator 失效全部 lease、停止生产者、UI 变 unavailable
-    → 若该设备 request 允许恢复：仅该设备 Manager 重连
-    → 重连成功：产生新的 connectionSessionId，登记新 target
-    → 旧 target 的任何迟到信号都会被拒绝
-
-  关键原则：
-
-  - Scanner/Discovery 是共享资源，不能每台设备各自扫描。
-  - ConnectionManager 是单设备对象，不能再保存“全局唯一当前设备”。
-  - 每台设备独立拥有 Session、Profile、Sender、Arbitrator、Coordinator、重连状态。
-  - logicalDeviceId 用于业务选择与跨重连归并；connectionSessionId 用于拒绝旧连接的迟到输出。
-  - BleDeviceOutputRouter 只负责“信号去哪个设备”，不负责扫描、连接、Profile 识别或业务仲裁。
+| `DeviceControlDomain → BleSignalArbitrator → BleDeviceOutputRouter → Sender → writeOutput` | 生产使用中 | 每个 target 独立仲裁和生产者；Router 只将获准信号交给该 Session 的 Sender，Sender 在确认的 Profile/端点上编码并写入。 |
+| `BleConnectionRegistry → BleDeviceDiscoveryService / 每 Entry 的 BleConnectionManager → BleDeviceSession` | 生产使用中 | Registry 负责共享发现、候选缓存、建链结果与 Router target；每个 Entry 拥有独立 Manager、Session、GATT 队列和恢复状态。 |
 
 
 <br>
 <br>
 
 
-### 2.2 扫描连接
+### 2.2 多设备及生命周期管理
 
-多设备目标架构中，Feature 只表达“开始发现”“选择这台设备候选”“连接/断开哪个逻辑设备”“向哪个逻辑设备提交控制意图”，并只消费候选、结构化连接结果与按设备划分的连接状态。它不直接依赖 `BleScanner`、`BleDeviceDiscoveryService`、`BleDeviceSession` 或 GATT 数据；`BleConnectionRegistry` 是 Feature 的统一 Core BLE 入口。
+多设备连接、按 target 隔离的输出与控制域生命周期。 `BleConnectionRegistry` 是唯一的多设备连接门面；它共享扫描资源，但为每个已确认 `logicalDeviceId` 维护独立的 Manager、Session、Router target 与恢复状态。
+
+```text
+共享：BleDeviceDiscoveryService / BleScanner
+                 │
+                 ▼
+BleConnectionRegistry
+  ├─ Entry A (logicalDeviceId A)
+  │    └─ Manager A → Session A → Router target A#sessionId
+  │                         └─ DeviceControlDomain A#sessionId
+  └─ Entry B (logicalDeviceId B)
+       └─ Manager B → Session B → Router target B#sessionId
+                            └─ DeviceControlDomain B#sessionId
+
+
+BleConnectionRegistry 的 target 生命周期事件
+    └─ DeviceControlDomainLifecycle
+        └─ DeviceControlDomain
+            └─ 仅持有 logicalDeviceId + connectionSessionId 对应的 target
+```
+
+- 共享的只有 Discovery/Scanner、Router、不可变 Profile 规则与应用账户输出会话；每个
+  Entry 的 Manager、Session、GATT 队列、telemetry、恢复任务、lease、生产者与
+  `DeviceControlState` 均相互独立。
+- `logicalDeviceId` 用于业务选择和跨重连归并；`connectionSessionId` 用于区分同一
+  设备的新旧物理连接。Router target 与 `DeviceControlDomain` 都以两者的组合为边界。
+- A 的连接失败、断开、恢复、target 替换或安全停止不得改变 B 的连接状态、lease、
+  强度、生产者或 UI 投影。A 恢复后创建新 session target 和新控制域，不继承旧 lease
+  或旧强度。
+- 当前 Profile 并发策略对同一 Profile 默认限制一台；不同 Profile 的设备可以独立
+  连接与恢复。UI 目前只投影当前选中设备，完整的 target-keyed 多设备控制界面属于
+  后续 UI 改造范围。
+
+**事件竞态**
+
+- 相同数值 sessionId 的 A、B：两个 Manager 各自计数，A#1 和 B#1 必须是不同 Domain。
+- Invalidated(A#1) 晚于 Ready(A#2)：旧事件只能影响 A#1。
+- 收到 Invalidated(A#1) 是让 A#1 Domain 失效并保留为 unavailable 供 UI 读取。
+- Ready 重复：快照回补和实时事件可能同时到达，不能建两个同 target 的 Domain。
+- UI 晚订阅：不能因为 UI 没收到历史事件，就自行猜测控制仍可用；Lifecycle 已经先处理了事实。
+- 主动断开/登出与恢复：必须先取消恢复授权，否则旧恢复任务可能在断开后迟到创建新 Session。
+
+<br>
+<br>
+
+### 2.3 扫描连接
+
+当前多设备连接架构中，Feature 只表达“开始发现”“选择这台设备候选”“连接/断开哪个逻辑设备”“向哪个逻辑设备提交控制意图”，并只消费候选、结构化连接结果与按设备划分的连接状态。它不直接依赖 `BleScanner`、`BleDeviceDiscoveryService`、`BleDeviceSession` 或 GATT 数据；`BleConnectionRegistry` 是 Feature 的统一 Core BLE 入口。
 
 
 ```text
@@ -138,7 +171,7 @@ Stream<List<BleDeviceCandidate>>
 BleConnectionRegistry.connectCandidate(candidate, request)
   │ 创建候选范围内的待确认单设备 Manager；不因广播直接认定逻辑硬件 ID
   ▼
-BleDeviceConnectionManager（每台设备一个）
+BleConnectionManager（每台设备 / Entry 一个）
   │ 管理该设备的连接意图、断连清理与独立重连
   ▼
 （Manager 内部）connectDiscoveredDevice(discoveredDevice)
@@ -163,47 +196,30 @@ BleConnectionState.ready
   │ Registry 才向 Feature 发布该 logicalDeviceId 已可用；此后内部业务输出才可使用该 target 的 Sender/transport
 ```
 
-- `BleDeviceCandidate` 是 Feature 可见的**待验证设备候选**，不是“可用设备”或“已确认型号”。Manager 在内部保留与之对应的 `BleDiscoveredDevice`，后者携带完整广告事实和 `candidateProfiles`，仅供 Core BLE 连接确认使用。Feature 只能根据名称、RSSI 等展示信息选择哪一台物理设备，不能选择 Profile，也不能在此阶段保存绑定、显示已连接或开放控制输出。
-- `BleConnectionManager` 仍持有唯一活动 Session，Router target 以平台 `device.id` 填充 `logicalDeviceId`，只能用于当前连接生命周期，不能当作多设备阶段稳定的逻辑硬件 ID。
-- `BleConnectionRegistry` 通过 factory 为每个受管连接创建独立的 manager ；每个 entry 独占其 Session、GATT 队列和恢复状态。连接完成并确认 Profile 后，Registry 解析 logicalDeviceId，以此作为 entry key；平台 ID 或 profileId:serialNumber 是稳定身份来源。
-- 保持连接意图时，原 entry 和原 logicalDeviceId 会保留，Manager 复用 Registry 的 discovery 来恢复链路。
-以下为多设备目标设计；引入 Registry 后，现有 Manager 将收敛为每台设备一个 `BleDeviceConnectionManager`，并由 Registry 分配/恢复稳定的 `logicalDeviceId`。
+- `BleDeviceCandidate` 是 Feature 可见的**待验证设备候选**，不是“可用设备”或“已确认型号”。Registry 在内部保留对应的 `BleDiscoveredDevice`，后者携带完整广告事实和 `candidateProfiles`，仅供 Core BLE 连接确认使用。Feature 只能根据名称、RSSI 等展示信息选择物理设备，不能选择 Profile，也不能在此阶段保存绑定、显示已连接或开放控制输出。
+- 每个 Registry Entry 拥有一个独立 `BleConnectionManager`；该 Manager 只持有本设备的一个活动 Session、Profile、GATT 队列、telemetry 和恢复状态，不能改绑到其他 Entry。
+- Profile 确认后，Registry 通过身份解析器确定稳定 `logicalDeviceId` 并将其作为 Entry key；平台 ID 或 `profileId:serialNumber` 是身份解析的输入，不会直接泄漏为业务控制 target。
+- 保持连接意图时，Entry 与 `logicalDeviceId` 保留，且仅该 Entry 的 Manager 使用共享 Discovery 查找候选并恢复链路；恢复成功必定产生新的 `connectionSessionId`。
 
 <br>
 
-**组件边界**
+**当前组件边界**
 
 | 组件 | 新架构中的边界 |
 |---|---|
-| `ControllerConnectionFlow` | 维护 Controller UI 状态、会话租约和设备绑定；目标是只调用 Registry 的发现、连接、断开 API。当前仍调用单设备 Manager 的同类 API，待迁移。 |
+| `ControllerConnectionFlow` | 维护 Controller UI 状态、会话租约和设备绑定；只调用 Registry 的发现、连接、断开 API，不直接持有 Manager 或 GATT 对象。 |
 | `BleConnectionRegistry` | Feature 的统一多设备 BLE 门面；唯一持有共享发现资源与“逻辑设备 → 单设备 Manager”映射。首次连接先持有候选范围的待确认 Manager，身份确认后再绑定稳定 logicalDeviceId；在 Session ready/replaced/closed 时登记、更新、撤销 Router target。 |
 | `BleDeviceDiscoveryService` | 仅由 Registry 调用；从广播产生带候选 Profile 的 Core 内部 `BleDiscoveredDevice`，候选不等于已确认型号。 |
 | `BleScanner` | 只扫描及停止扫描；不筛选型号、不连接、不读服务。 |
-| `BleDeviceConnectionManager` | 一台设备的连接生命周期协调器；持有唯一 Session/Profile/重连状态与 session-scoped transport，不持有 Scanner、DiscoveryService 或其他设备状态。当前由单设备 `BleConnectionManager` 承担，待拆分。 |
+| `BleConnectionManager`（每个 Entry 一实例） | 一台设备的连接生命周期协调器；持有唯一 Session/Profile/重连状态与 session-scoped transport，不持有 Scanner、DiscoveryService 或其他设备状态。 |
 | `BleDeviceSession` | 一次物理连接的确认事务；任一必需结构或身份校验失败即关闭 GATT/物理连接，不能产生可写会话。 |
 | `BleGattSession` | 封装单台已连接设备的 discover/read/write/subscribe 与资源释放。 |
 | `BleDeviceProfileResolver` | 纯匹配与校验；扫描阶段仅产生候选，连接后才按 GATT 事实与读取值唯一确认。 |
 | `BleDeviceOutputRouter` | 不由 Feature 创建或直接查询；由 Registry 在 Session ready 时登记输出域，在替换、断连、登出时精确撤销。它按 target 找到该 Session 专属 Sender，不仲裁、不编码、不直接写 GATT。 |
 
-目标 Registry API 如下。`discoverDevices(...)`、`stopDiscovery()` 与 `connectCandidate(...)` 的单设备行为已由当前 Manager 验证；Registry 负责将它们提升为多设备入口，并在连接身份确认后建立 `logicalDeviceId → BleDeviceConnectionManager` 的映射。首次建链可先使用候选范围的临时 Manager，但临时标识不能泄漏给 Feature 或作为输出 target。`ControllerConnectionFlow` 仍只使用同类 API；每个 Profile 会话按自身 `BleConnectionRequest` 的自动重连策略执行恢复。
+Registry 已将 `discoverDevices(...)`、`stopDiscovery()` 与 `connectCandidate(...)` 作为多设备入口：首次建链使用候选范围内的待确认 Manager，身份确认后建立 `logicalDeviceId → BleConnectionManager` 映射。临时候选标识不能泄漏给 Feature 或作为输出 target；每个 Entry 按自身 `BleConnectionRequest` 的自动重连策略独立恢复。
 
-```dart
-class BleConnectionRegistry {
-  Stream<List<BleDeviceCandidate>> discoverDevices(BleScanRequest request);
-  Future<void> stopDiscovery();
-
-  Future<BleConnectionResult> connectCandidate(
-    BleDeviceCandidate candidate,
-    BleConnectionRequest request,
-  );
-  Future<void> requestDisconnect(
-    String logicalDeviceId, {
-    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
-  });
-}
-```
-
-`BleConnectionResult` 的字段、失败原因及 Session 映射统一定义在 [6.1 `BleConnectionManager`](#61-bleconnectionmanager)；2.2 只约束业务调用顺序。
+`BleConnectionResult` 的字段、失败原因及 Session 映射统一定义在 [6.1 `BleConnectionManager`](#61-bleconnectionmanager)；2.3 只约束业务调用顺序。
 
 
 <br>
@@ -211,7 +227,7 @@ class BleConnectionRegistry {
 **调用规则**
 
 1. `discoverDevices()` 委托共享的 `BleDeviceDiscoveryService.discover()`；Registry 缓存每个 `BleDiscoveredDevice`，只向 Feature 返回不含广告/Profile 细节的 `BleDeviceCandidate`。
-2. Feature 选择候选后调用 `connectCandidate(candidate, request)`；Registry 从发现缓存取回完整记录、停止共享扫描，并为本次候选创建待确认的单设备 Manager。连接身份确认后，它为该物理设备创建或恢复 `logicalDeviceId`，并把该 Manager 绑定到此 ID。不同逻辑设备的建链可并行；同一逻辑设备的新请求必须替换其旧请求。
+2. Feature 选择候选后调用 `connectCandidate(candidate, request)`；Registry 从发现缓存取回完整记录、停止共享扫描，并为本次候选创建待确认的单设备 Manager。连接身份确认后，它为该物理设备创建或恢复 `logicalDeviceId`，并把该 Manager 绑定到此 ID。不同逻辑设备在各自 Profile 名额可用时可并行建链；同一逻辑设备的新请求必须替换其旧请求。
 3. 只有该设备得到 `BleConnectionSucceeded` 后，Feature 才可更新该 `logicalDeviceId` 的状态、保存绑定并允许其控制输出；`confirmedProfile` 由 Core BLE 保存和消费，Feature 不应据此做协议分支。
 4. 得到 `BleConnectionFailed` 时，Feature 只更新该目标设备的失败状态；不得保存该设备绑定、标记已连接或开放其输出。
 5. 每个 `BleConnectionRequest` 独立声明重连策略；候选确认成功后，对应单设备 Manager 保存 `BleDiscoveredDevice + request` 作为进程内重连授权。
@@ -221,14 +237,110 @@ class BleConnectionRegistry {
 
 连接失败时，`BleDeviceSession` 必须清理已经建立的物理连接和 GATT 资源，并将结构化失败结果交回对应的单设备 Manager；该 Manager 只转为自身的 `disconnected`，不能把未确认设备留在可写状态。Registry 始终持有共享的 DiscoveryService/Scanner，并为每台设备维护独立的 Manager/Session；Feature 仍只面对同一套发现和连接接口。
 
-`BleConnectionRegistry`、每设备一个 Manager 的拆分、稳定 `logicalDeviceId` 的分配/恢复，以及业务信号入口迁移到 `Router.submit(...)` 仍待完成。
-
 <br>
 <br>
 
-### 2.3 断连与自动重连
+### 2.4 断连与自动重连
+
+
+  断连、替换与重连：
+
+  某设备 Session 断开
+    → 该设备 Manager 立即使自己的 transport 不可写
+    → Registry 撤销该 logicalDeviceId 的 Router target
+    → 该设备的 Arbitrator 失效全部 lease、停止生产者、UI 变 unavailable
+    → 若该设备 request 允许恢复：仅该设备 Manager 重连
+    → 重连成功：产生新的 connectionSessionId，登记新 target
+    → 旧 target 的任何迟到信号都会被拒绝
+
 
 断开与重连以一次成功确认后的 `BleConnectionRequest` 为授权边界。业务层只能表达“断开”或在建链时声明本次请求的 `reconnectPolicy`；不得直接保存平台设备对象、重用旧 GATT 特征，或在断线后自行发起连接。
+
+
+**BLE 断连链路**
+
+```text
+平台 BLE 连接状态变化
+→ BleDeviceSession 识别 linkLost
+→ BleConnectionManager 清理旧 Session、停止 telemetry
+→ BleConnectionRegistry 收到该 Manager 的状态变化
+→ Registry 先 Router.invalidate(oldTarget)
+→ Registry 再发布 OutputTargetInvalidated(oldTarget, disconnected)
+→ DeviceControlDomainLifecycle 消费这个事件，撤销控制域
+```
+
+断连发生后由 BleConnectionRegistry 发布 router target 生命周期事件，顺序固定：
+
+```text
+Session linkLost
+  → Manager 禁止旧 Session 写入、取消 telemetry
+  → Registry Router.invalidate(oldTarget)
+  → Registry 发布 OutputTargetInvalidated(oldTarget, disconnected)
+  → Application 层消费事件：
+        DeviceSignalControlRegistry.invalidateTarget(oldTarget)
+        → Arbitrator.invalidateSession(disconnected)
+        → revoke lease
+        → stop/unbind preset、resonance、story producer
+        → DeviceControlState = unavailable, effectiveMode = off
+  → 后续处理
+        → disconnected若（意外断连） request 有恢复授权，Manager 进入 reconnecting
+        → terminated对指定设备（主动断连）或所有设备（登出）先撤销恢复授权，不自动重连；完成清理后移除该 Entry / Domain
+        → replaced（新候选替换设备）旧 Session/Domain 失效，后续新 Session 建立新 target / Domain
+        → degraded（链路降级）先停止输出；是否恢复取决于连接策略和状态机
+```
+
+
+**断连处理**
+
+意外断连不保留旧 `BleOutputLease`。lease 绑定的是一次物理连接的
+`logicalDeviceId + connectionSessionId`，不能跨 GATT Session、Router target
+或 Sender 复用；自动重连只恢复连接意图，不恢复旧输出授权或非零强度。
+
+```text
+【意外断链的同步失效阶段】
+底层链路丢失
+  │
+  ▼
+BleDeviceSession.failed(linkLost)
+  │
+  ├─ 1. Manager 立刻关闭本 Session 的写入资格：
+  │     清空 activeProfile / currentDevice / 可写 GATT Session，
+  │     取消 telemetry 通知；此后旧 transport 的 writeOutput 必须拒绝。
+  │
+  ├─ 2. Registry 以旧 target
+  │     (logicalDeviceId, oldConnectionSessionId) 使 Router domain unavailable；
+  │     Sender 停止、旧 target 从 Router 移除。
+  │
+  ├─ 3. 该设备控制域调用 Arbitrator.invalidateSession(disconnected)：
+  │     撤销该 target 的所有 lease，停止/解绑 preset、resonance、story 生产者，
+  │     拒绝所有持有旧 lease 的迟到 submit。
+  │
+  └─ 4. DeviceControlState 发布：
+        requestedMode 可保留为界面意图；
+        effectiveMode 必须为 off，status 为 unavailable/reconnecting；
+        不保留非零强度作为可自动下发的待发送数据。
+
+
+【恢复阶段（仅有恢复授权时）】
+第 4 步完成后，若本次 BleConnectionRequest 仍有效，且
+reconnectPolicy == whileRequestIsActive
+  │
+  ▼
+仅该 logicalDeviceId 对应的 Manager / RecoveryCoordinator
+  │  重新扫描候选 → 新建 BleDeviceSession → GATT/Profile/身份确认
+  ▼
+连接 ready
+  ├─ 5. 递增 connectionSessionId，登记新的 Router target。
+  ├─ 6. 新 target 只能接受针对新 Session 新签发的 lease。
+  └─ 7. 不重放断线前强度、不恢复旧 lease、不自动重新启动生产者；
+        业务必须在新 target 上产生新的控制操作后才可重新输出。
+```
+
+若链路尚可写，停止输出可尽力发送一次安全零包；链路已经丢失时不得为了发送零包而复用旧 GATT 句柄或延后 lease 失效。安全性由“先撤销授权、后尝试停止”保证，而不是由断线后的写入成功保证。  
+
+恢复成功后，Registry 发布新 OutputTargetReady(newTarget)，Application 层登记新的控制 target，状态保持 unavailable / effectiveMode=off，不自动申请 lease、不重放旧强度
+
+
 
 ```text
 【主动断开 / 登出】
@@ -244,22 +356,11 @@ BleConnectionManager.requestDisconnect(userDisconnect)
   └─ 发布 disconnected
 
 【意外断链】
-底层链路丢失
-  ▼
-BleDeviceSession.failed(linkLost)
-  ├─ 关闭本次 GATT Session 资源
-  ▼
-BleConnectionManager
-  ├─ 清空 activeProfile、当前设备与可写 Session，发布 disconnected
-  ├─ BleSignalArbitrator 监听该状态：废弃 lease、停止 Sender
-  └─ 仅当仍有有效请求且 reconnectPolicy == whileRequestIsActive 时
-       ▼
-       BleConnectionRecoveryCoordinator.ensureReady(false)
-         ├─ 同一请求复用一个恢复任务
-         ├─ 立即尝试；失败后按 1s、2s 退避重试
-         └─ 每次均由 Manager 新建 BleDeviceSession
-              → 重新连接 → GATT 发现 → 必需结构校验 → 身份确认
-              → ready
+遵循上方“同步失效阶段 → 恢复阶段”的完整时序：先撤销旧 target 与旧 lease，
+再由仍持有恢复授权的 Manager 调用
+BleConnectionRecoveryCoordinator.ensureReady(false)。同一请求复用一个恢复任务，
+失败后按退避重试；每次均新建 BleDeviceSession，重新连接、发现 GATT、校验
+结构和身份。任何迟到的旧恢复结果、旧 target 或旧 lease 都不得发布 ready 或输出。
 ```
 
 | 触发场景 | 处理 | 自动恢复结果 |
@@ -281,7 +382,7 @@ BleConnectionManager
 <br>
 
 
-### 2.4 控制信号写入
+### 2.5 控制信号写入
 
 业务模块只产生各逻辑通道的强度与时序，写入通过 BLE 层统一校验、管理、编码、发送。
 - 控制身份由 `BleSignalArbitrator` 签发的 `BleOutputLease` 表示。
@@ -374,7 +475,7 @@ BlePlatformAdapter → FlutterBluePlus BluetoothCharacteristic.write(...)
 <br>
 <br>
 
-### 2.5 信号仲裁
+### 2.6 信号仲裁
 
 仲裁核心组件为 `DeviceSignalControlRegistry`、`SignalControlCoordinator` 和 `BleSignalArbitrator`。每个蓝牙设备（处于 ready 状态、已确认 Profile 的 `BleDeviceSession`）有独立的控制域：业务 UI 通过 `SignalModeNotifier` 将控制意图交给 Registry；Registry 路由到该设备的 Coordinator；Coordinator 作出业务决策并申请 `BleSignalArbitrator` 的输出控制权；Arbitrator 确认设备可用后，调用该设备专属的 `BleSignalSender`。
 
@@ -466,13 +567,13 @@ UI 不得监听 `BleOutputLease` 或 `BleOutputArbitrationEvent`。当前页面�
 <br>
 <br>
 
-### 2.6 待办：连接记录日志
+### 2.7 待办：连接记录日志
 
 > **设计状态：待实现。** 本节定义连接成功后的设备档案、连接会话与后端同步边界；不改变本次现有的 `DeviceBindings`、`UsageLogs` 或 `/userDevices` 调用。
 
 连接记录不能由 Controller 在 `connect()` 成功后直接拼装，也不能把平台 `deviceId` 当作永久硬件序列号。平台 ID 在 iOS、权限变化或设备重置后可能变化；只有 Profile 已确认且读取到的语义化设备事实才可用于建立稳定档案。BLE Core 负责产生这些中立事实，`features/device` 负责记录、合并和同步策略。
 
-#### 2.6.1 触发与调用链
+#### 2.7.1 触发与调用链
 
 ```text
 BleDeviceSession
@@ -499,7 +600,7 @@ features/device: DeviceConnectionRecordService
 
 连接确认失败、扫描到候选、仅平台链路建立但未确认 Profile，均不得产生连接记录。连接确认后的可选信息读取（例如固件、电量）失败，只记录为该字段未知或诊断事件，**不能回滚已经成功的连接记录，也不能断开可用设备**。
 
-#### 2.6.2 数据模型
+#### 2.7.2 数据模型
 
 现有表的职责需要拆分，而不是继续向 `device_bindings` 或 `usage_logs` 添加字段：
 
@@ -556,7 +657,7 @@ OMAO-ONE 在 iOS 广播未携带 MAC 时，`iosPeripheralUuid` 是该 iOS 平台
 
 如果后端需要 iOS 平台 UUID 的去重令牌，应使用 `HMAC-SHA-256(iosPeripheralUuid)`，并携带算法版本与 `token_scope = iosAppInstall`；它不能命名为 MAC，也不承诺跨重装、跨手机或跨系统稳定。OMAO-ONE 广播 MAC 可用时，后端身份仍以 `identityKind = bluetoothMac` 为准；无广播 MAC 时按 `identityKind = iosPeripheralUuid` 上报，不能伪装为 `deviceSn` 或 MAC。
 
-#### 2.6.3 与现有表、后端接口的关系和迁移
+#### 2.7.3 与现有表、后端接口的关系和迁移
 
 | 现有对象 | 当前问题 | 新设计中的位置 / 迁移策略 |
 |---|---|---|
@@ -567,7 +668,7 @@ OMAO-ONE 在 iOS 广播未携带 MAC 时，`iosPeripheralUuid` 是该 iOS 平台
 
 迁移顺序：先在一个数据库版本中创建三张新表和 `device_bindings.device_record_id`，不删除旧列；再上线 `DeviceConnectionRecordService` 的本地写入与 outbox；确认数据稳定后迁移 Controller 读取绑定关系，最后才停用 Controller 直接调用 `recordConnection()`。每一步都需要可重复 migration、旧库升级、iOS UUID 与广播 MAC 档案合并、outbox 重试与用户隔离测试。
 
-#### 2.6.4 事实记录、日志量与隐私规则
+#### 2.7.4 事实记录、日志量与隐私规则
 
 - 只有 `BleDeviceReadDecoder` 已注册并成功解码的角色才能更新 `device_records` 的对应资料字段；未知角色、UUID 和原始字节不得以“调试日志”名义落库。
 - `serialNumber`、型号、厂商、固件/硬件版本是档案资料。电量、控制来源、剩余时间如未来需要持久化，应新增带保留周期的 telemetry 表，不能无限追加到连接日志。
@@ -881,7 +982,7 @@ abstract interface class BleDeviceTelemetryMonitor {
 
 ### 6.1 设备连接管理器 `BleConnectionManager`
 
-Manager 是连接生命周期协调器，不是 Scanner、Resolver 或工具类。它管理连接意图、活动会话、状态流、断开/重连策略和输出路由。
+Manager 是连接生命周期协调器，管理连接意图、活动会话、状态流、断开/重连策略和输出路由。
 
 - 一个 `logicalDeviceId` 与活动 Manager一一对应：任意时刻只对应，`logicalDeviceId` 仅有一个活动 Manager，一个活动 Manager 只能绑定一个 `logicalDeviceId` 和一台已确认的物理设备。
 - Manager 在创建后不得改绑到另一台设备或另一个逻辑 ID。
@@ -998,11 +1099,15 @@ class BleConnectionRecoveryCoordinator {
 
 组件级测试位于 `test/core/bluetooth/ble_connection_recovery_coordinator_test.dart`：覆盖无请求/禁止策略、ready 短路、退避成功与耗尽、异常、单飞、撤销、替换请求及迟到结果。
 
+<br>
+<br>
+
 ### 6.2 多设备 `BleConnectionRegistry`
 
-> **实现状态：多设备连接管理已接入生产入口。** `ControllerConnectionFlow` 通过 `BleConnectionRegistry` 执行共享扫描、候选缓存、连接和断开；Registry 为每个已确认设备持有独立 Manager，并以确认后的 `logicalDeviceId` 归并 Entry。所有生产输出 target 由 Registry 用 `logicalDeviceId + connectionSessionId` 登记、替换和撤销；Factory 创建的 Manager 只维护自身 Session、GATT 队列、恢复协调器和 telemetry，不会用平台 `device.id` 私自登记 target。Registry、Profile 名额策略、身份解析、Router target 生命周期均有 Core 单测。Registry 不增加 `deviceA/deviceB` 等固定字段，也不改变 Profile、Session 或 GATT 的单设备边界。
+`ControllerConnectionFlow` 通过 `BleConnectionRegistry` 执行共享扫描、候选缓存、连接和断开；Registry 为每个已确认设备持有独立 Manager，并以确认后的 `logicalDeviceId` 归并 Entry。所有生产输出 target 由 Registry 用 `logicalDeviceId + connectionSessionId` 登记、替换和撤销；Factory 创建的 Manager 只维护自身 Session、GATT 队列、恢复协调器和 telemetry，不会用平台 `device.id` 私自登记 target。Registry、Profile 名额策略、身份解析、Router target 生命周期均有 Core 单测。Registry 不增加 `deviceA/deviceB` 等固定字段，也不改变 Profile、Session 或 GATT 的单设备边界。
 
 `BleConnectionRegistry` 是 **BLE Core 的多设备连接门面与生命周期编排器**。Registry 是业务层操作所有设备的路由入口，共享扫描/发现资源，维护稳定 `logicalDeviceId → BleDeviceConnectionManager` 注册表，并在每个单设备 Manager 的 Session ready、替换、失效和关闭时，原子地更新 `BleDeviceOutputRouter`。Feature 只面对 Registry；Feature 不持有平台设备、Session、Profile、GATT 特征、payload 或 Router target。
+
 
 ```text
                         共享：一个 DiscoveryService / Scanner
@@ -1070,6 +1175,17 @@ abstract interface class BleConnectionRegistry {
 `BleConnectionSucceeded` 必须携带已解析的 `logicalDeviceId`、当前 `connectionSessionId` 和面向 UI 的连接摘要；不得携带 Profile、GATT、Router target 或平台设备对象。`BleConnectionFailed` 只携带候选展示标识、阶段和机器可读失败原因；候选在身份确认前没有 `logicalDeviceId`，因此失败不能污染任何既有设备状态。
 
 `BleManagedConnection` 是 Registry 的只读状态投影，至少包含 `logicalDeviceId`、`connectionSessionId`、`BleConnectionState`、可展示名称、最近失败原因和 `isOutputAvailable`。它不等同于 `BleDeviceSession`，也不暴露 `confirmedProfile`。`watchConnections()` 是多设备 UI 的状态来源；单设备 Controller 可以只选择当前绑定 ID 的一项订阅。
+
+
+事件是 Core 对“Router target 已可用/已不可用”的事实陈述，不携带 lease、UI mode、强度、生产者或 Riverpod 引用。遵守：
+- `ready`：`Router.registerReadySession(newTarget)` 成功且 Entry 已保存该 target
+  后，才发布 `BleOutputTargetReady(newTarget)`。
+- `linkLost`、`degraded`、主动断开、登出、Entry 释放和 candidate/session 替换：先 `Router.invalidate(oldTarget)` 完成，再发 `BleOutputTargetInvalidated(oldTarget, reason)`。
+- 同一旧 target 最多发布一次 invalidated；迟到的旧 Manager 状态不得撤销同 logicalDeviceId 的新 session target。
+- Registry dispose 在关闭该 stream 前，按每个 Entry 先发布/完成 invalidated。
+
+<br>
+
 
 #### 6.2.3 建链、替换与输出登记时序
 
@@ -1171,6 +1287,79 @@ Registry 至少需要覆盖以下测试后才能替换生产入口：
 <br>
 <br>
 
+### 6.3 每设备控制域 `DeviceControlDomain`
+
+`DeviceControlDomain` 是 `features/device/application/control` 中的具体运行时组合组件，不属于 BLE Core。一个实例严格对应一次已确认的 `logicalDeviceId + connectionSessionId`；它将该精确 target 的业务控制对象绑定在一起，设备之间以及同一设备新旧 Session 之间不共享 lease、生产者或控制状态。它是唯一能调用 `registerDomain`、`invalidateTarget`、`removeTarget` 的生产编排点。
+
+```text
+DeviceControlDomain(logicalDeviceId, connectionSessionId)
+  ├─ BleSignalArbitrator（该 target 的 lease / 安全停止边界）
+  ├─ SignalControlCoordinator（模式切换与生产者启停编排）
+  ├─ WaveformPlayerService（Controller preset 生产者）
+  ├─ SignalSyncService（Resonance 生产者）
+  ├─ StoryOutputLeaseBinding（Story lease 交接点）
+  └─ DeviceControlState（经 DeviceSignalControlRegistry 对外投影）
+
+```
+
+`BleDeviceOutputRouter` 仍是共享的 Core 组件，但每个 Domain 创建独立的
+`BleSignalArbitrator`，并只配置自己的精确 Router target。因此 A 的 lease、停止、
+强度或迟到回调不能路由到 B，也不能路由到 A 重连后的新 Session。
+
+**创建、失效与重连时序**
+
+`DeviceControlDomainLifecycle` 是 Core 连接事实与 application 控制域之间的唯一桥接：
+
+```text
+Registry publish Ready(logicalDeviceId, sessionId)
+  → Lifecycle 创建新的 DeviceControlDomain
+  → DeviceSignalControlRegistry.registerDomain(...)
+  → 账户输出会话已激活时仅打开 lease gate
+  → 初始状态为 off + idle；不申请 lease、不恢复旧强度
+
+Registry 先 Router.invalidate(oldTarget)，再 publish Invalidated(oldTarget)
+  → Lifecycle 仅失效 oldTarget 对应 Domain
+  → Arbitrator 撤销全部旧 lease
+  → preset / resonance / story 停止并解绑
+  → DeviceControlState 变为 off + unavailable
+  → 若连接恢复，新的 sessionId 必须创建新的 Domain，不能复用旧 Domain
+```
+
+Domain 不负责扫描、建链、GATT、Profile、Router target 的登记或自动重连；这些仍分别
+属于 `BleConnectionRegistry`、单设备 Manager、Session 与 Router。Domain 也不决定
+UI 选中哪台设备：`SignalModeNotifier` 只投影当前选中 target 的 `DeviceControlState`，
+而其他 ready 设备的 Domain 继续独立存在。
+
+
+domainLifecycle 创建 domain 下实例组件：
+
+```text 
+DeviceControlDomainLifecycle（features/device 应用层）
+  └─ 创建 DeviceControlDomain(target)
+        ├─ 创建 BleSignalArbitrator.forRouter(sharedRouter)
+        ├─ 创建 WaveformPlayerService
+        ├─ 创建 SignalSyncService
+        ├─ 创建默认的 StoryOutputLeaseBinding
+        └─ 创建 SignalControlCoordinator
+  └─ 调用 DeviceSignalControlRegistry.registerDomain(domain)
+```
+
+- 设备单例对象由 DeviceControlDomain 的构造过程组装、持有和释放；
+- DeviceControlDomain 本身由 DeviceControlDomainLifecycle 创建；
+- DeviceControlDomainLifecycle 和 DeviceSignalControlRegistry 都属于 features/device/application/control；
+- BleSignalArbitrator、BleDeviceOutputRouter 的类型属于 BLE Core，但每台设备的 Arbitrator 实例由应用层 Domain 创建；
+- sharedRouter 不由 Domain 创建，而是由 BLE Core 的 BleConnectionRegistry 管理并注入；
+- registerDomain(...) 不是创建组件，而是把已创建的 Domain 登记到应用层 Registry，使 UI/业务能按 target 查询、订阅和提交意图。
+
+此外：StoryOutputLeaseBinding 构造器支持注入；生产默认由 Domain 创建，测试或应用装配也可以传入特定实例。
+
+- 每个 factory 产物只绑定一个 target。共享的只能是 Router、音频 position 读取器及不可变策略；不得复用 Arbitrator、Coordinator、lease binding 或生产者。
+- 应用账户 Session 未激活时，Lifecycle 可以登记 state，但不得调用
+ `activateSessionOutput`；激活时只打开每个当前 domain 的输出 gate，不自动申请 lease。登出时反向终止全部 domain，再允许 Registry 释放连接。
+
+<br>
+<br>
+
 
 ## 7. 信号输出控制
 
@@ -1232,7 +1421,9 @@ Registry 至少需要覆盖以下测试后才能替换生产入口：
 
 ### 7.2 UI 信号入口 `SignalModeNotifier`
 
-> **实现状态：控制域已按 Entry 隔离。** `SignalArbitrationPolicy`、`SignalControlCoordinator`、`DeviceSignalControlRegistry` 与 `SignalModeNotifier` 的模式切换/失权状态委托已经实现；预设播放器与共振同步已通过 lease 提交。Registry 在连接 ready 后以 `logicalDeviceId + connectionSessionId` 注册控制域，并拒绝跨 target 共用仲裁器或协调器，因此 lease、授权、撤销和安全停止状态不会在设备之间串扰。`StoryBridgeService` 的 lease 回调注入仍保留当前 story lease 的兼容路径。
+`SignalArbitrationPolicy`、`SignalControlCoordinator`、`DeviceSignalControlRegistry` 与 `DeviceControlDomain` 按 target 隔离 lease、生产者和安全停止，预设播放器与共振同步也已通过 lease 提交。`BleConnectionRegistry` 在 Router target 已登记/已撤销后发布 ready/invalidation 事实，application lifecycle 为每个 ready Entry 自动创建、失效和替换 domain；当前 `SignalModeNotifier` 仅投影选中 target。
+
+`StoryBridgeService` 已按当前 Story lease 的 exact target 输出，但产品仍只允许当前选中 target 进入 Story。
 
 `SignalModeNotifier` 是当前单设备 UI 对信号控制的稳定入口。它向 UI、音频播放状态和 Story Bridge 暴露 `off / preset / resonance / story`、`requestedMode` 及修改强度、切换模式、进入/退出剧情等动作；它把意图交给 Registry，并订阅该 target 的 `DeviceControlState`。调用方不访问 Coordinator、Policy、Arbitrator、Sender 或 GATT。
 
@@ -1262,6 +1453,9 @@ UI / 音频播放状态 / Story Bridge
 普通模式切换采用两阶段：Coordinator 在第一个 `await` 前同步停止旧生产者、清理业务状态并撤回生产者绑定；Notifier 随后立刻更新 UI 的模式上下文。Coordinator 异步等待仲裁器写完安全停止包，只有取得新 lease 后才重新绑定目标生产者。因此 UI 不会因为 BLE 写入等待而卡住，且等待期间任何定时器都不能输出。剧情进入等待 lease 成功后才进入独占 UI 状态；退出剧情仍同步恢复 UI 上下文，但不会恢复旧强度。
 
 没有 Registry ready Entry 时，Notifier 可以保留用户的模式/强度 UI 意图，但不得授权输出、不得构造临时 target，也不得回退到旧单例 Sender。`watch(target)` 的初始 `idle` 快照只是状态同步事实；若它迟到到达，不能覆盖已经开始为同一 target 申请 lease 的非 `off` 意图。真正的 `revoked`、`unavailable` 与 Session 失效仍必须立即停止对应 target 的生产者。
+
+<br>
+<br>
 
 #### 7.2.1 多设备信号控制路由 `DeviceSignalControlRegistry`
 
@@ -1305,7 +1499,14 @@ abstract interface class DeviceSignalControlRegistry {
 }
 ```
 
-Registry 在 `BleConnectionRegistry` 确认 Entry ready 后，以 `logicalDeviceId + connectionSessionId` 登记控制域；`SignalModeNotifier` 只是当前 UI 选中 target 的门面，不再隐式代表全局唯一设备。未来多设备 UI 只需为每个目标接入独立的 Coordinator/Arbitrator 控制域，无需改变 Profile、GATT 或 Router。
+目标状态中，Registry 在 `BleConnectionRegistry` 确认 Entry ready 后，以
+`logicalDeviceId + connectionSessionId` 自动登记控制域；`SignalModeNotifier` 只是
+当前 UI 选中 target 的门面，不再隐式代表全局唯一设备。后续多设备 UI 只需将
+Controller/Resonance 的 UI 状态改为 target-keyed，再为每个目标接入独立的控制
+表面；无需改变 Profile、GATT 或 Router。
+
+<br>
+<br>
 
 #### 7.2.2 模式切换协调器 `SignalControlCoordinator`
 
@@ -1356,6 +1557,9 @@ ArbitrationDecision decide(
 - 设备能力不支持某个逻辑通道、时序控制或剧情控制时，策略必须在写入前拒绝相应意图，并给出可展示的拒绝原因；不得通过把不支持的通道强制置零来伪装为已成功执行。
 - 当两个意图在同一时刻到达时，以已经进入的剧情独占为最高排他状态；除此以外，后到的明确用户意图替换当前普通控制意图。音频播放/暂停等自动事件只能影响已经处于共振模式的同步任务，不能自行取得控制权。
 
+<br>
+<br>
+
 ### 7.3 信号发送器 `BleSignalSender`
 
 Sender 是已确认设备会话上的输出调度服务：保留一条最新待发送信号、固定周期节流、避免重叠写入，并在断连、会话结束与安全停止时收敛输出。`BleDeviceOutputTransport` 是它依赖的写入契约，不是与 Sender 并列、可由 Feature 接入的组件；当前由 `BleConnectionManager` 实现。
@@ -1374,11 +1578,16 @@ Feature → Arbitrator → Sender → DeviceSignal → OutputEncoder
 
 普通输出仅在可写链路上发送；周期内只保留最新值；零强度停止优先尝试一次，成功后停止定时器；断线不补发、不隐式重连。Sender 不负责扫描、连接、型号确认、重连或来源优先级。
 
+<br>
+<br>
+
 ### 7.4 设备输出路由器 `BleDeviceOutputRouter`
 
-> **实现状态：BLE Core 已完成。** `BleConnectionRegistry` 在每个 Entry ready/replaced/closed 时登记、替换和撤销 Router target；`BleRouterSignalOutputDispatcher` 将仲裁器的获准输出路由到精确 target。Router 不依赖单例 Manager，旧 Session、迟到 lease 与错误目标均被拒绝。现有单目标 UI 仅选择业务 target，不改变其他 Entry 的 Router 生命周期。
+`BleConnectionRegistry` 在每个 Entry ready/replaced/closed 时登记、替换和撤销 Router target；`BleRouterSignalOutputDispatcher` 将仲裁器的获准输出路由到精确 target。
 
-`BleDeviceOutputRouter` 属于 **BLE Core 的会话路由层**，位于业务协调器和单设备 Sender 之间。它不是 GATT transport：不写 UUID、不编码帧、不仲裁业务来源；它也不是业务 Registry：不解释预设、共振或剧情。它只把“这次获准的逻辑输出应发给哪台已确认设备”变为对正确 Sender 的调用。
+Router 不依赖单例 Manager，旧 Session、迟到 lease 与错误目标均被拒绝。现有单目标 UI 仅选择业务 target，不改变其他 Entry 的 Router 生命周期。
+
+`BleDeviceOutputRouter` 属于 **BLE Core 的会话路由层**，位于业务协调器和单设备 Sender 之间。它不写 UUID、不编码帧、不仲裁业务来，只把“这次获准的逻辑输出应发给哪台已确认设备”变为对正确 Sender 的调用。
 
 ```text
 BleSignalArbitrator
@@ -1456,33 +1665,6 @@ DeviceHistoryRepository / 本地设备记录 Repository
 
 ## 9. 旧裸连接链路的收敛迁移清单
 
-本节记录已完成的旧裸设备收敛：`requestConnect(BleDevice)`、`_discoverAndSetupServices()`、`_resolveProfileForServices()`、`_ConnectionIntent/_recoverLocked()` 与原始 `writePayload(...)` 均已删除；后续设备能力只能接入 Profile Session 路径。
-
-已完成的扫描迁移不在本节重复：`scanDevices()`、`stopScan()`、`_isTargetDevice()` 与 OMAO-ONE 名称前缀兼容回退已经删除。OMAO-ONE 的广播候选以 Profile 配置中的精确名称 `OMAO-ONE` 匹配，不再以厂商 ID `511` 或名称前缀放宽。
-
-### 9.1 旧职责到目标组件的映射
-
-| 旧职责 / 代码 | 目标组件与设计职责 | 当前实现状态 | 删除旧代码的前置条件 |
-|---|---|---|---|
-| 裸 `requestConnect(BleDevice)` / `connect(BleDevice)` | `BleConnectionManager.connectCandidate(candidate, request)` 是唯一公开建链入口；它只能使用 Discovery 缓存中完整的 `BleDiscoveredDevice`。 | 已删除裸入口；候选建链已被 Controller 使用。 | Device 信息与重连均不得依赖裸 `BleDevice`。 |
-| `_discoverAndSetupServices()` 中的连接、服务发现、必需结构与型号读取 | `BleDeviceSession` + `BleGattSession` + `BleDeviceProfileResolver`：Session 建链、发现 GATT、校验必需 service/characteristic/access、读取身份值并唯一确认 Profile。 | 已删除旧实现；候选连接使用新组件。 | 新能力只扩展 Profile/Session。 |
-| `_resolveProfileForServices()` 中按扫描缓存/候选顺序解析 Profile | `BleDeviceProfileResolver.matchAdvertisement` 产生候选；`validateGattStructure`、`validateIdentity`、`confirmUnique` 在连接后确认唯一 Profile。 | 已完成；新路径已使用。 | 删除裸入口；不得再保留“单 Profile 即默认接受”或按候选顺序兜底。 |
-| `_readDeviceInfo()`、`_handleCharacteristicValue()`、`_deviceInfoSubs`、`_deviceSerialNumber` | **`BleDeviceTelemetryMonitor`** 的目标边界：绑定一个 ready `BleDeviceSession`，按已确认 Profile 中注册的语义角色 read/subscribe，调用 `BleDeviceReadDecoder`，发布中立 `DeviceTelemetry` / `BleDeviceEvent`。 | 已先接入新 Session：Manager 在 Profile 确认后按 role 读/订阅 serial number、battery level、device name、current gear、vibration type、remaining time、control source，并投影既有 `deviceInfoStream`。旧裸连接实现仍待删除。 | 抽离 Monitor/Decoder 后删除旧 `_readDeviceInfo` 与平台特征订阅代码。 |
-| `_ConnectionIntent`、`ensureReadyForSignals()`、`_recoverLocked()` 及写失败后旧 GATT 重新发现 | **`BleConnectionRecoveryCoordinator`**：Manager 内部持有，不向 Feature 公开。它保存本次成功候选的 `BleDiscoveredDevice + BleConnectionRequest`，只在 `request.reconnectPolicy == whileRequestIsActive` 时调度新的 `BleDeviceSession`；负责取消、退避、单飞和状态投影。 | 已接入 Manager；`ensureReadyForSignals()` 只查询/委托 Coordinator，旧 intent/recovery 代码已删除。 | 仅保留 Candidate → Session 的恢复测试。 |
-| `BleSignalTransport.writePayload(...)`、`writePayloadForSession(...)` 与 Sender 的旧 payload 分支 | `BleDeviceOutputTransport.writeOutput[ForSession](BleDeviceOutput)` 是唯一 Profile 输出契约。`BleSignalSender` 保留 `BleSignal → DeviceSignal` 兼容输入，但始终经 `BleDeviceOutputEncoder` 生成带 Profile/端点的输出。 | 已删除原始 payload API、Sender legacy constructor 与裸连接输出回退。 | 新增 Profile 时只增加 Profile encoder 与 Candidate → Session → Output 回归测试。 |
-
-
-
-### 9.2 迁移实施顺序与删除门槛
-
-1. 实现 `BleDeviceReadDecoder` 与 `BleDeviceTelemetryMonitor`，使新候选连接恢复当前 Controller 所需设备信息流。
-2. 将 Manager 的 `deviceInfoStream` 改为 Monitor 的兼容投影，并把设备记录入口改为消费 telemetry；删除旧 `_readDeviceInfo`、`_handleCharacteristicValue` 和平台特征订阅字段。
-3. 将遗留裸 `requestConnect(...)` 迁移到候选/Profile Session 路径，再删除 `_ConnectionIntent`、`_recoverLocked`、旧 generation/重连专用字段。
-4. 将 `BleSignalSender` 收敛到 `BleDeviceOutputTransport`；删除 `BleSignalTransport` 的生产实现及 Manager 的 `writePayload` 分支。
-5. 删除 `requestConnect/connect`、`_discoverAndSetupServices`、`_resolveProfileForServices` 与旧平台特征句柄；将所有剩余单测改为 Candidate → Session → Output 路径。
-
-任一步未完成时，不得以“兼容”为由让新设备回到裸 `BleDevice`、UUID 或原始 payload 接口。
-
 ### 9.3 测试迁移清单
 
 表中“迁移前”是旧路径需要继续保护的外部行为；“迁移后”是新组件必须新增或替代的测试。只有迁移后测试通过且旧实现无生产调用时，才能删除旧测试和代码。
@@ -1493,3 +1675,19 @@ DeviceHistoryRepository / 本地设备记录 Repository
 | 精确广播过滤 | 名称 `OMAO-ONE` 可成为候选 | `OMAO-ONE-TEST`、空名称、厂商数据无关、广播缺服务 UUID 的处理均遵循 `BleDeviceMatchRule`；Scanner、DiscoveryService、Resolver 分层各自覆盖 | 需核对并补足为独立清单项 |
 | Telemetry 初读 | 旧路径 serial/battery/deviceName 等 read/notify 行为 | Monitor 只处理注册 role；service+characteristic UUID 成对定位；初读值正确解码；可选特征缺失不失败；未知 role 忽略；非法长度/值域产生 decode failure | 已部分实现：Profile Session 初读、通知、兼容 deviceInfoStream 投影已完成；独立 Monitor/Decoder、结构化 decode failure 与完整边界测试尚未实现。 |
 | Telemetry 通知与释放 | 旧 `deviceInfoStream` 合并更新、断开后不再更新 | notify 更新事件顺序；Session close/linkLost/candidate 替换时取消每个订阅一次；旧 Session 的迟到通知不得污染新 Session；Manager 兼容投影保持 UI 所需字段 | 部分实现：notify 合并更新、主动断开/重连/候选替换时的订阅释放与旧 Session 守卫已接入；非恢复型 Session close 的显式订阅清理，以及完整生命周期顺序测试仍待补齐。 |
+
+### 9.4 当前兼容层盘点与清理判定
+
+本节以当前生产调用链为准。“可直接清理”表示删除后不需要替换任何生产调用；“可收敛后清理”表示目标结构已经具备，但仍有生产消费者或兼容投影依赖，必须先迁移该依赖再删除。测试专用 fake、旧测试名称不计为生产依赖，但删除它们前仍须保留等价的 Candidate → Session → Output 覆盖。
+
+| 兼容层/遗留项 | 当前事实 | 是否可直接清理 | 原因与处理顺序 |
+|---|---|---|---|
+| `_deviceInfoSubs` 与 `_cancelDeviceInfoSubs()` | 已清理。Session telemetry 的真实订阅仅由 `BleDeviceTelemetryMonitor._subscriptions` 持有和关闭。 | **已清理** | 该失效旧平台特征订阅容器没有写入方，也不参与生产链路；删除后仍以现有 Monitor 关闭测试保护订阅释放。 |
+| `_handleCharacteristicValue(...)` | Monitor decode 事件目前仍回调该方法，将 role/value 再转换为 `Map<String, dynamic>`，并合并后推入 `deviceInfoStream`。 | **不可以直接删除** | 这是当前 Controller 所需 `batteryLevel`、`deviceName`、档位等兼容投影的唯一生产实现。应先提取/实现独立 `BleTelemetryProjector`（`BleTelemetryValue → immutable deviceInfo snapshot`），让 Manager 只转发投影结果；Registry 与 Controller 不改变消费接口。投影替换并回归通过后才删除本方法。 |
+| `_deviceInfoController`、`_lastDeviceInfo`、`deviceInfoStream`、`deviceInfoSnapshot` | `BleConnectionRegistry` 订阅 `manager.deviceInfoStream`、保存 Entry snapshot；Controller 通过 `BleManagedConnection.deviceInfo` 展示设备名和电量。 | **不可以直接删除** | 这是跨 Manager → Registry → Controller 的兼容 API，而不是死代码。可把其所有权从 Manager 内联逻辑收敛至 telemetry projector，但在 Registry/Controller 改为消费结构化 telemetry 前，必须保留相同 Map 投影或同时完成 API 迁移。 |
+| `BleDeviceReadDecoder` / `BleDeviceTelemetryMonitor` | 已由 Profile Session ready 路径创建；Monitor 按 role 从 `BleGattSession` 初读和订阅，关闭时取消自身订阅。 | **不可清理，属于目标实现** | 它们不是兼容层。后续工作是补全 Monitor 的初读、可选特征、decode failure、迟到通知等直接测试，而不是删除。 |
+| `ble_signal_transport.dart` 文件名 | 文件内容已经是 `BleDeviceOutputTransport` 与 `SessionAwareBleDeviceOutputTransport` 契约；Sender、Router、Arbitrator、Registry 与 Manager 都导入它。不存在生产 `BleSignalTransport` 类型或原始 payload 写入实现。 | **不可直接删除；可改名收敛** | 删除会破坏全部输出链路。若要消除命名遗留，应先将文件改名为 `ble_device_output_transport.dart` 并同步所有 import；这是无行为迁移，完成后才能删除旧文件路径。 |
+| `BleSignalSender.updateSignal(BleSignal)` 与 `BleSignal` | 生产仲裁器/dispatcher 仍调用 `updateSignal(BleSignal)`；Sender 在边界转换为 `DeviceSignal`。 | **不可以直接删除** | 这是 feature/仲裁输出模型的兼容入口，仍有生产调用。应先把 `BleSignalOutputDispatcher`、`BleSignalArbitrator` 及其消费者统一为 `DeviceSignal`，再删除 `BleSignal` adapter 和相应旧测试。 |
+| Manager 的 `_currentDevice` / `connectedDevice` | 除 Core 兼容仲裁构造外，`WaveformUsageLogService` 仍通过可选 Manager 读取 `connectedDevice` 来补日志设备名/ID。 | **不可以直接删除** | 这不是建链裸入口，但仍是单设备兼容读取。应先让日志服务从 target/Registry connection record 获取设备事实，再删除 Manager getter 与其单设备注入。 |
+
+无写入方的 `_deviceInfoSubs` 及其取消函数（连同调用点）已直接删除。其余 telemetry 兼容项不能直接删除：它们仍承载 Controller 的 Map 型设备信息投影。输出链路的旧“transport”主要是文件名与 `BleSignal` 输入 adapter，而非 raw payload 写入分支。

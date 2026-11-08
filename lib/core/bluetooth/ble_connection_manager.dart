@@ -175,8 +175,6 @@ class BleConnectionManager
   final _deviceInfoController =
       StreamController<Map<String, dynamic>>.broadcast();
 
-  final List<StreamSubscription<List<int>>> _deviceInfoSubs =
-      <StreamSubscription<List<int>>>[];
   BleDeviceTelemetryMonitor? _telemetryMonitor;
   StreamSubscription<BleTelemetryDecodeResult>? _telemetryMonitorSub;
 
@@ -815,32 +813,11 @@ class BleConnectionManager
     await _deviceInfoController.close();
   }
 
-  Future<void> _cancelDeviceInfoSubs() async {
-    if (_deviceInfoSubs.isEmpty) {
-      return;
-    }
-    final subs = List<StreamSubscription<List<int>>>.from(_deviceInfoSubs);
-    _deviceInfoSubs.clear();
-    for (final sub in subs) {
-      try {
-        await sub.cancel();
-      } catch (error) {
-        // Link loss may make a plugin-side notify-disable fail while the
-        // StreamSubscription is being torn down. Disconnect still has to
-        // converge to its terminal state.
-        AppLogger().warning(
-          '$_tag: session telemetry cancellation failed: $error',
-        );
-      }
-    }
-  }
-
   Future<void> _closeTelemetryMonitor() async {
     await _telemetryMonitorSub?.cancel();
     _telemetryMonitorSub = null;
     await _telemetryMonitor?.close();
     _telemetryMonitor = null;
-    await _cancelDeviceInfoSubs();
   }
 
   void _handleCharacteristicValue(BleCharacteristicRole role, List<int> value) {

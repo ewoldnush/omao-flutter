@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
@@ -7,6 +6,7 @@ import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
+import 'package:omao_app/core/bluetooth/story_output_lease_binding.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
@@ -96,6 +96,7 @@ void main() {
         );
         expect(harness.presetBindings.last, isNull);
         expect(harness.resonanceBindings.last, isNull);
+        expect(harness.storyBindings.last, isNull);
       },
     );
 
@@ -349,6 +350,530 @@ void main() {
         );
       },
     );
+
+    test('lifecycle.invalidated-unbinds-all-producers', () async {
+      final events =
+          StreamController<BleOutputTargetLifecycleEvent>.broadcast();
+      final router = BleDeviceOutputRouter();
+      final registry = DeviceSignalControlRegistry();
+      final manager = _FakeManager();
+      final storyBinding = StoryOutputLeaseBinding();
+      final storyBindings = <BleOutputLease?>[];
+      storyBinding.attach(storyBindings.add);
+      const target = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      const controlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      final lifecycle = DeviceControlDomainLifecycle(
+        targetLifecycle: events.stream,
+        readyTargetsSnapshot: () => const <BleDeviceOutputTarget>[],
+        controlRegistry: registry,
+        createDomain:
+            (target) => DeviceControlDomain(
+              target: target,
+              router: router,
+              getPlaybackPosition: () => Duration.zero,
+              storyLeaseBinding: storyBinding,
+            ),
+      );
+      addTearDown(() async {
+        await lifecycle.dispose();
+        registry.dispose();
+        await router.dispose();
+        await manager.dispose();
+        await events.close();
+      });
+      lifecycle
+        ..start()
+        ..activateSessionOutput(sessionGeneration: 1);
+      await router.registerReadySession(
+        target: target,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: manager,
+      );
+      events.add(const BleOutputTargetReady(target));
+      await _pumpLifecycle();
+      final applied =
+          await registry.handle(
+                controlTarget,
+                const SelectSignalMode(SignalMode.preset),
+              )
+              as SignalControlApplied;
+      // Story playback is an external producer. Model its currently bound
+      // lease here so invalidation verifies it is detached with the built-in
+      // preset and resonance producers.
+      storyBinding.update(applied.lease);
+      expect(applied.lease, isNotNull);
+      expect(storyBindings.last, same(applied.lease));
+
+      await router.invalidate(target);
+      events.add(
+        const BleOutputTargetInvalidated(
+          target,
+          BleOutputTargetInvalidationReason.disconnected,
+        ),
+      );
+      await _pumpLifecycle();
+
+      final domain = lifecycle.domainOf(controlTarget)!;
+      expect(domain.arbitrator.activeLease, isNull);
+      expect(domain.presetProducer.isPlaying, isFalse);
+      expect(domain.resonanceProducer.isActive, isFalse);
+      expect(storyBindings.last, isNull);
+      expect(
+        registry.stateOf(controlTarget)!.status,
+        DeviceControlStatus.unavailable,
+      );
+    });
+
+    test('lifecycle.link-loss-preserves-other-device-output', () async {
+      final events =
+          StreamController<BleOutputTargetLifecycleEvent>.broadcast();
+      final router = BleDeviceOutputRouter();
+      final registry = DeviceSignalControlRegistry();
+      final firstManager = _FakeManager();
+      final secondManager = _FakeManager();
+      final lifecycle = DeviceControlDomainLifecycle(
+        targetLifecycle: events.stream,
+        readyTargetsSnapshot: () => const <BleDeviceOutputTarget>[],
+        controlRegistry: registry,
+        createDomain:
+            (target) => DeviceControlDomain(
+              target: target,
+              router: router,
+              getPlaybackPosition: () => Duration.zero,
+            ),
+      );
+      addTearDown(() async {
+        await lifecycle.dispose();
+        registry.dispose();
+        await router.dispose();
+        await firstManager.dispose();
+        await secondManager.dispose();
+        await events.close();
+      });
+      const firstTarget = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      const secondTarget = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-b',
+        connectionSessionId: 1,
+      );
+      const firstControlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      const secondControlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-b',
+        connectionSessionId: 1,
+      );
+      lifecycle
+        ..start()
+        ..activateSessionOutput(sessionGeneration: 1);
+      final profile = LegacyDualMotorBleDeviceProfile();
+      await router.registerReadySession(
+        target: firstTarget,
+        profile: profile,
+        transport: firstManager,
+      );
+      await router.registerReadySession(
+        target: secondTarget,
+        profile: profile,
+        transport: secondManager,
+      );
+      events
+        ..add(const BleOutputTargetReady(firstTarget))
+        ..add(const BleOutputTargetReady(secondTarget));
+      await _pumpLifecycle();
+      await registry.handle(
+        firstControlTarget,
+        const SelectSignalMode(SignalMode.preset),
+      );
+      final secondLease =
+          (await registry.handle(
+                    secondControlTarget,
+                    const SelectSignalMode(SignalMode.resonance),
+                  )
+                  as SignalControlApplied)
+              .lease!;
+
+      await router.invalidate(firstTarget);
+      events.add(
+        const BleOutputTargetInvalidated(
+          firstTarget,
+          BleOutputTargetInvalidationReason.disconnected,
+        ),
+      );
+      await _pumpLifecycle();
+      secondManager.outputs.clear();
+      expect(
+        lifecycle
+            .domainOf(secondControlTarget)!
+            .arbitrator
+            .submit(
+              secondLease,
+              DeviceSignal(levels: const {DeviceSignalOutput.vibration: 55}),
+              logicalDeviceId: secondControlTarget.logicalDeviceId,
+            ),
+        anyOf(isA<BleOutputSubmitAccepted>(), isA<BleOutputSubmitBuffered>()),
+      );
+      await _flushOutput();
+
+      expect(secondManager.outputs, isNotEmpty);
+      expect(
+        registry.stateOf(firstControlTarget)!.status,
+        DeviceControlStatus.unavailable,
+      );
+      expect(
+        lifecycle.domainOf(secondControlTarget)!.arbitrator.activeLease,
+        same(secondLease),
+      );
+    });
+
+    test('lifecycle.reconnect-rejects-legacy-output', () async {
+      final events =
+          StreamController<BleOutputTargetLifecycleEvent>.broadcast();
+      final router = BleDeviceOutputRouter();
+      final registry = DeviceSignalControlRegistry();
+      final oldManager = _FakeManager();
+      final newManager = _FakeManager();
+      final lifecycle = DeviceControlDomainLifecycle(
+        targetLifecycle: events.stream,
+        readyTargetsSnapshot: () => const <BleDeviceOutputTarget>[],
+        controlRegistry: registry,
+        createDomain:
+            (target) => DeviceControlDomain(
+              target: target,
+              router: router,
+              getPlaybackPosition: () => Duration.zero,
+            ),
+      );
+      addTearDown(() async {
+        await lifecycle.dispose();
+        registry.dispose();
+        await router.dispose();
+        await oldManager.dispose();
+        await newManager.dispose();
+        await events.close();
+      });
+      const oldTarget = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      const newTarget = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 2,
+      );
+      const oldControlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      const newControlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 2,
+      );
+      lifecycle
+        ..start()
+        ..activateSessionOutput(sessionGeneration: 1);
+      final profile = LegacyDualMotorBleDeviceProfile();
+      await router.registerReadySession(
+        target: oldTarget,
+        profile: profile,
+        transport: oldManager,
+      );
+      events.add(const BleOutputTargetReady(oldTarget));
+      await _pumpLifecycle();
+      final oldLease =
+          (await registry.handle(
+                    oldControlTarget,
+                    const SelectSignalMode(SignalMode.preset),
+                  )
+                  as SignalControlApplied)
+              .lease!;
+      lifecycle
+          .domainOf(oldControlTarget)!
+          .presetProducer
+          .update(
+            swingWaveform: _testWaveform(WaveformChannel.swing),
+            swingIntensity: 70,
+            vibrationIntensity: 0,
+          );
+      await _flushOutput();
+      expect(oldManager.outputs, isNotEmpty);
+
+      await router.invalidate(oldTarget);
+      events.add(
+        const BleOutputTargetInvalidated(
+          oldTarget,
+          BleOutputTargetInvalidationReason.disconnected,
+        ),
+      );
+      await _pumpLifecycle();
+      await router.registerReadySession(
+        target: newTarget,
+        profile: profile,
+        transport: newManager,
+      );
+      events.add(const BleOutputTargetReady(newTarget));
+      await _pumpLifecycle();
+      await _flushOutput();
+
+      expect(newManager.outputs, isEmpty);
+      expect(
+        lifecycle
+            .domainOf(oldControlTarget)!
+            .arbitrator
+            .submit(
+              oldLease,
+              DeviceSignal(levels: const {DeviceSignalOutput.swing: 70}),
+              logicalDeviceId: oldControlTarget.logicalDeviceId,
+            ),
+        isA<BleOutputSubmitRejected>(),
+      );
+      final replacement = lifecycle.domainOf(newControlTarget)!;
+      expect(replacement.arbitrator.activeLease, isNull);
+      expect(replacement.presetProducer.isPlaying, isFalse);
+      expect(replacement.resonanceProducer.isActive, isFalse);
+      expect(
+        registry.stateOf(newControlTarget)!.status,
+        DeviceControlStatus.idle,
+      );
+    });
+
+    test('lifecycle.termination-releases-device-resources', () async {
+      final events = StreamController<BleOutputTargetLifecycleEvent>();
+      final router = BleDeviceOutputRouter();
+      final registry = DeviceSignalControlRegistry();
+      final manager = _FakeManager();
+      const target = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-session-end',
+        connectionSessionId: 5,
+      );
+      const controlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-session-end',
+        connectionSessionId: 5,
+      );
+      final lifecycle = DeviceControlDomainLifecycle(
+        targetLifecycle: events.stream,
+        readyTargetsSnapshot: () => const <BleDeviceOutputTarget>[target],
+        controlRegistry: registry,
+        createDomain:
+            (target) => DeviceControlDomain(
+              target: target,
+              router: router,
+              getPlaybackPosition: () => Duration.zero,
+            ),
+      );
+      addTearDown(() async {
+        await lifecycle.dispose();
+        registry.dispose();
+        await router.dispose();
+        await manager.dispose();
+        await events.close();
+      });
+      lifecycle
+        ..start()
+        ..activateSessionOutput(sessionGeneration: 4);
+      await router.registerReadySession(
+        target: target,
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: manager,
+      );
+      final domain = lifecycle.domainOf(controlTarget)!;
+      final lease =
+          (await registry.handle(
+                    controlTarget,
+                    const SelectSignalMode(SignalMode.preset),
+                  )
+                  as SignalControlApplied)
+              .lease!;
+
+      await lifecycle.terminateSessionOutput();
+
+      expect(domain.arbitrator.isSessionOutputEnabled, isFalse);
+      expect(domain.arbitrator.activeLease, isNull);
+      expect(domain.presetProducer.isPlaying, isFalse);
+      expect(domain.resonanceProducer.isActive, isFalse);
+      expect(lifecycle.domainOf(controlTarget), isNull);
+      expect(registry.domainOf(controlTarget), isNull);
+      expect(registry.stateOf(controlTarget), isNull);
+      expect(
+        domain.arbitrator.submit(
+          lease,
+          DeviceSignal(levels: const {DeviceSignalOutput.vibration: 50}),
+          logicalDeviceId: controlTarget.logicalDeviceId,
+        ),
+        isA<BleOutputSubmitRejected>(),
+      );
+    });
+
+    test('lifecycle.link-loss-isolates-sessions', () async {
+      final events =
+          StreamController<BleOutputTargetLifecycleEvent>.broadcast();
+      final router = BleDeviceOutputRouter();
+      final registry = DeviceSignalControlRegistry();
+      final firstManager = _FakeManager();
+      final secondManager = _FakeManager();
+      final replacementManager = _FakeManager();
+      final lifecycle = DeviceControlDomainLifecycle(
+        targetLifecycle: events.stream,
+        readyTargetsSnapshot: () => const <BleDeviceOutputTarget>[],
+        controlRegistry: registry,
+        createDomain:
+            (target) => DeviceControlDomain(
+              target: target,
+              router: router,
+              getPlaybackPosition: () => Duration.zero,
+            ),
+      );
+      addTearDown(() async {
+        await lifecycle.dispose();
+        registry.dispose();
+        await router.dispose();
+        await firstManager.dispose();
+        await secondManager.dispose();
+        await replacementManager.dispose();
+        await events.close();
+      });
+      const firstTarget = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      const secondTarget = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-b',
+        connectionSessionId: 1,
+      );
+      const replacementTarget = BleDeviceOutputTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 2,
+      );
+      const firstControlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      const secondControlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-b',
+        connectionSessionId: 1,
+      );
+      const replacementControlTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 2,
+      );
+
+      lifecycle.start();
+      lifecycle.activateSessionOutput(sessionGeneration: 9);
+      final profile = LegacyDualMotorBleDeviceProfile();
+      await router.registerReadySession(
+        target: firstTarget,
+        profile: profile,
+        transport: firstManager,
+      );
+      await router.registerReadySession(
+        target: secondTarget,
+        profile: profile,
+        transport: secondManager,
+      );
+      events
+        ..add(const BleOutputTargetReady(firstTarget))
+        ..add(const BleOutputTargetReady(secondTarget));
+      await _pumpLifecycle();
+
+      final firstResult = await registry.handle(
+        firstControlTarget,
+        const SelectSignalMode(SignalMode.preset),
+      );
+      final oldLease = (firstResult as SignalControlApplied).lease!;
+      final secondResult = await registry.handle(
+        secondControlTarget,
+        const SelectSignalMode(SignalMode.resonance),
+      );
+      final secondLease = (secondResult as SignalControlApplied).lease!;
+
+      await router.invalidate(firstTarget);
+      expect(
+        router.availabilityOf(firstTarget),
+        DeviceOutputAvailability.unavailable,
+      );
+      events.add(
+        const BleOutputTargetInvalidated(
+          firstTarget,
+          BleOutputTargetInvalidationReason.disconnected,
+        ),
+      );
+      await _pumpLifecycle();
+
+      final firstDomain = lifecycle.domainOf(firstControlTarget)!;
+      expect(
+        registry.stateOf(firstControlTarget)!.status,
+        DeviceControlStatus.unavailable,
+      );
+      expect(firstDomain.arbitrator.activeLease, isNull);
+      expect(firstDomain.presetProducer.isPlaying, isFalse);
+      expect(firstDomain.resonanceProducer.isActive, isFalse);
+      expect(
+        firstDomain.arbitrator.submit(
+          oldLease,
+          DeviceSignal(levels: const {DeviceSignalOutput.swing: 70}),
+          logicalDeviceId: firstControlTarget.logicalDeviceId,
+        ),
+        isA<BleOutputSubmitRejected>(),
+      );
+      expect(
+        registry.stateOf(secondControlTarget)!.status,
+        DeviceControlStatus.granted,
+      );
+      expect(
+        lifecycle.domainOf(secondControlTarget)!.arbitrator.activeLease,
+        same(secondLease),
+      );
+
+      await router.registerReadySession(
+        target: replacementTarget,
+        profile: profile,
+        transport: replacementManager,
+      );
+      events.add(const BleOutputTargetReady(replacementTarget));
+      await _pumpLifecycle();
+
+      final replacementDomain = lifecycle.domainOf(replacementControlTarget)!;
+      expect(replacementDomain.arbitrator.activeLease, isNull);
+      expect(replacementDomain.presetProducer.isPlaying, isFalse);
+      expect(replacementDomain.resonanceProducer.isActive, isFalse);
+      expect(
+        registry.stateOf(replacementControlTarget)!.status,
+        DeviceControlStatus.idle,
+      );
+
+      events.add(
+        const BleOutputTargetInvalidated(
+          firstTarget,
+          BleOutputTargetInvalidationReason.disconnected,
+        ),
+      );
+      await _pumpLifecycle();
+
+      expect(
+        router.availabilityOf(replacementTarget),
+        DeviceOutputAvailability.ready,
+      );
+      expect(
+        registry.stateOf(replacementControlTarget)!.status,
+        DeviceControlStatus.idle,
+      );
+      expect(
+        registry.stateOf(secondControlTarget)!.status,
+        DeviceControlStatus.granted,
+      );
+      expect(
+        lifecycle.domainOf(secondControlTarget)!.arbitrator.activeLease,
+        same(secondLease),
+      );
+    });
 
     test(
       'domain.lifecycle-reconciles-ready-target-present-before-listening',
@@ -1019,11 +1544,6 @@ class _FakeManager extends BleConnectionManager {
     return writeSucceeds;
   }
 
-  Future<bool> writePayload(
-    Uint8List payload, {
-    bool isSafetyStop = false,
-  }) async => true;
-
   @override
   Future<void> dispose() async {
     await _states.close();
@@ -1042,6 +1562,11 @@ void _expectSecondDomainUnchanged(_Harness second, BleOutputLease lease) {
 
 Future<void> _flushOutput() =>
     Future<void>.delayed(const Duration(milliseconds: 500));
+
+Future<void> _pumpLifecycle() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
 
 Future<void> _expectSecondCanStillOutput(
   _Harness second,
