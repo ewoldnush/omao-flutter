@@ -6,6 +6,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_device_profile.dart';
 
 void main() {
   const targetA = BleDeviceOutputTarget(
@@ -15,6 +16,32 @@ void main() {
   const targetB = BleDeviceOutputTarget(
     logicalDeviceId: 'device-b',
     connectionSessionId: 1,
+  );
+
+  test(
+    'core.bluetooth.output-router.mio-unsupported-channel.rejects-without-write',
+    () async {
+      final router = BleDeviceOutputRouter();
+      final transport = _Transport();
+      addTearDown(router.dispose);
+      await router.registerReadySession(
+        target: targetA,
+        profile: OmaoMioBleDeviceProfile(),
+        transport: transport,
+      );
+      expect(
+        router.submit(
+          targetA,
+          source: SignalSource.preset,
+          signal: DeviceSignal(levels: const {DeviceSignalOutput.swing: 0}),
+        ),
+        isFalse,
+      );
+      expect(transport.outputs, isEmpty);
+      expect(await router.stop(targetA), isTrue);
+      expect(transport.outputs.single.payload, [0, 0, 0, 200, 0]);
+      expect(transport.outputSafetyFlags.single, isTrue);
+    },
   );
 
   test(
@@ -350,11 +377,10 @@ void main() {
       final router = BleDeviceOutputRouter();
       final transportA = _Transport();
       final transportB = _Transport();
-      final arbitrator =
-          BleSignalArbitrator.forRouter(router)
-            ..activateSessionOutput()
-            ..replaceOutputTargets(<BleDeviceOutputTarget>[targetA, targetB])
-            ..authorizeSource(SignalSource.preset);
+      final arbitrator = BleSignalArbitrator.forRouter(router)
+        ..activateSessionOutput()
+        ..replaceOutputTargets(<BleDeviceOutputTarget>[targetA, targetB])
+        ..authorizeSource(SignalSource.preset);
       addTearDown(() {
         arbitrator.dispose();
         return router.dispose();

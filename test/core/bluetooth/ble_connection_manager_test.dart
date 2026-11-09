@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -8,6 +9,7 @@ import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/ble_device_session.dart';
 import 'package:omao_app/core/bluetooth/ble_platform_adapter.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_scanner.dart';
@@ -56,6 +58,194 @@ void main() {
       );
 
       expect(fixture.manager.deviceSerialNumber, 'SERIAL-42');
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.serial-identity.decodes-utf8-and-ignores-telemetry-change',
+    () async {
+      final fixture = _fixture(
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        serialReadValues: [utf8.encode('序列-42'), utf8.encode('different')],
+      );
+      addTearDown(fixture.manager.dispose);
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+      expect(fixture.manager.deviceSerialNumber, '序列-42');
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.serial-identity.rejects-malformed-and-cleans-link',
+    () async {
+      final fixture = _fixture(
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        serialReadValues: const [
+          [0xC3, 0x28],
+        ],
+      );
+      addTearDown(fixture.manager.dispose);
+      await expectLater(
+        fixture.manager.connectDiscoveredDevice(
+          fixture.discovered,
+          request: const BleConnectionRequest(),
+        ),
+        throwsA(
+          isA<BleDeviceSessionException>().having(
+            (e) => e.reason,
+            'reason',
+            BleDeviceSessionFailureReason.identityReadFailed,
+          ),
+        ),
+      );
+      expect(fixture.device.connected, isFalse);
+      expect(fixture.manager.deviceSerialNumber, isNull);
+      expect(fixture.manager.connectionState, BleConnectionState.disconnected);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.serial-identity.rejects-empty-and-cleans-link',
+    () async {
+      final fixture = _fixture(
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        serialReadValues: const [
+          [0x20, 0x20],
+        ],
+      );
+      addTearDown(fixture.manager.dispose);
+      await expectLater(
+        fixture.manager.connectDiscoveredDevice(
+          fixture.discovered,
+          request: const BleConnectionRequest(),
+        ),
+        throwsA(
+          isA<BleDeviceSessionException>().having(
+            (e) => e.reason,
+            'reason',
+            BleDeviceSessionFailureReason.identityMismatch,
+          ),
+        ),
+      );
+      expect(fixture.device.connected, isFalse);
+      expect(fixture.manager.deviceSerialNumber, isNull);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.serial-identity.read-failure-closes-link',
+    () async {
+      final fixture = _fixture(
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        serialReadErrorNumbers: const {1},
+      );
+      addTearDown(fixture.manager.dispose);
+      await expectLater(
+        fixture.manager.connectDiscoveredDevice(
+          fixture.discovered,
+          request: const BleConnectionRequest(),
+        ),
+        throwsA(
+          isA<BleDeviceSessionException>().having(
+            (e) => e.reason,
+            'reason',
+            BleDeviceSessionFailureReason.identityReadFailed,
+          ),
+        ),
+      );
+      expect(fixture.device.connected, isFalse);
+      expect(fixture.manager.deviceSerialNumber, isNull);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.serial-identity.timeout-rejects-late-read',
+    () async {
+      final blockedRead = Completer<List<int>>();
+      final fixture = _fixture(
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        serialReadOverride: blockedRead.future,
+        serialIdentityReadTimeout: Duration.zero,
+      );
+      addTearDown(fixture.manager.dispose);
+      await expectLater(
+        fixture.manager.connectDiscoveredDevice(
+          fixture.discovered,
+          request: const BleConnectionRequest(),
+        ),
+        throwsA(
+          isA<BleDeviceSessionException>().having(
+            (e) => e.reason,
+            'reason',
+            BleDeviceSessionFailureReason.identityReadFailed,
+          ),
+        ),
+      );
+      blockedRead.complete('SERIAL-LATE'.codeUnits);
+      await Future<void>.delayed(Duration.zero);
+      expect(fixture.device.connected, isFalse);
+      expect(fixture.manager.deviceSerialNumber, isNull);
+      expect(fixture.manager.connectionState, BleConnectionState.disconnected);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.serial-identity.manual-retry-rejects-changed-serial',
+    () async {
+      final fixture = _fixture(
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        serialReadValues: [
+          'SERIAL-A'.codeUnits,
+          'SERIAL-A'.codeUnits,
+          'SERIAL-B'.codeUnits,
+        ],
+      );
+      addTearDown(fixture.manager.dispose);
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+      await expectLater(
+        fixture.manager.connectDiscoveredDevice(
+          fixture.discovered,
+          request: const BleConnectionRequest(),
+        ),
+        throwsA(
+          isA<BleDeviceSessionException>().having(
+            (e) => e.reason,
+            'reason',
+            BleDeviceSessionFailureReason.identityMismatch,
+          ),
+        ),
+      );
+      expect(fixture.device.connected, isFalse);
+      expect(fixture.manager.connectionState, BleConnectionState.disconnected);
+      expect(await fixture.manager.writeOutput(fixture.output), isFalse);
+    },
+  );
+
+  test(
+    'core.bluetooth.connection.serial-identity.manual-retry-preserves-matching-serial',
+    () async {
+      final fixture = _fixture(
+        recoveryIdentityStrategy: BleRecoveryIdentityStrategy.serialNumber,
+        serialReadValues: ['SERIAL-A'.codeUnits],
+      );
+      addTearDown(fixture.manager.dispose);
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+      final oldSessionId = fixture.manager.connectionSessionId;
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+      expect(fixture.manager.deviceSerialNumber, 'SERIAL-A');
+      expect(fixture.manager.connectionSessionId, greaterThan(oldSessionId));
+      expect(fixture.manager.connectionState, BleConnectionState.ready);
     },
   );
 
@@ -789,20 +979,21 @@ _Fixture _fixture({
       BleRecoveryIdentityStrategy.platformDeviceId,
   List<List<int>> serialReadValues = const <List<int>>[],
   Set<int> serialReadErrorNumbers = const <int>{},
+  Future<List<int>>? serialReadOverride,
+  Duration serialIdentityReadTimeout = const Duration(seconds: 10),
 }) {
   final events = <String>[];
-  final telemetry =
-      withTelemetry
-          ? _Characteristic(
-            _telemetryCharacteristicUuid,
-            properties: const BlePlatformCharacteristicProperties(
-              writeWithoutResponse: false,
-              read: true,
-              notify: true,
-            ),
-            onNotify: (enabled) => events.add('telemetryNotify:$enabled'),
-          )
-          : null;
+  final telemetry = withTelemetry
+      ? _Characteristic(
+          _telemetryCharacteristicUuid,
+          properties: const BlePlatformCharacteristicProperties(
+            writeWithoutResponse: false,
+            read: true,
+            notify: true,
+          ),
+          onNotify: (enabled) => events.add('telemetryNotify:$enabled'),
+        )
+      : null;
   final profile = ConfiguredBleDeviceProfile(
     configuration: BleDeviceProfileConfig(
       id: 'test.output.profile',
@@ -838,17 +1029,18 @@ _Fixture _fixture({
   final characteristic = _Characteristic(_characteristicUuid);
   final serialCharacteristic =
       recoveryIdentityStrategy == BleRecoveryIdentityStrategy.serialNumber
-          ? _Characteristic(
-            '00002A25-0000-1000-8000-00805F9B34FB',
-            properties: const BlePlatformCharacteristicProperties(
-              writeWithoutResponse: false,
-              read: true,
-              notify: false,
-            ),
-            readValues: serialReadValues,
-            readErrorNumbers: serialReadErrorNumbers,
-          )
-          : null;
+      ? _Characteristic(
+          '00002A25-0000-1000-8000-00805F9B34FB',
+          properties: const BlePlatformCharacteristicProperties(
+            writeWithoutResponse: false,
+            read: true,
+            notify: false,
+          ),
+          readValues: serialReadValues,
+          readErrorNumbers: serialReadErrorNumbers,
+          readOverride: serialReadOverride,
+        )
+      : null;
   final device = _Device(<BlePlatformService>[
     _Service(_serviceUuid, <BlePlatformCharacteristic>[
       characteristic,
@@ -871,31 +1063,31 @@ _Fixture _fixture({
     profiles: <BleDeviceProfile>[profile],
     isSessionGenerationActive: isSessionGenerationActive,
     recoveryDelay: recoveryDelay,
-    recoveryCandidateLocator:
-        bindRecoveryCandidateLocator
-            ? (expected) async {
-              try {
-                await for (final advertisement in scanSource.scan(
-                  const BleScanRequest(),
-                )) {
-                  if (advertisement.deviceId != expected.device.id) continue;
-                  return BleDiscoveredDevice(
-                    device: BleDevice(
-                      id: advertisement.deviceId,
-                      name: advertisement.name,
-                      rssi: advertisement.rssi,
-                    ),
-                    advertisement: advertisement,
-                    candidateProfiles: <BleDeviceProfile>[profile],
-                  );
-                }
-              } catch (_) {
-                // This fixture models a Registry locator that reports no
-                // candidate when its shared Discovery task fails.
+    serialIdentityReadTimeout: serialIdentityReadTimeout,
+    recoveryCandidateLocator: bindRecoveryCandidateLocator
+        ? (expected) async {
+            try {
+              await for (final advertisement in scanSource.scan(
+                const BleScanRequest(),
+              )) {
+                if (advertisement.deviceId != expected.device.id) continue;
+                return BleDiscoveredDevice(
+                  device: BleDevice(
+                    id: advertisement.deviceId,
+                    name: advertisement.name,
+                    rssi: advertisement.rssi,
+                  ),
+                  advertisement: advertisement,
+                  candidateProfiles: <BleDeviceProfile>[profile],
+                );
               }
-              return null;
+            } catch (_) {
+              // This fixture models a Registry locator that reports no
+              // candidate when its shared Discovery task fails.
             }
-            : null,
+            return null;
+          }
+        : null,
   );
   return _Fixture(
     manager,
@@ -1079,6 +1271,7 @@ class _Characteristic implements BlePlatformCharacteristic {
     this.onNotify,
     List<List<int>> readValues = const <List<int>>[],
     Set<int> readErrorNumbers = const <int>{},
+    this.readOverride,
   }) : _readValues = readValues.map(List<int>.from).toList(),
        _readErrorNumbers = Set<int>.from(readErrorNumbers) {
     _notifications = StreamController<List<int>>.broadcast(
@@ -1093,6 +1286,7 @@ class _Characteristic implements BlePlatformCharacteristic {
   final void Function(bool enabled)? onNotify;
   final List<List<int>> _readValues;
   final Set<int> _readErrorNumbers;
+  final Future<List<int>>? readOverride;
   var notificationCancels = 0;
   var _readIndex = 0;
   @override
@@ -1104,14 +1298,14 @@ class _Characteristic implements BlePlatformCharacteristic {
   @override
   Future<List<int>> read() async {
     final readNumber = ++_readIndex;
+    if (readOverride != null) return readOverride!;
     if (_readErrorNumbers.contains(readNumber)) {
       throw StateError('characteristic read failed');
     }
     if (_readValues.isEmpty) return <int>[];
-    final index =
-        readNumber <= _readValues.length
-            ? readNumber - 1
-            : _readValues.length - 1;
+    final index = readNumber <= _readValues.length
+        ? readNumber - 1
+        : _readValues.length - 1;
     return List<int>.from(_readValues[index]);
   }
 

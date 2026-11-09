@@ -72,7 +72,6 @@ class OmaoMioBleProfileConfiguration {
         serviceUuid: batteryServiceUuid,
         characteristicUuid: '00002A19-0000-1000-8000-00805F9B34FB',
         access: const {BleGattAccess.read, BleGattAccess.notify},
-        required: true,
       ),
       BleCharacteristicRole.deviceName: BleCharacteristicDefinition(
         serviceUuid: gapServiceUuid,
@@ -102,11 +101,7 @@ class OmaoMioBleProfileConfiguration {
       BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
         serviceUuid: signalServiceUuid,
         characteristicUuid: '0000F320-0000-1000-8000-00805F9B34FB',
-        access: const {
-          BleGattAccess.read,
-          BleGattAccess.write,
-          BleGattAccess.notify,
-        },
+        access: const {BleGattAccess.write},
         required: true,
       ),
       BleCharacteristicRole.standbyTimeout: BleCharacteristicDefinition(
@@ -135,6 +130,8 @@ class OmaoMioBleProfileConfiguration {
       ),
     },
     matchRule: BleDeviceMatchRule(
+      deviceNames: const ['OMAO-MIO'],
+      allowEmptyAdvertisementName: true,
       requiredServiceUuids: const <String>[
         deviceInformationServiceUuid,
         signalServiceUuid,
