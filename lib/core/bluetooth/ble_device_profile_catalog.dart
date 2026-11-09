@@ -1,5 +1,6 @@
 import 'ble_device_profile.dart';
 import 'profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'profiles/omao_mio_ble_device_profile.dart';
 
 /// The complete Profile set supported by this app build.
 ///
@@ -9,4 +10,5 @@ import 'profiles/legacy_dual_motor_ble_device_profile.dart';
 List<BleDeviceProfile> createSupportedBleDeviceProfiles() =>
     List<BleDeviceProfile>.unmodifiable(<BleDeviceProfile>[
       LegacyDualMotorBleDeviceProfile(),
+      OmaoMioBleDeviceProfile(),
     ]);

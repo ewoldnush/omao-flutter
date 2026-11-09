@@ -16,6 +16,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_device_profile.dart';
 
 void main() {
   group('core.bluetooth.connection-registry', () {
@@ -92,8 +93,9 @@ void main() {
     test('publishes-entry-scoped-immutable-telemetry-snapshots', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate =
-          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final candidate = (await fixture.discover(<String, String>{
+        'device-a': 'A',
+      })).single;
       await fixture.registry.connectCandidate(
         candidate,
         const BleConnectionRequest(),
@@ -171,8 +173,9 @@ void main() {
     test('concurrent-same-platform-candidate-reuses-pending-manager', () async {
       final fixture = _Fixture(blockManagerConnect: true);
       addTearDown(fixture.dispose);
-      final candidate =
-          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final candidate = (await fixture.discover(<String, String>{
+        'device-a': 'A',
+      })).single;
 
       final first = fixture.registry.connectCandidate(
         candidate,
@@ -214,8 +217,9 @@ void main() {
         ],
       );
       addTearDown(fixture.dispose);
-      final candidate =
-          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final candidate = (await fixture.discover(<String, String>{
+        'device-a': 'A',
+      })).single;
 
       final failed = await fixture.registry.connectCandidate(
         candidate,
@@ -243,10 +247,9 @@ void main() {
           identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
         );
         addTearDown(fixture.dispose);
-        final candidate =
-            (await fixture.discover(<String, String>{
-              'device-a': 'Serial',
-            })).single;
+        final candidate = (await fixture.discover(<String, String>{
+          'device-a': 'Serial',
+        })).single;
 
         final result = await fixture.registry.connectCandidate(
           candidate,
@@ -270,8 +273,9 @@ void main() {
     test('recovery-discovery-is-shared-with-ui-rescan', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate =
-          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final candidate = (await fixture.discover(<String, String>{
+        'device-a': 'A',
+      })).single;
       await fixture.registry.connectCandidate(
         candidate,
         const BleConnectionRequest(
@@ -361,8 +365,9 @@ void main() {
       () async {
         final fixture = _Fixture();
         addTearDown(fixture.dispose);
-        final candidate =
-            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final candidate = (await fixture.discover(<String, String>{
+          'device-a': 'A',
+        })).single;
         final connected =
             await fixture.registry.connectCandidate(
                   candidate,
@@ -401,18 +406,18 @@ void main() {
     test('disconnect-waits-for-manager-cleanup-before-completing', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate =
-          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final candidate = (await fixture.discover(<String, String>{
+        'device-a': 'A',
+      })).single;
       final connected =
           await fixture.registry.connectCandidate(
                 candidate,
                 const BleConnectionRequest(),
               )
               as BleConnectionSucceeded;
-      final manager =
-          fixture.managers.single
-            ..blockDisconnect()
-            ..blockDispose();
+      final manager = fixture.managers.single
+        ..blockDisconnect()
+        ..blockDispose();
       var completed = false;
 
       final disconnect = fixture.registry
@@ -526,6 +531,277 @@ void main() {
       expect(fixture.managers, hasLength(2));
     });
 
+    test('mio-connections.distinct-serials-isolate-disconnect', () async {
+      final fixture = _Fixture(
+        profiles: [OmaoMioBleDeviceProfile()],
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+        profileConnectionPolicy: createBleProfileConnectionPolicy(),
+        managerSerialNumbers: ['SERIAL-A', 'SERIAL-B'],
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover({
+        'device-a': 'OMAO-MIO',
+        'device-b': 'OMAO-MIO',
+      });
+      final first =
+          await fixture.registry.connectCandidate(
+                candidates.first,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final second =
+          await fixture.registry.connectCandidate(
+                candidates.last,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      expect(first.logicalDeviceId, 'omao.mio.single-motor.v5.3:SERIAL-A');
+      expect(second.logicalDeviceId, 'omao.mio.single-motor.v5.3:SERIAL-B');
+      await fixture.registry.requestDisconnect(first.logicalDeviceId!);
+      expect(fixture.registry.connectionOf(first.logicalDeviceId!), isNull);
+      expect(
+        fixture.registry.connectionOf(second.logicalDeviceId!)?.state,
+        BleConnectionState.ready,
+      );
+      expect(fixture.managers.last.disconnectCalls, 0);
+      expect(
+        fixture.router.availabilityOf(
+          BleDeviceOutputTarget(
+            logicalDeviceId: second.logicalDeviceId!,
+            connectionSessionId: second.sessionId,
+          ),
+        ),
+        DeviceOutputAvailability.ready,
+      );
+    });
+
+    test('mio-connections.duplicate-serial-rejects-new-device', () async {
+      final fixture = _Fixture(
+        profiles: [OmaoMioBleDeviceProfile()],
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+        profileConnectionPolicy: createBleProfileConnectionPolicy(),
+        managerSerialNumbers: ['SERIAL-A', 'SERIAL-A'],
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover({
+        'device-a': 'OMAO-MIO',
+        'device-b': 'OMAO-MIO',
+      });
+      final first = await fixture.registry.connectCandidate(
+        candidates.first,
+        const BleConnectionRequest(),
+      );
+      final second = await fixture.registry.connectCandidate(
+        candidates.last,
+        const BleConnectionRequest(),
+      );
+      expect(first, isA<BleConnectionSucceeded>());
+      expect(
+        (second as BleConnectionFailed).reason,
+        BleConnectionFailureReason.logicalDeviceAlreadyManaged,
+      );
+      expect(fixture.managers.last.disconnectCalls, 1);
+      expect(
+        fixture.registry
+            .connectionOf('omao.mio.single-motor.v5.3:SERIAL-A')
+            ?.state,
+        BleConnectionState.ready,
+      );
+    });
+
+    test('mio-connections.third-device-respects-profile-limit', () async {
+      final fixture = _Fixture(
+        profiles: [OmaoMioBleDeviceProfile()],
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+        profileConnectionPolicy: createBleProfileConnectionPolicy(),
+        managerSerialNumbers: ['A', 'B', 'C'],
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover({
+        'a': 'OMAO-MIO',
+        'b': 'OMAO-MIO',
+        'c': 'OMAO-MIO',
+      });
+      expect(
+        await fixture.registry.connectCandidate(
+          candidates[0],
+          const BleConnectionRequest(),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+      expect(
+        await fixture.registry.connectCandidate(
+          candidates[1],
+          const BleConnectionRequest(),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+      final third =
+          await fixture.registry.connectCandidate(
+                candidates[2],
+                const BleConnectionRequest(),
+              )
+              as BleConnectionFailed;
+      expect(
+        third.reason,
+        BleConnectionFailureReason.profileConnectionLimitReached,
+      );
+      expect(fixture.managers, hasLength(2));
+    });
+
+    test('mio-connections.recovery-isolates-other-device', () async {
+      final fixture = _Fixture(
+        profiles: [OmaoMioBleDeviceProfile()],
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+        profileConnectionPolicy: createBleProfileConnectionPolicy(),
+        managerSerialNumbers: ['A', 'B'],
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover({
+        'a': 'OMAO-MIO',
+        'b': 'OMAO-MIO',
+      });
+      final first =
+          await fixture.registry.connectCandidate(
+                candidates[0],
+                const BleConnectionRequest(
+                  reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                ),
+              )
+              as BleConnectionSucceeded;
+      final second =
+          await fixture.registry.connectCandidate(
+                candidates[1],
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final oldTarget = BleDeviceOutputTarget(
+        logicalDeviceId: first.logicalDeviceId!,
+        connectionSessionId: first.sessionId,
+      );
+      final secondTarget = BleDeviceOutputTarget(
+        logicalDeviceId: second.logicalDeviceId!,
+        connectionSessionId: second.sessionId,
+      );
+      fixture.managers.first.emit(BleConnectionState.reconnecting);
+      await _flush();
+      expect(
+        fixture.router.availabilityOf(oldTarget),
+        DeviceOutputAvailability.unavailable,
+      );
+      expect(
+        fixture.router.availabilityOf(secondTarget),
+        DeviceOutputAvailability.ready,
+      );
+      fixture.managers.first.recover(sessionId: first.sessionId + 1);
+      await _flush();
+      expect(
+        fixture.router.availabilityOf(oldTarget),
+        DeviceOutputAvailability.unavailable,
+      );
+      expect(
+        fixture.router.availabilityOf(
+          BleDeviceOutputTarget(
+            logicalDeviceId: first.logicalDeviceId!,
+            connectionSessionId: first.sessionId + 1,
+          ),
+        ),
+        DeviceOutputAvailability.ready,
+      );
+      expect(
+        fixture.router.availabilityOf(secondTarget),
+        DeviceOutputAvailability.ready,
+      );
+      expect(fixture.managers.last.disconnectCalls, 0);
+    });
+
+    test('mio-connections.one-and-mio-isolate-disconnect', () async {
+      final fixture = _Fixture(
+        profiles: [
+          LegacyDualMotorBleDeviceProfile(),
+          OmaoMioBleDeviceProfile(),
+        ],
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+        profileConnectionPolicy: createBleProfileConnectionPolicy(),
+        managerSerialNumbers: ['unused', 'MIO-1'],
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover({
+        'one-device': 'OMAO-ONE',
+        'mio-device': 'OMAO-MIO',
+      });
+      final one =
+          await fixture.registry.connectCandidate(
+                candidates.first,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final mio =
+          await fixture.registry.connectCandidate(
+                candidates.last,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      await fixture.registry.requestDisconnect(mio.logicalDeviceId!);
+      expect(
+        fixture.registry.connectionOf(one.logicalDeviceId!)?.state,
+        BleConnectionState.ready,
+      );
+      expect(fixture.managers.first.disconnectCalls, 0);
+      expect(
+        fixture.router.availabilityOf(
+          BleDeviceOutputTarget(
+            logicalDeviceId: one.logicalDeviceId!,
+            connectionSessionId: one.sessionId,
+          ),
+        ),
+        DeviceOutputAvailability.ready,
+      );
+    });
+
+    test(
+      'mio-connections.changed-platform-id-rejects-duplicate-during-recovery',
+      () async {
+        final fixture = _Fixture(
+          profiles: [OmaoMioBleDeviceProfile()],
+          identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+          profileConnectionPolicy: createBleProfileConnectionPolicy(),
+          managerSerialNumbers: ['SERIAL-A', 'SERIAL-A'],
+        );
+        addTearDown(fixture.dispose);
+        final candidates = await fixture.discover({
+          'old-id': 'OMAO-MIO',
+          'new-id': 'OMAO-MIO',
+        });
+        final first =
+            await fixture.registry.connectCandidate(
+                  candidates.first,
+                  const BleConnectionRequest(
+                    reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                  ),
+                )
+                as BleConnectionSucceeded;
+        fixture.managers.first.emit(BleConnectionState.disconnected);
+        await _flush();
+        final duplicate =
+            await fixture.registry.connectCandidate(
+                  candidates.last,
+                  const BleConnectionRequest(),
+                )
+                as BleConnectionFailed;
+        expect(
+          duplicate.reason,
+          BleConnectionFailureReason.logicalDeviceAlreadyManaged,
+        );
+        expect(
+          fixture.registry.connectionOf(first.logicalDeviceId!),
+          isNotNull,
+        );
+        expect(fixture.managers.first.disposeCalls, 0);
+        expect(fixture.managers.last.disposeCalls, 1);
+      },
+    );
+
     test('link-loss-keeps-profile-slot-and-replaces-target', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
@@ -597,8 +873,9 @@ void main() {
           events.add(event);
         });
         addTearDown(subscription.cancel);
-        final candidate =
-            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final candidate = (await fixture.discover(<String, String>{
+          'device-a': 'A',
+        })).single;
 
         final connected =
             await fixture.registry.connectCandidate(
@@ -650,8 +927,9 @@ void main() {
           events.add,
         );
         addTearDown(subscription.cancel);
-        final candidate =
-            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final candidate = (await fixture.discover(<String, String>{
+          'device-a': 'A',
+        })).single;
         final connected =
             await fixture.registry.connectCandidate(
                   candidate,
@@ -740,8 +1018,9 @@ void main() {
       );
       await _flush();
 
-      final invalidated =
-          events.whereType<BleOutputTargetInvalidated>().toList();
+      final invalidated = events
+          .whereType<BleOutputTargetInvalidated>()
+          .toList();
       expect(invalidated.map((event) => event.target).toSet(), targets);
       expect(
         invalidated.map((event) => event.reason),
@@ -795,8 +1074,9 @@ void main() {
       await fixture.registry.dispose();
       await closed.future.timeout(const Duration(seconds: 2));
 
-      final invalidated =
-          events.whereType<BleOutputTargetInvalidated>().toList();
+      final invalidated = events
+          .whereType<BleOutputTargetInvalidated>()
+          .toList();
       expect(invalidated.map((event) => event.target).toSet(), targets);
       expect(
         invalidated.map((event) => event.reason),
@@ -815,8 +1095,9 @@ void main() {
       () async {
         final fixture = _Fixture();
         addTearDown(fixture.dispose);
-        final candidate =
-            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final candidate = (await fixture.discover(<String, String>{
+          'device-a': 'A',
+        })).single;
         final first =
             await fixture.registry.connectCandidate(
                   candidate,
@@ -856,8 +1137,9 @@ void main() {
       () async {
         final fixture = _Fixture();
         addTearDown(fixture.dispose);
-        final candidate =
-            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final candidate = (await fixture.discover(<String, String>{
+          'device-a': 'A',
+        })).single;
         final first =
             await fixture.registry.connectCandidate(
                   candidate,
@@ -968,10 +1250,9 @@ void main() {
         for (final terminateAll in <bool>[false, true]) {
           final fixture = _Fixture();
           try {
-            final candidate =
-                (await fixture.discover(<String, String>{
-                  'device-a': 'A',
-                })).single;
+            final candidate = (await fixture.discover(<String, String>{
+              'device-a': 'A',
+            })).single;
             final connected =
                 await fixture.registry.connectCandidate(
                       candidate,
@@ -989,14 +1270,13 @@ void main() {
             await _flush();
             expect(fixture.discovery.discoverCalls, 2);
 
-            final disconnect =
-                terminateAll
-                    ? fixture.registry.requestDisconnectAll(
-                      BleDisconnectReason.userDisconnect,
-                    )
-                    : fixture.registry.requestDisconnect(
-                      connected.logicalDeviceId!,
-                    );
+            final disconnect = terminateAll
+                ? fixture.registry.requestDisconnectAll(
+                    BleDisconnectReason.userDisconnect,
+                  )
+                : fixture.registry.requestDisconnect(
+                    connected.logicalDeviceId!,
+                  );
             await fixture.registry.stopDiscovery();
             await disconnect;
 
@@ -1031,10 +1311,9 @@ void main() {
           final fixture = _Fixture();
           StreamSubscription<List<BleDeviceCandidate>>? uiSubscription;
           try {
-            final candidate =
-                (await fixture.discover(<String, String>{
-                  'device-a': 'A',
-                })).single;
+            final candidate = (await fixture.discover(<String, String>{
+              'device-a': 'A',
+            })).single;
             final connected =
                 await fixture.registry.connectCandidate(
                       candidate,
@@ -1138,8 +1417,9 @@ void main() {
     test('rejects-cleared-candidate', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate =
-          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final candidate = (await fixture.discover(<String, String>{
+        'device-a': 'A',
+      })).single;
 
       await fixture.registry.stopDiscovery();
       final result = await fixture.registry.connectCandidate(
@@ -1243,8 +1523,12 @@ class _Fixture {
     this.profileConnectionPolicy,
     List<BleDeviceProfile>? profiles,
     this.managerSerialNumber,
+    List<String>? managerSerialNumbers,
   }) : _connectFailures = List<BleDeviceSessionFailureReason>.of(
          connectFailures,
+       ),
+       _managerSerialNumbers = List<String>.of(
+         managerSerialNumbers ?? const [],
        ),
        discovery = _Discovery(),
        router = BleDeviceOutputRouter(),
@@ -1255,9 +1539,12 @@ class _Fixture {
       discoveryService: discovery,
       managerFactory: () {
         final manager = _Manager(
-          connectFailure:
-              _connectFailures.isEmpty ? null : _connectFailures.removeAt(0),
-          serialNumber: managerSerialNumber,
+          connectFailure: _connectFailures.isEmpty
+              ? null
+              : _connectFailures.removeAt(0),
+          serialNumber: _managerSerialNumbers.isEmpty
+              ? managerSerialNumber
+              : _managerSerialNumbers.removeAt(0),
         );
         if (blockManagerConnect) manager.blockConnect();
         managers.add(manager);
@@ -1274,6 +1561,7 @@ class _Fixture {
   final bool blockManagerConnect;
   final BleProfileConnectionPolicy? profileConnectionPolicy;
   final String? managerSerialNumber;
+  final List<String> _managerSerialNumbers;
   final BleDeviceOutputRouter router;
   final List<BleDeviceProfile> profiles;
   final List<_Manager> managers = <_Manager>[];
