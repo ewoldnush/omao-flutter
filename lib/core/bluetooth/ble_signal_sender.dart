@@ -119,23 +119,30 @@ class BleSignalSender {
   }
 
   /// Updates the newest logical signal for a profile-aware sender.
-  void updateDeviceSignal(DeviceSignal signal) {
+  bool updateDeviceSignal(DeviceSignal signal) {
     if (_outputEncoder == null) {
       AppLogger().info(
         '$_tag: rejected device signal without a confirmed profile binding',
       );
-      return;
+      return false;
     }
     if (!_sessionOutputEnabled) {
       AppLogger().info(
         '$_tag: rejected device signal after session output was terminated',
       );
-      return;
+      return false;
+    }
+    try {
+      _outputEncoder!.encode(signal);
+    } on ArgumentError {
+      AppLogger().info('$_tag: rejected unsupported signal outputs');
+      return false;
     }
     _currentDeviceSignal = signal;
     _stopAfterCurrentSend = _isIdleDeviceSignal(signal);
     _hasLoggedDisconnectedSkip = false;
     if (_timer == null) start();
+    return true;
   }
 
   Future<void> _sendSignal() async {

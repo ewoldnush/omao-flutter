@@ -48,6 +48,9 @@ void main() {
         isEmpty,
         reason: '旧 DeviceBindings 无法可靠推断产品类型，迁移不得猜测历史产品',
       );
+      final oldBinding = (await database.select(database.deviceBindings).get()).single;
+      expect(oldBinding.deviceId, 'legacy-device');
+      expect(oldBinding.capabilityVersion, isNull);
       final tableInfo =
           await database
               .customSelect('PRAGMA table_info(controller_product_histories)')

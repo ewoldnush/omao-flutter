@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:riverpod/riverpod.dart';
 
 import '../logging/app_logger.dart';
+import '../devices/profile_product_mapping.dart';
 import '../session/session_lifecycle.dart';
 import 'ble_connection_recovery_coordinator.dart';
 import 'ble_connection_registry.dart';
@@ -127,6 +129,7 @@ class BleConnectionManager
     BleDeviceOutputRouter? outputRouter,
     bool managesOutputTargets = true,
     BleRecoveryCandidateLocator? recoveryCandidateLocator,
+    Duration serialIdentityReadTimeout = const Duration(seconds: 10),
   }) : _platform = platform ?? const FlutterBluePlusPlatformAdapter(),
        _profiles = List<BleDeviceProfile>.unmodifiable(
          profiles ?? createSupportedBleDeviceProfiles(),
@@ -135,6 +138,7 @@ class BleConnectionManager
            signalPathRecoveryDelays ?? _defaultSignalPathRecoveryDelays,
        _recoveryJitter = recoveryJitter ?? Random(),
        _recoveryDelayOverride = recoveryDelay,
+       _serialIdentityReadTimeout = serialIdentityReadTimeout,
        _isSessionGenerationActive = isSessionGenerationActive,
        _outputRouter = outputRouter ?? BleDeviceOutputRouter(),
        _ownsOutputRouter = outputRouter == null,
@@ -155,6 +159,7 @@ class BleConnectionManager
   late final BlePlatformDevice Function(String deviceId) _platformDeviceFinder;
   final List<Duration> _signalPathRecoveryDelays;
   final Future<void> Function(int attempt)? _recoveryDelayOverride;
+  final Duration _serialIdentityReadTimeout;
   final bool Function(int sessionGeneration)? _isSessionGenerationActive;
   final BleDeviceOutputRouter _outputRouter;
   final bool _ownsOutputRouter;
@@ -363,14 +368,21 @@ class BleConnectionManager
         device: discoveredDevice.device,
       );
       final expectedIdentity = _recoveryIdentity;
-      if (isRecovery &&
-          (expectedIdentity == null || identity != expectedIdentity)) {
+      final isKnownDeviceRetry =
+          _lastKnownDevice?.id == discoveredDevice.device.id &&
+          expectedIdentity != null;
+      if ((isRecovery && expectedIdentity == null) ||
+          ((isRecovery || isKnownDeviceRetry) &&
+              identity != expectedIdentity)) {
         throw const BleDeviceSessionException(
           'Recovered candidate does not match the previously confirmed device',
           reason: BleDeviceSessionFailureReason.identityMismatch,
         );
       }
       _recoveryIdentity = identity;
+      if (identity.kind == BleRecoveryIdentityStrategy.serialNumber) {
+        _deviceSerialNumber = identity.value;
+      }
       _activeProfile = profile;
       _currentDevice = discoveredDevice.device.copyWith(isConnected: true);
       _lastKnownDevice = _currentDevice;
@@ -550,20 +562,21 @@ class BleConnectionManager
           );
         }
         try {
-          final value = await gatt.read(
-            BleGattCharacteristicRef(
-              serviceUuid: definition!.serviceUuid!,
-              characteristicUuid: definition.characteristicUuid,
-            ),
-          );
-          final serial = String.fromCharCodes(value).trim();
+          final value = await gatt
+              .read(
+                BleGattCharacteristicRef(
+                  serviceUuid: definition!.serviceUuid!,
+                  characteristicUuid: definition.characteristicUuid,
+                ),
+              )
+              .timeout(_serialIdentityReadTimeout);
+          final serial = utf8.decode(value, allowMalformed: false).trim();
           if (serial.isEmpty) {
             throw const BleDeviceSessionException(
               'Serial-number identity is empty',
               reason: BleDeviceSessionFailureReason.identityMismatch,
             );
           }
-          _deviceSerialNumber = serial;
           return _RecoveryDeviceIdentity.serialNumber(
             profileId: profile.id,
             serialNumber: serial,
@@ -615,7 +628,10 @@ class BleConnectionManager
     }
     final value = event as BleTelemetryValue;
     if (value.role == BleCharacteristicRole.serialNumber) {
-      _deviceSerialNumber = value.value as String;
+      if (_activeProfile?.configuration.recoveryIdentityStrategy !=
+          BleRecoveryIdentityStrategy.serialNumber) {
+        _deviceSerialNumber = value.value as String;
+      }
       return;
     }
     _handleCharacteristicValue(value.role, switch (value.value) {
@@ -1054,6 +1070,8 @@ final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
     managerFactory: managerFactory,
     identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
     outputRouter: outputRouter,
+    connectionGroupForProfile:
+        (profileId) => productForBleProfile(profileId)?.storageCode,
   );
   ref.onDispose(registry.dispose);
   return registry;

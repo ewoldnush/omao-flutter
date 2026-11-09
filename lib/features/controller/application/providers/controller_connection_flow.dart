@@ -12,6 +12,7 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/connection/device_capability_catalog.dart';
 import '../../../device/application/providers/device_history_providers.dart';
 import '../../../device/application/providers/device_product_history_providers.dart';
 import '../../../device/domain/services/ble_profile_product_resolver.dart';
@@ -618,6 +619,7 @@ class ControllerConnectionFlowController
                   ? null
                   : serialNumber,
           profileId: record.profileId,
+          capabilityVersion: DeviceCapabilityCatalog.resolve(record.profileId)?.version,
           deviceName: deviceName,
           boundAt: DateTime.now(),
           identityStatus: DeviceBindingIdentityStatus.resolved,

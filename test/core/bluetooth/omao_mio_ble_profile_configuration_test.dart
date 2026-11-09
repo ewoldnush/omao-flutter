@@ -103,10 +103,7 @@ void main() {
             ?.supports(BleGattAccess.notify),
         isFalse,
       );
-      expect(
-        profile.signalEndpoints.notifyCharacteristicUuid,
-        '0000F320-0000-1000-8000-00805F9B34FB',
-      );
+      expect(profile.signalEndpoints.notifyCharacteristicUuid, isNull);
     });
 
     test('covers-complete-documented-gatt-contract', () {
@@ -182,11 +179,7 @@ void main() {
         BleCharacteristicRole.signalWrite: (
           serviceUuid: OmaoMioBleProfileConfiguration.signalServiceUuid,
           characteristicUuid: '0000F320-0000-1000-8000-00805F9B34FB',
-          access: {
-            BleGattAccess.read,
-            BleGattAccess.write,
-            BleGattAccess.notify,
-          },
+          access: {BleGattAccess.write},
         ),
         BleCharacteristicRole.standbyTimeout: (
           serviceUuid: OmaoMioBleProfileConfiguration.autoShutdownServiceUuid,

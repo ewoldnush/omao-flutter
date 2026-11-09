@@ -16,6 +16,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_device_profile.dart';
 
 void main() {
   group('core.bluetooth.connection-registry', () {
@@ -526,6 +527,120 @@ void main() {
       expect(fixture.managers, hasLength(2));
     });
 
+    test('product-group.rejects-concurrent-profiles', () async {
+      final fixture = _Fixture(
+        blockManagerConnect: true,
+        connectionGroupForProfile: (_) => 'same-product',
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover(<String, String>{
+        'device-a': 'A',
+        'device-b': 'B',
+      });
+      final first = fixture.registry.connectCandidate(
+        candidates.first,
+        const BleConnectionRequest(),
+      );
+      await _flush();
+      final second = await fixture.registry.connectCandidate(
+        candidates.last,
+        const BleConnectionRequest(),
+      );
+      expect(second, isA<BleConnectionFailed>());
+      expect(fixture.managers, hasLength(1));
+      fixture.managers.single.completeConnect();
+      expect(await first, isA<BleConnectionSucceeded>());
+    });
+
+    test('mio-product.rejects-second-device', () async {
+      final fixture = _Fixture(
+        profiles: [OmaoMioBleDeviceProfile()],
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+        connectionGroupForProfile: (_) => 'omao-mio',
+        managerSerialNumbers: ['MIO-1', 'MIO-2'],
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover({
+        'device-a': 'OMAO-MIO',
+        'device-b': 'OMAO-MIO',
+      });
+
+      expect(
+        await fixture.registry.connectCandidate(
+          candidates.first,
+          const BleConnectionRequest(),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+      expect(
+        await fixture.registry.connectCandidate(
+          candidates.last,
+          const BleConnectionRequest(),
+        ),
+        isA<BleConnectionFailed>(),
+      );
+      expect(fixture.managers, hasLength(1));
+    });
+
+    test('product-groups.allow-one-and-mio-simultaneously', () async {
+      final fixture = _Fixture(
+        profiles: [
+          LegacyDualMotorBleDeviceProfile(),
+          OmaoMioBleDeviceProfile(),
+        ],
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+        connectionGroupForProfile: (profileId) => profileId,
+        managerSerialNumbers: ['unused', 'MIO-1'],
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover({
+        'one-device': 'OMAO-ONE',
+        'mio-device': 'OMAO-MIO',
+      });
+
+      final one = await fixture.registry.connectCandidate(
+        candidates.first,
+        const BleConnectionRequest(),
+      );
+      final mio = await fixture.registry.connectCandidate(
+        candidates.last,
+        const BleConnectionRequest(),
+      );
+
+      expect(one, isA<BleConnectionSucceeded>());
+      expect(mio, isA<BleConnectionSucceeded>());
+      expect(fixture.managers, hasLength(2));
+    });
+
+    test('product-group.disconnect-releases-other-profile', () async {
+      final fixture = _Fixture(
+        connectionGroupForProfile: (_) => 'same-product',
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover(<String, String>{
+        'device-a': 'A',
+        'device-b': 'B',
+      });
+      final first =
+          await fixture.registry.connectCandidate(
+                candidates.first,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final rejected = await fixture.registry.connectCandidate(
+        candidates.last,
+        const BleConnectionRequest(),
+      );
+      expect(rejected, isA<BleConnectionFailed>());
+      await fixture.registry.requestDisconnect(first.logicalDeviceId!);
+      expect(
+        await fixture.registry.connectCandidate(
+          candidates.last,
+          const BleConnectionRequest(),
+        ),
+        isA<BleConnectionSucceeded>(),
+      );
+    });
     test('link-loss-keeps-profile-slot-and-replaces-target', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
@@ -1241,10 +1356,15 @@ class _Fixture {
         const <BleDeviceSessionFailureReason>[],
     this.blockManagerConnect = false,
     this.profileConnectionPolicy,
+    this.connectionGroupForProfile,
     List<BleDeviceProfile>? profiles,
     this.managerSerialNumber,
+    List<String>? managerSerialNumbers,
   }) : _connectFailures = List<BleDeviceSessionFailureReason>.of(
          connectFailures,
+       ),
+       _managerSerialNumbers = List<String>.of(
+         managerSerialNumbers ?? const [],
        ),
        discovery = _Discovery(),
        router = BleDeviceOutputRouter(),
@@ -1257,7 +1377,10 @@ class _Fixture {
         final manager = _Manager(
           connectFailure:
               _connectFailures.isEmpty ? null : _connectFailures.removeAt(0),
-          serialNumber: managerSerialNumber,
+          serialNumber:
+              _managerSerialNumbers.isEmpty
+                  ? managerSerialNumber
+                  : _managerSerialNumbers.removeAt(0),
         );
         if (blockManagerConnect) manager.blockConnect();
         managers.add(manager);
@@ -1266,6 +1389,7 @@ class _Fixture {
       identityResolver: identityResolver ?? _IdentityResolver(),
       outputRouter: router,
       profileConnectionPolicy: profileConnectionPolicy,
+      connectionGroupForProfile: connectionGroupForProfile,
     );
   }
 
@@ -1273,7 +1397,9 @@ class _Fixture {
   final List<BleDeviceSessionFailureReason> _connectFailures;
   final bool blockManagerConnect;
   final BleProfileConnectionPolicy? profileConnectionPolicy;
+  final String? Function(String)? connectionGroupForProfile;
   final String? managerSerialNumber;
+  final List<String> _managerSerialNumbers;
   final BleDeviceOutputRouter router;
   final List<BleDeviceProfile> profiles;
   final List<_Manager> managers = <_Manager>[];

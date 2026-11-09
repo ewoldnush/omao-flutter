@@ -280,6 +280,7 @@ void main() {
         expect(binding?.identityStatus, 'resolved');
         expect(binding?.profileId, 'omao.mio.single-motor.v5.3');
         expect(binding?.serialNumber, 'SN-9');
+        expect(binding?.capabilityVersion, isNull);
       },
     );
 

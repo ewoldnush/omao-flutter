@@ -2,6 +2,8 @@ import 'package:drift/drift.dart';
 
 class Waveforms extends Table {
   IntColumn get id => integer().autoIncrement()();
+  TextColumn get configurationScope =>
+      text().withDefault(const Constant('omao_one'))();
   TextColumn get waveformKey => text().unique()();
   TextColumn get name => text()();
   TextColumn get channel =>
@@ -52,6 +54,8 @@ class Waveforms extends Table {
 /// in [Waveforms]; this table only records which verified source is present.
 class OfficialCatalogState extends Table {
   IntColumn get id => integer().withDefault(const Constant(1))();
+  TextColumn get configurationScope =>
+      text().withDefault(const Constant('omao_one'))();
   TextColumn get source => text().nullable()();
   IntColumn get catalogRevision => integer().nullable()();
   TextColumn get catalogHash => text().nullable()();
@@ -83,6 +87,8 @@ class WaveformKeyframes extends Table {
 
 class FavoriteSlots extends Table {
   IntColumn get id => integer().autoIncrement()();
+  TextColumn get configurationScope =>
+      text().withDefault(const Constant('omao_one'))();
   TextColumn get channel =>
       text().customConstraint("CHECK (channel IN ('swing', 'vibration'))")();
   IntColumn get page => integer()(); // 0-2
@@ -110,6 +116,8 @@ class UsageLogs extends Table {
 }
 
 class WaveformConfigSyncStates extends Table {
+  TextColumn get configurationScope =>
+      text().withDefault(const Constant('omao_one'))();
   TextColumn get channel => text()();
   TextColumn get lastSeenRemoteHash => text().nullable()();
   DateTimeColumn get lastSuccessfulCheckAt => dateTime().nullable()();

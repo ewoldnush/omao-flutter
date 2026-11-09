@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/device_binding.dart';
@@ -29,6 +30,36 @@ void main() {
   });
 
   tearDown(() => resources.dispose());
+
+  test('controller.config.mio-storage.rejects-unscoped-repository', () async {
+    expect(
+      () => ControllerRepositoryImpl(
+        database.db.controllerDao,
+        database.db.userDao,
+        configurationScope: ConfigurationScope.omaoMio,
+      ),
+      throwsUnsupportedError,
+    );
+    expect(await repository.getAllWaveforms(), isEmpty);
+    expect(await repository.getAllFavoriteSlots(), isEmpty);
+  });
+
+  test('device.binding.capability-version.persists-and-updates', () async {
+    final binding = DeviceBinding(
+      deviceId: 'one-platform',
+      logicalDeviceId: 'one-logical',
+      profileId: OmaoOneBleProfileConfiguration.profileId,
+      capabilityVersion: 1,
+      deviceName: 'ONE',
+      boundAt: DateTime(2026, 1, 1),
+      identityStatus: DeviceBindingIdentityStatus.resolved,
+    );
+    await repository.saveDeviceBinding(binding);
+    expect((await repository.getDeviceBinding('one-logical'))?.capabilityVersion, 1);
+    await repository.saveDeviceBinding(binding.copyWith(capabilityVersion: 2));
+    expect((await repository.getDeviceBinding('one-logical'))?.capabilityVersion, 2);
+    expect(await repository.getAllDeviceBindings(), hasLength(1));
+  });
 
   test('controller.device-binding.save.preserves-products', () async {
     await repository.saveDeviceBinding(

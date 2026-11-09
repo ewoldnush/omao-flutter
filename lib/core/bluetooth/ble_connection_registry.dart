@@ -273,11 +273,13 @@ class BleConnectionRegistry {
     required BleLogicalDeviceIdentityResolver identityResolver,
     BleDeviceOutputRouter? outputRouter,
     BleProfileConnectionPolicy? profileConnectionPolicy,
+    String? Function(String profileId)? connectionGroupForProfile,
   }) : _discoveryService = discoveryService,
        _managerFactory = managerFactory,
        _identityResolver = identityResolver,
        _outputRouter = outputRouter ?? BleDeviceOutputRouter(),
        _ownsOutputRouter = outputRouter == null,
+       _connectionGroupForProfile = connectionGroupForProfile,
        _profileConnectionPolicy =
            profileConnectionPolicy ?? FixedBleProfileConnectionPolicy();
 
@@ -287,6 +289,7 @@ class BleConnectionRegistry {
   final BleDeviceOutputRouter _outputRouter;
   final bool _ownsOutputRouter;
   final BleProfileConnectionPolicy _profileConnectionPolicy;
+  final String? Function(String profileId)? _connectionGroupForProfile;
 
   final Map<String, BleDiscoveredDevice> _discoveredDevices =
       <String, BleDiscoveredDevice>{};
@@ -540,6 +543,7 @@ class BleConnectionRegistry {
       _entries[identity.logicalDeviceId] = entry;
       _pending.remove(operation.id);
       _bindProfileSlot(profile.id, operation.id, identity.logicalDeviceId);
+      _releaseProfileSlotForOperation(operation.id);
       _publishOutputTargetLifecycle(BleOutputTargetReady(target));
       _publishConnections();
       return BleConnectionSucceeded(
@@ -875,6 +879,13 @@ class BleConnectionRegistry {
   }
 
   bool _reserveProfile(String profileId, String operationId) {
+    final group = _connectionGroupForProfile?.call(profileId);
+    if (group != null && _profileSlots.entries.any(
+      (entry) => _connectionGroupForProfile?.call(entry.key) == group &&
+          entry.value.any((slot) => slot.owner != operationId),
+    )) {
+      return false;
+    }
     final slots = _profileSlots.putIfAbsent(profileId, () => <_ProfileSlot>[]);
     if (slots.length >=
         _profileConnectionPolicy.maxActiveConnections(profileId)) {

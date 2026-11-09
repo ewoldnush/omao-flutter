@@ -6,6 +6,7 @@ import '../../../core/database/app_database.dart'
     hide Waveform, WaveformKeyframe, DeviceBinding, FavoriteSlot, UsageLog;
 import '../../../core/database/daos/controller_dao.dart';
 import '../../../core/database/daos/user_dao.dart';
+import '../../../core/devices/models/configuration_scope.dart';
 import '../../../core/storage/user_database_write_coordinator.dart';
 import '../../device/domain/services/ble_profile_product_resolver.dart';
 import '../domain/models/device_binding.dart';
@@ -49,12 +50,21 @@ class ControllerRepositoryImpl implements ControllerRepository {
     UserDao userDao, {
     UserDatabaseWriteCoordinator? writeCoordinator,
     BundledOfficialCatalogSource? bundledCatalogSource,
+    ConfigurationScope configurationScope = ConfigurationScope.omaoOne,
   }) : _dao = dao,
        _userDao = userDao,
        _writeCoordinator = writeCoordinator,
        _bundledCatalogSource =
            bundledCatalogSource ?? const DefaultBundledOfficialCatalogSource(),
-       _favoriteSlotPlanApplier = FavoriteSlotPlanApplier(dao);
+       _favoriteSlotPlanApplier = FavoriteSlotPlanApplier(dao) {
+    // Until every query and transaction is scope-aware, accepting MIO here
+    // would silently expose and mutate ONE's configuration.
+    if (configurationScope != ConfigurationScope.omaoOne) {
+      throw UnsupportedError(
+        'Controller configuration storage is unavailable for ${configurationScope.storageCode}',
+      );
+    }
+  }
 
   Future<T> _runWrite<T>(String operation, Future<T> Function() action) =>
       _writeCoordinator?.run(operation, action) ?? action();
@@ -1953,6 +1963,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
               platformDeviceId: Value(binding.platformDeviceId),
               serialNumber: Value(binding.serialNumber),
               profileId: Value(profileId),
+              capabilityVersion: Value(binding.capabilityVersion),
               identityStatus: const Value('resolved'),
               writeToken: Value(receipt.writeToken),
               deviceName: binding.deviceName,
@@ -2204,6 +2215,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       platformDeviceId: row.platformDeviceId as String?,
       serialNumber: row.serialNumber as String?,
       profileId: row.profileId as String?,
+      capabilityVersion: row.capabilityVersion as int?,
       deviceName: row.deviceName as String,
       boundAt: row.boundAt as DateTime,
       isActive: row.isActive as bool,

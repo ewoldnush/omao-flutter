@@ -26,6 +26,7 @@ class DeviceBinding with _$DeviceBinding {
     String? platformDeviceId,
     String? serialNumber,
     String? profileId,
+    int? capabilityVersion,
     required String deviceName,
     required DateTime boundAt,
     @Default(true) bool isActive,

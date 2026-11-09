@@ -72,6 +72,8 @@ class AppDatabase extends _$AppDatabase {
         // as a generic connection failure and disconnect an otherwise healthy
         // BLE link.
         await _ensureV15DeviceBindingSchema();
+        // Pre-release v15 development databases can lack the scope columns.
+        await _ensureControllerConfigurationScopeColumns();
         if (await _tableExists('device_bindings')) {
           await _ensureDeviceBindingLogicalDeviceUniqueIndex();
         }
@@ -178,6 +180,7 @@ class AppDatabase extends _$AppDatabase {
             // second schema release that users would have to cross.
             await _migrateDeviceBindingsToV15(m);
           }
+          await _ensureControllerConfigurationScopeColumns();
         });
       },
     );
@@ -207,6 +210,7 @@ class AppDatabase extends _$AppDatabase {
           platform_device_id TEXT NULL,
           serial_number TEXT NULL,
           profile_id TEXT NULL,
+          capability_version INTEGER NULL,
           identity_status TEXT NOT NULL DEFAULT 'legacy'
             CHECK (identity_status IN ('resolved', 'legacy')),
           write_token TEXT NULL,
@@ -241,6 +245,11 @@ class AppDatabase extends _$AppDatabase {
         'ALTER TABLE device_bindings ADD COLUMN profile_id TEXT NULL',
       );
     }
+    if (!names.contains('capability_version')) {
+      await customStatement(
+        'ALTER TABLE device_bindings ADD COLUMN capability_version INTEGER NULL',
+      );
+    }
     if (!names.contains('identity_status')) {
       await customStatement(
         "ALTER TABLE device_bindings ADD COLUMN identity_status TEXT NOT NULL DEFAULT 'legacy'",
@@ -249,6 +258,28 @@ class AppDatabase extends _$AppDatabase {
     if (!names.contains('write_token')) {
       await customStatement(
         'ALTER TABLE device_bindings ADD COLUMN write_token TEXT NULL',
+      );
+    }
+  }
+
+  /// Tags existing v14 configuration as ONE. Composite uniqueness and
+  /// scoped queries are introduced separately before MIO storage is enabled.
+  Future<void> _ensureControllerConfigurationScopeColumns() async {
+    for (final table in const [
+      'waveforms',
+      'favorite_slots',
+      'waveform_config_sync_states',
+      'official_catalog_state',
+    ]) {
+      if (!await _tableExists(table)) continue;
+      final columns = await customSelect('PRAGMA table_info($table)').get();
+      if (columns.any(
+        (column) => column.read<String>('name') == 'configuration_scope',
+      )) {
+        continue;
+      }
+      await customStatement(
+        "ALTER TABLE $table ADD COLUMN configuration_scope TEXT NOT NULL DEFAULT 'omao_one'",
       );
     }
   }
@@ -283,6 +314,12 @@ class AppDatabase extends _$AppDatabase {
         columns,
         'profile_id',
         deviceBindings.profileId,
+      );
+      await _addDeviceBindingColumnIfMissing(
+        migrator,
+        columns,
+        'capability_version',
+        deviceBindings.capabilityVersion,
       );
       await _addDeviceBindingColumnIfMissing(
         migrator,

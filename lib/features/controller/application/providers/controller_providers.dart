@@ -4,7 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/devices/models/configuration_scope.dart';
+import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/network_availability_service.dart';
 import '../../../../core/network/api_endpoints.dart';
@@ -44,6 +45,7 @@ ControllerRepository controllerRepository(Ref ref) {
     db.controllerDao,
     db.userDao,
     writeCoordinator: storage.writeCoordinator,
+    configurationScope: ConfigurationScope.omaoOne,
   );
 }
 
@@ -65,6 +67,7 @@ final waveformConfigSyncCoordinatorProvider =
         apiClient: ref.watch(apiClientProvider),
         lifecycle: ref.watch(sessionLifecycleProvider),
         editingSession: ref.watch(waveformConfigEditingSessionProvider),
+        configurationScope: ConfigurationScope.omaoOne,
         onStateChanged: () {
           ref.read(waveformConfigSyncVersionProvider.notifier).state++;
         },
@@ -618,6 +621,25 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       previous,
       next,
     ) {
+      final previousId = previous?.selectedLogicalDeviceId;
+      final nextId = next.selectedLogicalDeviceId;
+      final previousSession = previous?.selectedDevice?.connectionSessionId;
+      final nextSession = next.selectedDevice?.connectionSessionId;
+      if (previous != null &&
+          (previousId != nextId ||
+              previousId != null && previousSession != nextSession)) {
+        _onDisconnected();
+        if (!_currentTargetUsesOneConfiguration) {
+          state = ControllerUiState(
+            selectedPage: state.selectedPage,
+            lastSelectedPage: state.lastSelectedPage,
+          );
+        } else {
+          Future.microtask(_syncDefaultSelections);
+        }
+        _wasConnectedInCurrentFlow = next.selectedDevice?.isOutputAvailable == true;
+        return;
+      }
       if (next.selectedDevice?.isOutputAvailable == true) {
         _wasConnectedInCurrentFlow = true;
         return;
@@ -639,6 +661,7 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   }
 
   void _syncDefaultSelections() {
+    if (!_currentTargetUsesOneConfiguration) return;
     final candidates = ref.read(controllerPresetCandidatesProvider).valueOrNull;
     if (candidates == null) {
       return;
@@ -710,6 +733,7 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   }
 
   void selectSwingWaveform(Waveform waveform) {
+    if (!_currentTargetUsesOneConfiguration) return;
     AppLogger().debug(
       'ControllerStateNotifier: select swing waveform '
       'id=${waveform.id} name=${waveform.name}',
@@ -722,6 +746,7 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   }
 
   void selectVibrationWaveform(Waveform waveform) {
+    if (!_currentTargetUsesOneConfiguration) return;
     AppLogger().debug(
       'ControllerStateNotifier: select vibration waveform '
       'id=${waveform.id} name=${waveform.name}',
@@ -745,6 +770,9 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     required Waveform? swing,
     required Waveform? vibration,
   }) {
+    if (!_currentTargetUsesOneConfiguration) {
+      return ControllerPresetSelectionApplyResult.candidatesUnavailable;
+    }
     final candidates = ref.read(controllerPresetCandidatesProvider).valueOrNull;
     if (candidates == null) {
       return ControllerPresetSelectionApplyResult.candidatesUnavailable;
@@ -786,12 +814,16 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   }
 
   void setSwingIntensity(int value) {
+    if (!_currentTargetUsesOneConfiguration ||
+        value > 0 && !_currentTargetCanOutput) return;
     AppLogger().debug('ControllerStateNotifier: set swing intensity=$value');
     state = state.copyWith(swingIntensity: value);
     _updatePlayer();
   }
 
   void setVibrationIntensity(int value) {
+    if (!_currentTargetUsesOneConfiguration ||
+        value > 0 && !_currentTargetCanOutput) return;
     AppLogger().debug(
       'ControllerStateNotifier: set vibration intensity=$value',
     );
@@ -815,6 +847,10 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   }
 
   void _updatePlayer() {
+    if (!_currentTargetUsesOneConfiguration) {
+      ref.read(waveformPlayerServiceProvider).stop();
+      return;
+    }
     AppLogger().debug(
       'ControllerStateNotifier: update player '
       'swingWaveform=${state.selectedSwingWaveform?.name} '
@@ -854,6 +890,24 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
             vibrationIntensity: state.vibrationIntensity,
           ),
     );
+  }
+
+  // Until MIO has isolated configuration, never play ONE presets on another
+  // connected product. No selected device retains the existing offline UI.
+  bool get _currentTargetUsesOneConfiguration {
+    final store = ref.read(deviceConnectionStoreProvider);
+    final target = store.selectedDevice;
+    return target == null
+        ? store.selectedLogicalDeviceId == null
+        : target.product == OmaoProductId.omaoOne;
+  }
+
+  bool get _currentTargetCanOutput {
+    final store = ref.read(deviceConnectionStoreProvider);
+    final target = store.selectedDevice;
+    return target == null
+        ? store.selectedLogicalDeviceId == null
+        : target.isOutputAvailable;
   }
 }
 

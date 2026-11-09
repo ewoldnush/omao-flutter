@@ -9,6 +9,7 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
@@ -1075,7 +1076,7 @@ DeviceConnectionStoreState _connectionStoreStateFor(
     deviceInfo: const <String, dynamic>{},
     serialNumber: null,
     connectionRecord: BleConnectionRecordContext(
-      profileId: 'test-profile',
+      profileId: OmaoOneBleProfileConfiguration.profileId,
       connectionSessionId: manager.connectionSessionId,
       connectedAt: DateTime(2026),
     ),
