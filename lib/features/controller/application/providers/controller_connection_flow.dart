@@ -147,7 +147,9 @@ class ControllerConnectionFlowState {
     }
     if (productConnection != null) {
       final connection = productConnection;
-      final featureState = _featureConnectionStateForController(connection.state);
+      final featureState = _featureConnectionStateForController(
+        connection.state,
+      );
       return copyWith(
         connectedDevice: BleDevice(
           id: connection.platformDeviceId,
@@ -519,6 +521,11 @@ class ControllerConnectionFlowController
     final registration = ref
         .read(sessionTaskRegistryProvider)
         .register(lease, label: 'ble-connect');
+    // A post-connect persistence failure must release only the Registry entry
+    // established by this invocation. This local value replaces the former
+    // single-device `_activeLogicalDeviceId` field now that multiple Registry
+    // entries can coexist.
+    String? connectedLogicalDeviceId;
 
     try {
       final result = await registry.connectCandidate(
@@ -556,6 +563,7 @@ class ControllerConnectionFlowController
         return;
       }
       _knownLogicalDeviceIds.add(logicalDeviceId);
+      connectedLogicalDeviceId = logicalDeviceId;
       // A Registry success is not complete for feature consumption until the
       // matching Entry snapshot is available. Bindings, UI details and backend
       // history must all use this one logical-device-scoped source rather than
@@ -660,17 +668,16 @@ class ControllerConnectionFlowController
       if (!lease.isCurrent) return;
       AppLogger().error(
         '[ControllerConnectionFlow] post-connect setup failed; '
-        'releasing registry connection logicalDeviceId=$_activeLogicalDeviceId',
+        'releasing registry connection '
+        'logicalDeviceId=$connectedLogicalDeviceId',
         error: error,
         stackTrace: stackTrace,
       );
-      final logicalDeviceId = _activeLogicalDeviceId;
-      _activeLogicalDeviceId = null;
       // A Registry connection may already be ready when a later feature-side
       // persistence step fails. Release it before reporting the failure so a
       // retry does not hit the one-device-per-profile limit.
-      if (logicalDeviceId != null) {
-        await registry.requestDisconnect(logicalDeviceId);
+      if (connectedLogicalDeviceId != null) {
+        await registry.requestDisconnect(connectedLogicalDeviceId);
       }
       state = state.copyWith(
         isSearching: false,
@@ -695,14 +702,15 @@ class ControllerConnectionFlowController
     // before it starts the asynchronous physical disconnect. Do this before
     // awaiting stopScan: a platform link-loss event during scan shutdown must
     // never be allowed to start an authorized recovery.
-    final localScanCleanup = isSelectedTarget
-        ? _stopScanInternal(
-            clearDevices: false,
-            stopManagerScan: false,
-            clearPendingSingleDevice: true,
-            nextStatus: DeviceConnectionStatus.disconnecting,
-          )
-        : Future<void>.value();
+    final localScanCleanup =
+        isSelectedTarget
+            ? _stopScanInternal(
+              clearDevices: false,
+              stopManagerScan: false,
+              clearPendingSingleDevice: true,
+              nextStatus: DeviceConnectionStatus.disconnecting,
+            )
+            : Future<void>.value();
     final disconnectFuture = registry.requestDisconnect(logicalDeviceId);
 
     try {
