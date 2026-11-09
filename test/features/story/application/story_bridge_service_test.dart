@@ -407,6 +407,60 @@ void main() {
     expect(harness.arbitrator.lastDispatchedDeviceSignal, isNull);
   });
 
+  test(
+    'story.bridge.lease-bound-output-uses-injected-target-dispatcher',
+    () async {
+      final messages = StreamController<UnityMessage>();
+      final manager = _FakeBleConnectionManager();
+      final arbitrator = BleSignalArbitrator.forTestTarget(
+        transport: manager,
+        profile: LegacyDualMotorBleDeviceProfile(),
+      )..activateSessionOutput();
+      final submitted = <(BleOutputLease, DeviceSignal)>[];
+      var prepareCalls = 0;
+      final service = StoryBridgeService(
+        unityMessages: messages.stream,
+        sendToUnity: (_) async {},
+        initUnityEngine: () async {},
+        showUnity: () async {},
+        showFlutter: () async {},
+        storyRepository: _FakeStoryRepository(),
+        signalArbitrator: arbitrator,
+        prepareStoryOutput: () => prepareCalls++,
+        submitStoryOutput: (lease, signal) => submitted.add((lease, signal)),
+        invalidateStoryProgress: (_, _) {},
+        invalidateStoryCheckpoints: (_) {},
+      );
+      addTearDown(() async {
+        service.dispose();
+        arbitrator.dispose();
+        await messages.close();
+        manager.dispose();
+      });
+      final acquired = await arbitrator.acquire(
+        const BleOutputOwner('story'),
+        exclusive: true,
+        target: _testTarget,
+      );
+      final lease = (acquired as BleOutputLeaseGranted).lease;
+      service.bindOutputLease(lease);
+
+      service.prepareSignalSenderForUnity();
+      await service.handleUnityMessage(
+        const UnityMessage(
+          type: UnityToFlutterMessages.bluetoothSignal,
+          data: {'swing': 40, 'vibration': 25},
+        ),
+      );
+
+      expect(prepareCalls, 1);
+      expect(submitted, hasLength(1));
+      expect(submitted.single.$1, same(lease));
+      expect(submitted.single.$2.levelOf(DeviceSignalOutput.swing), 40);
+      expect(submitted.single.$2.levelOf(DeviceSignalOutput.vibration), 25);
+    },
+  );
+
   test('story.bridge.story-entered-restores-progress-for-menu-entry', () async {
     final entry = StoryCatalog.entries.first;
     final harness = _StoryHarness(

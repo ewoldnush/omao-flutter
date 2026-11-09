@@ -14,7 +14,7 @@
 | 打开控制器、编辑页或同步会话 | `controllerCatalogInitializationProvider`、`ControllerCatalogInitializationCoordinator`、`ControllerConfigurationRepairCoordinator` | 按当前 `storageEpoch` 合并初始化请求；选择并校验 Authority，在用户库事务内对账/修复官方与 custom 波形、常用槽位。成功后才发布读取刷新；过期会话结果静默丢弃。 |
 | 官方目录与默认布局 | `BundledOfficialCatalogLoader`、`BundledOfficialCatalogSnapshot`、`OfficialCatalogAuthorityResolver` | 从 JSON 读取 bundled 官方目录及每频道默认槽位；已验证远程目录缓存优先，bundled 为离线兜底。 |
 | 读取控制器数据并展示候选 | `waveformsProvider`、`favoriteSlotsProvider`、`FavoriteSlotPresetResolver`、`controllerPresetCandidatesProvider` | 读取 Provider 先等待初始化成功，再读当前用户库；Resolver 将有效同频道的“槽位 + 可播放波形”解析为控制器和 resonance 共用的预设集合。 |
-| 主页与设备状态 | `ControllerProductPage`、`FirstConnectionScreen`、`ControllerConnectDevicePage`、`ControllerScreen`、`ControllerMotorWaveformCard`、`connectedControllerProductsProvider` | 控制器入口已按当前账号的成功连接历史决定首次连接页或统一产品容器；有任一历史产品时，产品集合固定 ONE→MIO 顺序，并在横向分页末尾固定追加“新增设备”页。ONE 页面使用带 `one-swing` / `one-vibration` 身份的通用电机卡，MIO 使用独立单卡内容。产品历史只表示“曾成功连接”，不表示当前 BLE 在线。 |
+| 主页与设备状态 | `ControllerPageShell`、`ControllerProductPage`、`FirstConnectionScreen`、`ControllerConnectDevicePage`、`ControllerScreen`、`ControllerMotorWaveformCard`、`connectedControllerProductsProvider` | 控制器入口已按当前账号的成功连接历史决定首次连接页或统一产品容器；有任一历史产品时，产品集合固定 ONE→MIO 顺序，并在横向分页末尾固定追加“新增设备”页。`ControllerPageShell` 统一控制器页面外壳，供首次连接和产品分页容器使用。ONE 页面使用带 `one-swing` / `one-vibration` 身份的通用电机卡，MIO 使用独立单卡内容。产品历史只表示“曾成功连接”，不表示当前 BLE 在线。 |
 | 选择波形、调整强度和蓝牙播放 | `ControllerStateNotifier`、`WaveformPlayerService`、`WaveformPlaybackRegistry` | 维护双频道内存选中/强度，按波形关键帧产生实际输出；Registry 对外公布正在播放的稳定身份，供编辑保护与 resonance 共用。 |
 | 编辑常用波形布局 | `FavoriteSlotConfigurationEditor`、`FavoriteSlotNormalizer`、`FavoriteSlotValidator`、`WaveformMutationCoordinator.commitFavoriteSlotConfiguration` | 页面先维护内存草稿；提交期检查播放中的波形仍被保留，在 Repository 事务内复核、规整并原子写入槽位与必要的同步状态。 |
 | 新建、修改、删除自定义波形 | `CustomWaveformEditor`、`WaveformContentValidator`、`WaveformCollectionValidator`、`WaveformMutationCoordinator` | 编辑器提供草稿与即时提示；Coordinator 取得播放/并发 mutation lease 后交给 Repository 作最终事务复核、写入波形/关键帧，并在影响常用配置时更新 outbox。 |
@@ -538,6 +538,25 @@ AsyncValue<List<ControllerProduct>>
 - 搜索失败或连接失败只显示 Toast 并留在首次连接页；返回操作会停止正在进行的扫描/设备选择，再离开路由。蓝牙设置和购买链接失败也以 Toast 告知，不影响会话或用户库。
 - 连接成功时，连接流仍会在当前会话中保存 `DeviceBinding`，但入口切换依据是已识别产品历史写入后发布的读取刷新；入口随后从 `FirstConnectionScreen` 切换到 `ControllerScreen`。从这一步起，ONE 内容才执行 **1.6.2 控制器主页加载** 的初始化、候选读取和控制器功能。
 - 当前入口以本地产品历史集合是否为空作为是否进入首次连接页的判据。Provider 仍在 loading/error 时仅展示加载占位，不把读取错误误判为“从未连接”；账号切换或登出后旧会话的扫描/连接回调必须因 lease 失效而被丢弃，新的账号重新走自己的入口判定。
+
+**页面外壳：`ControllerPageShell`。** 首次连接页与已有产品后的“新增设备”页必须共享相同的页面坐标系：主题 scope、浅色状态栏图标、控制器背景、`SafeArea`、标题栏和标题栏以下的 `Expanded` 内容区。`ControllerPageShell` 只拥有这些外框，不拥有产品集合、分页状态、扫描状态或业务 Provider；调用方通过 `body` 放入首次连接内容或产品 `PageView`，通过可选 `bodyOverlay` 放入仅产品页需要的覆盖层。
+
+```text
+ControllerPageShell
+├── AppearanceScope.controller
+├── AnnotatedRegion<SystemUiOverlayStyle>
+├── Scaffold + ControllerPageBackground
+└── SafeArea + Column
+    ├── OmaoAppBar
+    └── Expanded
+        ├── body
+        └── bodyOverlay（可选，例如产品分页指示器）
+```
+
+- `FirstConnectionScreen` 使用 `body: ControllerConnectDevicePage`，不传 `bodyOverlay`。
+- `ControllerScreen` 使用 `body: PageView`，分页指示器作为 `bodyOverlay`；指示器若会遮挡业务内容，产品页自身必须预留底部安全空间，Shell 不猜测具体 overlay 高度。
+- Shell 的返回事件仅透传 `onBack`；首次连接页仍可在自己的回调中停止扫描，产品页仍可保留普通返回行为。
+- Shell 不负责接入阶段的行为变化；两个页面仅将原有的重复视觉外壳收敛到 Shell，扫描、分页和产品状态仍由各自页面维护。
 
 <br>
 <br>
@@ -3921,7 +3940,7 @@ ControllerEntryScreen
 
 `ControllerConnectDevicePage` 是可复用的连接流程内容组件，供 `FirstConnectionScreen` 作为首次连接内容、供 `ControllerScreen` 作为有产品历史后的固定最后一页。它复用连接前说明、扫描动画、单设备自动连接、多设备选择、系统设置入口、购买入口和连接流错误 Toast；当前文案可与首次连接页暂时相同，后续产品设计可单独调整。
 
-- 它**只**构造 AppBar 下方的内容，不能创建 `Scaffold`、`ControllerPageBackground`、`OmaoAppBar` 或返回按钮；这些固定视觉层分别属于 `FirstConnectionScreen` 或 `ControllerScreen`。
+- 它**只**构造 AppBar 下方的内容，不能创建 `Scaffold`、`ControllerPageBackground`、`OmaoAppBar` 或返回按钮；这些固定视觉层统一属于 `ControllerPageShell`。
 - `emptyDeviceMessage` 为必填 `String`，只控制初始态“暂无已配对设备”位置的文案。`controller.content.connect-device` 仍是连接内容固定的语义标识，不属于该参数。
 - `FirstConnectionScreen` 与 `ControllerScreen` 的 `connectDevicePageBuilder` 分别构造 `ControllerConnectDevicePage` 并传入自己的 `emptyDeviceMessage`。说明列表、扫描/连接状态、候选设备、按钮动作、Toast 及整体布局均继续由 `ControllerConnectDevicePage` 自己构造和维护。
 - 点击开始连接调用 `ControllerConnectionFlowController.startScan()`。扫描、待选择设备或已发现设备时，页面从初始内容动画切换为搜索内容；单一设备在发现窗口结束后自动连接，多设备显示 `ControllerDeviceConnectItem` 列表供用户选择。
@@ -3984,7 +4003,7 @@ ControllerEntryScreen
                          由入口切换到 ControllerScreen
 ```
 
-- 它是完整页面壳：负责背景、AppBar、返回意图，以及在内容槽中承载 `ControllerConnectDevicePage`；与 `ControllerScreen` 独立。
+- 它将停止扫描后的返回意图和 `ControllerConnectDevicePage` 内容传给 `ControllerPageShell`；背景、AppBar 和内容坐标系与 `ControllerScreen` 完全复用。
 - 初始视图内容由 `ControllerConnectDevicePage` 提供，包含“暂无已配对设备，快快添加吧～”、设备连接前检查说明、开始连接按钮、系统设置入口和购买入口；它不读取 `waveformsProvider`、`favoriteSlotsProvider`、初始化结果或远端配置。
 - 返回时，若仍在扫描或等待设备选择，先调用 `stopScan()`，再离开当前路由。打开蓝牙设置实际调用系统应用设置入口；购买链接在外部应用打开，二者失败仅显示 Toast。
 
@@ -4004,23 +4023,18 @@ ControllerEntryScreen
 
 控制器页是用户选择常用波形、调整强度、连接设备和进入波形编辑的主入口。页面不直接访问数据库；它订阅控制器初始化状态以及波形、常用槽位读取结果，并随 Provider 状态自动刷新。
 
-`ControllerScreen` 是有连接历史后的完整页面容器：它持有背景、AppBar 与产品 `PageView`，并根据 `ControllerEntryScreen` 传入的产品集合创建对应 `ControllerProductPage`，再固定追加一页 `ControllerConnectDevicePage`。`ControllerProductPage` 持有某一产品的生命周期、设备连接意图、恢复流程和纵向滚动内容。
+`ControllerScreen` 是有连接历史后的产品分页容器：它将产品 `PageView` 与可选页码指示器交给 `ControllerPageShell`，并根据 `ControllerEntryScreen` 传入的产品集合创建对应 `ControllerProductPage`，再固定追加一页 `ControllerConnectDevicePage`。`ControllerProductPage` 持有某一产品的生命周期、设备连接意图、恢复流程和纵向滚动内容。
 
 ```text
 ControllerScreen
-  └─ AppearanceScope / Scaffold
-      └─ Stack
-          ├─ ControllerPageBackground（整页背景）
-          └─ SafeArea / Column
-              ├─ OmaoAppBar（固定顶部）
-              └─ Expanded 
-                  └─ Stack
-                    └─ PageView（页数等于产品数 + 1；不含背景/AppBar）
-                    |     ├─ ControllerProductPage1
-                    |     ├─ ControllerProductPage2
-                    |     └─ ...
-                    |     └─ ControllerConnectDevicePage（固定最后一页）
-                    └─ 页码指示器
+  └─ ControllerPageShell
+      └─ Expanded 内容槽 / Stack
+          ├─ PageView（页数等于产品数 + 1；不含背景/AppBar）
+          │   ├─ ControllerProductPage1
+          │   ├─ ControllerProductPage2
+          │   ├─ ...
+          │   └─ ControllerConnectDevicePage（固定最后一页）
+          └─ 页码指示器（bodyOverlay）
 
 ```
 
@@ -4028,12 +4042,12 @@ ControllerScreen
 - 它接收产品集合、产品页构造器及可选的返回意图；不读取产品历史、设备状态、波形候选、强度、BLE、Repository 或播放器状态。
 - 初始页固定 ONE。新增产品只需补产品配置和内容映射，不能再新增按产品数量区分的页面容器。
 - 产品内容只根据 `ControllerProduct` 选择状态卡与电机卡片模型和数量，并持有自己的 `SingleChildScrollView`。各产品保有独立纵向滚动位置。
-- `ControllerScreen` 同时负责页面固定视觉层：背景铺满整个 `Stack`，AppBar 固定在 `Column` 顶部，`PageView` 位于 AppBar 下方的 `Expanded` 内容槽。
+- `ControllerScreen` 只负责产品分页和页码状态；固定视觉层由 `ControllerPageShell` 提供，`PageView` 位于其 AppBar 下方的 `Expanded` 内容槽。
 - `ControllerDeviceStatusCard` 保持“纯输入 + 连接意图回调”职责，但产品页负责选择具体状态卡实现。当前 ONE 使用既有卡片；MIO 可替换为不同信息或布局的卡片。产品历史表示可展示资格，BLE 在线/断开仍由对应产品页的连接流显示。
 - `ControllerConnectionFlowController` 仍只管理一份实际扫描/连接流程，不为 ONE、MIO 分别创建连接器。其状态携带已确认的 `connectedProduct` 与本次操作的 `operationProduct`；每个 `ControllerProductPage` 必须调用 `forProduct(productId)` 取得产品视图。非本产品的已连接设备、设备名称、电量、扫描候选与连接中状态一律投影为未连接，不能跨产品展示。
 - 从产品状态卡发起扫描时传入该产品的 `operationProduct`。已有另一产品连接时，当前页只提示用户先断开，不能抢占或隐式断开；确认 Profile 与发起产品不一致时，连接流主动断开并报出不匹配错误，不写绑定、产品历史或后端连接记录。新增设备末页不带产品意图，仍按实际确认产品处理。
 - `ControllerStrengthSlider`、波形槽位单元、编辑按钮等现有下层视觉组件可继续由通用卡片复用；它们不得新增产品识别、Repository 或 BLE 依赖。
-- 背景保持在外层 `Stack`、AppBar 保持在 `Column` 顶部，二者不参与横向滚动；`PageView` 固定在 AppBar 下方的 `Expanded` 区域。状态卡随各产品内容横向切换。
+- `ControllerPageShell` 的背景和 AppBar 不参与横向滚动；`PageView` 固定在其 AppBar 下方的 `Expanded` 区域。状态卡随各产品内容横向切换。
 - 容器不维护产品内容的滚动位置、设备状态、波形选中或强度等业务状态。每个 `ControllerProductPage` 自己创建 `SingleChildScrollView`，并构造本产品专属的 `ControllerDeviceStatusCard` 与电机卡片。
 
 <br>

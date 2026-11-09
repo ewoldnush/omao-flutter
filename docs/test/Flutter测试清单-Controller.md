@@ -199,6 +199,7 @@
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller-connection.multiple-candidate-selection-keeps-discovery-records` | 扫描发现多个候选后停止底层扫描并展示选择列表时，必须保留 Registry 候选记录；用户选择任一已展示项仍可进入连接，不能误报“设备已离开搜索范围”。 | Provider + Registry + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `controller.connection.logout.keeps-other-product-binding` | 当前会话在 binding 写入后失效时，仅允许按该写入 receipt 的 token 清理该 logicalDeviceId；已存在的其他产品 binding 不得被停用或删除 | Flow + SessionLifecycle + 真实 SQLite + 可控写入 | 🟡 | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | 同上 |
 | `controller.favorite-slot.removing-selected-falls-back-to-next` | 移除当前选中的常用槽位后，自动选中同频道下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.deleting-selected-falls-back-to-next` | 当前选中波形被删除、旧槽位短暂残留时，自动跳过失效引用并回退到下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
@@ -1018,7 +1019,14 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.screen.product-update.preserves-current-product` | 当前停留在仍存在的产品页时，产品集合增加新型号后必须继续展示该产品，不能按旧索引或新增型号改变焦点。 | 同上 | ✅ | 同上 |
 | `controller.screen.connect-page.focuses-new-product` | 当前停留新增设备页且集合刷新出现新产品时，必须自动跳到该新产品页，新增设备页仍为最后一页。 | 同上 | ✅ | 同上 |
 | `controller.screen.connect-page.known-product.stays` | 当前停留新增设备页且重复连接已有产品型号时，不能新增产品页或改变当前新增设备页焦点。 | 同上 | ✅ | 同上 |
-| `controller.screen.connect-page.reuses-fixed-shell` | 使用默认新增设备内容时，滑到新增设备末页后必须出现连接内容根语义，且整页背景、固定 AppBar 与返回语义均只保留一份。 | 同上 | ✅ | 同上 |
+| `controller.screen.connect-page.reuses-fixed-shell` | 使用默认新增设备内容时，滑到新增设备末页后必须出现连接内容根语义；产品容器必须通过 `ControllerPageShell` 提供唯一的背景、固定 AppBar 与返回语义。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.composes-shared-chrome` | 页面外壳必须提供控制器背景、固定 AppBar、默认标题、稳定返回语义、内容 body 与状态栏样式；未提供 overlay 时不得创建额外覆盖内容。 | Widget + ProviderScope | ✅ | `test/features/controller/presentation/controller_page_shell_test.dart` |
+| `controller.page-shell.appearance.uses-current-controller-mode` | 外壳必须将当前全局外观模式注入控制器 AppearanceScope；暗色持久化状态 hydrate 后不得继续使用亮色 scope/token。 | Widget + Provider override | ✅ | 同上 |
+| `controller.page-shell.body.fills-content-region` | body 必须位于 AppBar 下方，并填满标题栏以下的可用宽度/高度，保证首次连接页和产品分页页拥有相同内容坐标系。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.customization.applies` | 调用方传入标题和返回语义标识时，外壳必须替换默认值且不得保留默认返回标识。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.back.forwards-provided-intent` | 调用方提供返回回调时，返回操作只能透传该回调。 | 同上 | ✅ | 同上 |
+| `controller.page-shell.back.pops-current-route-by-default` | 未提供返回回调时，返回操作必须仅弹出当前路由，不影响前一页。 | Widget + Navigator | ✅ | 同上 |
+| `controller.page-shell.overlay.layers-above-body` | 提供 bodyOverlay 时，覆盖层必须与 body 同处内容区并绘制在 body 上方，供产品分页指示器等局部覆盖层使用。 | Widget + ProviderScope | ✅ | 同上 |
 | `controller.entry.routes-history-products-to-unified-container` | 控制器入口必须根据已连接产品历史而非活动绑定进入统一产品容器；乱序的 ONE/MIO 历史仍由容器以 ONE 为第一页展示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
 | `controller.entry.history-empty.shows-first-connection` | 当前账号没有产品连接历史时，入口必须展示首次连接页，不能创建完整控制器页面。 | 同上 | ✅ | 同上 |
 | `controller.entry.connect-page.injects-builder` | 有产品历史时入口必须显式注入新增设备内容 Builder；末页仍由容器提供稳定新增设备页面 Key。 | 同上 | ✅ | 同上 |
@@ -1026,9 +1034,10 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.entry.history-change.updates-product-pages` | 已展示入口收到产品历史更新后，必须将新集合传给完整控制器页面；单产品时已有产品页与新增设备页两个指示点，双产品更新后展示三个指示点。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-change.focuses-new-product` | 入口持续监听产品历史；用户停留新增设备页时，历史新增 MIO 后必须将更新传给容器并自动显示 MIO 页。 | 同上 | ✅ | 同上 |
 | `controller.entry.storage-epoch.hides-previous-products` | 存储 epoch 切换且新账号产品历史仍在读取时，入口必须隐藏旧账号的产品容器并显示加载态。 | 同上 | ✅ | 同上 |
-| `controller.first-connection.internal-app-bar-keeps-content-below-toolbar` | 无产品历史时，首次连接完整页面必须保留透明 AppBar、返回按钮和位于工具栏下方的连接内容。 | Widget | ✅ | `test/features/controller/presentation/first_connection_screen_test.dart` |
+| `controller.first-connection.internal-app-bar-keeps-content-below-toolbar` | 无产品历史时，首次连接完整页面必须通过 `ControllerPageShell` 提供透明 AppBar、返回按钮和位于工具栏下方的连接内容。 | Widget | ✅ | `test/features/controller/presentation/first_connection_screen_test.dart` |
 | `controller.connect-device.content-excludes-page-chrome` | 可复用新增设备内容只提供带 `controller.content.connect-device` 根语义的连接内容与稳定开始连接语义，不得创建 Scaffold 或 AppBar，以便嵌入控制器分页。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.initial-content.scrolls` | 新增设备初始内容在受限页面高度内必须提供独立滚动容器，不能因说明、连接按钮和购买入口同时存在而发生纵向溢出。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.initial-content.separates-connect-action` | 初始说明必须位于独立滚动视口，去连接按钮固定在视口外且不得与其重叠；说明区保留底部空隙，受限高度时允许滚动查看。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.start-begins-scan-and-shows-search` | 点击可复用连接内容的开始连接入口必须调用连接流扫描，并切换到搜索中内容。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.candidate-selection-forwards-candidate` | 搜索到多个候选设备时，用户点击某一设备的连接入口必须将同一个候选交给连接流，不能按列表位置或名称重新构造。 | 同上 | ✅ | 同上 |
 | `controller.first-connection.back-stops-active-scan` | 首次连接完整页面返回时，若扫描仍在进行，必须先停止扫描再执行返回意图。 | 同上 | ✅ | 同上 |
@@ -1037,6 +1046,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 | `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
+| `controller.connection.product-view.keeps-products-independent` | ONE 与 MIO 同时连接时，两个产品页必须各自投影自己的设备名和连接态；将 MIO 选为当前控制目标不得使 ONE 断开或被隐藏。 | Application model / pure unit | 🟡 | 同上 |
 | `controller.connection.product-intent.rejects-mismatched-profile` | 从 MIO 页面发起连接而最终确认 ONE Profile 时，连接流必须主动断开、清除产品操作/连接身份并且不写产品历史。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 
 <br>

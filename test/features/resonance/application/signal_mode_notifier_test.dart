@@ -17,7 +17,6 @@ import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/media_path_resolver.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
-import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
@@ -30,6 +29,8 @@ import 'package:omao_app/features/resonance/application/providers/player_provide
 import 'package:omao_app/features/resonance/application/providers/resonance_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
+import 'package:omao_app/features/device/application/control/device_control_domain.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart';
@@ -197,6 +198,47 @@ void main() {
       await harness.mode.setMode(SignalMode.preset);
       expect(registry.stateOf(target)!.effectiveMode, SignalMode.preset);
       expect(registry.stateOf(target)!.status, DeviceControlStatus.granted);
+    },
+  );
+
+  test(
+    'signal.mode.selected-domain-mirrors-direct-controller-ui-changes',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      final registry = harness.container.read(
+        deviceSignalControlRegistryProvider,
+      );
+      final domain = DeviceControlDomain(
+        target: target,
+        router: harness.container.read(bleDeviceOutputRouterProvider),
+        getPlaybackPosition: () => Duration.zero,
+      )..activateSessionOutput(sessionGeneration: 1);
+      registry.registerDomain(
+        domain: domain,
+        isSessionOutputEnabled: () => true,
+        isDeviceReady: () => true,
+      );
+      await _flush();
+
+      const waveform = Waveform(
+        id: 932,
+        name: 'Domain picker waveform',
+        channel: WaveformChannel.swing,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 80)],
+      );
+      harness.container
+          .read(controllerStateNotifierProvider.notifier)
+          .selectSwingWaveform(waveform);
+      harness.container
+          .read(controllerStateNotifierProvider.notifier)
+          .setSwingIntensity(66);
+      await _flush();
+
+      expect(domain.presetProducer.swingWaveform?.id, waveform.id);
+      expect(domain.presetProducer.isPlaying, isTrue);
     },
   );
 
@@ -459,6 +501,101 @@ void main() {
       );
       expect(harness.player.isPlaying, isFalse);
       expect(harness.arbitrator.authorizedSource, isNull);
+    },
+  );
+
+  test(
+    'signal.mode.link-loss-revokes-selected-target-lease-and-publishes-unavailable',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      final registry = harness.container.read(
+        deviceSignalControlRegistryProvider,
+      );
+      final mode = harness.mode;
+
+      expect(mode.setPresetSwingIntensity(66), isTrue);
+      await _flush();
+      expect(registry.stateOf(target)!.status, DeviceControlStatus.granted);
+      expect(harness.arbitrator.activeLease, isNotNull);
+
+      harness.updateConnection(DeviceConnectionStatus.disconnected);
+      await _flush();
+
+      expect(registry.stateOf(target)!.effectiveMode, SignalMode.off);
+      expect(registry.stateOf(target)!.status, DeviceControlStatus.unavailable);
+      expect(
+        registry.stateOf(target)!.revocationReason,
+        ControlRevocationReason.disconnected,
+      );
+      expect(harness.arbitrator.activeLease, isNull);
+      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(harness.player.isPlaying, isFalse);
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        0,
+      );
+    },
+  );
+
+  test(
+    'signal.mode.reconnect-registers-new-target-without-restoring-old-output',
+    () async {
+      const disconnectedTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      const reconnectedTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 42,
+      );
+      final registry = harness.container.read(
+        deviceSignalControlRegistryProvider,
+      );
+
+      expect(harness.mode.setPresetSwingIntensity(66), isTrue);
+      await _flush();
+      expect(
+        registry.stateOf(disconnectedTarget)!.status,
+        DeviceControlStatus.granted,
+      );
+
+      harness.updateConnection(DeviceConnectionStatus.disconnected);
+      await _flush();
+      harness.manager.setConnectionTarget(
+        const BleDevice(
+          id: 'ios-peripheral-identifier',
+          name: 'OMAO-ONE',
+          rssi: -42,
+          isConnected: true,
+        ),
+        connectionSessionId: 42,
+      );
+      harness.updateConnection(DeviceConnectionStatus.connected);
+      await _flush();
+
+      expect(registry.stateOf(disconnectedTarget), isNull);
+      expect(
+        registry.stateOf(reconnectedTarget)!.effectiveMode,
+        SignalMode.off,
+      );
+      expect(
+        registry.stateOf(reconnectedTarget)!.status,
+        DeviceControlStatus.idle,
+      );
+      expect(harness.arbitrator.activeLease, isNull);
+      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.off,
+      );
+      expect(harness.player.isPlaying, isFalse);
+      expect(
+        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        0,
+      );
     },
   );
 
@@ -730,38 +867,18 @@ class _SignalModeHarness {
       (player) => player.dispose(),
     );
     sync = _RecordingSignalSyncService(arbitrator);
-    late _MutableControllerConnectionFlow flow;
+    late _MutableDeviceConnectionStore connectionStore;
     container = resources.providerContainer(
       overrides: [
-        controllerConnectionFlowProvider.overrideWith(
+        deviceConnectionStoreProvider.overrideWith(
           () =>
-              flow = _MutableControllerConnectionFlow(
-                const ControllerConnectionFlowState(
-                  connectionStatus: DeviceConnectionStatus.connected,
+              connectionStore = _MutableDeviceConnectionStore(
+                _connectionStoreStateFor(
+                  manager,
+                  connectionState: BleConnectionState.ready,
                 ),
               ),
         ),
-        activeSignalDeviceConnectionProvider.overrideWith((ref) {
-          final device = manager.connectedDevice;
-          final sessionId = manager.connectionSessionId;
-          if (device == null || sessionId <= 0) return null;
-          return BleManagedConnection(
-            logicalDeviceId: device.id,
-            platformDeviceId: device.id,
-            identityType: BleLogicalDeviceIdentityType.platformDeviceId,
-            connectionSessionId: sessionId,
-            state: BleConnectionState.ready,
-            displayName: device.name,
-            isOutputAvailable: true,
-            deviceInfo: const <String, dynamic>{},
-            serialNumber: null,
-            connectionRecord: BleConnectionRecordContext(
-              profileId: 'test-profile',
-              connectionSessionId: sessionId,
-              connectedAt: DateTime(2026),
-            ),
-          );
-        }),
         controllerRepositoryProvider.overrideWithValue(repository),
         resonanceRepositoryProvider.overrideWithValue(resonanceRepository),
         // Signal-mode tests do not exercise catalog initialization or user
@@ -790,11 +907,15 @@ class _SignalModeHarness {
         playerStateNotifierProvider.overrideWith(_TestPlayerStateNotifier.new),
       ],
     );
+    // Force construction before SignalModeNotifier is listened to. The
+    // production notifier now consumes DeviceConnectionStore rather than the
+    // old Controller Flow, so the Store is the harness connection trigger.
+    container.read(deviceConnectionStoreProvider);
+    this.connectionStore = connectionStore;
     subscription = resources.own(
       container.listen(signalModeNotifierProvider, (_, __) {}),
       (subscription) => subscription.close(),
     );
-    this.flow = flow;
     if (activateSessionOutput) {
       // Application tests exercise an authenticated session explicitly; normal
       // output is closed by default in production until AuthNotifier activates it.
@@ -814,7 +935,7 @@ class _SignalModeHarness {
   late final BleSignalArbitrator arbitrator;
   late final WaveformPlayerService player;
   late final _RecordingSignalSyncService sync;
-  late final _MutableControllerConnectionFlow flow;
+  late final _MutableDeviceConnectionStore connectionStore;
   late final ProviderContainer container;
   late final ProviderSubscription<SignalMode> subscription;
 
@@ -828,7 +949,33 @@ class _SignalModeHarness {
           as _TestPlayerStateNotifier;
 
   void updateConnection(DeviceConnectionStatus status) {
-    flow.update(ControllerConnectionFlowState(connectionStatus: status));
+    switch (status) {
+      case DeviceConnectionStatus.connected:
+        connectionStore.update(
+          _connectionStoreStateFor(
+            manager,
+            connectionState: BleConnectionState.ready,
+          ),
+        );
+      case DeviceConnectionStatus.connecting:
+        connectionStore.update(
+          _connectionStoreStateFor(
+            manager,
+            connectionState: BleConnectionState.connecting,
+            isOutputAvailable: false,
+          ),
+        );
+      case DeviceConnectionStatus.disconnecting:
+        connectionStore.update(
+          _connectionStoreStateFor(
+            manager,
+            connectionState: BleConnectionState.disconnecting,
+            isOutputAvailable: false,
+          ),
+        );
+      case DeviceConnectionStatus.disconnected:
+        connectionStore.update(DeviceConnectionStoreState());
+    }
   }
 
   Future<void> dispose() async {
@@ -897,18 +1044,49 @@ class _TestUserStorageNotifier extends UserStorageNotifier {
   AsyncValue<UserStorageService> build() => const AsyncLoading();
 }
 
-class _MutableControllerConnectionFlow
-    extends ControllerConnectionFlowController {
-  _MutableControllerConnectionFlow(this._initialState);
+class _MutableDeviceConnectionStore extends DeviceConnectionStore {
+  _MutableDeviceConnectionStore(this._initialState);
 
-  final ControllerConnectionFlowState _initialState;
+  final DeviceConnectionStoreState _initialState;
 
   @override
-  ControllerConnectionFlowState build() => _initialState;
+  DeviceConnectionStoreState build() => _initialState;
 
-  void update(ControllerConnectionFlowState next) {
-    state = next;
+  void update(DeviceConnectionStoreState next) => state = next;
+}
+
+DeviceConnectionStoreState _connectionStoreStateFor(
+  _TestBleConnectionManager manager, {
+  required BleConnectionState connectionState,
+  bool isOutputAvailable = true,
+}) {
+  final device = manager.connectedDevice;
+  if (device == null || manager.connectionSessionId <= 0) {
+    return DeviceConnectionStoreState();
   }
+  final connection = BleManagedConnection(
+    logicalDeviceId: device.id,
+    platformDeviceId: device.id,
+    identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+    connectionSessionId: manager.connectionSessionId,
+    state: connectionState,
+    displayName: device.name,
+    isOutputAvailable: isOutputAvailable,
+    deviceInfo: const <String, dynamic>{},
+    serialNumber: null,
+    connectionRecord: BleConnectionRecordContext(
+      profileId: 'test-profile',
+      connectionSessionId: manager.connectionSessionId,
+      connectedAt: DateTime(2026),
+    ),
+  );
+  return DeviceConnectionStoreState(
+    devicesByLogicalDeviceId: <String, DeviceConnectionViewState>{
+      connection.logicalDeviceId:
+          DeviceConnectionViewState.fromManagedConnection(connection),
+    },
+    selectedLogicalDeviceId: connection.logicalDeviceId,
+  );
 }
 
 class _TestBleConnectionManager extends BleConnectionManager {

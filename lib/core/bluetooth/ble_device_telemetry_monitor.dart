@@ -46,8 +46,9 @@ class BleDeviceTelemetryMonitor {
       }
       if (definition.supports(BleGattAccess.notify)) {
         try {
+          final notifications = await gatt.subscribe(ref);
           _subscriptions.add(
-            gatt.subscribe(ref).listen(
+            notifications.listen(
               (bytes) {
                 if (identical(_session, session)) _emit(role, bytes);
               },

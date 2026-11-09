@@ -81,7 +81,7 @@ void main() {
       tester,
       auth: _FixedAuthNotifier(cachedVerified, remoteVerified),
       hasEverConnected: () async => false,
-      activeBinding: () async => _binding,
+      deviceBindings: () async => [_binding],
     );
 
     await tester.tap(find.text('进入剧情'));
@@ -97,13 +97,13 @@ void main() {
   });
 
   testWidgets(
-    'story.entry.gate.uses-local-binding-only-when-device-history-request-fails',
+    'story.entry.resolved-binding.allows-offline-fallback',
     (tester) async {
       await _pumpGate(
         tester,
         auth: _FixedAuthNotifier(cachedVerified, remoteVerified),
         hasEverConnected: () => Future<bool>.error(Exception('offline')),
-        activeBinding: () async => _binding,
+        deviceBindings: () async => [_binding],
       );
 
       await tester.tap(find.text('进入剧情'));
@@ -112,11 +112,41 @@ void main() {
       expect(find.text('结果：放行'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'story.entry.legacy-binding.blocks-offline-fallback',
+    (tester) async {
+      await _pumpGate(
+        tester,
+        auth: _FixedAuthNotifier(cachedVerified, remoteVerified),
+        hasEverConnected: () => Future<bool>.error(Exception('offline')),
+        deviceBindings: () async => [_legacyBinding],
+      );
+
+      await tester.tap(find.text('进入剧情'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('未连接设备'), findsOneWidget);
+      expect(find.text('结果：放行'), findsNothing);
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(find.text('结果：拦截'), findsOneWidget);
+    },
+  );
 }
 
 final _binding = DeviceBinding(
   deviceId: 'device-1',
+  logicalDeviceId: 'logical-1',
+  profileId: 'story.profile',
   deviceName: 'OMAO',
+  boundAt: DateTime(2026),
+  identityStatus: DeviceBindingIdentityStatus.resolved,
+);
+
+final _legacyBinding = DeviceBinding(
+  deviceId: 'legacy-device',
+  deviceName: 'Legacy OMAO',
   boundAt: DateTime(2026),
 );
 
@@ -124,15 +154,16 @@ Future<void> _pumpGate(
   WidgetTester tester, {
   required _FixedAuthNotifier auth,
   required Future<bool> Function() hasEverConnected,
-  Future<DeviceBinding?> Function()? activeBinding,
+  Future<List<DeviceBinding>> Function()? deviceBindings,
 }) {
   return tester.pumpWidget(
     ProviderScope(
       overrides: [
         authNotifierProvider.overrideWith(() => auth),
         hasEverConnectedDeviceProvider.overrideWith((_) => hasEverConnected()),
-        activeDeviceBindingProvider.overrideWith(
-          (_) async => activeBinding == null ? null : await activeBinding(),
+        deviceBindingsProvider.overrideWith(
+          (_) async =>
+              deviceBindings == null ? const <DeviceBinding>[] : await deviceBindings(),
         ),
       ],
       child: const MaterialApp(home: _StoryEntryGateHarness()),

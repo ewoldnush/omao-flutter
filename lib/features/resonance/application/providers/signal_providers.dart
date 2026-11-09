@@ -2,7 +2,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../controller/application/providers/controller_connection_flow.dart';
+import '../../../device/application/connection/device_connection_store.dart';
 import '../services/signal_sync_service.dart';
 import 'player_providers.dart';
 
@@ -33,9 +33,13 @@ SignalSyncService signalSyncService(Ref ref) {
 class ResonanceIntensityNotifier extends _$ResonanceIntensityNotifier {
   @override
   ({int swing, int vibration}) build() {
-    // 连接 flow 已处理底层 degraded/disconnected 及会话租约。
-    ref.listen(controllerConnectionFlowProvider, (prev, next) {
-      if (!next.isConnected) state = (swing: 0, vibration: 0);
+    ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
+      prev,
+      next,
+    ) {
+      if (next.selectedDevice?.isOutputAvailable != true) {
+        state = (swing: 0, vibration: 0);
+      }
     });
     return (swing: 0, vibration: 0);
   }

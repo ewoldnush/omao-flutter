@@ -175,8 +175,6 @@ class BleConnectionManager
   final _deviceInfoController =
       StreamController<Map<String, dynamic>>.broadcast();
 
-  final List<StreamSubscription<List<int>>> _deviceInfoSubs =
-      <StreamSubscription<List<int>>>[];
   BleDeviceTelemetryMonitor? _telemetryMonitor;
   StreamSubscription<BleTelemetryDecodeResult>? _telemetryMonitorSub;
 
@@ -435,10 +433,10 @@ class BleConnectionManager
       case BleDeviceSessionState.failed:
       case BleDeviceSessionState.closed:
         // A Session can terminate itself after a link loss, without a caller
-        // first entering [_disconnectLocked]. Clear Manager-owned telemetry
-        // subscriptions on that path as well. The helper clears its list
-        // synchronously, so a subsequent recovery/reset cannot cancel the
-        // same subscription twice.
+        // first entering [_disconnectLocked]. Clear both the profile-session
+        // telemetry monitor and legacy subscriptions on that path. Otherwise
+        // a monitor-created notification stream outlives the failed session
+        // and can deliver stale telemetry after a terminal disconnect.
         unawaited(_closeTelemetryMonitor());
         _invalidateOwnedOutputTarget();
         _activeProfile = null;
@@ -815,32 +813,11 @@ class BleConnectionManager
     await _deviceInfoController.close();
   }
 
-  Future<void> _cancelDeviceInfoSubs() async {
-    if (_deviceInfoSubs.isEmpty) {
-      return;
-    }
-    final subs = List<StreamSubscription<List<int>>>.from(_deviceInfoSubs);
-    _deviceInfoSubs.clear();
-    for (final sub in subs) {
-      try {
-        await sub.cancel();
-      } catch (error) {
-        // Link loss may make a plugin-side notify-disable fail while the
-        // StreamSubscription is being torn down. Disconnect still has to
-        // converge to its terminal state.
-        AppLogger().warning(
-          '$_tag: session telemetry cancellation failed: $error',
-        );
-      }
-    }
-  }
-
   Future<void> _closeTelemetryMonitor() async {
     await _telemetryMonitorSub?.cancel();
     _telemetryMonitorSub = null;
     await _telemetryMonitor?.close();
     _telemetryMonitor = null;
-    await _cancelDeviceInfoSubs();
   }
 
   void _handleCharacteristicValue(BleCharacteristicRole role, List<int> value) {

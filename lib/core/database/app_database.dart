@@ -72,9 +72,13 @@ class AppDatabase extends _$AppDatabase {
         // as a generic connection failure and disconnect an otherwise healthy
         // BLE link.
         await _ensureV15DeviceBindingSchema();
+        if (await _tableExists('device_bindings')) {
+          await _ensureDeviceBindingLogicalDeviceUniqueIndex();
+        }
       },
       onCreate: (m) async {
         await m.createAll();
+        await _ensureDeviceBindingLogicalDeviceUniqueIndex();
       },
       onUpgrade: (m, from, to) async {
         // A user may jump across multiple schema versions in one launch. Keep
@@ -202,6 +206,10 @@ class AppDatabase extends _$AppDatabase {
           logical_device_id TEXT NULL,
           platform_device_id TEXT NULL,
           serial_number TEXT NULL,
+          profile_id TEXT NULL,
+          identity_status TEXT NOT NULL DEFAULT 'legacy'
+            CHECK (identity_status IN ('resolved', 'legacy')),
+          write_token TEXT NULL,
           device_name TEXT NOT NULL,
           bound_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
           is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
@@ -228,6 +236,21 @@ class AppDatabase extends _$AppDatabase {
         'ALTER TABLE device_bindings ADD COLUMN serial_number TEXT NULL',
       );
     }
+    if (!names.contains('profile_id')) {
+      await customStatement(
+        'ALTER TABLE device_bindings ADD COLUMN profile_id TEXT NULL',
+      );
+    }
+    if (!names.contains('identity_status')) {
+      await customStatement(
+        "ALTER TABLE device_bindings ADD COLUMN identity_status TEXT NOT NULL DEFAULT 'legacy'",
+      );
+    }
+    if (!names.contains('write_token')) {
+      await customStatement(
+        'ALTER TABLE device_bindings ADD COLUMN write_token TEXT NULL',
+      );
+    }
   }
 
   Future<void> _migrateDeviceBindingsToV15(Migrator migrator) async {
@@ -236,13 +259,105 @@ class AppDatabase extends _$AppDatabase {
     // make the v15 identity migration depend on its presence: preserve and
     // extend it when present, otherwise create the current empty table.
     if (await _tableExists('device_bindings')) {
-      await migrator.addColumn(deviceBindings, deviceBindings.logicalDeviceId);
-      await migrator.addColumn(deviceBindings, deviceBindings.platformDeviceId);
-      await migrator.addColumn(deviceBindings, deviceBindings.serialNumber);
+      final columns = await _deviceBindingColumns();
+      await _addDeviceBindingColumnIfMissing(
+        migrator,
+        columns,
+        'logical_device_id',
+        deviceBindings.logicalDeviceId,
+      );
+      await _addDeviceBindingColumnIfMissing(
+        migrator,
+        columns,
+        'platform_device_id',
+        deviceBindings.platformDeviceId,
+      );
+      await _addDeviceBindingColumnIfMissing(
+        migrator,
+        columns,
+        'serial_number',
+        deviceBindings.serialNumber,
+      );
+      await _addDeviceBindingColumnIfMissing(
+        migrator,
+        columns,
+        'profile_id',
+        deviceBindings.profileId,
+      );
+      await _addDeviceBindingColumnIfMissing(
+        migrator,
+        columns,
+        'identity_status',
+        deviceBindings.identityStatus,
+      );
+      await _addDeviceBindingColumnIfMissing(
+        migrator,
+        columns,
+        'write_token',
+        deviceBindings.writeToken,
+      );
     } else {
       await migrator.createTable(deviceBindings);
     }
+    // Prefer an existing logical identity. When a pre-release row already
+    // carries profile + serial, it is the same Registry identity constructor
+    // used by serial-number profiles. Anything less remains legacy; guessing
+    // here could silently merge two physical devices.
+    await customStatement('''
+      UPDATE device_bindings
+      SET identity_status = 'resolved'
+      WHERE logical_device_id IS NOT NULL
+        AND trim(logical_device_id) <> ''
+    ''');
+    await customStatement('''
+      UPDATE device_bindings
+      SET logical_device_id = trim(profile_id) || ':' || trim(serial_number),
+          identity_status = 'resolved'
+      WHERE (logical_device_id IS NULL OR trim(logical_device_id) = '')
+        AND profile_id IS NOT NULL AND trim(profile_id) <> ''
+        AND serial_number IS NOT NULL AND trim(serial_number) <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM device_bindings AS existing
+          WHERE existing.logical_device_id =
+            trim(device_bindings.profile_id) || ':' || trim(device_bindings.serial_number)
+        )
+    ''');
+    // Keep the most recently bound resolved row when an unfinished pre-release
+    // database already has duplicate logical IDs. Retaining the older record
+    // as legacy preserves history without making it eligible for recovery.
+    await customStatement('''
+      UPDATE device_bindings
+      SET logical_device_id = NULL, identity_status = 'legacy'
+      WHERE id IN (
+        SELECT older.id
+        FROM device_bindings AS older
+        JOIN device_bindings AS newer
+          ON newer.logical_device_id = older.logical_device_id
+         AND newer.logical_device_id IS NOT NULL
+         AND (
+           newer.bound_at > older.bound_at OR
+           (newer.bound_at = older.bound_at AND newer.id > older.id)
+         )
+      )
+    ''');
+    await customStatement('''
+      UPDATE device_bindings
+      SET logical_device_id = NULL, identity_status = 'legacy'
+      WHERE logical_device_id IS NULL OR trim(logical_device_id) = ''
+    ''');
+    // Legacy rows keep a null logical ID and remain outside this partial index.
+    // The index lets a resolved binding be upserted by logical identity without
+    // treating unknown legacy rows as the same device.
+    await _ensureDeviceBindingLogicalDeviceUniqueIndex();
   }
+
+  Future<void> _ensureDeviceBindingLogicalDeviceUniqueIndex() =>
+      customStatement(
+        'CREATE UNIQUE INDEX IF NOT EXISTS '
+        'device_bindings_logical_device_unique '
+        'ON device_bindings(logical_device_id) '
+        'WHERE logical_device_id IS NOT NULL',
+      );
 
   Future<void> _migrateControllerIdentityToV15(Migrator migrator) async {
     final waveformRows = await _readControllerTableIfPresent('waveforms');
@@ -988,6 +1103,22 @@ class AppDatabase extends _$AppDatabase {
           variables: [Variable.withString(table)],
         ).getSingleOrNull();
     return exists != null;
+  }
+
+  Future<Map<String, QueryRow>> _deviceBindingColumns() async {
+    final rows = await customSelect('PRAGMA table_info(device_bindings)').get();
+    return {for (final row in rows) row.read<String>('name'): row};
+  }
+
+  Future<void> _addDeviceBindingColumnIfMissing(
+    Migrator migrator,
+    Map<String, QueryRow> columns,
+    String name,
+    GeneratedColumn column,
+  ) async {
+    if (columns[name] == null) {
+      await migrator.addColumn(deviceBindings, column);
+    }
   }
 
   Future<void> _restoreRecoverableCustomControllerData(

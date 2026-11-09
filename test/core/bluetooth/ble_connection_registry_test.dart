@@ -580,6 +580,237 @@ void main() {
     });
 
     test(
+      'output-target-lifecycle.publishes-router-ordered-link-loss-and-recovery-facts',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final events = <BleOutputTargetLifecycleEvent>[];
+        final subscription = fixture.registry.outputTargetLifecycle.listen((
+          event,
+        ) {
+          if (event is BleOutputTargetInvalidated) {
+            expect(
+              fixture.router.availabilityOf(event.target),
+              DeviceOutputAvailability.unavailable,
+            );
+          }
+          events.add(event);
+        });
+        addTearDown(subscription.cancel);
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+
+        final connected =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(
+                    reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                  ),
+                )
+                as BleConnectionSucceeded;
+        final oldTarget = BleDeviceOutputTarget(
+          logicalDeviceId: connected.logicalDeviceId!,
+          connectionSessionId: connected.sessionId,
+        );
+        final manager = fixture.managers.single;
+        await _flush();
+        manager.emit(BleConnectionState.reconnecting);
+        await _flush();
+        manager.recover(sessionId: connected.sessionId + 1);
+        await _flush();
+
+        expect(events, <Matcher>[
+          isA<BleOutputTargetReady>(),
+          isA<BleOutputTargetInvalidated>(),
+          isA<BleOutputTargetReady>(),
+        ]);
+        final invalidated = events[1] as BleOutputTargetInvalidated;
+        expect(invalidated.target, oldTarget);
+        expect(
+          invalidated.reason,
+          BleOutputTargetInvalidationReason.disconnected,
+        );
+        expect(
+          (events[2] as BleOutputTargetReady).target,
+          BleDeviceOutputTarget(
+            logicalDeviceId: connected.logicalDeviceId!,
+            connectionSessionId: connected.sessionId + 1,
+          ),
+        );
+      },
+    );
+
+    test(
+      'output-target-lifecycle.reports-snapshot-and-every-invalidation-reason',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final events = <BleOutputTargetLifecycleEvent>[];
+        final subscription = fixture.registry.outputTargetLifecycle.listen(
+          events.add,
+        );
+        addTearDown(subscription.cancel);
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final connected =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(
+                    reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                  ),
+                )
+                as BleConnectionSucceeded;
+        final manager = fixture.managers.single;
+        final initialTarget = BleDeviceOutputTarget(
+          logicalDeviceId: connected.logicalDeviceId!,
+          connectionSessionId: connected.sessionId,
+        );
+        expect(fixture.registry.outputTargetsSnapshot, [initialTarget]);
+
+        manager.emit(BleConnectionState.degraded);
+        await _flush();
+        expect(fixture.registry.outputTargetsSnapshot, isEmpty);
+        expect(
+          (events.last as BleOutputTargetInvalidated).reason,
+          BleOutputTargetInvalidationReason.degraded,
+        );
+
+        manager.recover(sessionId: connected.sessionId + 1);
+        await _flush();
+        final recoveredTarget = BleDeviceOutputTarget(
+          logicalDeviceId: connected.logicalDeviceId!,
+          connectionSessionId: connected.sessionId + 1,
+        );
+        expect(fixture.registry.outputTargetsSnapshot, [recoveredTarget]);
+
+        manager.recover(sessionId: connected.sessionId + 2);
+        await _flush();
+        expect(
+          (events[events.length - 2] as BleOutputTargetInvalidated).reason,
+          BleOutputTargetInvalidationReason.replaced,
+        );
+
+        await fixture.registry.requestDisconnect(connected.logicalDeviceId!);
+        await _flush();
+        expect(fixture.registry.outputTargetsSnapshot, isEmpty);
+        expect(
+          (events.last as BleOutputTargetInvalidated).reason,
+          BleOutputTargetInvalidationReason.terminated,
+        );
+      },
+    );
+
+    test('logout.invalidates-each-target', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final events = <BleOutputTargetLifecycleEvent>[];
+      final subscription = fixture.registry.outputTargetLifecycle.listen(
+        events.add,
+      );
+      addTearDown(subscription.cancel);
+      final candidates = await fixture.discover(<String, String>{
+        'device-a': 'A',
+        'device-b': 'B',
+      });
+      final first =
+          await fixture.registry.connectCandidate(
+                candidates.first,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final second =
+          await fixture.registry.connectCandidate(
+                candidates.last,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final targets = <BleDeviceOutputTarget>{
+        BleDeviceOutputTarget(
+          logicalDeviceId: first.logicalDeviceId!,
+          connectionSessionId: first.sessionId,
+        ),
+        BleDeviceOutputTarget(
+          logicalDeviceId: second.logicalDeviceId!,
+          connectionSessionId: second.sessionId,
+        ),
+      };
+
+      await fixture.registry.requestDisconnectAll(
+        BleDisconnectReason.userDisconnect,
+      );
+      await _flush();
+
+      final invalidated =
+          events.whereType<BleOutputTargetInvalidated>().toList();
+      expect(invalidated.map((event) => event.target).toSet(), targets);
+      expect(
+        invalidated.map((event) => event.reason),
+        everyElement(BleOutputTargetInvalidationReason.terminated),
+      );
+      for (final target in targets) {
+        expect(
+          fixture.router.availabilityOf(target),
+          DeviceOutputAvailability.unavailable,
+        );
+      }
+    });
+
+    test('dispose.invalidates-targets-before-closing-lifecycle', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final events = <BleOutputTargetLifecycleEvent>[];
+      final closed = Completer<void>();
+      final subscription = fixture.registry.outputTargetLifecycle.listen(
+        events.add,
+        onDone: closed.complete,
+      );
+      addTearDown(subscription.cancel);
+      final candidates = await fixture.discover(<String, String>{
+        'device-a': 'A',
+        'device-b': 'B',
+      });
+      final first =
+          await fixture.registry.connectCandidate(
+                candidates.first,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final second =
+          await fixture.registry.connectCandidate(
+                candidates.last,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final targets = <BleDeviceOutputTarget>{
+        BleDeviceOutputTarget(
+          logicalDeviceId: first.logicalDeviceId!,
+          connectionSessionId: first.sessionId,
+        ),
+        BleDeviceOutputTarget(
+          logicalDeviceId: second.logicalDeviceId!,
+          connectionSessionId: second.sessionId,
+        ),
+      };
+
+      await fixture.registry.dispose();
+      await closed.future.timeout(const Duration(seconds: 2));
+
+      final invalidated =
+          events.whereType<BleOutputTargetInvalidated>().toList();
+      expect(invalidated.map((event) => event.target).toSet(), targets);
+      expect(
+        invalidated.map((event) => event.reason),
+        everyElement(BleOutputTargetInvalidationReason.terminated),
+      );
+      for (final target in targets) {
+        expect(
+          fixture.router.availabilityOf(target),
+          DeviceOutputAvailability.unavailable,
+        );
+      }
+    });
+
+    test(
       'link-loss-manual-retry-for-same-platform-device-reuses-manager',
       () async {
         final fixture = _Fixture();

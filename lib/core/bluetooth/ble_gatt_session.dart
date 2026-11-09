@@ -73,30 +73,48 @@ class BleGattSession {
     );
   }
 
-  Stream<List<int>> subscribe(BleGattCharacteristicRef ref) async* {
+  /// Enables notifications before returning a stream whose listener attaches
+  /// directly to the platform characteristic. This makes a completed
+  /// subscription setup observable to callers: a link loss immediately after
+  /// `await subscribe(...)` can still cancel the platform stream.
+  Future<Stream<List<int>>> subscribe(BleGattCharacteristicRef ref) async {
     _ensureActive();
     final characteristic = _resolve(ref);
     if (!characteristic.properties.notify) {
       throw StateError('Characteristic does not support notifications');
     }
     await characteristic.setNotifyValue(true);
-    try {
-      yield* characteristic.lastValueStream;
-    } finally {
-      // A physical disconnect can race with cancellation of a telemetry
-      // subscription. Never send a plugin GATT operation after this session
-      // has been closed or its device has already disconnected.
-      if (!_closed && _device.isConnected) {
-        try {
-          await characteristic.setNotifyValue(false);
-        } catch (_) {
-          // The link may disappear between the check above and the plugin
-          // call. That teardown race is not a notification-stream failure and
-          // must not abort Manager disconnect cleanup.
-          if (!_closed && _device.isConnected) rethrow;
+    _ensureActive();
+
+    late final StreamController<List<int>> controller;
+    StreamSubscription<List<int>>? platformSubscription;
+    controller = StreamController<List<int>>(
+      onListen: () {
+        platformSubscription = characteristic.lastValueStream.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+      },
+      onCancel: () async {
+        await platformSubscription?.cancel();
+        platformSubscription = null;
+        // A physical disconnect can race with cancellation of a telemetry
+        // subscription. Never send a plugin GATT operation after this session
+        // has been closed or its device has already disconnected.
+        if (!_closed && _device.isConnected) {
+          try {
+            await characteristic.setNotifyValue(false);
+          } catch (_) {
+            // The link may disappear between the check above and the plugin
+            // call. That teardown race is not a notification-stream failure
+            // and must not abort Manager disconnect cleanup.
+            if (!_closed && _device.isConnected) rethrow;
+          }
         }
-      }
-    }
+      },
+    );
+    return controller.stream;
   }
 
   Future<void> close() async {

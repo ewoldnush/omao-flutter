@@ -29,7 +29,17 @@
 | `core.database.story.progress.upsert.replaces-existing` | 同一角色和剧情重复保存进度时原地更新而不新增重复行；不同角色或剧情互不覆盖 | DAO + 内存 Drift | ✅ | `test/core/database/story_dao_test.dart` |
 | `core.database.story.checkpoint.upsert-orders-and-unlocks` | 同一剧情和 checkpoint 重复保存时原地更新；读取按 checkpoint 行 id 排序，解锁只改写指定 checkpoint | DAO + 内存 Drift | ✅ | 同上 |
 | `core.database.user.preference.upsert.replaces-value` | 同一偏好 key 重复保存后读回最新值；不存在 key 返回空值 | DAO + 内存 Drift | ✅ | `test/core/database/user_dao_test.dart` |
-| `core.database.user.device-binding.upsert-orders-and-deactivates` | 设备绑定按绑定时间倒序读取；同一绑定保存时更新，批量停用后不存在活动绑定且其他字段保留 | DAO + 内存 Drift | ✅ | 同上 |
+| `core.database.device-binding.upsert-logical-device.preserves-other-products` | 保存 ONE 后保存 MIO 时两条 resolved binding 都保持 active；更新 ONE 只更新其逻辑设备行，按逻辑设备停用和带 write token 的条件删除均不得影响 MIO | DAO + 内存 Drift | 🟡 | 同上 |
+| `core.database.device-binding.delete-logical-device.preserves-other-products` | 定向删除 ONE 的 logicalDeviceId 后，ONE 不可再读；MIO binding 必须仍可按自身 logicalDeviceId 读回 | DAO + 内存 Drift | 🟡 | 同上 |
+| `core.database.device-binding.identity-fields.persist` | resolved binding 必须完整读回 legacy deviceId、logicalDeviceId、平台设备 ID、序列号、profileId 与 write token | DAO + 内存 Drift | 🟡 | 同上 |
+| `core.database.device-binding.compatibility-read.ignores-legacy` | 过渡期旧单 binding 读取 API 只能返回最近的 resolved binding，不得因较新的 legacy 行把不确定身份暴露给旧调用方 | DAO + 内存 Drift | 🟡 | 同上 |
+| `core.database.migration.v14-to-v15.device-binding-preserves-legacy` | v14 无法确认身份的旧行必须保留为 legacy；不得补造 logicalDeviceId 或作为恢复候选 | Migration + 真实 SQLite | 🟡 | `test/core/database/app_database_migration_test.dart` |
+| `core.database.migration.v14-to-v15.device-binding-creates-missing-table` | 旧库缺失 `device_bindings` 时，迁移必须创建包含 profile、identity status、write token 的 v15 当前表 | Migration + 真实 SQLite | 🟡 | 同上 |
+| `core.database.migration.v14-to-v15.device-binding-restores-profile-serial` | 旧行同时拥有 profileId 和 serialNumber 时，迁移必须恢复确定的 `profileId:serialNumber` logicalDeviceId 并标记 resolved | Migration + 真实 SQLite | 🟡 | 同上 |
+| `core.database.migration.v14-to-v15.device-binding-preserves-identity-conflict` | profileId + serialNumber 推导出的身份已被另一 resolved 行占用时，冲突旧行必须保留为 legacy，不能静默合并或覆盖 resolved 行 | Migration + 真实 SQLite | 🟡 | 同上 |
+| `core.database.migration.v14-to-v15.device-binding-normalizes-empty-identity` | 空串或仅空白 logicalDeviceId 必须归一为 null legacy；多条此类旧行迁移不得违反 resolved 唯一索引 | Migration + 真实 SQLite | 🟡 | 同上 |
+| `core.database.migration.v14-to-v15.device-binding-enforces-logical-uniqueness` | 升级后 SQLite partial unique index 必须拒绝同一非空 logicalDeviceId 的第二条记录，确保并发/外部写入不能制造重复 resolved binding | Migration + 真实 SQLite | 🟡 | 同上 |
+| `core.database.schema.v15.device-binding-enforces-logical-uniqueness` | 新建 v15 用户库也必须安装 logicalDeviceId 唯一索引；不能仅在升级路径具备该约束 | Schema + 内存 Drift | 🟡 | 同上 |
 | `core.database.migration.v8-to-v10.completes-compatible-partial-v9-schema` | 旧安装已正确存在部分 v9 列时不重复 add column，只补缺失列和唯一索引；既有 v9 字段值、波形关联数据保持，重开幂等 | Migration + 真实 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.database.migration.v8-to-v9.schema-failure-rolls-back-before-retry` | v8→v9 结构升级遇到不兼容的同名唯一索引时，新增列必须整体回滚，schema 和波形关联数据保持 v8；修复旧索引后可重新升级 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
 | `core.database.migration.v1-to-v14.initializes-controller-cards` | 按 v1 迁移边界构造的历史 schema 直升 v14 后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
@@ -132,8 +142,13 @@
 | `controller.config.factory-reset.network-wait-does-not-hold-database-write-lock` | 重置在双频道 GET 网络等待期间，另一项控制器数据库写入必须能通过同一用户库写队列完成；网络请求不得持有 SQLite 写锁 | Service + controllable fake API + 真实 SQLite + 共享协调器 | ✅ | 同上 |
 | `controller.config.network-wait-does-not-hold-database-write-lock` | 待上传 POST/GET 网络请求悬挂期间，另一项控制器数据库写入应可立即进入并完成；网络等待不得被包入用户库写队列 | Sync service + 真实 SQLite + 可控网络 Future | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.write-coordinator.production-provider-prevents-old-controller-write-after-account-switch` | 通过真实 `UserStorageNotifier → controllerRepositoryProvider` 取得 A 的 Repository 后，在其写队列中排队一个控制器写入并切换至 B；该旧写入必须因 A 的 lease 失效而不执行，B 库不得出现 A 的写入 | Provider + UserStorageService + 真实/内存 Drift + 可控异步任务 | ✅ | `test/features/controller/application/controller_providers_sync_test.dart` |
-| `controller.write-coordinator.rejects-local-config-legacy-remote-and-device-binding-after-lease-expiry` | 本地配置补齐、旧远端响应配置应用与设备绑定写入必须同样经过用户库写队列；账号切换/登出令 lease 失效后，三者均不得落库 | Repository + 真实 SQLite + 失效协调器 | ✅ | 同上 |
-| `controller.device-binding.save-rolls-back-deactivation-on-failure` | 保存新设备绑定时，停用旧绑定与写入新绑定必须在同一 DAO 事务中；新写入失败时原活跃绑定保持不变 | Repository + 真实 SQLite + 注入 trigger 故障 | ✅ | 同上 |
+| `controller.write-coordinator.rejects-local-config-and-device-binding-writes-after-lease-expiry` | 本地配置补齐、旧远端响应配置应用与设备 binding 写入必须同样经过用户库写队列；lease 失效后，三者均不得落库 | Repository + 真实 SQLite + 失效协调器 | 🟡 | 同上 |
+| `controller.device-binding.save.preserves-products` | 保存 ONE 后保存 MIO 时两个型号 binding 均可读；更新 ONE 的同一 logicalDeviceId 只能更新 ONE，表内不得产生重复行 | Repository + 真实 SQLite | 🟡 | 同上 |
+| `controller.device-binding.replace-product.keeps-other-product` | 同型号新设备替换旧 binding 时仅停用旧型号的旧 logicalDeviceId；MIO 等其他型号 binding 必须继续 active | Repository + 真实 SQLite | 🟡 | 同上 |
+| `controller.device-binding.write-token.protects-newer-binding` | 延迟清理仅能删除持有相同 write token 的写入；旧 receipt 不能删除同一 logicalDeviceId 后续会话写入的新 binding | Repository + 真实 SQLite | 🟡 | 同上 |
+| `controller.device-binding.save.rejects-unresolved-identity` | 缺少 logicalDeviceId 或已确认 profileId 的写入必须失败，且不得留下任何 active binding | Repository + 真实 SQLite | 🟡 | 同上 |
+| `controller.device-binding.unknown-profile.keeps-independent-bindings` | 未识别 profile 不得被数据库硬编码为同一产品；不同 logicalDeviceId 的未知 profile binding 必须独立保留 | Repository + 真实 SQLite | 🟡 | 同上 |
+| `controller.device-binding.save.failure-preserves-replaced-product` | 同产品替换中若新 binding 写入失败，事务必须恢复原 active binding，不能留下该产品无恢复候选的中间态 | Repository + 真实 SQLite + 注入 trigger 故障 | 🟡 | 同上 |
 | `controller.config.legacy-remote-response.failure-rolls-back-waveform-and-slots` | 旧远端响应适配在写入自定义波形后若槽位替换失败，波形、关键帧和槽位必须整体回滚，不留下部分配置 | Repository + 真实 SQLite + 注入 trigger 故障 | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 | `controller.waveform.custom.delete-failure-rolls-back-slots` | 删除自定义波形时，若最终波形删除失败，先前删除的关键帧和常用槽位必须整体回滚 | Repository + 真实 SQLite + 注入 trigger 故障 | ✅ | 同上 |
 | `controller.favorite-slot.remove-failure-rolls-back-page` | 删除槽位并使同页后续槽位前移时，若重写槽位失败，原页面槽位不得留下删除或空洞等部分结果 | Repository + 真实 SQLite + 注入 trigger 故障 | ✅ | 同上 |

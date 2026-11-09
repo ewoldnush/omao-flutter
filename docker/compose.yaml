@@ -1,0 +1,66 @@
+# Use scripts/docker_dev.sh, or pass --project-directory <repository root>.
+# All relative paths below are based on that explicit project directory.
+services:
+  flutter-test: &flutter-test
+    image: omao-flutter-dev:${FLUTTER_VERSION}
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: flutter-test
+      # Also force AMD64 at build time on Apple Silicon hosts.
+      platforms:
+        - linux/amd64
+      args:
+        UBUNTU_IMAGE: ${UBUNTU_IMAGE}
+        FLUTTER_VERSION: ${FLUTTER_VERSION}
+        FLUTTER_REVISION: ${FLUTTER_REVISION}
+    init: true
+    tmpfs:
+      - /run/omao-config:rw,noexec,nosuid,nodev,size=16m,mode=0750,uid=0,gid=10001
+    environment:
+      RUN_ID: ${OMAO_RUN_ID:-manual}
+      OUTPUT_UID: ${OMAO_OUTPUT_UID:-1000}
+      OUTPUT_GID: ${OMAO_OUTPUT_GID:-1000}
+    volumes:
+      - type: bind
+        source: ${OMAO_SOURCE_DIR:-./build_output/docker/source}
+        target: /input
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./build_output/docker/results
+        target: /output
+        bind:
+          create_host_path: false
+      - flutter-workspace:/workspace
+      - pub-cache:/cache/pub
+
+  flutter-dev:
+    <<: *flutter-test
+    container_name: ${OMAO_DEV_CONTAINER_NAME:-omao-flutter-dev}
+    profiles: [dev]
+    command: [--private-config-v2, serve]
+    environment:
+      OUTPUT_UID: ${OMAO_OUTPUT_UID:-1000}
+      OUTPUT_GID: ${OMAO_OUTPUT_GID:-1000}
+    volumes:
+      - type: bind
+        source: ./build_output/docker/source
+        target: /input
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./build_output/docker/results
+        target: /output
+        bind:
+          create_host_path: false
+      - dev-workspace:/workspace
+      - pub-cache:/cache/pub
+
+volumes:
+  flutter-workspace:
+  dev-workspace:
+  pub-cache:

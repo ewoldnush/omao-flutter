@@ -107,9 +107,20 @@ abstract class ControllerRepository {
   });
 
   // --- 设备绑定 ---
+  @Deprecated('Select a binding by logical device or product explicitly.')
   Future<DeviceBinding?> getActiveDeviceBinding();
+  Future<DeviceBinding?> getDeviceBinding(String logicalDeviceId);
+  Future<List<DeviceBinding>> getActiveDeviceBindings();
+  Future<List<DeviceBinding>> getLegacyDeviceBindings();
   Future<List<DeviceBinding>> getAllDeviceBindings();
-  Future<void> saveDeviceBinding(DeviceBinding binding);
+  Future<BindingWriteReceipt> saveDeviceBinding(DeviceBinding binding);
+  Future<void> deactivateBinding(String logicalDeviceId);
+  Future<void> deleteBinding(String logicalDeviceId);
+  Future<bool> deleteBindingIfWriteTokenMatches(
+    String logicalDeviceId,
+    String writeToken,
+  );
+  @Deprecated('Only account-storage teardown may clear all bindings.')
   Future<void> deactivateAllBindings();
 
   // --- 使用日志 ---

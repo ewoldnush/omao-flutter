@@ -15,11 +15,9 @@ import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../data/bundled_official_catalog_source.dart';
 import '../../domain/models/device_binding.dart' as domain;
-import '../../domain/models/device_connection_status.dart';
 import '../../domain/models/favorite_slot.dart' as domain;
 import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
-import 'controller_connection_flow.dart';
 import '../services/waveform_player_service.dart';
 import '../services/waveform_playback_registry.dart';
 import '../services/waveform_usage_log_service.dart';
@@ -35,6 +33,7 @@ import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/services/official_catalog_authority_resolver.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
 import '../../domain/services/favorite_slot_preset_resolver.dart';
+import '../../../device/application/connection/device_connection_store.dart';
 part 'controller_providers.g.dart';
 
 @riverpod
@@ -54,7 +53,7 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
   return WaveformUsageLogService(
     repository: ref.watch(controllerRepositoryProvider),
     apiClient: ref.watch(apiClientProvider),
-    connectionRegistry: ref.watch(bleConnectionRegistryProvider),
+    deviceConnectionStore: ref.watch(deviceConnectionStoreProvider.notifier),
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
   );
 });
@@ -570,6 +569,22 @@ void _requireSuccessfulCatalogInitialization(
 }
 
 @riverpod
+Future<List<domain.DeviceBinding>> deviceBindings(Ref ref) {
+  return ref.watch(controllerRepositoryProvider).getActiveDeviceBindings();
+}
+
+@riverpod
+Future<domain.DeviceBinding?> deviceBindingByLogicalDevice(
+  Ref ref,
+  String logicalDeviceId,
+) {
+  return ref
+      .watch(controllerRepositoryProvider)
+      .getDeviceBinding(logicalDeviceId);
+}
+
+@Deprecated('Use deviceBindingsProvider or deviceBindingByLogicalDeviceProvider.')
+@riverpod
 Future<domain.DeviceBinding?> activeDeviceBinding(Ref ref) {
   return ref.watch(controllerRepositoryProvider).getActiveDeviceBinding();
 }
@@ -597,14 +612,17 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     ref.watch(waveformPlayerServiceProvider);
 
     _wasConnectedInCurrentFlow =
-        ref.read(controllerConnectionFlowProvider).isConnected;
-    ref.listen(controllerConnectionFlowProvider, (previous, next) {
-      if (next.isConnected) {
+        ref.read(deviceConnectionStoreProvider).selectedDevice?.isOutputAvailable ==
+        true;
+    ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
+      previous,
+      next,
+    ) {
+      if (next.selectedDevice?.isOutputAvailable == true) {
         _wasConnectedInCurrentFlow = true;
         return;
       }
-      if (_wasConnectedInCurrentFlow &&
-          next.connectionStatus == DeviceConnectionStatus.disconnected) {
+      if (_wasConnectedInCurrentFlow) {
         _wasConnectedInCurrentFlow = false;
         _onDisconnected();
       }

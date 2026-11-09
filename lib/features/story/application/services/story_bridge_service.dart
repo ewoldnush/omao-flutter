@@ -20,6 +20,8 @@ class StoryBridgeService {
     required Future<void> Function() initUnityEngine,
     required StoryRepository storyRepository,
     required BleSignalArbitrator signalArbitrator,
+    void Function()? prepareStoryOutput,
+    void Function(BleOutputLease lease, DeviceSignal signal)? submitStoryOutput,
     Future<void> Function()? pauseResonancePlayback,
     Future<void> Function()? enterStoryControl,
     FutureOr<void> Function()? exitStoryControl,
@@ -36,6 +38,8 @@ class StoryBridgeService {
        _initUnityEngine = initUnityEngine,
        _storyRepository = storyRepository,
        _signalArbitrator = signalArbitrator,
+       _prepareStoryOutput = prepareStoryOutput,
+       _submitStoryOutput = submitStoryOutput,
        _pauseResonancePlayback = pauseResonancePlayback,
        _enterStoryControl = enterStoryControl,
        _exitStoryControl = exitStoryControl,
@@ -65,6 +69,9 @@ class StoryBridgeService {
   final Future<void> Function() _initUnityEngine;
   final StoryRepository _storyRepository;
   final BleSignalArbitrator _signalArbitrator;
+  final void Function()? _prepareStoryOutput;
+  final void Function(BleOutputLease lease, DeviceSignal signal)?
+  _submitStoryOutput;
   BleOutputLease? _outputLease;
   final Future<void> Function()? _pauseResonancePlayback;
   final Future<void> Function()? _enterStoryControl;
@@ -122,6 +129,11 @@ class StoryBridgeService {
 
   /// Ensures the signal sender can run after reconnecting BLE.
   void prepareSignalSenderForUnity() {
+    final prepare = _prepareStoryOutput;
+    if (prepare != null) {
+      prepare();
+      return;
+    }
     _signalArbitrator.prepareForStorySession();
   }
 
@@ -832,7 +844,7 @@ class StoryBridgeService {
     if (!enabled) {
       _submitIdleOutput(reason: 'unity-bluetooth-toggle-off');
     } else {
-      _signalArbitrator.prepareForStorySession();
+      prepareSignalSenderForUnity();
     }
   }
 
@@ -879,7 +891,7 @@ class StoryBridgeService {
       );
       return;
     }
-    _signalArbitrator.submit(
+    _submitStorySignal(
       lease,
       DeviceSignal(
         levels: {
@@ -889,7 +901,6 @@ class StoryBridgeService {
         durationMs: durationMs,
         delayMs: delayMs,
       ),
-      logicalDeviceId: lease.logicalDeviceId,
     );
   }
 
@@ -1222,9 +1233,18 @@ class StoryBridgeService {
       '[BT-Sync] submit Story idle output reason=$reason '
       'visit=$_unityVisitCount',
     );
+    _submitStorySignal(lease, DeviceSignal(levels: const {}));
+  }
+
+  void _submitStorySignal(BleOutputLease lease, DeviceSignal signal) {
+    final submit = _submitStoryOutput;
+    if (submit != null) {
+      submit(lease, signal);
+      return;
+    }
     _signalArbitrator.submit(
       lease,
-      DeviceSignal(levels: const {}),
+      signal,
       logicalDeviceId: lease.logicalDeviceId,
     );
   }

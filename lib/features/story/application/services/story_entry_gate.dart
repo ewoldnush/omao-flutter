@@ -7,6 +7,7 @@ import '../../../../core/router/route_names.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../auth/application/services/verification_guard.dart';
 import '../../../controller/application/providers/controller_providers.dart';
+import '../../../controller/domain/models/device_binding.dart';
 import '../../../device/application/providers/device_history_providers.dart';
 
 /// 进剧情前的入场闸门——必须满足：
@@ -14,7 +15,7 @@ import '../../../device/application/providers/device_history_providers.dart';
 ///   2. 至少有一次成功设备连接：
 ///      a) `GET /userDevices/me` 非空 → 跨设备权威，放行
 ///      b) 后端明确返回空 → 不放行，弹窗引导去连接
-///      c) 后端不可达（网络断开/超时）→ 本地 active_binding 兜底
+///      c) 后端不可达（网络断开/超时）→ 本地 resolved bindings 兜底
 ///      d) 兜底也没有 → 弹紫白对话框，"去连接"跳控制器，"确定"取消
 ///
 /// 在跳进 `RouteNames.story` 前调用。这样不通过时弹窗直接出现在调用页面
@@ -61,18 +62,31 @@ class StoryEntryGate {
       return _showNoDeviceDialog(context);
     }
 
-    // 网络不可用/超时 → 仅在此情况下用本地 active device binding 兜底。
-    final localBindingAsync = ref.read(activeDeviceBindingProvider);
-    final localBinding = localBindingAsync.valueOrNull;
-    if (localBinding != null) return true;
+    // 网络不可用/超时 → 仅在此情况下用任一已确认的本地 binding 兜底。
+    // Story does not choose a control target here; it only verifies that this
+    // account has connected a recoverable device before.
+    final localBindingsAsync = ref.read(deviceBindingsProvider);
+    final localBindings = localBindingsAsync.valueOrNull;
+    if (localBindings?.any(
+          (binding) =>
+              binding.identityStatus == DeviceBindingIdentityStatus.resolved,
+        ) ==
+        true) {
+      return true;
+    }
 
     try {
-      final fetched = await ref.read(activeDeviceBindingProvider.future);
+      final fetched = await ref.read(deviceBindingsProvider.future);
       if (!context.mounted) return false;
-      if (fetched != null) return true;
+      if (fetched.any(
+        (binding) =>
+            binding.identityStatus == DeviceBindingIdentityStatus.resolved,
+      )) {
+        return true;
+      }
     } catch (error) {
       AppLogger().warning(
-        '[StoryEntryGate] activeDeviceBinding read failed: $error',
+        '[StoryEntryGate] deviceBindings read failed: $error',
       );
     }
     if (!context.mounted) return false;

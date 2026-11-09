@@ -50,15 +50,13 @@ void main() {
       final device = _device();
       final session = BleGattSession(deviceId: 'a', device: device);
       await session.discover();
-      final sub = session
-          .subscribe(
-            const BleGattCharacteristicRef(
-              serviceUuid: 'S',
-              characteristicUuid: 'C',
-            ),
-          )
-          .listen((_) {});
-      await Future<void>.delayed(Duration.zero);
+      final notifications = await session.subscribe(
+        const BleGattCharacteristicRef(
+          serviceUuid: 'S',
+          characteristicUuid: 'C',
+        ),
+      );
+      final sub = notifications.listen((_) {});
       await sub.cancel();
       expect(device.characteristic.notify, [true, false]);
       await session.close();
@@ -67,15 +65,13 @@ void main() {
       final device = _device();
       final session = BleGattSession(deviceId: 'a', device: device);
       await session.discover();
-      final sub = session
-          .subscribe(
-            const BleGattCharacteristicRef(
-              serviceUuid: 'S',
-              characteristicUuid: 'C',
-            ),
-          )
-          .listen((_) {});
-      await Future<void>.delayed(Duration.zero);
+      final notifications = await session.subscribe(
+        const BleGattCharacteristicRef(
+          serviceUuid: 'S',
+          characteristicUuid: 'C',
+        ),
+      );
+      final sub = notifications.listen((_) {});
 
       device.connected = false;
       await sub.cancel();
