@@ -559,7 +559,7 @@ void main() {
           BleCharacteristicRole.vibrationType: (
             serviceUuid: '0000F001-0000-1000-8000-00805F9B34FB',
             characteristicUuid: '0000F221-0000-1000-8000-00805F9B34FB',
-            access: {BleGattAccess.read, BleGattAccess.notify},
+            access: {BleGattAccess.read},
           ),
           BleCharacteristicRole.signalWrite: (
             serviceUuid: '0000F004-0000-1000-8000-00805F9B34FB',

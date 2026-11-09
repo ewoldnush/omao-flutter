@@ -971,6 +971,8 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.product-history.migrate.creates-empty-table` | 真实线上 v14 临时 SQLite 用户库升级至 v15 后，创建以 `product_code` 为主键的本地产品连接历史表，字段完整、表初始为空且 `foreign_key_check` 无孤儿引用；旧 `DeviceBindings` 记录因无法可靠识别产品类型不得被推断为 ONE 或 MIO 历史。 | 数据库迁移 + 临时文件 SQLite | ✅ | `test/core/database/v15_controller_product_history_migration_test.dart` |
+| `controller.product-history.migrate.repairs-missing-table-in-version-15-database` | 历史开发库已标记 v15 但意外缺失产品历史表时，打开用户库必须幂等补建空表，使入口可读取历史；不得伪造任何产品连接记录。 | 数据库自愈 + 临时文件 SQLite | ✅ | 同上 |
+| `controller.product-history.migrate.repairs-missing-device-binding-identity-columns-in-version-15-database` | 历史开发库已标记 v15、但 `device_bindings` 仍缺少逻辑设备 ID、平台设备 ID 或序列号字段时，打开用户库必须幂等补齐字段，随后可保存已确认连接的绑定，不能在 BLE 已就绪后因本地持久化失败而断开。 | 数据库自愈 + 临时文件 SQLite | ✅ | 同上 |
 | `device.product-id.storage-code.round-trips` | `OmaoProductId` 的 ONE/MIO 稳定存储码可双向解析，未知码明确返回 `null`。 | Domain | ✅ | `test/features/device/domain/models/omao_product_id_test.dart` |
 | `device.product-history.record.preserves-first-connection` | 真实 UserDao/Device Repository 写入 ONE、MIO 产品历史；同一产品再次成功连接时保留首次连接时间，仅更新最近连接时间和设备元数据，并将空白设备元数据规范为 `null`。 | Data/Repository + 内存 Drift | ✅ | `test/features/device/data/device_product_history_repository_test.dart` |
 | `device.product-history.record.failure-preserves-existing-history` | 数据库拒绝既有产品行的更新时，Repository 将错误上抛且已保存的首次/最近连接时间、设备元数据保持不变。 | 同上 | ✅ | 同上 |
@@ -980,7 +982,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-profile.resolve.rejects-unknown-profile` | 不在产品目录中的 Profile 明确不映射为产品。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称；持久化成功后发布产品集合读取刷新。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `device.product-history.connection.records-confirmed-mio-product` | 已确认 OMAO-MIO v5.3 Profile 成功连接后，连接流程必须记录 MIO 稳定产品 ID 与设备身份，并发布产品集合读取刷新。 | 同上 | ✅ | 同上 |
-| `device.product-history.connection.failure-skips-read-refresh` | 产品历史持久化失败时，连接流程必须保持产品集合读取 revision 不变并进入连接失败状态，不能将未持久化产品暴露给入口页面。 | 同上 | ✅ | 同上 |
+| `device.product-history.connection.failure-skips-read-refresh` | 产品历史持久化失败时，连接流程必须保持产品集合读取 revision 不变并进入连接失败状态，不能将未持久化产品暴露给入口页面；同时释放刚建立的 Registry 连接及其 Profile 槽位，使用户可立即重试。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-unknown-profile` | 未知 Profile 即使连接成功也不写产品历史。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-failed-profile` | 连接失败时不得写入产品历史。 | 同上 | ✅ | 同上 |
 | `device.runtime-product-connections.filters-ready-known-products` | 运行时产品集合只接受 `ready` 且 `isOutputAvailable` 的已识别 ONE/MIO Profile；未知 Profile、连接中和不可输出连接均不得出现，并固定输出 ONE→MIO 顺序。 | Device Provider / Registry 快照 fake | ✅ | `test/features/device/application/connected_omao_product_connections_provider_test.dart` |
@@ -1000,6 +1002,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.reads-connected-products-in-display-order` | 当前账号的产品历史映射为展示产品并去重，且无论数据库返回顺序如何均固定为 ONE 在前、MIO 在后。 | Provider + Device Repository fake | ✅ | `test/features/controller/application/controller_product_providers_test.dart` |
 | `controller.product-page.reads-storage-failure-is-exposed` | 产品历史读取失败必须作为 Provider error 暴露，不能降级为空产品集合。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-waits-for-user-storage` | 用户数据库尚在打开时 Provider 保持 loading；存储就绪后才读取产品历史，不能提前使用未初始化数据库。 | Provider + 可控 UserStorage | ✅ | 同上 |
+| `controller.product-page.reads-completes-after-user-storage-is-ready` | 产品列表已开始等待用户库时，用户库切换为就绪后必须完成历史读取、暴露成功结果并且只读取一次；不得永久停留在 loading。 | Provider + 可控 UserStorage + Repository fake | ✅ | 同上 |
 | `controller.product-page.reads-refreshes-after-confirmed-connection` | 本地成功连接写入后发布轻量读取刷新，已被监听的产品集合必须重新读取并出现新产品；刷新不能通过提前打开未被监听的用户存储实现。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-exposes-user-storage-failure` | 用户数据库初始化失败必须作为 Provider error 暴露，不能降级为空产品集合或继续调用历史 Repository。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-persisted-current-user-history` | 产品集合 Provider 必须通过当前用户存储创建的真实 Device Repository 读取持久化历史，而非仅依赖 fake Repository。 | Provider + 隔离内存 Drift | ✅ | 同上 |
@@ -1019,7 +1022,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.entry.routes-history-products-to-unified-container` | 控制器入口必须根据已连接产品历史而非活动绑定进入统一产品容器；乱序的 ONE/MIO 历史仍由容器以 ONE 为第一页展示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
 | `controller.entry.history-empty.shows-first-connection` | 当前账号没有产品连接历史时，入口必须展示首次连接页，不能创建完整控制器页面。 | 同上 | ✅ | 同上 |
 | `controller.entry.connect-page.injects-builder` | 有产品历史时入口必须显式注入新增设备内容 Builder；末页仍由容器提供稳定新增设备页面 Key。 | 同上 | ✅ | 同上 |
-| `controller.entry.history-load-failure.keeps-loading-state` | 产品历史读取失败时入口保持加载占位，不能误展示首次连接页或控制器页面。 | 同上 | ✅ | 同上 |
+| `controller.entry.history-load-failure.offers-retry` | 产品历史读取失败时入口展示明确失败态与重新加载入口，不能伪装为永久加载，也不能误展示首次连接页或控制器页面。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-change.updates-product-pages` | 已展示入口收到产品历史更新后，必须将新集合传给完整控制器页面；单产品时已有产品页与新增设备页两个指示点，双产品更新后展示三个指示点。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-change.focuses-new-product` | 入口持续监听产品历史；用户停留新增设备页时，历史新增 MIO 后必须将更新传给容器并自动显示 MIO 页。 | 同上 | ✅ | 同上 |
 | `controller.entry.storage-epoch.hides-previous-products` | 存储 epoch 切换且新账号产品历史仍在读取时，入口必须隐藏旧账号的产品容器并显示加载态。 | 同上 | ✅ | 同上 |

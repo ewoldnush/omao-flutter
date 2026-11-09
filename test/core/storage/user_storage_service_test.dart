@@ -70,6 +70,28 @@ void main() {
       await notifier.clear();
     });
 
+    test('user-root.open-failure-is-exposed', () async {
+      final failure = StateError('database unavailable');
+      final container = resources.providerContainer(
+        overrides: [
+          userStorageFactoryProvider.overrideWith(
+            (ref) => (_) => Future<UserStorageService>.error(failure),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(userStorageNotifierProvider.notifier);
+
+      await expectLater(
+        notifier.switchUser('failed-user'),
+        throwsA(same(failure)),
+      );
+
+      final state = container.read(userStorageNotifierProvider);
+      expect(state.hasError, isTrue);
+      expect(state.error, same(failure));
+    });
+
     test('user.isolates-records', () async {
       final dependencies = _backgroundFileDependencies(root);
       final first = await UserStorageService.createForTesting(

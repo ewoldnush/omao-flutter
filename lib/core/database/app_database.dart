@@ -61,6 +61,17 @@ class AppDatabase extends _$AppDatabase {
     return MigrationStrategy(
       beforeOpen: (details) async {
         await customStatement('PRAGMA foreign_keys = ON');
+        // Some development builds stamped user databases as v15 before the
+        // product-history table was included. `onUpgrade` is skipped when the
+        // stored version is already 15, so repair this independent empty
+        // table on open instead of leaving ControllerEntryScreen unusable.
+        await _ensureControllerProductHistoryTable();
+        // The same prematurely-stamped builds may also have the pre-v15
+        // DeviceBindings shape. A connection becomes ready before the feature
+        // persists its binding, so a missing identity column used to surface
+        // as a generic connection failure and disconnect an otherwise healthy
+        // BLE link.
+        await _ensureV15DeviceBindingSchema();
       },
       onCreate: (m) async {
         await m.createAll();
@@ -166,6 +177,57 @@ class AppDatabase extends _$AppDatabase {
         });
       },
     );
+  }
+
+  Future<void> _ensureControllerProductHistoryTable() async {
+    if (await _tableExists('controller_product_histories')) return;
+    await customStatement('''
+      CREATE TABLE controller_product_histories (
+        product_code TEXT NOT NULL PRIMARY KEY
+          CHECK (product_code IN ('omao_one', 'omao_mio')),
+        first_connected_at INTEGER NOT NULL,
+        last_connected_at INTEGER NOT NULL,
+        last_device_id TEXT NULL,
+        last_device_name TEXT NULL
+      )
+    ''');
+  }
+
+  Future<void> _ensureV15DeviceBindingSchema() async {
+    if (!await _tableExists('device_bindings')) {
+      await customStatement('''
+        CREATE TABLE device_bindings (
+          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+          device_id TEXT NOT NULL,
+          logical_device_id TEXT NULL,
+          platform_device_id TEXT NULL,
+          serial_number TEXT NULL,
+          device_name TEXT NOT NULL,
+          bound_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+          is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+        )
+      ''');
+      return;
+    }
+
+    final columns =
+        await customSelect('PRAGMA table_info(device_bindings)').get();
+    final names = columns.map((column) => column.read<String>('name')).toSet();
+    if (!names.contains('logical_device_id')) {
+      await customStatement(
+        'ALTER TABLE device_bindings ADD COLUMN logical_device_id TEXT NULL',
+      );
+    }
+    if (!names.contains('platform_device_id')) {
+      await customStatement(
+        'ALTER TABLE device_bindings ADD COLUMN platform_device_id TEXT NULL',
+      );
+    }
+    if (!names.contains('serial_number')) {
+      await customStatement(
+        'ALTER TABLE device_bindings ADD COLUMN serial_number TEXT NULL',
+      );
+    }
   }
 
   Future<void> _migrateDeviceBindingsToV15(Migrator migrator) async {

@@ -12,14 +12,17 @@ enum BlePlatformDeviceIdentitySource { macAddress, systemBleIdentifier }
 /// selected scan candidate is connected.
 class BlePlatformDeviceIdentity {
   factory BlePlatformDeviceIdentity.fromPlatformId(String platformId) {
-    final value = platformId.trim();
-    if (value.isEmpty) {
+    final trimmed = platformId.trim();
+    if (trimmed.isEmpty) {
       throw ArgumentError.value(platformId, 'platformId', 'must not be empty');
     }
+    final isMacAddress = _macAddressPattern.hasMatch(trimmed);
     return BlePlatformDeviceIdentity._(
-      value: value,
+      // Android adapters may report the same MAC address with different
+      // letter casing across advertisements. Keep one stable discovery key.
+      value: isMacAddress ? trimmed.toUpperCase() : trimmed,
       source:
-          _macAddressPattern.hasMatch(value)
+          isMacAddress
               ? BlePlatformDeviceIdentitySource.macAddress
               : BlePlatformDeviceIdentitySource.systemBleIdentifier,
     );

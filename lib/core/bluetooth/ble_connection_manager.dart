@@ -439,7 +439,7 @@ class BleConnectionManager
         // subscriptions on that path as well. The helper clears its list
         // synchronously, so a subsequent recovery/reset cannot cancel the
         // same subscription twice.
-        unawaited(_cancelDeviceInfoSubs());
+        unawaited(_closeTelemetryMonitor());
         _invalidateOwnedOutputTarget();
         _activeProfile = null;
         _currentDevice = null;
@@ -626,16 +626,6 @@ class BleConnectionManager
       String text => text.codeUnits,
       _ => const <int>[],
     });
-  }
-
-  void _handleTelemetryValue(BleCharacteristicRole role, List<int> value) {
-    if (role == BleCharacteristicRole.serialNumber) {
-      if (value.isNotEmpty) {
-        _deviceSerialNumber = String.fromCharCodes(value).trim();
-      }
-      return;
-    }
-    _handleCharacteristicValue(role, value);
   }
 
   @override

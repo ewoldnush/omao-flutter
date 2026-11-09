@@ -512,11 +512,25 @@ class ControllerConnectionFlowController
         ),
         selectedLogicalDeviceId: logicalDeviceId,
       );
-    } catch (_) {
+    } catch (error, stackTrace) {
       // A disconnect caused by logout can make the old connect future fail
       // after the session is already gone. Never surface that stale failure
       // in the anonymous or next-account UI.
       if (!lease.isCurrent) return;
+      AppLogger().error(
+        '[ControllerConnectionFlow] post-connect setup failed; '
+        'releasing registry connection logicalDeviceId=$_activeLogicalDeviceId',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      final logicalDeviceId = _activeLogicalDeviceId;
+      _activeLogicalDeviceId = null;
+      // A Registry connection may already be ready when a later feature-side
+      // persistence step fails. Release it before reporting the failure so a
+      // retry does not hit the one-device-per-profile limit.
+      if (logicalDeviceId != null) {
+        await registry.requestDisconnect(logicalDeviceId);
+      }
       state = state.copyWith(
         isSearching: false,
         connectionStatus: DeviceConnectionStatus.disconnected,

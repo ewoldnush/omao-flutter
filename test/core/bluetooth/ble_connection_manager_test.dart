@@ -172,6 +172,26 @@ void main() {
   );
 
   test(
+    'core.bluetooth.connection.profile-session.optional-telemetry-notify-failure-keeps-ready',
+    () async {
+      final fixture = _fixture(
+        withTelemetry: true,
+        telemetryNotifyError: StateError('missing CCCD'),
+      );
+      addTearDown(fixture.manager.dispose);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(fixture.manager.connectionState, BleConnectionState.ready);
+      expect(fixture.telemetryCharacteristic?.notify, <bool>[true]);
+    },
+  );
+
+  test(
     'core.bluetooth.connection.profile-session.registers-and-invalidates-output-router-target',
     () async {
       final fixture = _fixture();
@@ -782,6 +802,7 @@ void main() {
 _Fixture _fixture({
   bool Function(int generation)? isSessionGenerationActive,
   bool withTelemetry = false,
+  Object? telemetryNotifyError,
   Future<void> Function(int attempt)? recoveryDelay,
   BleScanSource? recoveryScanSource,
   bool bindRecoveryCandidateLocator = true,
@@ -801,6 +822,7 @@ _Fixture _fixture({
               notify: true,
             ),
             onNotify: (enabled) => events.add('telemetryNotify:$enabled'),
+            notifyError: telemetryNotifyError,
           )
           : null;
   final profile = ConfiguredBleDeviceProfile(
@@ -1077,6 +1099,7 @@ class _Characteristic implements BlePlatformCharacteristic {
     this.uuid, {
     this.properties = _signalProperties,
     this.onNotify,
+    this.notifyError,
     List<List<int>> readValues = const <List<int>>[],
     Set<int> readErrorNumbers = const <int>{},
   }) : _readValues = readValues.map(List<int>.from).toList(),
@@ -1091,6 +1114,7 @@ class _Characteristic implements BlePlatformCharacteristic {
   final notify = <bool>[];
   late final StreamController<List<int>> _notifications;
   final void Function(bool enabled)? onNotify;
+  final Object? notifyError;
   final List<List<int>> _readValues;
   final Set<int> _readErrorNumbers;
   var notificationCancels = 0;
@@ -1119,6 +1143,7 @@ class _Characteristic implements BlePlatformCharacteristic {
   Future<void> setNotifyValue(bool enabled) async {
     notify.add(enabled);
     onNotify?.call(enabled);
+    if (enabled && notifyError != null) throw notifyError!;
   }
 
   @override

@@ -88,7 +88,7 @@ void main() {
     );
   });
 
-  testWidgets('controller.entry.history-load-failure.keeps-loading-state', (
+  testWidgets('controller.entry.history-load-failure.offers-retry', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -104,7 +104,14 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('controller.entry.load-failure'),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('controller.entry.retry-load')),
+      findsOneWidget,
+    );
     expect(find.byType(FirstConnectionScreen), findsNothing);
     expect(find.byType(ControllerScreen), findsNothing);
   });

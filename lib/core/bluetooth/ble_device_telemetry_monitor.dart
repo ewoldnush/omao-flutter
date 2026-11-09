@@ -47,9 +47,15 @@ class BleDeviceTelemetryMonitor {
       if (definition.supports(BleGattAccess.notify)) {
         try {
           _subscriptions.add(
-            gatt.subscribe(ref).listen((bytes) {
-              if (identical(_session, session)) _emit(role, bytes);
-            }),
+            gatt.subscribe(ref).listen(
+              (bytes) {
+                if (identical(_session, session)) _emit(role, bytes);
+              },
+              // An optional characteristic can advertise notify yet reject
+              // CCCD configuration on a particular firmware. This must not
+              // turn a confirmed GATT/Profile connection into a failure.
+              onError: (_, __) {},
+            ),
           );
         } catch (_) {
           /* optional notify endpoint is non-fatal */

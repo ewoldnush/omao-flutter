@@ -45,28 +45,24 @@ final connectedControllerProductsProvider =
     });
 
 Future<UserStorageService> _awaitUserStorage(Ref ref) {
-  final current = ref.read(userStorageNotifierProvider);
-  if (current.hasValue) {
-    return Future<UserStorageService>.value(current.requireValue);
-  }
-  if (current.hasError) {
-    return Future<UserStorageService>.error(
-      current.error!,
-      current.stackTrace!,
-    );
+  final completer = Completer<UserStorageService>();
+  void completeFrom(AsyncValue<UserStorageService> value) {
+    if (completer.isCompleted) return;
+    if (value.hasValue) {
+      completer.complete(value.requireValue);
+    } else if (value.hasError) {
+      completer.completeError(value.error!, value.stackTrace!);
+    }
   }
 
-  final completer = Completer<UserStorageService>();
   final subscription = ref.listen<AsyncValue<UserStorageService>>(
     userStorageNotifierProvider,
-    (_, next) {
-      if (next.hasValue && !completer.isCompleted) {
-        completer.complete(next.requireValue);
-      } else if (next.hasError && !completer.isCompleted) {
-        completer.completeError(next.error!, next.stackTrace!);
-      }
-    },
+    (_, next) => completeFrom(next),
   );
   ref.onDispose(subscription.close);
+
+  // `ref.listen` does not emit the current state. Re-read after subscribing
+  // so an already-completed storage initialization is observed as well.
+  completeFrom(ref.read(userStorageNotifierProvider));
   return completer.future;
 }

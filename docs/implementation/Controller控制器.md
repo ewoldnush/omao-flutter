@@ -4468,10 +4468,10 @@ controllerPresetCandidatesProvider
 等待 controllerCatalogInitializationProvider
        │
   ┌────┴────────────────────────────────────────┐
-  ▼                                               ▼
-初始化中 / 失败                                  初始化成功
+  ▼                                             ▼
+初始化中 / 失败                               初始化成功
 向播放器提供加载 / 失败状态                        │
-                                                  ▼
+                                                 ▼
                                waveformsProvider + favoriteSlotsProvider
                                       （已提交本地状态）
                                                   │
