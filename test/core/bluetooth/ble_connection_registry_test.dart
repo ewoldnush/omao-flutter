@@ -526,6 +526,51 @@ void main() {
       expect(fixture.managers, hasLength(2));
     });
 
+    test('product-group.rejects-concurrent-profiles', () async {
+      final fixture = _Fixture(
+        blockManagerConnect: true,
+        connectionGroupForProfile: (_) => 'same-product',
+      );
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover(<String, String>{
+        'device-a': 'A',
+        'device-b': 'B',
+      });
+      final first = fixture.registry.connectCandidate(
+        candidates.first,
+        const BleConnectionRequest(),
+      );
+      await _flush();
+      final second = await fixture.registry.connectCandidate(
+        candidates.last,
+        const BleConnectionRequest(),
+      );
+      expect(second, isA<BleConnectionFailed>());
+      expect(fixture.managers, hasLength(1));
+      fixture.managers.single.completeConnect();
+      expect(await first, isA<BleConnectionSucceeded>());
+    });
+
+    test('product-group.disconnect-releases-other-profile', () async {
+      final fixture = _Fixture(connectionGroupForProfile: (_) => 'same-product');
+      addTearDown(fixture.dispose);
+      final candidates = await fixture.discover(<String, String>{
+        'device-a': 'A',
+        'device-b': 'B',
+      });
+      final first = await fixture.registry.connectCandidate(
+        candidates.first, const BleConnectionRequest(),
+      ) as BleConnectionSucceeded;
+      final rejected = await fixture.registry.connectCandidate(
+        candidates.last, const BleConnectionRequest(),
+      );
+      expect(rejected, isA<BleConnectionFailed>());
+      await fixture.registry.requestDisconnect(first.logicalDeviceId!);
+      expect(await fixture.registry.connectCandidate(
+        candidates.last, const BleConnectionRequest(),
+      ), isA<BleConnectionSucceeded>());
+    });
+
     test('link-loss-keeps-profile-slot-and-replaces-target', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
@@ -1241,6 +1286,7 @@ class _Fixture {
         const <BleDeviceSessionFailureReason>[],
     this.blockManagerConnect = false,
     this.profileConnectionPolicy,
+    this.connectionGroupForProfile,
     List<BleDeviceProfile>? profiles,
     this.managerSerialNumber,
   }) : _connectFailures = List<BleDeviceSessionFailureReason>.of(
@@ -1266,6 +1312,7 @@ class _Fixture {
       identityResolver: identityResolver ?? _IdentityResolver(),
       outputRouter: router,
       profileConnectionPolicy: profileConnectionPolicy,
+      connectionGroupForProfile: connectionGroupForProfile,
     );
   }
 
@@ -1273,6 +1320,7 @@ class _Fixture {
   final List<BleDeviceSessionFailureReason> _connectFailures;
   final bool blockManagerConnect;
   final BleProfileConnectionPolicy? profileConnectionPolicy;
+  final String? Function(String)? connectionGroupForProfile;
   final String? managerSerialNumber;
   final BleDeviceOutputRouter router;
   final List<BleDeviceProfile> profiles;

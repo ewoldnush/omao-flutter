@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -50,6 +51,29 @@ void main() {
   });
 
   tearDown(() => resources.dispose());
+
+  test('controller.config.mio-sync.rejects-unscoped-backend', () async {
+    final api = _RecordingConfigApiClient();
+    final before = await repository.getLocalChannelConfigSnapshot(
+      WaveformChannel.vibration,
+    );
+    expect(
+      () => WaveformConfigSyncCoordinator(
+        repository: repository,
+        apiClient: api,
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        configurationScope: ConfigurationScope.omaoMio,
+      ),
+      throwsUnsupportedError,
+    );
+    expect(api.getPaths, isEmpty);
+    expect(
+      (await repository.getLocalChannelConfigSnapshot(WaveformChannel.vibration)).hash,
+      before.hash,
+    );
+    expect(await repository.getPendingLocalUpload(WaveformChannel.vibration), isNull);
+  });
 
   test('controller.config.startup.fetches-channels-before-comparing', () async {
     final api = _RecordingConfigApiClient(delayedGets: true);

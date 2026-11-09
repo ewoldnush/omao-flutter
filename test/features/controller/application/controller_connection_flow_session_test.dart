@@ -30,7 +30,6 @@ import 'package:omao_app/features/device/domain/repositories/device_product_hist
 import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
-import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 
 import '../../../support/test_database.dart';
@@ -876,6 +875,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await flow.connectCandidate(candidate);
 
+      expect((await repository.getDeviceBinding('one-device'))?.capabilityVersion, 1);
       expect(products.records, hasLength(1));
       expect(products.records.single.product, OmaoProductId.omaoOne);
       expect(products.records.single.lastDeviceId, 'one-device');
@@ -938,6 +938,7 @@ void main() {
 
       expect(products.records, hasLength(1));
       expect(products.records.single.product, OmaoProductId.omaoMio);
+      expect((await repository.getDeviceBinding('mio-device'))?.capabilityVersion, 1);
       expect(products.records.single.lastDeviceId, 'mio-device');
       expect(container.read(controllerProductHistoryReadRefreshProvider), 1);
       expect(

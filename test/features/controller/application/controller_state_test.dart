@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
@@ -17,6 +20,7 @@ import 'package:omao_app/features/controller/domain/models/controller_preset_can
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
@@ -29,6 +33,87 @@ void main() {
 
   setUp(() => harness = _ControllerHarness());
   tearDown(() => harness.dispose());
+
+  test('controller.output.target-switch.stops-previous-intensities', () async {
+    await harness.dispose();
+    final one = _device('one', 1);
+    final mio = _device('mio', 1);
+    harness = _ControllerHarness(
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': one, 'mio': mio},
+        selectedLogicalDeviceId: 'one',
+      ),
+    );
+    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    notifier.selectVibrationWaveform(_waveform);
+    notifier.setVibrationIntensity(60);
+    expect(harness.player.isPlaying, isTrue);
+    harness.deviceStore.update(DeviceConnectionStoreState(
+      devicesByLogicalDeviceId: {'one': one, 'mio': mio},
+      selectedLogicalDeviceId: 'mio',
+    ));
+    final state = harness.container.read(controllerStateNotifierProvider);
+    expect(state.swingIntensity, 0);
+    expect(state.vibrationIntensity, 0);
+    expect(harness.player.isPlaying, isFalse);
+  });
+
+  test('controller.output.session-change.stops-previous-intensities', () async {
+    await harness.dispose();
+    harness = _ControllerHarness(
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': _device('one', 1)},
+        selectedLogicalDeviceId: 'one',
+      ),
+    );
+    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    notifier.selectVibrationWaveform(_waveform);
+    notifier.setVibrationIntensity(60);
+    expect(harness.player.isPlaying, isTrue);
+    harness.deviceStore.update(DeviceConnectionStoreState(
+      devicesByLogicalDeviceId: {'one': _device('one', 2)},
+      selectedLogicalDeviceId: 'one',
+    ));
+    expect(harness.container.read(controllerStateNotifierProvider).vibrationIntensity, 0);
+    expect(harness.player.isPlaying, isFalse);
+  });
+
+  test('controller.output.mio-target.rejects-one-presets', () async {
+    await harness.dispose();
+    harness = _ControllerHarness(
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'mio': _device('mio', 1)},
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
+    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    notifier.selectSwingWaveform(_swingWaveform);
+    notifier.selectVibrationWaveform(_waveform);
+    notifier.setSwingIntensity(40);
+    notifier.setVibrationIntensity(60);
+    final state = harness.container.read(controllerStateNotifierProvider);
+    expect(state.selectedSwingWaveform, isNull);
+    expect(state.selectedVibrationWaveform, isNull);
+    expect(state.swingIntensity, 0);
+    expect(state.vibrationIntensity, 0);
+    expect(harness.player.isPlaying, isFalse);
+  });
+
+  test('controller.output.offline-target.rejects-intensity', () async {
+    await harness.dispose();
+    harness = _ControllerHarness(
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': _device('one', 1, outputAvailable: false)},
+        selectedLogicalDeviceId: 'one',
+      ),
+    );
+    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    notifier.selectVibrationWaveform(_waveform);
+    notifier.setVibrationIntensity(60);
+    expect(harness.container.read(controllerStateNotifierProvider).selectedVibrationWaveform, _waveform);
+    expect(harness.container.read(controllerStateNotifierProvider).vibrationIntensity, 0);
+    expect(harness.player.isPlaying, isFalse);
+  });
 
   test('controller.favorite-slot.select-updates-player', () async {
     const waveform = _waveform;
@@ -552,6 +637,7 @@ class _ControllerHarness {
     this.waveformSource,
     this.favoriteSlotsSource,
     this.initialConnectionState = const ControllerConnectionFlowState(),
+    this.deviceStoreState,
   }) : resources = TestResources() {
     database = resources.own(TestDatabase(), (database) => database.close());
     manager = resources.own(_TestBleConnectionManager(), (manager) {
@@ -575,6 +661,10 @@ class _ControllerHarness {
     container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
+        if (deviceStoreState != null)
+          deviceConnectionStoreProvider.overrideWith(
+            () => deviceStore = _MutableDeviceConnectionStore(deviceStoreState!),
+          ),
         waveformsProvider.overrideWith(
           (ref) async =>
               waveformSource == null ? waveforms : ref.watch(waveformSource!),
@@ -627,15 +717,48 @@ class _ControllerHarness {
   final StateProvider<List<Waveform>>? waveformSource;
   final StateProvider<List<FavoriteSlot>>? favoriteSlotsSource;
   final ControllerConnectionFlowState initialConnectionState;
+  final DeviceConnectionStoreState? deviceStoreState;
   late final ControllerRepositoryImpl repository;
   late final WaveformPlayerService player;
   late final ProviderContainer container;
   late final _MutableControllerConnectionFlow connectionFlow;
+  late final _MutableDeviceConnectionStore deviceStore;
 
   Future<void> dispose() async {
     await resources.dispose();
   }
 }
+
+class _MutableDeviceConnectionStore extends DeviceConnectionStore {
+  _MutableDeviceConnectionStore(this.initialState);
+
+  final DeviceConnectionStoreState initialState;
+
+  @override
+  DeviceConnectionStoreState build() => initialState;
+
+  void update(DeviceConnectionStoreState value) => state = value;
+}
+
+DeviceConnectionViewState _device(String id, int session, {bool outputAvailable = true}) =>
+    DeviceConnectionViewState.fromManagedConnection(BleManagedConnection(
+      logicalDeviceId: id,
+      platformDeviceId: id,
+      identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+      connectionSessionId: session,
+      state: outputAvailable ? BleConnectionState.ready : BleConnectionState.reconnecting,
+      displayName: id,
+      isOutputAvailable: outputAvailable,
+      deviceInfo: const {},
+      serialNumber: null,
+      connectionRecord: BleConnectionRecordContext(
+        profileId: id == 'mio'
+            ? OmaoMioBleProfileConfiguration.profileId
+            : OmaoOneBleProfileConfiguration.profileId,
+        connectionSessionId: session,
+        connectedAt: DateTime(2026),
+      ),
+    ));
 
 class _MutableControllerConnectionFlow
     extends ControllerConnectionFlowController {

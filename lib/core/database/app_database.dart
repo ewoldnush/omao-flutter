@@ -61,7 +61,17 @@ class AppDatabase extends _$AppDatabase {
     return MigrationStrategy(
       beforeOpen: (details) async {
         await customStatement('PRAGMA foreign_keys = ON');
+        // Pre-release v15 development databases can lack the scope columns.
+        await _ensureControllerConfigurationScopeColumns();
         if (await _tableExists('device_bindings')) {
+          // Unreleased v15 development databases may predate this column.
+          // Production v14 databases receive it in the v15 migration below.
+          final columns = await _deviceBindingColumns();
+          if (!columns.containsKey('capability_version')) {
+            await customStatement(
+              'ALTER TABLE device_bindings ADD COLUMN capability_version INTEGER',
+            );
+          }
           await _ensureDeviceBindingLogicalDeviceUniqueIndex();
         }
       },
@@ -167,9 +177,30 @@ class AppDatabase extends _$AppDatabase {
             // second schema release that users would have to cross.
             await _migrateDeviceBindingsToV15(m);
           }
+          await _ensureControllerConfigurationScopeColumns();
         });
       },
     );
+  }
+
+  /// Tags existing v14 configuration as ONE. Composite uniqueness and
+  /// scoped queries are introduced separately before MIO storage is enabled.
+  Future<void> _ensureControllerConfigurationScopeColumns() async {
+    for (final table in const [
+      'waveforms',
+      'favorite_slots',
+      'waveform_config_sync_states',
+      'official_catalog_state',
+    ]) {
+      if (!await _tableExists(table)) continue;
+      final columns = await customSelect('PRAGMA table_info($table)').get();
+      if (columns.any((column) => column.read<String>('name') == 'configuration_scope')) {
+        continue;
+      }
+      await customStatement(
+        "ALTER TABLE $table ADD COLUMN configuration_scope TEXT NOT NULL DEFAULT 'omao_one'",
+      );
+    }
   }
 
   Future<void> _migrateDeviceBindingsToV15(Migrator migrator) async {
@@ -202,6 +233,12 @@ class AppDatabase extends _$AppDatabase {
         columns,
         'profile_id',
         deviceBindings.profileId,
+      );
+      await _addDeviceBindingColumnIfMissing(
+        migrator,
+        columns,
+        'capability_version',
+        deviceBindings.capabilityVersion,
       );
       await _addDeviceBindingColumnIfMissing(
         migrator,

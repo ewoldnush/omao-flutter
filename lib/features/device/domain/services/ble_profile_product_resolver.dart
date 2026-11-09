@@ -1,7 +1,6 @@
 import '../../../../core/bluetooth/ble_device_profile.dart';
-import '../../../../core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
-import '../../../../core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
+import '../../../../core/devices/profile_product_mapping.dart';
 
 /// Maps a confirmed BLE protocol profile to its stable product identity.
 ///
@@ -14,9 +13,5 @@ class BleProfileProductResolver {
       profile == null ? null : tryResolveProfileId(profile.id);
 
   static OmaoProductId? tryResolveProfileId(String profileId) =>
-      switch (profileId) {
-        OmaoOneBleProfileConfiguration.profileId => OmaoProductId.omaoOne,
-        OmaoMioBleProfileConfiguration.profileId => OmaoProductId.omaoMio,
-        _ => null,
-      };
+      productForBleProfile(profileId);
 }

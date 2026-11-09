@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
@@ -31,12 +32,21 @@ class WaveformConfigSyncCoordinator {
         const WaveformConfigSnapshotComparator(),
     this.onStateChanged,
     this.onConfigDataChanged,
+    ConfigurationScope configurationScope = ConfigurationScope.omaoOne,
   }) : _repository = repository,
        _apiClient = apiClient,
        _lifecycle = lifecycle,
        _editingSession = editingSession,
        _fetcher = fetcher ?? RemoteWaveformConfigFetcher(apiClient: apiClient),
-       _comparator = comparator;
+       _comparator = comparator {
+    // The existing API, repository and outbox have no scope dimension.
+    // Reject the whole coordinator before it can read or modify ONE data.
+    if (configurationScope != ConfigurationScope.omaoOne) {
+      throw UnsupportedError(
+        'Remote configuration sync is unavailable for ${configurationScope.storageCode}',
+      );
+    }
+  }
 
   final ControllerRepository _repository;
   final ApiClient _apiClient;

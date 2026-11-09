@@ -88,6 +88,8 @@ void main() {
       reason: '迁移补写时间必须使用 Drift 的 Unix 秒存储单位',
     );
     expect(custom?.waveform.waveformKey, startsWith('custom:'));
+    expect(official?.waveform.configurationScope, 'omao_one');
+    expect(custom?.waveform.configurationScope, 'omao_one');
     expect(custom?.waveform.kind, 'custom');
     expect(custom?.keyframes.single.value, 66);
     expect(

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:riverpod/riverpod.dart';
 
 import '../logging/app_logger.dart';
+import '../devices/profile_product_mapping.dart';
 import '../session/session_lifecycle.dart';
 import 'ble_connection_recovery_coordinator.dart';
 import 'ble_connection_registry.dart';
@@ -1054,6 +1055,8 @@ final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
     managerFactory: managerFactory,
     identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
     outputRouter: outputRouter,
+    connectionGroupForProfile: (profileId) =>
+        productForBleProfile(profileId)?.storageCode,
   );
   ref.onDispose(registry.dispose);
   return registry;

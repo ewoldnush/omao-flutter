@@ -1,9 +1,10 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+import '../../../../core/devices/models/device_channel.dart';
+
+export '../../../../core/devices/models/device_channel.dart';
 
 part 'waveform.freezed.dart';
 part 'waveform.g.dart';
-
-enum WaveformChannel { swing, vibration }
 
 /// Ownership of a waveform. Official content is catalog-managed; custom
 /// content belongs to the user.

@@ -148,6 +148,7 @@ core.storage.media-path.legacy-resolves
 | 模块 | 测试清单文档 |
 |---|---|
 | BLE | [Flutter测试清单-BLE.md](test/Flutter测试清单-BLE.md) |
+| Device | [Flutter测试清单-Device.md](test/Flutter测试清单-Device.md) |
 | Controller | [Flutter测试清单-Controller.md](test/Flutter测试清单-Controller.md) |
 | Resonance | [Flutter测试清单-Resonance.md](test/Flutter测试清单-Resonance.md) |
 | UnityBridge | [Flutter测试清单-UnityBridge.md](test/Flutter测试清单-UnityBridge.md) |

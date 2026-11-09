@@ -24,6 +24,9 @@ class DeviceBindings extends Table {
   /// Confirmed BLE profile. Product identity is resolved in application code.
   TextColumn get profileId => text().nullable()();
 
+  /// Business capability definition confirmed when this binding was written.
+  IntColumn get capabilityVersion => integer().nullable()();
+
   /// `legacy` rows have no reliable logical identity and must not be merged
   /// with a newly connected device automatically.
   TextColumn get identityStatus =>
