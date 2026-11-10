@@ -35,21 +35,17 @@ void main() {
       await source.close();
       expect((await values).single.single.candidateProfiles, hasLength(1));
     });
-    test('advertisement.mio-empty-broadcast-retains-candidate', () async {
+    test('advertisement.mio-empty-name-is-not-a-candidate', () async {
       final source = _Source();
       final service = BleDeviceDiscoveryService(
         scanner: source,
         resolver: BleDeviceProfileResolver(createSupportedBleDeviceProfiles()),
       );
-      final values = service.discover(const BleScanRequest()).take(1).toList();
+      final values = service.discover(const BleScanRequest()).toList();
       await Future<void>.delayed(Duration.zero);
       source.add(_ad('empty', ''));
-      final result = (await values).single.single;
-      expect(result.device.id, 'empty');
-      expect(result.advertisement.serviceUuids, isEmpty);
-      expect(result.candidateProfiles.map((profile) => profile.id), [
-        'omao.mio.single-motor.v5.3',
-      ]);
+      await source.close();
+      expect(await values, isEmpty);
     });
     test(
       'advertisement.omao-one-exact-name-filtering-keeps-unconstrained-facts',

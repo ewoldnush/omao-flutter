@@ -131,7 +131,6 @@ class OmaoMioBleProfileConfiguration {
     },
     matchRule: BleDeviceMatchRule(
       deviceNames: const ['OMAO-MIO'],
-      allowEmptyAdvertisementName: true,
       requiredServiceUuids: const <String>[
         deviceInformationServiceUuid,
         signalServiceUuid,

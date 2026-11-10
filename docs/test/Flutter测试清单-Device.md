@@ -43,6 +43,7 @@
 | `device.product-history.connection.records-confirmed-known-product` | ONE 确认连接后记录产品历史及绑定，并保存能力版本 1。 | Flow + Registry fake + 内存 Drift | 无 | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `device.product-history.connection.records-confirmed-mio-product` | 模拟确认 MIO Profile 时记录 MIO 产品历史与版本 1 绑定。 | Flow + Registry fake + 内存 Drift | 无 | ✅ | 同上 |
 | `device.binding.prerelease-v15.restores-missing-capability-column` | 未发布的旧 v15 开发库缺少能力版本字段时，打开后补列并保留绑定，版本为空。 | 真实 SQLite 文件 | 无 | ✅ | `test/core/database/v15_device_capability_migration_test.dart` |
+| `device.binding.prerelease-v15.repairs-duplicate-logical-identities-before-indexing` | 已标记 v15 但在唯一索引创建前写入重复逻辑设备 ID 的开发库，打开时保留最近绑定，将较旧行降级为 legacy，再建立索引；用户库初始化不得失败。 | 真实 SQLite 文件 | 无 | ✅ | 同上 |
 
 ### 2.4 产品连接上限
 
@@ -67,4 +68,3 @@
 | `device.mio.confirmed-profile.exposes-single-channel` | 真实 MIO Profile 与输出映射确认后，从连接到能力发布验证单通道；目前 Profile 尚未注册。 | BLE + Device 集成 | 无 | ⬜ | 待新增 |
 | `device.context.configuration.isolates-products` | Controller 接入配置作用域后，验证 ONE / MIO 的波形、槽位及同步数据隔离。 | Device + Controller 集成 | 无 | ⬜ | 待新增 |
 | `device.context.offline.permits-config-only` | 页面接入上下文后，离线可查看编辑配置，“使用”和强度开关不可操作。 | Widget + Provider | 无 | ⬜ | 待新增 |
-

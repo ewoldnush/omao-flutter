@@ -16,18 +16,19 @@ void main() {
     List<String> ids(
       String name, {
       Map<int, List<int>> manufacturerData = const {},
-    }) => resolver
-        .matchAdvertisement(
-          BleDeviceProfileResolutionInput(
-            name: name,
-            manufacturerData: manufacturerData,
-          ),
-        )
-        .map((profile) => profile.id)
-        .toList();
+    }) =>
+        resolver
+            .matchAdvertisement(
+              BleDeviceProfileResolutionInput(
+                name: name,
+                manufacturerData: manufacturerData,
+              ),
+            )
+            .map((profile) => profile.id)
+            .toList();
 
     expect(ids('OMAO-MIO'), [OmaoMioBleProfileConfiguration.profileId]);
-    expect(ids(''), [OmaoMioBleProfileConfiguration.profileId]);
+    expect(ids(''), isEmpty);
     expect(
       ids(
         'OMAO-MIO',

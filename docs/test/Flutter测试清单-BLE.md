@@ -73,6 +73,7 @@
 | `resonance.device-signal-control-registry.target.rejects-retargeting-a-live-coordinator-outside-the-registry` | 已由 Registry 绑定的 Coordinator 不得被直接改绑到另一逻辑设备；必须先移除旧 target，避免绕过独立控制域约束 | 单元 / 业务状态路由 | ✅ | 同上 |
 | `resonance.device-signal-control-registry.target.rejects-empty-logical-id-or-nonpositive-session-id` | 控制域不得登记空逻辑 ID 或非正 session ID，避免无效 key 进入 lease/撤销路由 | 单元 / 业务状态路由 | ✅ | 同上 |
 | `signal.mode.ready-connection-registers-real-device-session-target` | 账户会话激活本身不得注册临时设备 key；连接进入 ready 后，Notifier 必须以已确认的 `logicalDeviceId + connectionSessionId` 注册 Registry，后续控制状态只写入该真实连接 target | Provider / 状态机 + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `signal.mode.initial-ready-store-registers-target-before-first-input` | SignalMode 在 Store 已存在 ready 且已选中的设备后才创建时，必须立即依据快照登记该精确 target；首次调整强度不得只更新本地播放器而遗漏输出 lease | Provider / 状态机 + fake BLE | ✅ | 同上 |
 | `signal.mode.selected-domain-mirrors-direct-controller-ui-changes` | selected target 的生产 Domain 已登记后，Controller 直接变更波形/强度也必须镜像到该 Domain 的 preset producer；不得只更新旧全局播放器或改写其他 Domain | Provider / selected Domain + fake BLE | ✅ | 同上 |
 | `signal.mode.initial-target-idle-does-not-overwrite-preset-intent` | target Registry 的初始 `idle` 快照若在用户预设意图之后异步送达，不得把刚获取 target Lease 的 `preset` 状态覆盖为 `off` | Provider / 状态机 + ready target fake | ✅ | 同上 |
 | `controller.mode.resonance-leaves-controller-defaults-and-intensities-off` | 当前为同步共鸣时进入控制器，两个频道仍显示各自默认选中波形，但摇摆、震动强度均为 0，不启动预设输出 | Provider / 状态机 | ✅ | 同上 |
@@ -229,7 +230,7 @@
 |---|---|---|---|---|
 | `core.bluetooth.discovery.advertisement.filters-by-profile-name` | discovery 必须以注册 Profile 的广告阶段名称规则筛选原始广播；scanner 自身不应认识任何产品名称或型号 | Core service + fake scanner + fake Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
 | `core.bluetooth.discovery.advertisement.retains-without-service-uuids` | 广播未携带 Service UUID 时，只要名称及其他广告证据命中 Profile，仍必须保留候选；GATT 必需服务只能在连接后校验 | Core service + fake scanner + Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
-| `core.bluetooth.discovery.advertisement.mio-empty-broadcast-retains-candidate` | 使用运行时 Profile catalog 和 fake scanner 时，空名称且无服务 UUID 的广播仍保留为待连接确认的 MIO 候选 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
+| `core.bluetooth.discovery.advertisement.mio-empty-name-is-not-a-candidate` | MIO 的厂商数据和广播 Service UUID 可以缺失，但广播名称必须精确为 `OMAO-MIO`；空名称不得进入候选列表 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
 | `core.bluetooth.discovery.advertisement.omao-one-exact-name-filtering-keeps-unconstrained-facts` | discovery 对 OMAO-ONE 必须排除后缀名称和空名称；精确名称即使带无关厂商数据、且广播缺少服务 UUID，仍作为候选保留完整广告事实 | Core service + fake scanner + Profile resolver | ✅ | 同上 |
 | `core.bluetooth.discovery.advertisement.enforces-required-manufacturer-evidence` | Profile 明确要求厂商 ID 或厂商数据前缀时，缺失或不匹配的广播不得成为该 Profile 候选；未声明该约束的 OMAO One 不得被厂商数据缺失排除 | Core service + fake scanner + Profile resolver | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |
 | `core.bluetooth.discovery.devices.deduplicates-and-updates-observation` | 同一 `deviceId` 多次广播时列表只能保留一个设备，并更新其最新 RSSI、名称与完整广告事实 | Core service + fake scanner | ✅ | `test/core/bluetooth/ble_device_discovery_service_test.dart` |

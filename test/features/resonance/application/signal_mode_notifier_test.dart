@@ -203,6 +203,34 @@ void main() {
   );
 
   test(
+    'signal.mode.initial-ready-store-registers-target-before-first-input',
+    () async {
+      await harness.dispose();
+      harness = _SignalModeHarness(activateSessionOutput: false);
+
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      final registry = harness.container.read(
+        deviceSignalControlRegistryProvider,
+      );
+
+      // The Store was already ready when SignalModeNotifier was constructed;
+      // no later connection event is available to trigger registration.
+      expect(registry.stateOf(target), isNotNull);
+
+      harness.container
+          .read(sessionLifecycleProvider)
+          .beginSession('test-user');
+      harness.mode.activateSessionOutput();
+      await harness.mode.setMode(SignalMode.preset);
+
+      expect(registry.stateOf(target)!.status, DeviceControlStatus.granted);
+    },
+  );
+
+  test(
     'signal.mode.selected-domain-mirrors-direct-controller-ui-changes',
     () async {
       const target = DeviceSignalControlTarget(

@@ -75,6 +75,7 @@ class AppDatabase extends _$AppDatabase {
         // Pre-release v15 development databases can lack the scope columns.
         await _ensureControllerConfigurationScopeColumns();
         if (await _tableExists('device_bindings')) {
+          await _normalizeDeviceBindingLogicalIdentities();
           await _ensureDeviceBindingLogicalDeviceUniqueIndex();
         }
       },
@@ -395,6 +396,33 @@ class AppDatabase extends _$AppDatabase {
         'ON device_bindings(logical_device_id) '
         'WHERE logical_device_id IS NOT NULL',
       );
+
+  /// Repairs malformed pre-release v15 data before creating the partial
+  /// logical-identity unique index in [beforeOpen]. The normal v14 → v15
+  /// migration already performs this cleanup, but a database stamped v15
+  /// before that migration would otherwise fail to open permanently.
+  Future<void> _normalizeDeviceBindingLogicalIdentities() async {
+    await customStatement('''
+      UPDATE device_bindings
+      SET logical_device_id = NULL, identity_status = 'legacy'
+      WHERE id IN (
+        SELECT older.id
+        FROM device_bindings AS older
+        JOIN device_bindings AS newer
+          ON newer.logical_device_id = older.logical_device_id
+         AND newer.logical_device_id IS NOT NULL
+         AND (
+           newer.bound_at > older.bound_at OR
+           (newer.bound_at = older.bound_at AND newer.id > older.id)
+         )
+      )
+    ''');
+    await customStatement('''
+      UPDATE device_bindings
+      SET logical_device_id = NULL, identity_status = 'legacy'
+      WHERE logical_device_id IS NULL OR trim(logical_device_id) = ''
+    ''');
+  }
 
   Future<void> _migrateControllerIdentityToV15(Migrator migrator) async {
     final waveformRows = await _readControllerTableIfPresent('waveforms');
