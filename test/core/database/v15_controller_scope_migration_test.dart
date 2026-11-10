@@ -9,6 +9,202 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
+  test('device.storage.scope.dao.isolates-waveforms-and-favorite-slots', () async {
+    configureSqliteForTests();
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final database =
+        resources.own(TestDatabase(), (database) => database.close()).db;
+
+    await database.customStatement('''
+      INSERT INTO waveforms (
+        configuration_scope, waveform_key, name, channel, kind, is_built_in
+      ) VALUES ('omao_one', 'custom:shared', 'ONE', 'vibration', 'custom', 0)
+    ''');
+    await database.customStatement('''
+      INSERT INTO waveforms (
+        configuration_scope, waveform_key, name, channel, kind, is_built_in
+      ) VALUES ('omao_mio', 'custom:shared', 'MIO', 'vibration', 'custom', 0)
+    ''');
+    final waveforms =
+        await database
+            .customSelect(
+              "SELECT id, configuration_scope FROM waveforms WHERE waveform_key = 'custom:shared' ORDER BY id",
+            )
+            .get();
+    expect(waveforms, hasLength(2));
+    await database.customStatement(
+      "INSERT INTO favorite_slots (configuration_scope, channel, page, slot_index, waveform_id) VALUES ('omao_one', 'vibration', 0, 0, ?)",
+      [waveforms.first.read<int>('id')],
+    );
+    await database.customStatement(
+      "INSERT INTO favorite_slots (configuration_scope, channel, page, slot_index, waveform_id) VALUES ('omao_mio', 'vibration', 0, 0, ?)",
+      [waveforms.last.read<int>('id')],
+    );
+    await database.customStatement(
+      "INSERT INTO waveform_config_sync_states (configuration_scope, channel) VALUES ('omao_one', 'vibration')",
+    );
+    await database.customStatement(
+      "INSERT INTO waveform_config_sync_states (configuration_scope, channel) VALUES ('omao_mio', 'vibration')",
+    );
+    await database.customStatement(
+      "INSERT INTO official_catalog_state (id, configuration_scope, source) VALUES (1, 'omao_one', 'one')",
+    );
+    await database.customStatement(
+      "INSERT INTO official_catalog_state (id, configuration_scope, source) VALUES (1, 'omao_mio', 'mio')",
+    );
+
+    expect(await database.select(database.favoriteSlots).get(), hasLength(2));
+    expect(
+      await database.select(database.waveformConfigSyncStates).get(),
+      hasLength(2),
+    );
+    expect(
+      await database.select(database.officialCatalogState).get(),
+      hasLength(2),
+    );
+  });
+
+  test('device.storage.scope.migration.rebuilds-composite-constraints', () async {
+    configureSqliteForTests();
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final directory = await resources.temporaryDirectory('omao-v14-scope-');
+    final file = File('${directory.path}/app.db');
+    final legacy = sqlite3.open(file.path);
+    try {
+      legacy.execute('PRAGMA foreign_keys = OFF');
+      legacy.execute('PRAGMA user_version = 14');
+      legacy.execute('''
+        CREATE TABLE waveforms (
+          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+          waveform_key TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          duration_ms INTEGER NOT NULL DEFAULT 8000,
+          signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+          signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+          kind TEXT NOT NULL DEFAULT 'official',
+          official_key TEXT NULL,
+          content_revision INTEGER NULL,
+          is_built_in INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL DEFAULT 1,
+          updated_at INTEGER NOT NULL DEFAULT 1
+        )
+      ''');
+      legacy.execute('''
+        CREATE TABLE waveform_keyframes (
+          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+          waveform_id INTEGER NOT NULL,
+          time_ms INTEGER NOT NULL,
+          value INTEGER NOT NULL
+        )
+      ''');
+      legacy.execute('''
+        CREATE TABLE favorite_slots (
+          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+          channel TEXT NOT NULL,
+          page INTEGER NOT NULL,
+          slot_index INTEGER NOT NULL,
+          waveform_id INTEGER NOT NULL,
+          UNIQUE(channel, page, slot_index),
+          UNIQUE(waveform_id)
+        )
+      ''');
+      legacy.execute('''
+        CREATE TABLE waveform_config_sync_states (
+          channel TEXT NOT NULL PRIMARY KEY,
+          last_seen_remote_hash TEXT NULL,
+          last_successful_check_at INTEGER NULL,
+          pending_remote_hash TEXT NULL,
+          pending_remote_snapshot TEXT NULL,
+          pending_remote_fetched_at INTEGER NULL,
+          pending_needs_reconciliation INTEGER NOT NULL DEFAULT 0,
+          last_sync_error TEXT NULL,
+          local_revision INTEGER NOT NULL DEFAULT 0,
+          pending_local_upload_snapshot TEXT NULL,
+          pending_local_upload_hash TEXT NULL,
+          pending_local_upload_revision INTEGER NULL
+        )
+      ''');
+      legacy.execute('''
+        INSERT INTO waveforms (
+          id, waveform_key, name, channel, kind, official_key,
+          content_revision, is_built_in
+        ) VALUES (10, 'custom:legacy', 'Legacy', 'swing',
+          'custom', NULL, NULL, 0)
+      ''');
+      legacy.execute(
+        'INSERT INTO waveform_keyframes (waveform_id, time_ms, value) VALUES (10, 0, 50)',
+      );
+      legacy.execute(
+        "INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) VALUES ('swing', 0, 0, 10)",
+      );
+      legacy.execute(
+        "INSERT INTO waveform_config_sync_states (channel, pending_local_upload_snapshot, pending_local_upload_hash) VALUES ('swing', 'pending', 'hash')",
+      );
+    } finally {
+      legacy.dispose();
+    }
+
+    final database = AppDatabase(NativeDatabase(file));
+    addTearDown(database.close);
+    await database.customSelect('SELECT 1').get();
+
+    expect(
+      (await database.select(database.waveforms).get()).every(
+        (row) => row.configurationScope == 'omao_one',
+      ),
+      isTrue,
+    );
+    expect(
+      (await database.select(database.favoriteSlots).get())
+          .single
+          .configurationScope,
+      'omao_one',
+    );
+    expect(
+      (await database.select(database.waveformConfigSyncStates).get())
+          .single
+          .configurationScope,
+      'omao_one',
+    );
+    final syncColumns =
+        await database
+            .customSelect('PRAGMA table_info(waveform_config_sync_states)')
+            .get();
+    expect(
+      syncColumns
+          .singleWhere(
+            (column) => column.read<String>('name') == 'configuration_scope',
+          )
+          .read<int>('pk'),
+      1,
+    );
+    expect(
+      syncColumns
+          .singleWhere((column) => column.read<String>('name') == 'channel')
+          .read<int>('pk'),
+      2,
+    );
+    final catalogColumns =
+        await database
+            .customSelect('PRAGMA table_info(official_catalog_state)')
+            .get();
+    expect(
+      catalogColumns
+          .singleWhere(
+            (column) => column.read<String>('name') == 'configuration_scope',
+          )
+          .read<int>('pk'),
+      1,
+    );
+    expect(
+      await database.customSelect('PRAGMA foreign_key_check').get(),
+      isEmpty,
+    );
+  });
+
   test('controller.config.prerelease-v15.assigns-legacy-data-to-one', () async {
     configureSqliteForTests();
     final resources = TestResources();
@@ -32,14 +228,82 @@ void main() {
     await initial.close();
     final legacy = sqlite3.open(file.path);
     try {
+      legacy.execute('PRAGMA foreign_keys = OFF');
       for (final table in [
-        'waveforms',
         'favorite_slots',
+        'waveform_keyframes',
+        'waveforms',
         'waveform_config_sync_states',
         'official_catalog_state',
       ]) {
-        legacy.execute('ALTER TABLE $table DROP COLUMN configuration_scope');
+        legacy.execute('DROP TABLE $table');
       }
+      legacy.execute('''
+        CREATE TABLE waveforms (
+          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+          waveform_key TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          duration_ms INTEGER NOT NULL DEFAULT 8000,
+          signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+          signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+          kind TEXT NOT NULL DEFAULT 'official',
+          official_key TEXT NULL,
+          content_revision INTEGER NULL,
+          is_built_in INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL DEFAULT 1,
+          updated_at INTEGER NOT NULL DEFAULT 1
+        )
+      ''');
+      legacy.execute('''
+        CREATE TABLE favorite_slots (
+          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+          channel TEXT NOT NULL,
+          page INTEGER NOT NULL,
+          slot_index INTEGER NOT NULL,
+          waveform_id INTEGER NOT NULL,
+          UNIQUE(channel, page, slot_index),
+          UNIQUE(waveform_id)
+        )
+      ''');
+      legacy.execute('''
+        CREATE TABLE waveform_config_sync_states (
+          channel TEXT NOT NULL PRIMARY KEY,
+          last_seen_remote_hash TEXT NULL,
+          last_successful_check_at INTEGER NULL,
+          pending_remote_hash TEXT NULL,
+          pending_local_upload_snapshot TEXT NULL,
+          pending_local_upload_hash TEXT NULL,
+          pending_remote_fetched_at INTEGER NULL,
+          pending_needs_reconciliation INTEGER NOT NULL DEFAULT 0,
+          last_sync_error TEXT NULL,
+          local_revision INTEGER NOT NULL DEFAULT 0,
+          pending_local_upload_revision INTEGER NULL
+        )
+      ''');
+      legacy.execute('''
+        CREATE TABLE official_catalog_state (
+          id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+          source TEXT NULL,
+          catalog_revision INTEGER NULL,
+          catalog_hash TEXT NULL,
+          last_successful_refresh_at INTEGER NULL,
+          last_error TEXT NULL
+        )
+      ''');
+      legacy.execute(
+        "INSERT INTO waveforms (id, waveform_key, name, channel, kind, is_built_in) VALUES (10, 'custom:test', 'Saved', 'swing', 'custom', 0)",
+      );
+      legacy.execute(
+        "INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) VALUES ('swing', 0, 0, 10)",
+      );
+      legacy.execute(
+        "INSERT INTO waveform_config_sync_states (channel, pending_local_upload_snapshot, pending_local_upload_hash) VALUES ('swing', 'pending', 'hash')",
+      );
+      legacy.execute(
+        "INSERT INTO official_catalog_state (id, source) VALUES (1, 'bundled')",
+      );
+      legacy.execute('PRAGMA user_version = 15');
     } finally {
       legacy.dispose();
     }
@@ -47,8 +311,10 @@ void main() {
     addTearDown(database.close);
     final waveform = (await database.select(database.waveforms).get()).single;
     final slot = (await database.select(database.favoriteSlots).get()).single;
-    final sync = (await database.select(database.waveformConfigSyncStates).get()).single;
-    final catalog = (await database.select(database.officialCatalogState).get()).single;
+    final sync =
+        (await database.select(database.waveformConfigSyncStates).get()).single;
+    final catalog =
+        (await database.select(database.officialCatalogState).get()).single;
     expect(waveform.configurationScope, 'omao_one');
     expect(waveform.waveformKey, 'custom:test');
     expect(slot.configurationScope, 'omao_one');

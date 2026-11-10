@@ -171,6 +171,7 @@ class AppDatabase extends _$AppDatabase {
           // before legacy rows have stable keys.
           if (from < 15) {
             await _migrateControllerIdentityToV15(m);
+            await _migrateWaveformConfigSyncStatesToV15(m);
             // This release's product-history table belongs to the same
             // v14 → v15 upgrade as the controller identity schema. v15 has
             // not shipped yet, so keeping them in one transaction avoids a
@@ -671,6 +672,46 @@ class AppDatabase extends _$AppDatabase {
     // Removing unmappable legacy built-ins can leave holes in a page. Keep
     // the existing v14 invariant: retained slots compact within their page.
     await _removeUnsupportedWaveformsAndNormalizeFavoriteSlots();
+  }
+
+  /// Rebuilds the sync-state table instead of merely adding the scope column.
+  /// SQLite cannot change its primary key in place. Every shipped source
+  /// database predates MIO, so retained rows are deterministically ONE data.
+  Future<void> _migrateWaveformConfigSyncStatesToV15(Migrator migrator) async {
+    final rows = await _readControllerTableIfPresent(
+      'waveform_config_sync_states',
+    );
+    await customStatement('DROP TABLE IF EXISTS waveform_config_sync_states');
+    await migrator.createTable(waveformConfigSyncStates);
+    for (final row in rows) {
+      final channel = row['channel'];
+      if (channel is! String || channel.trim().isEmpty) continue;
+      await customStatement(
+        'INSERT INTO waveform_config_sync_states '
+        '(configuration_scope, channel, last_seen_remote_hash, '
+        'last_successful_check_at, pending_remote_hash, '
+        'pending_remote_snapshot, pending_remote_fetched_at, '
+        'pending_needs_reconciliation, last_sync_error, local_revision, '
+        'pending_local_upload_snapshot, pending_local_upload_hash, '
+        'pending_local_upload_revision) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          'omao_one',
+          channel,
+          row['last_seen_remote_hash'],
+          row['last_successful_check_at'],
+          row['pending_remote_hash'],
+          row['pending_remote_snapshot'],
+          row['pending_remote_fetched_at'],
+          _intOrDefault(row['pending_needs_reconciliation'], 0),
+          row['last_sync_error'],
+          _intOrDefault(row['local_revision'], 0),
+          row['pending_local_upload_snapshot'],
+          row['pending_local_upload_hash'],
+          row['pending_local_upload_revision'],
+        ],
+      );
+    }
   }
 
   String _stringOrEmpty(Object? value) => value is String ? value : '';
