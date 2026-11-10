@@ -7,7 +7,7 @@ void main() {
     test('maps-documented-services-and-characteristics', () {
       final profile = OmaoMioBleProfileConfiguration.profile;
 
-      expect(profile.id, 'omao.mio.single-motor.v5.3');
+      expect(profile.id, 'omao.single-motor.v1');
       expect(profile.modelName, 'OMAO-MIO');
       expect(
         profile.recoveryIdentityStrategy,

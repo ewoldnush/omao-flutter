@@ -62,7 +62,7 @@ void main() {
 
       expect(profiles.map((profile) => profile.id), [
         'omao.dual-motor.legacy-v1',
-        'omao.mio.single-motor.v5.3',
+        'omao.single-motor.v1',
       ]);
       expect(() => profiles.add(profiles.first), throwsUnsupportedError);
     },

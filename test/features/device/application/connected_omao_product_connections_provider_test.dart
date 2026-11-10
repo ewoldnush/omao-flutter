@@ -19,16 +19,6 @@ void main() {
         ),
         _connection(logicalDeviceId: 'unknown', profileId: 'unknown.profile'),
         _connection(
-          logicalDeviceId: 'one-not-ready',
-          profileId: OmaoOneBleProfileConfiguration.profileId,
-          state: BleConnectionState.connecting,
-        ),
-        _connection(
-          logicalDeviceId: 'one-no-output',
-          profileId: OmaoOneBleProfileConfiguration.profileId,
-          isOutputAvailable: false,
-        ),
-        _connection(
           logicalDeviceId: 'one',
           profileId: OmaoOneBleProfileConfiguration.profileId,
         ),
@@ -40,6 +30,18 @@ void main() {
       ]);
       expect(result.map((item) => item.logicalDeviceId), ['one', 'mio']);
       expect(result.last.displayName, 'mio');
+    });
+
+    test('filters-ready-product-without-output', () {
+      final result = resolveConnectedOmaoProductConnections([
+        _connection(
+          logicalDeviceId: 'mio-no-output',
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+          isOutputAvailable: false,
+        ),
+      ]);
+
+      expect(result, isEmpty);
     });
 
     test('returns-empty-without-ready-products', () {
@@ -63,7 +65,7 @@ void main() {
       expect(result, isEmpty);
     });
 
-    test('deduplicates-stable-target', () {
+    test('blocks-conflicting-product', () {
       final result = resolveConnectedOmaoProductConnections([
         _connection(
           logicalDeviceId: 'z-old',
@@ -82,10 +84,7 @@ void main() {
         ),
       ]);
 
-      expect(result, hasLength(1));
-      expect(result.single.product, OmaoProductId.omaoOne);
-      expect(result.single.logicalDeviceId, 'a-new');
-      expect(result.single.connectionSessionId, 3);
+      expect(result, isEmpty);
     });
 
     test('removes-disconnected-product', () async {

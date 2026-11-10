@@ -37,10 +37,10 @@ final managedBleConnectionsProvider =
 /// The supported OMAO products that are ready for runtime output right now.
 ///
 /// Results are ordered by [OmaoProductId.values] and contain at most one
-/// connection per product. If an unexpected duplicate connection for the same
-/// product exists, the newest session wins; the logical ID is a deterministic
-/// tie breaker. Product history, recent connection time and display name never
-/// participate in this decision.
+/// connection per product. An unexpected duplicate connection for the same
+/// product blocks that product completely, matching [DeviceConnectionStore]'s
+/// conflict policy. Product history, recent connection time and display name
+/// never select a winner from a malformed snapshot.
 final connectedOmaoProductConnectionsProvider =
     Provider<AsyncValue<List<ConnectedOmaoProductConnection>>>((ref) {
       return ref
@@ -50,42 +50,29 @@ final connectedOmaoProductConnectionsProvider =
 
 /// Projects Registry snapshots into the runtime product collection.
 ///
-/// Exposed as a pure function so filtering, Profile mapping, duplicate policy
+/// Exposed as a pure function so filtering, Profile mapping, conflict policy
 /// and ordering can be verified without a BLE transport.
 List<ConnectedOmaoProductConnection> resolveConnectedOmaoProductConnections(
   Iterable<BleManagedConnection> connections,
 ) {
-  final byProduct = <OmaoProductId, List<BleManagedConnection>>{};
+  final allByProduct = <OmaoProductId, List<BleManagedConnection>>{};
 
   for (final connection in connections) {
-    if (connection.state != BleConnectionState.ready ||
-        !connection.isOutputAvailable) {
-      continue;
-    }
     final product = BleProfileProductResolver.tryResolveProfileId(
       connection.connectionRecord.profileId,
     );
     if (product == null) continue;
-    (byProduct[product] ??= <BleManagedConnection>[]).add(connection);
+    (allByProduct[product] ??= <BleManagedConnection>[]).add(connection);
   }
 
   return List<ConnectedOmaoProductConnection>.unmodifiable([
     for (final product in OmaoProductId.values)
-      if (byProduct[product] case final matches?)
-        ConnectedOmaoProductConnection(
-          product: product,
-          connection: _selectConnection(matches),
-        ),
+      if (allByProduct[product] case final matches? when matches.length == 1)
+        if (matches.single.state == BleConnectionState.ready &&
+            matches.single.isOutputAvailable)
+          ConnectedOmaoProductConnection(
+            product: product,
+            connection: matches.single,
+          ),
   ]);
-}
-
-BleManagedConnection _selectConnection(List<BleManagedConnection> matches) {
-  matches.sort((left, right) {
-    final sessionOrder = right.connectionSessionId.compareTo(
-      left.connectionSessionId,
-    );
-    if (sessionOrder != 0) return sessionOrder;
-    return left.logicalDeviceId.compareTo(right.logicalDeviceId);
-  });
-  return matches.first;
 }

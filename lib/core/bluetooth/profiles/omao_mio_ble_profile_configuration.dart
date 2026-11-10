@@ -9,7 +9,9 @@ import '../ble_device_profile.dart';
 class OmaoMioBleProfileConfiguration {
   OmaoMioBleProfileConfiguration._();
 
-  static const profileId = 'omao.mio.single-motor.v5.3';
+  /// Stable BLE protocol profile ID. Product ownership is resolved separately
+  /// from this protocol identity, so it intentionally does not contain MIO.
+  static const profileId = 'omao.single-motor.v1';
   static const modelNumber = 'SL261CLWWST';
   static const modelIdentityValue = <int>[
     0x53,

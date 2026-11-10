@@ -44,8 +44,17 @@ void main() {
       final values = service.discover(const BleScanRequest()).toList();
       await Future<void>.delayed(Duration.zero);
       source.add(_ad('empty', ''));
+<<<<<<< Updated upstream
       await source.close();
       expect(await values, isEmpty);
+=======
+      final result = (await values).single.single;
+      expect(result.device.id, 'empty');
+      expect(result.advertisement.serviceUuids, isEmpty);
+      expect(result.candidateProfiles.map((profile) => profile.id), [
+        'omao.single-motor.v1',
+      ]);
+>>>>>>> Stashed changes
     });
     test(
       'advertisement.omao-one-exact-name-filtering-keeps-unconstrained-facts',
