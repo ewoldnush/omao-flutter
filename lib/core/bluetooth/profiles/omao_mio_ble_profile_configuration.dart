@@ -9,9 +9,7 @@ import '../ble_device_profile.dart';
 class OmaoMioBleProfileConfiguration {
   OmaoMioBleProfileConfiguration._();
 
-  /// Stable BLE protocol profile ID. Product ownership is resolved separately
-  /// from this protocol identity, so it intentionally does not contain MIO.
-  static const profileId = 'omao.single-motor.v1';
+  static const profileId = 'omao.mio.single-motor.v5.3';
   static const modelNumber = 'SL261CLWWST';
   static const modelIdentityValue = <int>[
     0x53,
@@ -74,6 +72,7 @@ class OmaoMioBleProfileConfiguration {
         serviceUuid: batteryServiceUuid,
         characteristicUuid: '00002A19-0000-1000-8000-00805F9B34FB',
         access: const {BleGattAccess.read, BleGattAccess.notify},
+        required: true,
       ),
       BleCharacteristicRole.deviceName: BleCharacteristicDefinition(
         serviceUuid: gapServiceUuid,
@@ -103,7 +102,11 @@ class OmaoMioBleProfileConfiguration {
       BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
         serviceUuid: signalServiceUuid,
         characteristicUuid: '0000F320-0000-1000-8000-00805F9B34FB',
-        access: const {BleGattAccess.write},
+        access: const {
+          BleGattAccess.read,
+          BleGattAccess.write,
+          BleGattAccess.notify,
+        },
         required: true,
       ),
       BleCharacteristicRole.standbyTimeout: BleCharacteristicDefinition(
@@ -132,7 +135,6 @@ class OmaoMioBleProfileConfiguration {
       ),
     },
     matchRule: BleDeviceMatchRule(
-      deviceNames: const ['OMAO-MIO'],
       requiredServiceUuids: const <String>[
         deviceInformationServiceUuid,
         signalServiceUuid,

@@ -112,7 +112,6 @@ class BleDeviceProfileResolver {
     _profiles.where((profile) {
       final rule = profile.configuration.matchRule;
       if (rule.deviceNames.isNotEmpty &&
-          !(rule.allowEmptyAdvertisementName && input.name.trim().isEmpty) &&
           !rule.deviceNames.any((name) => input.name.trim() == name.trim())) {
         return false;
       }

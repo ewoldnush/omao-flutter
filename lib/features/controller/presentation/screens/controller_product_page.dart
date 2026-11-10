@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/bluetooth/ble_connection_registry.dart';
+import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -31,6 +32,7 @@ import '../../controller_assets.dart';
 import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/models/waveform.dart';
 import '../models/controller_product.dart';
+import '../models/controller_editor_route_context.dart';
 import '../widgets/android_overlay_permission_sheet.dart';
 import '../widgets/controller_background_control_card.dart';
 import '../widgets/controller_device_connect_item.dart';
@@ -613,7 +615,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
           onSettingsTap:
               () => context.pushNamed(
                 RouteNames.editWaveformsMain,
-                extra: WaveformChannel.swing,
+                extra: _editorRouteExtra(connectionFlow, WaveformChannel.swing),
               ),
         ),
         ControllerMotorWaveformCard(
@@ -649,7 +651,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
           onSettingsTap:
               () => context.pushNamed(
                 RouteNames.editWaveformsMain,
-                extra: WaveformChannel.vibration,
+                extra: _editorRouteExtra(connectionFlow, WaveformChannel.vibration),
               ),
         ),
       ],
@@ -1091,6 +1093,19 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     ref
         .read(signalModeNotifierProvider.notifier)
         .setPresetSwingIntensity(intensity);
+  }
+
+  Object _editorRouteExtra(
+    ControllerProductConnectionView connectionFlow,
+    WaveformChannel channel,
+  ) {
+    final deviceId = connectionFlow.productLogicalDeviceId;
+    if (deviceId == null) return channel;
+    return ControllerEditorRouteContext(
+      logicalDeviceId: deviceId,
+      scope: ConfigurationScope.omaoOne,
+      channel: channel,
+    );
   }
 
   void _setPresetVibrationIntensity(int intensity) {

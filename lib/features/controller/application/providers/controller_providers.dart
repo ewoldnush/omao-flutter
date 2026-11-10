@@ -815,7 +815,9 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
 
   void setSwingIntensity(int value) {
     if (!_currentTargetUsesOneConfiguration ||
-        value > 0 && !_currentTargetCanOutput) return;
+        value > 0 && !_currentTargetCanOutput) {
+      return;
+    }
     AppLogger().debug('ControllerStateNotifier: set swing intensity=$value');
     state = state.copyWith(swingIntensity: value);
     _updatePlayer();
@@ -823,7 +825,9 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
 
   void setVibrationIntensity(int value) {
     if (!_currentTargetUsesOneConfiguration ||
-        value > 0 && !_currentTargetCanOutput) return;
+        value > 0 && !_currentTargetCanOutput) {
+      return;
+    }
     AppLogger().debug(
       'ControllerStateNotifier: set vibration intensity=$value',
     );

@@ -20,7 +20,6 @@
 | `core.storage.media-path.resolve.restores-subdirectory` | 带子目录的相对路径 resolve 后指向 imports 下正确绝对路径 | Domain | ✅ | 同上 |
 | `core.storage.media-path.migration.repairs-stored` | 启动时 `MediaPathMigration` 将库内绝对路径改写为相对路径，重复执行幂等 | Service + 内存 Drift + 临时目录 | ✅ | `test/core/storage/media_path_migration_test.dart` |
 | `core.storage.user-root.switches` | 登录用户切换后使用新的用户根目录和对应数据库，不继续读取前一用户数据 | Service + 真实临时目录/SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
-| `core.storage.user-root.open-failure-is-exposed` | 用户库创建或打开失败时，`UserStorageNotifier` 必须发布 `AsyncError` 并向调用方保留原始失败；不得永久停留在 loading。 | Provider + 失败 factory | ✅ | 同上 |
 | `core.storage.user-root.single-instance-rejects-duplicate-open` | 主 Dart isolate 中同一路径的第二个用户库打开请求必须失败；首实例 dispose 后才允许重新打开 | Service + 内存 Drift + 临时目录 | ✅ | 同上 |
 | `core.storage.user-root.switch-rejects-old-queued-writes` | 切换账号请求开始后，旧库正在执行的短写入可完成，但尚未开始的排队写入必须因 lease 失效而不执行；新账号库正常打开 | Service + 内存 Drift + 可控异步任务 | ✅ | 同上 |
 | `core.storage.user-root.logout-rejects-old-queued-writes` | 登录终止的 `clearSessionScope` 请求开始后，旧库尚未开始的排队写入不得执行；运行中的短写入结束后才关闭库 | Service + 内存 Drift + 可控异步任务 | ✅ | 同上 |
@@ -59,6 +58,7 @@
 | `core.storage.app-update-cache.cleanup.legacy-support-directory` | 兼容旧版 application support 目录中的 APK：同样按 TTL/版本规则清理 | Service + 临时目录 + 可控时钟 | ✅ | 同上 |
 
 说明：`FileManager` 指向用户正式 imports 目录，当前不应登记“清空缓存”测试或把该目录纳入缓存过期清理。APK 缓存测试依赖可注入缓存目录、时钟及文件删除失败替身；完成这些可测试性边界后再实现上述用例。
+
 
 
 

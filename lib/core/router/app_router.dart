@@ -14,6 +14,8 @@ import '../../features/auth/presentation/screens/setup_password_screen.dart';
 import '../../features/auth/presentation/screens/startup_screen.dart';
 import '../../features/auth/presentation/screens/verification_code_screen.dart';
 import '../../features/controller/domain/models/waveform.dart';
+import '../../features/controller/presentation/models/controller_editor_route_context.dart';
+import '../../features/controller/presentation/widgets/controller_editor_context_gate.dart';
 import '../../features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import '../../features/controller/presentation/screens/floating_overlay_help_screen.dart';
 import '../../features/controller/presentation/screens/controller_entry_screen.dart';
@@ -191,6 +193,15 @@ GoRouter appRouter(Ref ref) {
         name: RouteNames.editWaveformsMain,
         builder: (context, state) {
           final extra = state.extra;
+          if (extra is ControllerEditorRouteContext) {
+            return ControllerEditorContextGate(
+              routeContext: extra,
+              child: EditWaveformsMainScreen(
+                initialChannel: extra.channel,
+                routeContext: extra,
+              ),
+            );
+          }
           final initialChannel =
               extra is WaveformChannel
                   ? extra
@@ -218,11 +229,25 @@ GoRouter appRouter(Ref ref) {
                     channelExtra as String? ?? 'swing',
                   );
           final existingWaveform = extra?['existingWaveform'] as Waveform?;
-          return NewWaveformScreen(
+          final editor = NewWaveformScreen(
             initialName: initialName,
             channel: channel,
             existingWaveform: existingWaveform,
           );
+          final deviceContext = extra?['deviceContext'];
+          if (deviceContext is ControllerEditorRouteContext) {
+            if (deviceContext.channel != channel ||
+                existingWaveform != null && existingWaveform.channel != channel) {
+              return const Scaffold(
+                body: Center(child: Text('设备配置暂不可用，请重新连接设备')),
+              );
+            }
+            return ControllerEditorContextGate(
+              routeContext: deviceContext,
+              child: editor,
+            );
+          }
+          return editor;
         },
       ),
       // GoRoute(

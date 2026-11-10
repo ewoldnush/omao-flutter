@@ -296,13 +296,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       }
     });
 
-    // `ref.listen` only observes later Store changes. Controller can be
-    // opened after a recovery connection has already reached ready, in which
-    // case there is no subsequent Store event to select its output domain.
-    // Reconcile the snapshot once so the first strength input has a
-    // logical-device-scoped lease instead of updating only local UI state.
-    _ensureSelectedDeviceControlTarget();
-
     ref.onDispose(() {
       unawaited(_controlStateSubscription?.cancel());
       _controlStateSubscription = null;
@@ -352,22 +345,14 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// The synchronous part of [setMode] stops resonance before the preset timer
   /// can emit its first packet.
   bool activatePresetForUserInput() {
-    if (!_hasActiveSessionLease ||
-        state == SignalMode.story ||
-        !_ensureSelectedDeviceControlTarget()) {
-      return false;
-    }
+    if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     unawaited(setMode(SignalMode.preset));
     return true;
   }
 
   /// Called by the synchronous-resonance controls before a strength changes.
   bool activateResonanceForUserInput() {
-    if (!_hasActiveSessionLease ||
-        state == SignalMode.story ||
-        !_ensureSelectedDeviceControlTarget()) {
-      return false;
-    }
+    if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (state == SignalMode.resonance) {
       final playerState = ref.read(playerStateNotifierProvider);
       final SignalSyncService syncService =
@@ -530,24 +515,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
           ),
           intent: intent,
         );
-  }
-
-  /// Makes the selected ready Registry entry the exact output target.
-  ///
-  /// The Store listener normally performs this work. Calling it again at the
-  /// user-input boundary closes the race where the provider is created after
-  /// the connection snapshot was already published.
-  bool _ensureSelectedDeviceControlTarget() {
-    final selected = ref.read(activeSignalDeviceConnectionProvider);
-    if (selected == null || selected.connectionSessionId <= 0) {
-      _invalidateCurrentDeviceControlTarget();
-      return false;
-    }
-    _registerDeviceControlTarget();
-    final target = _controlTarget;
-    return target != null &&
-        target.logicalDeviceId == selected.logicalDeviceId &&
-        target.connectionSessionId == selected.connectionSessionId;
   }
 
   void _registerDeviceControlTarget() {

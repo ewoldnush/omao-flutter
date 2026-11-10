@@ -2462,7 +2462,7 @@ BleDeviceProfile.id（协议/GATT/编码器身份）        OmaoProductId（产�
 omao.dual-motor.legacy-v1                    ─┐
 未来的 OMAO-ONE Profile                       ─┼──► omaoOne  / omao_one
                                                │
-omao.single-motor.v1                           ─┤
+omao.mio.single-motor.v5.3                    ─┤
 未来的 OMAO-MIO Profile                       ─┴──► omaoMio  / omao_mio
 ```
 
@@ -4482,10 +4482,10 @@ controllerPresetCandidatesProvider
 等待 controllerCatalogInitializationProvider
        │
   ┌────┴────────────────────────────────────────┐
-  ▼                                             ▼
-初始化中 / 失败                               初始化成功
+  ▼                                               ▼
+初始化中 / 失败                                  初始化成功
 向播放器提供加载 / 失败状态                        │
-                                                 ▼
+                                                  ▼
                                waveformsProvider + favoriteSlotsProvider
                                       （已提交本地状态）
                                                   │

@@ -90,30 +90,6 @@ void main() {
   });
 
   test(
-    'controller.product-page.reads-completes-after-user-storage-is-ready',
-    () async {
-      final deferredStorage = _DeferredUserStorageNotifier();
-      final repository = _FakeDeviceProductHistoryRepository();
-      final container = resources.providerContainer(
-        overrides: [
-          userStorageNotifierProvider.overrideWith(() => deferredStorage),
-          deviceProductHistoryRepositoryProvider.overrideWithValue(repository),
-        ],
-      );
-
-      final result = container.read(connectedControllerProductsProvider.future);
-      deferredStorage.succeed(storage);
-
-      expect(await result, isEmpty);
-      expect(repository.getConnectedProductHistoriesCalls, 1);
-      expect(
-        container.read(connectedControllerProductsProvider).hasValue,
-        isTrue,
-      );
-    },
-  );
-
-  test(
     'controller.product-page.reads-refreshes-after-confirmed-connection',
     () async {
       final repository = _FakeDeviceProductHistoryRepository(

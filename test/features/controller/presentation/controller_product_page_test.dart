@@ -12,8 +12,8 @@ import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
@@ -42,7 +42,6 @@ import 'package:omao_app/features/controller/presentation/models/controller_prod
 import 'package:omao_app/features/controller/presentation/screens/controller_product_page.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
-import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
@@ -55,6 +54,46 @@ import '../../../support/fake_user_storage.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
+  testWidgets('controller.background.mio-target.blocks-overlay', (tester) async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final bridge = _RecordingBackgroundDeviceControlBridge();
+    final mio = _pickerConnection(
+      logicalDeviceId: 'mio',
+      displayName: 'MIO',
+      batteryLevel: 50,
+      profileId: OmaoMioBleProfileConfiguration.profileId,
+    );
+    late _MutableDeviceConnectionStore store;
+    final container = resources.providerContainer(overrides: [
+      deviceConnectionStoreProvider.overrideWith(() => store = _MutableDeviceConnectionStore(
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'mio': DeviceConnectionViewState.fromManagedConnection(mio)},
+          selectedLogicalDeviceId: 'mio',
+        ),
+      )),
+      backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
+      isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
+      controllerStateNotifierProvider.overrideWith(_IdleControllerStateNotifier.new),
+    ]);
+    container.read(sessionLifecycleProvider).beginSession('user');
+    final background = container.read(backgroundDeviceControlProvider.notifier);
+    background.activateSessionControl();
+    expect(await background.tryEnableSwitch(), isFalse);
+    expect(container.read(backgroundDeviceControlProvider).isSwitchOn, isFalse);
+
+    store.update(_readyDeviceConnectionStoreState());
+    expect(await background.tryEnableSwitch(), isTrue);
+    expect(container.read(backgroundDeviceControlProvider).isSwitchOn, isTrue);
+    store.update(DeviceConnectionStoreState(
+      devicesByLogicalDeviceId: {'mio': DeviceConnectionViewState.fromManagedConnection(mio)},
+      selectedLogicalDeviceId: 'mio',
+    ));
+    await tester.pump();
+    expect(container.read(backgroundDeviceControlProvider).isSwitchOn, isFalse);
+    expect(bridge.hideCalls, greaterThan(0));
+  });
+
   testWidgets(
     'controller.screen.internal-app-bar-keeps-background-fullscreen',
     (tester) async {
@@ -2875,6 +2914,11 @@ class _MutableDeviceConnectionStore extends DeviceConnectionStore {
   DeviceConnectionStoreState build() => _initialState;
 
   void update(DeviceConnectionStoreState next) => state = next;
+}
+
+class _IdleControllerStateNotifier extends ControllerStateNotifier {
+  @override
+  ControllerUiState build() => const ControllerUiState();
 }
 
 DeviceConnectionStoreState _readyDeviceConnectionStoreState() {

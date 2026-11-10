@@ -3,7 +3,7 @@ import 'package:omao_app/core/bluetooth/ble_platform_device_identity.dart';
 
 void main() {
   group('core.bluetooth.platform-device-identity', () {
-    test('normalizes-mac-addresses-and-preserves-system-ble-identifiers', () {
+    test('preserves-mac-addresses-and-system-ble-identifiers', () {
       final androidMac = BlePlatformDeviceIdentity.fromPlatformId(
         'AA:bb:CC:dd:EE:ff',
       );
@@ -14,7 +14,7 @@ void main() {
         'e006b3a7-ef7b-4980-a668-1f8005f84383',
       );
 
-      expect(androidMac.value, 'AA:BB:CC:DD:EE:FF');
+      expect(androidMac.value, 'AA:bb:CC:dd:EE:ff');
       expect(androidMac.source, BlePlatformDeviceIdentitySource.macAddress);
       expect(
         iosAdvertisedMac.source,

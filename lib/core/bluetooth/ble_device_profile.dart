@@ -346,7 +346,6 @@ class BleDeviceProfileConfig {
 class BleDeviceMatchRule {
   factory BleDeviceMatchRule({
     List<String> deviceNames = const [],
-    bool allowEmptyAdvertisementName = false,
     List<String> namePrefixes = const [],
     int? manufacturerId,
     List<int> manufacturerDataPrefix = const [],
@@ -369,7 +368,6 @@ class BleDeviceMatchRule {
     }
     return BleDeviceMatchRule._(
       deviceNames: List.unmodifiable(deviceNames),
-      allowEmptyAdvertisementName: allowEmptyAdvertisementName,
       namePrefixes: List.unmodifiable(namePrefixes),
       manufacturerId: manufacturerId,
       manufacturerDataPrefix: List.unmodifiable(manufacturerDataPrefix),
@@ -381,7 +379,6 @@ class BleDeviceMatchRule {
 
   const BleDeviceMatchRule._({
     required this.deviceNames,
-    required this.allowEmptyAdvertisementName,
     required this.namePrefixes,
     required this.manufacturerId,
     required this.manufacturerDataPrefix,
@@ -394,7 +391,6 @@ class BleDeviceMatchRule {
 
   /// Exact advertised names used by the new discovery flow.
   final List<String> deviceNames;
-  final bool allowEmptyAdvertisementName;
   final int? manufacturerId;
   final List<int> manufacturerDataPrefix;
 

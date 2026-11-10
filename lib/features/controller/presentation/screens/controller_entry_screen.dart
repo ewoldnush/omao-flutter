@@ -1,10 +1,6 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/logging/app_logger.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../application/providers/controller_product_providers.dart';
 import '../models/controller_product.dart';
@@ -45,36 +41,6 @@ class ControllerEntryScreen extends ConsumerStatefulWidget {
 
 class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
   _ControllerProductsSnapshot? _lastSuccessfulProducts;
-  ProviderSubscription<AsyncValue<List<ControllerProduct>>>?
-  _productsSubscription;
-
-  @override
-  void initState() {
-    super.initState();
-    _productsSubscription = ref.listenManual(
-      connectedControllerProductsProvider,
-      (_, next) {
-        if (!next.hasError) return;
-        final error = next.error!;
-        final stackTrace = next.stackTrace!;
-        AppLogger().error(
-          '[ControllerEntry] failed to load controller products',
-          error: error,
-          stackTrace: stackTrace,
-        );
-        if (kDebugMode) {
-          debugPrint('[ControllerEntry] $error');
-          debugPrintStack(stackTrace: stackTrace);
-        }
-      },
-    );
-  }
-
-  @override
-  void dispose() {
-    _productsSubscription?.close();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -100,40 +66,8 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       },
       error:
-          (error, __) => Scaffold(
-            body: Center(
-              child: Semantics(
-                identifier: 'controller.entry.load-failure',
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('控制器加载失败'),
-                    if (kDebugMode) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        '$error',
-                        key: const ValueKey('controller.entry.load-error'),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      key: const ValueKey('controller.entry.retry-load'),
-                      onPressed: () {
-                        unawaited(
-                          ref
-                              .read(userStorageNotifierProvider.notifier)
-                              .retryRestoreFromCache(),
-                        );
-                        ref.invalidate(connectedControllerProductsProvider);
-                      },
-                      child: const Text('重新加载'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          (_, __) =>
+              const Scaffold(body: Center(child: CircularProgressIndicator())),
     );
   }
 

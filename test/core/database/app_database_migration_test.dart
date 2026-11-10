@@ -181,8 +181,7 @@ void main() {
           AppDatabase(NativeDatabase(databaseFile)),
           (database) => database.close(),
         );
-        final binding =
-            (await database.userDao.getLegacyDeviceBindings()).single;
+        final binding = (await database.userDao.getLegacyDeviceBindings()).single;
 
         expect(binding.deviceId, 'legacy-platform-id');
         expect(binding.logicalDeviceId, isNull);
@@ -264,7 +263,7 @@ void main() {
             INSERT INTO device_bindings
               (device_id, serial_number, profile_id, device_name, bound_at, is_active)
             VALUES
-              ('platform-id', 'SN-9', 'omao.single-motor.v1', 'MIO', 1, 1)
+              ('platform-id', 'SN-9', 'omao.mio.single-motor.v5.3', 'MIO', 1, 1)
           ''');
         } finally {
           legacy.dispose();
@@ -275,11 +274,11 @@ void main() {
           (database) => database.close(),
         );
         final binding = await database.userDao.getDeviceBinding(
-          'omao.single-motor.v1:SN-9',
+          'omao.mio.single-motor.v5.3:SN-9',
         );
 
         expect(binding?.identityStatus, 'resolved');
-        expect(binding?.profileId, 'omao.single-motor.v1');
+        expect(binding?.profileId, 'omao.mio.single-motor.v5.3');
         expect(binding?.serialNumber, 'SN-9');
         expect(binding?.capabilityVersion, isNull);
       },
@@ -315,9 +314,9 @@ void main() {
               (device_id, logical_device_id, serial_number, profile_id,
                device_name, bound_at, is_active)
             VALUES
-               ('resolved-platform', 'omao.single-motor.v1:SN-9', 'SN-9',
-               'omao.single-motor.v1', 'Resolved MIO', 2, 1),
-              ('ambiguous-platform', NULL, 'SN-9', 'omao.single-motor.v1',
+              ('resolved-platform', 'omao.mio.single-motor.v5.3:SN-9', 'SN-9',
+               'omao.mio.single-motor.v5.3', 'Resolved MIO', 2, 1),
+              ('ambiguous-platform', NULL, 'SN-9', 'omao.mio.single-motor.v5.3',
                'Ambiguous MIO', 1, 1)
           ''');
         } finally {
@@ -329,7 +328,7 @@ void main() {
           (database) => database.close(),
         );
         final resolved = await database.userDao.getDeviceBinding(
-          'omao.single-motor.v1:SN-9',
+          'omao.mio.single-motor.v5.3:SN-9',
         );
         final legacyRows = await database.userDao.getLegacyDeviceBindings();
 

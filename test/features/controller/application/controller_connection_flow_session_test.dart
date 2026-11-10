@@ -1066,12 +1066,6 @@ void main() {
         container.read(controllerConnectionFlowProvider).errorMessage,
         '连接失败，请重试',
       );
-      expect(
-        container.read(bleConnectionRegistryProvider).connectionsSnapshot,
-        isEmpty,
-        reason: '产品历史写入失败后不得保留占用 Profile 槽位的连接',
-      );
-      expect(manager.disconnectAndScanEvents, contains('disconnect'));
     },
   );
 

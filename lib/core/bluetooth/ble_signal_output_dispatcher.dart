@@ -17,10 +17,10 @@ abstract interface class BleSignalOutputDispatcher {
   Future<bool> terminateSessionOutput();
   void start();
   void stop();
-  bool updateSignal(BleSignal signal);
-  bool updateDeviceSignal(DeviceSignal signal, {required SignalSource source});
+  void updateSignal(BleSignal signal);
+  void updateDeviceSignal(DeviceSignal signal, {required SignalSource source});
   bool isReadyFor(BleDeviceOutputTarget target);
-  bool updateDeviceSignalForTarget(
+  void updateDeviceSignalForTarget(
     BleDeviceOutputTarget target,
     DeviceSignal signal, {
     required SignalSource source,
@@ -46,6 +46,7 @@ class BleRouterSignalOutputDispatcher implements BleSignalOutputDispatcher {
   Set<BleDeviceOutputTarget> _targets;
   bool _sessionOutputEnabled = false;
   DeviceSignal? _lastSignal;
+  SignalSource? _lastSource;
 
   Set<BleDeviceOutputTarget> get targets => Set.unmodifiable(_targets);
 
@@ -61,16 +62,16 @@ class BleRouterSignalOutputDispatcher implements BleSignalOutputDispatcher {
       (target) =>
           _router.availabilityOf(target) == DeviceOutputAvailability.ready,
     );
-    final nextTargets =
+    _targets =
         _testFallbackTargets.isNotEmpty &&
-            (explicitTargets.isEmpty || !hasReadyExplicitTarget)
-        ? _testFallbackTargets
-        : explicitTargets;
-    if (_targets.length != nextTargets.length ||
-        !_targets.containsAll(nextTargets)) {
-      _lastSignal = null;
+                (explicitTargets.isEmpty || !hasReadyExplicitTarget)
+            ? _testFallbackTargets
+            : explicitTargets;
+    final signal = _lastSignal;
+    final source = _lastSource;
+    if (_sessionOutputEnabled && signal != null && source != null) {
+      _router.submitAll(_targets, source: source, signal: signal);
     }
-    _targets = nextTargets;
   }
 
   @override
@@ -109,11 +110,12 @@ class BleRouterSignalOutputDispatcher implements BleSignalOutputDispatcher {
   @override
   void stop() {
     _lastSignal = null;
+    _lastSource = null;
   }
 
   @override
-  bool updateSignal(BleSignal signal) {
-    return updateDeviceSignal(
+  void updateSignal(BleSignal signal) {
+    updateDeviceSignal(
       DeviceSignal(
         levels: <DeviceSignalOutput, int>{
           DeviceSignalOutput.swing: signal.swing,
@@ -127,23 +129,23 @@ class BleRouterSignalOutputDispatcher implements BleSignalOutputDispatcher {
   }
 
   @override
-  bool updateDeviceSignal(DeviceSignal signal, {required SignalSource source}) {
-    if (!_sessionOutputEnabled) return false;
-    final result = _router.submitAll(_targets, source: source, signal: signal);
-    if (result.hasAcceptedTarget) _lastSignal = signal;
-    return result.hasAcceptedTarget;
+  void updateDeviceSignal(DeviceSignal signal, {required SignalSource source}) {
+    if (!_sessionOutputEnabled) return;
+    _lastSignal = signal;
+    _lastSource = source;
+    _router.submitAll(_targets, source: source, signal: signal);
   }
 
   @override
-  bool updateDeviceSignalForTarget(
+  void updateDeviceSignalForTarget(
     BleDeviceOutputTarget target,
     DeviceSignal signal, {
     required SignalSource source,
   }) {
-    if (!_sessionOutputEnabled || !isReadyFor(target)) return false;
-    if (!_router.submit(target, source: source, signal: signal)) return false;
+    if (!_sessionOutputEnabled || !isReadyFor(target)) return;
     _lastSignal = signal;
-    return true;
+    _lastSource = source;
+    _router.submit(target, source: source, signal: signal);
   }
 
   @override
@@ -152,6 +154,7 @@ class BleRouterSignalOutputDispatcher implements BleSignalOutputDispatcher {
   ) async {
     if (!isReadyFor(target)) return true;
     _lastSignal = null;
+    _lastSource = null;
     return _router.stop(target);
   }
 

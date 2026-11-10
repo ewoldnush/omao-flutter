@@ -270,32 +270,17 @@ class UserStorageNotifier extends _$UserStorageNotifier {
 
   /// 尝试从 TokenStorage 恢复上次登录的用户。
   Future<void> _tryRestoreFromCache() async {
-    try {
-      final userId = await TokenStorage().getCurrentUserId();
-      AppLogger().info('[UserStorage] restore from cached account');
-      if (userId != null && userId.trim().isNotEmpty) {
-        await switchUser(userId.trim());
-      } else {
-        AppLogger().warning(
-          '[UserStorage] _tryRestoreFromCache: no cached userId, '
-          'storage stays in AsyncLoading',
-        );
-      }
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      AppLogger().error(
-        '[UserStorage] failed to restore cached account storage',
-        error: error,
-        stackTrace: stackTrace,
+    final userId = await TokenStorage().getCurrentUserId();
+    AppLogger().info('[UserStorage] restore from cached account');
+    if (userId != null && userId.trim().isNotEmpty) {
+      await switchUser(userId.trim());
+    } else {
+      AppLogger().warning(
+        '[UserStorage] _tryRestoreFromCache: no cached userId, '
+        'storage stays in AsyncLoading',
       );
     }
   }
-
-  /// Reopens the storage for the account currently persisted in TokenStorage.
-  ///
-  /// This is used by pages that can recover from a failed initial database
-  /// open without requiring an app restart.
-  Future<void> retryRestoreFromCache() => _tryRestoreFromCache();
 
   /// 切换到指定用户的存储空间。
   Future<void> switchUser(String userId, {bool force = false}) async {
@@ -310,39 +295,25 @@ class UserStorageNotifier extends _$UserStorageNotifier {
       current._invalidatePendingDatabaseWrites();
     }
 
-    try {
-      await _enqueueOperation(() async {
-        // 相同用户则跳过，避免重复 dispose/create
-        if (!force &&
-            _current != null &&
-            _current!.userId == normalizedUserId) {
-          AppLogger().info(
-            '[UserStorage] switchUser: current account unchanged',
-          );
-          return;
-        }
+    await _enqueueOperation(() async {
+      // 相同用户则跳过，避免重复 dispose/create
+      if (!force && _current != null && _current!.userId == normalizedUserId) {
+        AppLogger().info('[UserStorage] switchUser: current account unchanged');
+        return;
+      }
 
-        AppLogger().info('[UserStorage] switchUser: force=$force');
+      AppLogger().info('[UserStorage] switchUser: force=$force');
 
-        // 关闭旧数据库
-        await _current?.dispose();
+      // 关闭旧数据库
+      await _current?.dispose();
 
-        final service = await ref.read(userStorageFactoryProvider)(
-          normalizedUserId,
-        );
-        _current = service;
-        state = AsyncData(service);
-        _bumpEpoch('switchUser:$normalizedUserId:force=$force');
-      });
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      AppLogger().error(
-        '[UserStorage] failed to open user storage',
-        error: error,
-        stackTrace: stackTrace,
+      final service = await ref.read(userStorageFactoryProvider)(
+        normalizedUserId,
       );
-      rethrow;
-    }
+      _current = service;
+      state = AsyncData(service);
+      _bumpEpoch('switchUser:$normalizedUserId:force=$force');
+    });
   }
 
   /// 登出时清理。账号注销场景可额外删除当前用户的本地目录。

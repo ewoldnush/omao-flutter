@@ -7,7 +7,7 @@ void main() {
     test('maps-documented-services-and-characteristics', () {
       final profile = OmaoMioBleProfileConfiguration.profile;
 
-      expect(profile.id, 'omao.single-motor.v1');
+      expect(profile.id, 'omao.mio.single-motor.v5.3');
       expect(profile.modelName, 'OMAO-MIO');
       expect(
         profile.recoveryIdentityStrategy,
@@ -103,7 +103,10 @@ void main() {
             ?.supports(BleGattAccess.notify),
         isFalse,
       );
-      expect(profile.signalEndpoints.notifyCharacteristicUuid, isNull);
+      expect(
+        profile.signalEndpoints.notifyCharacteristicUuid,
+        '0000F320-0000-1000-8000-00805F9B34FB',
+      );
     });
 
     test('covers-complete-documented-gatt-contract', () {
@@ -179,7 +182,11 @@ void main() {
         BleCharacteristicRole.signalWrite: (
           serviceUuid: OmaoMioBleProfileConfiguration.signalServiceUuid,
           characteristicUuid: '0000F320-0000-1000-8000-00805F9B34FB',
-          access: {BleGattAccess.write},
+          access: {
+            BleGattAccess.read,
+            BleGattAccess.write,
+            BleGattAccess.notify,
+          },
         ),
         BleCharacteristicRole.standbyTimeout: (
           serviceUuid: OmaoMioBleProfileConfiguration.autoShutdownServiceUuid,

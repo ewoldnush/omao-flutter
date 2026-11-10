@@ -109,7 +109,8 @@ class BleDeviceOutputRouter {
       );
       return false;
     }
-    return domain.sender.updateDeviceSignal(signal);
+    domain.sender.updateDeviceSignal(signal);
+    return true;
   }
 
   /// Fans one already-arbitrated signal out to explicit current targets.

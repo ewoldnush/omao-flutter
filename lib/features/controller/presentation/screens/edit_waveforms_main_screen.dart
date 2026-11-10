@@ -27,16 +27,19 @@ import '../widgets/edit_waveforms_preset_panel.dart';
 import '../widgets/new_waveform_dialog.dart';
 import '../widgets/waveform_editor_page_background.dart';
 import '../controllers/favorite_slot_configuration_editor.dart';
+import '../models/controller_editor_route_context.dart';
 // import 'new_waveform_screen.dart';
 
 /// 配置常用波形页面，点击摇摆设置进入
 class EditWaveformsMainScreen extends ConsumerStatefulWidget {
   const EditWaveformsMainScreen({
     this.initialChannel = WaveformChannel.swing,
+    this.routeContext,
     super.key,
   });
 
   final WaveformChannel initialChannel;
+  final ControllerEditorRouteContext? routeContext;
 
   @override
   ConsumerState<EditWaveformsMainScreen> createState() =>
@@ -678,6 +681,8 @@ class _EditWaveformsMainScreenState
       extra: {
         'initialName': initialName,
         'channel': channel.name,
+        if (widget.routeContext != null)
+          'deviceContext': widget.routeContext!.forChannel(channel),
         if (existingWaveform != null) 'existingWaveform': existingWaveform,
       },
     );

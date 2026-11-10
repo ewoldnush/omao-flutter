@@ -97,9 +97,7 @@ class OmaoOneBleProfileConfiguration {
       BleCharacteristicRole.vibrationType: BleCharacteristicDefinition(
         serviceUuid: statusServiceUuid,
         characteristicUuid: '0000F221-0000-1000-8000-00805F9B34FB',
-        // Production OMAO-ONE hardware exposes F221 as readable but without
-        // a CCCD. Advertising it as notify makes Android reject subscription.
-        access: const {BleGattAccess.read},
+        access: const {BleGattAccess.read, BleGattAccess.notify},
       ),
       BleCharacteristicRole.signalWrite: BleCharacteristicDefinition(
         serviceUuid: signalServiceUuid,

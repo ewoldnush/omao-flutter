@@ -61,21 +61,17 @@ class AppDatabase extends _$AppDatabase {
     return MigrationStrategy(
       beforeOpen: (details) async {
         await customStatement('PRAGMA foreign_keys = ON');
-        // Some development builds stamped user databases as v15 before the
-        // product-history table was included. `onUpgrade` is skipped when the
-        // stored version is already 15, so repair this independent empty
-        // table on open instead of leaving ControllerEntryScreen unusable.
-        await _ensureControllerProductHistoryTable();
-        // The same prematurely-stamped builds may also have the pre-v15
-        // DeviceBindings shape. A connection becomes ready before the feature
-        // persists its binding, so a missing identity column used to surface
-        // as a generic connection failure and disconnect an otherwise healthy
-        // BLE link.
-        await _ensureV15DeviceBindingSchema();
         // Pre-release v15 development databases can lack the scope columns.
         await _ensureControllerConfigurationScopeColumns();
         if (await _tableExists('device_bindings')) {
-          await _normalizeDeviceBindingLogicalIdentities();
+          // Unreleased v15 development databases may predate this column.
+          // Production v14 databases receive it in the v15 migration below.
+          final columns = await _deviceBindingColumns();
+          if (!columns.containsKey('capability_version')) {
+            await customStatement(
+              'ALTER TABLE device_bindings ADD COLUMN capability_version INTEGER',
+            );
+          }
           await _ensureDeviceBindingLogicalDeviceUniqueIndex();
         }
       },
@@ -187,82 +183,6 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  Future<void> _ensureControllerProductHistoryTable() async {
-    if (await _tableExists('controller_product_histories')) return;
-    await customStatement('''
-      CREATE TABLE controller_product_histories (
-        product_code TEXT NOT NULL PRIMARY KEY
-          CHECK (product_code IN ('omao_one', 'omao_mio')),
-        first_connected_at INTEGER NOT NULL,
-        last_connected_at INTEGER NOT NULL,
-        last_device_id TEXT NULL,
-        last_device_name TEXT NULL
-      )
-    ''');
-  }
-
-  Future<void> _ensureV15DeviceBindingSchema() async {
-    if (!await _tableExists('device_bindings')) {
-      await customStatement('''
-        CREATE TABLE device_bindings (
-          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-          device_id TEXT NOT NULL,
-          logical_device_id TEXT NULL,
-          platform_device_id TEXT NULL,
-          serial_number TEXT NULL,
-          profile_id TEXT NULL,
-          capability_version INTEGER NULL,
-          identity_status TEXT NOT NULL DEFAULT 'legacy'
-            CHECK (identity_status IN ('resolved', 'legacy')),
-          write_token TEXT NULL,
-          device_name TEXT NOT NULL,
-          bound_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
-          is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
-        )
-      ''');
-      return;
-    }
-
-    final columns =
-        await customSelect('PRAGMA table_info(device_bindings)').get();
-    final names = columns.map((column) => column.read<String>('name')).toSet();
-    if (!names.contains('logical_device_id')) {
-      await customStatement(
-        'ALTER TABLE device_bindings ADD COLUMN logical_device_id TEXT NULL',
-      );
-    }
-    if (!names.contains('platform_device_id')) {
-      await customStatement(
-        'ALTER TABLE device_bindings ADD COLUMN platform_device_id TEXT NULL',
-      );
-    }
-    if (!names.contains('serial_number')) {
-      await customStatement(
-        'ALTER TABLE device_bindings ADD COLUMN serial_number TEXT NULL',
-      );
-    }
-    if (!names.contains('profile_id')) {
-      await customStatement(
-        'ALTER TABLE device_bindings ADD COLUMN profile_id TEXT NULL',
-      );
-    }
-    if (!names.contains('capability_version')) {
-      await customStatement(
-        'ALTER TABLE device_bindings ADD COLUMN capability_version INTEGER NULL',
-      );
-    }
-    if (!names.contains('identity_status')) {
-      await customStatement(
-        "ALTER TABLE device_bindings ADD COLUMN identity_status TEXT NOT NULL DEFAULT 'legacy'",
-      );
-    }
-    if (!names.contains('write_token')) {
-      await customStatement(
-        'ALTER TABLE device_bindings ADD COLUMN write_token TEXT NULL',
-      );
-    }
-  }
-
   /// Tags existing v14 configuration as ONE. Composite uniqueness and
   /// scoped queries are introduced separately before MIO storage is enabled.
   Future<void> _ensureControllerConfigurationScopeColumns() async {
@@ -274,9 +194,7 @@ class AppDatabase extends _$AppDatabase {
     ]) {
       if (!await _tableExists(table)) continue;
       final columns = await customSelect('PRAGMA table_info($table)').get();
-      if (columns.any(
-        (column) => column.read<String>('name') == 'configuration_scope',
-      )) {
+      if (columns.any((column) => column.read<String>('name') == 'configuration_scope')) {
         continue;
       }
       await customStatement(
@@ -391,38 +309,11 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> _ensureDeviceBindingLogicalDeviceUniqueIndex() =>
       customStatement(
-        'CREATE UNIQUE INDEX IF NOT EXISTS '
-        'device_bindings_logical_device_unique '
-        'ON device_bindings(logical_device_id) '
-        'WHERE logical_device_id IS NOT NULL',
+      'CREATE UNIQUE INDEX IF NOT EXISTS '
+      'device_bindings_logical_device_unique '
+      'ON device_bindings(logical_device_id) '
+      'WHERE logical_device_id IS NOT NULL',
       );
-
-  /// Repairs malformed pre-release v15 data before creating the partial
-  /// logical-identity unique index in [beforeOpen]. The normal v14 → v15
-  /// migration already performs this cleanup, but a database stamped v15
-  /// before that migration would otherwise fail to open permanently.
-  Future<void> _normalizeDeviceBindingLogicalIdentities() async {
-    await customStatement('''
-      UPDATE device_bindings
-      SET logical_device_id = NULL, identity_status = 'legacy'
-      WHERE id IN (
-        SELECT older.id
-        FROM device_bindings AS older
-        JOIN device_bindings AS newer
-          ON newer.logical_device_id = older.logical_device_id
-         AND newer.logical_device_id IS NOT NULL
-         AND (
-           newer.bound_at > older.bound_at OR
-           (newer.bound_at = older.bound_at AND newer.id > older.id)
-         )
-      )
-    ''');
-    await customStatement('''
-      UPDATE device_bindings
-      SET logical_device_id = NULL, identity_status = 'legacy'
-      WHERE logical_device_id IS NULL OR trim(logical_device_id) = ''
-    ''');
-  }
 
   Future<void> _migrateControllerIdentityToV15(Migrator migrator) async {
     final waveformRows = await _readControllerTableIfPresent('waveforms');
@@ -1179,7 +1070,7 @@ class AppDatabase extends _$AppDatabase {
     Migrator migrator,
     Map<String, QueryRow> columns,
     String name,
-    GeneratedColumn column,
+    GeneratedColumn<Object> column,
   ) async {
     if (columns[name] == null) {
       await migrator.addColumn(deviceBindings, column);

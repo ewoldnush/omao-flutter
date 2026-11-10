@@ -115,7 +115,7 @@ flutter run
 - 认证接口：登录/注册/验证码/密码重置 → `AuthRepositoryImpl`
 - 实名认证：`POST /userAccounts/realNameVerify` → `VerificationGuard`
 - 用户信息：`GET /auth/getCurrentUserInfo` → token 自动恢复登录态
-- Token 管理：`AuthInterceptor` 自动附加 `satoken` 请求头与 Cookie，401 触发会话退出流程
+- Token 管理：`AuthInterceptor` 自动附加 Bearer token，401 自动清除
 
 接口文档：[Apifox](https://app.apifox.com/project/7391709)
 
@@ -129,9 +129,6 @@ flutter run
 |------|------|
 | [AGENTS.md](docs/AGENTS.md) | Agent 项目指南：概述、架构分层、Riverpod 约定、代码风格、关键命令 |
 | [UI组件与无障碍约定.md](docs/UI组件与无障碍约定.md) | 自定义控件、Semantics、滑块、Toast 播报等 UI / 无障碍约定 |
-| [Resonance共鸣模块.md](docs/implementation/Resonance共鸣模块.md) | 共鸣模块的媒体库、导入导出、播放、字幕和蓝牙信号控制实现说明 |
-| [Network与Storage核心基础设施.md](docs/implementation/Network与Storage核心基础设施.md) | API、鉴权、会话心跳、用户隔离存储、媒体路径和数据库写入协调说明 |
-| [Auth认证模块.md](docs/implementation/Auth认证模块.md) | 登录注册、验证码/密码、实名校验、会话生命周期和安全退出实现说明 |
 
 
 后续技术说明（如架构决策、接口字段说明等）亦请维护在 `docs/` 目录，并与上表一并在此节更新索引。

@@ -3,12 +3,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/app_router.dart';
+import 'package:omao_app/core/router/route_names.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
+import 'package:omao_app/core/devices/models/device_channel.dart';
+import 'package:omao_app/features/controller/presentation/models/controller_editor_route_context.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 
 import '../../support/test_app_harness.dart';
 
 void main() {
+  testWidgets('controller.editor.mio-routes.block-unisolated-storage', (tester) async {
+    final harness = _RouterHarness(user: const User(id: '7', phone: '13800138000'));
+    await tester.pumpWidget(harness.widget);
+    const device = ControllerEditorRouteContext(
+      logicalDeviceId: 'mio',
+      scope: ConfigurationScope.omaoMio,
+      channel: WaveformChannel.vibration,
+    );
+    harness.router.goNamed(RouteNames.editWaveformsMain, extra: device);
+    await tester.pumpAndSettle();
+    expect(find.text('该设备配置功能尚未开放'), findsOneWidget);
+    harness.router.goNamed(RouteNames.newWaveform, extra: {
+      'channel': WaveformChannel.vibration,
+      'deviceContext': device,
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('该设备配置功能尚未开放'), findsOneWidget);
+    await harness.dispose(tester);
+  });
+
   testWidgets('core.router.unauthenticated.redirects-to-login', (tester) async {
     final harness = _RouterHarness(user: null);
     await tester.pumpWidget(harness.widget);

@@ -7,6 +7,7 @@ import '../../../../core/bluetooth/ble_connection_manager.dart'
     show bleConnectionRegistryProvider;
 import '../../../../core/bluetooth/ble_session_participant.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
+import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/background_device_control_bridge.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -161,6 +162,17 @@ class BackgroundDeviceControlNotifier
     });
 
     ref.listen(deviceConnectionStoreProvider, (previous, next) {
+      final previousDevice = previous?.selectedDevice;
+      final selected = next.selectedDevice;
+      if ((state.isSwitchOn || state.awaitingOverlayGrant) &&
+          selected != null &&
+          (selected.product != OmaoProductId.omaoOne ||
+              previousDevice != null &&
+                  (previousDevice.logicalDeviceId != selected.logicalDeviceId ||
+                      previousDevice.connectionSessionId != selected.connectionSessionId))) {
+        unawaited(disableSwitch());
+        return;
+      }
       if (!state.isSwitchOn) {
         return;
       }
@@ -174,7 +186,8 @@ class BackgroundDeviceControlNotifier
     final lease = _sessionLease;
     if (lease == null || !_isCurrentLease(lease)) return false;
     final selected = ref.read(deviceConnectionStoreProvider).selectedDevice;
-    if (selected == null || !selected.isOutputAvailable) {
+    if (selected == null || !selected.isOutputAvailable ||
+        selected.product != OmaoProductId.omaoOne) {
       return false;
     }
 
@@ -276,6 +289,17 @@ class BackgroundDeviceControlNotifier
 
   Future<bool> _activate(SessionLease lease) async {
     if (!_isCurrentLease(lease)) return false;
+    final target = ref.read(deviceConnectionStoreProvider).selectedDevice;
+    if (target == null || !target.isOutputAvailable ||
+        target.product != OmaoProductId.omaoOne) {
+      return false;
+    }
+    bool targetStillAvailable() {
+      final selected = ref.read(deviceConnectionStoreProvider).selectedDevice;
+      return _isCurrentLease(lease) && selected?.logicalDeviceId == target.logicalDeviceId &&
+          selected?.connectionSessionId == target.connectionSessionId &&
+          selected?.isOutputAvailable == true && selected?.product == OmaoProductId.omaoOne;
+    }
     final registration = ref
         .read(sessionTaskRegistryProvider)
         .register(lease, label: 'background-overlay-activation');
@@ -291,17 +315,20 @@ class BackgroundDeviceControlNotifier
         state = state.copyWith(isSwitchOn: false, awaitingOverlayGrant: false);
         return false;
       }
-      if (!_isCurrentLease(lease)) {
+      if (!targetStillAvailable()) {
+        state = state.copyWith(isSwitchOn: false, awaitingOverlayGrant: false);
         await bridge.hideFloatingWindow();
         return false;
       }
       await _syncFloatingUi(lease: lease);
-      if (!_isCurrentLease(lease)) {
+      if (!targetStillAvailable()) {
+        state = state.copyWith(isSwitchOn: false, awaitingOverlayGrant: false);
         await bridge.hideFloatingWindow();
         return false;
       }
       await bridge.moveAppToBackground(sessionGeneration: lease.generation);
-      if (!_isCurrentLease(lease)) {
+      if (!targetStillAvailable()) {
+        state = state.copyWith(isSwitchOn: false, awaitingOverlayGrant: false);
         await bridge.hideFloatingWindow();
         return false;
       }

@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile.dart';
-import 'package:omao_app/core/bluetooth/ble_device_profile_catalog.dart';
 import 'package:omao_app/core/bluetooth/ble_device_profile_resolver.dart';
 import 'package:omao_app/core/bluetooth/ble_scanner.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
@@ -34,27 +33,6 @@ void main() {
       source.add(_ad('a', 'OMAO-ONE'));
       await source.close();
       expect((await values).single.single.candidateProfiles, hasLength(1));
-    });
-    test('advertisement.mio-empty-name-is-not-a-candidate', () async {
-      final source = _Source();
-      final service = BleDeviceDiscoveryService(
-        scanner: source,
-        resolver: BleDeviceProfileResolver(createSupportedBleDeviceProfiles()),
-      );
-      final values = service.discover(const BleScanRequest()).toList();
-      await Future<void>.delayed(Duration.zero);
-      source.add(_ad('empty', ''));
-<<<<<<< Updated upstream
-      await source.close();
-      expect(await values, isEmpty);
-=======
-      final result = (await values).single.single;
-      expect(result.device.id, 'empty');
-      expect(result.advertisement.serviceUuids, isEmpty);
-      expect(result.candidateProfiles.map((profile) => profile.id), [
-        'omao.single-motor.v1',
-      ]);
->>>>>>> Stashed changes
     });
     test(
       'advertisement.omao-one-exact-name-filtering-keeps-unconstrained-facts',

@@ -60,11 +60,9 @@ void main() {
 
       final profiles = container.read(bleDeviceProfilesProvider);
 
-      expect(profiles.map((profile) => profile.id), [
-        'omao.dual-motor.legacy-v1',
-        'omao.single-motor.v1',
-      ]);
-      expect(() => profiles.add(profiles.first), throwsUnsupportedError);
+      expect(profiles, hasLength(1));
+      expect(profiles.single.id, 'omao.dual-motor.legacy-v1');
+      expect(() => profiles.add(profiles.single), throwsUnsupportedError);
     },
   );
 
