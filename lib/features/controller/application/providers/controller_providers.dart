@@ -15,6 +15,7 @@ import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../data/bundled_official_catalog_source.dart';
+import '../../data/device_official_catalog_sources.dart';
 import '../../domain/models/device_binding.dart' as domain;
 import '../../domain/models/favorite_slot.dart' as domain;
 import '../../domain/models/waveform.dart';
@@ -36,6 +37,11 @@ import '../../domain/services/official_catalog_snapshot_validator.dart';
 import '../../domain/services/favorite_slot_preset_resolver.dart';
 import '../../../device/application/connection/device_connection_store.dart';
 part 'controller_providers.g.dart';
+
+/// Replace a product source here when its independent catalog is available.
+final deviceOfficialCatalogSourcesProvider = Provider<DeviceOfficialCatalogSources>(
+  (ref) => const DeviceOfficialCatalogSources(),
+);
 
 @riverpod
 ControllerRepository controllerRepository(Ref ref) {

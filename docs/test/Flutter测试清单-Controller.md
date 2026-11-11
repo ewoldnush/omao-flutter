@@ -510,6 +510,31 @@
 
 <br>
 
+##### MIO 官方模板投影 `MioInitialCatalog`
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.mio.catalog.uses-vibration-official-template` | 真实 bundled 目录投影为仅含 vibration 官方波形及对应默认槽位的不可变结果。 | Domain + bundled asset | ✅ | `test/features/controller/domain/services/mio_initial_catalog_test.dart` |
+| `controller.mio.catalog.rejects-custom-or-invalid-defaults` | 不允许将用户自定义波形或无效默认槽位作为 MIO 官方初始化模板。 | Domain | ✅ | 同上 |
+| `controller.mio.catalog.rejects-unsupported-capability` | 非 vibration 单通道能力不得用于生成 MIO 模板。 | Domain | ✅ | 同上 |
+| `controller.mio.catalog.accepts-independent-single-channel` | 只包含 vibration 的独立官方目录可生成 MIO 模板。 | Domain | ✅ | 同上 |
+| `controller.catalog.mio-loader.accepts-vibration-only` | 独立 MIO asset 只需提供 vibration 目录和默认槽位。 | Loader + fake AssetBundle | ✅ | `test/features/controller/data/bundled_official_catalog_loader_test.dart` |
+| `controller.catalog.mio-loader.ignores-invalid-swing-content` | 使用共享 asset 时，MIO 加载器忽略无关 swing 内容及默认槽位；ONE 加载器仍拒绝该无效目录。 | 同上 | ✅ | 同上 |
+| `controller.catalog.mio-source.accepts-independent-vibration` | 按设备替换 MIO 目录源后输出独立 revision、vibration 内容与作用域身份，ONE 目录不变。 | Source + bundled asset | ✅ | `test/features/controller/data/scoped_official_catalog_source_test.dart` |
+| `controller.catalog.mio-hash.ignores-one-swing-changes` | ONE swing 变更不改变 MIO 投影内容 hash。 | Source + bundled asset | ✅ | 同上 |
+| `controller.catalog.scope.rejects-mismatched-capability` | 配置作用域和支持通道不匹配时拒绝构建目录。 | Source | ✅ | 同上 |
+| `controller.catalog.mio-hash.tracks-content-and-defaults` | vibration 波形内容或默认槽位顺序变化会改变作用域 hash，返回默认槽位不可修改。 | Source + bundled asset | ✅ | 同上 |
+| `controller.catalog.mio-source.failure-preserves-one` | MIO 目录源失败时错误向上传播，ONE 目录源仍可独立读取。 | Source | ✅ | 同上 |
+| `controller.catalog.mio-source.rejects-invalid-defaults` | 默认槽位引用其他通道或不存在的 key 时拒绝形成 MIO 目录。 | Source + bundled asset | ✅ | 同上 |
+| `controller.catalog.mio-source.rejects-invalid-content` | vibration 波形内容非法时拒绝发布部分目录。 | 同上 | ✅ | 同上 |
+| `controller.catalog.mio-source.rejects-invalid-identity` | revision 或源 hash 非法时拒绝构建目录。 | 同上 | ✅ | 同上 |
+| `controller.catalog.identity.isolates-scopes` | 作用域目录身份分别保存，MIO 更新不影响 ONE，目录应用失败时事务回滚。 | Store + 内存 Drift | ✅ | `test/features/controller/data/scoped_official_catalog_identity_store_test.dart` |
+| `controller.catalog.identity.invalid-input.prevents-application` | 无效 hash、revision 或来源在执行目录写入前拒绝，数据库不产生身份。 | Store + 内存 Drift | ✅ | 同上 |
+| `controller.catalog.identity.expired-lease-rejects-write` | 用户库写入租约失效时，目录应用不执行，身份不落库。 | Store + 写入协调器 | ✅ | 同上 |
+| `controller.catalog.identity.failed-write.rolls-back-application` | 身份写入发生 SQLite 错误时，目录应用与身份更新整体回滚。 | Store + 内存 Drift + SQLite trigger | ✅ | 同上 |
+| `controller.catalog.identity.reopen-isolates-user-and-scope` | 用户文件数据库重开后保留本用户 MIO 身份，不串到其他用户或 ONE 作用域。 | Store + 用户存储 + 后台 SQLite | ✅ | 同上 |
+| `controller.catalog.identity.migrates-legacy-one` | 旧 ONE 目录身份在未发布 v15 库打开时保留，并标记为 legacy hash 方案；不创建 MIO 身份。 | Migration + 真实 SQLite | ✅ | 同上 |
+
 ##### 3.3.1.7 波形内容校验 `WaveformContentValidator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |

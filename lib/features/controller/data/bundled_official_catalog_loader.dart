@@ -12,16 +12,28 @@ import '../domain/services/official_catalog_authority_resolver.dart';
 /// Authority. Its output remains a candidate and is validated by the
 /// initialization flow before it can be applied.
 class BundledOfficialCatalogLoader {
-  const BundledOfficialCatalogLoader({AssetBundle? bundle}) : _bundle = bundle;
+  const BundledOfficialCatalogLoader({
+    AssetBundle? bundle,
+    this.catalogAssetPath = assetPath,
+    this.requiredChannels = const {
+      WaveformChannel.swing,
+      WaveformChannel.vibration,
+    },
+  }) : _bundle = bundle;
 
   static const assetPath =
       'assets/config/controller/official_waveform_catalog.v1.json';
   static const supportedSchemaVersion = 1;
 
   final AssetBundle? _bundle;
+  final String catalogAssetPath;
+  final Set<WaveformChannel> requiredChannels;
 
   Future<BundledOfficialCatalogSnapshot> load() async {
-    final raw = await (_bundle ?? rootBundle).loadString(assetPath);
+    if (requiredChannels.isEmpty) {
+      throw ArgumentError('At least one required channel is needed');
+    }
+    final raw = await (_bundle ?? rootBundle).loadString(catalogAssetPath);
     final decoded = jsonDecode(raw);
     if (decoded is! Map<String, Object?>) {
       throw const FormatException('Bundled catalog root must be an object.');
@@ -44,6 +56,13 @@ class BundledOfficialCatalogLoader {
       if (rawWaveform is! Map<String, Object?>) {
         throw const FormatException('waveforms entries must be objects.');
       }
+      final channelName = rawWaveform['channel'];
+      final channel = switch (channelName) {
+        'swing' => WaveformChannel.swing,
+        'vibration' => WaveformChannel.vibration,
+        _ => null,
+      };
+      if (channel != null && !requiredChannels.contains(channel)) continue;
       final waveform = _decodeWaveform(rawWaveform);
       final key = waveform.officialKey!;
       if (!keys.add(key)) {
@@ -57,7 +76,7 @@ class BundledOfficialCatalogLoader {
       'catalogRevision': catalogRevision,
       'waveforms': catalog.map(_canonicalWaveform).toList(growable: false),
       'defaultFavoriteSlots': {
-        for (final channel in WaveformChannel.values)
+        for (final channel in WaveformChannel.values.where(requiredChannels.contains))
           channel.name: defaultKeys[channel]!,
       },
     };
@@ -124,7 +143,7 @@ class BundledOfficialCatalogLoader {
       for (final waveform in catalog) waveform.officialKey!: waveform,
     };
     return {
-      for (final channel in WaveformChannel.values)
+      for (final channel in WaveformChannel.values.where(requiredChannels.contains))
         channel: _decodeChannelDefaults(raw, channel, byKey),
     };
   }

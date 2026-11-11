@@ -101,8 +101,15 @@ class OfficialCatalogSnapshotValidator {
   final WaveformCollectionValidator _collectionValidator;
 
   OfficialCatalogSnapshotValidationResult validate(
-    Iterable<Waveform> candidate,
-  ) {
+    Iterable<Waveform> candidate, {
+    Set<WaveformChannel> requiredChannels = const {
+      WaveformChannel.swing,
+      WaveformChannel.vibration,
+    },
+  }) {
+    if (requiredChannels.isEmpty) {
+      throw ArgumentError('At least one required channel is needed');
+    }
     final waveforms = List<Waveform>.unmodifiable(candidate);
     final issues = <OfficialCatalogSnapshotIssue>[];
     if (waveforms.isEmpty) {
@@ -187,7 +194,7 @@ class OfficialCatalogSnapshotValidator {
         );
       }
     }
-    for (final channel in WaveformChannel.values) {
+    for (final channel in requiredChannels) {
       if (!channels.contains(channel)) {
         issues.add(
           OfficialCatalogSnapshotIssue(

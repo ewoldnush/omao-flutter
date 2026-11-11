@@ -72,6 +72,18 @@ class OfficialCatalogState extends Table {
   List<String> get customConstraints => ['CHECK (id = 1)'];
 }
 
+/// Versioned catalog identity per device configuration scope.
+class ScopedOfficialCatalogStates extends Table {
+  TextColumn get configurationScope => text()();
+  TextColumn get source => text()();
+  IntColumn get catalogRevision => integer()();
+  TextColumn get catalogHash => text()();
+  TextColumn get hashScheme => text()();
+
+  @override
+  Set<Column> get primaryKey => {configurationScope};
+}
+
 class WaveformKeyframes extends Table {
   IntColumn get id => integer().autoIncrement()();
   IntColumn get waveformId => integer().references(Waveforms, #id)();

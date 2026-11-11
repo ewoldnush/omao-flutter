@@ -7,6 +7,36 @@ import 'package:omao_app/features/controller/data/generated/controller_official_
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
 void main() {
+  test('controller.catalog.mio-loader.accepts-vibration-only', () async {
+    final document = _baseDocument();
+    final waveforms = document['waveforms'] as List<Map<String, Object?>>;
+    waveforms.removeWhere((waveform) => waveform['channel'] == 'swing');
+    final defaults = document['defaultFavoriteSlots'] as Map<String, Object?>;
+    defaults.remove('swing');
+    final bundle = _StringAssetBundle(jsonEncode(document));
+    final snapshot = await BundledOfficialCatalogLoader(
+      bundle: bundle,
+      catalogAssetPath: 'mio.json',
+      requiredChannels: const {WaveformChannel.vibration},
+    ).load();
+    expect(snapshot.catalog.every((w) => w.channel == WaveformChannel.vibration), isTrue);
+    expect(snapshot.defaultWaveformKeysByChannel[WaveformChannel.vibration], isNotEmpty);
+    expect(bundle.lastRequestedKey, 'mio.json');
+  });
+
+  test('controller.catalog.mio-loader.ignores-invalid-swing-content', () async {
+    final document = _baseDocument();
+    final waveforms = document['waveforms'] as List<Map<String, Object?>>;
+    waveforms.firstWhere((waveform) => waveform['channel'] == 'swing')['durationMs'] = 'invalid';
+    (document['defaultFavoriteSlots'] as Map<String, Object?>)['swing'] = ['missing'];
+    final bundle = _StringAssetBundle(jsonEncode(document));
+    final snapshot = await BundledOfficialCatalogLoader(
+      bundle: bundle,
+      requiredChannels: const {WaveformChannel.vibration},
+    ).load();
+    expect(snapshot.catalog.every((w) => w.channel == WaveformChannel.vibration), isTrue);
+    await expectLater(BundledOfficialCatalogLoader(bundle: bundle).load(), throwsFormatException);
+  });
   group('BundledOfficialCatalogLoader', () {
     testWidgets('loads the packaged catalog and its default layouts', (
       tester,
@@ -130,9 +160,11 @@ class _StringAssetBundle extends CachingAssetBundle {
   _StringAssetBundle(this._contents);
 
   final String _contents;
+  String? lastRequestedKey;
 
   @override
   Future<ByteData> load(String key) async {
+    lastRequestedKey = key;
     final bytes = Uint8List.fromList(utf8.encode(_contents));
     return ByteData.sublistView(bytes);
   }

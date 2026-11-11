@@ -20,6 +20,7 @@ class WaveformWithKeyframes {
     UsageLogs,
     WaveformConfigSyncStates,
     OfficialCatalogState,
+    ScopedOfficialCatalogStates,
   ],
 )
 class ControllerDao extends DatabaseAccessor<AppDatabase>
@@ -365,11 +366,23 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     await delete(waveforms).go();
     await delete(waveformConfigSyncStates).go();
     await delete(officialCatalogState).go();
+    await (delete(scopedOfficialCatalogStates)
+      ..where((state) => state.configurationScope.equals('omao_one'))).go();
   }
 
   Future<OfficialCatalogStateData?> getOfficialCatalogState() =>
       (select(officialCatalogState)
         ..where((state) => state.id.equals(1))).getSingleOrNull();
+
+  Future<ScopedOfficialCatalogState?> getScopedOfficialCatalogState(
+    String configurationScope,
+  ) => (select(scopedOfficialCatalogStates)
+        ..where((state) => state.configurationScope.equals(configurationScope)))
+      .getSingleOrNull();
+
+  Future<void> upsertScopedOfficialCatalogState(
+    ScopedOfficialCatalogStatesCompanion state,
+  ) => into(scopedOfficialCatalogStates).insertOnConflictUpdate(state);
 
   Future<bool> hasOfficialWaveforms() async {
     final row =
@@ -382,9 +395,30 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> upsertOfficialCatalogState(
     OfficialCatalogStateCompanion state,
-  ) => into(
-    officialCatalogState,
-  ).insertOnConflictUpdate(state.copyWith(id: const Value(1)));
+  ) => transaction(() async {
+    await into(officialCatalogState).insertOnConflictUpdate(
+      state.copyWith(id: const Value(1)),
+    );
+    final current = await getOfficialCatalogState();
+    final source = current?.source;
+    final revision = current?.catalogRevision;
+    final hash = current?.catalogHash;
+    if (source == null || source.trim().isEmpty || revision == null ||
+        revision <= 0 || hash == null || hash.trim().isEmpty) {
+      await (delete(scopedOfficialCatalogStates)
+        ..where((row) => row.configurationScope.equals('omao_one'))).go();
+      return;
+    }
+    await upsertScopedOfficialCatalogState(
+      ScopedOfficialCatalogStatesCompanion.insert(
+        configurationScope: 'omao_one',
+        source: source,
+        catalogRevision: revision,
+        catalogHash: hash,
+        hashScheme: 'legacy-v1',
+      ),
+    );
+  });
 
   Future<WaveformConfigSyncState?> getWaveformConfigSyncState(String channel) =>
       (select(waveformConfigSyncStates)

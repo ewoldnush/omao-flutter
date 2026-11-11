@@ -37,6 +37,7 @@ part 'app_database.g.dart';
     UsageLogs,
     WaveformConfigSyncStates,
     OfficialCatalogState,
+    ScopedOfficialCatalogStates,
     // Story
     StoryProgresses,
     StoryCheckpoints,
@@ -63,6 +64,7 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('PRAGMA foreign_keys = ON');
         // Pre-release v15 development databases can lack the scope columns.
         await _ensureControllerConfigurationScopeColumns();
+        await _ensureScopedOfficialCatalogState();
         if (await _tableExists('device_bindings')) {
           // Unreleased v15 development databases may predate this column.
           // Production v14 databases receive it in the v15 migration below.
@@ -178,9 +180,34 @@ class AppDatabase extends _$AppDatabase {
             await _migrateDeviceBindingsToV15(m);
           }
           await _ensureControllerConfigurationScopeColumns();
+          await _ensureScopedOfficialCatalogState();
         });
       },
     );
+  }
+
+  /// Preserve the old ONE identity with its original hash scheme. The new
+  /// scope-specific hash must not be compared to the old bundled hash.
+  Future<void> _ensureScopedOfficialCatalogState() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS scoped_official_catalog_states (
+        configuration_scope TEXT NOT NULL PRIMARY KEY,
+        source TEXT NOT NULL,
+        catalog_revision INTEGER NOT NULL,
+        catalog_hash TEXT NOT NULL,
+        hash_scheme TEXT NOT NULL
+      )
+    ''');
+    if (!await _tableExists('official_catalog_state')) return;
+    await customStatement('''
+      INSERT INTO scoped_official_catalog_states
+        (configuration_scope, source, catalog_revision, catalog_hash, hash_scheme)
+      SELECT 'omao_one', source, catalog_revision, catalog_hash, 'legacy-v1'
+      FROM official_catalog_state
+      WHERE id = 1 AND source IS NOT NULL AND trim(source) <> ''
+        AND catalog_revision > 0 AND catalog_hash IS NOT NULL AND trim(catalog_hash) <> ''
+      ON CONFLICT(configuration_scope) DO NOTHING
+    ''');
   }
 
   /// Tags existing v14 configuration as ONE. Composite uniqueness and
