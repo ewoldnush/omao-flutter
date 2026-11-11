@@ -6,6 +6,7 @@ import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/device_binding.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
+import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/usage_log.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/models/waveform_config_snapshot.dart';
@@ -31,17 +32,144 @@ void main() {
 
   tearDown(() => resources.dispose());
 
-  test('controller.config.mio-storage.rejects-unscoped-repository', () async {
-    expect(
-      () => ControllerRepositoryImpl(
+  test(
+    'controller.config.mio-storage.starts-with-isolated-configuration',
+    () async {
+      final mioRepository = ControllerRepositoryImpl(
         database.db.controllerDao,
         database.db.userDao,
         configurationScope: ConfigurationScope.omaoMio,
-      ),
-      throwsUnsupportedError,
+      );
+      expect(await repository.getAllWaveforms(), isEmpty);
+      expect(await repository.getAllFavoriteSlots(), isEmpty);
+      expect(await mioRepository.getAllWaveforms(), isEmpty);
+      expect(await mioRepository.getAllFavoriteSlots(), isEmpty);
+      expect(
+        await mioRepository.getWaveformsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+    },
+  );
+
+  test('controller.config.mio-remote-swing.rejects-without-write', () async {
+    final mioRepository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+      configurationScope: ConfigurationScope.omaoMio,
     );
-    expect(await repository.getAllWaveforms(), isEmpty);
-    expect(await repository.getAllFavoriteSlots(), isEmpty);
+    const snapshot = WaveformConfigSnapshot(
+      channel: WaveformChannel.swing,
+      slots: [],
+    );
+
+    final outcome = await mioRepository.applyLatestRemoteChannelConfig(
+      snapshot: snapshot,
+      expectedLocal: WaveformConfigLocalGuard(
+        channel: WaveformChannel.swing,
+        hash: snapshot.hash,
+        revision: 0,
+      ),
+    );
+
+    expect(outcome, WaveformConfigCloudApplyOutcome.invalid);
+    expect(await mioRepository.getAllWaveforms(), isEmpty);
+    expect(
+      await database.db.controllerDao.getWaveformConfigSyncState('swing'),
+      isNull,
+    );
+  });
+
+  test('controller.config.scope.isolates-writes-and-reset', () async {
+    final mioRepository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+      configurationScope: ConfigurationScope.omaoMio,
+    );
+    final oneId = await repository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: 'ONE vibration',
+        channel: WaveformChannel.vibration,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      ),
+    );
+    final mioId = await mioRepository.saveWaveform(
+      const Waveform(
+        id: 0,
+        name: 'MIO vibration',
+        channel: WaveformChannel.vibration,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+      ),
+    );
+
+    expect((await repository.getAllWaveforms()).map((item) => item.id), [
+      oneId,
+    ]);
+    expect((await mioRepository.getAllWaveforms()).map((item) => item.id), [
+      mioId,
+    ]);
+    await expectLater(mioRepository.deleteWaveform(oneId), throwsArgumentError);
+    expect(await repository.getWaveformById(oneId), isNotNull);
+
+    await mioRepository.resetWaveformConfigurationToOfficialDefaults();
+
+    expect(await repository.getWaveformById(oneId), isNotNull);
+    expect(
+      (await mioRepository.getAllWaveforms()).every(
+        (waveform) => waveform.channel == WaveformChannel.vibration,
+      ),
+      isTrue,
+    );
+  });
+
+  test('controller.config.mio-swing.rejects-local-write', () async {
+    final mioRepository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+      configurationScope: ConfigurationScope.omaoMio,
+    );
+
+    await expectLater(
+      mioRepository.saveWaveform(
+        const Waveform(
+          id: 0,
+          name: 'Unsupported swing',
+          channel: WaveformChannel.swing,
+          kind: WaveformKind.custom,
+          isBuiltIn: false,
+        ),
+      ),
+      throwsArgumentError,
+    );
+    expect(await mioRepository.getAllWaveforms(), isEmpty);
+  });
+
+  test('controller.config.mio-swing.rejects-catalog-write', () async {
+    final mioRepository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+      configurationScope: ConfigurationScope.omaoMio,
+    );
+
+    expect(
+      () => mioRepository.applyOfficialCatalogChanges([
+        OfficialWaveformChange.upsert(
+          const Waveform(
+            id: 0,
+            waveformKey: 'official:swing-test',
+            officialKey: 'official:swing-test',
+            name: 'Unsupported official swing',
+            channel: WaveformChannel.swing,
+            kind: WaveformKind.official,
+            isBuiltIn: true,
+          ),
+        ),
+      ]),
+      throwsArgumentError,
+    );
+    expect(await mioRepository.getAllWaveforms(), isEmpty);
   });
 
   test('device.binding.capability-version.persists-and-updates', () async {
@@ -55,9 +183,15 @@ void main() {
       identityStatus: DeviceBindingIdentityStatus.resolved,
     );
     await repository.saveDeviceBinding(binding);
-    expect((await repository.getDeviceBinding('one-logical'))?.capabilityVersion, 1);
+    expect(
+      (await repository.getDeviceBinding('one-logical'))?.capabilityVersion,
+      1,
+    );
     await repository.saveDeviceBinding(binding.copyWith(capabilityVersion: 2));
-    expect((await repository.getDeviceBinding('one-logical'))?.capabilityVersion, 2);
+    expect(
+      (await repository.getDeviceBinding('one-logical'))?.capabilityVersion,
+      2,
+    );
     expect(await repository.getAllDeviceBindings(), hasLength(1));
   });
 
@@ -109,89 +243,97 @@ void main() {
     expect((await repository.getAllDeviceBindings()), hasLength(2));
   });
 
-  test('controller.device-binding.write-token.protects-newer-binding', () async {
-    final first = await repository.saveDeviceBinding(
-      DeviceBinding(
-        deviceId: 'one-platform',
-        logicalDeviceId: 'one-logical',
-        profileId: OmaoOneBleProfileConfiguration.profileId,
-        deviceName: 'ONE',
-        boundAt: DateTime(2026, 1, 1),
-        identityStatus: DeviceBindingIdentityStatus.resolved,
-      ),
-    );
-    final second = await repository.saveDeviceBinding(
-      DeviceBinding(
-        deviceId: 'one-platform-new',
-        logicalDeviceId: 'one-logical',
-        profileId: OmaoOneBleProfileConfiguration.profileId,
-        deviceName: 'ONE newer session',
-        boundAt: DateTime(2026, 1, 2),
-        identityStatus: DeviceBindingIdentityStatus.resolved,
-      ),
-    );
+  test(
+    'controller.device-binding.write-token.protects-newer-binding',
+    () async {
+      final first = await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'one-platform',
+          logicalDeviceId: 'one-logical',
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          deviceName: 'ONE',
+          boundAt: DateTime(2026, 1, 1),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
+        ),
+      );
+      final second = await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'one-platform-new',
+          logicalDeviceId: 'one-logical',
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          deviceName: 'ONE newer session',
+          boundAt: DateTime(2026, 1, 2),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
+        ),
+      );
 
-    expect(
-      await repository.deleteBindingIfWriteTokenMatches(
-        first.logicalDeviceId,
-        first.writeToken,
-      ),
-      isFalse,
-    );
-    expect((await repository.getDeviceBinding('one-logical'))?.deviceName,
-        'ONE newer session');
-    expect(
-      await repository.deleteBindingIfWriteTokenMatches(
-        second.logicalDeviceId,
-        second.writeToken,
-      ),
-      isTrue,
-    );
-    expect(await repository.getDeviceBinding('one-logical'), isNull);
-  });
+      expect(
+        await repository.deleteBindingIfWriteTokenMatches(
+          first.logicalDeviceId,
+          first.writeToken,
+        ),
+        isFalse,
+      );
+      expect(
+        (await repository.getDeviceBinding('one-logical'))?.deviceName,
+        'ONE newer session',
+      );
+      expect(
+        await repository.deleteBindingIfWriteTokenMatches(
+          second.logicalDeviceId,
+          second.writeToken,
+        ),
+        isTrue,
+      );
+      expect(await repository.getDeviceBinding('one-logical'), isNull);
+    },
+  );
 
-  test('controller.device-binding.replace-product.keeps-other-product', () async {
-    await repository.saveDeviceBinding(
-      DeviceBinding(
-        deviceId: 'one-old-platform',
-        logicalDeviceId: 'one-old-logical',
-        profileId: OmaoOneBleProfileConfiguration.profileId,
-        deviceName: 'ONE old',
-        boundAt: DateTime(2026, 1, 1),
-        identityStatus: DeviceBindingIdentityStatus.resolved,
-      ),
-    );
-    await repository.saveDeviceBinding(
-      DeviceBinding(
-        deviceId: 'mio-platform',
-        logicalDeviceId: 'mio-logical',
-        profileId: OmaoMioBleProfileConfiguration.profileId,
-        deviceName: 'MIO',
-        boundAt: DateTime(2026, 1, 2),
-        identityStatus: DeviceBindingIdentityStatus.resolved,
-      ),
-    );
-    await repository.saveDeviceBinding(
-      DeviceBinding(
-        deviceId: 'one-new-platform',
-        logicalDeviceId: 'one-new-logical',
-        profileId: OmaoOneBleProfileConfiguration.profileId,
-        deviceName: 'ONE new',
-        boundAt: DateTime(2026, 1, 3),
-        identityStatus: DeviceBindingIdentityStatus.resolved,
-      ),
-    );
+  test(
+    'controller.device-binding.replace-product.keeps-other-product',
+    () async {
+      await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'one-old-platform',
+          logicalDeviceId: 'one-old-logical',
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          deviceName: 'ONE old',
+          boundAt: DateTime(2026, 1, 1),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
+        ),
+      );
+      await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'mio-platform',
+          logicalDeviceId: 'mio-logical',
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+          deviceName: 'MIO',
+          boundAt: DateTime(2026, 1, 2),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
+        ),
+      );
+      await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'one-new-platform',
+          logicalDeviceId: 'one-new-logical',
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          deviceName: 'ONE new',
+          boundAt: DateTime(2026, 1, 3),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
+        ),
+      );
 
-    expect(await repository.getDeviceBinding('one-old-logical'), isNull);
-    expect(
-      (await repository.getDeviceBinding('one-new-logical'))?.deviceName,
-      'ONE new',
-    );
-    expect(
-      (await repository.getDeviceBinding('mio-logical'))?.deviceName,
-      'MIO',
-    );
-  });
+      expect(await repository.getDeviceBinding('one-old-logical'), isNull);
+      expect(
+        (await repository.getDeviceBinding('one-new-logical'))?.deviceName,
+        'ONE new',
+      );
+      expect(
+        (await repository.getDeviceBinding('mio-logical'))?.deviceName,
+        'MIO',
+      );
+    },
+  );
 
   test('controller.device-binding.save.rejects-unresolved-identity', () async {
     await expectLater(
@@ -219,35 +361,38 @@ void main() {
     expect(await repository.getActiveDeviceBindings(), isEmpty);
   });
 
-  test('controller.device-binding.unknown-profile.keeps-independent-bindings', () async {
-    await repository.saveDeviceBinding(
-      DeviceBinding(
-        deviceId: 'unknown-a',
-        logicalDeviceId: 'unknown-logical-a',
-        profileId: 'future.unknown.profile',
-        deviceName: 'Unknown A',
-        boundAt: DateTime(2026, 1, 1),
-        identityStatus: DeviceBindingIdentityStatus.resolved,
-      ),
-    );
-    await repository.saveDeviceBinding(
-      DeviceBinding(
-        deviceId: 'unknown-b',
-        logicalDeviceId: 'unknown-logical-b',
-        profileId: 'future.unknown.profile',
-        deviceName: 'Unknown B',
-        boundAt: DateTime(2026, 1, 2),
-        identityStatus: DeviceBindingIdentityStatus.resolved,
-      ),
-    );
+  test(
+    'controller.device-binding.unknown-profile.keeps-independent-bindings',
+    () async {
+      await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'unknown-a',
+          logicalDeviceId: 'unknown-logical-a',
+          profileId: 'future.unknown.profile',
+          deviceName: 'Unknown A',
+          boundAt: DateTime(2026, 1, 1),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
+        ),
+      );
+      await repository.saveDeviceBinding(
+        DeviceBinding(
+          deviceId: 'unknown-b',
+          logicalDeviceId: 'unknown-logical-b',
+          profileId: 'future.unknown.profile',
+          deviceName: 'Unknown B',
+          boundAt: DateTime(2026, 1, 2),
+          identityStatus: DeviceBindingIdentityStatus.resolved,
+        ),
+      );
 
-    expect(
-      (await repository.getActiveDeviceBindings())
-          .map((binding) => binding.logicalDeviceId)
-          .toSet(),
-      {'unknown-logical-a', 'unknown-logical-b'},
-    );
-  });
+      expect(
+        (await repository.getActiveDeviceBindings())
+            .map((binding) => binding.logicalDeviceId)
+            .toSet(),
+        {'unknown-logical-a', 'unknown-logical-b'},
+      );
+    },
+  );
 
   test(
     'controller.config.reset-to-official-defaults.clears-only-waveform-configuration',

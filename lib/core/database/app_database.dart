@@ -74,6 +74,7 @@ class AppDatabase extends _$AppDatabase {
         await _ensureV15DeviceBindingSchema();
         // Pre-release v15 development databases can lack the scope columns.
         await _ensureControllerConfigurationScopeColumns();
+        await _ensureFavoriteSlotScopeTriggers();
         if (await _tableExists('device_bindings')) {
           await _normalizeDeviceBindingLogicalIdentities();
           await _ensureDeviceBindingLogicalDeviceUniqueIndex();
@@ -431,6 +432,9 @@ class AppDatabase extends _$AppDatabase {
       'waveform_keyframes',
     );
     final slotRows = await _readControllerTableIfPresent('favorite_slots');
+    final catalogRows = await _readControllerTableIfPresent(
+      'official_catalog_state',
+    );
     // Drift stores SQLite DateTime values as Unix seconds. Raw migration SQL
     // must use the same unit; milliseconds would decode thousands of years
     // in the future when the database is reopened.
@@ -502,10 +506,33 @@ class AppDatabase extends _$AppDatabase {
     await customStatement('DROP TABLE IF EXISTS favorite_slots');
     await customStatement('DROP TABLE IF EXISTS waveform_keyframes');
     await customStatement('DROP TABLE IF EXISTS waveforms');
+    await customStatement('DROP TABLE IF EXISTS official_catalog_state');
     await migrator.createTable(waveforms);
     await migrator.createTable(waveformKeyframes);
     await migrator.createTable(favoriteSlots);
     await migrator.createTable(officialCatalogState);
+    // v14 stores a single catalog cache record. It is necessarily ONE data
+    // and must survive the table rebuild along with the waveform content.
+    final catalog = catalogRows.cast<Map<String, Object?>?>().firstWhere(
+      (row) => row?['id'] == 1,
+      orElse: () => null,
+    );
+    if (catalog != null) {
+      await customStatement(
+        'INSERT INTO official_catalog_state '
+        '(id, configuration_scope, source, catalog_revision, catalog_hash, '
+        'last_successful_refresh_at, last_error) '
+        'VALUES (1, ?, ?, ?, ?, ?, ?)',
+        [
+          'omao_one',
+          catalog['source'],
+          catalog['catalog_revision'],
+          catalog['catalog_hash'],
+          catalog['last_successful_refresh_at'],
+          catalog['last_error'],
+        ],
+      );
+    }
     final usedKeys = <String>{
       ...ControllerOfficialCatalogMigrationIndex.channelByOfficialKey.keys,
     };
@@ -712,6 +739,56 @@ class AppDatabase extends _$AppDatabase {
         ],
       );
     }
+  }
+
+  /// SQLite cannot express a foreign key from a scoped slot to the globally
+  /// keyed waveform ID without changing every existing child reference.
+  /// These triggers keep the stable ID relationship and enforce that both
+  /// records belong to the same product scope.
+  Future<void> _ensureFavoriteSlotScopeTriggers() async {
+    if (!await _tableExists('favorite_slots') ||
+        !await _tableExists('waveforms')) {
+      return;
+    }
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS favorite_slots_scope_matches_waveform_insert
+      BEFORE INSERT ON favorite_slots
+      FOR EACH ROW
+      WHEN NOT EXISTS (
+        SELECT 1 FROM waveforms
+        WHERE id = NEW.waveform_id
+          AND configuration_scope = NEW.configuration_scope
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'favorite slot scope must match waveform scope');
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS favorite_slots_scope_matches_waveform_update
+      BEFORE UPDATE OF configuration_scope, waveform_id ON favorite_slots
+      FOR EACH ROW
+      WHEN NOT EXISTS (
+        SELECT 1 FROM waveforms
+        WHERE id = NEW.waveform_id
+          AND configuration_scope = NEW.configuration_scope
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'favorite slot scope must match waveform scope');
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS waveforms_scope_matches_favorite_slots_update
+      BEFORE UPDATE OF configuration_scope ON waveforms
+      FOR EACH ROW
+      WHEN EXISTS (
+        SELECT 1 FROM favorite_slots
+        WHERE waveform_id = NEW.id
+          AND configuration_scope <> NEW.configuration_scope
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'waveform scope must match favorite slot scope');
+      END
+    ''');
   }
 
   String _stringOrEmpty(Object? value) => value is String ? value : '';

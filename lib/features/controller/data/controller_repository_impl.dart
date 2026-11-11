@@ -43,6 +43,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
   final UserDatabaseWriteCoordinator? _writeCoordinator;
   final FavoriteSlotPlanApplier _favoriteSlotPlanApplier;
   final BundledOfficialCatalogSource _bundledCatalogSource;
+  final ConfigurationScope _configurationScope;
   Future<void>? _initializeOfficialCatalogFuture;
 
   ControllerRepositoryImpl(
@@ -51,23 +52,35 @@ class ControllerRepositoryImpl implements ControllerRepository {
     UserDatabaseWriteCoordinator? writeCoordinator,
     BundledOfficialCatalogSource? bundledCatalogSource,
     ConfigurationScope configurationScope = ConfigurationScope.omaoOne,
-  }) : _dao = dao,
+  }) : _dao = ControllerDao.scoped(dao, configurationScope.storageCode),
+       _configurationScope = configurationScope,
        _userDao = userDao,
        _writeCoordinator = writeCoordinator,
        _bundledCatalogSource =
            bundledCatalogSource ?? const DefaultBundledOfficialCatalogSource(),
-       _favoriteSlotPlanApplier = FavoriteSlotPlanApplier(dao) {
-    // Until every query and transaction is scope-aware, accepting MIO here
-    // would silently expose and mutate ONE's configuration.
-    if (configurationScope != ConfigurationScope.omaoOne) {
-      throw UnsupportedError(
-        'Controller configuration storage is unavailable for ${configurationScope.storageCode}',
-      );
-    }
-  }
+       _favoriteSlotPlanApplier = FavoriteSlotPlanApplier(
+         ControllerDao.scoped(dao, configurationScope.storageCode),
+       );
 
   Future<T> _runWrite<T>(String operation, Future<T> Function() action) =>
       _writeCoordinator?.run(operation, action) ?? action();
+
+  bool _supportsChannel(WaveformChannel channel) =>
+      _configurationScope != ConfigurationScope.omaoMio ||
+      channel == WaveformChannel.vibration;
+
+  Iterable<WaveformChannel> get _supportedChannels =>
+      WaveformChannel.values.where(_supportsChannel);
+
+  void _requireSupportedChannel(WaveformChannel channel) {
+    if (!_supportsChannel(channel)) {
+      throw ArgumentError.value(
+        channel,
+        'channel',
+        '${_configurationScope.storageCode} does not support this channel',
+      );
+    }
+  }
 
   FavoriteSlot _mapFavoriteSlot(db.FavoriteSlot row) {
     return FavoriteSlot(
@@ -117,12 +130,14 @@ class ControllerRepositoryImpl implements ControllerRepository {
       'controller.config.reset-to-official-defaults',
       () => _dao.runInTransaction(() async {
         await _dao.clearWaveformConfigurationInTransaction();
-        for (final waveform in bundled.catalog) {
+        for (final waveform in bundled.catalog.where(
+          (waveform) => _supportsChannel(waveform.channel),
+        )) {
           await _saveWaveformUncheckedInTransaction(waveform);
         }
         await _writeBundledCatalogStateInTransaction(bundled);
         final waveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
-        for (final channel in WaveformChannel.values) {
+        for (final channel in _supportedChannels) {
           await _ensureDefaultFavoriteSlots(
             channel: channel,
             waveforms: waveforms,
@@ -152,6 +167,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
       var allWaveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
       await _applyOfficialCatalogChangesInTransaction(
         bundled.catalog
+            .where((waveform) => _supportsChannel(waveform.channel))
             .map(OfficialWaveformChange.upsert)
             .toList(growable: false),
       );
@@ -163,20 +179,14 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
       allWaveforms = _mapValidWaveforms(await _dao.getAllWaveforms());
       final allSlots = await _dao.getAllFavoriteSlots();
-      await _ensureDefaultFavoriteSlots(
-        channel: WaveformChannel.swing,
-        waveforms: allWaveforms,
-        existingSlots: allSlots,
-        orderedKeys:
-            bundled.defaultWaveformKeysByChannel[WaveformChannel.swing]!,
-      );
-      await _ensureDefaultFavoriteSlots(
-        channel: WaveformChannel.vibration,
-        waveforms: allWaveforms,
-        existingSlots: allSlots,
-        orderedKeys:
-            bundled.defaultWaveformKeysByChannel[WaveformChannel.vibration]!,
-      );
+      for (final channel in _supportedChannels) {
+        await _ensureDefaultFavoriteSlots(
+          channel: channel,
+          waveforms: allWaveforms,
+          existingSlots: allSlots,
+          orderedKeys: bundled.defaultWaveformKeysByChannel[channel]!,
+        );
+      }
     });
     await _dao.deduplicateCustomWaveformsAndEnsureNameIndex();
   }
@@ -221,6 +231,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
   @override
   Future<List<Waveform>> getWaveformsByChannel(WaveformChannel channel) async {
+    if (!_supportsChannel(channel)) return const [];
     final rows = await _dao.getWaveformsByChannel(channel.name);
     return _mapValidWaveforms(rows);
   }
@@ -233,6 +244,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
 
   @override
   Future<int> saveWaveform(Waveform waveform) async {
+    _requireSupportedChannel(waveform.channel);
     if (waveform.effectiveKind != WaveformKind.custom) {
       throw ArgumentError('Official waveforms must be changed by catalog sync');
     }
@@ -616,12 +628,18 @@ class ControllerRepositoryImpl implements ControllerRepository {
   @override
   Future<void> applyOfficialCatalogChanges(
     List<OfficialWaveformChange> changes,
-  ) => _runWrite(
-    'controller.catalog.apply-changes',
-    () => _dao.runInTransaction(
-      () => _applyOfficialCatalogChangesInTransaction(changes),
-    ),
-  );
+  ) {
+    for (final change in changes) {
+      final waveform = change.waveform;
+      if (waveform != null) _requireSupportedChannel(waveform.channel);
+    }
+    return _runWrite(
+      'controller.catalog.apply-changes',
+      () => _dao.runInTransaction(
+        () => _applyOfficialCatalogChangesInTransaction(changes),
+      ),
+    );
+  }
 
   Future<void> _applyOfficialCatalogChangesInTransaction(
     List<OfficialWaveformChange> changes,
@@ -1457,6 +1475,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
   Future<bool> applyPendingRemoteChannelConfig(
     WaveformConfigSnapshot snapshot,
   ) async {
+    if (!_supportsChannel(snapshot.channel)) return false;
     // Legacy callers did not display a conflict dialog, so their expected
     // baseline is captured immediately before the transaction.
     final guard = await getLocalChannelConfigGuard(snapshot.channel);
@@ -1479,7 +1498,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
       // That legacy API-response adapter owns several nested save/replace
       // operations, which makes the cloud-apply transaction boundary opaque.
       final channel = snapshot.channel;
-      if (expectedLocal.channel != channel ||
+      if (!_supportsChannel(channel) ||
+          expectedLocal.channel != channel ||
           !_hasValidSnapshotShape(snapshot)) {
         return WaveformConfigCloudApplyOutcome.invalid;
       }
@@ -1909,71 +1929,68 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }
 
   @override
-  Future<BindingWriteReceipt> saveDeviceBinding(DeviceBinding binding) =>
-      _runWrite('controller.device-binding.save', () async {
-        final logicalDeviceId = binding.logicalDeviceId?.trim();
-        final profileId = binding.profileId?.trim();
-        if (logicalDeviceId == null || logicalDeviceId.isEmpty) {
-          throw ArgumentError.value(
-            binding.logicalDeviceId,
-            'binding.logicalDeviceId',
-            'Resolved bindings require a logical device id',
-          );
-        }
-        if (profileId == null || profileId.isEmpty) {
-          throw ArgumentError.value(
-            binding.profileId,
-            'binding.profileId',
-            'Resolved bindings require a confirmed BLE profile id',
-          );
-        }
-        final receipt = BindingWriteReceipt(
-          logicalDeviceId: logicalDeviceId,
-          writeToken: const Uuid().v4(),
-        );
-        await _userDao.runInTransaction(() async {
-          final product = BleProfileProductResolver.tryResolveProfileId(
-            profileId,
-          );
-          if (product != null) {
-            final activeBindings = await _userDao.getActiveDeviceBindings();
-            for (final activeBinding in activeBindings) {
-              final activeProfileId = activeBinding.profileId;
-              if (activeBinding.logicalDeviceId == logicalDeviceId ||
-                  activeBinding.identityStatus != 'resolved' ||
-                  activeProfileId == null ||
-                  BleProfileProductResolver.tryResolveProfileId(
-                        activeProfileId,
-                      ) !=
-                      product) {
-                continue;
-              }
-              // The product policy is one recoverable device per product.
-              // Never touch a different product or an ambiguous legacy row.
-              final activeLogicalDeviceId = activeBinding.logicalDeviceId;
-              if (activeLogicalDeviceId != null) {
-                await _userDao.deactivateBinding(activeLogicalDeviceId);
-              }
-            }
+  Future<BindingWriteReceipt> saveDeviceBinding(
+    DeviceBinding binding,
+  ) => _runWrite('controller.device-binding.save', () async {
+    final logicalDeviceId = binding.logicalDeviceId?.trim();
+    final profileId = binding.profileId?.trim();
+    if (logicalDeviceId == null || logicalDeviceId.isEmpty) {
+      throw ArgumentError.value(
+        binding.logicalDeviceId,
+        'binding.logicalDeviceId',
+        'Resolved bindings require a logical device id',
+      );
+    }
+    if (profileId == null || profileId.isEmpty) {
+      throw ArgumentError.value(
+        binding.profileId,
+        'binding.profileId',
+        'Resolved bindings require a confirmed BLE profile id',
+      );
+    }
+    final receipt = BindingWriteReceipt(
+      logicalDeviceId: logicalDeviceId,
+      writeToken: const Uuid().v4(),
+    );
+    await _userDao.runInTransaction(() async {
+      final product = BleProfileProductResolver.tryResolveProfileId(profileId);
+      if (product != null) {
+        final activeBindings = await _userDao.getActiveDeviceBindings();
+        for (final activeBinding in activeBindings) {
+          final activeProfileId = activeBinding.profileId;
+          if (activeBinding.logicalDeviceId == logicalDeviceId ||
+              activeBinding.identityStatus != 'resolved' ||
+              activeProfileId == null ||
+              BleProfileProductResolver.tryResolveProfileId(activeProfileId) !=
+                  product) {
+            continue;
           }
-          await _userDao.upsertResolvedDeviceBinding(
-            DeviceBindingsCompanion.insert(
-              deviceId: binding.deviceId,
-              logicalDeviceId: Value(logicalDeviceId),
-              platformDeviceId: Value(binding.platformDeviceId),
-              serialNumber: Value(binding.serialNumber),
-              profileId: Value(profileId),
-              capabilityVersion: Value(binding.capabilityVersion),
-              identityStatus: const Value('resolved'),
-              writeToken: Value(receipt.writeToken),
-              deviceName: binding.deviceName,
-              boundAt: Value(binding.boundAt),
-              isActive: const Value(true),
-            ),
-          );
-        });
-        return receipt;
-      });
+          // The product policy is one recoverable device per product.
+          // Never touch a different product or an ambiguous legacy row.
+          final activeLogicalDeviceId = activeBinding.logicalDeviceId;
+          if (activeLogicalDeviceId != null) {
+            await _userDao.deactivateBinding(activeLogicalDeviceId);
+          }
+        }
+      }
+      await _userDao.upsertResolvedDeviceBinding(
+        DeviceBindingsCompanion.insert(
+          deviceId: binding.deviceId,
+          logicalDeviceId: Value(logicalDeviceId),
+          platformDeviceId: Value(binding.platformDeviceId),
+          serialNumber: Value(binding.serialNumber),
+          profileId: Value(profileId),
+          capabilityVersion: Value(binding.capabilityVersion),
+          identityStatus: const Value('resolved'),
+          writeToken: Value(receipt.writeToken),
+          deviceName: binding.deviceName,
+          boundAt: Value(binding.boundAt),
+          isActive: const Value(true),
+        ),
+      );
+    });
+    return receipt;
+  });
 
   @override
   Future<void> deactivateBinding(String logicalDeviceId) => _runWrite(
@@ -1993,7 +2010,8 @@ class ControllerRepositoryImpl implements ControllerRepository {
     String writeToken,
   ) => _runWrite(
     'controller.device-binding.delete-if-write-token-matches',
-    () => _userDao.deleteBindingIfWriteTokenMatches(logicalDeviceId, writeToken),
+    () =>
+        _userDao.deleteBindingIfWriteTokenMatches(logicalDeviceId, writeToken),
   );
 
   @override

@@ -181,7 +181,8 @@ void main() {
           AppDatabase(NativeDatabase(databaseFile)),
           (database) => database.close(),
         );
-        final binding = (await database.userDao.getLegacyDeviceBindings()).single;
+        final binding =
+            (await database.userDao.getLegacyDeviceBindings()).single;
 
         expect(binding.deviceId, 'legacy-platform-id');
         expect(binding.logicalDeviceId, isNull);
@@ -520,16 +521,7 @@ void main() {
       );
 
       expect(await _schemaVersion(fixture.databaseFile), 15);
-      expect(
-        await database
-            .customSelect(
-              'SELECT 1 FROM sqlite_master '
-              "WHERE type = 'trigger' AND tbl_name IN "
-              "('waveforms', 'waveform_keyframes', 'favorite_slots')",
-            )
-            .get(),
-        isEmpty,
-      );
+      await _expectOnlyScopeIntegrityTriggers(database);
       await repository.initializeOfficialCatalog();
       for (final channel in WaveformChannel.values) {
         expect(await repository.getWaveformsByChannel(channel), isNotEmpty);
@@ -982,15 +974,7 @@ void main() {
         isEmpty,
         reason: '无法映射的历史官方项及其槽位一并移除',
       );
-      expect(
-        await database
-            .customSelect(
-              'SELECT 1 FROM sqlite_master '
-              "WHERE type = 'trigger' AND tbl_name = 'waveforms'",
-            )
-            .get(),
-        isEmpty,
-      );
+      await _expectOnlyScopeIntegrityTriggers(database);
       _expectCompletedV15Schema(fixture.databaseFile);
 
       await repository.initializeOfficialCatalog();
@@ -1327,7 +1311,12 @@ void main() {
       for (final entry
           in {
             'waveform_keyframes': ['waveform_id', 'time_ms'],
-            'favorite_slots': ['channel', 'page', 'slot_index'],
+            'favorite_slots': [
+              'configuration_scope',
+              'channel',
+              'page',
+              'slot_index',
+            ],
           }.entries) {
         final indexes =
             await fixture.database
@@ -1370,7 +1359,12 @@ void main() {
       for (final entry
           in {
             'waveform_keyframes': ['waveform_id', 'time_ms'],
-            'favorite_slots': ['channel', 'page', 'slot_index'],
+            'favorite_slots': [
+              'configuration_scope',
+              'channel',
+              'page',
+              'slot_index',
+            ],
           }.entries) {
         final indexes =
             await fixture.database
@@ -1410,14 +1404,7 @@ void main() {
         fixture.database.userDao,
       );
 
-      expect(
-        await fixture.database
-            .customSelect(
-              "SELECT name FROM sqlite_master WHERE type = 'trigger'",
-            )
-            .get(),
-        isEmpty,
-      );
+      await _expectOnlyScopeIntegrityTriggers(fixture.database);
       await repository.initializeOfficialCatalog();
       expect(await repository.getAllFavoriteSlots(), isNotEmpty);
     });
@@ -3113,6 +3100,22 @@ Future<List<int>> _waveformIds(AppDatabase database, String table) async {
           .customSelect('SELECT waveform_id FROM $table ORDER BY waveform_id')
           .get();
   return rows.map((row) => row.read<int>('waveform_id')).toList();
+}
+
+Future<void> _expectOnlyScopeIntegrityTriggers(AppDatabase database) async {
+  final names =
+      (await database
+              .customSelect(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
+              )
+              .get())
+          .map((row) => row.read<String>('name'))
+          .toList();
+  expect(names, [
+    'favorite_slots_scope_matches_waveform_insert',
+    'favorite_slots_scope_matches_waveform_update',
+    'waveforms_scope_matches_favorite_slots_update',
+  ]);
 }
 
 Future<int> _schemaVersion(File databaseFile) async {

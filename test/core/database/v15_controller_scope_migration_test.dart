@@ -9,7 +9,7 @@ import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
 
 void main() {
-  test('device.storage.scope.dao.isolates-waveforms-and-favorite-slots', () async {
+  test('device.storage.scope.isolates-schema-records', () async {
     configureSqliteForTests();
     final resources = TestResources();
     addTearDown(resources.dispose);
@@ -62,6 +62,78 @@ void main() {
     expect(
       await database.select(database.officialCatalogState).get(),
       hasLength(2),
+    );
+  });
+
+  test('device.storage.scope.rejects-conflicts', () async {
+    configureSqliteForTests();
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final database =
+        resources.own(TestDatabase(), (database) => database.close()).db;
+
+    await database.customStatement('''
+      INSERT INTO waveforms (
+        configuration_scope, waveform_key, name, channel, kind, is_built_in
+      ) VALUES ('omao_one', 'custom:one', 'ONE', 'vibration', 'custom', 0)
+    ''');
+    await database.customStatement('''
+      INSERT INTO waveforms (
+        configuration_scope, waveform_key, name, channel, kind, is_built_in
+      ) VALUES ('omao_mio', 'custom:mio', 'MIO', 'vibration', 'custom', 0)
+    ''');
+    final waveforms =
+        await database
+            .customSelect('SELECT id, configuration_scope FROM waveforms')
+            .get();
+    final oneId = waveforms
+        .singleWhere(
+          (row) => row.read<String>('configuration_scope') == 'omao_one',
+        )
+        .read<int>('id');
+
+    await database.customStatement(
+      "INSERT INTO favorite_slots (configuration_scope, channel, page, slot_index, waveform_id) VALUES ('omao_one', 'vibration', 0, 0, ?)",
+      [oneId],
+    );
+    await database.customStatement(
+      "INSERT INTO waveform_config_sync_states (configuration_scope, channel) VALUES ('omao_one', 'vibration')",
+    );
+    await database.customStatement(
+      "INSERT INTO official_catalog_state (id, configuration_scope) VALUES (1, 'omao_one')",
+    );
+
+    await expectLater(
+      database.customStatement('''
+        INSERT INTO waveforms (
+          configuration_scope, waveform_key, name, channel, kind, is_built_in
+        ) VALUES ('omao_one', 'custom:one', 'Duplicate', 'vibration', 'custom', 0)
+      '''),
+      throwsA(isA<Exception>()),
+    );
+    await expectLater(
+      database.customStatement(
+        "INSERT INTO favorite_slots (configuration_scope, channel, page, slot_index, waveform_id) VALUES ('omao_one', 'vibration', 0, 0, $oneId)",
+      ),
+      throwsA(isA<Exception>()),
+    );
+    await expectLater(
+      database.customStatement(
+        "INSERT INTO favorite_slots (configuration_scope, channel, page, slot_index, waveform_id) VALUES ('omao_mio', 'vibration', 0, 0, $oneId)",
+      ),
+      throwsA(isA<Exception>()),
+    );
+    await expectLater(
+      database.customStatement(
+        "INSERT INTO waveform_config_sync_states (configuration_scope, channel) VALUES ('omao_one', 'vibration')",
+      ),
+      throwsA(isA<Exception>()),
+    );
+    await expectLater(
+      database.customStatement(
+        "INSERT INTO official_catalog_state (id, configuration_scope) VALUES (1, 'omao_one')",
+      ),
+      throwsA(isA<Exception>()),
     );
   });
 
@@ -128,6 +200,16 @@ void main() {
         )
       ''');
       legacy.execute('''
+        CREATE TABLE official_catalog_state (
+          id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+          source TEXT NULL,
+          catalog_revision INTEGER NULL,
+          catalog_hash TEXT NULL,
+          last_successful_refresh_at INTEGER NULL,
+          last_error TEXT NULL
+        )
+      ''');
+      legacy.execute('''
         INSERT INTO waveforms (
           id, waveform_key, name, channel, kind, official_key,
           content_revision, is_built_in
@@ -143,6 +225,12 @@ void main() {
       legacy.execute(
         "INSERT INTO waveform_config_sync_states (channel, pending_local_upload_snapshot, pending_local_upload_hash) VALUES ('swing', 'pending', 'hash')",
       );
+      legacy.execute("""
+        INSERT INTO official_catalog_state (
+          id, source, catalog_revision, catalog_hash,
+          last_successful_refresh_at, last_error
+        ) VALUES (1, 'remote', 7, 'catalog-hash', 123, 'last-error')
+      """);
     } finally {
       legacy.dispose();
     }
@@ -169,6 +257,24 @@ void main() {
           .configurationScope,
       'omao_one',
     );
+    expect(
+      (await database.select(database.waveformKeyframes).get()).single,
+      isA<WaveformKeyframe>()
+          .having((keyframe) => keyframe.waveformId, 'waveformId', 10)
+          .having((keyframe) => keyframe.timeMs, 'timeMs', 0)
+          .having((keyframe) => keyframe.value, 'value', 50),
+    );
+    final catalog =
+        (await database.select(database.officialCatalogState).get()).single;
+    expect(catalog.configurationScope, 'omao_one');
+    expect(catalog.source, 'remote');
+    expect(catalog.catalogRevision, 7);
+    expect(catalog.catalogHash, 'catalog-hash');
+    expect(
+      catalog.lastSuccessfulRefreshAt,
+      DateTime.fromMillisecondsSinceEpoch(123000),
+    );
+    expect(catalog.lastError, 'last-error');
     final syncColumns =
         await database
             .customSelect('PRAGMA table_info(waveform_config_sync_states)')

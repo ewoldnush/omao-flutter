@@ -24,16 +24,27 @@ class WaveformWithKeyframes {
 )
 class ControllerDao extends DatabaseAccessor<AppDatabase>
     with _$ControllerDaoMixin {
-  ControllerDao(super.db);
+  ControllerDao(super.db, {String configurationScope = 'omao_one'})
+    : _configurationScope = configurationScope;
+
+  ControllerDao.scoped(ControllerDao source, String configurationScope)
+    : this(source.attachedDatabase, configurationScope: configurationScope);
+
+  final String _configurationScope;
 
   // --- 波形 ---
 
   Future<List<WaveformWithKeyframes>> getAllWaveforms() async {
     final waveformRows =
-        await (select(waveforms)..orderBy([
-          (t) => OrderingTerm.asc(t.channel),
-          (t) => OrderingTerm.asc(t.id),
-        ])).get();
+        await (select(waveforms)
+              ..where(
+                (row) => row.configurationScope.equals(_configurationScope),
+              )
+              ..orderBy([
+                (t) => OrderingTerm.asc(t.channel),
+                (t) => OrderingTerm.asc(t.id),
+              ]))
+            .get();
     if (waveformRows.isEmpty) return const [];
 
     final ids = waveformRows.map((row) => row.id).toList();
@@ -66,7 +77,11 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   ) async {
     final channelWaveforms =
         await (select(waveforms)
-              ..where((t) => t.channel.equals(channel))
+              ..where(
+                (t) =>
+                    t.configurationScope.equals(_configurationScope) &
+                    t.channel.equals(channel),
+              )
               ..orderBy([(t) => OrderingTerm.asc(t.id)]))
             .get();
 
@@ -99,8 +114,11 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
 
   Future<WaveformWithKeyframes?> getWaveformById(int id) async {
     final waveform =
-        await (select(waveforms)
-          ..where((t) => t.id.equals(id))).getSingleOrNull();
+        await (select(waveforms)..where(
+          (t) =>
+              t.id.equals(id) &
+              t.configurationScope.equals(_configurationScope),
+        )).getSingleOrNull();
     if (waveform == null) return null;
 
     final keyframes =
@@ -116,8 +134,11 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     String officialKey,
   ) async {
     final waveform =
-        await (select(waveforms)
-          ..where((t) => t.officialKey.equals(officialKey))).getSingleOrNull();
+        await (select(waveforms)..where(
+          (t) =>
+              t.officialKey.equals(officialKey) &
+              t.configurationScope.equals(_configurationScope),
+        )).getSingleOrNull();
     if (waveform == null) return null;
 
     final keyframes =
@@ -130,8 +151,11 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
 
   Future<WaveformWithKeyframes?> getWaveformByKey(String waveformKey) async {
     final waveform =
-        await (select(waveforms)
-          ..where((t) => t.waveformKey.equals(waveformKey))).getSingleOrNull();
+        await (select(waveforms)..where(
+          (t) =>
+              t.waveformKey.equals(waveformKey) &
+              t.configurationScope.equals(_configurationScope),
+        )).getSingleOrNull();
     if (waveform == null) return null;
     final keyframes =
         await (select(waveformKeyframes)
@@ -144,19 +168,32 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   Future<T> runInTransaction<T>(Future<T> Function() action) =>
       transaction(action);
 
-  Future<int> insertWaveform(WaveformsCompanion waveform) =>
-      into(waveforms).insert(waveform);
+  Future<int> insertWaveform(WaveformsCompanion waveform) => into(
+    waveforms,
+  ).insert(waveform.copyWith(configurationScope: Value(_configurationScope)));
 
   Future<void> updateWaveform(WaveformsCompanion waveform) async {
-    await update(
-      waveforms,
-    ).replace(waveform.copyWith(updatedAt: Value(DateTime.now())));
+    final id = waveform.id.value;
+    await (update(waveforms)..where(
+      (row) =>
+          row.id.equals(id) &
+          row.configurationScope.equals(_configurationScope),
+    )).write(
+      waveform.copyWith(
+        configurationScope: Value(_configurationScope),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
   }
 
   /// Repairs v8-era rows whose added v9 ownership fields contradict the
   /// legacy explicit custom marker. The caller already owns the transaction.
   Future<void> normalizeLegacyCustomWaveformInTransaction(int id) async {
-    await (update(waveforms)..where((table) => table.id.equals(id))).write(
+    await (update(waveforms)..where(
+      (table) =>
+          table.id.equals(id) &
+          table.configurationScope.equals(_configurationScope),
+    )).write(
       WaveformsCompanion(
         kind: const Value('custom'),
         officialKey: const Value(null),
@@ -181,7 +218,7 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   Future<void>
   deduplicateCustomWaveformsAndEnsureNameIndexInTransaction() async {
     final rows = await getAllWaveforms();
-    final groups = <(String, String), List<WaveformWithKeyframes>>{};
+    final groups = <(String, String, String), List<WaveformWithKeyframes>>{};
     for (final row in rows) {
       final waveform = row.waveform;
       // Runtime ownership is determined by `kind`. The legacy
@@ -189,7 +226,11 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
       // CHECK, but must not influence normal business decisions.
       if (waveform.kind != 'custom') continue;
       groups
-          .putIfAbsent((waveform.channel, waveform.name.trim()), () => [])
+          .putIfAbsent((
+            waveform.configurationScope,
+            waveform.channel,
+            waveform.name.trim(),
+          ), () => [])
           .add(row);
     }
     for (final duplicates in groups.values.where((rows) => rows.length > 1)) {
@@ -200,15 +241,23 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
       final survivor = duplicates.first.waveform.id;
       for (final duplicate in duplicates.skip(1)) {
         await (update(favoriteSlots)..where(
-          (slot) => slot.waveformId.equals(duplicate.waveform.id),
+          (slot) =>
+              slot.waveformId.equals(duplicate.waveform.id) &
+              slot.configurationScope.equals(_configurationScope),
         )).write(FavoriteSlotsCompanion(waveformId: Value(survivor)));
         await deleteWaveformInTransaction(duplicate.waveform.id);
       }
     }
+    // The old index predates product-scoped configuration. It must be
+    // removed explicitly because CREATE INDEX IF NOT EXISTS cannot replace
+    // an existing index with a different key.
+    await customStatement(
+      'DROP INDEX IF EXISTS waveforms_custom_channel_trimmed_name_unique',
+    );
     await customStatement(
       'CREATE UNIQUE INDEX IF NOT EXISTS '
-      'waveforms_custom_channel_trimmed_name_unique '
-      'ON waveforms(channel, trim(name)) '
+      'waveforms_custom_scope_channel_trimmed_name_unique '
+      'ON waveforms(configuration_scope, channel, trim(name)) '
       "WHERE kind = 'custom'",
     );
   }
@@ -224,7 +273,9 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   Future<void> deleteWaveformInTransaction(int id) async {
     await deleteKeyframesForWaveform(id);
     await deleteFavoriteSlotsForWaveform(id);
-    await (delete(waveforms)..where((t) => t.id.equals(id))).go();
+    await (delete(waveforms)..where(
+      (t) => t.id.equals(id) & t.configurationScope.equals(_configurationScope),
+    )).go();
   }
 
   /// Deletes only waveform-table rows. Favorite-slot references are
@@ -232,7 +283,9 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   /// them before this operation can succeed.
   Future<void> deleteWaveformTablesInTransaction(int id) async {
     await deleteKeyframesForWaveform(id);
-    await (delete(waveforms)..where((t) => t.id.equals(id))).go();
+    await (delete(waveforms)..where(
+      (t) => t.id.equals(id) & t.configurationScope.equals(_configurationScope),
+    )).go();
   }
 
   Future<void> insertKeyframes(
@@ -252,15 +305,24 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   // --- 常用槽位 ---
 
   Future<List<FavoriteSlot>> getAllFavoriteSlots() =>
-      (select(favoriteSlots)..orderBy([
-        (t) => OrderingTerm.asc(t.channel),
-        (t) => OrderingTerm.asc(t.page),
-        (t) => OrderingTerm.asc(t.slotIndex),
-      ])).get();
+      (select(favoriteSlots)
+            ..where(
+              (slot) => slot.configurationScope.equals(_configurationScope),
+            )
+            ..orderBy([
+              (t) => OrderingTerm.asc(t.channel),
+              (t) => OrderingTerm.asc(t.page),
+              (t) => OrderingTerm.asc(t.slotIndex),
+            ]))
+          .get();
 
   Future<List<FavoriteSlot>> getFavoriteSlotsByChannel(String channel) =>
       (select(favoriteSlots)
-            ..where((t) => t.channel.equals(channel))
+            ..where(
+              (t) =>
+                  t.configurationScope.equals(_configurationScope) &
+                  t.channel.equals(channel),
+            )
             ..orderBy([
               (t) => OrderingTerm.asc(t.page),
               (t) => OrderingTerm.asc(t.slotIndex),
@@ -269,11 +331,13 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> upsertFavoriteSlot(FavoriteSlotsCompanion slot) async {
     await customStatement(
-      'INSERT INTO favorite_slots (channel, page, slot_index, waveform_id) '
-      'VALUES (?, ?, ?, ?) '
-      'ON CONFLICT(channel, page, slot_index) DO UPDATE SET '
+      'INSERT INTO favorite_slots '
+      '(configuration_scope, channel, page, slot_index, waveform_id) '
+      'VALUES (?, ?, ?, ?, ?) '
+      'ON CONFLICT(configuration_scope, channel, page, slot_index) DO UPDATE SET '
       'waveform_id = excluded.waveform_id',
       [
+        _configurationScope,
         slot.channel.value,
         slot.page.value,
         slot.slotIndex.value,
@@ -289,6 +353,7 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   ) async {
     await (delete(favoriteSlots)..where(
       (t) =>
+          t.configurationScope.equals(_configurationScope) &
           t.channel.equals(channel) &
           t.page.equals(page) &
           t.slotIndex.equals(slotIndex),
@@ -296,8 +361,11 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   }
 
   Future<void> deleteFavoriteSlotsForWaveform(int waveformId) async {
-    await (delete(favoriteSlots)
-      ..where((t) => t.waveformId.equals(waveformId))).go();
+    await (delete(favoriteSlots)..where(
+      (t) =>
+          t.waveformId.equals(waveformId) &
+          t.configurationScope.equals(_configurationScope),
+    )).go();
   }
 
   /// Deletes persisted slots selected by their primary IDs while the caller
@@ -307,7 +375,11 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   Future<void> deleteFavoriteSlotsByIdsInTransaction(Iterable<int> ids) async {
     final validIds = ids.where((id) => id > 0).toSet();
     if (validIds.isEmpty) return;
-    await (delete(favoriteSlots)..where((slot) => slot.id.isIn(validIds))).go();
+    await (delete(favoriteSlots)..where(
+      (slot) =>
+          slot.id.isIn(validIds) &
+          slot.configurationScope.equals(_configurationScope),
+    )).go();
   }
 
   Future<void> updateSlotsOnPage(
@@ -326,11 +398,21 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     int page,
     List<FavoriteSlotsCompanion> slots,
   ) async {
-    await (delete(favoriteSlots)
-      ..where((t) => t.channel.equals(channel) & t.page.equals(page))).go();
+    await (delete(favoriteSlots)..where(
+      (t) =>
+          t.configurationScope.equals(_configurationScope) &
+          t.channel.equals(channel) &
+          t.page.equals(page),
+    )).go();
     if (slots.isEmpty) return;
     await batch((b) {
-      b.insertAll(favoriteSlots, slots);
+      b.insertAll(
+        favoriteSlots,
+        slots.map(
+          (slot) =>
+              slot.copyWith(configurationScope: Value(_configurationScope)),
+        ),
+      );
     });
   }
 
@@ -349,10 +431,20 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     String channel,
     List<FavoriteSlotsCompanion> slots,
   ) async {
-    await (delete(favoriteSlots)..where((t) => t.channel.equals(channel))).go();
+    await (delete(favoriteSlots)..where(
+      (t) =>
+          t.configurationScope.equals(_configurationScope) &
+          t.channel.equals(channel),
+    )).go();
     if (slots.isEmpty) return;
     await batch((b) {
-      b.insertAll(favoriteSlots, slots);
+      b.insertAll(
+        favoriteSlots,
+        slots.map(
+          (slot) =>
+              slot.copyWith(configurationScope: Value(_configurationScope)),
+        ),
+      );
     });
   }
 
@@ -360,21 +452,43 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   /// surrounding transaction. Usage logs and all non-controller tables are
   /// intentionally left untouched.
   Future<void> clearWaveformConfigurationInTransaction() async {
-    await delete(favoriteSlots).go();
-    await delete(waveformKeyframes).go();
-    await delete(waveforms).go();
-    await delete(waveformConfigSyncStates).go();
-    await delete(officialCatalogState).go();
+    final waveformIds =
+        (await (select(waveforms)..where(
+              (row) => row.configurationScope.equals(_configurationScope),
+            )).get())
+            .map((row) => row.id)
+            .toList();
+    await (delete(
+      favoriteSlots,
+    )..where((row) => row.configurationScope.equals(_configurationScope))).go();
+    if (waveformIds.isNotEmpty) {
+      await (delete(waveformKeyframes)
+        ..where((row) => row.waveformId.isIn(waveformIds))).go();
+    }
+    await (delete(
+      waveforms,
+    )..where((row) => row.configurationScope.equals(_configurationScope))).go();
+    await (delete(
+      waveformConfigSyncStates,
+    )..where((row) => row.configurationScope.equals(_configurationScope))).go();
+    await (delete(
+      officialCatalogState,
+    )..where((row) => row.configurationScope.equals(_configurationScope))).go();
   }
 
   Future<OfficialCatalogStateData?> getOfficialCatalogState() =>
-      (select(officialCatalogState)
-        ..where((state) => state.id.equals(1))).getSingleOrNull();
+      (select(officialCatalogState)..where(
+        (state) => state.configurationScope.equals(_configurationScope),
+      )).getSingleOrNull();
 
   Future<bool> hasOfficialWaveforms() async {
     final row =
         await (select(waveforms)
-              ..where((waveform) => waveform.kind.equals('official'))
+              ..where(
+                (waveform) =>
+                    waveform.configurationScope.equals(_configurationScope) &
+                    waveform.kind.equals('official'),
+              )
               ..limit(1))
             .getSingleOrNull();
     return row != null;
@@ -382,17 +496,25 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> upsertOfficialCatalogState(
     OfficialCatalogStateCompanion state,
-  ) => into(
-    officialCatalogState,
-  ).insertOnConflictUpdate(state.copyWith(id: const Value(1)));
+  ) => into(officialCatalogState).insertOnConflictUpdate(
+    state.copyWith(
+      id: const Value(1),
+      configurationScope: Value(_configurationScope),
+    ),
+  );
 
   Future<WaveformConfigSyncState?> getWaveformConfigSyncState(String channel) =>
-      (select(waveformConfigSyncStates)
-        ..where((t) => t.channel.equals(channel))).getSingleOrNull();
+      (select(waveformConfigSyncStates)..where(
+        (t) =>
+            t.configurationScope.equals(_configurationScope) &
+            t.channel.equals(channel),
+      )).getSingleOrNull();
 
   Future<void> upsertWaveformConfigSyncState(
     WaveformConfigSyncStatesCompanion state,
-  ) => into(waveformConfigSyncStates).insertOnConflictUpdate(state);
+  ) => into(waveformConfigSyncStates).insertOnConflictUpdate(
+    state.copyWith(configurationScope: Value(_configurationScope)),
+  );
 
   // --- 使用日志 ---
 
