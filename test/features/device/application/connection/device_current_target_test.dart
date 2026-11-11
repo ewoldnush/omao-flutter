@@ -1,0 +1,156 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
+import 'package:omao_app/features/device/application/control/device_current_target_resolver.dart';
+
+void main() {
+  test('device.current-target.reports-availability', () {
+    DeviceConnectionViewState view({
+      String id = 'one',
+      String profileId = OmaoOneBleProfileConfiguration.profileId,
+      BleConnectionState state = BleConnectionState.ready,
+      bool isOutputAvailable = true,
+      int sessionId = 1,
+    }) => DeviceConnectionViewState.fromManagedConnection(
+      BleManagedConnection(
+        logicalDeviceId: id,
+        platformDeviceId: 'platform-$id',
+        identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+        connectionSessionId: sessionId,
+        state: state,
+        displayName: id,
+        isOutputAvailable: isOutputAvailable,
+        deviceInfo: const {},
+        serialNumber: null,
+        connectionRecord: BleConnectionRecordContext(
+          profileId: profileId,
+          connectionSessionId: sessionId,
+          connectedAt: DateTime.utc(2026, 1, 1),
+        ),
+      ),
+    );
+    DeviceCurrentTarget target(DeviceConnectionViewState device) =>
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {device.logicalDeviceId: device},
+          selectedLogicalDeviceId: device.logicalDeviceId,
+        ).currentTarget;
+
+    expect(
+      DeviceConnectionStoreState().currentTarget.availability,
+      DeviceCurrentTargetAvailability.noSelection,
+    );
+    expect(
+      DeviceConnectionStoreState(
+        selectedLogicalDeviceId: 'missing',
+      ).currentTarget.availability,
+      DeviceCurrentTargetAvailability.selectedDeviceMissing,
+    );
+    expect(
+      target(view(profileId: 'unknown.profile')).availability,
+      DeviceCurrentTargetAvailability.unknownProduct,
+    );
+    expect(
+      target(view(state: BleConnectionState.connecting)).availability,
+      DeviceCurrentTargetAvailability.connectionNotReady,
+    );
+    expect(
+      target(view(isOutputAvailable: false)).availability,
+      DeviceCurrentTargetAvailability.outputUnavailable,
+    );
+    expect(
+      target(view(sessionId: 0)).availability,
+      DeviceCurrentTargetAvailability.invalidConnectionSession,
+    );
+    final available = target(view(sessionId: 7));
+    expect(available.availability, DeviceCurrentTargetAvailability.available);
+    expect(available.isAvailable, isTrue);
+    expect(available.logicalDeviceId, 'one');
+    expect(available.connectionSessionId, 7);
+
+    final first = view(id: 'one-a');
+    final conflicting =
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {
+            first.logicalDeviceId: first,
+            'one-b': view(id: 'one-b'),
+          },
+          selectedLogicalDeviceId: first.logicalDeviceId,
+        ).currentTarget;
+    expect(
+      conflicting.availability,
+      DeviceCurrentTargetAvailability.productConflict,
+    );
+  });
+
+  test('device.current-target.control-target.requires-availability', () {
+    DeviceCurrentTarget selected(DeviceConnectionViewState device) =>
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {device.logicalDeviceId: device},
+          selectedLogicalDeviceId: device.logicalDeviceId,
+        ).currentTarget;
+    final first = _view(id: 'one-a');
+    final conflicting =
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {
+            first.logicalDeviceId: first,
+            'one-b': _view(id: 'one-b'),
+          },
+          selectedLogicalDeviceId: first.logicalDeviceId,
+        ).currentTarget;
+
+    final unavailableTargets = <DeviceCurrentTarget>[
+      DeviceConnectionStoreState().currentTarget,
+      DeviceConnectionStoreState(
+        selectedLogicalDeviceId: 'missing',
+      ).currentTarget,
+      selected(_view(profileId: 'unknown.profile')),
+      conflicting,
+      selected(_view(state: BleConnectionState.connecting)),
+      selected(_view(isOutputAvailable: false)),
+      selected(_view(sessionId: 0)),
+    ];
+    for (final currentTarget in unavailableTargets) {
+      expect(
+        resolveDeviceSignalControlTarget(currentTarget),
+        isNull,
+        reason: currentTarget.availability.name,
+      );
+    }
+
+    final available =
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'one': _view(sessionId: 7)},
+          selectedLogicalDeviceId: 'one',
+        ).currentTarget;
+    final target = resolveDeviceSignalControlTarget(available);
+    expect(target?.logicalDeviceId, 'one');
+    expect(target?.connectionSessionId, 7);
+  });
+}
+
+DeviceConnectionViewState _view({
+  String id = 'one',
+  String profileId = OmaoOneBleProfileConfiguration.profileId,
+  BleConnectionState state = BleConnectionState.ready,
+  bool isOutputAvailable = true,
+  int sessionId = 1,
+}) => DeviceConnectionViewState.fromManagedConnection(
+  BleManagedConnection(
+    logicalDeviceId: id,
+    platformDeviceId: 'platform-$id',
+    identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+    connectionSessionId: sessionId,
+    state: state,
+    displayName: id,
+    isOutputAvailable: isOutputAvailable,
+    deviceInfo: const {},
+    serialNumber: null,
+    connectionRecord: BleConnectionRecordContext(
+      profileId: profileId,
+      connectionSessionId: sessionId,
+      connectedAt: DateTime.utc(2026, 1, 1),
+    ),
+  ),
+);

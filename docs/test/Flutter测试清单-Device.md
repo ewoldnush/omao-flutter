@@ -32,6 +32,9 @@
 | `device.context.connection.transitions-between-cache-and-session` | 离线绑定、确认连接和重连之间切换能力来源；只有 ready 且可输出的会话开放输出，旧绑定版本不能恢复能力。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
 | `device.connection-store.projects-multi-product-state` | ONE 与 MIO 的连接投影及遥测互不干扰；确认的 MIO Profile 投影为 vibration 单通道和独立作用域。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
 | `device.connection-store.rejects-unknown-target-without-fallback` | 选择未知设备时不回退到其他 ready 设备。 | 同上 | 无 | ✅ | 同上 |
+| `device.current-target.reports-availability` | 当前目标以类型化结果区分未选择、设备消失、未知产品、同产品冲突、非 ready、不可输出、无效会话和可输出状态，调用方无需解释裸逻辑设备 ID。 | Domain + 连接投影 | 无 | ✅ | `test/features/device/application/connection/device_current_target_test.dart` |
+| `device.current-target.control-target.requires-availability` | 仅类型化结果为可用时才能转换成精确的逻辑设备和会话控制 target；未选择或不可输出时不得构造控制 target。 | 输出契约 / Domain | 无 | ✅ | 同上 |
+| `device.current-target.output-loss.revokes-control` | 当前目标由可用变为不可输出时，`SignalModeNotifier` 必须撤销其输出控制并关闭模式；恢复后当前目标 Provider 与兼容连接投影必须切换到新 session，旧 session 仅保留不可用撤销记录、不能恢复输出。无新控制意图时不要求预注册新 Registry 空槽。其余不可用原因由 `device.current-target.reports-availability` 与 `device.current-target.control-target.requires-availability` 覆盖。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.connection-store.blocks-conflicting-product-devices` | 同产品存在冲突连接时，产品入口与设备上下文均不授予能力和输出可用状态。 | 同上 | 无 | ✅ | 同上 |
 | `device.connection-store.preserves-other-product-on-reconnect` | 一台设备重连或会话变化时，不改写另一产品的选择与连接投影。 | 同上 | 无 | ✅ | 同上 |
 
@@ -72,4 +75,3 @@
 | `device.mio.confirmed-profile.exposes-single-channel` | 真实 MIO Profile 与输出映射确认后，从连接到能力发布验证单通道；目前 Profile 尚未注册。 | BLE + Device 集成 | 无 | ⬜ | 待新增 |
 | `device.context.configuration.isolates-products` | Controller 接入配置作用域后，验证 ONE / MIO 的波形、槽位及同步数据隔离。 | Device + Controller 集成 | 无 | ⬜ | 待新增 |
 | `device.context.offline.permits-config-only` | 页面接入上下文后，离线可查看编辑配置，“使用”和强度开关不可操作。 | Widget + Provider | 无 | ⬜ | 待新增 |
-

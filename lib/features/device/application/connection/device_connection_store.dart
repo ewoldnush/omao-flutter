@@ -87,13 +87,58 @@ class DeviceConnectionViewState {
     );
   }
 
-  static BleConnectionState _featureConnectionState(
-    BleConnectionState state,
-  ) => switch (state) {
-    BleConnectionState.discovering => BleConnectionState.connecting,
-    BleConnectionState.degraded => BleConnectionState.disconnected,
-    _ => state,
-  };
+  static BleConnectionState _featureConnectionState(BleConnectionState state) =>
+      switch (state) {
+        BleConnectionState.discovering => BleConnectionState.connecting,
+        BleConnectionState.degraded => BleConnectionState.disconnected,
+        _ => state,
+      };
+}
+
+/// Typed availability result for the explicitly selected Device target.
+///
+/// Consumers use this instead of inferring control eligibility from a nullable
+/// selected ID or from individual connection fields. The result contains only
+/// stable Device facts; it deliberately does not expose a BLE manager.
+enum DeviceCurrentTargetAvailability {
+  noSelection,
+  selectedDeviceMissing,
+  unknownProduct,
+  productConflict,
+  connectionNotReady,
+  outputUnavailable,
+  invalidConnectionSession,
+  available,
+}
+
+class DeviceCurrentTarget {
+  const DeviceCurrentTarget._({
+    required this.availability,
+    this.logicalDeviceId,
+    this.product,
+    this.connectionSessionId,
+    this.connectionState,
+  });
+
+  DeviceCurrentTarget._forDevice({
+    required DeviceCurrentTargetAvailability availability,
+    required DeviceConnectionViewState device,
+  }) : this._(
+         availability: availability,
+         logicalDeviceId: device.logicalDeviceId,
+         product: device.product,
+         connectionSessionId: device.connectionSessionId,
+         connectionState: device.connectionState,
+       );
+
+  final DeviceCurrentTargetAvailability availability;
+  final String? logicalDeviceId;
+  final OmaoProductId? product;
+  final int? connectionSessionId;
+  final BleConnectionState? connectionState;
+
+  bool get isAvailable =>
+      availability == DeviceCurrentTargetAvailability.available;
 }
 
 /// Shared, read-only connection facts plus the explicit app-wide control
@@ -113,21 +158,73 @@ class DeviceConnectionStoreState {
           ? null
           : devicesByLogicalDeviceId[selectedLogicalDeviceId];
 
+  /// The selected target and the exact reason it cannot currently output.
+  DeviceCurrentTarget get currentTarget {
+    final logicalDeviceId = selectedLogicalDeviceId;
+    if (logicalDeviceId == null) {
+      return const DeviceCurrentTarget._(
+        availability: DeviceCurrentTargetAvailability.noSelection,
+      );
+    }
+    final selected = devicesByLogicalDeviceId[logicalDeviceId];
+    if (selected == null) {
+      return DeviceCurrentTarget._(
+        availability: DeviceCurrentTargetAvailability.selectedDeviceMissing,
+        logicalDeviceId: logicalDeviceId,
+      );
+    }
+    final product = selected.product;
+    if (product == null) {
+      return DeviceCurrentTarget._forDevice(
+        availability: DeviceCurrentTargetAvailability.unknownProduct,
+        device: selected,
+      );
+    }
+    if (hasConflictingDevicesForProduct(product)) {
+      return DeviceCurrentTarget._forDevice(
+        availability: DeviceCurrentTargetAvailability.productConflict,
+        device: selected,
+      );
+    }
+    if (selected.connectionState != BleConnectionState.ready) {
+      return DeviceCurrentTarget._forDevice(
+        availability: DeviceCurrentTargetAvailability.connectionNotReady,
+        device: selected,
+      );
+    }
+    if (!selected.isOutputAvailable) {
+      return DeviceCurrentTarget._forDevice(
+        availability: DeviceCurrentTargetAvailability.outputUnavailable,
+        device: selected,
+      );
+    }
+    if (selected.connectionSessionId < 1) {
+      return DeviceCurrentTarget._forDevice(
+        availability: DeviceCurrentTargetAvailability.invalidConnectionSession,
+        device: selected,
+      );
+    }
+    return DeviceCurrentTarget._forDevice(
+      availability: DeviceCurrentTargetAvailability.available,
+      device: selected,
+    );
+  }
+
   DeviceConnectionViewState? deviceOf(String logicalDeviceId) =>
       devicesByLogicalDeviceId[logicalDeviceId];
 
   Iterable<DeviceConnectionViewState> devicesForProduct(
     OmaoProductId product,
-  ) => devicesByLogicalDeviceId.values.where((device) => device.product == product);
+  ) => devicesByLogicalDeviceId.values.where(
+    (device) => device.product == product,
+  );
 
   /// The Registry policy permits one active Entry per product. A malformed
   /// snapshot must never make a page silently control the first Entry.
   bool hasConflictingDevicesForProduct(OmaoProductId product) =>
       devicesForProduct(product).take(2).length > 1;
 
-  DeviceConnectionViewState? activeDeviceForProduct(
-    OmaoProductId product,
-  ) {
+  DeviceConnectionViewState? activeDeviceForProduct(OmaoProductId product) {
     if (hasConflictingDevicesForProduct(product)) return null;
     for (final device in devicesForProduct(product)) {
       if (device.connectionState == BleConnectionState.ready) return device;
@@ -141,8 +238,9 @@ class DeviceConnectionStoreState {
 
   List<BleManagedConnection> get managedConnections =>
       List<BleManagedConnection>.unmodifiable(
-        devicesByLogicalDeviceId.values
-            .map((device) => device.managedConnection),
+        devicesByLogicalDeviceId.values.map(
+          (device) => device.managedConnection,
+        ),
       );
 
   DeviceConnectionStoreState copyWith({

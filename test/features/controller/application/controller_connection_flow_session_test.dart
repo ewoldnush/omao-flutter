@@ -254,6 +254,7 @@ void main() {
           platformDeviceId: 'platform-two',
           displayName: '设备二',
           batteryLevel: 80,
+          profileId: OmaoMioBleProfileConfiguration.profileId,
         ),
       ]);
       await Future<void>.delayed(Duration.zero);
@@ -303,6 +304,7 @@ void main() {
           platformDeviceId: 'platform-reconnecting',
           displayName: '恢复中设备',
           batteryLevel: 20,
+          profileId: OmaoMioBleProfileConfiguration.profileId,
           state: BleConnectionState.reconnecting,
           isOutputAvailable: false,
         ),
@@ -1166,6 +1168,7 @@ BleManagedConnection _managedConnection({
   required int batteryLevel,
   BleConnectionState state = BleConnectionState.ready,
   bool isOutputAvailable = true,
+  String profileId = OmaoOneBleProfileConfiguration.profileId,
 }) => BleManagedConnection(
   logicalDeviceId: logicalDeviceId,
   platformDeviceId: platformDeviceId,
@@ -1180,7 +1183,7 @@ BleManagedConnection _managedConnection({
   },
   serialNumber: null,
   connectionRecord: BleConnectionRecordContext(
-    profileId: 'test.profile',
+    profileId: profileId,
     connectionSessionId: 1,
     connectedAt: DateTime(2026),
   ),

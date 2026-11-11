@@ -600,6 +600,88 @@ void main() {
     },
   );
 
+  test('device.current-target.output-loss.revokes-control', () async {
+    const unavailableTarget = DeviceSignalControlTarget(
+      logicalDeviceId: 'ios-peripheral-identifier',
+      connectionSessionId: 41,
+    );
+    final registry = harness.container.read(
+      deviceSignalControlRegistryProvider,
+    );
+
+    expect(
+      harness.container.read(activeSignalDeviceTargetProvider).availability,
+      DeviceCurrentTargetAvailability.available,
+    );
+    expect(
+      harness.container.read(activeSignalDeviceConnectionProvider),
+      isNotNull,
+    );
+    expect(harness.mode.setPresetSwingIntensity(66), isTrue);
+    await _flush();
+    expect(
+      registry.stateOf(unavailableTarget)!.status,
+      DeviceControlStatus.granted,
+    );
+
+    // The device stays selected, but its output gate closes. Consumers must
+    // use the typed availability result rather than the selected ID alone.
+    harness.connectionStore.update(
+      _connectionStoreStateFor(
+        harness.manager,
+        connectionState: BleConnectionState.ready,
+        isOutputAvailable: false,
+      ),
+    );
+    await _flush();
+
+    expect(
+      harness.container.read(activeSignalDeviceTargetProvider).availability,
+      DeviceCurrentTargetAvailability.outputUnavailable,
+    );
+    expect(
+      harness.container.read(activeSignalDeviceConnectionProvider),
+      isNull,
+    );
+    expect(registry.stateOf(unavailableTarget)!.effectiveMode, SignalMode.off);
+    expect(
+      registry.stateOf(unavailableTarget)!.status,
+      DeviceControlStatus.unavailable,
+    );
+    expect(harness.container.read(signalModeNotifierProvider), SignalMode.off);
+    expect(harness.arbitrator.activeLease, isNull);
+
+    harness.manager.setConnectionTarget(
+      const BleDevice(
+        id: 'ios-peripheral-identifier',
+        name: 'OMAO-ONE',
+        rssi: -42,
+        isConnected: true,
+      ),
+      connectionSessionId: 42,
+    );
+    harness.updateConnection(DeviceConnectionStatus.connected);
+    await _flush();
+
+    final restored = harness.container.read(activeSignalDeviceTargetProvider);
+    expect(restored.availability, DeviceCurrentTargetAvailability.available);
+    expect(restored.connectionSessionId, 42);
+    expect(
+      harness.container
+          .read(activeSignalDeviceConnectionProvider)
+          ?.connectionSessionId,
+      42,
+    );
+    // Invalidated sessions are retained as unavailable for revocation
+    // observability, but the current target and all future control actions
+    // must use the new session.
+    expect(
+      registry.stateOf(unavailableTarget)!.status,
+      DeviceControlStatus.unavailable,
+    );
+    expect(harness.arbitrator.activeLease, isNull);
+  });
+
   test(
     'signal.mode.bluetooth-stop.never-restores-sync-strength-automatically',
     () async {

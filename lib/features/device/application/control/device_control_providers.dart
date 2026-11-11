@@ -29,6 +29,7 @@ import '../../../resonance/application/services/signal_sync_service.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../../resonance/domain/models/signal_timeline.dart';
 import 'device_signal_control_registry.dart';
+import 'device_current_target_resolver.dart';
 import 'device_control_domain.dart';
 import 'device_control_domain_lifecycle.dart';
 import 'signal_arbitration_policy.dart';
@@ -42,21 +43,26 @@ final requestedSignalModeProvider = Provider<SignalMode>((ref) {
   return ref.read(signalModeNotifierProvider.notifier).requestedMode;
 });
 
-/// The Registry Entry selected as the current Controller operation target.
+/// The typed current Device target consumed by signal control.
+final activeSignalDeviceTargetProvider = Provider<DeviceCurrentTarget>((ref) {
+  return ref.watch(deviceConnectionStoreProvider).currentTarget;
+});
+
+/// Compatibility Registry projection for callers that still require it.
 ///
-/// Selection chooses where this control surface sends output. It remains a
-/// Controller UI/business concern and never takes ownership of a Registry
-/// Entry's connection or recovery lifecycle.
+/// New Device control code must consume [activeSignalDeviceTargetProvider].
 final activeSignalDeviceConnectionProvider = Provider<BleManagedConnection?>((
   ref,
 ) {
-  final selected = ref.watch(deviceConnectionStoreProvider).selectedDevice;
-  if (selected == null ||
-      selected.connectionState != BleConnectionState.ready ||
-      !selected.isOutputAvailable) {
+  final target = ref.watch(activeSignalDeviceTargetProvider);
+  if (resolveDeviceSignalControlTarget(target) == null ||
+      target.logicalDeviceId == null) {
     return null;
   }
-  return selected.managedConnection;
+  return ref
+      .watch(deviceConnectionStoreProvider)
+      .deviceOf(target.logicalDeviceId!)
+      ?.managedConnection;
 });
 
 final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
@@ -270,10 +276,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       prev,
       next,
     ) {
-      final selected = next.selectedDevice;
-      final isSelectedTargetReady =
-          selected?.connectionState == BleConnectionState.ready &&
-          selected?.isOutputAvailable == true;
+      final isSelectedTargetReady = next.currentTarget.isAvailable;
       if (isSelectedTargetReady) {
         _registerDeviceControlTarget();
       } else {
@@ -506,27 +509,20 @@ class SignalModeNotifier extends _$SignalModeNotifier {
             mode: currentMode,
             requestedMode: _requestedMode,
             sessionOutputEnabled: _hasActiveSessionLease,
-            deviceReady:
-                ref
-                    .read(deviceConnectionStoreProvider)
-                    .selectedDevice
-                    ?.isOutputAvailable ==
-                true,
+            deviceReady: ref.read(activeSignalDeviceTargetProvider).isAvailable,
           ),
           intent: intent,
         );
   }
 
   void _registerDeviceControlTarget() {
-    final targetConnection = ref.read(activeSignalDeviceConnectionProvider);
-    if (targetConnection == null || targetConnection.connectionSessionId <= 0) {
+    final target = resolveDeviceSignalControlTarget(
+      ref.read(activeSignalDeviceTargetProvider),
+    );
+    if (target == null) {
       _invalidateCurrentDeviceControlTarget();
       return;
     }
-    final target = DeviceSignalControlTarget(
-      logicalDeviceId: targetConnection.logicalDeviceId,
-      connectionSessionId: targetConnection.connectionSessionId,
-    );
     final registry = ref.read(deviceSignalControlRegistryProvider);
     final previousTarget = _controlTarget;
     if (previousTarget?.key == target.key) {
@@ -557,8 +553,8 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     final arbitrator = ref.read(bleSignalArbitratorProvider);
     arbitrator.replaceOutputTargets(<BleDeviceOutputTarget>[
       BleDeviceOutputTarget(
-        logicalDeviceId: targetConnection.logicalDeviceId,
-        connectionSessionId: targetConnection.connectionSessionId,
+        logicalDeviceId: target.logicalDeviceId,
+        connectionSessionId: target.connectionSessionId,
       ),
     ]);
     registry.register(
@@ -567,10 +563,10 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       arbitrator: arbitrator,
       isSessionOutputEnabled: () => _hasActiveSessionLease,
       isDeviceReady: () {
-        final current = ref.read(activeSignalDeviceConnectionProvider);
-        return current?.state == BleConnectionState.ready &&
-            current?.isOutputAvailable == true &&
-            current?.logicalDeviceId == targetConnection.logicalDeviceId;
+        final current = ref.read(activeSignalDeviceTargetProvider);
+        return current.isAvailable &&
+            current.logicalDeviceId == target.logicalDeviceId &&
+            current.connectionSessionId == target.connectionSessionId;
       },
     );
     _usesLegacyControlTarget = true;
