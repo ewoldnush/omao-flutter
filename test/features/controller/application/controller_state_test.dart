@@ -11,6 +11,7 @@ import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configurat
 import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/network/api_client.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
@@ -44,18 +45,210 @@ void main() {
         selectedLogicalDeviceId: 'one',
       ),
     );
-    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setVibrationIntensity(60);
     expect(harness.player.isPlaying, isTrue);
-    harness.deviceStore.update(DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: {'one': one, 'mio': mio},
-      selectedLogicalDeviceId: 'mio',
-    ));
+    harness.deviceStore.update(
+      DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': one, 'mio': mio},
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
     final state = harness.container.read(controllerStateNotifierProvider);
     expect(state.swingIntensity, 0);
     expect(state.vibrationIntensity, 0);
+    expect(state.selectedVibrationWaveform, _waveform);
     expect(harness.player.isPlaying, isFalse);
+  });
+
+  test('controller.mio-state.select.preserves-one-state', () async {
+    await harness.dispose();
+    final one = _device('one', 1);
+    final mio = _device('mio', 1);
+    harness = _ControllerHarness(
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': one, 'mio': mio},
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
+
+    final mioNotifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+    expect(mioNotifier.selectPreset('mio.suction.rhythm'), isTrue);
+    mioNotifier.setIntensity(66);
+    final mioState = harness.container.read(mioControllerStateNotifierProvider);
+    expect(mioState.logicalDeviceId, 'mio');
+    expect(mioState.connectionSessionId, 1);
+    expect(mioState.selectedPresetId, 'mio.suction.rhythm');
+    expect(mioState.intensity, 66);
+
+    harness.deviceStore.update(
+      DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': one, 'mio': mio},
+        selectedLogicalDeviceId: 'one',
+      ),
+    );
+
+    final afterSwitch = harness.container.read(
+      mioControllerStateNotifierProvider,
+    );
+    expect(afterSwitch.isSelectedTarget, isFalse);
+    expect(afterSwitch.intensity, 0);
+    expect(afterSwitch.selectedPresetId, 'mio.suction.rhythm');
+
+    harness.deviceStore.update(
+      DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': one, 'mio': mio},
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
+    final returnedToMio = harness.container.read(
+      mioControllerStateNotifierProvider,
+    );
+    expect(returnedToMio.isSelectedTarget, isTrue);
+    expect(returnedToMio.selectedPresetId, 'mio.suction.rhythm');
+    expect(returnedToMio.intensity, 0);
+
+    final oneNotifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
+    oneNotifier.selectVibrationWaveform(_waveform);
+    expect(
+      harness.container
+          .read(mioControllerStateNotifierProvider)
+          .selectedPresetId,
+      'mio.suction.rhythm',
+    );
+  });
+
+  test('controller.mio-state.session-change.resets-local-state', () async {
+    await harness.dispose();
+    final mioSessionOne = _device('mio', 1);
+    harness = _ControllerHarness(
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'mio': mioSessionOne},
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
+    final notifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+    notifier.selectPreset('mio.suction.rhythm');
+    notifier.setIntensity(66);
+
+    final mioSessionTwo = _device('mio', 2);
+    harness.deviceStore.update(
+      DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'mio': mioSessionTwo},
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
+
+    final state = harness.container.read(mioControllerStateNotifierProvider);
+    expect(state.logicalDeviceId, 'mio');
+    expect(state.connectionSessionId, 2);
+    expect(state.selectedPresetId, 'mio.suction.default');
+    expect(state.intensity, 0);
+  });
+
+  test('controller.mio-state.select.rejects-unknown-preset', () {
+    final notifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+
+    expect(notifier.selectPreset('controller:1002'), isFalse);
+    expect(
+      harness.container
+          .read(mioControllerStateNotifierProvider)
+          .selectedPresetId,
+      'mio.suction.default',
+    );
+  });
+
+  test('controller.mio-state.strength.clamps-value', () {
+    final notifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+
+    notifier.setStrength(123);
+    expect(
+      harness.container.read(mioControllerStateNotifierProvider).intensity,
+      100,
+    );
+    notifier.setStrength(-1);
+    expect(
+      harness.container.read(mioControllerStateNotifierProvider).intensity,
+      0,
+    );
+  });
+
+  test('controller.mio-state.page.rejects-negative-position', () {
+    final notifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+
+    notifier.selectPage(2);
+    notifier.selectPage(-1);
+
+    expect(
+      harness.container.read(mioControllerStateNotifierProvider).selectedPage,
+      2,
+    );
+  });
+
+  test('controller.mio-state.target-unavailable.resets-local-state', () async {
+    await harness.dispose();
+    final readyMio = _device('mio', 1);
+    harness = _ControllerHarness(
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'mio': readyMio},
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
+    final notifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+    notifier.selectPreset('mio.suction.rhythm');
+    notifier.setStrength(66);
+
+    harness.deviceStore.update(
+      DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {
+          'mio': _device('mio', 1, outputAvailable: false),
+        },
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
+
+    final state = harness.container.read(mioControllerStateNotifierProvider);
+    expect(state.logicalDeviceId, isNull);
+    expect(state.connectionSessionId, isNull);
+    expect(state.isSelectedTarget, isFalse);
+    expect(state.selectedPresetId, 'mio.suction.default');
+    expect(state.intensity, 0);
+  });
+
+  test('controller.mio-state.session-termination.resets-local-state', () {
+    final lifecycle = harness.container.read(sessionLifecycleProvider);
+    final notifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+    lifecycle.beginSession('mio-user');
+    notifier.selectPreset('mio.suction.rhythm');
+    notifier.setStrength(66);
+
+    final termination = lifecycle.beginTermination(
+      SessionTerminationReason.accountSwitch,
+    );
+
+    final state = harness.container.read(mioControllerStateNotifierProvider);
+    expect(state.selectedPresetId, 'mio.suction.default');
+    expect(state.intensity, 0);
+    lifecycle.completeTermination(termination);
   });
 
   test('controller.output.session-change.stops-previous-intensities', () async {
@@ -66,15 +259,24 @@ void main() {
         selectedLogicalDeviceId: 'one',
       ),
     );
-    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setVibrationIntensity(60);
     expect(harness.player.isPlaying, isTrue);
-    harness.deviceStore.update(DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: {'one': _device('one', 2)},
-      selectedLogicalDeviceId: 'one',
-    ));
-    expect(harness.container.read(controllerStateNotifierProvider).vibrationIntensity, 0);
+    harness.deviceStore.update(
+      DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': _device('one', 2)},
+        selectedLogicalDeviceId: 'one',
+      ),
+    );
+    expect(
+      harness.container
+          .read(controllerStateNotifierProvider)
+          .vibrationIntensity,
+      0,
+    );
     expect(harness.player.isPlaying, isFalse);
   });
 
@@ -86,7 +288,9 @@ void main() {
         selectedLogicalDeviceId: 'mio',
       ),
     );
-    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
     notifier.selectSwingWaveform(_swingWaveform);
     notifier.selectVibrationWaveform(_waveform);
     notifier.setSwingIntensity(40);
@@ -103,15 +307,29 @@ void main() {
     await harness.dispose();
     harness = _ControllerHarness(
       deviceStoreState: DeviceConnectionStoreState(
-        devicesByLogicalDeviceId: {'one': _device('one', 1, outputAvailable: false)},
+        devicesByLogicalDeviceId: {
+          'one': _device('one', 1, outputAvailable: false),
+        },
         selectedLogicalDeviceId: 'one',
       ),
     );
-    final notifier = harness.container.read(controllerStateNotifierProvider.notifier);
+    final notifier = harness.container.read(
+      controllerStateNotifierProvider.notifier,
+    );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setVibrationIntensity(60);
-    expect(harness.container.read(controllerStateNotifierProvider).selectedVibrationWaveform, _waveform);
-    expect(harness.container.read(controllerStateNotifierProvider).vibrationIntensity, 0);
+    expect(
+      harness.container
+          .read(controllerStateNotifierProvider)
+          .selectedVibrationWaveform,
+      _waveform,
+    );
+    expect(
+      harness.container
+          .read(controllerStateNotifierProvider)
+          .vibrationIntensity,
+      0,
+    );
     expect(harness.player.isPlaying, isFalse);
   });
 
@@ -663,7 +881,8 @@ class _ControllerHarness {
         controllerRepositoryProvider.overrideWithValue(repository),
         if (deviceStoreState != null)
           deviceConnectionStoreProvider.overrideWith(
-            () => deviceStore = _MutableDeviceConnectionStore(deviceStoreState!),
+            () =>
+                deviceStore = _MutableDeviceConnectionStore(deviceStoreState!),
           ),
         waveformsProvider.overrideWith(
           (ref) async =>
@@ -740,25 +959,34 @@ class _MutableDeviceConnectionStore extends DeviceConnectionStore {
   void update(DeviceConnectionStoreState value) => state = value;
 }
 
-DeviceConnectionViewState _device(String id, int session, {bool outputAvailable = true}) =>
-    DeviceConnectionViewState.fromManagedConnection(BleManagedConnection(
-      logicalDeviceId: id,
-      platformDeviceId: id,
-      identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+DeviceConnectionViewState _device(
+  String id,
+  int session, {
+  bool outputAvailable = true,
+}) => DeviceConnectionViewState.fromManagedConnection(
+  BleManagedConnection(
+    logicalDeviceId: id,
+    platformDeviceId: id,
+    identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+    connectionSessionId: session,
+    state:
+        outputAvailable
+            ? BleConnectionState.ready
+            : BleConnectionState.reconnecting,
+    displayName: id,
+    isOutputAvailable: outputAvailable,
+    deviceInfo: const {},
+    serialNumber: null,
+    connectionRecord: BleConnectionRecordContext(
+      profileId:
+          id == 'mio'
+              ? OmaoMioBleProfileConfiguration.profileId
+              : OmaoOneBleProfileConfiguration.profileId,
       connectionSessionId: session,
-      state: outputAvailable ? BleConnectionState.ready : BleConnectionState.reconnecting,
-      displayName: id,
-      isOutputAvailable: outputAvailable,
-      deviceInfo: const {},
-      serialNumber: null,
-      connectionRecord: BleConnectionRecordContext(
-        profileId: id == 'mio'
-            ? OmaoMioBleProfileConfiguration.profileId
-            : OmaoOneBleProfileConfiguration.profileId,
-        connectionSessionId: session,
-        connectedAt: DateTime(2026),
-      ),
-    ));
+      connectedAt: DateTime(2026),
+    ),
+  ),
+);
 
 class _MutableControllerConnectionFlow
     extends ControllerConnectionFlowController {
