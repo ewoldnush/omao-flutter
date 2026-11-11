@@ -4,7 +4,7 @@ class Waveforms extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get configurationScope =>
       text().withDefault(const Constant('omao_one'))();
-  TextColumn get waveformKey => text().unique()();
+  TextColumn get waveformKey => text()();
   TextColumn get name => text()();
   TextColumn get channel =>
       text().customConstraint("CHECK (channel IN ('swing', 'vibration'))")();
@@ -48,6 +48,11 @@ class Waveforms extends Table {
       )
     ''',
   ];
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {configurationScope, waveformKey},
+  ];
 }
 
 /// Per-user cached metadata for the official catalog. The catalog itself stays
@@ -66,7 +71,7 @@ class OfficialCatalogState extends Table {
   String get tableName => 'official_catalog_state';
 
   @override
-  Set<Column> get primaryKey => {id};
+  Set<Column> get primaryKey => {configurationScope};
 
   @override
   List<String> get customConstraints => ['CHECK (id = 1)'];
@@ -110,7 +115,7 @@ class FavoriteSlots extends Table {
 
   @override
   List<Set<Column>> get uniqueKeys => [
-    {channel, page, slotIndex},
+    {configurationScope, channel, page, slotIndex},
     {waveformId},
   ];
 }
@@ -145,5 +150,5 @@ class WaveformConfigSyncStates extends Table {
   IntColumn get pendingLocalUploadRevision => integer().nullable()();
 
   @override
-  Set<Column> get primaryKey => {channel};
+  Set<Column> get primaryKey => {configurationScope, channel};
 }

@@ -64,7 +64,10 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('PRAGMA foreign_keys = ON');
         // Pre-release v15 development databases can lack the scope columns.
         await _ensureControllerConfigurationScopeColumns();
+
         await _ensureScopedOfficialCatalogState();
+        await _ensureFavoriteSlotScopeTriggers();
+
         if (await _tableExists('device_bindings')) {
           // Unreleased v15 development databases may predate this column.
           // Production v14 databases receive it in the v15 migration below.
@@ -169,6 +172,7 @@ class AppDatabase extends _$AppDatabase {
           // before legacy rows have stable keys.
           if (from < 15) {
             await _migrateControllerIdentityToV15(m);
+            await _migrateWaveformConfigSyncStatesToV15(m);
             // This release's product-history table belongs to the same
             // v14 → v15 upgrade as the controller identity schema. v15 has
             // not shipped yet, so keeping them in one transaction avoids a
@@ -348,6 +352,9 @@ class AppDatabase extends _$AppDatabase {
       'waveform_keyframes',
     );
     final slotRows = await _readControllerTableIfPresent('favorite_slots');
+    final catalogRows = await _readControllerTableIfPresent(
+      'official_catalog_state',
+    );
     // Drift stores SQLite DateTime values as Unix seconds. Raw migration SQL
     // must use the same unit; milliseconds would decode thousands of years
     // in the future when the database is reopened.
@@ -419,10 +426,33 @@ class AppDatabase extends _$AppDatabase {
     await customStatement('DROP TABLE IF EXISTS favorite_slots');
     await customStatement('DROP TABLE IF EXISTS waveform_keyframes');
     await customStatement('DROP TABLE IF EXISTS waveforms');
+    await customStatement('DROP TABLE IF EXISTS official_catalog_state');
     await migrator.createTable(waveforms);
     await migrator.createTable(waveformKeyframes);
     await migrator.createTable(favoriteSlots);
     await migrator.createTable(officialCatalogState);
+    // v14 stores a single catalog cache record. It is necessarily ONE data
+    // and must survive the table rebuild along with the waveform content.
+    final catalog = catalogRows.cast<Map<String, Object?>?>().firstWhere(
+      (row) => row?['id'] == 1,
+      orElse: () => null,
+    );
+    if (catalog != null) {
+      await customStatement(
+        'INSERT INTO official_catalog_state '
+        '(id, configuration_scope, source, catalog_revision, catalog_hash, '
+        'last_successful_refresh_at, last_error) '
+        'VALUES (1, ?, ?, ?, ?, ?, ?)',
+        [
+          'omao_one',
+          catalog['source'],
+          catalog['catalog_revision'],
+          catalog['catalog_hash'],
+          catalog['last_successful_refresh_at'],
+          catalog['last_error'],
+        ],
+      );
+    }
     final usedKeys = <String>{
       ...ControllerOfficialCatalogMigrationIndex.channelByOfficialKey.keys,
     };
@@ -589,6 +619,96 @@ class AppDatabase extends _$AppDatabase {
     // Removing unmappable legacy built-ins can leave holes in a page. Keep
     // the existing v14 invariant: retained slots compact within their page.
     await _removeUnsupportedWaveformsAndNormalizeFavoriteSlots();
+  }
+
+  /// Rebuilds the sync-state table instead of merely adding the scope column.
+  /// SQLite cannot change its primary key in place. Every shipped source
+  /// database predates MIO, so retained rows are deterministically ONE data.
+  Future<void> _migrateWaveformConfigSyncStatesToV15(Migrator migrator) async {
+    final rows = await _readControllerTableIfPresent(
+      'waveform_config_sync_states',
+    );
+    await customStatement('DROP TABLE IF EXISTS waveform_config_sync_states');
+    await migrator.createTable(waveformConfigSyncStates);
+    for (final row in rows) {
+      final channel = row['channel'];
+      if (channel is! String || channel.trim().isEmpty) continue;
+      await customStatement(
+        'INSERT INTO waveform_config_sync_states '
+        '(configuration_scope, channel, last_seen_remote_hash, '
+        'last_successful_check_at, pending_remote_hash, '
+        'pending_remote_snapshot, pending_remote_fetched_at, '
+        'pending_needs_reconciliation, last_sync_error, local_revision, '
+        'pending_local_upload_snapshot, pending_local_upload_hash, '
+        'pending_local_upload_revision) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          'omao_one',
+          channel,
+          row['last_seen_remote_hash'],
+          row['last_successful_check_at'],
+          row['pending_remote_hash'],
+          row['pending_remote_snapshot'],
+          row['pending_remote_fetched_at'],
+          _intOrDefault(row['pending_needs_reconciliation'], 0),
+          row['last_sync_error'],
+          _intOrDefault(row['local_revision'], 0),
+          row['pending_local_upload_snapshot'],
+          row['pending_local_upload_hash'],
+          row['pending_local_upload_revision'],
+        ],
+      );
+    }
+  }
+
+  /// SQLite cannot express a foreign key from a scoped slot to the globally
+  /// keyed waveform ID without changing every existing child reference.
+  /// These triggers keep the stable ID relationship and enforce that both
+  /// records belong to the same product scope.
+  Future<void> _ensureFavoriteSlotScopeTriggers() async {
+    if (!await _tableExists('favorite_slots') ||
+        !await _tableExists('waveforms')) {
+      return;
+    }
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS favorite_slots_scope_matches_waveform_insert
+      BEFORE INSERT ON favorite_slots
+      FOR EACH ROW
+      WHEN NOT EXISTS (
+        SELECT 1 FROM waveforms
+        WHERE id = NEW.waveform_id
+          AND configuration_scope = NEW.configuration_scope
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'favorite slot scope must match waveform scope');
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS favorite_slots_scope_matches_waveform_update
+      BEFORE UPDATE OF configuration_scope, waveform_id ON favorite_slots
+      FOR EACH ROW
+      WHEN NOT EXISTS (
+        SELECT 1 FROM waveforms
+        WHERE id = NEW.waveform_id
+          AND configuration_scope = NEW.configuration_scope
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'favorite slot scope must match waveform scope');
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS waveforms_scope_matches_favorite_slots_update
+      BEFORE UPDATE OF configuration_scope ON waveforms
+      FOR EACH ROW
+      WHEN EXISTS (
+        SELECT 1 FROM favorite_slots
+        WHERE waveform_id = NEW.id
+          AND configuration_scope <> NEW.configuration_scope
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'waveform scope must match favorite slot scope');
+      END
+    ''');
   }
 
   String _stringOrEmpty(Object? value) => value is String ? value : '';

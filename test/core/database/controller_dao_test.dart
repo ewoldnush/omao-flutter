@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart';
+import 'package:omao_app/core/database/daos/controller_dao.dart';
 
 import '../../support/test_database.dart';
 import '../../support/test_resources.dart';
@@ -42,6 +43,49 @@ void main() {
       expect(state?.source, 'remote');
       expect(state?.catalogRevision, 3);
       expect(state?.catalogHash, 'hash-2');
+    });
+
+    test('device.storage.scope.dao.isolates-custom-waveform-names', () async {
+      final oneDao = ControllerDao.scoped(
+        database.db.controllerDao,
+        'omao_one',
+      );
+      final mioDao = ControllerDao.scoped(
+        database.db.controllerDao,
+        'omao_mio',
+      );
+      Future<void> insertCustom(ControllerDao dao, String scope) async {
+        await dao.insertWaveform(
+          WaveformsCompanion.insert(
+            waveformKey: 'custom:$scope-shared-name',
+            name: '同名自定义波形',
+            channel: 'swing',
+            kind: const Value('custom'),
+            isBuiltIn: const Value(false),
+          ),
+        );
+      }
+
+      await insertCustom(oneDao, 'omao_one');
+      await insertCustom(mioDao, 'omao_mio');
+      await oneDao.deduplicateCustomWaveformsAndEnsureNameIndex();
+
+      final oneWaveforms = await oneDao.getAllWaveforms();
+      final mioWaveforms = await mioDao.getAllWaveforms();
+      expect(oneWaveforms, hasLength(1));
+      expect(mioWaveforms, hasLength(1));
+      expect(
+        {
+          oneWaveforms.single.waveform.configurationScope,
+          mioWaveforms.single.waveform.configurationScope,
+        },
+        {'omao_one', 'omao_mio'},
+      );
+
+      await expectLater(
+        insertCustom(oneDao, 'omao_one'),
+        throwsA(isA<Exception>()),
+      );
     });
 
     test('save.persists-keyframes', () async {

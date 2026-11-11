@@ -60,9 +60,17 @@
 
 | 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
 |---|---|---|---|---|---|
-| `controller.config.mio-storage.rejects-unscoped-repository` | 本地仓储尚未按设备隔离时，拒绝以 MIO 作用域创建，不能读取或修改 ONE 配置。 | Repository + 内存 Drift | 无 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.mio-storage.starts-with-isolated-configuration` | MIO 仓库可创建且初始不读取 ONE 的波形或槽位；MIO 不返回 swing 数据。 | Repository + 内存 Drift | 无 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `controller.config.mio-remote-swing.rejects-without-write` | MIO 收到 swing 远端快照时，在事务写入前拒绝，且不创建波形或同步状态。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
+| `controller.config.scope.isolates-writes-and-reset` | ONE 与 MIO 可分别写入 vibration；MIO 删除或 reset 不影响 ONE，且 reset 后 MIO 仅保存 vibration。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
+| `controller.config.mio-swing.rejects-local-write` | MIO 拒绝本地创建 swing 自定义波形，数据库不产生写入。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
+| `controller.config.mio-swing.rejects-catalog-write` | MIO 拒绝写入 swing 官方目录变更，数据库不产生写入。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
 | `controller.config.mio-sync.rejects-unscoped-backend` | 远端接口和 outbox 尚无作用域时拒绝 MIO 同步，不请求网络或修改 ONE 配置。 | Sync coordinator + 内存 Drift | 无 | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.prerelease-v15.assigns-legacy-data-to-one` | 未发布的旧 v15 库补充作用域字段时，波形、常用槽位、目录状态和待上传快照均归属 ONE，原内容和引用保留。 | Migration + 真实 SQLite 文件 | 无 | ✅ | `test/core/database/v15_controller_scope_migration_test.dart` |
+| `device.storage.scope.migration.rebuilds-composite-constraints` | 从线上 v14 升级到 v15 时，重建 scope-aware 同步状态主键和目录主键；历史配置、槽位、keyframe 与同步状态归属 ONE，且无外键错误。 | Migration + 真实 SQLite 文件 | 无 | ✅ | 同上 |
+| `device.storage.scope.isolates-schema-records` | 新 v15 数据库中 ONE 与 MIO 可使用相同 waveform key、相同 vibration 槽位坐标，并保存各自同步状态与目录状态。 | SQLite schema contract | 无 | ✅ | 同上 |
+| `device.storage.scope.rejects-conflicts` | 同一 scope 的重复 key、槽位、同步状态或目录状态被拒绝；槽位不能跨 scope 引用波形。 | SQLite schema contract | 无 | ✅ | 同上 |
+| `device.storage.scope.dao.isolates-custom-waveform-names` | 安装自定义波形名称索引后，ONE 与 MIO 同通道可保留同名波形；同一 scope 内重复名称仍被拒绝。 | DAO + 内存 Drift | 无 | ✅ | `test/core/database/controller_dao_test.dart` |
 | `controller.output.target-switch.stops-previous-intensities` | 操作目标从 ONE 切换到 MIO 时，停止旧波形并清零两通道强度。 | Provider + 设备状态 fake | 无 | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.output.session-change.stops-previous-intensities` | 同一设备连接会话变化时，不延续旧会话播放和强度。 | 同上 | 无 | ✅ | 同上 |
 | `controller.output.mio-target.rejects-one-presets` | MIO 配置尚未隔离时，不接受 ONE 的预设和强度，也不启动播放器。 | 同上 | 无 | ✅ | 同上 |
