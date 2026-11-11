@@ -41,28 +41,3 @@ class ResonanceMotorControlState {
       presetId != null &&
       candidates.any((candidate) => candidate.id == presetId);
 }
-
-/// Independent temporary MIO UI candidates.
-///
-/// The future MIO configuration source replaces this list without affecting
-/// ONE's Controller waveform catalog or the shared selection UI contract.
-const mioSuctionPresetCandidates = <ResonanceMotorPreset>[
-  ResonanceMotorPreset(id: 'mio.suction.default', name: '默认吮吸'),
-  ResonanceMotorPreset(id: 'mio.suction.rhythm', name: '律动吮吸'),
-];
-
-class MioSuctionPresetState {
-  const MioSuctionPresetState({
-    this.selectedPresetId = 'mio.suction.default',
-    this.intensity = 0,
-  });
-
-  final String? selectedPresetId;
-  final int intensity;
-
-  MioSuctionPresetState copyWith({String? selectedPresetId, int? intensity}) =>
-      MioSuctionPresetState(
-        selectedPresetId: selectedPresetId ?? this.selectedPresetId,
-        intensity: intensity ?? this.intensity,
-      );
-}

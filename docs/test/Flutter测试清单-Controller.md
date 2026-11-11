@@ -535,6 +535,19 @@
 | `controller.catalog.identity.reopen-isolates-user-and-scope` | 用户文件数据库重开后保留本用户 MIO 身份，不串到其他用户或 ONE 作用域。 | Store + 用户存储 + 后台 SQLite | ✅ | 同上 |
 | `controller.catalog.identity.migrates-legacy-one` | 旧 ONE 目录身份在未发布 v15 库打开时保留，并标记为 legacy hash 方案；不创建 MIO 身份。 | Migration + 真实 SQLite | ✅ | 同上 |
 
+##### MIO Controller 运行时状态
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.output.target-switch.stops-previous-intensities` | 当前控制目标由 ONE 切至 MIO 时，ONE 的实际输出必须停止、强度归零，但已选 ONE 波形仍保留为其独立内存选择。 | Provider/Service + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.mio-state.select.preserves-one-state` | MIO 选择预设和强度后切换至 ONE，MIO 强度归零而同 session 预设可恢复展示；选择 ONE 波形不得覆盖 MIO 选择。 | Provider + runtime connection fake | ✅ | 同上 |
+| `controller.mio-state.session-change.resets-local-state` | 同一 MIO logical device 进入新 connection session 时，旧预设与强度不得复用，新状态回到安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
+| `controller.mio-state.select.rejects-unknown-preset` | 非 MIO 候选的 preset id 必须被拒绝，现有本地选择保持不变。 | Provider | ✅ | 同上 |
+| `controller.mio-state.strength.clamps-value` | MIO 强度必须限制在 0–100，超出上下界的输入不得泄漏到 UI 状态。 | Provider | ✅ | 同上 |
+| `controller.mio-state.page.rejects-negative-position` | MIO 卡片页面位置只接受非负索引，非法负值不得覆盖当前页面状态。 | Provider | ✅ | 同上 |
+| `controller.mio-state.target-unavailable.resets-local-state` | MIO selected target 断开、降级或失去 output availability 时，target/session、预设与强度必须清除至安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
+| `controller.mio-state.session-termination.resets-local-state` | 账号会话终止时，MIO 的本地选择与强度立即恢复安全默认值，不能泄漏到后续账号。 | Provider + SessionLifecycle | ✅ | 同上 |
+
 ##### 3.3.1.7 波形内容校验 `WaveformContentValidator`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |

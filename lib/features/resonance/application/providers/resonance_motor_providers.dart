@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/devices/models/omao_product_id.dart';
-import '../../../../core/session/session_lifecycle.dart';
 import '../../../device/application/providers/connected_omao_product_connections_provider.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../../controller/domain/models/controller_preset_candidates.dart';
@@ -35,41 +34,10 @@ final activeResonanceMotorsProvider = Provider<List<ResonanceMotorDescriptor>>((
   ]);
 });
 
-/// MIO-only preset state. It is intentionally independent from Controller's
-/// TWO ONE channels and is reset whenever the account session is no longer
-/// active, preventing an old account's UI selection from leaking forward.
-final mioSuctionPresetNotifierProvider =
-    NotifierProvider<MioSuctionPresetNotifier, MioSuctionPresetState>(
-      MioSuctionPresetNotifier.new,
-    );
-
-class MioSuctionPresetNotifier extends Notifier<MioSuctionPresetState> {
-  @override
-  MioSuctionPresetState build() {
-    final lifecycle = ref.watch(sessionLifecycleProvider);
-    final subscription = lifecycle.changes.listen((next) {
-      if (!next.isActive) reset();
-    });
-    ref.onDispose(subscription.cancel);
-    return const MioSuctionPresetState();
-  }
-
-  bool applySelection(String? presetId) {
-    if (!mioSuctionPresetCandidates.any(
-      (candidate) => candidate.id == presetId,
-    )) {
-      return false;
-    }
-    state = state.copyWith(selectedPresetId: presetId);
-    return true;
-  }
-
-  void setIntensity(int intensity) {
-    state = state.copyWith(intensity: intensity.clamp(0, 100));
-  }
-
-  void reset() => state = const MioSuctionPresetState();
-}
+/// Compatibility name for Resonance callers while MIO's runtime selection
+/// state is owned by Controller alongside the MIO product page.
+@Deprecated('Use mioControllerStateNotifierProvider.')
+final mioSuctionPresetNotifierProvider = mioControllerStateNotifierProvider;
 
 /// Productized control read model used by the panel and preset picker.
 ///
@@ -82,7 +50,7 @@ final activeResonanceMotorControlsProvider =
       final includesOne = motors.any(
         (motor) => motor.product == OmaoProductId.omaoOne,
       );
-      final mioState = ref.watch(mioSuctionPresetNotifierProvider);
+      final mioState = ref.watch(mioControllerStateNotifierProvider);
       final controllerState =
           includesOne ? ref.watch(controllerStateNotifierProvider) : null;
 
@@ -106,7 +74,10 @@ final activeResonanceMotorControlsProvider =
               ),
               ResonanceMotorId.mioSuction => ResonanceMotorControlState(
                 motor: motor,
-                candidates: mioSuctionPresetCandidates,
+                candidates: List<ResonanceMotorPreset>.unmodifiable([
+                  for (final preset in mioControllerPresetCandidates)
+                    ResonanceMotorPreset(id: preset.id, name: preset.name),
+                ]),
                 selectedPresetId: mioState.selectedPresetId,
                 intensity: mioState.intensity,
                 isOutputImplemented: false,

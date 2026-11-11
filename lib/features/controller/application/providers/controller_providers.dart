@@ -39,9 +39,10 @@ import '../../../device/application/connection/device_connection_store.dart';
 part 'controller_providers.g.dart';
 
 /// Replace a product source here when its independent catalog is available.
-final deviceOfficialCatalogSourcesProvider = Provider<DeviceOfficialCatalogSources>(
-  (ref) => const DeviceOfficialCatalogSources(),
-);
+final deviceOfficialCatalogSourcesProvider =
+    Provider<DeviceOfficialCatalogSources>(
+      (ref) => const DeviceOfficialCatalogSources(),
+    );
 
 @riverpod
 ControllerRepository controllerRepository(Ref ref) {
@@ -592,7 +593,9 @@ Future<domain.DeviceBinding?> deviceBindingByLogicalDevice(
       .getDeviceBinding(logicalDeviceId);
 }
 
-@Deprecated('Use deviceBindingsProvider or deviceBindingByLogicalDeviceProvider.')
+@Deprecated(
+  'Use deviceBindingsProvider or deviceBindingByLogicalDeviceProvider.',
+)
 @riverpod
 Future<domain.DeviceBinding?> activeDeviceBinding(Ref ref) {
   return ref.watch(controllerRepositoryProvider).getActiveDeviceBinding();
@@ -621,7 +624,10 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     ref.watch(waveformPlayerServiceProvider);
 
     _wasConnectedInCurrentFlow =
-        ref.read(deviceConnectionStoreProvider).selectedDevice?.isOutputAvailable ==
+        ref
+            .read(deviceConnectionStoreProvider)
+            .selectedDevice
+            ?.isOutputAvailable ==
         true;
     ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
       previous,
@@ -635,15 +641,11 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
           (previousId != nextId ||
               previousId != null && previousSession != nextSession)) {
         _onDisconnected();
-        if (!_currentTargetUsesOneConfiguration) {
-          state = ControllerUiState(
-            selectedPage: state.selectedPage,
-            lastSelectedPage: state.lastSelectedPage,
-          );
-        } else {
+        if (_currentTargetUsesOneConfiguration) {
           Future.microtask(_syncDefaultSelections);
         }
-        _wasConnectedInCurrentFlow = next.selectedDevice?.isOutputAvailable == true;
+        _wasConnectedInCurrentFlow =
+            next.selectedDevice?.isOutputAvailable == true;
         return;
       }
       if (next.selectedDevice?.isOutputAvailable == true) {
@@ -965,6 +967,169 @@ class ControllerUiState {
           selectedVibrationWaveform ?? this.selectedVibrationWaveform,
       swingIntensity: swingIntensity ?? this.swingIntensity,
       vibrationIntensity: vibrationIntensity ?? this.vibrationIntensity,
+    );
+  }
+}
+
+/// Stable Controller-local identity for a MIO single-motor preset.
+///
+/// This deliberately does not reuse [Waveform]. MIO's product protocol and
+/// configuration source are independent from ONE's two-channel waveform
+/// catalog.
+class MioControllerPreset {
+  const MioControllerPreset({required this.id, required this.name});
+
+  final String id;
+  final String name;
+}
+
+/// Temporary MIO-only candidates until the MIO configuration scope supplies
+/// a persisted product catalog.
+const mioControllerPresetCandidates = <MioControllerPreset>[
+  MioControllerPreset(id: 'mio.suction.default', name: '默认吮吸'),
+  MioControllerPreset(id: 'mio.suction.rhythm', name: '律动吮吸'),
+];
+
+/// Controller runtime state for the MIO single-motor page.
+///
+/// It is intentionally independent from [ControllerUiState]: it has no ONE
+/// waveform, swing/vibration channel, or player ownership.
+class MioControllerUiState {
+  const MioControllerUiState({
+    this.logicalDeviceId,
+    this.connectionSessionId,
+    this.isSelectedTarget = false,
+    this.selectedPresetId = 'mio.suction.default',
+    this.intensity = 0,
+    this.selectedPage = 0,
+  });
+
+  final String? logicalDeviceId;
+  final int? connectionSessionId;
+  final bool isSelectedTarget;
+  final String? selectedPresetId;
+  final int intensity;
+  final int selectedPage;
+
+  MioControllerUiState copyWith({
+    Object? logicalDeviceId = _mioStateSentinel,
+    Object? connectionSessionId = _mioStateSentinel,
+    bool? isSelectedTarget,
+    Object? selectedPresetId = _mioStateSentinel,
+    int? intensity,
+    int? selectedPage,
+  }) => MioControllerUiState(
+    logicalDeviceId:
+        identical(logicalDeviceId, _mioStateSentinel)
+            ? this.logicalDeviceId
+            : logicalDeviceId as String?,
+    connectionSessionId:
+        identical(connectionSessionId, _mioStateSentinel)
+            ? this.connectionSessionId
+            : connectionSessionId as int?,
+    isSelectedTarget: isSelectedTarget ?? this.isSelectedTarget,
+    selectedPresetId:
+        identical(selectedPresetId, _mioStateSentinel)
+            ? this.selectedPresetId
+            : selectedPresetId as String?,
+    intensity: intensity ?? this.intensity,
+    selectedPage: selectedPage ?? this.selectedPage,
+  );
+}
+
+const _mioStateSentinel = Object();
+
+/// The MIO Controller page owns this state independently from the ONE
+/// two-channel [controllerStateNotifierProvider].
+final mioControllerStateNotifierProvider =
+    NotifierProvider<MioControllerStateNotifier, MioControllerUiState>(
+      MioControllerStateNotifier.new,
+    );
+
+class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
+  @override
+  MioControllerUiState build() {
+    ref.keepAlive();
+    final initialStore = ref.read(deviceConnectionStoreProvider);
+    ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
+      _,
+      next,
+    ) {
+      _syncSelectedTarget(next);
+    });
+    final lifecycle = ref.watch(sessionLifecycleProvider);
+    final subscription = lifecycle.changes.listen((next) {
+      if (!next.isActive) reset();
+    });
+    ref.onDispose(subscription.cancel);
+    return _stateForSelectedTarget(initialStore);
+  }
+
+  bool selectPreset(String? presetId) {
+    if (!mioControllerPresetCandidates.any(
+      (candidate) => candidate.id == presetId,
+    )) {
+      return false;
+    }
+    state = state.copyWith(selectedPresetId: presetId);
+    return true;
+  }
+
+  @Deprecated('Use selectPreset.')
+  bool applySelection(String? presetId) => selectPreset(presetId);
+
+  void setStrength(int intensity) {
+    state = state.copyWith(intensity: intensity.clamp(0, 100));
+  }
+
+  @Deprecated('Use setStrength.')
+  void setIntensity(int intensity) => setStrength(intensity);
+
+  void selectPage(int page) {
+    if (page < 0) return;
+    state = state.copyWith(selectedPage: page);
+  }
+
+  void reset() => state = const MioControllerUiState();
+
+  void _syncSelectedTarget(DeviceConnectionStoreState store) {
+    final target = store.selectedDevice;
+    if (target?.product != OmaoProductId.omaoMio) {
+      if (state.isSelectedTarget || state.intensity != 0) {
+        state = state.copyWith(isSelectedTarget: false, intensity: 0);
+      }
+      return;
+    }
+    if (!target!.isOutputAvailable) {
+      state = const MioControllerUiState();
+      return;
+    }
+    final isSameSession =
+        state.logicalDeviceId == target.logicalDeviceId &&
+        state.connectionSessionId == target.connectionSessionId;
+    if (isSameSession) {
+      state = state.copyWith(isSelectedTarget: true);
+      return;
+    }
+    state = MioControllerUiState(
+      logicalDeviceId: target.logicalDeviceId,
+      connectionSessionId: target.connectionSessionId,
+      isSelectedTarget: true,
+    );
+  }
+
+  MioControllerUiState _stateForSelectedTarget(
+    DeviceConnectionStoreState store,
+  ) {
+    final target = store.selectedDevice;
+    if (target?.product != OmaoProductId.omaoMio ||
+        target?.isOutputAvailable != true) {
+      return const MioControllerUiState();
+    }
+    return MioControllerUiState(
+      logicalDeviceId: target!.logicalDeviceId,
+      connectionSessionId: target.connectionSessionId,
+      isSelectedTarget: true,
     );
   }
 }

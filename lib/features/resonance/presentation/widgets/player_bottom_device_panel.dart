@@ -624,8 +624,8 @@ class _PlayerBottomDevicePanelState
       enabled: true,
       onChanged: (value) {
         ref
-            .read(mioSuctionPresetNotifierProvider.notifier)
-            .setIntensity(_strengthValues[value.round()]);
+            .read(mioControllerStateNotifierProvider.notifier)
+            .setStrength(_strengthValues[value.round()]);
       },
     ),
   };
@@ -692,8 +692,8 @@ class _PlayerBottomDevicePanelState
       value: _strengthIndexFromValue(control.intensity).toDouble(),
       onChanged: (value) {
         ref
-            .read(mioSuctionPresetNotifierProvider.notifier)
-            .setIntensity(_strengthValues[value.round()]);
+            .read(mioControllerStateNotifierProvider.notifier)
+            .setStrength(_strengthValues[value.round()]);
       },
       onSettingsTap: _showPresetSelection,
     ),
@@ -1300,8 +1300,8 @@ class _PlayerBottomDevicePanelState
       (control) => control.motor.id == ResonanceMotorId.mioSuction,
     )) {
       if (!ref
-          .read(mioSuctionPresetNotifierProvider.notifier)
-          .applySelection(selectedPresetIds[ResonanceMotorId.mioSuction])) {
+              .read(mioControllerStateNotifierProvider.notifier)
+          .selectPreset(selectedPresetIds[ResonanceMotorId.mioSuction])) {
         return false;
       }
     }
