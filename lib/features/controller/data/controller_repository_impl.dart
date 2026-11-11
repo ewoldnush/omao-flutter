@@ -62,6 +62,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
          ControllerDao.scoped(dao, configurationScope.storageCode),
        );
 
+  @override
+  ConfigurationScope get configurationScope => _configurationScope;
+
   Future<T> _runWrite<T>(String operation, Future<T> Function() action) =>
       _writeCoordinator?.run(operation, action) ?? action();
 
