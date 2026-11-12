@@ -20,6 +20,10 @@
 | `device.capability.single-channel.excludes-unsupported` | 单通道能力只支持所声明的通道，不推断第二通道。 | Domain | 无 | ✅ | 同上 |
 | `device.capability.mio.exposes-vibration-only` | MIO 的业务能力版本 1 只支持 vibration，未知版本不可解析。 | Domain + 能力目录 | 无 | ✅ | 同上 |
 | `device.capability.legacy-mio.remains-readable` | 旧的预发布 MIO Profile ID 必须继续解析为单 vibration 能力，保证已持久化 binding 不会因运行时 ID 更正而变成未知设备。 | Domain + 能力目录 | 无 | ✅ | 同上 |
+| `device.status.remaining-time.reports-value-pending-and-read-failure` | 通用 Device 状态快照必须为 `remainingTime` 返回分钟值；缺失设备、未知 Profile、未收到首个遥测值及 BLE 读取失败均返回统一的类型化状态，不让调用方读取原始 telemetry map。 | Provider + Registry snapshot fake | 无 | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
+| `device.connection-facts.exposes-typed-current-and-ready-devices` | Device 公开连接事实按稳定逻辑 ID 返回可输出设备；未选择时返回类型化不可用原因，显式选择后才公开当前输出设备与可控 target。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
+| `device.control.current-target.rejects-unavailable` | 控制命令入口在没有可用当前 target 时不访问控制域，并返回包含类型化不可用原因的拒绝结果。 | Application / Domain | 无 | ✅ | 同上 |
+| `device.control.current-target.routes-available-target` | 控制命令入口对可用目标必须原样转交该逻辑设备 ID 与连接代次及控制意图，不能退化为全局或首个连接 target。 | Application / Domain fake | 无 | ✅ | 同上 |
 | `device.configuration-scope.products.have-distinct-stable-codes` | ONE 与 MIO 使用不同的稳定配置作用域编码；未知编码不能被解析为已知作用域。 | Domain | 无 | ✅ | `test/features/device/domain/models/configuration_scope_test.dart` |
 
 ### 2.2 设备上下文与连接投影
@@ -35,7 +39,7 @@
 | `device.connection-store.rejects-unknown-target-without-fallback` | 选择未知设备时不回退到其他 ready 设备。 | 同上 | 无 | ✅ | 同上 |
 | `device.current-target.reports-availability` | 当前目标以类型化结果区分未选择、设备消失、未知产品、同产品冲突、非 ready、不可输出、无效会话和可输出状态，调用方无需解释裸逻辑设备 ID。 | Domain + 连接投影 | 无 | ✅ | `test/features/device/application/connection/device_current_target_test.dart` |
 | `device.current-target.control-target.requires-availability` | 仅类型化结果为可用时才能转换成精确的逻辑设备和会话控制 target；未选择或不可输出时不得构造控制 target。 | 输出契约 / Domain | 无 | ✅ | 同上 |
-| `device.current-target.output-loss.revokes-control` | 当前目标由可用变为不可输出时，`SignalModeNotifier` 必须撤销其输出控制并关闭模式；恢复后当前目标 Provider 与兼容连接投影必须切换到新 session，旧 session 仅保留不可用撤销记录、不能恢复输出。无新控制意图时不要求预注册新 Registry 空槽。其余不可用原因由 `device.current-target.reports-availability` 与 `device.current-target.control-target.requires-availability` 覆盖。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `device.current-target.output-loss.revokes-control` | 当前目标由可用变不可用时，`SignalModeNotifier` 必须撤销其输出控制并关闭模式；恢复后当前 target 必须切换到新 session，旧 session 的控制 slot 必须移除且不能恢复输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.connection-store.blocks-conflicting-product-devices` | 同产品存在冲突连接时，产品入口与设备上下文均不授予能力和输出可用状态。 | 同上 | 无 | ✅ | 同上 |
 | `device.connection-store.preserves-other-product-on-reconnect` | 一台设备重连或会话变化时，不改写另一产品的选择与连接投影。 | 同上 | 无 | ✅ | 同上 |
 

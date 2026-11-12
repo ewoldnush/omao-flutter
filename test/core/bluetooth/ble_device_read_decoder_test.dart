@@ -49,6 +49,14 @@ void main() {
         BleTelemetryDecodeFailureReason.invalidValue,
       ),
     );
+    expect(
+      decoder.decode(BleCharacteristicRole.remainingTime, const [61]),
+      isA<BleTelemetryDecodeFailure>().having(
+        (failure) => failure.reason,
+        'reason',
+        BleTelemetryDecodeFailureReason.invalidValue,
+      ),
+    );
   });
 
   test('core.bluetooth.telemetry.decoder.rejects-invalid-utf8', () {

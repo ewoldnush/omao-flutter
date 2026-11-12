@@ -11,7 +11,14 @@ import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configurat
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
+import 'package:omao_app/features/device/application/control/device_control_access.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/signal_arbitration_policy.dart';
+import 'package:omao_app/features/device/application/control/signal_control_coordinator.dart';
+import 'package:omao_app/features/device/application/status/device_status_provider.dart';
 import 'package:omao_app/features/device/domain/models/device_context.dart';
+import 'package:omao_app/features/device/domain/models/device_status.dart';
+import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/domain/models/device_binding.dart';
@@ -53,6 +60,216 @@ void main() {
     expect(context.configurationScope, 'omao_mio');
     expect(context.capabilitySource, DeviceCapabilitySource.bindingCache);
     expect(context.isOutputAvailable, isFalse);
+  });
+
+  test(
+    'device.status.remaining-time.reports-value-pending-and-read-failure',
+    () async {
+      final registry = _SnapshotRegistry();
+      final container = ProviderContainer(
+        overrides: [bleConnectionRegistryProvider.overrideWithValue(registry)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+      container.read(deviceConnectionStoreProvider);
+      expect(
+        container
+            .read(deviceStatusProvider('missing'))
+            .valueOf<int>(DeviceStatusKey.remainingTime)
+            .availability,
+        DeviceStatusAvailability.deviceMissing,
+      );
+
+      registry.emitConnections(<BleManagedConnection>[
+        _connection(
+          logicalDeviceId: 'mio',
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+          displayName: 'OMAO-MIO',
+          batteryLevel: 50,
+          remainingTimeMinutes: 9,
+        ),
+      ]);
+      await _flush();
+      expect(
+        container
+            .read(deviceStatusProvider('mio'))
+            .valueOf<int>(DeviceStatusKey.remainingTime),
+        isA<DeviceStatusValue<int>>()
+            .having(
+              (value) => value.availability,
+              'availability',
+              DeviceStatusAvailability.available,
+            )
+            .having((value) => value.value, 'value', 9),
+      );
+
+      registry.emitConnections(<BleManagedConnection>[
+        _connection(
+          logicalDeviceId: 'mio',
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+          displayName: 'OMAO-MIO',
+          batteryLevel: 50,
+          remainingTimeFailure: 'readFailed',
+        ),
+      ]);
+      await _flush();
+      expect(
+        container
+            .read(deviceStatusProvider('mio'))
+            .valueOf<int>(DeviceStatusKey.remainingTime)
+            .availability,
+        DeviceStatusAvailability.readFailed,
+      );
+
+      registry.emitConnections(<BleManagedConnection>[
+        _connection(
+          logicalDeviceId: 'mio',
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+          displayName: 'OMAO-MIO',
+          batteryLevel: 50,
+        ),
+      ]);
+      await _flush();
+      expect(
+        container
+            .read(deviceStatusProvider('mio'))
+            .valueOf<int>(DeviceStatusKey.remainingTime)
+            .availability,
+        DeviceStatusAvailability.pending,
+      );
+
+      registry.emitConnections(<BleManagedConnection>[
+        _connection(
+          logicalDeviceId: 'unknown',
+          profileId: 'unknown.profile',
+          displayName: 'Unknown',
+          batteryLevel: 50,
+        ),
+      ]);
+      await _flush();
+      expect(
+        container
+            .read(deviceStatusProvider('unknown'))
+            .valueOf<int>(DeviceStatusKey.remainingTime)
+            .availability,
+        DeviceStatusAvailability.unsupported,
+      );
+    },
+  );
+
+  test(
+    'device.connection-facts.exposes-typed-current-and-ready-devices',
+    () async {
+      final registry = _SnapshotRegistry();
+      final container = ProviderContainer(
+        overrides: [bleConnectionRegistryProvider.overrideWithValue(registry)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+      container.read(deviceConnectionStoreProvider);
+      registry.emitConnections(<BleManagedConnection>[
+        _connection(
+          logicalDeviceId: 'mio-ready',
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+          displayName: 'OMAO-MIO',
+          batteryLevel: 50,
+        ),
+        _connection(
+          logicalDeviceId: 'one-connecting',
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          displayName: 'OMAO-ONE',
+          batteryLevel: 80,
+          state: BleConnectionState.connecting,
+          isOutputAvailable: false,
+        ),
+      ]);
+      await _flush();
+
+      expect(
+        container
+            .read(deviceConnectionFactsProvider)
+            .readyOutputDevices
+            .map((device) => device.logicalDeviceId),
+        ['mio-ready'],
+      );
+      expect(
+        container.read(deviceCurrentTargetProvider).availability,
+        DeviceCurrentTargetAvailability.noSelection,
+      );
+
+      container
+          .read(deviceConnectionStoreProvider.notifier)
+          .selectCurrent('mio-ready');
+      expect(
+        container
+            .read(deviceConnectionFactsProvider)
+            .currentOutputDevice
+            ?.product,
+        OmaoProductId.omaoMio,
+      );
+      expect(container.read(deviceCurrentTargetProvider).isAvailable, isTrue);
+    },
+  );
+
+  test('device.control.current-target.rejects-unavailable', () async {
+    final registry = DeviceSignalControlRegistry();
+    addTearDown(registry.dispose);
+    final access = DeviceControlAccess(
+      registry: registry,
+      currentTarget: () => DeviceConnectionStoreState().currentTarget,
+    );
+
+    final result = await access.handle(
+      const SelectSignalMode(SignalMode.preset),
+    );
+
+    expect(
+      result,
+      isA<SignalControlRejected>()
+          .having(
+            (result) => result.failure,
+            'failure',
+            SignalControlFailure.connectionUnavailable,
+          )
+          .having((result) => result.reason, 'reason', 'noSelection'),
+    );
+  });
+
+  test('device.control.current-target.routes-available-target', () async {
+    final registry = _RecordingDeviceControlRegistry();
+    addTearDown(registry.dispose);
+    final target =
+        DeviceConnectionStoreState(
+          selectedLogicalDeviceId: 'mio',
+          devicesByLogicalDeviceId: <String, DeviceConnectionViewState>{
+            'mio': DeviceConnectionViewState.fromManagedConnection(
+              _connection(
+                logicalDeviceId: 'mio',
+                profileId: OmaoMioBleProfileConfiguration.profileId,
+                displayName: 'OMAO-MIO',
+                batteryLevel: 50,
+                connectionSessionId: 7,
+              ),
+            ),
+          },
+        ).currentTarget;
+    final access = DeviceControlAccess(
+      registry: registry,
+      currentTarget: () => target,
+    );
+
+    final result = await access.handle(
+      const SelectSignalMode(SignalMode.preset),
+    );
+
+    expect(registry.receivedTarget?.logicalDeviceId, 'mio');
+    expect(registry.receivedTarget?.connectionSessionId, 7);
+    expect(registry.receivedIntent, isA<SelectSignalMode>());
+    expect(result, isA<SignalControlApplied>());
   });
 
   test(
@@ -582,6 +799,8 @@ BleManagedConnection _connection({
   BleConnectionState state = BleConnectionState.ready,
   bool isOutputAvailable = true,
   int connectionSessionId = 1,
+  int? remainingTimeMinutes,
+  String? remainingTimeFailure,
 }) => BleManagedConnection(
   logicalDeviceId: logicalDeviceId,
   platformDeviceId: 'platform-$logicalDeviceId',
@@ -593,6 +812,9 @@ BleManagedConnection _connection({
   deviceInfo: <String, dynamic>{
     'deviceName': displayName,
     'batteryLevel': batteryLevel,
+    if (remainingTimeMinutes != null) 'remainingTime': remainingTimeMinutes,
+    if (remainingTimeFailure != null)
+      'remainingTimeFailure': remainingTimeFailure,
   },
   serialNumber: 'serial-$logicalDeviceId',
   connectionRecord: BleConnectionRecordContext(
@@ -628,6 +850,23 @@ class _SnapshotRegistry extends BleConnectionRegistry {
   Future<void> dispose() async {
     await _connections.close();
     await super.dispose();
+  }
+}
+
+class _RecordingDeviceControlRegistry extends DeviceSignalControlRegistry {
+  DeviceSignalControlTarget? receivedTarget;
+  SignalControlIntent? receivedIntent;
+
+  @override
+  Future<SignalControlResult> handle(
+    DeviceSignalControlTarget target,
+    SignalControlIntent intent,
+  ) {
+    receivedTarget = target;
+    receivedIntent = intent;
+    return Future<SignalControlResult>.value(
+      const SignalControlApplied(mode: SignalMode.preset),
+    );
   }
 }
 

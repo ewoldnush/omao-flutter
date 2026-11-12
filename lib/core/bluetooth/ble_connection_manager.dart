@@ -612,6 +612,12 @@ class BleConnectionManager
   void _handleTelemetryEvent(BleTelemetryDecodeResult event) {
     if (event case BleTelemetryDecodeFailure(:final role, :final reason)) {
       AppLogger().warning('$_tag: telemetry decode $role failed: $reason');
+      _publishTelemetryFailure(role, reason.name);
+      return;
+    }
+    if (event case BleTelemetryTransportFailure(:final role, :final reason)) {
+      AppLogger().warning('$_tag: telemetry transport $role failed: $reason');
+      _publishTelemetryFailure(role, reason.name);
       return;
     }
     final value = event as BleTelemetryValue;
@@ -625,6 +631,15 @@ class BleConnectionManager
       String text => text.codeUnits,
       _ => const <int>[],
     });
+  }
+
+  void _publishTelemetryFailure(BleCharacteristicRole role, String reason) {
+    if (role != BleCharacteristicRole.remainingTime) return;
+    _lastDeviceInfo = <String, dynamic>{
+      ..._lastDeviceInfo,
+      'remainingTimeFailure': reason,
+    };
+    _deviceInfoController.add(Map<String, dynamic>.from(_lastDeviceInfo));
   }
 
   @override
@@ -843,6 +858,9 @@ class BleConnectionManager
 
     if (info.isNotEmpty) {
       _lastDeviceInfo = {..._lastDeviceInfo, ...info};
+      if (role == BleCharacteristicRole.remainingTime) {
+        _lastDeviceInfo.remove('remainingTimeFailure');
+      }
       _deviceInfoController.add(Map<String, dynamic>.from(_lastDeviceInfo));
     }
   }

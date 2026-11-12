@@ -686,13 +686,10 @@ void main() {
           ?.connectionSessionId,
       42,
     );
-    // Invalidated sessions are retained as unavailable for revocation
-    // observability, but the current target and all future control actions
-    // must use the new session.
-    expect(
-      registry.stateOf(unavailableTarget)!.status,
-      DeviceControlStatus.unavailable,
-    );
+    // A new physical session replaces the old target completely. Revocation
+    // is observable while the link is unavailable, but no stale slot may
+    // survive once the replacement session is ready.
+    expect(registry.stateOf(unavailableTarget), isNull);
     expect(harness.arbitrator.activeLease, isNull);
   });
 
