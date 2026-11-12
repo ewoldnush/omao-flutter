@@ -837,8 +837,6 @@ class BleConnectionManager
         info['vibrationType'] = value[0] & 0xFF;
       case BleCharacteristicRole.remainingTime:
         info['remainingTime'] = value[0] & 0xFF;
-      case BleCharacteristicRole.controlSource:
-        info['controlSource'] = value[0] & 0xFF;
       default:
         break;
     }
@@ -1055,8 +1053,8 @@ final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
     managerFactory: managerFactory,
     identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
     outputRouter: outputRouter,
-    connectionGroupForProfile: (profileId) =>
-        productForBleProfile(profileId)?.storageCode,
+    connectionGroupForProfile:
+        (profileId) => productForBleProfile(profileId)?.storageCode,
   );
   ref.onDispose(registry.dispose);
   return registry;

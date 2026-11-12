@@ -17,12 +17,12 @@ class DeviceCapabilityCatalog {
       OmaoMioBleProfileConfiguration.profileId => const [
         WaveformChannel.vibration,
       ],
+      OmaoMioBleProfileConfiguration.legacyProfileId => const [
+        WaveformChannel.vibration,
+      ],
       _ => null,
     };
     if (channels == null) return null;
-    return DeviceCapability(
-      supportedChannels: channels,
-      version: 1,
-    );
+    return DeviceCapability(supportedChannels: channels, version: 1);
   }
 }

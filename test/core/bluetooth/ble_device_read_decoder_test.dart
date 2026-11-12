@@ -23,6 +23,15 @@ void main() {
     );
   });
 
+  test('core.bluetooth.telemetry.control-source.remains-unregistered', () {
+    const decoder = BleDeviceReadDecoder();
+
+    expect(
+      decoder.decode(BleCharacteristicRole.controlSource, const <int>[1]),
+      isNull,
+    );
+  });
+
   test('core.bluetooth.telemetry.decoder.rejects-invalid-length-and-range', () {
     expect(
       decoder.decode(BleCharacteristicRole.batteryLevel, const []),

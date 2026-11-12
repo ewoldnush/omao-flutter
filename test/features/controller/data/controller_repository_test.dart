@@ -6,6 +6,7 @@ import 'package:omao_app/features/controller/domain/models/favorite_slot_configu
 import 'package:omao_app/features/controller/domain/models/official_waveform_change.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/favorite_slot_normalizer.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -27,6 +28,16 @@ void main() {
   });
 
   tearDown(() => resources.dispose());
+
+  test('controller.repository.scope.is-exposed-to-callers', () {
+    expect(repository.configurationScope, ConfigurationScope.omaoOne);
+    final mioRepository = ControllerRepositoryImpl(
+      database.db.controllerDao,
+      database.db.userDao,
+      configurationScope: ConfigurationScope.omaoMio,
+    );
+    expect(mioRepository.configurationScope, ConfigurationScope.omaoMio);
+  });
 
   test('controller.waveform.catalog.type-round-trips', () async {
     await repository.applyOfficialCatalogChanges([

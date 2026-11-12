@@ -5,8 +5,14 @@ import '../models/favorite_slot_configuration_commit.dart';
 import '../models/device_binding.dart';
 import '../models/usage_log.dart';
 import '../models/waveform_config_snapshot.dart';
+import '../../../../core/devices/models/configuration_scope.dart';
 
 abstract class ControllerRepository {
+  /// Product ownership of every controller configuration exposed by this
+  /// repository instance. A repository is bound to one scope for its entire
+  /// lifetime; callers must select the scope before reading or writing.
+  ConfigurationScope get configurationScope;
+
   // --- 波形 CRUD ---
   Future<List<Waveform>> getAllWaveforms();
   Future<List<Waveform>> getWaveformsByChannel(WaveformChannel channel);

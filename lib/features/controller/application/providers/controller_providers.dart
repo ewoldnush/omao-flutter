@@ -68,13 +68,29 @@ final mioControllerRepositoryProvider = Provider<ControllerRepository>((ref) {
 
 @riverpod
 ControllerRepository controllerRepository(Ref ref) {
+  return ref.watch(
+    controllerRepositoryForScopeProvider(ConfigurationScope.omaoOne),
+  );
+}
+
+/// Provides a repository bound to one product configuration scope.
+///
+/// The returned repository is safe for Controller and device-facing callers:
+/// all waveform, favorite-slot, catalog and remote-sync reads are restricted
+/// to [scope]. Do not construct a repository from a raw database DAO in those
+/// callers, since that bypasses the product boundary.
+@riverpod
+ControllerRepository controllerRepositoryForScope(
+  Ref ref,
+  ConfigurationScope scope,
+) {
   final storage = ref.watch(userStorageNotifierProvider).requireValue;
   final db = storage.db;
   return controller_data.ControllerRepositoryImpl(
     db.controllerDao,
     db.userDao,
     writeCoordinator: storage.writeCoordinator,
-    configurationScope: ConfigurationScope.omaoOne,
+    configurationScope: scope,
   );
 }
 

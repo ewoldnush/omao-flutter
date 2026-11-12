@@ -2462,7 +2462,7 @@ BleDeviceProfile.id（协议/GATT/编码器身份）        OmaoProductId（产�
 omao.dual-motor.legacy-v1                    ─┐
 未来的 OMAO-ONE Profile                       ─┼──► omaoOne  / omao_one
                                                │
-omao.mio.single-motor.v5.3                    ─┤
+omao.single-motor.v1                           ─┤
 未来的 OMAO-MIO Profile                       ─┴──► omaoMio  / omao_mio
 ```
 
