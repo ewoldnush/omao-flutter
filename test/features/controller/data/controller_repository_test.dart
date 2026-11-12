@@ -22,7 +22,7 @@ void main() {
     resources = TestResources();
     database = resources.own(TestDatabase(), (database) => database.close());
     repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
   });
@@ -32,7 +32,7 @@ void main() {
   test('controller.repository.scope.is-exposed-to-callers', () {
     expect(repository.configurationScope, ConfigurationScope.omaoOne);
     final mioRepository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
       configurationScope: ConfigurationScope.omaoMio,
     );
@@ -104,7 +104,7 @@ void main() {
       );
 
       final reopenedRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       await reopenedRepository.initializeOfficialCatalog();
@@ -149,7 +149,7 @@ void main() {
       });
 
       final reopenedRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       await reopenedRepository.initializeOfficialCatalog();
@@ -1095,7 +1095,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
       throwsA(anything),
     );
 
-    final restored = await database.db.controllerDao.getWaveformById(id);
+    final restored = await database.controllerDaoFor().getWaveformById(id);
     expect(restored!.waveform.name, '回滚前');
     expect(restored.keyframes.map((keyframe) => keyframe.value), [30]);
   });
@@ -1113,7 +1113,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         ),
       );
 
-      final saved = await database.db.controllerDao.getWaveformById(id);
+      final saved = await database.controllerDaoFor().getWaveformById(id);
       expect(saved, isNotNull);
       expect(saved!.waveform.name, '立即读回');
       expect(
@@ -1183,7 +1183,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
       WaveformKeyframe(timeMs: 2000, value: 95),
     ]);
     expect(
-      (await database.db.controllerDao.getWaveformById(id))!.keyframes,
+      (await database.controllerDaoFor().getWaveformById(id))!.keyframes,
       hasLength(2),
     );
   });
@@ -1279,8 +1279,8 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
 
     await repository.deleteWaveform(id);
 
-    expect(await database.db.controllerDao.getWaveformById(id), isNull);
-    final slots = await database.db.controllerDao.getFavoriteSlotsByChannel(
+    expect(await database.controllerDaoFor().getWaveformById(id), isNull);
+    final slots = await database.controllerDaoFor().getFavoriteSlotsByChannel(
       'vibration',
     );
     expect(slots.where((slot) => slot.waveformId == id), isEmpty);
@@ -1761,7 +1761,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
     );
 
     expect(
-      await database.db.controllerDao.getFavoriteSlotsByChannel('vibration'),
+      await database.controllerDaoFor().getFavoriteSlotsByChannel('vibration'),
       [
         isA<dynamic>()
             .having((slot) => slot.page, 'page', 2)
@@ -2175,9 +2175,11 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
           ),
         ],
       );
-      final swingState = await database.db.controllerDao
+      final swingState = await database
+          .controllerDaoFor()
           .getWaveformConfigSyncState(WaveformChannel.swing.name);
-      final vibrationState = await database.db.controllerDao
+      final vibrationState = await database
+          .controllerDaoFor()
           .getWaveformConfigSyncState(WaveformChannel.vibration.name);
       expect(swingState?.localRevision, 1);
       expect(swingState?.pendingLocalUploadSnapshot, isNotEmpty);
@@ -2210,11 +2212,13 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         },
       );
       await repository.commitFavoriteSlotConfiguration(request);
-      final stateAfterFirstSave = await database.db.controllerDao
+      final stateAfterFirstSave = await database
+          .controllerDaoFor()
           .getWaveformConfigSyncState(WaveformChannel.swing.name);
 
       final result = await repository.commitFavoriteSlotConfiguration(request);
-      final stateAfterSecondSave = await database.db.controllerDao
+      final stateAfterSecondSave = await database
+          .controllerDaoFor()
           .getWaveformConfigSyncState(WaveformChannel.swing.name);
 
       expect(result.changedChannels, isEmpty);
@@ -2334,13 +2338,13 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         [originalSwingSlot],
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.swing.name,
         ),
         isNull,
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.vibration.name,
         ),
         isNull,
@@ -2366,7 +2370,9 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
       await repository.replaceFavoriteSlotsForChannel(WaveformChannel.swing, [
         originalSlot,
       ]);
-      await database.db.controllerDao.deleteKeyframesForWaveform(invalidatedId);
+      await database.controllerDaoFor().deleteKeyframesForWaveform(
+        invalidatedId,
+      );
 
       await expectLater(
         repository.commitFavoriteSlotConfiguration(
@@ -2392,7 +2398,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         [originalSlot],
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.swing.name,
         ),
         isNull,
@@ -2461,9 +2467,11 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         ),
       );
 
-      final swingState = await database.db.controllerDao
+      final swingState = await database
+          .controllerDaoFor()
           .getWaveformConfigSyncState(WaveformChannel.swing.name);
-      final vibrationState = await database.db.controllerDao
+      final vibrationState = await database
+          .controllerDaoFor()
           .getWaveformConfigSyncState(WaveformChannel.vibration.name);
       expect(swingState?.lastSeenRemoteHash, pendingSwing.hash);
       expect(swingState?.pendingRemoteHash, isNull);
@@ -2556,13 +2564,13 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         [vibrationOriginal],
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.swing.name,
         ),
         isNull,
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.vibration.name,
         ),
         isNull,
@@ -2599,9 +2607,9 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
 
       expect(result.changedConfigurationChannels, {WaveformChannel.swing});
       expect((await repository.getWaveformById(waveformId))!.name, '提交后内容');
-      final state = await database.db.controllerDao.getWaveformConfigSyncState(
-        WaveformChannel.swing.name,
-      );
+      final state = await database
+          .controllerDaoFor()
+          .getWaveformConfigSyncState(WaveformChannel.swing.name);
       expect(state?.localRevision, 1);
       expect(state?.pendingLocalUploadSnapshot, isNotNull);
       expect(state?.pendingRemoteHash, isNull);
@@ -2713,12 +2721,13 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         ],
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.swing.name,
         ),
         isNotNull,
       );
-      final vibrationState = await database.db.controllerDao
+      final vibrationState = await database
+          .controllerDaoFor()
           .getWaveformConfigSyncState(WaveformChannel.vibration.name);
       expect(vibrationState?.pendingRemoteHash, vibrationSnapshot.hash);
       expect(
@@ -2763,7 +2772,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         [originalSlot],
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.swing.name,
         ),
         isNull,
@@ -2820,7 +2829,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
 
       expect(result.changedConfigurationChannels, isEmpty);
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.vibration.name,
         ),
         isNull,
@@ -2877,7 +2886,7 @@ VALUES ('应删除的未知官方项', 'swing', 'official', 'official.swing.remo
         originalSlots,
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState(
+        await database.controllerDaoFor().getWaveformConfigSyncState(
           WaveformChannel.swing.name,
         ),
         isNull,

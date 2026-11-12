@@ -11,16 +11,14 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late TestDatabase database;
+  late final controllerDao = database.controllerDaoFor();
   late ControllerRepositoryImpl repository;
   late TestResources resources;
 
   setUp(() {
     resources = TestResources();
     database = resources.own(TestDatabase(), (database) => database.close());
-    repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
-      database.db.userDao,
-    );
+    repository = ControllerRepositoryImpl(controllerDao, database.db.userDao);
   });
 
   tearDown(() => resources.dispose());
@@ -30,7 +28,7 @@ void main() {
     () async {
       await repository.initializeOfficialCatalog();
 
-      final state = await database.db.controllerDao.getOfficialCatalogState();
+      final state = await controllerDao.getOfficialCatalogState();
       expect(state?.source, 'bundled');
       expect(
         state?.catalogRevision,

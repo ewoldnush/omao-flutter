@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
+import 'package:omao_app/core/database/app_database.dart'
+    show FavoriteSlotsCompanion, WaveformsCompanion;
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/storage/user_database_write_coordinator.dart';
@@ -25,7 +28,7 @@ void main() {
     resources = TestResources();
     database = resources.own(TestDatabase(), (database) => database.close());
     repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
   });
@@ -36,7 +39,7 @@ void main() {
     'controller.config.mio-storage.starts-with-isolated-configuration',
     () async {
       final mioRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         configurationScope: ConfigurationScope.omaoMio,
       );
@@ -53,7 +56,7 @@ void main() {
 
   test('controller.config.mio-remote-swing.rejects-without-write', () async {
     final mioRepository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
       configurationScope: ConfigurationScope.omaoMio,
     );
@@ -74,14 +77,14 @@ void main() {
     expect(outcome, WaveformConfigCloudApplyOutcome.invalid);
     expect(await mioRepository.getAllWaveforms(), isEmpty);
     expect(
-      await database.db.controllerDao.getWaveformConfigSyncState('swing'),
+      await database.controllerDaoFor().getWaveformConfigSyncState('swing'),
       isNull,
     );
   });
 
   test('controller.config.scope.isolates-writes-and-reset', () async {
     final mioRepository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
       configurationScope: ConfigurationScope.omaoMio,
     );
@@ -126,7 +129,7 @@ void main() {
 
   test('controller.config.mio-swing.rejects-local-write', () async {
     final mioRepository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
       configurationScope: ConfigurationScope.omaoMio,
     );
@@ -146,9 +149,77 @@ void main() {
     expect(await mioRepository.getAllWaveforms(), isEmpty);
   });
 
+  test(
+    'device.storage.scope.repository.rejects-mio-swing-configuration',
+    () async {
+      final mioRepository = ControllerRepositoryImpl(
+        database.controllerDaoFor(),
+        database.db.userDao,
+        configurationScope: ConfigurationScope.omaoMio,
+      );
+      final swingId = await database.controllerDaoFor().insertWaveform(
+        WaveformsCompanion.insert(
+          waveformKey: 'custom:legacy-swing',
+          name: 'legacy swing',
+          channel: 'swing',
+          kind: const Value('custom'),
+          isBuiltIn: const Value(false),
+        ),
+      );
+      await database.db
+          .into(database.db.favoriteSlots)
+          .insert(
+            FavoriteSlotsCompanion.insert(
+              channel: 'swing',
+              page: 0,
+              slotIndex: 0,
+              waveformId: swingId,
+            ),
+          );
+
+      expect(await mioRepository.getAllWaveforms(), isEmpty);
+      expect(await mioRepository.getAllFavoriteSlots(), isEmpty);
+      expect(await mioRepository.getWaveformById(swingId), isNull);
+      expect(
+        await mioRepository.getFavoriteSlotsByChannel(WaveformChannel.swing),
+        isEmpty,
+      );
+      expect(
+        () => mioRepository.setFavoriteSlot(
+          FavoriteSlot(
+            channel: WaveformChannel.swing,
+            page: 0,
+            index: 0,
+            waveformId: swingId,
+          ),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => mioRepository.removeFavoriteSlot(
+          channel: WaveformChannel.swing,
+          page: 0,
+          index: 0,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => mioRepository.ensureLocalChannelConfig(WaveformChannel.swing),
+        throwsArgumentError,
+      );
+      expect(
+        () => mioRepository.syncChannelConfigFromRemoteResponse(
+          WaveformChannel.swing,
+          const <String, dynamic>{'slots': <dynamic>[]},
+        ),
+        throwsArgumentError,
+      );
+    },
+  );
+
   test('controller.config.mio-swing.rejects-catalog-write', () async {
     final mioRepository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
       configurationScope: ConfigurationScope.omaoMio,
     );
@@ -518,9 +589,9 @@ void main() {
         localHash: snapshot.hash,
       );
 
-      final state = await database.db.controllerDao.getWaveformConfigSyncState(
-        'swing',
-      );
+      final state = await database
+          .controllerDaoFor()
+          .getWaveformConfigSyncState('swing');
       expect(state?.lastSeenRemoteHash, snapshot.hash);
       expect(state?.lastSuccessfulCheckAt, isNotNull);
       expect(state?.pendingRemoteHash, isNull);
@@ -533,12 +604,12 @@ void main() {
     () async {
       final coordinator = UserDatabaseWriteCoordinator();
       final firstRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         writeCoordinator: coordinator,
       );
       final secondRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         writeCoordinator: coordinator,
       );
@@ -561,7 +632,7 @@ void main() {
     () async {
       final coordinator = UserDatabaseWriteCoordinator();
       final coordinatedRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         writeCoordinator: coordinator,
       );
@@ -598,7 +669,7 @@ void main() {
     () async {
       final coordinator = UserDatabaseWriteCoordinator();
       final coordinatedRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         writeCoordinator: coordinator,
       );
@@ -629,7 +700,7 @@ void main() {
     () async {
       final coordinator = UserDatabaseWriteCoordinator();
       final coordinatedRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         writeCoordinator: coordinator,
       );
@@ -666,7 +737,7 @@ void main() {
 
       expect(await database.db.userDao.getAllDeviceBindings(), isEmpty);
       expect(
-        await database.db.controllerDao.getWaveformsByChannel('swing'),
+        await database.controllerDaoFor().getWaveformsByChannel('swing'),
         isEmpty,
       );
     },
@@ -719,9 +790,9 @@ void main() {
         localHash: 'local-hash',
       );
 
-      final state = await database.db.controllerDao.getWaveformConfigSyncState(
-        'swing',
-      );
+      final state = await database
+          .controllerDaoFor()
+          .getWaveformConfigSyncState('swing');
       expect(state?.pendingRemoteHash, snapshot.hash);
       expect(state?.pendingRemoteSnapshot, snapshot.canonicalJson);
       expect(state?.pendingRemoteFetchedAt, isNotNull);
@@ -787,7 +858,7 @@ void main() {
 
     await repository.clearRemoteChannelCheckCache(WaveformChannel.swing);
 
-    final state = await database.db.controllerDao.getWaveformConfigSyncState(
+    final state = await database.controllerDaoFor().getWaveformConfigSyncState(
       'swing',
     );
     expect(state?.lastSeenRemoteHash, isNull);

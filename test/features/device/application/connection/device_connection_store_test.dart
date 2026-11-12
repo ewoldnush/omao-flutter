@@ -61,7 +61,7 @@ void main() {
       final registry = _SnapshotRegistry();
       final database = TestDatabase();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = ProviderContainer(

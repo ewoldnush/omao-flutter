@@ -75,7 +75,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -135,7 +135,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -201,7 +201,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -335,7 +335,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -403,7 +403,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -472,7 +472,7 @@ void main() {
       );
       final history = _RecordingDeviceHistoryRepository();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -582,7 +582,7 @@ void main() {
       (manager) => manager.dispose(),
     );
     final repository = _BlockingBindingRepository(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     await repository.saveDeviceBinding(
@@ -647,7 +647,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -708,7 +708,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -782,7 +782,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -840,7 +840,7 @@ void main() {
       );
       final products = _RecordingDeviceProductHistoryRepository();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -904,7 +904,7 @@ void main() {
       );
       final products = _RecordingDeviceProductHistoryRepository();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -967,7 +967,7 @@ void main() {
       );
       final products = _RecordingDeviceProductHistoryRepository();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -1027,7 +1027,7 @@ void main() {
         recordError: StateError('history persistence failed'),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -1084,7 +1084,7 @@ void main() {
     );
     final products = _RecordingDeviceProductHistoryRepository();
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final container = resources.providerContainer(
@@ -1129,7 +1129,7 @@ void main() {
     );
     final products = _RecordingDeviceProductHistoryRepository();
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final container = resources.providerContainer(

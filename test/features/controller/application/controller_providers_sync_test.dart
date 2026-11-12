@@ -55,7 +55,7 @@ void main() {
     resources = TestResources();
     database = resources.own(TestDatabase(), (value) => value.close());
     repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     await repository.initializeOfficialCatalog();
@@ -1624,7 +1624,7 @@ _ConfigProviderObservations _observeConfigProviders(
 
 class _ChangedCommitRepository extends ControllerRepositoryImpl {
   _ChangedCommitRepository(TestDatabase database)
-    : super(database.db.controllerDao, database.db.userDao);
+    : super(database.controllerDaoFor(), database.db.userDao);
 
   @override
   Future<FavoriteSlotConfigurationCommitResult> commitFavoriteSlotConfiguration(

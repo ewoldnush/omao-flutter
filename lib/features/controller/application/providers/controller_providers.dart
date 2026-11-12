@@ -12,6 +12,7 @@ import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/user_storage_service.dart';
+import '../../../../core/database/daos/controller_dao.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../data/bundled_official_catalog_source.dart';
@@ -87,7 +88,7 @@ ControllerRepository controllerRepositoryForScope(
   final storage = ref.watch(userStorageNotifierProvider).requireValue;
   final db = storage.db;
   return controller_data.ControllerRepositoryImpl(
-    db.controllerDao,
+    ControllerDao.forScope(db, scope),
     db.userDao,
     writeCoordinator: storage.writeCoordinator,
     configurationScope: scope,
@@ -107,6 +108,11 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
 
 final waveformConfigSyncCoordinatorProvider =
     Provider<WaveformConfigSyncCoordinator>((ref) {
+      // Keep the default ONE coordinator bound to the public repository
+      // provider. Besides preserving the normal scope-bound wiring, this
+      // allows callers/tests that explicitly override the repository to get a
+      // coordinator over the same repository rather than accidentally opening
+      // user storage through the family provider.
       return WaveformConfigSyncCoordinator(
         repository: ref.watch(controllerRepositoryProvider),
         apiClient: ref.watch(apiClientProvider),
@@ -123,6 +129,28 @@ final waveformConfigSyncCoordinatorProvider =
         },
       );
     });
+
+@riverpod
+WaveformConfigSyncCoordinator waveformConfigSyncCoordinatorForScope(
+  Ref ref,
+  ConfigurationScope scope,
+) {
+  return WaveformConfigSyncCoordinator(
+    repository: ref.watch(controllerRepositoryForScopeProvider(scope)),
+    apiClient: ref.watch(apiClientProvider),
+    lifecycle: ref.watch(sessionLifecycleProvider),
+    editingSession: ref.watch(waveformConfigEditingSessionProvider),
+    configurationScope: scope,
+    onStateChanged: () {
+      ref.read(waveformConfigSyncVersionProvider.notifier).state++;
+    },
+    onConfigDataChanged: () {
+      ref
+          .read(controllerConfigurationReadRefreshProvider.notifier)
+          .publishCommittedChange();
+    },
+  );
+}
 
 final networkAvailabilityServiceProvider = Provider<NetworkAvailabilityService>(
   (ref) => ConnectivityNetworkAvailabilityService(),
@@ -231,7 +259,7 @@ final controllerCatalogInitializationCoordinatorProvider =
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
         repairCoordinator: ControllerConfigurationRepairCoordinator(
-          storage.db.controllerDao,
+          ControllerDao.forScope(storage.db, ConfigurationScope.omaoOne),
         ),
         publishReadRefresh: () {
           return ref
@@ -286,7 +314,7 @@ final controllerConfigurationResetCoordinatorProvider =
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
         repairCoordinator: ControllerConfigurationRepairCoordinator(
-          storage.db.controllerDao,
+          ControllerDao.forScope(storage.db, ConfigurationScope.omaoOne),
         ),
         publishReadRefresh: () {
           return ref

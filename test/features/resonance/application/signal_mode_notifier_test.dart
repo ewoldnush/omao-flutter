@@ -944,7 +944,7 @@ class _SignalModeHarness {
       manager.dispose();
     });
     repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     resonanceRepository = ResonanceRepositoryImpl(

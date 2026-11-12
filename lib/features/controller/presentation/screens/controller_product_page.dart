@@ -74,6 +74,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   late final StreamSubscription<SessionSnapshot> _sessionSubscription;
   Timer? _connectRequiredToastTimer;
   late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
+  late final ProviderContainer _providerContainer;
   bool _hasRetriedConfigurationRepair = false;
   bool _hasRetriedWaveformRead = false;
   bool _publicationRefreshScheduled = false;
@@ -83,6 +84,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   @override
   void initState() {
     super.initState();
+    _providerContainer = ProviderScope.containerOf(context, listen: false);
     WidgetsBinding.instance.addObserver(this);
     _editingSession = ref.read(waveformConfigEditingSessionProvider);
     _syncPresentationGate = ref.read(controllerSyncPresentationGateProvider);
@@ -106,7 +108,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
           return;
         }
         unawaited(_backgroundControlNotifier.disableSwitch());
-        _retryFailedCatalogInitializationIfAllowed();
+        _retryFailedCatalogInitializationIfAllowed(_providerContainer);
       });
     }
 
@@ -354,21 +356,30 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     unawaited(_handleAppResumed());
   }
 
-  void _retryFailedCatalogInitializationIfAllowed() {
+  void _retryFailedCatalogInitializationIfAllowed([
+    ProviderContainer? providerContainer,
+  ]) {
     // Do not re-run healthy catalog work when entering or returning to this
     // page. A known historical-data conflict is retried only after its
     // per-storage backoff window has elapsed.
-    if (ref.read(controllerCatalogInitializationProvider).valueOrNull
-        is! ControllerCatalogInitializationFailed) {
-      return;
+    try {
+      final container = providerContainer ?? _providerContainer;
+      if (container.read(controllerCatalogInitializationProvider).valueOrNull
+          is! ControllerCatalogInitializationFailed) {
+        return;
+      }
+      final storageEpoch = container.read(userStorageEpochProvider);
+      if (!container
+          .read(controllerCatalogRetryGateProvider)
+          .shouldRetry(storageEpoch)) {
+        return;
+      }
+      container.invalidate(controllerCatalogInitializationProvider);
+    } on StateError {
+      // The frame can run after a test host (or an app-level ProviderScope)
+      // has already disposed its container. There is no retry work to perform
+      // once that owner is gone.
     }
-    final storageEpoch = ref.read(userStorageEpochProvider);
-    if (!ref
-        .read(controllerCatalogRetryGateProvider)
-        .shouldRetry(storageEpoch)) {
-      return;
-    }
-    ref.invalidate(controllerCatalogInitializationProvider);
   }
 
   void _handleCatalogInitializationStateChanged(
@@ -1088,7 +1099,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     if (deviceId == null) return channel;
     return ControllerEditorRouteContext(
       logicalDeviceId: deviceId,
-      scope: ConfigurationScope.omaoOne,
+      scope: ConfigurationScope.forProduct(widget.product.productId),
       channel: channel,
     );
   }

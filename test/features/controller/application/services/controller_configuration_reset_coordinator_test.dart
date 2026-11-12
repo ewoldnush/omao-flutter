@@ -30,7 +30,7 @@ void main() {
     'controller.configuration-reset.rebuilds-all-controller-configuration-from-resolved-authority',
     () async {
       final customId = await _insertCustom(database);
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -38,17 +38,17 @@ void main() {
           waveformId: customId,
         ),
       );
-      await database.db.controllerDao.upsertWaveformConfigSyncState(
+      await database.controllerDaoFor().upsertWaveformConfigSyncState(
         WaveformConfigSyncStatesCompanion.insert(channel: 'swing'),
       );
       var observedCommit = false;
 
       final result = await _coordinator(database, _catalog(), () async {
         observedCommit =
-            (await database.db.controllerDao.getAllWaveforms()).length == 2 &&
-            (await database.db.controllerDao.getAllFavoriteSlots()).length ==
+            (await database.controllerDaoFor().getAllWaveforms()).length == 2 &&
+            (await database.controllerDaoFor().getAllFavoriteSlots()).length ==
                 2 &&
-            await database.db.controllerDao.getOfficialCatalogState() != null;
+            await database.controllerDaoFor().getOfficialCatalogState() != null;
         return 11;
       }).reset(_request(lifecycle));
 
@@ -61,19 +61,22 @@ void main() {
       expect(success.authorityHash, 'cache-hash');
       expect(success.readRefreshRevision, 11);
       expect(observedCommit, isTrue);
-      expect(await database.db.controllerDao.getWaveformById(customId), isNull);
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState('swing'),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNull,
       );
       expect(
-        (await database.db.controllerDao.getAllWaveforms()).map(
+        await database.controllerDaoFor().getWaveformConfigSyncState('swing'),
+        isNull,
+      );
+      expect(
+        (await database.controllerDaoFor().getAllWaveforms()).map(
           (row) => row.waveform.waveformKey,
         ),
         {'official.swing.one', 'official.vibration.one'},
       );
       expect(
-        await database.db.controllerDao.getAllFavoriteSlots(),
+        await database.controllerDaoFor().getAllFavoriteSlots(),
         hasLength(2),
       );
       expect(
@@ -103,7 +106,7 @@ void main() {
         ControllerConfigurationResetFailureKind.authorityUnavailable,
       );
       expect(
-        await database.db.controllerDao.getWaveformById(customId),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNotNull,
       );
       expect(publishCount, 0);
@@ -135,7 +138,7 @@ void main() {
         ControllerConfigurationResetAuthorityMetadataIssue.blankHash,
       });
       expect(
-        await database.db.controllerDao.getWaveformById(customId),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNotNull,
       );
     },
@@ -154,7 +157,7 @@ void main() {
         ControllerConfigurationResetFailureKind.invalidAuthority,
       );
       expect(
-        await database.db.controllerDao.getWaveformById(customId),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNotNull,
       );
     },
@@ -185,7 +188,7 @@ void main() {
         ControllerConfigurationResetFailureKind.storageFailure,
       );
       expect(
-        await database.db.controllerDao.getWaveformById(customId),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNotNull,
       );
       expect(publishCount, 0);
@@ -204,9 +207,9 @@ void main() {
       final committed =
           result as ControllerConfigurationResetCommittedButUnpublished;
       expect(committed.diagnostics.single, isA<StateError>());
-      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
       expect(
-        await database.db.controllerDao.getAllFavoriteSlots(),
+        await database.controllerDaoFor().getAllFavoriteSlots(),
         hasLength(2),
       );
     },
@@ -232,7 +235,7 @@ void main() {
         ControllerConfigurationResetFailureKind.staleSession,
       );
       expect(
-        await database.db.controllerDao.getWaveformById(customId),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNotNull,
       );
     },
@@ -264,7 +267,7 @@ void main() {
       ).reset(_request(lifecycle));
 
       final success = result as ControllerConfigurationResetSuccess;
-      final state = await database.db.controllerDao.getOfficialCatalogState();
+      final state = await database.controllerDaoFor().getOfficialCatalogState();
       expect(success.authoritySource, OfficialCatalogAuthoritySource.bundled);
       expect(success.authorityRevision, 9);
       expect(success.authorityHash, 'bundled-hash');
@@ -317,14 +320,14 @@ void main() {
         ControllerConfigurationResetFailureKind.staleSession,
       );
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
   test(
     'controller.configuration-reset.lease-invalidated-during-repair-does-not-publish-stale-result',
     () async {
-      final repair = _BlockingRepairCoordinator(database.db.controllerDao);
+      final repair = _BlockingRepairCoordinator(database.controllerDaoFor());
       var publishCount = 0;
       final future = _coordinator(
         database,
@@ -342,7 +345,7 @@ void main() {
         ControllerConfigurationResetFailureKind.staleSession,
       );
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
     },
   );
 
@@ -365,7 +368,7 @@ void main() {
         (result as ControllerConfigurationResetFailure).kind,
         ControllerConfigurationResetFailureKind.staleSession,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
     },
   );
 }
@@ -389,7 +392,7 @@ ControllerConfigurationResetCoordinator _coordinator(
   snapshotValidator: const OfficialCatalogSnapshotValidator(),
   repairCoordinator:
       repairCoordinator ??
-      ControllerConfigurationRepairCoordinator(database.db.controllerDao),
+      ControllerConfigurationRepairCoordinator(database.controllerDaoFor()),
   publishReadRefresh: publish,
 );
 
@@ -401,7 +404,7 @@ ControllerConfigurationResetRequest _request(SessionLifecycle lifecycle) =>
     );
 
 Future<int> _insertCustom(TestDatabase database) =>
-    database.db.controllerDao.insertWaveform(
+    database.controllerDaoFor().insertWaveform(
       WaveformsCompanion.insert(
         waveformKey: 'custom:before-reset',
         name: 'before reset',

@@ -39,9 +39,9 @@ void main() {
       );
       await _insertSlot(database, WaveformChannel.swing, swingOld);
       await _insertSlot(database, WaveformChannel.vibration, vibration);
-      final applier = FavoriteSlotPlanApplier(database.db.controllerDao);
+      final applier = FavoriteSlotPlanApplier(database.controllerDaoFor());
 
-      await database.db.controllerDao.runInTransaction(
+      await database.controllerDaoFor().runInTransaction(
         () => applier.applyInTransaction(
           _appliedPlan(WaveformChannel.swing, [
             FavoriteSlot(
@@ -54,10 +54,11 @@ void main() {
         ),
       );
 
-      final swing = await database.db.controllerDao.getFavoriteSlotsByChannel(
+      final swing = await database.controllerDaoFor().getFavoriteSlotsByChannel(
         'swing',
       );
-      final vibrationSlots = await database.db.controllerDao
+      final vibrationSlots = await database
+          .controllerDaoFor()
           .getFavoriteSlotsByChannel('vibration');
       expect(swing, hasLength(1));
       expect(swing.single.waveformId, swingNew);
@@ -82,20 +83,20 @@ void main() {
       );
       await _insertSlot(database, WaveformChannel.swing, swing);
       await _insertSlot(database, WaveformChannel.vibration, vibration);
-      final applier = FavoriteSlotPlanApplier(database.db.controllerDao);
+      final applier = FavoriteSlotPlanApplier(database.controllerDaoFor());
 
-      await database.db.controllerDao.runInTransaction(
+      await database.controllerDaoFor().runInTransaction(
         () => applier.applyInTransaction(
           _appliedPlan(WaveformChannel.swing, const []),
         ),
       );
 
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        await database.controllerDaoFor().getFavoriteSlotsByChannel('swing'),
         isEmpty,
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'vibration',
         )).single.waveformId,
         vibration,
@@ -128,9 +129,9 @@ void main() {
       );
       await _insertSlot(database, WaveformChannel.swing, swingOld);
       await _insertSlot(database, WaveformChannel.vibration, vibrationOld);
-      final applier = FavoriteSlotPlanApplier(database.db.controllerDao);
+      final applier = FavoriteSlotPlanApplier(database.controllerDaoFor());
 
-      await database.db.controllerDao.runInTransaction(
+      await database.controllerDaoFor().runInTransaction(
         () => applier.applyAllInTransaction([
           _appliedPlan(WaveformChannel.swing, [
             FavoriteSlot(
@@ -152,13 +153,13 @@ void main() {
       );
 
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'swing',
         )).single.waveformId,
         swingNew,
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'vibration',
         )).single.waveformId,
         vibrationNew,
@@ -179,20 +180,20 @@ void main() {
     );
     await _insertSlot(database, WaveformChannel.swing, swing);
     await _insertSlot(database, WaveformChannel.vibration, vibration);
-    final applier = FavoriteSlotPlanApplier(database.db.controllerDao);
+    final applier = FavoriteSlotPlanApplier(database.controllerDaoFor());
 
-    await database.db.controllerDao.runInTransaction(
+    await database.controllerDaoFor().runInTransaction(
       () => applier.applyAllInTransaction(const []),
     );
 
     expect(
-      (await database.db.controllerDao.getFavoriteSlotsByChannel(
+      (await database.controllerDaoFor().getFavoriteSlotsByChannel(
         'swing',
       )).single.waveformId,
       swing,
     );
     expect(
-      (await database.db.controllerDao.getFavoriteSlotsByChannel(
+      (await database.controllerDaoFor().getFavoriteSlotsByChannel(
         'vibration',
       )).single.waveformId,
       vibration,
@@ -208,7 +209,7 @@ void main() {
         'old',
       );
       await _insertSlot(database, WaveformChannel.swing, swing);
-      final applier = FavoriteSlotPlanApplier(database.db.controllerDao);
+      final applier = FavoriteSlotPlanApplier(database.controllerDaoFor());
       final rejected = FavoriteSlotPlan(
         channel: WaveformChannel.swing,
         slots: const [],
@@ -225,13 +226,13 @@ void main() {
       ]);
 
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => applier.applyInTransaction(rejected),
         ),
         throwsStateError,
       );
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => applier.applyAllInTransaction([
             _appliedPlan(WaveformChannel.swing, const []),
             duplicateChannel,
@@ -240,15 +241,15 @@ void main() {
         throwsArgumentError,
       );
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => applier.applyInTransaction(mixedChannel),
         ),
         throwsArgumentError,
       );
 
-      final stored = await database.db.controllerDao.getFavoriteSlotsByChannel(
-        'swing',
-      );
+      final stored = await database
+          .controllerDaoFor()
+          .getFavoriteSlotsByChannel('swing');
       expect(stored.single.waveformId, swing);
     },
   );
@@ -267,10 +268,10 @@ void main() {
         'new',
       );
       await _insertSlot(database, WaveformChannel.swing, swingOld);
-      final applier = FavoriteSlotPlanApplier(database.db.controllerDao);
+      final applier = FavoriteSlotPlanApplier(database.controllerDaoFor());
 
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => applier.applyAllInTransaction([
             _appliedPlan(WaveformChannel.swing, [
               FavoriteSlot(
@@ -293,7 +294,7 @@ void main() {
         throwsA(isA<Exception>()),
       );
 
-      final swing = await database.db.controllerDao.getFavoriteSlotsByChannel(
+      final swing = await database.controllerDaoFor().getFavoriteSlotsByChannel(
         'swing',
       );
       expect(swing.single.waveformId, swingOld);
@@ -314,7 +315,7 @@ Future<int> _insertWaveform(
   TestDatabase database,
   WaveformChannel channel,
   String suffix,
-) => database.db.controllerDao.insertWaveform(
+) => database.controllerDaoFor().insertWaveform(
   WaveformsCompanion.insert(
     waveformKey: 'official.${channel.name}.$suffix',
     name: '$suffix-${channel.name}',
@@ -329,7 +330,7 @@ Future<void> _insertSlot(
   TestDatabase database,
   WaveformChannel channel,
   int waveformId,
-) => database.db.controllerDao.upsertFavoriteSlot(
+) => database.controllerDaoFor().upsertFavoriteSlot(
   FavoriteSlotsCompanion.insert(
     channel: channel.name,
     page: 0,

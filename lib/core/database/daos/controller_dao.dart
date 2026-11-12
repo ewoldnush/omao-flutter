@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../devices/models/configuration_scope.dart';
 import '../app_database.dart';
 import '../tables/controller_tables.dart';
 
@@ -26,10 +27,16 @@ class WaveformWithKeyframes {
 class ControllerDao extends DatabaseAccessor<AppDatabase>
     with _$ControllerDaoMixin {
   ControllerDao(super.db, {String configurationScope = 'omao_one'})
-    : _configurationScope = configurationScope;
+    : _configurationScope =
+          ConfigurationScope.parse(configurationScope).storageCode;
 
-  ControllerDao.scoped(ControllerDao source, String configurationScope)
-    : this(source.attachedDatabase, configurationScope: configurationScope);
+  ControllerDao.scoped(ControllerDao source, ConfigurationScope scope)
+    : this(source.attachedDatabase, configurationScope: scope.storageCode);
+
+  /// Creates a product-bound DAO without exposing the database's management
+  /// accessor to business callers.
+  ControllerDao.forScope(AppDatabase database, ConfigurationScope scope)
+    : this(database, configurationScope: scope.storageCode);
 
   final String _configurationScope;
 
@@ -294,14 +301,36 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
   ) async {
     if (keyframes.isEmpty) return;
 
+    await _assertWaveformIdsInScope(
+      keyframes.map((keyframe) => keyframe.waveformId.value),
+    );
+
     await batch((b) {
       b.insertAll(waveformKeyframes, keyframes);
     });
   }
 
-  Future<void> deleteKeyframesForWaveform(int waveformId) async =>
-      (delete(waveformKeyframes)
-        ..where((t) => t.waveformId.equals(waveformId))).go();
+  Future<void> deleteKeyframesForWaveform(int waveformId) async {
+    await _assertWaveformIdsInScope([waveformId]);
+    await (delete(waveformKeyframes)
+      ..where((t) => t.waveformId.equals(waveformId))).go();
+  }
+
+  Future<void> _assertWaveformIdsInScope(Iterable<int> ids) async {
+    final waveformIds = ids.where((id) => id > 0).toSet();
+    if (waveformIds.isEmpty) return;
+    final scopedIds =
+        await (select(waveforms)..where(
+          (waveform) =>
+              waveform.id.isIn(waveformIds) &
+              waveform.configurationScope.equals(_configurationScope),
+        )).map((row) => row.id).get();
+    if (scopedIds.length != waveformIds.length) {
+      throw Exception(
+        'Waveform does not belong to the active configuration scope',
+      );
+    }
+  }
 
   // --- 常用槽位 ---
 
@@ -475,8 +504,9 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
     await (delete(
       officialCatalogState,
     )..where((row) => row.configurationScope.equals(_configurationScope))).go();
-    await (delete(scopedOfficialCatalogStates)
-      ..where((state) => state.configurationScope.equals(_configurationScope))).go();
+    await (delete(scopedOfficialCatalogStates)..where(
+      (state) => state.configurationScope.equals(_configurationScope),
+    )).go();
   }
 
   Future<OfficialCatalogStateData?> getOfficialCatalogState() =>
@@ -484,11 +514,14 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
         (state) => state.configurationScope.equals(_configurationScope),
       )).getSingleOrNull();
 
+  /// Reads catalog identity for an explicitly selected scope. This is a
+  /// catalog-management API, not a normal product configuration read.
   Future<ScopedOfficialCatalogState?> getScopedOfficialCatalogState(
-    String configurationScope,
-  ) => (select(scopedOfficialCatalogStates)
-        ..where((state) => state.configurationScope.equals(configurationScope)))
-      .getSingleOrNull();
+    ConfigurationScope scope,
+  ) =>
+      (select(scopedOfficialCatalogStates)..where(
+        (state) => state.configurationScope.equals(scope.storageCode),
+      )).getSingleOrNull();
 
   Future<void> upsertScopedOfficialCatalogState(
     ScopedOfficialCatalogStatesCompanion state,
@@ -526,8 +559,9 @@ class ControllerDao extends DatabaseAccessor<AppDatabase>
         revision <= 0 ||
         hash == null ||
         hash.trim().isEmpty) {
-      await (delete(scopedOfficialCatalogStates)
-        ..where((row) => row.configurationScope.equals(_configurationScope))).go();
+      await (delete(scopedOfficialCatalogStates)..where(
+        (row) => row.configurationScope.equals(_configurationScope),
+      )).go();
       return;
     }
     await upsertScopedOfficialCatalogState(

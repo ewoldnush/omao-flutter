@@ -18,21 +18,28 @@ class ControllerEditorContextGate extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // MIO storage has not yet been isolated from ONE.
+    // The MIO editor surface is not enabled yet; storage scope isolation does
+    // not by itself expose an editing UI for a product without one.
     if (routeContext.scope != ConfigurationScope.omaoOne) {
       return const _EditorUnavailable(message: '该设备配置功能尚未开放');
     }
-    return ref.watch(deviceContextProvider(routeContext.logicalDeviceId)).when(
-      loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
-      error: (_, __) => const _EditorUnavailable(),
-      data: (device) {
-        if (device.configurationScope != routeContext.scope.storageCode ||
-            device.capability?.supportsChannel(routeContext.channel) != true) {
-          return const _EditorUnavailable();
-        }
-        return child;
-      },
-    );
+    return ref
+        .watch(deviceContextProvider(routeContext.logicalDeviceId))
+        .when(
+          loading:
+              () => const Scaffold(
+                body: Center(child: CircularProgressIndicator()),
+              ),
+          error: (_, __) => const _EditorUnavailable(),
+          data: (device) {
+            if (device.configurationScope != routeContext.scope.storageCode ||
+                device.capability?.supportsChannel(routeContext.channel) !=
+                    true) {
+              return const _EditorUnavailable();
+            }
+            return child;
+          },
+        );
   }
 }
 
@@ -42,8 +49,6 @@ class _EditorUnavailable extends StatelessWidget {
   final String message;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(),
-    body: Center(child: Text(message)),
-  );
+  Widget build(BuildContext context) =>
+      Scaffold(appBar: AppBar(), body: Center(child: Text(message)));
 }

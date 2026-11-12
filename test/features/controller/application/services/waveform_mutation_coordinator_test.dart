@@ -987,7 +987,7 @@ class _RepositoryStub extends ControllerRepositoryImpl {
     this.onSave,
     Iterable<Waveform> waveforms = const [],
   }) : _waveforms = List.unmodifiable(waveforms),
-       super(database.db.controllerDao, database.db.userDao);
+       super(database.controllerDaoFor(), database.db.userDao);
 
   final FavoriteSlotConfigurationCommitResult? result;
   final Object? error;

@@ -1165,7 +1165,7 @@ Future<_ConfigurationHarness> _createHarness() async {
   addTearDown(resources.dispose);
   return _ConfigurationHarness(
     database,
-    ControllerRepositoryImpl(database.db.controllerDao, database.db.userDao),
+    ControllerRepositoryImpl(database.controllerDaoFor(), database.db.userDao),
   );
 }
 

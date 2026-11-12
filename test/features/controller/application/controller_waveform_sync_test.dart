@@ -21,7 +21,7 @@ void main() {
     );
     addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     await repository.initializeOfficialCatalog();
@@ -57,7 +57,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       await repository.initializeOfficialCatalog();

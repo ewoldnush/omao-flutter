@@ -217,7 +217,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final expectedKeyframes = List.generate(
@@ -275,7 +275,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       await repository.saveWaveform(
@@ -336,7 +336,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       const swingWaveform = Waveform(
@@ -388,7 +388,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final vibrationCustoms = List.generate(
@@ -442,7 +442,7 @@ void main() {
     );
     addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final waveformId = await repository.saveWaveform(
@@ -531,7 +531,7 @@ void main() {
     );
     addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final waveformId = await repository.saveWaveform(
@@ -627,7 +627,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final waveformId = await repository.saveWaveform(
@@ -693,7 +693,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final waveformId = await repository.saveWaveform(
@@ -752,7 +752,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final waveformId = await repository.saveWaveform(
@@ -818,7 +818,7 @@ void main() {
       );
       addTearDown(resources.dispose);
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final lifecycle = SessionLifecycle()..beginSession('editor-user');
@@ -863,7 +863,7 @@ void main() {
     );
     addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
 
@@ -908,7 +908,7 @@ void main() {
         );
         addTearDown(resources.dispose);
         final repository = ControllerRepositoryImpl(
-          database.db.controllerDao,
+          database.controllerDaoFor(),
           database.db.userDao,
         );
         final waveformId = await repository.saveWaveform(
@@ -1063,7 +1063,7 @@ void main() {
     );
     addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
 
@@ -1269,7 +1269,7 @@ Future<ControllerRepositoryImpl> _createLiveReadRepository() async {
   );
   addTearDown(resources.dispose);
   return ControllerRepositoryImpl(
-    database.db.controllerDao,
+    database.controllerDaoFor(),
     database.db.userDao,
   );
 }
@@ -1321,7 +1321,7 @@ Future<ControllerRepositoryImpl> _pumpEditor(WidgetTester tester) async {
   );
   addTearDown(resources.dispose);
   final repository = ControllerRepositoryImpl(
-    database.db.controllerDao,
+    database.controllerDaoFor(),
     database.db.userDao,
   );
 
