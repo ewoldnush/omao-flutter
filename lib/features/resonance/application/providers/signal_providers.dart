@@ -33,11 +33,8 @@ SignalSyncService signalSyncService(Ref ref) {
 class ResonanceIntensityNotifier extends _$ResonanceIntensityNotifier {
   @override
   ({int swing, int vibration}) build() {
-    ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
-      prev,
-      next,
-    ) {
-      if (next.selectedDevice?.isOutputAvailable != true) {
+    ref.listen<DeviceCurrentTarget>(deviceCurrentTargetProvider, (prev, next) {
+      if (!next.isAvailable) {
         state = (swing: 0, vibration: 0);
       }
     });

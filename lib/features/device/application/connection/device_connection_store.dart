@@ -6,6 +6,8 @@ import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
+import '../../../../core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
+import '../../../../core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/services/ble_profile_product_resolver.dart';
 
@@ -24,6 +26,8 @@ class DeviceConnectionViewState {
     required this.batteryLevel,
     required this.isOutputAvailable,
     required this.profileId,
+    this.remainingTimeMinutes,
+    this.remainingTimeFailure,
     required this.managedConnection,
     this.product,
     this.serialNumber,
@@ -37,6 +41,8 @@ class DeviceConnectionViewState {
   final int batteryLevel;
   final bool isOutputAvailable;
   final String profileId;
+  final int? remainingTimeMinutes;
+  final String? remainingTimeFailure;
   final OmaoProductId? product;
   final String? serialNumber;
 
@@ -71,6 +77,13 @@ class DeviceConnectionViewState {
       _ => null,
     };
     final serialNumber = connection.serialNumber?.trim();
+    final remainingTimeValue = connection.deviceInfo['remainingTime'];
+    final remainingTimeMinutes = switch (remainingTimeValue) {
+      int value when value >= 0 && value <= 60 => value,
+      num value when value >= 0 && value <= 60 => value.toInt(),
+      _ => null,
+    };
+    final remainingTimeFailure = connection.deviceInfo['remainingTimeFailure'];
     return DeviceConnectionViewState(
       logicalDeviceId: connection.logicalDeviceId,
       platformDeviceId: connection.platformDeviceId,
@@ -80,12 +93,24 @@ class DeviceConnectionViewState {
       batteryLevel: batteryLevel?.clamp(0, 100) ?? 0,
       isOutputAvailable: connection.isOutputAvailable,
       profileId: profileId,
+      remainingTimeMinutes: remainingTimeMinutes,
+      remainingTimeFailure:
+          remainingTimeFailure is String && remainingTimeFailure.isNotEmpty
+              ? remainingTimeFailure
+              : null,
       product: BleProfileProductResolver.tryResolveProfileId(profileId),
       serialNumber:
           serialNumber == null || serialNumber.isEmpty ? null : serialNumber,
       managedConnection: connection,
     );
   }
+
+  bool get supportsRemainingTime => switch (profileId) {
+    OmaoOneBleProfileConfiguration.profileId ||
+    OmaoMioBleProfileConfiguration.profileId ||
+    OmaoMioBleProfileConfiguration.legacyProfileId => true,
+    _ => false,
+  };
 
   static BleConnectionState _featureConnectionState(BleConnectionState state) =>
       switch (state) {
@@ -257,6 +282,58 @@ class DeviceConnectionStoreState {
 }
 
 const _sentinel = Object();
+
+/// Feature-facing facts for the current Device selection and connected output
+/// devices.
+///
+/// This is the public read model for business features. It deliberately
+/// exposes [DeviceConnectionViewState] scalar facts only; features must not
+/// reach into the Registry or a managed BLE connection to determine whether a
+/// device is ready.
+class DeviceConnectionFacts {
+  DeviceConnectionFacts(this._state);
+
+  final DeviceConnectionStoreState _state;
+
+  DeviceCurrentTarget get currentTarget => _state.currentTarget;
+
+  DeviceConnectionViewState? get selectedDevice => _state.selectedDevice;
+
+  /// All ready output devices, in a deterministic logical-device order.
+  List<DeviceConnectionViewState> get readyOutputDevices {
+    final devices =
+        _state.devicesByLogicalDeviceId.values
+            .where(
+              (device) =>
+                  device.connectionState == BleConnectionState.ready &&
+                  device.isOutputAvailable,
+            )
+            .toList()
+          ..sort(
+            (left, right) =>
+                left.logicalDeviceId.compareTo(right.logicalDeviceId),
+          );
+    return List<DeviceConnectionViewState>.unmodifiable(devices);
+  }
+
+  /// The selected ready output device only. There is intentionally no
+  /// first-ready fallback for control actions.
+  DeviceConnectionViewState? get currentOutputDevice =>
+      currentTarget.isAvailable ? selectedDevice : null;
+}
+
+/// Typed Device facts used by Feature application code.
+final deviceConnectionFactsProvider = Provider<DeviceConnectionFacts>((ref) {
+  return DeviceConnectionFacts(ref.watch(deviceConnectionStoreProvider));
+});
+
+/// Typed availability for the explicitly selected Device control target.
+///
+/// Kept separate from [deviceConnectionFactsProvider] so callers that only
+/// need control eligibility do not accidentally inspect connection details.
+final deviceCurrentTargetProvider = Provider<DeviceCurrentTarget>((ref) {
+  return ref.watch(deviceConnectionFactsProvider).currentTarget;
+});
 
 /// The shared application entry point for device connection facts.
 ///

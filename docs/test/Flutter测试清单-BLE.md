@@ -351,7 +351,7 @@
 | `core.bluetooth.telemetry.decoder.ignores-unregistered-role` | 工厂码等未注册 role 必须返回未处理结果，不能作为协议错误或遥测事件发布 | 同上 | ✅ | 同上 |
 | `core.bluetooth.telemetry.control-source.remains-unregistered` | 即使 Profile 保留 `F260` 元数据，控制源也不得进入连接时读取、订阅、解码或设备信息发布链路；当前控制仅依赖确认后的连接状态与 `F320` 输出 | 同上 | ✅ | 同上 |
 | `core.bluetooth.connection.profile-session.control-source-metadata-is-not-read-or-subscribed` | 已确认连接即使发现 Profile 的 `F260` 读写通知元数据，也不得对其 read、subscribe 或 write；控制必须直接通过连接状态和 `F320` 进行 | Provider / 连接会话 + fake GATT | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
-| `core.bluetooth.telemetry.decoder.rejects-invalid-length-and-range` | 已注册的单字节 telemetry 在空值、多字节或电量超出 0–100 时，必须返回带 role 和原因的结构化 decode failure | 同上 | ✅ | 同上 |
+| `core.bluetooth.telemetry.decoder.rejects-invalid-length-and-range` | 已注册的单字节 telemetry 在空值、多字节、电量超出 0–100 或剩余待机时间超出协议 0–60 分钟时，必须返回带 role 和原因的结构化 decode failure | 同上 | ✅ | 同上 |
 | `core.bluetooth.telemetry.decoder.rejects-invalid-utf8` | 已注册的文本 telemetry 遇到非法 UTF-8 时，必须返回结构化 decode failure，不能以替换字符伪造设备资料 | 同上 | ✅ | 同上 |
 
 ### 3.2 流程集成测试

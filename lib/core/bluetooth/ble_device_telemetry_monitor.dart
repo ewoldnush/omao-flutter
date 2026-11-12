@@ -41,7 +41,10 @@ class BleDeviceTelemetryMonitor {
         try {
           _emit(role, await gatt.read(ref));
         } catch (_) {
-          /* optional endpoint/read failure is non-fatal */
+          _emitTransportFailure(
+            role,
+            BleTelemetryTransportFailureReason.readFailed,
+          );
         }
       }
       if (definition.supports(BleGattAccess.notify)) {
@@ -53,7 +56,10 @@ class BleDeviceTelemetryMonitor {
             }),
           );
         } catch (_) {
-          /* optional notify endpoint is non-fatal */
+          _emitTransportFailure(
+            role,
+            BleTelemetryTransportFailureReason.subscribeFailed,
+          );
         }
       }
     }
@@ -62,6 +68,15 @@ class BleDeviceTelemetryMonitor {
   void _emit(BleCharacteristicRole role, List<int> bytes) {
     final event = _decoder.decode(role, bytes);
     if (event != null && !_events.isClosed) _events.add(event);
+  }
+
+  void _emitTransportFailure(
+    BleCharacteristicRole role,
+    BleTelemetryTransportFailureReason reason,
+  ) {
+    if (!_events.isClosed) {
+      _events.add(BleTelemetryTransportFailure(role: role, reason: reason));
+    }
   }
 
   Future<void> closeSubscriptions() async {

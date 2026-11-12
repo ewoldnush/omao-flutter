@@ -25,6 +25,22 @@ class BleTelemetryDecodeFailure extends BleTelemetryDecodeResult {
   final List<int> bytes;
 }
 
+enum BleTelemetryTransportFailureReason { readFailed, subscribeFailed }
+
+/// A Profile-declared telemetry endpoint could not be read or subscribed.
+///
+/// This remains non-fatal for the BLE session, but lets a feature distinguish
+/// a pending value from a failed status read.
+class BleTelemetryTransportFailure extends BleTelemetryDecodeResult {
+  const BleTelemetryTransportFailure({
+    required this.role,
+    required this.reason,
+  });
+
+  final BleCharacteristicRole role;
+  final BleTelemetryTransportFailureReason reason;
+}
+
 enum BleTelemetryDecodeFailureReason {
   invalidLength,
   invalidValue,
@@ -94,6 +110,13 @@ class BleDeviceReadDecoder {
     }
     final value = bytes.single;
     if (role == BleCharacteristicRole.batteryLevel && value > 100) {
+      return BleTelemetryDecodeFailure(
+        role: role,
+        reason: BleTelemetryDecodeFailureReason.invalidValue,
+        bytes: bytes,
+      );
+    }
+    if (role == BleCharacteristicRole.remainingTime && value > 60) {
       return BleTelemetryDecodeFailure(
         role: role,
         reason: BleTelemetryDecodeFailureReason.invalidValue,

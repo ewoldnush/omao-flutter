@@ -45,7 +45,7 @@ final requestedSignalModeProvider = Provider<SignalMode>((ref) {
 
 /// The typed current Device target consumed by signal control.
 final activeSignalDeviceTargetProvider = Provider<DeviceCurrentTarget>((ref) {
-  return ref.watch(deviceConnectionStoreProvider).currentTarget;
+  return ref.watch(deviceCurrentTargetProvider);
 });
 
 /// Compatibility Registry projection for callers that still require it.
@@ -278,7 +278,11 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ) {
       final isSelectedTargetReady = next.currentTarget.isAvailable;
       if (isSelectedTargetReady) {
-        _registerDeviceControlTarget();
+        // Use the Store publication directly. Derived providers may be
+        // invalidated later in the same Riverpod flush; reading one here can
+        // otherwise retain the previous connectionSessionId during a
+        // reconnect and leave its stale control slot registered.
+        _registerDeviceControlTarget(next.currentTarget);
       } else {
         _invalidateCurrentDeviceControlTarget();
       }
@@ -515,9 +519,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
         );
   }
 
-  void _registerDeviceControlTarget() {
+  void _registerDeviceControlTarget([DeviceCurrentTarget? currentTarget]) {
     final target = resolveDeviceSignalControlTarget(
-      ref.read(activeSignalDeviceTargetProvider),
+      currentTarget ?? ref.read(activeSignalDeviceTargetProvider),
     );
     if (target == null) {
       _invalidateCurrentDeviceControlTarget();
@@ -529,7 +533,11 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       _adoptDomainIfAvailable(registry, target);
       return;
     }
-    if (previousTarget != null && _usesLegacyControlTarget) {
+    // A reconnect is a new physical session. The former target must leave the
+    // Registry even when it was supplied by the production domain lifecycle;
+    // otherwise a stale unavailable slot remains observable beside the new
+    // session and can be mistaken for a control domain.
+    if (previousTarget != null) {
       unawaited(registry.removeTarget(previousTarget));
     }
     unawaited(_controlStateSubscription?.cancel());
