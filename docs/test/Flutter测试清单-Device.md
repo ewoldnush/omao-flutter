@@ -19,6 +19,7 @@
 | `device.capability.invalid-definition.rejects` | 空通道、重复通道和非正版本不能构造成能力。 | Domain | 无 | ✅ | 同上 |
 | `device.capability.single-channel.excludes-unsupported` | 单通道能力只支持所声明的通道，不推断第二通道。 | Domain | 无 | ✅ | 同上 |
 | `device.capability.mio.exposes-vibration-only` | MIO 的业务能力版本 1 只支持 vibration，未知版本不可解析。 | Domain + 能力目录 | 无 | ✅ | 同上 |
+| `device.capability.legacy-mio.remains-readable` | 旧的预发布 MIO Profile ID 必须继续解析为单 vibration 能力，保证已持久化 binding 不会因运行时 ID 更正而变成未知设备。 | Domain + 能力目录 | 无 | ✅ | 同上 |
 | `device.configuration-scope.products.have-distinct-stable-codes` | ONE 与 MIO 使用不同的稳定配置作用域编码；未知编码不能被解析为已知作用域。 | Domain | 无 | ✅ | `test/features/device/domain/models/configuration_scope_test.dart` |
 
 ### 2.2 设备上下文与连接投影

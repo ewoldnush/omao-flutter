@@ -18,6 +18,12 @@ void main() {
       ),
       OmaoProductId.omaoMio,
     );
+    expect(
+      BleProfileProductResolver.tryResolveProfileId(
+        OmaoMioBleProfileConfiguration.legacyProfileId,
+      ),
+      OmaoProductId.omaoMio,
+    );
   });
 
   test('device.product-profile.resolve.rejects-unknown-profile', () {

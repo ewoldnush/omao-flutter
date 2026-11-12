@@ -172,6 +172,24 @@ void main() {
   );
 
   test(
+    'core.bluetooth.connection.profile-session.control-source-metadata-is-not-read-or-subscribed',
+    () async {
+      final fixture = _fixture(withControlSourceMetadata: true);
+      addTearDown(fixture.manager.dispose);
+
+      await fixture.manager.connectDiscoveredDevice(
+        fixture.discovered,
+        request: const BleConnectionRequest(),
+      );
+
+      final controlSource = fixture.controlSourceCharacteristic!;
+      expect(controlSource.readCalls, 0);
+      expect(controlSource.notify, isEmpty);
+      expect(controlSource.writes, isEmpty);
+    },
+  );
+
+  test(
     'core.bluetooth.connection.profile-session.registers-and-invalidates-output-router-target',
     () async {
       final fixture = _fixture();
@@ -782,6 +800,7 @@ void main() {
 _Fixture _fixture({
   bool Function(int generation)? isSessionGenerationActive,
   bool withTelemetry = false,
+  bool withControlSourceMetadata = false,
   Future<void> Function(int attempt)? recoveryDelay,
   BleScanSource? recoveryScanSource,
   bool bindRecoveryCandidateLocator = true,
@@ -803,6 +822,20 @@ _Fixture _fixture({
             onNotify: (enabled) => events.add('telemetryNotify:$enabled'),
           )
           : null;
+  final controlSource =
+      withControlSourceMetadata
+          ? _Characteristic(
+            '0000F260-0000-1000-8000-00805F9B34FB',
+            properties: const BlePlatformCharacteristicProperties(
+              writeWithoutResponse: true,
+              read: true,
+              notify: true,
+            ),
+            readValues: const <List<int>>[
+              <int>[1],
+            ],
+          )
+          : null;
   final profile = ConfiguredBleDeviceProfile(
     configuration: BleDeviceProfileConfig(
       id: 'test.output.profile',
@@ -819,6 +852,16 @@ _Fixture _fixture({
             characteristicUuid: _telemetryCharacteristicUuid,
             access: const <BleGattAccess>{
               BleGattAccess.read,
+              BleGattAccess.notify,
+            },
+          ),
+        if (controlSource != null)
+          BleCharacteristicRole.controlSource: BleCharacteristicDefinition(
+            serviceUuid: _serviceUuid,
+            characteristicUuid: controlSource.uuid,
+            access: const <BleGattAccess>{
+              BleGattAccess.read,
+              BleGattAccess.write,
               BleGattAccess.notify,
             },
           ),
@@ -854,6 +897,7 @@ _Fixture _fixture({
       characteristic,
       if (serialCharacteristic != null) serialCharacteristic,
       if (telemetry != null) telemetry,
+      if (controlSource != null) controlSource,
     ]),
   ], events: events);
   const info = BleDevice(id: 'candidate-1', name: 'TEST-DEVICE', rssi: -42);
@@ -903,6 +947,7 @@ _Fixture _fixture({
     device,
     characteristic,
     telemetry,
+    controlSource,
     events,
     BleDiscoveredDevice(
       device: info,
@@ -928,6 +973,7 @@ class _Fixture {
     this.device,
     this.characteristic,
     this.telemetryCharacteristic,
+    this.controlSourceCharacteristic,
     this.events,
     this.discovered,
     this.output,
@@ -937,6 +983,7 @@ class _Fixture {
   final _Device device;
   final _Characteristic characteristic;
   final _Characteristic? telemetryCharacteristic;
+  final _Characteristic? controlSourceCharacteristic;
   final List<String> events;
   final BleDiscoveredDevice discovered;
   final BleDeviceOutput output;
@@ -1095,6 +1142,7 @@ class _Characteristic implements BlePlatformCharacteristic {
   final Set<int> _readErrorNumbers;
   var notificationCancels = 0;
   var _readIndex = 0;
+  int get readCalls => _readIndex;
   @override
   final BlePlatformCharacteristicProperties properties;
   @override

@@ -3,13 +3,17 @@ import '../ble_device_profile.dart';
 /// GATT metadata for the OMAO-MIO single-motor peripheral described by
 /// `docs/蓝牙协议260923.md`.
 ///
-/// This is configuration only. It does not select the profile at runtime and
-/// does not define the device's still-unconfirmed signal frame codec or its
-/// logical [DeviceSignalOutput] mapping.
+/// The runtime Profile supplies the observed F320 control-frame codec. This
+/// configuration remains the source of truth for GATT discovery and identity
+/// confirmation.
 class OmaoMioBleProfileConfiguration {
   OmaoMioBleProfileConfiguration._();
 
-  static const profileId = 'omao.mio.single-motor.v5.3';
+  /// Stable app Profile identity; it is not the BLE protocol version.
+  static const profileId = 'omao.single-motor.v1';
+
+  /// Pre-release Profile ID retained only to interpret existing bindings.
+  static const legacyProfileId = 'omao.mio.single-motor.v5.3';
   static const modelNumber = 'SL261CLWWST';
   static const modelIdentityValue = <int>[
     0x53,
@@ -135,6 +139,7 @@ class OmaoMioBleProfileConfiguration {
       ),
     },
     matchRule: BleDeviceMatchRule(
+      deviceNames: const <String>['OMAO-MIO'],
       requiredServiceUuids: const <String>[
         deviceInformationServiceUuid,
         signalServiceUuid,

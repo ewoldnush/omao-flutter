@@ -138,6 +138,9 @@
 | `core.bluetooth.device-profile.configuration.isolated-from-input-mutation` | 调用方在创建配置后修改原始规则列表或期望字节列表时，已创建 Profile 的型号识别条件不得变化；若配置承诺不可变，必须防止可变集合从构造函数泄漏 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
 | `core.bluetooth.device-profile.single-motor.projects-vibration-input` | 单电机 Profile 必须从配置读取型号 ID、型号名、端点与默认 `DeviceSignalOutput.vibration` 输入，完整透传时长和延迟给注入的硬件帧 encoder，并返回该 encoder 生成的 payload | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
 | `core.bluetooth.device-profile.single-motor.projects-swing-input-and-clamps-level` | 配置为 `swing` 输入时，单电机 Profile 必须取 `DeviceSignalOutput.swing`；通用 0–100 限幅由 `DeviceSignal` 完成后再交给硬件帧 encoder | Domain | ✅ | `test/core/bluetooth/ble_device_profile_test.dart` |
+| `core.bluetooth.mio-single-motor-profile.strength.uses-observed-f320-frame-layout` | MIO 单电机 Profile 必须将震动强度写入 `F320` 帧第 2 字节，首字节固定保留为 `0`，并保持提交 `e6daa6c53bb48a5e3bc739c596b7` 已验证的默认帧 `[0, strength, 0, 200, 0]`；摇摆输入不得影响该单电机帧 | 输出契约 / Domain | ✅ | `test/core/bluetooth/omao_mio_single_motor_ble_device_profile_test.dart` |
+| `core.bluetooth.mio-single-motor-profile.strength.clamps-timing-and-keeps-idle-frame-safe` | MIO 帧的持续时长必须限制为协议上限 `60000ms`、延迟限制为 `100`，空输出必须生成强度为零的安全默认帧 | 输出契约 / Domain | ✅ | 同上 |
+| `core.bluetooth.mio-single-motor-profile.output.exposes-confirmed-f320-endpoint-with-strength-frame` | Profile 输出边界必须携带 MIO 已确认的 Profile ID、`F004/F320` 写端点和强度帧；Transport 无需自行解释 MIO 的保留字节或强度位置 | 输出契约 / Domain | ✅ | 同上 |
 | `core.bluetooth.mio-profile-configuration.maps-documented-services-and-characteristics` | OMAO-MIO 配置必须映射协议表中的关键服务与特征：`F222` 为震动类型、`F320` 为可写控制特征、`F241` 为剩余时间和 `F260` 的读写通知属性；自动恢复必须声明使用 `2A25` 序列号身份策略 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
 | `core.bluetooth.mio-profile-configuration.uses-model-number-for-identification-not-legacy-vibration-type` | OMAO-MIO 必须通过 `2A24 = SL261CLWWST` 校验型号，声明协议要求的服务集合；不得把旧型号的 `F221` 误识别为该设备的震动类型；只读 `F220` 不能作为通知端点，控制特征 `F320` 的 notify 属性才可构成信号通知端点 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
 | `core.bluetooth.mio-profile-configuration.covers-complete-documented-gatt-contract` | 必须逐项校验《蓝牙协议260923》定义的 180A、180F、1800、F000、F001、F004、F005、F006 服务下全部角色、特征 UUID 与 read/notify/write 属性，防止未抽查的设备信息、出厂校验、待机设置或重置特征发生漂移 | Domain | ✅ | `test/core/bluetooth/omao_mio_ble_profile_configuration_test.dart` |
@@ -161,6 +164,7 @@
 | `core.bluetooth.device-profile.resolver.selects-first-fully-matching-profile-in-configuration-order` | 多个 Profile 同时完整匹配同一设备时，resolver 必须稳定选择配置列表中的第一项；注册顺序是当前唯一的歧义消解规则 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
 | `core.bluetooth.device-profile.resolver.advertisement-ignores-gatt-requirements` | 广告阶段解析只评估名称及声明的广播证据；缺少广播 Service UUID、必需特征或特征读取值时仍可产生候选，不能提前按 GATT 要求拒绝 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
 | `core.bluetooth.device-profile.resolver.advertisement.omao-one-requires-exact-name-but-not-manufacturer-or-advertised-services` | OMAO-ONE 仅精确匹配名称；`OMAO-ONE-TEST` 与空名称不得成为候选。该 Profile 未声明厂商数据约束且广播可缺少服务 UUID 时，仍须保留候选，待连接后再做 GATT 结构确认 | Domain | ✅ | 同上 |
+| `core.bluetooth.device-profile.resolver.advertisement.omao-mio-requires-exact-name` | MIO 广播仅精确匹配 `OMAO-MIO`；型号字符串、带后缀名称及空名称不得成为扫描候选，且不要求厂商数据约束 | Domain | ✅ | 同上 |
 | `core.bluetooth.device-profile.resolver.gatt-validation.rejects-missing-required-structure` | 连接后 GATT 校验必须拒绝缺失的必需 Service、必需 Characteristic 或所需 read/write/notify 属性，并以稳定类型报告不兼容原因 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
 | `core.bluetooth.device-profile.resolver.identity-validation.matches-read-expectations` | 仅在 GATT 结构兼容后才读取并校验型号特征值；读取值必须完整匹配才能确认具体 Profile | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
 | `core.bluetooth.device-profile.resolver.identity-validation.distinguishes-service-characteristic-pair` | 身份校验必须按 service UUID + characteristic UUID 复合键取值；不同 Service 下同 UUID 的特征值不得误用于型号确认 | Domain | ✅ | `test/core/bluetooth/ble_device_profile_resolver_test.dart` |
@@ -345,6 +349,8 @@
 |---|---|---|---|---|
 | `core.bluetooth.telemetry.decoder.decodes-registered-values` | 已注册的 serial number、battery level 等语义 role 必须解码为中立 telemetry 值，不向调用方暴露 UUID 或原始 GATT 特征 | Domain / pure decoder | ✅ | `test/core/bluetooth/ble_device_read_decoder_test.dart` |
 | `core.bluetooth.telemetry.decoder.ignores-unregistered-role` | 工厂码等未注册 role 必须返回未处理结果，不能作为协议错误或遥测事件发布 | 同上 | ✅ | 同上 |
+| `core.bluetooth.telemetry.control-source.remains-unregistered` | 即使 Profile 保留 `F260` 元数据，控制源也不得进入连接时读取、订阅、解码或设备信息发布链路；当前控制仅依赖确认后的连接状态与 `F320` 输出 | 同上 | ✅ | 同上 |
+| `core.bluetooth.connection.profile-session.control-source-metadata-is-not-read-or-subscribed` | 已确认连接即使发现 Profile 的 `F260` 读写通知元数据，也不得对其 read、subscribe 或 write；控制必须直接通过连接状态和 `F320` 进行 | Provider / 连接会话 + fake GATT | ✅ | `test/core/bluetooth/ble_connection_manager_test.dart` |
 | `core.bluetooth.telemetry.decoder.rejects-invalid-length-and-range` | 已注册的单字节 telemetry 在空值、多字节或电量超出 0–100 时，必须返回带 role 和原因的结构化 decode failure | 同上 | ✅ | 同上 |
 | `core.bluetooth.telemetry.decoder.rejects-invalid-utf8` | 已注册的文本 telemetry 遇到非法 UTF-8 时，必须返回结构化 decode failure，不能以替换字符伪造设备资料 | 同上 | ✅ | 同上 |
 

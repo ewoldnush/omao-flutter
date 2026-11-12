@@ -723,8 +723,9 @@ abstract interface class BleDeviceProfile {
 |---|---|
 | `LegacyDualMotorBleDeviceProfile` | OMAO-ONE 双电机 Profile，复用旧五字节 codec。 |
 | `SingleMotorBleDeviceProfile` | 单电机外壳：从配置选取唯一逻辑输入，再交给硬件 encoder。 |
+| `OmaoMioSingleMotorBleDeviceProfile` | OMAO-MIO 运行时 Profile：使用 MIO 的 GATT/身份配置，并以 `[0, vibration, durationHi, durationLo, delay]` 编码 `F320`。 |
 | `OmaoOneBleProfileConfiguration` | OMAO-ONE 的服务、特征、必需/可选能力与识别规则。 |
-| `OmaoMioBleProfileConfiguration` | OMAO-MIO 的 GATT 与型号识别配置；控制帧尚未确认。 |
+| `OmaoMioBleProfileConfiguration` | OMAO-MIO 的 GATT 与 `2A24` 型号识别配置。 |
 
 同一控制帧规则的不同型号复用同一个 `BleSignalFrameEncoder`，只增加不同的 `BleDeviceProfileConfig`。只有帧格式不同，才新增编码器。
 
@@ -744,7 +745,12 @@ Core BLE 的会话和连接组件通过角色查询该配置，再执行实际 I
 
 `characteristicFor(role)` 用于从语义正向定位 GATT 特征；`roleFor(serviceUuid, characteristicUuid)` 用于将收到的特征反查为语义角色。Core BLE 的底层定位仍必须使用 **service UUID + characteristic UUID**，不能只用 characteristic UUID；上述 UUID 只封装在 Profile 配置和 I/O 层，不暴露给业务层。
 
-OMAO-ONE 配置唯一来源为 `OmaoOneBleProfileConfiguration.profile`。OMAO-MIO 以 `2A24 = SL261CLWWST` 校验型号，`F222` 为震动类型，`F320` 为控制端点；帧格式确认前不注册为可发送 Profile。
+配置：
+
+- 型号匹配。
+- 震动类型、控制断点配置确认。
+- OMAO-ONE 配置来源为 `OmaoOneBleProfileConfiguration.profile`；OMAO-MIO 的配置来源为 `OmaoMioBleProfileConfiguration.profile`。
+- OMAO-MIO 强度帧沿用真机调试提交的 `[0, vibration, durationHi, durationLo, delay]`。
 
 <br>
 

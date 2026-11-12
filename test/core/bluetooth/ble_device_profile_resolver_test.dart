@@ -6,6 +6,7 @@ import 'package:omao_app/core/bluetooth/ble_device_profile_resolver.dart';
 import 'package:omao_app/core/bluetooth/ble_gatt_characteristic_key.dart';
 import 'package:omao_app/core/bluetooth/ble_gatt_facts.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_single_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 
@@ -283,6 +284,19 @@ void main() {
         );
       },
     );
+
+    test('advertisement.omao-mio-requires-exact-name', () {
+      final profile = OmaoMioSingleMotorBleDeviceProfile();
+      final resolver = BleDeviceProfileResolver(<BleDeviceProfile>[profile]);
+
+      List<BleDeviceProfile> candidates(String name) => resolver
+          .matchAdvertisement(BleDeviceProfileResolutionInput(name: name));
+
+      expect(candidates('OMAO-MIO'), <BleDeviceProfile>[profile]);
+      expect(candidates('OMAO-MIO-TEST'), isEmpty);
+      expect(candidates('SL261CLWWST'), isEmpty);
+      expect(candidates(''), isEmpty);
+    });
 
     test('gatt-validation.rejects-missing-required-structure', () {
       final profile = _profileForGatt();

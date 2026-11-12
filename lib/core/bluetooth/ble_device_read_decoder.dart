@@ -43,7 +43,6 @@ class BleDeviceReadDecoder {
     BleCharacteristicRole.currentGear,
     BleCharacteristicRole.vibrationType,
     BleCharacteristicRole.remainingTime,
-    BleCharacteristicRole.controlSource,
   };
 
   BleTelemetryDecodeResult? decode(BleCharacteristicRole role, List<int> raw) {
@@ -51,20 +50,22 @@ class BleDeviceReadDecoder {
     final bytes = List<int>.unmodifiable(raw);
     if (role == BleCharacteristicRole.serialNumber ||
         role == BleCharacteristicRole.deviceName) {
-      if (bytes.isEmpty)
+      if (bytes.isEmpty) {
         return BleTelemetryDecodeFailure(
           role: role,
           reason: BleTelemetryDecodeFailureReason.invalidLength,
           bytes: bytes,
         );
+      }
       try {
         final value = utf8.decode(bytes, allowMalformed: false).trim();
-        if (value.isEmpty)
+        if (value.isEmpty) {
           return BleTelemetryDecodeFailure(
             role: role,
             reason: BleTelemetryDecodeFailureReason.invalidValue,
             bytes: bytes,
           );
+        }
         return BleTelemetryValue(role: role, value: value);
       } on FormatException {
         return BleTelemetryDecodeFailure(
@@ -75,20 +76,22 @@ class BleDeviceReadDecoder {
       }
     }
     if (role == BleCharacteristicRole.currentGear) {
-      if (bytes.isEmpty)
+      if (bytes.isEmpty) {
         return BleTelemetryDecodeFailure(
           role: role,
           reason: BleTelemetryDecodeFailureReason.invalidLength,
           bytes: bytes,
         );
+      }
       return BleTelemetryValue(role: role, value: bytes);
     }
-    if (bytes.length != 1)
+    if (bytes.length != 1) {
       return BleTelemetryDecodeFailure(
         role: role,
         reason: BleTelemetryDecodeFailureReason.invalidLength,
         bytes: bytes,
       );
+    }
     final value = bytes.single;
     if (role == BleCharacteristicRole.batteryLevel && value > 100) {
       return BleTelemetryDecodeFailure(
