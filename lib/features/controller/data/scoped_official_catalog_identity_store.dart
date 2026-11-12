@@ -15,7 +15,7 @@ class ScopedOfficialCatalogIdentityStore {
   final UserDatabaseWriteCoordinator? _writeCoordinator;
 
   Future<ScopedOfficialCatalogState?> read(ConfigurationScope scope) =>
-      _dao.getScopedOfficialCatalogState(scope.storageCode);
+      _dao.getScopedOfficialCatalogState(scope);
 
   Future<void> applyAndSave({
     required ScopedOfficialCatalogSnapshot snapshot,
@@ -23,7 +23,8 @@ class ScopedOfficialCatalogIdentityStore {
     required Future<void> Function() applyCatalog,
   }) {
     final normalizedSource = source.trim();
-    if (normalizedSource.isEmpty || snapshot.revision <= 0 ||
+    if (normalizedSource.isEmpty ||
+        snapshot.revision <= 0 ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(snapshot.contentHash)) {
       throw ArgumentError('Invalid scoped catalog identity');
     }
@@ -39,6 +40,10 @@ class ScopedOfficialCatalogIdentityStore {
         ),
       );
     });
-    return _writeCoordinator?.run('controller.scoped-catalog.identity', write) ?? write();
+    return _writeCoordinator?.run(
+          'controller.scoped-catalog.identity',
+          write,
+        ) ??
+        write();
   }
 }

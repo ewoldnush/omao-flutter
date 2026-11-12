@@ -75,7 +75,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -135,7 +135,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -201,7 +201,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -335,7 +335,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -403,7 +403,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -472,7 +472,7 @@ void main() {
       );
       final history = _RecordingDeviceHistoryRepository();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -571,73 +571,68 @@ void main() {
     },
   );
 
-  test(
-    'controller.connection.logout.keeps-other-product-binding',
-    () async {
-      final resources = TestResources();
-      final database = resources.own(
-        TestDatabase(),
-        (database) => database.close(),
-      );
-      final manager = resources.own(
-        _RecordingBleConnectionManager(),
-        (manager) => manager.dispose(),
-      );
-      final repository = _BlockingBindingRepository(
-        database.db.controllerDao,
-        database.db.userDao,
-      );
-      await repository.saveDeviceBinding(
-        DeviceBinding(
-          deviceId: 'mio-platform',
-          logicalDeviceId: 'mio-logical',
-          profileId: OmaoMioBleProfileConfiguration.profileId,
-          deviceName: 'MIO',
-          boundAt: DateTime(2026),
-          identityStatus: DeviceBindingIdentityStatus.resolved,
+  test('controller.connection.logout.keeps-other-product-binding', () async {
+    final resources = TestResources();
+    final database = resources.own(
+      TestDatabase(),
+      (database) => database.close(),
+    );
+    final manager = resources.own(
+      _RecordingBleConnectionManager(),
+      (manager) => manager.dispose(),
+    );
+    final repository = _BlockingBindingRepository(
+      database.controllerDaoFor(),
+      database.db.userDao,
+    );
+    await repository.saveDeviceBinding(
+      DeviceBinding(
+        deviceId: 'mio-platform',
+        logicalDeviceId: 'mio-logical',
+        profileId: OmaoMioBleProfileConfiguration.profileId,
+        deviceName: 'MIO',
+        boundAt: DateTime(2026),
+        identityStatus: DeviceBindingIdentityStatus.resolved,
+      ),
+    );
+    final container = resources.providerContainer(
+      overrides: [
+        bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
+        bleDeviceDiscoveryProvider.overrideWithValue(manager.discoveryService),
+        controllerRepositoryProvider.overrideWithValue(repository),
+        deviceHistoryRepositoryProvider.overrideWithValue(
+          _NoopDeviceHistoryRepository(),
         ),
-      );
-      final container = resources.providerContainer(
-        overrides: [
-          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
-          bleDeviceDiscoveryProvider.overrideWithValue(
-            manager.discoveryService,
-          ),
-          controllerRepositoryProvider.overrideWithValue(repository),
-          deviceHistoryRepositoryProvider.overrideWithValue(
-            _NoopDeviceHistoryRepository(),
-          ),
-          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
-        ],
-      );
-      addTearDown(resources.dispose);
+        userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
+      ],
+    );
+    addTearDown(resources.dispose);
 
-      container.read(sessionLifecycleProvider).beginSession('controller-user');
-      const candidate = BleDeviceCandidate(
-        device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
-      );
-      final flow = container.read(controllerConnectionFlowProvider.notifier);
-      await flow.startScan();
-      await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
-      await Future<void>.delayed(Duration.zero);
+    container.read(sessionLifecycleProvider).beginSession('controller-user');
+    const candidate = BleDeviceCandidate(
+      device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
+    );
+    final flow = container.read(controllerConnectionFlowProvider.notifier);
+    await flow.startScan();
+    await manager.waitForDiscoverySubscription();
+    manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+    await Future<void>.delayed(Duration.zero);
 
-      repository.blockNextBindingWrite();
-      final connecting = flow.connectCandidate(candidate);
-      await repository.bindingWriteCompleted.future;
-      container.read(sessionLifecycleProvider).beginTermination(
-        SessionTerminationReason.userLogout,
-      );
-      repository.releaseBindingWrite();
-      await connecting;
+    repository.blockNextBindingWrite();
+    final connecting = flow.connectCandidate(candidate);
+    await repository.bindingWriteCompleted.future;
+    container
+        .read(sessionLifecycleProvider)
+        .beginTermination(SessionTerminationReason.userLogout);
+    repository.releaseBindingWrite();
+    await connecting;
 
-      expect(await repository.getDeviceBinding('device-1'), isNull);
-      expect(
-        (await repository.getDeviceBinding('mio-logical'))?.deviceName,
-        'MIO',
-      );
-    },
-  );
+    expect(await repository.getDeviceBinding('device-1'), isNull);
+    expect(
+      (await repository.getDeviceBinding('mio-logical'))?.deviceName,
+      'MIO',
+    );
+  });
 
   test(
     'controller-connection.rescan-joins-recovery-discovery-without-scan-error',
@@ -652,7 +647,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -713,7 +708,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -787,7 +782,7 @@ void main() {
         (manager) => manager.dispose(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -845,7 +840,7 @@ void main() {
       );
       final products = _RecordingDeviceProductHistoryRepository();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -877,7 +872,10 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await flow.connectCandidate(candidate);
 
-      expect((await repository.getDeviceBinding('one-device'))?.capabilityVersion, 1);
+      expect(
+        (await repository.getDeviceBinding('one-device'))?.capabilityVersion,
+        1,
+      );
       expect(products.records, hasLength(1));
       expect(products.records.single.product, OmaoProductId.omaoOne);
       expect(products.records.single.lastDeviceId, 'one-device');
@@ -906,7 +904,7 @@ void main() {
       );
       final products = _RecordingDeviceProductHistoryRepository();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -940,7 +938,10 @@ void main() {
 
       expect(products.records, hasLength(1));
       expect(products.records.single.product, OmaoProductId.omaoMio);
-      expect((await repository.getDeviceBinding('mio-device'))?.capabilityVersion, 1);
+      expect(
+        (await repository.getDeviceBinding('mio-device'))?.capabilityVersion,
+        1,
+      );
       expect(products.records.single.lastDeviceId, 'mio-device');
       expect(container.read(controllerProductHistoryReadRefreshProvider), 1);
       expect(
@@ -966,7 +967,7 @@ void main() {
       );
       final products = _RecordingDeviceProductHistoryRepository();
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -1026,7 +1027,7 @@ void main() {
         recordError: StateError('history persistence failed'),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final container = resources.providerContainer(
@@ -1083,7 +1084,7 @@ void main() {
     );
     final products = _RecordingDeviceProductHistoryRepository();
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final container = resources.providerContainer(
@@ -1128,7 +1129,7 @@ void main() {
     );
     final products = _RecordingDeviceProductHistoryRepository();
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final container = resources.providerContainer(

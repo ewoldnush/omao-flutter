@@ -121,7 +121,7 @@ void main() {
     );
     addTearDown(resources.dispose);
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final fixture =

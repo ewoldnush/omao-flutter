@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:omao_app/core/database/app_database.dart';
+import 'package:omao_app/core/database/daos/controller_dao.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:sqlite3/open.dart';
 
 /// Creates an isolated real Drift database for each test.
@@ -13,6 +15,15 @@ class TestDatabase {
   TestDatabase() : db = _openDatabase();
 
   final AppDatabase db;
+
+  /// Returns a product-bound DAO for functional tests.
+  ControllerDao controllerDaoFor([
+    ConfigurationScope scope = ConfigurationScope.omaoOne,
+  ]) => ControllerDao.forScope(db, scope);
+
+  /// Returns the raw Drift DAO only for schema/migration tests that must
+  /// inspect legacy rows before scope binding is applied.
+  ControllerDao get migrationControllerDao => db.controllerDao;
 
   Future<void> close() => db.close();
 }

@@ -862,7 +862,7 @@ class _ControllerHarness {
       manager.dispose();
     });
     repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final arbitrator = resources.own(

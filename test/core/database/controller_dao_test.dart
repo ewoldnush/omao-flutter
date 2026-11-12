@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/database/app_database.dart';
 import 'package:omao_app/core/database/daos/controller_dao.dart';
 
@@ -48,11 +49,11 @@ void main() {
     test('device.storage.scope.dao.isolates-custom-waveform-names', () async {
       final oneDao = ControllerDao.scoped(
         database.db.controllerDao,
-        'omao_one',
+        ConfigurationScope.omaoOne,
       );
       final mioDao = ControllerDao.scoped(
         database.db.controllerDao,
-        'omao_mio',
+        ConfigurationScope.omaoMio,
       );
       Future<void> insertCustom(ControllerDao dao, String scope) async {
         await dao.insertWaveform(
@@ -85,6 +86,57 @@ void main() {
       await expectLater(
         insertCustom(oneDao, 'omao_one'),
         throwsA(isA<Exception>()),
+      );
+    });
+
+    test('device.storage.scope.dao.isolates-catalog-and-sync-state', () async {
+      final oneDao = database.controllerDaoFor(ConfigurationScope.omaoOne);
+      final mioDao = database.controllerDaoFor(ConfigurationScope.omaoMio);
+
+      await oneDao.upsertOfficialCatalogState(
+        OfficialCatalogStateCompanion.insert(
+          source: const Value('one'),
+          catalogRevision: const Value(11),
+          catalogHash: const Value('one-hash'),
+        ),
+      );
+      await mioDao.upsertOfficialCatalogState(
+        OfficialCatalogStateCompanion.insert(
+          source: const Value('mio'),
+          catalogRevision: const Value(22),
+          catalogHash: const Value('mio-hash'),
+        ),
+      );
+      await oneDao.upsertWaveformConfigSyncState(
+        WaveformConfigSyncStatesCompanion.insert(
+          channel: 'vibration',
+          lastSeenRemoteHash: const Value('one-remote'),
+          pendingLocalUploadHash: const Value('one-pending'),
+        ),
+      );
+      await mioDao.upsertWaveformConfigSyncState(
+        WaveformConfigSyncStatesCompanion.insert(
+          channel: 'vibration',
+          lastSeenRemoteHash: const Value('mio-remote'),
+          pendingLocalUploadHash: const Value('mio-pending'),
+        ),
+      );
+
+      final oneCatalog = await oneDao.getOfficialCatalogState();
+      final mioCatalog = await mioDao.getOfficialCatalogState();
+      expect(oneCatalog?.source, 'one');
+      expect(mioCatalog?.source, 'mio');
+      expect(
+        (await oneDao.getWaveformConfigSyncState(
+          'vibration',
+        ))?.lastSeenRemoteHash,
+        'one-remote',
+      );
+      expect(
+        (await mioDao.getWaveformConfigSyncState(
+          'vibration',
+        ))?.lastSeenRemoteHash,
+        'mio-remote',
       );
     });
 
@@ -124,6 +176,37 @@ void main() {
         (1000, 20),
         (3000, 60),
       ]);
+    });
+
+    test('save.rejects-keyframes-from-another-scope', () async {
+      final oneDao = ControllerDao.scoped(
+        database.db.controllerDao,
+        ConfigurationScope.omaoOne,
+      );
+      final mioDao = ControllerDao.scoped(
+        database.db.controllerDao,
+        ConfigurationScope.omaoMio,
+      );
+      final waveformId = await oneDao.insertWaveform(
+        WaveformsCompanion.insert(
+          waveformKey: 'custom:dao-cross-scope-keyframe-test',
+          name: 'ONE 波形',
+          channel: 'swing',
+          kind: const Value('custom'),
+          isBuiltIn: const Value(false),
+        ),
+      );
+
+      await expectLater(
+        mioDao.insertKeyframes([
+          WaveformKeyframesCompanion.insert(
+            waveformId: waveformId,
+            timeMs: 100,
+            value: 50,
+          ),
+        ]),
+        throwsA(isA<Exception>()),
+      );
     });
 
     test('favorite-slot.page-update.preserves-other-pages', () async {

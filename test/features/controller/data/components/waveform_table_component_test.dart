@@ -21,8 +21,8 @@ void main() {
   test(
     'controller.waveform-table.upsert-replaces-keyframes-atomically',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
-      final id = await database.db.controllerDao.runInTransaction(() async {
+      final component = WaveformTableComponent(database.controllerDaoFor());
+      final id = await database.controllerDaoFor().runInTransaction(() async {
         final result = await component.applyInTransaction(
           WaveformTablePlan(
             upserts: [
@@ -35,7 +35,7 @@ void main() {
         return result.idsByWaveformKey['official.swing.component']!;
       });
 
-      await database.db.controllerDao.runInTransaction(() async {
+      await database.controllerDaoFor().runInTransaction(() async {
         await component.applyInTransaction(
           WaveformTablePlan(
             upserts: [
@@ -47,7 +47,7 @@ void main() {
         );
       });
 
-      final stored = await database.db.controllerDao.getWaveformById(id);
+      final stored = await database.controllerDaoFor().getWaveformById(id);
       expect(stored!.keyframes.map((item) => item.timeMs), [30]);
       expect(stored.keyframes.map((item) => item.value), [30]);
     },
@@ -56,10 +56,10 @@ void main() {
   test(
     'controller.waveform-table.duplicate-keyframes-roll-back-the-transaction',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
+      final component = WaveformTableComponent(database.controllerDaoFor());
 
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => component.applyInTransaction(
             WaveformTablePlan(
               upserts: [
@@ -74,7 +74,7 @@ void main() {
       );
 
       expect(
-        await database.db.controllerDao.getWaveformByKey(
+        await database.controllerDaoFor().getWaveformByKey(
           'official.swing.component',
         ),
         isNull,
@@ -85,14 +85,14 @@ void main() {
   test(
     'controller.waveform-table.delete-preserves-slot-boundary-and-rolls-back',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
-      final id = await database.db.controllerDao.runInTransaction(() async {
+      final component = WaveformTableComponent(database.controllerDaoFor());
+      final id = await database.controllerDaoFor().runInTransaction(() async {
         final result = await component.applyInTransaction(
           WaveformTablePlan(upserts: [WaveformTableUpsert(_waveform())]),
         );
         return result.idsByWaveformKey['official.swing.component']!;
       });
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -102,7 +102,7 @@ void main() {
       );
 
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => component.applyInTransaction(
             WaveformTablePlan(deleteWaveformIds: [id]),
           ),
@@ -110,9 +110,9 @@ void main() {
         throwsA(isA<Exception>()),
       );
 
-      expect(await database.db.controllerDao.getWaveformById(id), isNotNull);
+      expect(await database.controllerDaoFor().getWaveformById(id), isNotNull);
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        await database.controllerDaoFor().getFavoriteSlotsByChannel('swing'),
         hasLength(1),
       );
     },
@@ -121,10 +121,10 @@ void main() {
   test(
     'controller.waveform-table.rejects-blank-waveform-key-before-write',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
+      final component = WaveformTableComponent(database.controllerDaoFor());
 
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => component.applyInTransaction(
             WaveformTablePlan(
               upserts: [WaveformTableUpsert(_waveform(waveformKey: '   '))],
@@ -134,15 +134,15 @@ void main() {
         throwsArgumentError,
       );
 
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
   test(
     'controller.waveform-table.inserts-keyframes-in-time-order-and-returns-id',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
-      final result = await database.db.controllerDao.runInTransaction(
+      final component = WaveformTableComponent(database.controllerDaoFor());
+      final result = await database.controllerDaoFor().runInTransaction(
         () => component.applyInTransaction(
           WaveformTablePlan(
             upserts: [
@@ -156,7 +156,7 @@ void main() {
 
       final id = result.idsByWaveformKey['official.swing.component'];
       expect(id, isNotNull);
-      final stored = await database.db.controllerDao.getWaveformById(id!);
+      final stored = await database.controllerDaoFor().getWaveformById(id!);
       expect(stored!.keyframes.map((item) => item.timeMs), [10, 30]);
     },
   );
@@ -164,10 +164,10 @@ void main() {
   test(
     'controller.waveform-table.updates-missing-waveform-rolls-back',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
+      final component = WaveformTableComponent(database.controllerDaoFor());
 
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => component.applyInTransaction(
             WaveformTablePlan(
               upserts: [
@@ -181,15 +181,15 @@ void main() {
         throwsA(isA<Exception>()),
       );
 
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
   test(
     'controller.waveform-table.delete-unreferenced-waveform-cleans-keyframes',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
-      final id = await database.db.controllerDao.runInTransaction(() async {
+      final component = WaveformTableComponent(database.controllerDaoFor());
+      final id = await database.controllerDaoFor().runInTransaction(() async {
         final result = await component.applyInTransaction(
           WaveformTablePlan(
             upserts: [
@@ -200,13 +200,13 @@ void main() {
         return result.idsByWaveformKey['official.swing.component']!;
       });
 
-      await database.db.controllerDao.runInTransaction(
+      await database.controllerDaoFor().runInTransaction(
         () => component.applyInTransaction(
           WaveformTablePlan(deleteWaveformIds: [id]),
         ),
       );
 
-      expect(await database.db.controllerDao.getWaveformById(id), isNull);
+      expect(await database.controllerDaoFor().getWaveformById(id), isNull);
       expect(
         await database.db
             .customSelect(
@@ -222,8 +222,8 @@ void main() {
   test(
     'controller.waveform-table.multiple-upserts-return-all-key-mappings',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
-      final result = await database.db.controllerDao.runInTransaction(
+      final component = WaveformTableComponent(database.controllerDaoFor());
+      final result = await database.controllerDaoFor().runInTransaction(
         () => component.applyInTransaction(
           WaveformTablePlan(
             upserts: [
@@ -250,10 +250,10 @@ void main() {
   test(
     'controller.waveform-table.duplicate-waveform-key-rolls-back-the-plan',
     () async {
-      final component = WaveformTableComponent(database.db.controllerDao);
+      final component = WaveformTableComponent(database.controllerDaoFor());
 
       await expectLater(
-        database.db.controllerDao.runInTransaction(
+        database.controllerDaoFor().runInTransaction(
           () => component.applyInTransaction(
             WaveformTablePlan(
               upserts: [
@@ -266,7 +266,7 @@ void main() {
         throwsA(isA<Exception>()),
       );
 
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
@@ -285,8 +285,8 @@ void main() {
     );
     expect(() => plan.deleteWaveformIds.add(2), throwsUnsupportedError);
 
-    final component = WaveformTableComponent(database.db.controllerDao);
-    final result = await database.db.controllerDao.runInTransaction(
+    final component = WaveformTableComponent(database.controllerDaoFor());
+    final result = await database.controllerDaoFor().runInTransaction(
       () => component.applyInTransaction(plan),
     );
     expect(() => result.idsByWaveformKey['other'] = 42, throwsUnsupportedError);

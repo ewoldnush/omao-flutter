@@ -38,12 +38,11 @@ class WaveformConfigSyncCoordinator {
        _lifecycle = lifecycle,
        _editingSession = editingSession,
        _fetcher = fetcher ?? RemoteWaveformConfigFetcher(apiClient: apiClient),
-       _comparator = comparator {
-    // The existing API, repository and outbox have no scope dimension.
-    // Reject the whole coordinator before it can read or modify ONE data.
-    if (configurationScope != ConfigurationScope.omaoOne) {
-      throw UnsupportedError(
-        'Remote configuration sync is unavailable for ${configurationScope.storageCode}',
+       _comparator = comparator,
+       _configurationScope = configurationScope {
+    if (_repository.configurationScope != configurationScope) {
+      throw ArgumentError(
+        'Repository scope does not match the sync coordinator scope',
       );
     }
   }
@@ -54,6 +53,7 @@ class WaveformConfigSyncCoordinator {
   final WaveformConfigEditingSession _editingSession;
   final RemoteWaveformConfigFetcher _fetcher;
   final WaveformConfigSnapshotComparator _comparator;
+  final ConfigurationScope _configurationScope;
   final void Function()? onStateChanged;
   final void Function()? onConfigDataChanged;
   Future<void>? _inFlight;
@@ -61,6 +61,11 @@ class WaveformConfigSyncCoordinator {
   int? _completedGeneration;
   final Map<WaveformChannel, Future<void>> _localUploadInFlight = {};
   Future<void>? _pendingUploadRetryInFlight;
+
+  Iterable<WaveformChannel> get _supportedChannels =>
+      _configurationScope == ConfigurationScope.omaoMio
+          ? const [WaveformChannel.vibration]
+          : WaveformChannel.values;
 
   /// Restores the local controller configuration to bundled defaults, then
   /// fetches the current cloud configuration without holding the database
@@ -81,13 +86,13 @@ class WaveformConfigSyncCoordinator {
     onConfigDataChanged?.call();
 
     final guards = <WaveformChannel, WaveformConfigLocalGuard>{
-      for (final channel in WaveformChannel.values)
+      for (final channel in _supportedChannels)
         channel: await _repository.getLocalChannelConfigGuard(channel),
     };
     if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
 
     final responses = await Future.wait(
-      WaveformChannel.values.map(_fetch).toList(growable: false),
+      _supportedChannels.map(_fetch).toList(growable: false),
     );
     if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
 
@@ -232,7 +237,7 @@ class WaveformConfigSyncCoordinator {
     }
 
     final pending = <WaveformConfigSnapshot>[];
-    for (final channel in WaveformChannel.values) {
+    for (final channel in _supportedChannels) {
       if (_editingSession.isEditing) return const [];
       final remote = await _repository.getPendingRemoteChannelConfig(channel);
       if (remote == null) continue;
@@ -478,7 +483,7 @@ class WaveformConfigSyncCoordinator {
   Future<void> flushPendingLocalUploads() async {
     final lease = _lifecycle.activeLease;
     if (lease == null) return;
-    for (final channel in WaveformChannel.values) {
+    for (final channel in _supportedChannels) {
       if (!lease.isCurrent) return;
       await _flushPendingLocalUpload(channel, lease);
     }
@@ -504,7 +509,7 @@ class WaveformConfigSyncCoordinator {
   }
 
   Future<void> _retryPendingLocalUploads(SessionLease lease) async {
-    for (final channel in WaveformChannel.values) {
+    for (final channel in _supportedChannels) {
       if (!lease.isCurrent) return;
       try {
         await _flushPendingLocalUpload(channel, lease);
@@ -551,7 +556,7 @@ class WaveformConfigSyncCoordinator {
     // forced logout followed by a login on the same device would otherwise
     // inherit the previous session's TTL and pending cloud snapshot. Those
     // results may be stale after the account was active on another device.
-    for (final channel in WaveformChannel.values) {
+    for (final channel in _supportedChannels) {
       await _repository.clearRemoteChannelCheckCache(channel);
       if (!lease.isCurrent) return;
     }
@@ -565,7 +570,7 @@ class WaveformConfigSyncCoordinator {
     // The launcher invokes this once per SessionLease generation. Do not use
     // a user-database TTL here: that TTL can outlive a server-forced logout
     // and suppress the first check of a newly authenticated session.
-    const channels = WaveformChannel.values;
+    final channels = _supportedChannels;
     final responses = await Future.wait(
       channels.map(_fetch).toList(growable: false),
     );

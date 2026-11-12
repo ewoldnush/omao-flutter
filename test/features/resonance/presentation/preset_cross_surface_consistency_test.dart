@@ -565,7 +565,7 @@ class _CrossSurfaceHarness {
     database = resources.own(TestDatabase(), (database) => database.close());
     resources.own(manager, (manager) => manager.dispose());
     repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     arbitrator = BleSignalArbitrator.forTestTarget(

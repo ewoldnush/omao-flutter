@@ -52,14 +52,14 @@ class ControllerRepositoryImpl implements ControllerRepository {
     UserDatabaseWriteCoordinator? writeCoordinator,
     BundledOfficialCatalogSource? bundledCatalogSource,
     ConfigurationScope configurationScope = ConfigurationScope.omaoOne,
-  }) : _dao = ControllerDao.scoped(dao, configurationScope.storageCode),
+  }) : _dao = ControllerDao.scoped(dao, configurationScope),
        _configurationScope = configurationScope,
        _userDao = userDao,
        _writeCoordinator = writeCoordinator,
        _bundledCatalogSource =
            bundledCatalogSource ?? const DefaultBundledOfficialCatalogSource(),
        _favoriteSlotPlanApplier = FavoriteSlotPlanApplier(
-         ControllerDao.scoped(dao, configurationScope.storageCode),
+         ControllerDao.scoped(dao, configurationScope),
        );
 
   @override
@@ -734,6 +734,12 @@ class ControllerRepositoryImpl implements ControllerRepository {
     //     )
     //     .toList();
     final rows = await _dao.getAllFavoriteSlots();
+    if (_configurationScope == ConfigurationScope.omaoMio) {
+      return rows
+          .where((row) => row.channel == WaveformChannel.vibration.name)
+          .map(_mapFavoriteSlot)
+          .toList(growable: false);
+    }
     return rows.map(_mapFavoriteSlotIfValid).nonNulls.toList();
   }
 
@@ -741,6 +747,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
   Future<List<FavoriteSlot>> getFavoriteSlotsByChannel(
     WaveformChannel channel,
   ) async {
+    if (!_supportsChannel(channel)) return const [];
     // final rows = await _dao.getFavoriteSlotsByChannel(channel.name);
     // return rows
     //     .map(
@@ -757,45 +764,46 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }
 
   @override
-  Future<void> setFavoriteSlot(FavoriteSlot slot) => _runWrite(
-    'controller.slot.set',
-    () => _dao.runInTransaction(() async {
-      final existingSlots = await _dao.getAllFavoriteSlots();
-      final usedElsewhere = existingSlots.any(
-        (existing) =>
-            existing.waveformId == slot.waveformId &&
-            (existing.channel != slot.channel.name ||
-                existing.page != slot.page ||
-                existing.slotIndex != slot.index),
-      );
-      if (usedElsewhere) {
-        throw StateError('A waveform can only occupy one favorite slot');
-      }
-      final channelSlots =
-          (await _dao.getFavoriteSlotsByChannel(
-            slot.channel.name,
-          )).map(_mapFavoriteSlot).toList();
-      final replacement = [
-        for (final existing in channelSlots)
-          if (existing.page != slot.page || existing.index != slot.index)
-            existing,
-        slot,
-      ];
-      await _replaceFavoriteSlotsForChannelInTransaction(
-        slot.channel,
-        replacement,
-      );
-    }),
-  );
+  Future<void> setFavoriteSlot(FavoriteSlot slot) =>
+      _runWrite('controller.slot.set', () {
+        _requireSupportedChannel(slot.channel);
+        return _dao.runInTransaction(() async {
+          final existingSlots = await _dao.getAllFavoriteSlots();
+          final usedElsewhere = existingSlots.any(
+            (existing) =>
+                existing.waveformId == slot.waveformId &&
+                (existing.channel != slot.channel.name ||
+                    existing.page != slot.page ||
+                    existing.slotIndex != slot.index),
+          );
+          if (usedElsewhere) {
+            throw StateError('A waveform can only occupy one favorite slot');
+          }
+          final channelSlots =
+              (await _dao.getFavoriteSlotsByChannel(
+                slot.channel.name,
+              )).map(_mapFavoriteSlot).toList();
+          final replacement = [
+            for (final existing in channelSlots)
+              if (existing.page != slot.page || existing.index != slot.index)
+                existing,
+            slot,
+          ];
+          await _replaceFavoriteSlotsForChannelInTransaction(
+            slot.channel,
+            replacement,
+          );
+        });
+      });
 
   @override
   Future<void> removeFavoriteSlot({
     required WaveformChannel channel,
     required int page,
     required int index,
-  }) => _runWrite(
-    'controller.slot.remove',
-    () => _dao.runInTransaction(() async {
+  }) => _runWrite('controller.slot.remove', () {
+    _requireSupportedChannel(channel);
+    return _dao.runInTransaction(() async {
       final existing =
           (await _dao.getFavoriteSlotsByChannel(
             channel.name,
@@ -821,17 +829,17 @@ class ControllerRepositoryImpl implements ControllerRepository {
           if (slot.page != page) slot,
         ...reindexedPage,
       ]);
-    }),
-  );
+    });
+  });
 
   @override
   Future<void> reorderFavoriteSlotsOnPage(
     WaveformChannel channel,
     int page,
     List<FavoriteSlot> slots,
-  ) => _runWrite(
-    'controller.slot.reorder-page',
-    () => _dao.runInTransaction(() async {
+  ) => _runWrite('controller.slot.reorder-page', () {
+    _requireSupportedChannel(channel);
+    return _dao.runInTransaction(() async {
       final existing =
           (await _dao.getFavoriteSlotsByChannel(
             channel.name,
@@ -847,29 +855,31 @@ class ControllerRepositoryImpl implements ControllerRepository {
             waveformId: slot.waveformId,
           ),
       ]);
-    }),
-  );
+    });
+  });
 
   @override
   Future<void> replaceFavoriteSlotsForChannel(
     WaveformChannel channel,
     List<FavoriteSlot> slots,
-  ) => _runWrite(
-    'controller.slot.replace-channel',
-    () => _dao.runInTransaction(
+  ) => _runWrite('controller.slot.replace-channel', () {
+    _requireSupportedChannel(channel);
+    return _dao.runInTransaction(
       () => _replaceFavoriteSlotsForChannelInTransaction(channel, slots),
-    ),
-  );
+    );
+  });
 
   @override
   Future<void> replaceFavoriteSlotsForChannels(
     Map<WaveformChannel, List<FavoriteSlot>> slotsByChannel,
-  ) => _runWrite(
-    'controller.slot.replace-channels',
-    () => _dao.runInTransaction(() async {
+  ) => _runWrite('controller.slot.replace-channels', () {
+    for (final channel in slotsByChannel.keys) {
+      _requireSupportedChannel(channel);
+    }
+    return _dao.runInTransaction(() async {
       await _replaceFavoriteSlotsForChannelsInTransaction(slotsByChannel);
-    }),
-  );
+    });
+  });
 
   @override
   Future<FavoriteSlotConfigurationCommitResult> commitFavoriteSlotConfiguration(
@@ -885,6 +895,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
   _commitFavoriteSlotConfigurationInTransaction(
     FavoriteSlotConfigurationCommitRequest request,
   ) async {
+    for (final channel in request.plansByChannel.keys) {
+      _requireSupportedChannel(channel);
+    }
     if (request.plansByChannel.isEmpty) {
       return FavoriteSlotConfigurationCommitResult(changedChannels: const []);
     }
@@ -1095,6 +1108,7 @@ class ControllerRepositoryImpl implements ControllerRepository {
     WaveformChannel channel,
     Map<String, dynamic> response,
   ) async {
+    _requireSupportedChannel(channel);
     final decodedSlots = ControllerWaveformConfigCodec.decodeRemoteSlots(
       channel: channel,
       response: response,
@@ -1191,12 +1205,13 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }
 
   @override
-  Future<void> ensureLocalChannelConfig(WaveformChannel channel) => _runWrite(
-    'controller.config.ensure-local',
-    () => _dao.runInTransaction(
-      () => _ensureLocalChannelConfigInTransaction(channel),
-    ),
-  );
+  Future<void> ensureLocalChannelConfig(WaveformChannel channel) =>
+      _runWrite('controller.config.ensure-local', () {
+        _requireSupportedChannel(channel);
+        return _dao.runInTransaction(
+          () => _ensureLocalChannelConfigInTransaction(channel),
+        );
+      });
 
   Future<void> _ensureLocalChannelConfigInTransaction(
     WaveformChannel channel,
@@ -2191,7 +2206,9 @@ class ControllerRepositoryImpl implements ControllerRepository {
   Waveform? _toWaveformDomainIfValid(WaveformWithKeyframes row) {
     final channel = _parseChannel(row.waveform.channel);
     final kind = _parseKind(row.waveform.kind);
-    if (channel == null || kind == null) return null;
+    if (channel == null || kind == null || !_supportsChannel(channel)) {
+      return null;
+    }
     return Waveform(
       id: row.waveform.id,
       waveformKey: row.waveform.waveformKey,

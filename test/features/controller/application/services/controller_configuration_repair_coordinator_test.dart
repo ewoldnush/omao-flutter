@@ -32,7 +32,7 @@ void main() {
           name: 'wrong channel',
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'vibration',
           page: 0,
@@ -41,7 +41,7 @@ void main() {
         ),
       );
       final coordinator = ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       );
 
       final summary = await coordinator.repairInTransaction(
@@ -64,23 +64,26 @@ void main() {
         ),
       );
 
-      expect(await database.db.controllerDao.getWaveformById(wrongId), isNull);
-      final swing = await database.db.controllerDao.getWaveformsByChannel(
+      expect(
+        await database.controllerDaoFor().getWaveformById(wrongId),
+        isNull,
+      );
+      final swing = await database.controllerDaoFor().getWaveformsByChannel(
         'swing',
       );
-      final vibration = await database.db.controllerDao.getWaveformsByChannel(
+      final vibration = await database.controllerDaoFor().getWaveformsByChannel(
         'vibration',
       );
       expect(swing.single.waveform.waveformKey, 'official.swing.one');
       expect(vibration.single.waveform.waveformKey, 'official.vibration.one');
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'swing',
         )).single.waveformId,
         swing.single.waveform.id,
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'vibration',
         )).single.waveformId,
         vibration.single.waveform.id,
@@ -91,7 +94,7 @@ void main() {
       );
       expect(summary.catalogStateWritten, isTrue);
       expect(
-        (await database.db.controllerDao.getOfficialCatalogState())!
+        (await database.controllerDaoFor().getOfficialCatalogState())!
             .catalogHash,
         'catalog-hash',
       );
@@ -113,7 +116,7 @@ void main() {
         database,
         _custom(id: 0, key: 'custom:swing', channel: WaveformChannel.swing),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -121,7 +124,7 @@ void main() {
           waveformId: vibrationId,
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'vibration',
           page: 0,
@@ -130,7 +133,7 @@ void main() {
         ),
       );
       final coordinator = ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       );
 
       final summary = await coordinator.repairInTransaction(
@@ -142,17 +145,17 @@ void main() {
       );
 
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        await database.controllerDaoFor().getFavoriteSlotsByChannel('swing'),
         isEmpty,
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'vibration',
         )).single.waveformId,
         swingId,
       );
       expect(
-        await database.db.controllerDao.getWaveformById(swingId),
+        await database.controllerDaoFor().getWaveformById(swingId),
         isNotNull,
       );
       expect(summary.catalogPlan, isNull);
@@ -172,7 +175,7 @@ void main() {
           name: 'wrong channel',
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'vibration',
           page: 0,
@@ -181,7 +184,7 @@ void main() {
         ),
       );
       final coordinator = ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       );
 
       final summary = await coordinator.repairInTransaction(
@@ -193,9 +196,14 @@ void main() {
         ),
       );
 
-      expect(await database.db.controllerDao.getWaveformById(wrongId), isNull);
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('vibration'),
+        await database.controllerDaoFor().getWaveformById(wrongId),
+        isNull,
+      );
+      expect(
+        await database.controllerDaoFor().getFavoriteSlotsByChannel(
+          'vibration',
+        ),
         isEmpty,
       );
       expect(summary.repairedChannels, {
@@ -217,7 +225,7 @@ void main() {
           name: 'outdated name',
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -226,7 +234,7 @@ void main() {
         ),
       );
       final coordinator = ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       );
 
       final summary = await coordinator.repairInTransaction(
@@ -238,10 +246,12 @@ void main() {
         ),
       );
 
-      final updated = await database.db.controllerDao.getWaveformById(localId);
+      final updated = await database.controllerDaoFor().getWaveformById(
+        localId,
+      );
       expect(updated!.waveform.name, 'swing one');
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'swing',
         )).single.waveformId,
         localId,
@@ -257,7 +267,7 @@ void main() {
         database,
         _custom(id: 0, key: 'custom:swing', channel: WaveformChannel.swing),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -266,7 +276,7 @@ void main() {
         ),
       );
       final coordinator = ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       );
 
       await expectLater(
@@ -281,13 +291,13 @@ void main() {
       );
 
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'swing',
         )).single.waveformId,
         id,
       );
       expect(
-        await database.db.controllerDao.getWaveformsByChannel('vibration'),
+        await database.controllerDaoFor().getWaveformsByChannel('vibration'),
         isEmpty,
       );
     },
@@ -338,7 +348,7 @@ void main() {
           channel: WaveformChannel.vibration,
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'vibration',
           page: 0,
@@ -347,7 +357,7 @@ void main() {
         ),
       );
       final coordinator = ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       );
 
       final summary = await coordinator.repairInTransaction(
@@ -362,11 +372,12 @@ void main() {
         ),
       );
 
-      final swingSlots = await database.db.controllerDao
+      final swingSlots = await database
+          .controllerDaoFor()
           .getFavoriteSlotsByChannel('swing');
       expect(swingSlots.map((slot) => slot.slotIndex), [0, 1]);
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'vibration',
         )).single.waveformId,
         vibrationId,
@@ -451,7 +462,7 @@ void main() {
       expect(request.authorityDefaultWaveformKeysByChannel, isEmpty);
       expect(request.legacyOfficialKeyAliases, isEmpty);
       final summary = await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(request);
       expect(() => summary.waveformIdsByKey['x'] = 1, throwsUnsupportedError);
       expect(
@@ -469,7 +480,7 @@ void main() {
         _custom(id: 0, key: 'custom:kept', channel: WaveformChannel.swing),
       );
       final summary = await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -487,11 +498,13 @@ void main() {
         ]),
       );
       expect(
-        await database.db.controllerDao.getWaveformById(customId),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNotNull,
       );
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('vibration'),
+        await database.controllerDaoFor().getFavoriteSlotsByChannel(
+          'vibration',
+        ),
         isEmpty,
       );
     },
@@ -501,7 +514,7 @@ void main() {
     'controller.configuration-repair.ensure-authority-defaults-when-empty.rejects-missing-or-unknown-defaults',
     () async {
       final coordinator = ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       );
       for (final defaults in const [
         <WaveformChannel, List<String>>{},
@@ -523,7 +536,7 @@ void main() {
           ),
           throwsStateError,
         );
-        expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+        expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
       }
     },
   );
@@ -533,7 +546,7 @@ void main() {
     () async {
       await expectLater(
         ControllerConfigurationRepairCoordinator(
-          database.db.controllerDao,
+          database.controllerDaoFor(),
         ).repairInTransaction(
           ControllerConfigurationRepairRequest(
             catalogReconciliation: true,
@@ -549,7 +562,7 @@ void main() {
         ),
         throwsStateError,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
@@ -558,7 +571,7 @@ void main() {
     () async {
       await expectLater(
         ControllerConfigurationRepairCoordinator(
-          database.db.controllerDao,
+          database.controllerDaoFor(),
         ).repairInTransaction(
           ControllerConfigurationRepairRequest(
             catalogReconciliation: true,
@@ -574,8 +587,11 @@ void main() {
         ),
         throwsStateError,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
     },
   );
 
@@ -583,7 +599,7 @@ void main() {
     'controller.configuration-repair.catalog-state.writes-when-applied-identity-changes-or-catalog-mutates',
     () async {
       final coordinator = ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       );
       final base = ControllerConfigurationRepairRequest(
         catalogReconciliation: true,
@@ -595,7 +611,10 @@ void main() {
         (await coordinator.repairInTransaction(base)).catalogStateWritten,
         isFalse,
       );
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
       final metadataOnlySummary = await coordinator.repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -611,10 +630,10 @@ void main() {
       );
       expect(metadataOnlySummary.catalogStateWritten, isTrue);
       final swingId =
-          (await database.db.controllerDao.getWaveformsByChannel(
+          (await database.controllerDaoFor().getWaveformsByChannel(
             WaveformChannel.swing.name,
           )).single.waveform.id;
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: WaveformChannel.swing.name,
           page: 0,
@@ -637,12 +656,12 @@ void main() {
       );
       expect(noChangeSummary.catalogStateWritten, isFalse);
       expect(
-        (await database.db.controllerDao.getOfficialCatalogState())!
+        (await database.controllerDaoFor().getOfficialCatalogState())!
             .catalogHash,
         'h2',
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           WaveformChannel.swing.name,
         )).single.slotIndex,
         0,
@@ -661,7 +680,7 @@ void main() {
         ),
       );
       expect(summary.catalogStateWritten, isTrue);
-      final state = await database.db.controllerDao.getOfficialCatalogState();
+      final state = await database.controllerDaoFor().getOfficialCatalogState();
       expect(
         (state!.source, state.catalogRevision, state.catalogHash),
         ('remote', 2, 'h2'),
@@ -674,7 +693,7 @@ void main() {
     () async {
       await expectLater(
         ControllerConfigurationRepairCoordinator(
-          database.db.controllerDao,
+          database.controllerDaoFor(),
         ).repairInTransaction(
           ControllerConfigurationRepairRequest(
             catalogReconciliation: true,
@@ -690,7 +709,7 @@ void main() {
         ),
         throwsArgumentError,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
@@ -702,7 +721,7 @@ void main() {
         waveformKey: 'official.swing.retired',
       );
       await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -714,7 +733,7 @@ void main() {
           targetChannels: {WaveformChannel.swing},
         ),
       );
-      final row = await database.db.controllerDao.getWaveformById(id);
+      final row = await database.controllerDaoFor().getWaveformById(id);
       expect(
         (row!.waveform.waveformKey, row.waveform.kind),
         ('official.swing.one', 'official'),
@@ -733,7 +752,7 @@ void main() {
         database,
         _custom(id: 0, key: 'custom:kept', channel: WaveformChannel.swing),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -742,7 +761,7 @@ void main() {
         ),
       );
       await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -751,13 +770,13 @@ void main() {
           targetChannels: {WaveformChannel.swing},
         ),
       );
-      expect(await database.db.controllerDao.getWaveformById(id), isNull);
+      expect(await database.controllerDaoFor().getWaveformById(id), isNull);
       expect(
-        await database.db.controllerDao.getWaveformById(customId),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNotNull,
       );
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        await database.controllerDaoFor().getFavoriteSlotsByChannel('swing'),
         isEmpty,
       );
     },
@@ -776,7 +795,7 @@ void main() {
         waveformKey: 'custom:old-two',
         officialKey: 'official.swing.one',
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -785,7 +804,7 @@ void main() {
         ),
       );
       await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -794,15 +813,15 @@ void main() {
           targetChannels: {WaveformChannel.swing},
         ),
       );
-      expect(await database.db.controllerDao.getWaveformById(first), isNull);
+      expect(await database.controllerDaoFor().getWaveformById(first), isNull);
       expect(
-        (await database.db.controllerDao.getWaveformById(
+        (await database.controllerDaoFor().getWaveformById(
           second,
         ))!.waveform.waveformKey,
         'official.swing.one',
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'swing',
         )).single.waveformId,
         second,
@@ -825,7 +844,7 @@ void main() {
         database,
         _custom(id: 0, key: 'custom:v', channel: WaveformChannel.vibration),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -833,7 +852,7 @@ void main() {
           waveformId: a,
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -841,7 +860,7 @@ void main() {
           waveformId: b,
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'vibration',
           page: 0,
@@ -850,7 +869,7 @@ void main() {
         ),
       );
       await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: false,
@@ -858,7 +877,7 @@ void main() {
           targetChannels: {WaveformChannel.swing},
         ),
       );
-      final slots = await database.db.controllerDao.getFavoriteSlotsByChannel(
+      final slots = await database.controllerDaoFor().getFavoriteSlotsByChannel(
         'swing',
       );
       expect(slots.map((slot) => (slot.slotIndex, slot.waveformId)), [
@@ -866,7 +885,7 @@ void main() {
         (1, b),
       ]);
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'vibration',
         )).single.slotIndex,
         2,
@@ -882,7 +901,7 @@ void main() {
       );
       await expectLater(
         ControllerConfigurationRepairCoordinator(
-          database.db.controllerDao,
+          database.controllerDaoFor(),
         ).repairInTransaction(
           ControllerConfigurationRepairRequest(
             catalogReconciliation: true,
@@ -904,8 +923,11 @@ void main() {
         ),
         throwsA(isA<Exception>()),
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
     },
   );
 
@@ -913,7 +935,7 @@ void main() {
     'controller.configuration-repair.summary.reports-final-plans-and-authority-default-channels',
     () async {
       final summary = await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -953,7 +975,7 @@ void main() {
           channel: WaveformChannel.vibration,
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'vibration',
           page: 0,
@@ -963,7 +985,7 @@ void main() {
       );
 
       final summary = await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -982,7 +1004,7 @@ void main() {
         ),
       );
 
-      final swing = await database.db.controllerDao.getFavoriteSlotsByChannel(
+      final swing = await database.controllerDaoFor().getFavoriteSlotsByChannel(
         'swing',
       );
       expect(swing, hasLength(12));
@@ -990,7 +1012,9 @@ void main() {
         for (var index = 0; index < 12; index++) (index ~/ 4, index % 4),
       ]);
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('vibration'),
+        await database.controllerDaoFor().getFavoriteSlotsByChannel(
+          'vibration',
+        ),
         hasLength(1),
       );
       expect(summary.usedAuthorityDefaultChannels, {WaveformChannel.swing});
@@ -1001,7 +1025,7 @@ void main() {
     'controller.configuration-repair.explicit-reset-compacts-authority-defaults-across-pages',
     () async {
       await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -1013,7 +1037,7 @@ void main() {
           resetAuthorized: true,
         ),
       );
-      final slots = await database.db.controllerDao.getFavoriteSlotsByChannel(
+      final slots = await database.controllerDaoFor().getFavoriteSlotsByChannel(
         'swing',
       );
       expect(slots.map((slot) => (slot.page, slot.slotIndex)), [
@@ -1037,7 +1061,7 @@ void main() {
           channel: WaveformChannel.swing,
         ).copyWith(name: ' '),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -1047,7 +1071,7 @@ void main() {
       );
 
       final summary = await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: false,
@@ -1058,11 +1082,11 @@ void main() {
       );
 
       expect(
-        await database.db.controllerDao.getWaveformById(invalidCustomId),
+        await database.controllerDaoFor().getWaveformById(invalidCustomId),
         isNull,
       );
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        await database.controllerDaoFor().getFavoriteSlotsByChannel('swing'),
         isEmpty,
       );
       expect(summary.customIntegrityPlan!.deleteWaveformIds, {invalidCustomId});
@@ -1087,7 +1111,7 @@ void main() {
         database,
         _custom(id: 0, key: 'custom:valid', channel: WaveformChannel.vibration),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -1095,7 +1119,7 @@ void main() {
           waveformId: unknownKindId,
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'vibration',
           page: 0,
@@ -1105,7 +1129,7 @@ void main() {
       );
 
       final summary = await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: false,
@@ -1115,23 +1139,23 @@ void main() {
       );
 
       expect(
-        await database.db.controllerDao.getWaveformById(unknownKindId),
+        await database.controllerDaoFor().getWaveformById(unknownKindId),
         isNull,
       );
       expect(
-        await database.db.controllerDao.getWaveformById(unknownChannelId),
+        await database.controllerDaoFor().getWaveformById(unknownChannelId),
         isNull,
       );
       expect(
-        await database.db.controllerDao.getWaveformById(validId),
+        await database.controllerDaoFor().getWaveformById(validId),
         isNotNull,
       );
       expect(
-        await database.db.controllerDao.getFavoriteSlotsByChannel('swing'),
+        await database.controllerDaoFor().getFavoriteSlotsByChannel('swing'),
         isEmpty,
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'vibration',
         )).single.waveformId,
         validId,
@@ -1164,7 +1188,7 @@ void main() {
         channel: 'pulse',
         waveformId: waveformId,
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'vibration',
           page: 0,
@@ -1174,7 +1198,7 @@ void main() {
       );
 
       await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: false,
@@ -1192,11 +1216,11 @@ void main() {
               .getSingleOrNull();
       expect(rejectedSlot, isNull);
       expect(
-        await database.db.controllerDao.getWaveformById(waveformId),
+        await database.controllerDaoFor().getWaveformById(waveformId),
         isNotNull,
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'vibration',
         )).single.waveformId,
         keptSlotWaveformId,
@@ -1212,7 +1236,7 @@ void main() {
         waveformKey: 'custom:unknown-kind',
         kind: 'legacy',
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -1222,7 +1246,7 @@ void main() {
       );
 
       final summary = await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -1238,12 +1262,12 @@ void main() {
         ),
       );
 
-      expect(await database.db.controllerDao.getWaveformById(badId), isNull);
-      final swing = await database.db.controllerDao.getWaveformsByChannel(
+      expect(await database.controllerDaoFor().getWaveformById(badId), isNull);
+      final swing = await database.controllerDaoFor().getWaveformsByChannel(
         'swing',
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'swing',
         )).single.waveformId,
         swing.single.waveform.id,
@@ -1263,7 +1287,7 @@ void main() {
         waveformKey: 'custom:unknown-kind',
         kind: 'legacy',
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -1274,7 +1298,7 @@ void main() {
 
       await expectLater(
         ControllerConfigurationRepairCoordinator(
-          database.db.controllerDao,
+          database.controllerDaoFor(),
         ).repairInTransaction(
           ControllerConfigurationRepairRequest(
             catalogReconciliation: false,
@@ -1285,9 +1309,12 @@ void main() {
         throwsStateError,
       );
 
-      expect(await database.db.controllerDao.getWaveformById(badId), isNotNull);
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        await database.controllerDaoFor().getWaveformById(badId),
+        isNotNull,
+      );
+      expect(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'swing',
         )).single.waveformId,
         badId,
@@ -1302,7 +1329,7 @@ void main() {
         database,
         _custom(id: 0, key: 'custom:remove', channel: WaveformChannel.swing),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -1310,10 +1337,10 @@ void main() {
           waveformId: oldCustomId,
         ),
       );
-      await database.db.controllerDao.upsertWaveformConfigSyncState(
+      await database.controllerDaoFor().upsertWaveformConfigSyncState(
         WaveformConfigSyncStatesCompanion.insert(channel: 'swing'),
       );
-      await database.db.controllerDao.upsertOfficialCatalogState(
+      await database.controllerDaoFor().upsertOfficialCatalogState(
         OfficialCatalogStateCompanion.insert(
           source: const Value('old'),
           catalogRevision: const Value(1),
@@ -1324,7 +1351,7 @@ void main() {
       final authority = _authority(twoSwing: true);
 
       final summary = await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -1346,26 +1373,27 @@ void main() {
       );
 
       expect(
-        await database.db.controllerDao.getWaveformById(oldCustomId),
+        await database.controllerDaoFor().getWaveformById(oldCustomId),
         isNull,
       );
-      final waveforms = await database.db.controllerDao.getAllWaveforms();
+      final waveforms = await database.controllerDaoFor().getAllWaveforms();
       expect(waveforms.map((row) => row.waveform.waveformKey), {
         'official.swing.one',
         'official.swing.2',
         'official.vibration.one',
       });
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState('swing'),
+        await database.controllerDaoFor().getWaveformConfigSyncState('swing'),
         isNull,
       );
-      final swingSlots = await database.db.controllerDao
+      final swingSlots = await database
+          .controllerDaoFor()
           .getFavoriteSlotsByChannel('swing');
       expect(swingSlots.map((slot) => (slot.page, slot.slotIndex)), [
         (0, 0),
         (0, 1),
       ]);
-      final state = await database.db.controllerDao.getOfficialCatalogState();
+      final state = await database.controllerDaoFor().getOfficialCatalogState();
       expect(state?.source, 'remoteCache');
       expect(state?.catalogRevision, 9);
       expect(state?.catalogHash, 'authority-hash');
@@ -1390,7 +1418,7 @@ void main() {
           channel: WaveformChannel.swing,
         ),
       );
-      await database.db.controllerDao.upsertFavoriteSlot(
+      await database.controllerDaoFor().upsertFavoriteSlot(
         FavoriteSlotsCompanion.insert(
           channel: 'swing',
           page: 0,
@@ -1409,7 +1437,7 @@ void main() {
 
       await expectLater(
         ControllerConfigurationRepairCoordinator(
-          database.db.controllerDao,
+          database.controllerDaoFor(),
         ).repairInTransaction(
           ControllerConfigurationRepairRequest(
             catalogReconciliation: true,
@@ -1432,11 +1460,11 @@ void main() {
       );
 
       expect(
-        await database.db.controllerDao.getWaveformById(customId),
+        await database.controllerDaoFor().getWaveformById(customId),
         isNotNull,
       );
       expect(
-        (await database.db.controllerDao.getFavoriteSlotsByChannel(
+        (await database.controllerDaoFor().getFavoriteSlotsByChannel(
           'swing',
         )).single.waveformId,
         customId,
@@ -1535,7 +1563,7 @@ void main() {
       );
 
       await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -1557,7 +1585,7 @@ void main() {
       );
 
       expect(
-        (await database.db.controllerDao.getAllWaveforms()).map(
+        (await database.controllerDaoFor().getAllWaveforms()).map(
           (row) => row.waveform.waveformKey,
         ),
         {'official.swing.one', 'official.vibration.one'},
@@ -1568,7 +1596,7 @@ void main() {
   test(
     'controller.configuration-repair.full-reset-preserves-unrelated-data',
     () async {
-      await database.db.controllerDao.insertUsageLog(
+      await database.controllerDaoFor().insertUsageLog(
         UsageLogsCompanion.insert(
           startTime: DateTime.utc(2026),
           signalMode: 'swing',
@@ -1586,7 +1614,7 @@ void main() {
       );
 
       await ControllerConfigurationRepairCoordinator(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
       ).repairInTransaction(
         ControllerConfigurationRepairRequest(
           catalogReconciliation: true,
@@ -1607,7 +1635,7 @@ void main() {
         ),
       );
 
-      final logs = await database.db.controllerDao.getUnsyncedLogs();
+      final logs = await database.controllerDaoFor().getUnsyncedLogs();
       expect(logs, hasLength(1));
       expect(logs.single.waveformId, 'historical-waveform-snapshot');
       final bindings = await database.db.userDao.getAllDeviceBindings();
@@ -1671,7 +1699,7 @@ Waveform _custom({
 );
 
 Future<int> _insert(TestDatabase database, Waveform waveform) =>
-    database.db.controllerDao.insertWaveform(
+    database.controllerDaoFor().insertWaveform(
       WaveformsCompanion.insert(
         waveformKey: waveform.waveformKey,
         name: waveform.name,

@@ -31,7 +31,7 @@ void main() {
     resources = TestResources();
     database = resources.own(TestDatabase(), (value) => value.close());
     repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     lifecycle = resources.own(SessionLifecycle(), (value) => value.dispose());
@@ -52,27 +52,20 @@ void main() {
 
   tearDown(() => resources.dispose());
 
-  test('controller.config.mio-sync.rejects-unscoped-backend', () async {
-    final api = _RecordingConfigApiClient();
-    final before = await repository.getLocalChannelConfigSnapshot(
-      WaveformChannel.vibration,
+  test('controller.config.mio-sync.accepts-scope-bound-repository', () {
+    final mioRepository = ControllerRepositoryImpl(
+      database.controllerDaoFor(ConfigurationScope.omaoMio),
+      database.db.userDao,
+      configurationScope: ConfigurationScope.omaoMio,
     );
-    expect(
-      () => WaveformConfigSyncCoordinator(
-        repository: repository,
-        apiClient: api,
-        lifecycle: lifecycle,
-        editingSession: editingSession,
-        configurationScope: ConfigurationScope.omaoMio,
-      ),
-      throwsUnsupportedError,
+    final coordinator = WaveformConfigSyncCoordinator(
+      repository: mioRepository,
+      apiClient: _RecordingConfigApiClient(),
+      lifecycle: lifecycle,
+      editingSession: editingSession,
+      configurationScope: ConfigurationScope.omaoMio,
     );
-    expect(api.getPaths, isEmpty);
-    expect(
-      (await repository.getLocalChannelConfigSnapshot(WaveformChannel.vibration)).hash,
-      before.hash,
-    );
-    expect(await repository.getPendingLocalUpload(WaveformChannel.vibration), isNull);
+    expect(coordinator, isNotNull);
   });
 
   test('controller.config.startup.fetches-channels-before-comparing', () async {
@@ -451,7 +444,7 @@ void main() {
     () async {
       final writeCoordinator = UserDatabaseWriteCoordinator();
       final coordinatedRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         writeCoordinator: writeCoordinator,
       );
@@ -525,7 +518,7 @@ void main() {
     () async {
       var configDataChangedCount = 0;
       final blockingRepository = _BlockingVibrationApplyControllerRepository(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final coordinator = WaveformConfigSyncCoordinator(
@@ -837,7 +830,7 @@ void main() {
         isEmpty,
       );
       expect(
-        await database.db.controllerDao.getWaveformConfigSyncState('swing'),
+        await database.controllerDaoFor().getWaveformConfigSyncState('swing'),
         isNull,
       );
     },
@@ -872,7 +865,7 @@ void main() {
       expect(result.succeeded, isEmpty);
       expect(result.failed.keys, [WaveformChannel.swing]);
       expect(
-        (await database.db.controllerDao.getWaveformConfigSyncState(
+        (await database.controllerDaoFor().getWaveformConfigSyncState(
           'swing',
         ))?.lastSyncError,
         contains('belongs to another channel'),
@@ -1014,7 +1007,7 @@ void main() {
     () async {
       final writeCoordinator = UserDatabaseWriteCoordinator();
       final guardedRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         writeCoordinator: writeCoordinator,
       );
@@ -1172,7 +1165,7 @@ void main() {
     () async {
       final writeCoordinator = UserDatabaseWriteCoordinator();
       final coordinatedRepository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
         writeCoordinator: writeCoordinator,
       );

@@ -54,9 +54,14 @@ import '../../../support/fake_user_storage.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
-  testWidgets('controller.background.mio-target.blocks-overlay', (tester) async {
+  testWidgets('controller.background.mio-target.blocks-overlay', (
+    tester,
+  ) async {
     final resources = TestResources();
-    addTearDown(resources.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await resources.dispose();
+    });
     final bridge = _RecordingBackgroundDeviceControlBridge();
     final mio = _pickerConnection(
       logicalDeviceId: 'mio',
@@ -65,17 +70,26 @@ void main() {
       profileId: OmaoMioBleProfileConfiguration.profileId,
     );
     late _MutableDeviceConnectionStore store;
-    final container = resources.providerContainer(overrides: [
-      deviceConnectionStoreProvider.overrideWith(() => store = _MutableDeviceConnectionStore(
-        DeviceConnectionStoreState(
-          devicesByLogicalDeviceId: {'mio': DeviceConnectionViewState.fromManagedConnection(mio)},
-          selectedLogicalDeviceId: 'mio',
+    final container = resources.providerContainer(
+      overrides: [
+        deviceConnectionStoreProvider.overrideWith(
+          () =>
+              store = _MutableDeviceConnectionStore(
+                DeviceConnectionStoreState(
+                  devicesByLogicalDeviceId: {
+                    'mio': DeviceConnectionViewState.fromManagedConnection(mio),
+                  },
+                  selectedLogicalDeviceId: 'mio',
+                ),
+              ),
         ),
-      )),
-      backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
-      isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
-      controllerStateNotifierProvider.overrideWith(_IdleControllerStateNotifier.new),
-    ]);
+        backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
+        isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
+        controllerStateNotifierProvider.overrideWith(
+          _IdleControllerStateNotifier.new,
+        ),
+      ],
+    );
     container.read(sessionLifecycleProvider).beginSession('user');
     final background = container.read(backgroundDeviceControlProvider.notifier);
     background.activateSessionControl();
@@ -85,10 +99,14 @@ void main() {
     store.update(_readyDeviceConnectionStoreState());
     expect(await background.tryEnableSwitch(), isTrue);
     expect(container.read(backgroundDeviceControlProvider).isSwitchOn, isTrue);
-    store.update(DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: {'mio': DeviceConnectionViewState.fromManagedConnection(mio)},
-      selectedLogicalDeviceId: 'mio',
-    ));
+    store.update(
+      DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {
+          'mio': DeviceConnectionViewState.fromManagedConnection(mio),
+        },
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
     await tester.pump();
     expect(container.read(backgroundDeviceControlProvider).isSwitchOn, isFalse);
     expect(bridge.hideCalls, greaterThan(0));
@@ -106,7 +124,7 @@ void main() {
         manager.dispose();
       });
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final arbitrator = resources.own(
@@ -153,7 +171,10 @@ void main() {
           isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
         ],
       );
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
@@ -189,7 +210,10 @@ void main() {
     tester,
   ) async {
     final resources = TestResources();
-    addTearDown(resources.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await resources.dispose();
+    });
     final fixture = _createControllerProductPageFixture(
       resources,
       overrides: [_catalogAlreadyInitializedOverride()],
@@ -209,7 +233,10 @@ void main() {
     tester,
   ) async {
     final resources = TestResources();
-    addTearDown(resources.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await resources.dispose();
+    });
     final fixture = _createControllerProductPageFixture(
       resources,
       overrides: [_catalogAlreadyInitializedOverride()],
@@ -249,7 +276,10 @@ void main() {
     tester,
   ) async {
     final resources = TestResources();
-    addTearDown(resources.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await resources.dispose();
+    });
     final fixture = _createControllerProductPageFixture(
       resources,
       overrides: [_catalogAlreadyInitializedOverride()],
@@ -269,7 +299,10 @@ void main() {
     'controller.connection.current-device-picker.selects-page-target-without-registry-action',
     (tester) async {
       final resources = TestResources();
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       late _MutableControllerConnectionFlow flow;
       final fixture = _createControllerProductPageFixture(
         resources,
@@ -334,7 +367,7 @@ void main() {
         manager.dispose();
       });
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final arbitrator = resources.own(
@@ -390,7 +423,10 @@ void main() {
           isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
         ],
       );
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
@@ -499,7 +535,7 @@ void main() {
         manager.dispose();
       });
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final arbitrator = resources.own(
@@ -566,7 +602,10 @@ void main() {
           ),
         ],
       );
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
@@ -617,7 +656,10 @@ void main() {
     'controller.screen.waveform-read-failure.persistent-failure-offers-confirmed-reset',
     (tester) async {
       final resources = TestResources();
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       final lifecycle = resources.own(
         SessionLifecycle(),
         (lifecycle) => lifecycle.dispose(),
@@ -643,7 +685,7 @@ void main() {
               ) {
                 return resetCoordinator = _RecordingResetCoordinator(
                   repairCoordinator: ControllerConfigurationRepairCoordinator(
-                    database.db.controllerDao,
+                    database.controllerDaoFor(),
                   ),
                   onReset:
                       (_) => ControllerConfigurationResetSuccess(
@@ -695,7 +737,10 @@ void main() {
     'controller.screen.favorite-slot-read-failure.persistent-failure-offers-confirmed-reset',
     (tester) async {
       final resources = TestResources();
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       final lifecycle = resources.own(
         SessionLifecycle(),
         (lifecycle) => lifecycle.dispose(),
@@ -733,7 +778,10 @@ void main() {
     'controller.screen.favorite-slot-read-failure.first-failure-recovers-with-read-retry',
     (tester) async {
       final resources = TestResources();
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       var slotReads = 0;
       const waveform = Waveform(
         id: 402,
@@ -796,7 +844,10 @@ void main() {
           (await tester.runAsync(
             () => storageFixture.open('read-reset-user'),
           ))!;
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       var initializationAttempts = 0;
       late _RecordingResetCoordinator resetCoordinator;
       final fixture = _createControllerProductPageFixture(
@@ -826,7 +877,7 @@ void main() {
               ) {
                 return resetCoordinator = _RecordingResetCoordinator(
                   repairCoordinator: ControllerConfigurationRepairCoordinator(
-                    database.db.controllerDao,
+                    database.controllerDaoFor(),
                   ),
                   onReset:
                       (_) => ControllerConfigurationResetSuccess(
@@ -885,7 +936,7 @@ void main() {
         manager.dispose();
       });
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final arbitrator = resources.own(
@@ -1006,7 +1057,10 @@ void main() {
         ControllerCatalogInitializationFailureCode.invalidAuthority,
       ]) {
         final resources = TestResources();
-        addTearDown(resources.dispose);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await resources.dispose();
+        });
         var initializationAttempts = 0;
         final fixture = _createControllerProductPageFixture(
           resources,
@@ -1069,7 +1123,10 @@ void main() {
       ];
       for (final state in results) {
         final resources = TestResources();
-        addTearDown(resources.dispose);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await resources.dispose();
+        });
         final fixture = _createControllerProductPageFixture(
           resources,
           overrides: [
@@ -1102,7 +1159,10 @@ void main() {
     tester,
   ) async {
     final resources = TestResources();
-    addTearDown(resources.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await resources.dispose();
+    });
     const staleWaveform = Waveform(
       id: 701,
       name: '不应展示的旧用户波形',
@@ -1141,7 +1201,10 @@ void main() {
     'controller.screen.committed-catalog-publication-failure.refreshes-readable-data',
     (tester) async {
       final resources = TestResources();
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       var initializationAttempts = 0;
       var waveformReads = 0;
       const waveform = Waveform(
@@ -1199,7 +1262,10 @@ void main() {
     'controller.screen.read-retry.does-not-rerun-catalog-initialization',
     (tester) async {
       final resources = TestResources();
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       var initializationAttempts = 0;
       var waveformReads = 0;
       final fixture = _createControllerProductPageFixture(
@@ -1238,7 +1304,10 @@ void main() {
     'controller.screen.configuration-reset.account-switch-during-confirmation.is-silent',
     (tester) async {
       final resources = TestResources();
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       var initializationAttempts = 0;
       final fixture = _createControllerProductPageFixture(
         resources,
@@ -1297,7 +1366,10 @@ void main() {
       final storageFixture = (await tester.runAsync(FakeUserStorage.create))!;
       final storage =
           (await tester.runAsync(() => storageFixture.open('reset-user')))!;
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       var initializationAttempts = 0;
       late _RecordingResetCoordinator resetCoordinator;
       final fixture = _createControllerProductPageFixture(
@@ -1333,7 +1405,7 @@ void main() {
               ) {
                 return resetCoordinator = _RecordingResetCoordinator(
                   repairCoordinator: ControllerConfigurationRepairCoordinator(
-                    database.db.controllerDao,
+                    database.controllerDaoFor(),
                   ),
                   onReset:
                       (_) => ControllerConfigurationResetSuccess(
@@ -1388,7 +1460,10 @@ void main() {
       final storageFixture = (await tester.runAsync(FakeUserStorage.create))!;
       final storage =
           (await tester.runAsync(() => storageFixture.open('reset-user')))!;
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       var initializationAttempts = 0;
       late _RecordingResetCoordinator resetCoordinator;
       final fixture = _createControllerProductPageFixture(
@@ -1424,7 +1499,7 @@ void main() {
               ) {
                 return resetCoordinator = _RecordingResetCoordinator(
                   repairCoordinator: ControllerConfigurationRepairCoordinator(
-                    database.db.controllerDao,
+                    database.controllerDaoFor(),
                   ),
                   onReset:
                       (_) =>
@@ -1478,7 +1553,10 @@ void main() {
         final storageFixture = (await tester.runAsync(FakeUserStorage.create))!;
         final storage =
             (await tester.runAsync(() => storageFixture.open('reset-user')))!;
-        addTearDown(resources.dispose);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await resources.dispose();
+        });
         var initializationAttempts = 0;
         late _RecordingResetCoordinator resetCoordinator;
         final fixture = _createControllerProductPageFixture(
@@ -1506,7 +1584,7 @@ void main() {
                 ) {
                   return resetCoordinator = _RecordingResetCoordinator(
                     repairCoordinator: ControllerConfigurationRepairCoordinator(
-                      database.db.controllerDao,
+                      database.controllerDaoFor(),
                     ),
                     onReset:
                         (_) =>
@@ -1559,7 +1637,7 @@ void main() {
         manager.dispose();
       });
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final arbitrator = resources.own(
@@ -1574,7 +1652,10 @@ void main() {
         (player) => player.dispose(),
       );
       final apiClient = _NoRemoteConfigApiClient();
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
 
       const swing = Waveform(
         id: 101,
@@ -1648,7 +1729,7 @@ void main() {
       manager.dispose();
     });
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final arbitrator = resources.own(
@@ -1663,7 +1744,10 @@ void main() {
       (player) => player.dispose(),
     );
     final apiClient = _NoRemoteConfigApiClient();
-    addTearDown(resources.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await resources.dispose();
+    });
 
     const swing = Waveform(
       id: 301,
@@ -1767,7 +1851,7 @@ void main() {
         manager.dispose();
       });
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final arbitrator = resources.own(
@@ -1802,7 +1886,10 @@ void main() {
           ),
         ],
       );
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       final router = resources.own(
         GoRouter(
           initialLocation: '/controller',
@@ -1866,7 +1953,7 @@ void main() {
         (database) => database.close(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final manager = resources.own(_TestBleConnectionManager(), (value) {
@@ -1910,7 +1997,10 @@ void main() {
           ),
         ],
       );
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       final dataVersions = <int>[];
       container.listen<int>(
         controllerConfigurationReadRefreshProvider,
@@ -2008,7 +2098,7 @@ void main() {
         (database) => database.close(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final manager = resources.own(_TestBleConnectionManager(), (value) {
@@ -2052,7 +2142,10 @@ void main() {
           ),
         ],
       );
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       final dataVersions = <int>[];
       container.listen<int>(
         controllerConfigurationReadRefreshProvider,
@@ -2114,7 +2207,7 @@ void main() {
         (database) => database.close(),
       );
       final repository = _DeferredPendingControllerRepository(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       )..blockPendingReads = true;
       final manager = resources.own(_TestBleConnectionManager(), (value) {
@@ -2158,7 +2251,11 @@ void main() {
           ),
         ],
       );
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        repository.releasePendingReads();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       final dataVersions = <int>[];
       container.listen<int>(
         controllerConfigurationReadRefreshProvider,
@@ -2175,10 +2272,8 @@ void main() {
       await tester.pumpAndSettle();
       final lifecycle = container.read(sessionLifecycleProvider);
       lifecycle.beginSession('screen-user');
-      final started =
-          container
-              .read(waveformConfigSyncCoordinatorProvider)
-              .startForActiveSession();
+      final coordinator = container.read(waveformConfigSyncCoordinatorProvider);
+      final started = coordinator.startForActiveSession();
       await tester.pump();
       api.complete(
         ApiEndpoints.querySwing,
@@ -2188,6 +2283,10 @@ void main() {
         ApiEndpoints.queryVibration,
         _remoteConfigResponse('cloud vibration'),
       );
+      // Start the same pending-state preparation used by the page explicitly.
+      // Relying on a post-frame callback here races with session establishment
+      // and can leave waitForPendingRead() blocked forever.
+      final preparing = coordinator.pendingForController();
       await repository.waitForPendingRead();
 
       final termination = lifecycle.beginTermination(
@@ -2196,6 +2295,7 @@ void main() {
       lifecycle.completeTermination(termination);
       lifecycle.beginSession('other-user');
       repository.releasePendingReads();
+      await preparing;
       await started;
       await tester.pumpAndSettle();
 
@@ -2215,7 +2315,7 @@ void main() {
         (database) => database.close(),
       );
       final repository = ControllerRepositoryImpl(
-        database.db.controllerDao,
+        database.controllerDaoFor(),
         database.db.userDao,
       );
       final manager = resources.own(_TestBleConnectionManager(), (value) {
@@ -2259,7 +2359,10 @@ void main() {
           ),
         ],
       );
-      addTearDown(resources.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await resources.dispose();
+      });
       final dataVersions = <int>[];
       container.listen<int>(
         controllerConfigurationReadRefreshProvider,
@@ -2328,7 +2431,7 @@ void main() {
       (database) => database.close(),
     );
     final repository = ControllerRepositoryImpl(
-      database.db.controllerDao,
+      database.controllerDaoFor(),
       database.db.userDao,
     );
     final manager = resources.own(_TestBleConnectionManager(), (value) {
@@ -2384,7 +2487,10 @@ void main() {
         ),
       ],
     );
-    addTearDown(resources.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await resources.dispose();
+    });
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -2453,7 +2559,7 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
     manager.dispose();
   });
   final repository = ControllerRepositoryImpl(
-    database.db.controllerDao,
+    database.controllerDaoFor(),
     database.db.userDao,
   );
   final arbitrator = resources.own(

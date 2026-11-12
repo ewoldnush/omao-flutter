@@ -39,9 +39,9 @@ void main() {
         success.authoritySource,
         OfficialCatalogAuthoritySource.remoteCache,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
       expect(
-        await database.db.controllerDao.getAllFavoriteSlots(),
+        await database.controllerDaoFor().getAllFavoriteSlots(),
         hasLength(2),
       );
     },
@@ -70,8 +70,11 @@ void main() {
         throwsUnsupportedError,
       );
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
     },
   );
 
@@ -88,7 +91,7 @@ void main() {
       ).initialize(_request(lifecycle));
 
       final success = result as ControllerCatalogInitializationSuccess;
-      final state = await database.db.controllerDao.getOfficialCatalogState();
+      final state = await database.controllerDaoFor().getOfficialCatalogState();
       expect(success.authoritySource, OfficialCatalogAuthoritySource.bundled);
       expect(success.authorityRevision, 9);
       expect(success.authorityHash, 'bundled-hash');
@@ -120,8 +123,11 @@ void main() {
         ControllerCatalogAuthorityMetadataIssue.blankHash,
       });
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
     },
   );
 
@@ -151,8 +157,11 @@ void main() {
         ControllerCatalogAuthorityMetadataIssue.blankHash,
       });
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
     },
   );
 
@@ -197,8 +206,11 @@ void main() {
       }
 
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
     },
   );
 
@@ -230,8 +242,11 @@ void main() {
         ControllerCatalogAuthorityMetadataIssue.blankHash,
       });
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
     },
   );
 
@@ -247,7 +262,7 @@ void main() {
       ).initialize(_request(lifecycle));
 
       final success = result as ControllerCatalogInitializationSuccess;
-      final state = await database.db.controllerDao.getOfficialCatalogState();
+      final state = await database.controllerDaoFor().getOfficialCatalogState();
       expect(
         success.authoritySource,
         OfficialCatalogAuthoritySource.remoteCache,
@@ -278,7 +293,7 @@ void main() {
         () => summary.waveformIdsByKey['other'] = 1,
         throwsUnsupportedError,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
     },
   );
 
@@ -318,7 +333,7 @@ void main() {
       expect(failure.diagnostics, isNotEmpty);
       expect(() => failure.diagnostics.clear(), throwsUnsupportedError);
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
@@ -346,9 +361,9 @@ void main() {
       ).initialize(_request(lifecycle));
 
       for (final channel in WaveformChannel.values) {
-        final slots = await database.db.controllerDao.getFavoriteSlotsByChannel(
-          channel.name,
-        );
+        final slots = await database
+            .controllerDaoFor()
+            .getFavoriteSlotsByChannel(channel.name);
         expect(slots, hasLength(2));
         expect(slots.map((slot) => (slot.page, slot.slotIndex)), [
           (0, 0),
@@ -356,7 +371,7 @@ void main() {
         ]);
         final keys = [
           for (final slot in slots)
-            (await database.db.controllerDao.getWaveformById(
+            (await database.controllerDaoFor().getWaveformById(
               slot.waveformId,
             ))!.waveform.waveformKey,
         ];
@@ -403,12 +418,12 @@ void main() {
       ).initialize(_request(lifecycle));
 
       for (final channel in WaveformChannel.values) {
-        final slots = await database.db.controllerDao.getFavoriteSlotsByChannel(
-          channel.name,
-        );
+        final slots = await database
+            .controllerDaoFor()
+            .getFavoriteSlotsByChannel(channel.name);
         final keys = [
           for (final slot in slots)
-            (await database.db.controllerDao.getWaveformById(
+            (await database.controllerDaoFor().getWaveformById(
               slot.waveformId,
             ))!.waveform.waveformKey,
         ];
@@ -430,8 +445,9 @@ void main() {
         () => ++publishCount,
       );
       await coordinator.initialize(_request(lifecycle));
-      final before = await database.db.controllerDao.getAllWaveforms();
-      final beforeSlots = await database.db.controllerDao.getAllFavoriteSlots();
+      final before = await database.controllerDaoFor().getAllWaveforms();
+      final beforeSlots =
+          await database.controllerDaoFor().getAllFavoriteSlots();
 
       final result = await coordinator.initialize(_request(lifecycle));
 
@@ -442,13 +458,13 @@ void main() {
       expect(summary.catalogPlan!.deleteWaveformIds, isEmpty);
       expect(summary.catalogStateWritten, isFalse);
       expect(
-        (await database.db.controllerDao.getAllWaveforms()).map(
+        (await database.controllerDaoFor().getAllWaveforms()).map(
           (item) => item.waveform.id,
         ),
         before.map((item) => item.waveform.id),
       );
       expect(
-        (await database.db.controllerDao.getAllFavoriteSlots()).map(
+        (await database.controllerDaoFor().getAllFavoriteSlots()).map(
           (slot) => slot.id,
         ),
         beforeSlots.map((slot) => slot.id),
@@ -478,9 +494,12 @@ void main() {
       );
       expect(failure.diagnostics.single, isA<Object>());
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
-      expect(await database.db.controllerDao.getAllFavoriteSlots(), isEmpty);
-      expect(await database.db.controllerDao.getOfficialCatalogState(), isNull);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllFavoriteSlots(), isEmpty);
+      expect(
+        await database.controllerDaoFor().getOfficialCatalogState(),
+        isNull,
+      );
     },
   );
 
@@ -490,10 +509,10 @@ void main() {
       var observedCommittedState = false;
       final result = await _coordinator(database, _catalog(), () async {
         observedCommittedState =
-            (await database.db.controllerDao.getAllWaveforms()).length == 2 &&
-            (await database.db.controllerDao.getAllFavoriteSlots()).length ==
+            (await database.controllerDaoFor().getAllWaveforms()).length == 2 &&
+            (await database.controllerDaoFor().getAllFavoriteSlots()).length ==
                 2 &&
-            await database.db.controllerDao.getOfficialCatalogState() != null;
+            await database.controllerDaoFor().getOfficialCatalogState() != null;
         return 3;
       }).initialize(_request(lifecycle));
 
@@ -512,7 +531,7 @@ void main() {
         (result as ControllerCatalogInitializationFailure).kind,
         ControllerCatalogInitializationFailureKind.invalidAuthority,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
@@ -532,7 +551,7 @@ void main() {
         (result as ControllerCatalogInitializationFailure).kind,
         ControllerCatalogInitializationFailureKind.staleSession,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
@@ -549,7 +568,7 @@ void main() {
         ControllerCatalogInitializationFailureKind
             .readRefreshPublicationFailure,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
     },
   );
 
@@ -574,14 +593,14 @@ void main() {
         ControllerCatalogInitializationFailureKind.staleSession,
       );
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), isEmpty);
+      expect(await database.controllerDaoFor().getAllWaveforms(), isEmpty);
     },
   );
 
   test(
     'controller.catalog-initialization.lease-invalidated-during-repair-does-not-publish-stale-result',
     () async {
-      final repair = _BlockingRepairCoordinator(database.db.controllerDao);
+      final repair = _BlockingRepairCoordinator(database.controllerDaoFor());
       var publishCount = 0;
       final future = _coordinator(
         database,
@@ -599,7 +618,7 @@ void main() {
         ControllerCatalogInitializationFailureKind.staleSession,
       );
       expect(publishCount, 0);
-      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
     },
   );
 
@@ -622,7 +641,7 @@ void main() {
         (result as ControllerCatalogInitializationFailure).kind,
         ControllerCatalogInitializationFailureKind.staleSession,
       );
-      expect(await database.db.controllerDao.getAllWaveforms(), hasLength(2));
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
     },
   );
 }
@@ -646,7 +665,7 @@ ControllerCatalogInitializationCoordinator _coordinator(
   snapshotValidator: const OfficialCatalogSnapshotValidator(),
   repairCoordinator:
       repairCoordinator ??
-      ControllerConfigurationRepairCoordinator(database.db.controllerDao),
+      ControllerConfigurationRepairCoordinator(database.controllerDaoFor()),
   publishReadRefresh: publish,
 );
 

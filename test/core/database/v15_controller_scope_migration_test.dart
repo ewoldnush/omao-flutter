@@ -311,7 +311,7 @@ void main() {
     );
   });
 
-  test('controller.config.prerelease-v15.assigns-legacy-data-to-one', () async {
+  test('device.storage.scope.prerelease-schema-repair.is-idempotent', () async {
     configureSqliteForTests();
     final resources = TestResources();
     addTearDown(resources.dispose);
@@ -430,5 +430,25 @@ void main() {
     expect(sync.pendingLocalUploadHash, 'hash');
     expect(catalog.configurationScope, 'omao_one');
     expect(catalog.source, 'bundled');
+
+    // Opening the repaired v15 file again must not duplicate rows or alter
+    // the ownership assigned by the first repair.
+    final reopened = AppDatabase(NativeDatabase(file));
+    try {
+      expect(await reopened.select(reopened.waveforms).get(), hasLength(1));
+      expect(await reopened.select(reopened.favoriteSlots).get(), hasLength(1));
+      expect(
+        await reopened.select(reopened.waveformConfigSyncStates).get(),
+        hasLength(1),
+      );
+      expect(
+        (await reopened.select(reopened.waveforms).get())
+            .single
+            .configurationScope,
+        'omao_one',
+      );
+    } finally {
+      await reopened.close();
+    }
   });
 }
