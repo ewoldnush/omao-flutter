@@ -15,7 +15,9 @@ import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../data/bundled_official_catalog_source.dart';
+import '../../data/bundled_official_catalog_loader.dart';
 import '../../data/device_official_catalog_sources.dart';
+import '../../../../core/database/daos/controller_dao.dart';
 import '../../domain/models/device_binding.dart' as domain;
 import '../../domain/models/favorite_slot.dart' as domain;
 import '../../domain/models/waveform.dart';
@@ -31,6 +33,8 @@ import '../services/controller_catalog_initialization_coordinator.dart';
 import '../services/controller_configuration_reset_coordinator.dart';
 import '../services/controller_configuration_repair_coordinator.dart';
 import '../models/controller_catalog_initialization_result.dart';
+import '../models/mio_controller_preset.dart';
+import 'mio_controller_preset_providers.dart';
 import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/services/official_catalog_authority_resolver.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
@@ -43,6 +47,24 @@ final deviceOfficialCatalogSourcesProvider =
     Provider<DeviceOfficialCatalogSources>(
       (ref) => const DeviceOfficialCatalogSources(),
     );
+
+/// Repository view for MIO's independent configuration scope. It uses the
+/// same catalog/repair machinery as ONE, but all rows are isolated by scope.
+final mioControllerRepositoryProvider = Provider<ControllerRepository>((ref) {
+  final storage = ref.watch(userStorageNotifierProvider).requireValue;
+  return controller_data.ControllerRepositoryImpl(
+    storage.db.controllerDao,
+    storage.db.userDao,
+    writeCoordinator: storage.writeCoordinator,
+    bundledCatalogSource: const DefaultBundledOfficialCatalogSource(
+      loader: BundledOfficialCatalogLoader(
+        catalogAssetPath: BundledOfficialCatalogLoader.mioAssetPath,
+        requiredChannels: {WaveformChannel.vibration},
+      ),
+    ),
+    configurationScope: ConfigurationScope.omaoMio,
+  );
+});
 
 @riverpod
 ControllerRepository controllerRepository(Ref ref) {
@@ -203,6 +225,36 @@ final controllerCatalogInitializationCoordinatorProvider =
       );
     });
 
+final mioControllerCatalogInitializationCoordinatorProvider =
+    Provider<ControllerCatalogInitializationCoordinator>((ref) {
+      final storage = ref.watch(userStorageNotifierProvider).requireValue;
+      return ControllerCatalogInitializationCoordinator(
+        authorityResolver: const OfficialCatalogAuthorityResolver(
+          cacheStore: _NoRemoteOfficialCatalogCacheStore(),
+          bundledSource: DefaultBundledOfficialCatalogSource(
+            loader: BundledOfficialCatalogLoader(
+              catalogAssetPath: BundledOfficialCatalogLoader.mioAssetPath,
+              requiredChannels: {WaveformChannel.vibration},
+            ),
+          ),
+          supportedCacheSchemaVersion: 1,
+        ),
+        snapshotValidator: const OfficialCatalogSnapshotValidator(),
+        repairCoordinator: ControllerConfigurationRepairCoordinator(
+          ControllerDao.scoped(
+            storage.db.controllerDao,
+            ConfigurationScope.omaoMio.storageCode,
+          ),
+        ),
+        targetChannels: const {WaveformChannel.vibration},
+        publishReadRefresh:
+            () =>
+                ref
+                    .read(controllerConfigurationReadRefreshProvider.notifier)
+                    .publishCommittedChange(),
+      );
+    });
+
 /// Builds the explicitly-authorized reset coordinator for the currently
 /// opened user database. It deliberately shares the same Authority and repair
 /// dependencies as normal initialization, but callers must still provide a
@@ -283,6 +335,69 @@ final controllerCatalogInitializationProvider =
       } catch (error, stackTrace) {
         AppLogger().error(
           '[ControllerCatalog] unexpected initialization failure '
+          '(storageEpoch=$storageEpoch)',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        return _initializationFailure(
+          retryGate: retryGate,
+          storageEpoch: storageEpoch,
+          code: ControllerCatalogInitializationFailureCode.unexpected,
+          phase: ControllerCatalogInitializationPhase.resolvingAuthority,
+          diagnostics: [error],
+        );
+      }
+    });
+
+final mioControllerCatalogRetryGateProvider =
+    Provider<ControllerCatalogRetryGate>((ref) => ControllerCatalogRetryGate());
+
+/// MIO uses the same authority validation, repair and read-refresh pipeline as
+/// ONE, but targets only its scoped vibration catalog rows.
+final mioControllerCatalogInitializationProvider =
+    FutureProvider<ControllerCatalogInitializationResult>((ref) async {
+      final storageEpoch = ref.watch(userStorageEpochProvider);
+      final retryGate = ref.read(mioControllerCatalogRetryGateProvider);
+      late final UserStorageService storage;
+      try {
+        storage = await _awaitUserStorage(ref);
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '[MioControllerCatalog] user storage unavailable '
+          '(storageEpoch=$storageEpoch)',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        return _initializationFailure(
+          retryGate: retryGate,
+          storageEpoch: storageEpoch,
+          code:
+              ControllerCatalogInitializationFailureCode.userStorageUnavailable,
+          phase: ControllerCatalogInitializationPhase.awaitingUserStorage,
+          diagnostics: [error],
+        );
+      }
+      try {
+        final lifecycle = ref.read(sessionLifecycleProvider);
+        final outcome = await storage.writeCoordinator.run(
+          'controller.catalog.initialize.mio',
+          () => ref
+              .read(mioControllerCatalogInitializationCoordinatorProvider)
+              .initialize(
+                ControllerCatalogInitializationRequest(
+                  lease: lifecycle.requireActiveLease(),
+                  storageEpoch: storageEpoch,
+                ),
+              ),
+        );
+        return _mapControllerCatalogInitializationOutcome(
+          outcome: outcome,
+          retryGate: retryGate,
+          storageEpoch: storageEpoch,
+        );
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '[MioControllerCatalog] unexpected initialization failure '
           '(storageEpoch=$storageEpoch)',
           error: error,
           stackTrace: stackTrace,
@@ -551,7 +666,7 @@ Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
 /// The one read-model used by every surface that lets a user select a
 /// controller preset. Its dependencies already wait for catalog initialization
 /// and refresh after committed configuration changes.
-final controllerPresetCandidatesProvider =
+final oneControllerPresetCandidatesProvider =
     FutureProvider<ControllerPresetCandidates>((ref) async {
       final initialization = await ref.watch(
         controllerCatalogInitializationProvider.future,
@@ -615,11 +730,13 @@ WaveformPlayerService waveformPlayerService(Ref ref) {
 }
 
 @riverpod
-class ControllerStateNotifier extends _$ControllerStateNotifier {
+class OneControllerStateNotifier extends _$OneControllerStateNotifier {
   var _wasConnectedInCurrentFlow = false;
+  String? _logicalDeviceId;
+  int? _connectionSessionId;
 
   @override
-  ControllerUiState build() {
+  OneControllerUiState build() {
     ref.keepAlive();
     ref.watch(waveformPlayerServiceProvider);
 
@@ -629,6 +746,10 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
             .selectedDevice
             ?.isOutputAvailable ==
         true;
+    final initialTarget =
+        ref.read(deviceConnectionStoreProvider).selectedDevice;
+    _logicalDeviceId = initialTarget?.logicalDeviceId;
+    _connectionSessionId = initialTarget?.connectionSessionId;
     ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
       previous,
       next,
@@ -641,6 +762,8 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
           (previousId != nextId ||
               previousId != null && previousSession != nextSession)) {
         _onDisconnected();
+        _logicalDeviceId = next.selectedDevice?.logicalDeviceId;
+        _connectionSessionId = next.selectedDevice?.connectionSessionId;
         if (_currentTargetUsesOneConfiguration) {
           Future.microtask(_syncDefaultSelections);
         }
@@ -659,18 +782,19 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     });
 
     ref.listen<AsyncValue<ControllerPresetCandidates>>(
-      controllerPresetCandidatesProvider,
+      oneControllerPresetCandidatesProvider,
       (_, __) => _syncDefaultSelections(),
     );
 
     Future.microtask(_syncDefaultSelections);
 
-    return const ControllerUiState();
+    return const OneControllerUiState();
   }
 
   void _syncDefaultSelections() {
     if (!_currentTargetUsesOneConfiguration) return;
-    final candidates = ref.read(controllerPresetCandidatesProvider).valueOrNull;
+    final candidates =
+        ref.read(oneControllerPresetCandidatesProvider).valueOrNull;
     if (candidates == null) {
       return;
     }
@@ -698,12 +822,12 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     }
 
     AppLogger().debug(
-      'ControllerStateNotifier: sync defaults '
+      'OneControllerStateNotifier: sync defaults '
       'swing=${nextSwingWaveform?.name} '
       'vibration=${nextVibrationWaveform?.name}',
     );
 
-    state = ControllerUiState(
+    state = OneControllerUiState(
       selectedPage: state.selectedPage,
       lastSelectedPage: state.lastSelectedPage,
       selectedSwingWaveform: nextSwingWaveform,
@@ -736,14 +860,30 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     return candidates.firstOrNull;
   }
 
-  void selectPage(int page) {
+  bool selectPage(
+    int page, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
+    if (page < 0 ||
+        !_acceptTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
+    }
     state = state.copyWith(selectedPage: page);
+    return true;
   }
 
-  void selectSwingWaveform(Waveform waveform) {
-    if (!_currentTargetUsesOneConfiguration) return;
+  bool selectSwingWaveform(
+    Waveform waveform, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
+    if (!_currentTargetUsesOneConfiguration ||
+        !_acceptTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
+    }
     AppLogger().debug(
-      'ControllerStateNotifier: select swing waveform '
+      'OneControllerStateNotifier: select swing waveform '
       'id=${waveform.id} name=${waveform.name}',
     );
     state = state.copyWith(
@@ -751,12 +891,20 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       lastSelectedPage: state.selectedPage,
     );
     _updatePlayer();
+    return true;
   }
 
-  void selectVibrationWaveform(Waveform waveform) {
-    if (!_currentTargetUsesOneConfiguration) return;
+  bool selectVibrationWaveform(
+    Waveform waveform, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
+    if (!_currentTargetUsesOneConfiguration ||
+        !_acceptTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
+    }
     AppLogger().debug(
-      'ControllerStateNotifier: select vibration waveform '
+      'OneControllerStateNotifier: select vibration waveform '
       'id=${waveform.id} name=${waveform.name}',
     );
     state = state.copyWith(
@@ -764,6 +912,7 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       lastSelectedPage: state.selectedPage,
     );
     _updatePlayer();
+    return true;
   }
 
   /// Atomically applies the two presets chosen by a surface outside the
@@ -777,11 +926,15 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
   ControllerPresetSelectionApplyResult applyPresetSelection({
     required Waveform? swing,
     required Waveform? vibration,
+    String? logicalDeviceId,
+    int? connectionSessionId,
   }) {
-    if (!_currentTargetUsesOneConfiguration) {
+    if (!_currentTargetUsesOneConfiguration ||
+        !_acceptTargetSession(logicalDeviceId, connectionSessionId)) {
       return ControllerPresetSelectionApplyResult.candidatesUnavailable;
     }
-    final candidates = ref.read(controllerPresetCandidatesProvider).valueOrNull;
+    final candidates =
+        ref.read(oneControllerPresetCandidatesProvider).valueOrNull;
     if (candidates == null) {
       return ControllerPresetSelectionApplyResult.candidatesUnavailable;
     }
@@ -821,29 +974,44 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
         .firstOrNull;
   }
 
-  void setSwingIntensity(int value) {
+  bool setSwingIntensity(
+    int value, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
     if (!_currentTargetUsesOneConfiguration ||
-        value > 0 && !_currentTargetCanOutput) {
-      return;
+        value > 0 && !_currentTargetCanOutput ||
+        !_acceptTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
     }
-    AppLogger().debug('ControllerStateNotifier: set swing intensity=$value');
+    AppLogger().debug('OneControllerStateNotifier: set swing intensity=$value');
     state = state.copyWith(swingIntensity: value);
     _updatePlayer();
+    return true;
   }
 
-  void setVibrationIntensity(int value) {
+  bool setVibrationIntensity(
+    int value, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
     if (!_currentTargetUsesOneConfiguration ||
-        value > 0 && !_currentTargetCanOutput) {
-      return;
+        value > 0 && !_currentTargetCanOutput ||
+        !_acceptTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
     }
     AppLogger().debug(
-      'ControllerStateNotifier: set vibration intensity=$value',
+      'OneControllerStateNotifier: set vibration intensity=$value',
     );
     state = state.copyWith(vibrationIntensity: value);
     _updatePlayer();
+    return true;
   }
 
-  void resetIntensities() {
+  bool resetIntensities({String? logicalDeviceId, int? connectionSessionId}) {
+    if (!_acceptTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
+    }
     state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
     ref.read(waveformPlayerServiceProvider).stop();
     unawaited(
@@ -856,6 +1024,18 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
             vibrationIntensity: state.vibrationIntensity,
           ),
     );
+    return true;
+  }
+
+  bool clearForTargetSession({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) {
+    if (!_acceptTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
+    }
+    _onDisconnected();
+    return true;
   }
 
   void _updatePlayer() {
@@ -864,7 +1044,7 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
       return;
     }
     AppLogger().debug(
-      'ControllerStateNotifier: update player '
+      'OneControllerStateNotifier: update player '
       'swingWaveform=${state.selectedSwingWaveform?.name} '
       'vibrationWaveform=${state.selectedVibrationWaveform?.name} '
       'swingIntensity=${state.swingIntensity} '
@@ -904,6 +1084,21 @@ class ControllerStateNotifier extends _$ControllerStateNotifier {
     );
   }
 
+  bool _acceptTargetSession(String? logicalDeviceId, int? connectionSessionId) {
+    if ((logicalDeviceId == null) != (connectionSessionId == null)) {
+      return false;
+    }
+    if (logicalDeviceId != null &&
+        (logicalDeviceId != _logicalDeviceId ||
+            connectionSessionId != _connectionSessionId)) {
+      return false;
+    }
+    if (_logicalDeviceId == null || _connectionSessionId == null) return true;
+    final target = ref.read(deviceConnectionStoreProvider).selectedDevice;
+    return target?.logicalDeviceId == _logicalDeviceId &&
+        target?.connectionSessionId == _connectionSessionId;
+  }
+
   // Until MIO has isolated configuration, never play ONE presets on another
   // connected product. No selected device retains the existing offline UI.
   bool get _currentTargetUsesOneConfiguration {
@@ -933,7 +1128,7 @@ enum ControllerPresetSelectionApplyResult {
   invalidSelection,
 }
 
-class ControllerUiState {
+class OneControllerUiState {
   final int selectedPage;
   final int? lastSelectedPage;
   final Waveform? selectedSwingWaveform;
@@ -941,7 +1136,7 @@ class ControllerUiState {
   final int swingIntensity;
   final int vibrationIntensity;
 
-  const ControllerUiState({
+  const OneControllerUiState({
     this.selectedPage = 0,
     this.lastSelectedPage,
     this.selectedSwingWaveform,
@@ -950,7 +1145,7 @@ class ControllerUiState {
     this.vibrationIntensity = 0,
   });
 
-  ControllerUiState copyWith({
+  OneControllerUiState copyWith({
     int? selectedPage,
     int? lastSelectedPage,
     Waveform? selectedSwingWaveform,
@@ -958,7 +1153,7 @@ class ControllerUiState {
     int? swingIntensity,
     int? vibrationIntensity,
   }) {
-    return ControllerUiState(
+    return OneControllerUiState(
       selectedPage: selectedPage ?? this.selectedPage,
       lastSelectedPage: lastSelectedPage ?? this.lastSelectedPage,
       selectedSwingWaveform:
@@ -971,28 +1166,9 @@ class ControllerUiState {
   }
 }
 
-/// Stable Controller-local identity for a MIO single-motor preset.
-///
-/// This deliberately does not reuse [Waveform]. MIO's product protocol and
-/// configuration source are independent from ONE's two-channel waveform
-/// catalog.
-class MioControllerPreset {
-  const MioControllerPreset({required this.id, required this.name});
-
-  final String id;
-  final String name;
-}
-
-/// Temporary MIO-only candidates until the MIO configuration scope supplies
-/// a persisted product catalog.
-const mioControllerPresetCandidates = <MioControllerPreset>[
-  MioControllerPreset(id: 'mio.suction.default', name: '默认吮吸'),
-  MioControllerPreset(id: 'mio.suction.rhythm', name: '律动吮吸'),
-];
-
 /// Controller runtime state for the MIO single-motor page.
 ///
-/// It is intentionally independent from [ControllerUiState]: it has no ONE
+/// It is intentionally independent from [OneControllerUiState]: it has no ONE
 /// waveform, swing/vibration channel, or player ownership.
 class MioControllerUiState {
   const MioControllerUiState({
@@ -1040,7 +1216,7 @@ class MioControllerUiState {
 const _mioStateSentinel = Object();
 
 /// The MIO Controller page owns this state independently from the ONE
-/// two-channel [controllerStateNotifierProvider].
+/// two-channel [oneControllerStateNotifierProvider].
 final mioControllerStateNotifierProvider =
     NotifierProvider<MioControllerStateNotifier, MioControllerUiState>(
       MioControllerStateNotifier.new,
@@ -1057,6 +1233,10 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     ) {
       _syncSelectedTarget(next);
     });
+    ref.listen<MioControllerPresetCandidates>(
+      mioControllerPresetCandidatesProvider,
+      (_, next) => _syncCandidates(next),
+    );
     final lifecycle = ref.watch(sessionLifecycleProvider);
     final subscription = lifecycle.changes.listen((next) {
       if (!next.isActive) reset();
@@ -1065,10 +1245,15 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     return _stateForSelectedTarget(initialStore);
   }
 
-  bool selectPreset(String? presetId) {
-    if (!mioControllerPresetCandidates.any(
-      (candidate) => candidate.id == presetId,
-    )) {
+  bool selectPreset(
+    String? presetId, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
+    if (!_acceptMioTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
+    }
+    if (!ref.read(mioControllerPresetCandidatesProvider).contains(presetId)) {
       return false;
     }
     state = state.copyWith(selectedPresetId: presetId);
@@ -1076,21 +1261,76 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
   }
 
   @Deprecated('Use selectPreset.')
-  bool applySelection(String? presetId) => selectPreset(presetId);
+  bool applySelection(
+    String? presetId, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) => selectPreset(
+    presetId,
+    logicalDeviceId: logicalDeviceId,
+    connectionSessionId: connectionSessionId,
+  );
 
-  void setStrength(int intensity) {
+  bool setStrength(
+    int intensity, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
+    if (!_acceptMioTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
+    }
     state = state.copyWith(intensity: intensity.clamp(0, 100));
+    return true;
   }
 
   @Deprecated('Use setStrength.')
-  void setIntensity(int intensity) => setStrength(intensity);
+  bool setIntensity(
+    int intensity, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) => setStrength(
+    intensity,
+    logicalDeviceId: logicalDeviceId,
+    connectionSessionId: connectionSessionId,
+  );
 
-  void selectPage(int page) {
-    if (page < 0) return;
+  bool selectPage(
+    int page, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
+    if (page < 0 ||
+        !_acceptMioTargetSession(logicalDeviceId, connectionSessionId)) {
+      return false;
+    }
     state = state.copyWith(selectedPage: page);
+    return true;
   }
 
   void reset() => state = const MioControllerUiState();
+
+  bool clearForTargetSession({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) {
+    if (state.logicalDeviceId != logicalDeviceId ||
+        state.connectionSessionId != connectionSessionId) {
+      return false;
+    }
+    reset();
+    return true;
+  }
+
+  void _syncCandidates(MioControllerPresetCandidates candidates) {
+    if (candidates.contains(state.selectedPresetId)) return;
+    state = state.copyWith(
+      selectedPresetId:
+          candidates.presets.isEmpty
+              ? null
+              : MioControllerPresetCandidates.idFor(candidates.presets.first),
+      intensity: 0,
+    );
+  }
 
   void _syncSelectedTarget(DeviceConnectionStoreState store) {
     final target = store.selectedDevice;
@@ -1115,7 +1355,28 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
       logicalDeviceId: target.logicalDeviceId,
       connectionSessionId: target.connectionSessionId,
       isSelectedTarget: true,
+      selectedPresetId: _defaultMioPresetId,
     );
+  }
+
+  bool _acceptMioTargetSession(
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  ) {
+    if ((logicalDeviceId == null) != (connectionSessionId == null)) {
+      return false;
+    }
+    final currentTarget =
+        ref.read(deviceConnectionStoreProvider).selectedDevice;
+    if (logicalDeviceId == null) {
+      if (currentTarget == null) return state.logicalDeviceId == null;
+      return state.logicalDeviceId == currentTarget.logicalDeviceId &&
+          state.connectionSessionId == currentTarget.connectionSessionId;
+    }
+    return state.logicalDeviceId == logicalDeviceId &&
+        state.connectionSessionId == connectionSessionId &&
+        currentTarget?.logicalDeviceId == logicalDeviceId &&
+        currentTarget?.connectionSessionId == connectionSessionId;
   }
 
   MioControllerUiState _stateForSelectedTarget(
@@ -1130,6 +1391,14 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
       logicalDeviceId: target!.logicalDeviceId,
       connectionSessionId: target.connectionSessionId,
       isSelectedTarget: true,
+      selectedPresetId: _defaultMioPresetId,
     );
+  }
+
+  String? get _defaultMioPresetId {
+    final candidates = ref.read(mioControllerPresetCandidatesProvider);
+    return candidates.presets.isEmpty
+        ? null
+        : MioControllerPresetCandidates.idFor(candidates.presets.first);
   }
 }

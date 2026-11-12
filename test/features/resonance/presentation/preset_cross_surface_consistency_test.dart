@@ -7,7 +7,6 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/platform/background_device_control_bridge.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -629,7 +628,7 @@ class _CrossSurfaceHarness {
               ),
           ],
         ),
-        controllerPresetCandidatesProvider.overrideWith(
+        oneControllerPresetCandidatesProvider.overrideWith(
           (ref) async => ControllerPresetCandidates(
             swingSlots: [
               _slot(swingA, WaveformChannel.swing, 0),
@@ -709,8 +708,8 @@ class _CrossSurfaceHarness {
     container.read(runtimeMotorDescriptors.notifier).state = motors;
   }
 
-  ControllerUiState get controllerState =>
-      container.read(controllerStateNotifierProvider);
+  OneControllerUiState get controllerState =>
+      container.read(oneControllerStateNotifierProvider);
 
   Future<void> pumpController(WidgetTester tester) => tester.pumpWidget(
     UncontrolledProviderScope(

@@ -14,6 +14,8 @@ import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
+import 'package:omao_app/features/controller/application/models/mio_controller_preset.dart';
+import 'package:omao_app/features/controller/application/providers/mio_controller_preset_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/application/services/waveform_usage_log_service.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
@@ -46,7 +48,7 @@ void main() {
       ),
     );
     final notifier = harness.container.read(
-      controllerStateNotifierProvider.notifier,
+      oneControllerStateNotifierProvider.notifier,
     );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setVibrationIntensity(60);
@@ -57,7 +59,7 @@ void main() {
         selectedLogicalDeviceId: 'mio',
       ),
     );
-    final state = harness.container.read(controllerStateNotifierProvider);
+    final state = harness.container.read(oneControllerStateNotifierProvider);
     expect(state.swingIntensity, 0);
     expect(state.vibrationIntensity, 0);
     expect(state.selectedVibrationWaveform, _waveform);
@@ -114,7 +116,7 @@ void main() {
     expect(returnedToMio.intensity, 0);
 
     final oneNotifier = harness.container.read(
-      controllerStateNotifierProvider.notifier,
+      oneControllerStateNotifierProvider.notifier,
     );
     oneNotifier.selectVibrationWaveform(_waveform);
     expect(
@@ -155,6 +157,67 @@ void main() {
     expect(state.intensity, 0);
   });
 
+  test(
+    'controller.mio-state.session-guard.rejects-late-writes-and-clears',
+    () async {
+      await harness.dispose();
+      final sessionOne = _device('mio', 1);
+      harness = _ControllerHarness(
+        deviceStoreState: DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'mio': sessionOne},
+          selectedLogicalDeviceId: 'mio',
+        ),
+      );
+      final notifier = harness.container.read(
+        mioControllerStateNotifierProvider.notifier,
+      );
+      expect(
+        notifier.selectPreset(
+          'mio.suction.rhythm',
+          logicalDeviceId: 'mio',
+          connectionSessionId: 1,
+        ),
+        isTrue,
+      );
+      expect(
+        notifier.setStrength(
+          66,
+          logicalDeviceId: 'mio',
+          connectionSessionId: 1,
+        ),
+        isTrue,
+      );
+      harness.deviceStore.update(
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'mio': _device('mio', 2)},
+          selectedLogicalDeviceId: 'mio',
+        ),
+      );
+      expect(
+        notifier.selectPreset(
+          'mio.suction.rhythm',
+          logicalDeviceId: 'mio',
+          connectionSessionId: 1,
+        ),
+        isFalse,
+      );
+      expect(
+        notifier.clearForTargetSession(
+          logicalDeviceId: 'mio',
+          connectionSessionId: 1,
+        ),
+        isFalse,
+      );
+      expect(
+        notifier.clearForTargetSession(
+          logicalDeviceId: 'mio',
+          connectionSessionId: 2,
+        ),
+        isTrue,
+      );
+    },
+  );
+
   test('controller.mio-state.select.rejects-unknown-preset', () {
     final notifier = harness.container.read(
       mioControllerStateNotifierProvider.notifier,
@@ -167,6 +230,42 @@ void main() {
           .selectedPresetId,
       'mio.suction.default',
     );
+  });
+
+  test('controller.mio-state.candidates-refresh.clears-stale-selection', () {
+    final mioNotifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+    final candidatesNotifier = harness.container.read(
+      mioControllerPresetCandidatesProvider.notifier,
+    );
+
+    mioNotifier.selectPreset('mio.suction.rhythm');
+    mioNotifier.setStrength(66);
+    candidatesNotifier.replaceCandidates(
+      revision: 1,
+      presets: [mioControllerPresetCandidates.presets.first],
+    );
+
+    final state = harness.container.read(mioControllerStateNotifierProvider);
+    expect(state.selectedPresetId, 'mio.suction.default');
+    expect(state.intensity, 0);
+  });
+
+  test('controller.mio-state.candidates-refresh.clears-empty-selection', () {
+    final mioNotifier = harness.container.read(
+      mioControllerStateNotifierProvider.notifier,
+    );
+    final candidatesNotifier = harness.container.read(
+      mioControllerPresetCandidatesProvider.notifier,
+    );
+
+    mioNotifier.setStrength(66);
+    candidatesNotifier.replaceCandidates(revision: 1, presets: const []);
+
+    final state = harness.container.read(mioControllerStateNotifierProvider);
+    expect(state.selectedPresetId, isNull);
+    expect(state.intensity, 0);
   });
 
   test('controller.mio-state.strength.clamps-value', () {
@@ -260,7 +359,7 @@ void main() {
       ),
     );
     final notifier = harness.container.read(
-      controllerStateNotifierProvider.notifier,
+      oneControllerStateNotifierProvider.notifier,
     );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setVibrationIntensity(60);
@@ -273,12 +372,49 @@ void main() {
     );
     expect(
       harness.container
-          .read(controllerStateNotifierProvider)
+          .read(oneControllerStateNotifierProvider)
           .vibrationIntensity,
       0,
     );
     expect(harness.player.isPlaying, isFalse);
   });
+
+  test(
+    'controller.one-state.clear-for-target-session.rejects-stale-session',
+    () async {
+      await harness.dispose();
+      harness = _ControllerHarness(
+        deviceStoreState: DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'one': _device('one', 3)},
+          selectedLogicalDeviceId: 'one',
+        ),
+      );
+      final notifier = harness.container.read(
+        oneControllerStateNotifierProvider.notifier,
+      );
+      notifier.setVibrationIntensity(60);
+      expect(
+        notifier.clearForTargetSession(
+          logicalDeviceId: 'one',
+          connectionSessionId: 2,
+        ),
+        isFalse,
+      );
+      expect(
+        notifier.clearForTargetSession(
+          logicalDeviceId: 'one',
+          connectionSessionId: 3,
+        ),
+        isTrue,
+      );
+      expect(
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .vibrationIntensity,
+        0,
+      );
+    },
+  );
 
   test('controller.output.mio-target.rejects-one-presets', () async {
     await harness.dispose();
@@ -289,13 +425,13 @@ void main() {
       ),
     );
     final notifier = harness.container.read(
-      controllerStateNotifierProvider.notifier,
+      oneControllerStateNotifierProvider.notifier,
     );
     notifier.selectSwingWaveform(_swingWaveform);
     notifier.selectVibrationWaveform(_waveform);
     notifier.setSwingIntensity(40);
     notifier.setVibrationIntensity(60);
-    final state = harness.container.read(controllerStateNotifierProvider);
+    final state = harness.container.read(oneControllerStateNotifierProvider);
     expect(state.selectedSwingWaveform, isNull);
     expect(state.selectedVibrationWaveform, isNull);
     expect(state.swingIntensity, 0);
@@ -314,19 +450,19 @@ void main() {
       ),
     );
     final notifier = harness.container.read(
-      controllerStateNotifierProvider.notifier,
+      oneControllerStateNotifierProvider.notifier,
     );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setVibrationIntensity(60);
     expect(
       harness.container
-          .read(controllerStateNotifierProvider)
+          .read(oneControllerStateNotifierProvider)
           .selectedVibrationWaveform,
       _waveform,
     );
     expect(
       harness.container
-          .read(controllerStateNotifierProvider)
+          .read(oneControllerStateNotifierProvider)
           .vibrationIntensity,
       0,
     );
@@ -336,7 +472,7 @@ void main() {
   test('controller.favorite-slot.select-updates-player', () async {
     const waveform = _waveform;
     final notifier = harness.container.read(
-      controllerStateNotifierProvider.notifier,
+      oneControllerStateNotifierProvider.notifier,
     );
 
     notifier.selectVibrationWaveform(waveform);
@@ -344,7 +480,7 @@ void main() {
 
     expect(
       harness.container
-          .read(controllerStateNotifierProvider)
+          .read(oneControllerStateNotifierProvider)
           .selectedVibrationWaveform,
       waveform,
     );
@@ -361,7 +497,7 @@ void main() {
       keyframes: [WaveformKeyframe(timeMs: 0, value: 60)],
     );
     final notifier = harness.container.read(
-      controllerStateNotifierProvider.notifier,
+      oneControllerStateNotifierProvider.notifier,
     );
 
     notifier.selectSwingWaveform(waveform);
@@ -369,7 +505,7 @@ void main() {
 
     expect(
       harness.container
-          .read(controllerStateNotifierProvider)
+          .read(oneControllerStateNotifierProvider)
           .selectedSwingWaveform,
       waveform,
     );
@@ -389,7 +525,7 @@ void main() {
       isTrue,
     );
     final notifier = harness.container.read(
-      controllerStateNotifierProvider.notifier,
+      oneControllerStateNotifierProvider.notifier,
     );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setSwingIntensity(30);
@@ -406,7 +542,7 @@ void main() {
     );
     await Future<void>.delayed(const Duration(milliseconds: 10));
 
-    final state = harness.container.read(controllerStateNotifierProvider);
+    final state = harness.container.read(oneControllerStateNotifierProvider);
     expect(state.swingIntensity, 0);
     expect(state.vibrationIntensity, 0);
     expect(harness.player.isPlaying, isFalse);
@@ -435,7 +571,7 @@ void main() {
     );
     await _waitForProviderUpdates();
 
-    final state = harness.container.read(controllerStateNotifierProvider);
+    final state = harness.container.read(oneControllerStateNotifierProvider);
     expect(state.selectedSwingWaveform, _swingWaveform);
     expect(state.selectedVibrationWaveform, _waveform);
     expect(state.swingIntensity, 0);
@@ -485,7 +621,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
 
-      final state = harness.container.read(controllerStateNotifierProvider);
+      final state = harness.container.read(oneControllerStateNotifierProvider);
       expect(state.selectedSwingWaveform, _swingWaveform);
       expect(state.selectedVibrationWaveform, _waveform);
       expect(
@@ -520,11 +656,11 @@ void main() {
       await _waitForProviderUpdates();
 
       final result = harness.container
-          .read(controllerStateNotifierProvider.notifier)
+          .read(oneControllerStateNotifierProvider.notifier)
           .applyPresetSelection(swing: _swingWaveform, vibration: _waveform);
 
       expect(result, ControllerPresetSelectionApplyResult.applied);
-      final state = harness.container.read(controllerStateNotifierProvider);
+      final state = harness.container.read(oneControllerStateNotifierProvider);
       expect(state.selectedSwingWaveform, _swingWaveform);
       expect(state.selectedVibrationWaveform, _waveform);
     },
@@ -553,7 +689,7 @@ void main() {
       );
       await _waitForProviderUpdates();
       final notifier = harness.container.read(
-        controllerStateNotifierProvider.notifier,
+        oneControllerStateNotifierProvider.notifier,
       );
       notifier.selectSwingWaveform(_swingWaveform);
       notifier.selectVibrationWaveform(_waveform);
@@ -570,7 +706,7 @@ void main() {
       );
 
       expect(result, ControllerPresetSelectionApplyResult.invalidSelection);
-      final state = harness.container.read(controllerStateNotifierProvider);
+      final state = harness.container.read(oneControllerStateNotifierProvider);
       expect(state.selectedSwingWaveform, _swingWaveform);
       expect(state.selectedVibrationWaveform, _waveform);
     },
@@ -598,7 +734,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
 
-    final state = harness.container.read(controllerStateNotifierProvider);
+    final state = harness.container.read(oneControllerStateNotifierProvider);
     expect(state.selectedSwingWaveform, _swingWaveform);
     expect(state.selectedVibrationWaveform, _waveform);
   });
@@ -639,7 +775,7 @@ void main() {
       await _waitForProviderUpdates();
 
       harness.container
-          .read(controllerStateNotifierProvider.notifier)
+          .read(oneControllerStateNotifierProvider.notifier)
           .selectSwingWaveform(_swingWaveform);
       harness.container.read(slotsSource.notifier).state = const [
         FavoriteSlot(
@@ -659,7 +795,7 @@ void main() {
 
       expect(
         harness.container
-            .read(controllerStateNotifierProvider)
+            .read(oneControllerStateNotifierProvider)
             .selectedSwingWaveform,
         _secondSwingWaveform,
       );
@@ -700,7 +836,7 @@ void main() {
     await _waitForProviderUpdates();
 
     harness.container
-        .read(controllerStateNotifierProvider.notifier)
+        .read(oneControllerStateNotifierProvider.notifier)
         .selectSwingWaveform(_swingWaveform);
     harness.container.read(waveformsSource.notifier).state = const [
       _secondSwingWaveform,
@@ -710,7 +846,7 @@ void main() {
 
     expect(
       harness.container
-          .read(controllerStateNotifierProvider)
+          .read(oneControllerStateNotifierProvider)
           .selectedSwingWaveform,
       _secondSwingWaveform,
     );
@@ -752,7 +888,7 @@ void main() {
       await _waitForProviderUpdates();
 
       harness.container
-          .read(controllerStateNotifierProvider.notifier)
+          .read(oneControllerStateNotifierProvider.notifier)
           .selectSwingWaveform(_swingWaveform);
       harness.container.read(waveformsSource.notifier).state = [
         _swingWaveform.copyWith(channel: WaveformChannel.vibration),
@@ -763,7 +899,7 @@ void main() {
 
       expect(
         harness.container
-            .read(controllerStateNotifierProvider)
+            .read(oneControllerStateNotifierProvider)
             .selectedSwingWaveform,
         _secondSwingWaveform,
       );
@@ -798,7 +934,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       final notifier = harness.container.read(
-        controllerStateNotifierProvider.notifier,
+        oneControllerStateNotifierProvider.notifier,
       );
       notifier.selectSwingWaveform(_swingWaveform);
       notifier.selectVibrationWaveform(_waveform);
@@ -808,7 +944,7 @@ void main() {
       harness.container.read(slotsSource.notifier).state = const [];
       await _waitForProviderUpdates();
 
-      final state = harness.container.read(controllerStateNotifierProvider);
+      final state = harness.container.read(oneControllerStateNotifierProvider);
       expect(state.selectedSwingWaveform, isNull);
       expect(state.selectedVibrationWaveform, isNull);
       expect(state.swingIntensity, 0);
@@ -894,7 +1030,7 @@ class _ControllerHarness {
                   ? favoriteSlots
                   : ref.watch(favoriteSlotsSource!),
         ),
-        controllerPresetCandidatesProvider.overrideWith((ref) async {
+        oneControllerPresetCandidatesProvider.overrideWith((ref) async {
           final currentWaveforms =
               waveformSource == null ? waveforms : ref.watch(waveformSource!);
           final currentSlots =
@@ -923,7 +1059,7 @@ class _ControllerHarness {
       ],
     );
     resources.own(
-      container.listen(controllerStateNotifierProvider, (_, __) {}),
+      container.listen(oneControllerStateNotifierProvider, (_, __) {}),
       (subscription) => subscription.close(),
     );
   }

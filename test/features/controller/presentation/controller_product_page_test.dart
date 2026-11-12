@@ -42,6 +42,7 @@ import 'package:omao_app/features/controller/presentation/models/controller_prod
 import 'package:omao_app/features/controller/presentation/screens/controller_product_page.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
+import 'package:omao_app/features/controller/presentation/widgets/controller_strength_slider.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
@@ -54,7 +55,9 @@ import '../../../support/fake_user_storage.dart';
 import '../../../support/test_resources.dart';
 
 void main() {
-  testWidgets('controller.background.mio-target.blocks-overlay', (tester) async {
+  testWidgets('controller.background.mio-target.blocks-overlay', (
+    tester,
+  ) async {
     final resources = TestResources();
     addTearDown(resources.dispose);
     final bridge = _RecordingBackgroundDeviceControlBridge();
@@ -65,17 +68,26 @@ void main() {
       profileId: OmaoMioBleProfileConfiguration.profileId,
     );
     late _MutableDeviceConnectionStore store;
-    final container = resources.providerContainer(overrides: [
-      deviceConnectionStoreProvider.overrideWith(() => store = _MutableDeviceConnectionStore(
-        DeviceConnectionStoreState(
-          devicesByLogicalDeviceId: {'mio': DeviceConnectionViewState.fromManagedConnection(mio)},
-          selectedLogicalDeviceId: 'mio',
+    final container = resources.providerContainer(
+      overrides: [
+        deviceConnectionStoreProvider.overrideWith(
+          () =>
+              store = _MutableDeviceConnectionStore(
+                DeviceConnectionStoreState(
+                  devicesByLogicalDeviceId: {
+                    'mio': DeviceConnectionViewState.fromManagedConnection(mio),
+                  },
+                  selectedLogicalDeviceId: 'mio',
+                ),
+              ),
         ),
-      )),
-      backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
-      isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
-      controllerStateNotifierProvider.overrideWith(_IdleControllerStateNotifier.new),
-    ]);
+        backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
+        isAndroidBackgroundControlPlatformProvider.overrideWithValue(true),
+        oneControllerStateNotifierProvider.overrideWith(
+          _IdleControllerStateNotifier.new,
+        ),
+      ],
+    );
     container.read(sessionLifecycleProvider).beginSession('user');
     final background = container.read(backgroundDeviceControlProvider.notifier);
     background.activateSessionControl();
@@ -85,10 +97,14 @@ void main() {
     store.update(_readyDeviceConnectionStoreState());
     expect(await background.tryEnableSwitch(), isTrue);
     expect(container.read(backgroundDeviceControlProvider).isSwitchOn, isTrue);
-    store.update(DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: {'mio': DeviceConnectionViewState.fromManagedConnection(mio)},
-      selectedLogicalDeviceId: 'mio',
-    ));
+    store.update(
+      DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {
+          'mio': DeviceConnectionViewState.fromManagedConnection(mio),
+        },
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
     await tester.pump();
     expect(container.read(backgroundDeviceControlProvider).isSwitchOn, isFalse);
     expect(bridge.hideCalls, greaterThan(0));
@@ -242,7 +258,53 @@ void main() {
       find.bySemanticsIdentifier('controller.motor-card.one-vibration'),
       findsNothing,
     );
-    expect(find.text('OMAO-MIO 控制功能即将开放'), findsOneWidget);
+    expect(find.text('请将 MIO 设为当前控制设备'), findsOneWidget);
+  });
+
+  testWidgets('controller.product-page.mio-controls-update-mio-state', (
+    tester,
+  ) async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final mio = _pickerConnection(
+      logicalDeviceId: 'mio',
+      displayName: 'MIO',
+      batteryLevel: 80,
+      profileId: OmaoMioBleProfileConfiguration.profileId,
+    );
+    final fixture = _createControllerProductPageFixture(
+      resources,
+      overrides: [_catalogAlreadyInitializedOverride()],
+      connectedProduct: OmaoProductId.omaoMio,
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {
+          'mio': DeviceConnectionViewState.fromManagedConnection(mio),
+        },
+        selectedLogicalDeviceId: 'mio',
+      ),
+    );
+
+    await _pumpControllerProductPage(
+      tester,
+      fixture.container,
+      product: ControllerProduct.omaoMio,
+    );
+
+    await tester.tap(find.text('律动吮吸'));
+    expect(
+      fixture.container
+          .read(mioControllerStateNotifierProvider)
+          .selectedPresetId,
+      'mio.suction.rhythm',
+    );
+    await tester.drag(
+      find.byType(ControllerStrengthSlider),
+      const Offset(100, 0),
+    );
+    expect(
+      fixture.container.read(mioControllerStateNotifierProvider).intensity,
+      greaterThan(0),
+    );
   });
 
   testWidgets('controller.product-page.mio-hides-one-connection-state', (
@@ -427,7 +489,7 @@ void main() {
 
       container.read(sessionLifecycleProvider).beginSession('controller-user');
       final controller = container.read(
-        controllerStateNotifierProvider.notifier,
+        oneControllerStateNotifierProvider.notifier,
       );
       controller
         ..setSwingIntensity(66)
@@ -469,7 +531,9 @@ void main() {
           isFalse,
         );
       }
-      final controllerState = container.read(controllerStateNotifierProvider);
+      final controllerState = container.read(
+        oneControllerStateNotifierProvider,
+      );
       expect(controllerState.swingIntensity, 0);
       expect(controllerState.vibrationIntensity, 0);
       expect(player.isPlaying, isFalse);
@@ -1842,7 +1906,7 @@ void main() {
       expect(find.text('其他页面'), findsOneWidget);
       expect(container.read(signalModeNotifierProvider), SignalMode.preset);
       expect(
-        container.read(controllerStateNotifierProvider).swingIntensity,
+        container.read(oneControllerStateNotifierProvider).swingIntensity,
         66,
       );
       // This fixture deliberately has no Registry ready Entry. Navigation must
@@ -2444,6 +2508,7 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
   ApiClient? apiClient,
   OmaoProductId connectedProduct = OmaoProductId.omaoOne,
   ControllerConnectionFlowState? connectionFlowState,
+  DeviceConnectionStoreState? deviceStoreState,
 }) {
   final database = resources.own(
     TestDatabase(),
@@ -2482,6 +2547,10 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
         ),
       ),
       controllerRepositoryProvider.overrideWithValue(repository),
+      if (deviceStoreState != null)
+        deviceConnectionStoreProvider.overrideWith(
+          () => _MutableDeviceConnectionStore(deviceStoreState),
+        ),
       waveformsProvider.overrideWith((ref) async => const <Waveform>[]),
       favoriteSlotsProvider.overrideWith((ref) async => const <FavoriteSlot>[]),
       bleSignalArbitratorProvider.overrideWithValue(arbitrator),
@@ -2916,9 +2985,9 @@ class _MutableDeviceConnectionStore extends DeviceConnectionStore {
   void update(DeviceConnectionStoreState next) => state = next;
 }
 
-class _IdleControllerStateNotifier extends ControllerStateNotifier {
+class _IdleControllerStateNotifier extends OneControllerStateNotifier {
   @override
-  ControllerUiState build() => const ControllerUiState();
+  OneControllerUiState build() => const OneControllerUiState();
 }
 
 DeviceConnectionStoreState _readyDeviceConnectionStoreState() {

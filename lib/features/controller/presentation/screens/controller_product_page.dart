@@ -19,6 +19,7 @@ import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../application/providers/background_device_control_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
+import '../../application/providers/mio_controller_preset_providers.dart';
 import '../../application/models/controller_catalog_initialization_result.dart';
 import '../../application/services/controller_catalog_initialization_recovery_policy.dart';
 import '../../application/services/controller_configuration_reset_coordinator.dart';
@@ -38,6 +39,8 @@ import '../widgets/controller_background_control_card.dart';
 import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_device_status_card.dart';
 import '../widgets/controller_motor_waveform_card.dart';
+import '../widgets/mio_motor_preset_card.dart';
+import '../widgets/one_motor_preset_card.dart';
 
 class ControllerProductPage extends ConsumerStatefulWidget {
   const ControllerProductPage({
@@ -501,8 +504,8 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   Widget _buildWaveformReadContent(
     ControllerProductConnectionView connectionFlow,
   ) {
-    final uiState = ref.watch(controllerStateNotifierProvider);
-    final candidatesAsync = ref.watch(controllerPresetCandidatesProvider);
+    final uiState = ref.watch(oneControllerStateNotifierProvider);
+    final candidatesAsync = ref.watch(oneControllerPresetCandidatesProvider);
     return candidatesAsync.when(
       data: (candidates) {
         _clearWaveformReadFailureRecoveryAfterSuccess();
@@ -532,28 +535,58 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   Widget _buildMioProductContent(
     ControllerProductConnectionView connectionFlow,
-  ) => _buildProductContent(
-    product: ControllerProduct.omaoMio,
-    connectionFlow: connectionFlow,
-    cards: const [
-      ControllerMotorWaveformCard(
-        cardId: 'mio-vibration',
-        title: 'MIO 单电机设置',
-        description: 'OMAO-MIO 单电机控制器',
-        semanticLabel: 'OMAO-MIO 单电机控制',
-        headerIconAsset: ControllerAssets.vibratingTag,
-        waveformIconAsset: ControllerAssets.vibratingItemTag,
-        visualState: ControllerMotorWaveformCardVisualState.unavailable,
-        unavailableMessage: 'OMAO-MIO 控制功能即将开放',
-        showSettings: false,
-        showStrength: false,
-      ),
-    ],
-  );
+  ) {
+    ref.listen<AsyncValue<ControllerCatalogInitializationResult>>(
+      mioControllerCatalogInitializationProvider,
+      (_, next) {
+        if (next.valueOrNull is ControllerCatalogInitializationSucceeded) {
+          ref
+              .read(mioControllerPresetCandidatesProvider.notifier)
+              .refreshFromOfficialCatalog();
+        }
+      },
+    );
+    final uiState = ref.watch(mioControllerStateNotifierProvider);
+    final candidates = ref.watch(mioControllerPresetCandidatesProvider);
+    final isSelectedTarget =
+        connectionFlow.isConnected && connectionFlow.isSelectedControlTarget;
+    final notifier = ref.read(mioControllerStateNotifierProvider.notifier);
+    return _buildProductContent(
+      product: ControllerProduct.omaoMio,
+      connectionFlow: connectionFlow,
+      cards: [
+        MioMotorPresetCard(
+          candidates: candidates,
+          selectedPresetId: uiState.selectedPresetId,
+          strengthIndex: _strengthIndexFromValue(uiState.intensity),
+          isEnabled: isSelectedTarget,
+          visualState:
+              isSelectedTarget
+                  ? ControllerMotorWaveformCardVisualState.ready
+                  : ControllerMotorWaveformCardVisualState.disabled,
+          unavailableMessage: isSelectedTarget ? null : '请将 MIO 设为当前控制设备',
+          onPresetSelected: (presetId) {
+            notifier.selectPreset(
+              presetId,
+              logicalDeviceId: uiState.logicalDeviceId,
+              connectionSessionId: uiState.connectionSessionId,
+            );
+          },
+          onStrengthChanged: (index) {
+            notifier.setStrength(
+              _strengthValues[index],
+              logicalDeviceId: uiState.logicalDeviceId,
+              connectionSessionId: uiState.connectionSessionId,
+            );
+          },
+        ),
+      ],
+    );
+  }
 
   Widget _buildOneProductContent(
     ControllerPresetCandidates candidates,
-    ControllerUiState uiState,
+    OneControllerUiState uiState,
     ControllerProductConnectionView connectionFlow,
   ) {
     final isStoryControl =
@@ -562,44 +595,29 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
         connectionFlow.isConnected &&
         connectionFlow.isSelectedControlTarget &&
         !isStoryControl;
-    final disabledHint = isStoryControl
-        ? '剧情进行中，暂不可调整设备控制'
-        : connectionFlow.isConnected
-        ? '请将该设备设为当前控制设备'
-        : '请先连接设备';
+    final disabledHint =
+        isStoryControl
+            ? '剧情进行中，暂不可调整设备控制'
+            : connectionFlow.isConnected
+            ? '请将该设备设为当前控制设备'
+            : '请先连接设备';
     final swingPresets = candidates.resolvedForChannel(WaveformChannel.swing);
     final vibrationPresets = candidates.resolvedForChannel(
       WaveformChannel.vibration,
-    );
-    final swingSelection = _resolveSelection(
-      uiState.selectedSwingWaveform,
-      swingPresets,
-    );
-    final vibrationSelection = _resolveSelection(
-      uiState.selectedVibrationWaveform,
-      vibrationPresets,
     );
     return _buildProductContent(
       product: ControllerProduct.omaoOne,
       connectionFlow: connectionFlow,
       cards: [
-        ControllerMotorWaveformCard(
-          cardId: 'one-swing',
-          title: '摇摆设置',
-          semanticLabel: 'OMAO-ONE 摇摆控制',
-          headerIconAsset: ControllerAssets.swingTag,
-          waveformIconAsset: ControllerAssets.swingItemTag,
-          waveformSelectedAnimationAsset: ControllerAssets.swingItemAnimation,
-          waveformPages: _buildWaveformPages(swingPresets),
-          selectedPageIndex: swingSelection.$1,
-          selectedItemIndex: swingSelection.$2,
+        OneMotorPresetCard(
+          channel: WaveformChannel.swing,
+          presets: swingPresets,
+          selectedWaveform: uiState.selectedSwingWaveform,
           strengthIndex: _strengthIndexFromValue(uiState.swingIntensity),
           onWaveformSelected:
-              (page, item) => _selectWaveform(
+              (waveform) => _selectWaveform(
                 channel: WaveformChannel.swing,
-                pageIndex: page,
-                itemIndex: item,
-                presets: swingPresets,
+                waveform: waveform,
               ),
           onStrengthChanged:
               (index) => _setPresetSwingIntensity(_strengthValues[index]),
@@ -618,24 +636,15 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
                 extra: _editorRouteExtra(connectionFlow, WaveformChannel.swing),
               ),
         ),
-        ControllerMotorWaveformCard(
-          cardId: 'one-vibration',
-          title: '震动设置',
-          semanticLabel: 'OMAO-ONE 震动控制',
-          headerIconAsset: ControllerAssets.vibratingTag,
-          waveformIconAsset: ControllerAssets.vibratingItemTag,
-          waveformSelectedAnimationAsset:
-              ControllerAssets.vibratingItemAnimation,
-          waveformPages: _buildWaveformPages(vibrationPresets),
-          selectedPageIndex: vibrationSelection.$1,
-          selectedItemIndex: vibrationSelection.$2,
+        OneMotorPresetCard(
+          channel: WaveformChannel.vibration,
+          presets: vibrationPresets,
+          selectedWaveform: uiState.selectedVibrationWaveform,
           strengthIndex: _strengthIndexFromValue(uiState.vibrationIntensity),
           onWaveformSelected:
-              (page, item) => _selectWaveform(
+              (waveform) => _selectWaveform(
                 channel: WaveformChannel.vibration,
-                pageIndex: page,
-                itemIndex: item,
-                presets: vibrationPresets,
+                waveform: waveform,
               ),
           onStrengthChanged:
               (index) => _setPresetVibrationIntensity(_strengthValues[index]),
@@ -651,7 +660,10 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
           onSettingsTap:
               () => context.pushNamed(
                 RouteNames.editWaveformsMain,
-                extra: _editorRouteExtra(connectionFlow, WaveformChannel.vibration),
+                extra: _editorRouteExtra(
+                  connectionFlow,
+                  WaveformChannel.vibration,
+                ),
               ),
         ),
       ],
@@ -757,33 +769,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
             ),
           );
 
-  static List<List<ControllerWaveformItemData>> _buildWaveformPages(
-    List<ResolvedFavoriteSlotPreset> presets,
-  ) => List.generate(3, (pageIndex) {
-    final slots = {
-      for (final preset in presets)
-        if (preset.slot.page == pageIndex) preset.slot.index: preset,
-    };
-    return List.generate(4, (itemIndex) {
-      final preset = slots[itemIndex];
-      return preset == null
-          ? const ControllerWaveformItemData(name: '', isEmpty: true)
-          : ControllerWaveformItemData(name: preset.waveform.name.trim());
-    });
-  });
-
-  static (int, int) _resolveSelection(
-    Waveform? selectedWaveform,
-    List<ResolvedFavoriteSlotPreset> presets,
-  ) {
-    for (final preset in presets) {
-      if (preset.waveform.id == selectedWaveform?.id) {
-        return (preset.slot.page, preset.slot.index);
-      }
-    }
-    return (0, 0);
-  }
-
   static int _strengthIndexFromValue(int value) =>
       value <= 0
           ? 0
@@ -819,7 +804,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     ref
       ..invalidate(waveformsProvider)
       ..invalidate(favoriteSlotsProvider)
-      ..invalidate(controllerPresetCandidatesProvider);
+      ..invalidate(oneControllerPresetCandidatesProvider);
   }
 
   /// Re-runs catalog initialization after an initialization failure. The
@@ -840,7 +825,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
       ..invalidate(controllerCatalogInitializationProvider)
       ..invalidate(waveformsProvider)
       ..invalidate(favoriteSlotsProvider)
-      ..invalidate(controllerPresetCandidatesProvider);
+      ..invalidate(oneControllerPresetCandidatesProvider);
   }
 
   Future<void> _restoreWaveformConfiguration() async {
@@ -1168,32 +1153,19 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   void _selectWaveform({
     required WaveformChannel channel,
-    required int pageIndex,
-    required int itemIndex,
-    required List<ResolvedFavoriteSlotPreset> presets,
+    required Waveform waveform,
   }) {
-    final selectedPreset =
-        presets
-            .where(
-              (preset) =>
-                  preset.slot.page == pageIndex &&
-                  preset.slot.index == itemIndex,
-            )
-            .firstOrNull;
     AppLogger().debug(
-      'ControllerProductPage: select waveform '
-      'channel=${channel.name} pageIndex=$pageIndex itemIndex=$itemIndex',
+      'ControllerProductPage: select waveform channel=${channel.name} '
+      'waveformId=${waveform.id}',
     );
-    if (selectedPreset == null) {
-      return;
-    }
 
-    final notifier = ref.read(controllerStateNotifierProvider.notifier);
+    final notifier = ref.read(oneControllerStateNotifierProvider.notifier);
     if (channel == WaveformChannel.swing) {
-      notifier.selectSwingWaveform(selectedPreset.waveform);
+      notifier.selectSwingWaveform(waveform);
       return;
     }
-    notifier.selectVibrationWaveform(selectedPreset.waveform);
+    notifier.selectVibrationWaveform(waveform);
   }
 }
 

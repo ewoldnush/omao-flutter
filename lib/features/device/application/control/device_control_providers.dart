@@ -78,7 +78,7 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
     clearPreset:
         () =>
             ref
-                .read(controllerStateNotifierProvider.notifier)
+                .read(oneControllerStateNotifierProvider.notifier)
                 .resetIntensities(),
     clearResonance:
         () =>
@@ -211,7 +211,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref.read(signalSyncServiceProvider).stop();
     ref.read(waveformPlayerServiceProvider).stop();
     ref.read(resonanceIntensityNotifierProvider.notifier).resetIntensities();
-    ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
+    ref.read(oneControllerStateNotifierProvider.notifier).resetIntensities();
     state = SignalMode.off;
     ref
         .read(playerStateNotifierProvider.notifier)
@@ -263,7 +263,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // (for example a waveform picker). Mirror those changes only into the
     // selected production domain; other ready devices retain their own
     // producer state and lease.
-    ref.listen(controllerStateNotifierProvider, (_, __) {
+    ref.listen(oneControllerStateNotifierProvider, (_, __) {
       _syncSelectedPresetProducer();
     });
     ref.listen(resonanceIntensityNotifierProvider, (_, __) {
@@ -376,7 +376,9 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   bool setPresetSwingIntensity(int value) {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (value > 0 && !activatePresetForUserInput()) return false;
-    ref.read(controllerStateNotifierProvider.notifier).setSwingIntensity(value);
+    ref
+        .read(oneControllerStateNotifierProvider.notifier)
+        .setSwingIntensity(value);
     _syncSelectedPresetProducer();
     _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
@@ -387,7 +389,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (value > 0 && !activatePresetForUserInput()) return false;
     ref
-        .read(controllerStateNotifierProvider.notifier)
+        .read(oneControllerStateNotifierProvider.notifier)
         .setVibrationIntensity(value);
     _syncSelectedPresetProducer();
     _stopPresetOutputWhenAllStrengthsAreZero();
@@ -426,7 +428,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// zero-strength safety frame.
   void _stopPresetOutputWhenAllStrengthsAreZero() {
     if (state != SignalMode.preset) return;
-    final controllerState = ref.read(controllerStateNotifierProvider);
+    final controllerState = ref.read(oneControllerStateNotifierProvider);
     if (controllerState.swingIntensity != 0 ||
         controllerState.vibrationIntensity != 0) {
       return;
@@ -654,7 +656,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   void _syncSelectedPresetProducer() {
     final domain = _selectedDomain;
     if (domain == null) return;
-    final controllerState = ref.read(controllerStateNotifierProvider);
+    final controllerState = ref.read(oneControllerStateNotifierProvider);
     domain.presetProducer.update(
       swingWaveform: controllerState.selectedSwingWaveform,
       vibrationWaveform: controllerState.selectedVibrationWaveform,

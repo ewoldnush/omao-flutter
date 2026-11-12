@@ -16,7 +16,6 @@ import '../../../controller/application/providers/controller_providers.dart';
 import '../../application/models/resonance_motor.dart';
 import '../../application/models/resonance_motor_preset.dart';
 import '../../application/providers/resonance_motor_providers.dart';
-import '../../application/providers/signal_providers.dart';
 import '../../../device/application/control/device_control_providers.dart';
 import '../../domain/models/player_state.dart';
 
@@ -1274,7 +1273,7 @@ class _PlayerBottomDevicePanelState
     );
     if (oneControls.isNotEmpty) {
       final candidates =
-          ref.read(controllerPresetCandidatesProvider).valueOrNull;
+          ref.read(oneControllerPresetCandidatesProvider).valueOrNull;
       if (candidates == null) return false;
       final swingId = selectedPresetIds[ResonanceMotorId.oneSwing];
       final vibrationId = selectedPresetIds[ResonanceMotorId.oneVibration];
@@ -1289,7 +1288,7 @@ class _PlayerBottomDevicePanelState
               )
               .firstOrNull;
       if (ref
-              .read(controllerStateNotifierProvider.notifier)
+              .read(oneControllerStateNotifierProvider.notifier)
               .applyPresetSelection(swing: swing, vibration: vibration) !=
           ControllerPresetSelectionApplyResult.applied) {
         return false;
@@ -1300,7 +1299,7 @@ class _PlayerBottomDevicePanelState
       (control) => control.motor.id == ResonanceMotorId.mioSuction,
     )) {
       if (!ref
-              .read(mioControllerStateNotifierProvider.notifier)
+          .read(mioControllerStateNotifierProvider.notifier)
           .selectPreset(selectedPresetIds[ResonanceMotorId.mioSuction])) {
         return false;
       }

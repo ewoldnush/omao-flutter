@@ -72,15 +72,21 @@ class ControllerCatalogInitializationCoordinator {
     required OfficialCatalogSnapshotValidator snapshotValidator,
     required ControllerConfigurationRepairCoordinator repairCoordinator,
     required ControllerCatalogReadRefreshPublisher publishReadRefresh,
+    Set<WaveformChannel> targetChannels = const {
+      WaveformChannel.swing,
+      WaveformChannel.vibration,
+    },
   }) : _authorityResolver = authorityResolver,
        _snapshotValidator = snapshotValidator,
        _repairCoordinator = repairCoordinator,
-       _publishReadRefresh = publishReadRefresh;
+       _publishReadRefresh = publishReadRefresh,
+       _targetChannels = targetChannels;
 
   final OfficialCatalogAuthorityResolver _authorityResolver;
   final OfficialCatalogSnapshotValidator _snapshotValidator;
   final ControllerConfigurationRepairCoordinator _repairCoordinator;
   final ControllerCatalogReadRefreshPublisher _publishReadRefresh;
+  final Set<WaveformChannel> _targetChannels;
 
   Future<ControllerCatalogInitializationOutcome> initialize(
     ControllerCatalogInitializationRequest request,
@@ -134,7 +140,7 @@ class ControllerCatalogInitializationCoordinator {
           slotPolicy:
               ControllerConfigurationSlotPolicy
                   .ensureAuthorityDefaultsWhenEmpty,
-          targetChannels: WaveformChannel.values.toSet(),
+          targetChannels: _targetChannels,
           authorityDefaultWaveformKeysByChannel: defaults,
           catalogState: OfficialCatalogStateWrite(
             source: resolved.source.name,
@@ -175,7 +181,7 @@ class ControllerCatalogInitializationCoordinator {
     required ResolvedOfficialCatalogAuthority authority,
   }) {
     final defaults = <WaveformChannel, List<String>>{};
-    for (final channel in WaveformChannel.values) {
+    for (final channel in _targetChannels) {
       final keys =
           authority.defaultWaveformKeysByChannel[channel] ?? const <String>[];
       if (keys.isEmpty) return null;

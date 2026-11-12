@@ -148,7 +148,9 @@ class ControllerConnectionFlowState {
     }
     if (productConnection != null) {
       final connection = productConnection;
-      final featureState = _featureConnectionStateForController(connection.state);
+      final featureState = _featureConnectionStateForController(
+        connection.state,
+      );
       return copyWith(
         connectedDevice: BleDevice(
           id: connection.platformDeviceId,
@@ -611,7 +613,8 @@ class ControllerConnectionFlowController
                   ? null
                   : serialNumber,
           profileId: record.profileId,
-          capabilityVersion: DeviceCapabilityCatalog.resolve(record.profileId)?.version,
+          capabilityVersion:
+              DeviceCapabilityCatalog.resolve(record.profileId)?.version,
           deviceName: deviceName,
           boundAt: DateTime.now(),
           identityStatus: DeviceBindingIdentityStatus.resolved,
@@ -639,7 +642,7 @@ class ControllerConnectionFlowController
       }
       await _recordDeviceConnectionToBackend(ref, connection);
       if (!lease.isCurrent) return;
-      ref.read(controllerStateNotifierProvider.notifier).resetIntensities();
+      ref.read(oneControllerStateNotifierProvider.notifier).resetIntensities();
 
       // Selection is shared app state. It changes the current control target
       // but never owns or replaces other Registry entries.
@@ -683,14 +686,15 @@ class ControllerConnectionFlowController
     // before it starts the asynchronous physical disconnect. Do this before
     // awaiting stopScan: a platform link-loss event during scan shutdown must
     // never be allowed to start an authorized recovery.
-    final localScanCleanup = isSelectedTarget
-        ? _stopScanInternal(
-            clearDevices: false,
-            stopManagerScan: false,
-            clearPendingSingleDevice: true,
-            nextStatus: DeviceConnectionStatus.disconnecting,
-          )
-        : Future<void>.value();
+    final localScanCleanup =
+        isSelectedTarget
+            ? _stopScanInternal(
+              clearDevices: false,
+              stopManagerScan: false,
+              clearPendingSingleDevice: true,
+              nextStatus: DeviceConnectionStatus.disconnecting,
+            )
+            : Future<void>.value();
     final disconnectFuture = registry.requestDisconnect(logicalDeviceId);
 
     try {

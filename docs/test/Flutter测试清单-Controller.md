@@ -519,6 +519,7 @@
 | `controller.mio.catalog.rejects-unsupported-capability` | 非 vibration 单通道能力不得用于生成 MIO 模板。 | Domain | ✅ | 同上 |
 | `controller.mio.catalog.accepts-independent-single-channel` | 只包含 vibration 的独立官方目录可生成 MIO 模板。 | Domain | ✅ | 同上 |
 | `controller.catalog.mio-loader.accepts-vibration-only` | 独立 MIO asset 只需提供 vibration 目录和默认槽位。 | Loader + fake AssetBundle | ✅ | `test/features/controller/data/bundled_official_catalog_loader_test.dart` |
+| `controller.catalog.mio-loader.loads-independent-asset` | 生产默认 MIO Loader 使用独立 `official_mio_waveform_catalog.v1.json` 资源，并只发布 vibration 官方目录。 | Loader + bundled asset | ✅ | 同上 |
 | `controller.catalog.mio-loader.ignores-invalid-swing-content` | 使用共享 asset 时，MIO 加载器忽略无关 swing 内容及默认槽位；ONE 加载器仍拒绝该无效目录。 | 同上 | ✅ | 同上 |
 | `controller.catalog.mio-source.accepts-independent-vibration` | 按设备替换 MIO 目录源后输出独立 revision、vibration 内容与作用域身份，ONE 目录不变。 | Source + bundled asset | ✅ | `test/features/controller/data/scoped_official_catalog_source_test.dart` |
 | `controller.catalog.mio-hash.ignores-one-swing-changes` | ONE swing 变更不改变 MIO 投影内容 hash。 | Source + bundled asset | ✅ | 同上 |
@@ -542,11 +543,60 @@
 | `controller.output.target-switch.stops-previous-intensities` | 当前控制目标由 ONE 切至 MIO 时，ONE 的实际输出必须停止、强度归零，但已选 ONE 波形仍保留为其独立内存选择。 | Provider/Service + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.mio-state.select.preserves-one-state` | MIO 选择预设和强度后切换至 ONE，MIO 强度归零而同 session 预设可恢复展示；选择 ONE 波形不得覆盖 MIO 选择。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.session-change.resets-local-state` | 同一 MIO logical device 进入新 connection session 时，旧预设与强度不得复用，新状态回到安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
+| `controller.mio-state.session-guard.rejects-late-writes-and-clears` | 页面或异步回调携带旧 MIO target/session 时，preset、强度和清理操作均被拒绝；当前 session 清理可以成功。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.select.rejects-unknown-preset` | 非 MIO 候选的 preset id 必须被拒绝，现有本地选择保持不变。 | Provider | ✅ | 同上 |
+| `controller.mio-state.candidates-refresh.clears-stale-selection` | MIO 候选刷新移除当前 preset 时，选择回到有效安全候选且强度归零。 | Provider | ✅ | 同上 |
+| `controller.mio-state.candidates-refresh.clears-empty-selection` | MIO 候选刷新为空时，当前选择清空且强度归零。 | Provider | ✅ | 同上 |
 | `controller.mio-state.strength.clamps-value` | MIO 强度必须限制在 0–100，超出上下界的输入不得泄漏到 UI 状态。 | Provider | ✅ | 同上 |
 | `controller.mio-state.page.rejects-negative-position` | MIO 卡片页面位置只接受非负索引，非法负值不得覆盖当前页面状态。 | Provider | ✅ | 同上 |
 | `controller.mio-state.target-unavailable.resets-local-state` | MIO selected target 断开、降级或失去 output availability 时，target/session、预设与强度必须清除至安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.session-termination.resets-local-state` | 账号会话终止时，MIO 的本地选择与强度立即恢复安全默认值，不能泄漏到后续账号。 | Provider + SessionLifecycle | ✅ | 同上 |
+| `controller.one-state.clear-for-target-session.rejects-stale-session` | ONE 显式清理接口拒绝旧 target/session，并只清理当前 session 的输出强度。 | Provider + fake BLE | ✅ | 同上 |
+
+##### MIO Controller 候选 Provider
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.mio-candidates.defaults.expose-safe-presets` | 独立 MIO 候选 Provider 暴露安全默认 preset，并拒绝识别 ONE 波形 ID。 | Provider | ✅ | `test/features/controller/application/mio_controller_preset_providers_test.dart` |
+| `controller.mio-candidates.replace.accepts-new-revision` | MIO 候选 Provider 接受更新 revision，并原子替换候选快照。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.replace.rejects-stale-revision` | 陈旧 revision 不得覆盖当前 MIO 候选快照。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.replace.rejects-without-current-target-session` | 显式携带但不再对应当前 MIO target/session 的候选快照必须拒绝，旧快照保持不变。 | Provider + runtime connection fake | ✅ | 同上 |
+| `controller.mio-candidates.replace.rejects-invalid-atomically` | 空 ID、空名称或重复 ID 的候选集合整体拒绝，旧快照保持不变。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.replace.rejects-blank-id` | 空白 preset ID 的候选集合必须拒绝，当前快照保持不变。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.replace.rejects-blank-name` | 空白 preset 名称的候选集合必须拒绝，当前快照保持不变。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.replace.accepts-empty-snapshot` | MIO 能力暂时没有候选时允许提交空快照，不伪造 ONE 候选。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.reset.restores-safe-presets` | MIO 候选 Provider 可用更高 revision 恢复安全默认候选。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.reset.rejects-stale-revision` | 安全默认恢复使用陈旧 revision 时不得覆盖当前空快照。 | Provider | ✅ | 同上 |
+
+##### MIO Controller 输出意图边界
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.mio-output.submit.rejects-without-target` | 没有活动 MIO target/session 时拒绝输出意图，且不产生活动意图。 | Service | ✅ | `test/features/controller/application/mio_controller_output_service_test.dart` |
+| `controller.mio-output.submit.accepts-current-target-session` | 当前 target/session 匹配时接受单电机意图并保留活动快照。 | Service | ✅ | 同上 |
+| `controller.mio-output.submit.rejects-stale-target-session` | 迟到的旧 target/session 意图必须拒绝，不能覆盖当前活动意图。 | Service | ✅ | 同上 |
+| `controller.mio-output.submit.rejects-invalid-input` | 空 preset 或超出 0–100 的强度输入必须拒绝。 | Service | ✅ | 同上 |
+| `controller.mio-output.submit.accepts-strength-boundaries` | 强度边界 0 和 100 是合法输入并可接受。 | Service | ✅ | 同上 |
+| `controller.mio-output.bind.replaces-target-and-clears-intent` | target/session 替换时清除旧活动意图，避免跨 session 输出。 | Service | ✅ | 同上 |
+| `controller.mio-output.stop.clears-only-current-target` | 只有当前 target/session 可以停止其活动意图，其他 target 不能误清理。 | Service | ✅ | 同上 |
+| `controller.mio-output.clear.removes-target-and-intent` | 清理 target 时同时移除 target/session 和活动意图。 | Service | ✅ | 同上 |
+
+##### ONE 产品适配卡片
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.one-card.selects-waveform-model` | ONE 适配卡片将槽位点击转换为对应的 ONE 波形模型回调，并保留分页槽位映射。 | Widget | ✅ | `test/features/controller/presentation/one_motor_preset_card_test.dart` |
+| `controller.one-card.forwards-strength` | ONE 适配卡片将强度滑动值转发给产品回调。 | Widget | ✅ | 同上 |
+| `controller.one-card.strength-disabled-keeps-waveform-selection` | 强度禁用不影响 ONE 波形选择回调，产品连接策略由页面决定。 | Widget | ✅ | 同上 |
+
+##### MIO Controller 单电机卡片
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.mio-card.selects-mio-preset` | MIO 卡片点击候选时只回调 MIO preset ID。 | Widget | ✅ | `test/features/controller/presentation/mio_motor_preset_card_test.dart` |
+| `controller.mio-card.forwards-strength` | MIO 卡片将强度滑动值转发给 MIO 回调。 | Widget | ✅ | 同上 |
+| `controller.mio-card.disabled-does-not-select` | 卡片禁用时不得触发 MIO preset 选择回调。 | Widget | ✅ | 同上 |
+| `controller.mio-card.unavailable.shows-message` | 卡片 unavailable 时显示原因，不展示可选择候选。 | Widget | ✅ | 同上 |
 
 ##### 3.3.1.7 波形内容校验 `WaveformContentValidator`
 
@@ -869,11 +919,11 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 
 覆盖登记在 [4.1 建库与升级](#41-建库与升级) 的读取 Provider 用例，以及 [2.3 控制器主页](#23-控制器主页) 的读取失败、重试与重置入口用例。
 
-##### 3.1.2.3 `controllerPresetCandidatesProvider`
+##### 3.1.2.3 `oneControllerPresetCandidatesProvider`
 
 覆盖登记在 [2.3 控制器主页](#23-控制器主页)：与 `FavoriteSlotPresetResolver` 配合读取波形和常用槽位，输出控制器/共鸣共用的候选。
 
-##### 3.1.2.4 `ControllerStateNotifier`、`activeDeviceBindingProvider`、`controllerConfigurationReadRefreshProvider`
+##### 3.1.2.4 `OneControllerStateNotifier`、`activeDeviceBindingProvider`、`controllerConfigurationReadRefreshProvider`
 
 覆盖登记在 [2.3 控制器主页](#23-控制器主页) 的默认选择、连接状态、读取刷新和页面恢复用例。
 
@@ -1077,7 +1127,8 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.connect-device.candidate-selection-forwards-candidate` | 搜索到多个候选设备时，用户点击某一设备的连接入口必须将同一个候选交给连接流，不能按列表位置或名称重新构造。 | 同上 | ✅ | 同上 |
 | `controller.first-connection.back-stops-active-scan` | 首次连接完整页面返回时，若扫描仍在进行，必须先停止扫描再执行返回意图。 | 同上 | ✅ | 同上 |
 | `controller.product-page.composes-scrollable-product-content` | 单个产品页必须直接持有独立纵向滚动容器、产品滚动语义和状态卡；不再依赖额外的通用内容容器组件。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
-| `controller.product-page.mio-composes-single-motor-content` | MIO 产品页持有独立滚动容器和状态卡，只渲染一张具有 MIO 标题/描述的 `mio-vibration` 不可用电机卡，且不得渲染 ONE 的摇摆或震动卡。 | 同上 | ✅ | 同上 |
+| `controller.product-page.mio-composes-single-motor-content` | MIO 产品页持有独立滚动容器和状态卡，只渲染一张具有 MIO 标题/描述的 `mio-vibration` 单电机卡，且不得渲染 ONE 的摇摆或震动卡。 | 同上 | ✅ | 同上 |
+| `controller.product-page.mio-controls-update-mio-state` | 当前 MIO 目标下，产品页卡片选择 preset 和调整强度后，分别更新独立的 MIO 状态，不触碰 ONE 状态。 | 同上 | ✅ | 同上 |
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 | `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |

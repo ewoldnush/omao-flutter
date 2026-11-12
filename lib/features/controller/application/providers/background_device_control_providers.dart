@@ -154,7 +154,7 @@ class BackgroundDeviceControlNotifier
     _bridge = ref.read(backgroundDeviceControlBridgeProvider);
     _nativeActionSub ??= _bridge.actionStream.listen(_onNativeAction);
 
-    ref.listen(controllerStateNotifierProvider, (previous, next) {
+    ref.listen(oneControllerStateNotifierProvider, (previous, next) {
       if (!state.isSwitchOn) {
         return;
       }
@@ -169,7 +169,8 @@ class BackgroundDeviceControlNotifier
           (selected.product != OmaoProductId.omaoOne ||
               previousDevice != null &&
                   (previousDevice.logicalDeviceId != selected.logicalDeviceId ||
-                      previousDevice.connectionSessionId != selected.connectionSessionId))) {
+                      previousDevice.connectionSessionId !=
+                          selected.connectionSessionId))) {
         unawaited(disableSwitch());
         return;
       }
@@ -186,7 +187,8 @@ class BackgroundDeviceControlNotifier
     final lease = _sessionLease;
     if (lease == null || !_isCurrentLease(lease)) return false;
     final selected = ref.read(deviceConnectionStoreProvider).selectedDevice;
-    if (selected == null || !selected.isOutputAvailable ||
+    if (selected == null ||
+        !selected.isOutputAvailable ||
         selected.product != OmaoProductId.omaoOne) {
       return false;
     }
@@ -290,16 +292,20 @@ class BackgroundDeviceControlNotifier
   Future<bool> _activate(SessionLease lease) async {
     if (!_isCurrentLease(lease)) return false;
     final target = ref.read(deviceConnectionStoreProvider).selectedDevice;
-    if (target == null || !target.isOutputAvailable ||
+    if (target == null ||
+        !target.isOutputAvailable ||
         target.product != OmaoProductId.omaoOne) {
       return false;
     }
     bool targetStillAvailable() {
       final selected = ref.read(deviceConnectionStoreProvider).selectedDevice;
-      return _isCurrentLease(lease) && selected?.logicalDeviceId == target.logicalDeviceId &&
+      return _isCurrentLease(lease) &&
+          selected?.logicalDeviceId == target.logicalDeviceId &&
           selected?.connectionSessionId == target.connectionSessionId &&
-          selected?.isOutputAvailable == true && selected?.product == OmaoProductId.omaoOne;
+          selected?.isOutputAvailable == true &&
+          selected?.product == OmaoProductId.omaoOne;
     }
+
     final registration = ref
         .read(sessionTaskRegistryProvider)
         .register(lease, label: 'background-overlay-activation');
@@ -344,9 +350,12 @@ class BackgroundDeviceControlNotifier
   Future<void> _syncFloatingUi({SessionLease? lease}) async {
     final activeLease = lease ?? _sessionLease;
     if (activeLease == null || !_isCurrentLease(activeLease)) return;
-    final controller = ref.read(controllerStateNotifierProvider);
+    final controller = ref.read(oneControllerStateNotifierProvider);
     final connected =
-        ref.read(deviceConnectionStoreProvider).selectedDevice?.isOutputAvailable ==
+        ref
+            .read(deviceConnectionStoreProvider)
+            .selectedDevice
+            ?.isOutputAvailable ==
         true;
     final swing = BackgroundStrengthLevelX.fromIntensity(
       controller.swingIntensity,

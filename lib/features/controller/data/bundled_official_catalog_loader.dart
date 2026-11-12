@@ -23,6 +23,8 @@ class BundledOfficialCatalogLoader {
 
   static const assetPath =
       'assets/config/controller/official_waveform_catalog.v1.json';
+  static const mioAssetPath =
+      'assets/config/controller/official_mio_waveform_catalog.v1.json';
   static const supportedSchemaVersion = 1;
 
   final AssetBundle? _bundle;
@@ -76,7 +78,9 @@ class BundledOfficialCatalogLoader {
       'catalogRevision': catalogRevision,
       'waveforms': catalog.map(_canonicalWaveform).toList(growable: false),
       'defaultFavoriteSlots': {
-        for (final channel in WaveformChannel.values.where(requiredChannels.contains))
+        for (final channel in WaveformChannel.values.where(
+          requiredChannels.contains,
+        ))
           channel.name: defaultKeys[channel]!,
       },
     };
@@ -143,7 +147,9 @@ class BundledOfficialCatalogLoader {
       for (final waveform in catalog) waveform.officialKey!: waveform,
     };
     return {
-      for (final channel in WaveformChannel.values.where(requiredChannels.contains))
+      for (final channel in WaveformChannel.values.where(
+        requiredChannels.contains,
+      ))
         channel: _decodeChannelDefaults(raw, channel, byKey),
     };
   }

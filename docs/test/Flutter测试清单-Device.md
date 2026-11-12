@@ -61,6 +61,9 @@
 | 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
 |---|---|---|---|---|---|
 | `controller.config.mio-storage.starts-with-isolated-configuration` | MIO 仓库可创建且初始不读取 ONE 的波形或槽位；MIO 不返回 swing 数据。 | Repository + 内存 Drift | 无 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `device.storage.scope.dao.rejects-cross-scope-keyframes` | scope-bound DAO 不允许使用另一 scope 的 waveform ID 写入 keyframe。 | DAO + 内存 Drift | 无 | ✅ | `test/core/database/controller_dao_test.dart` |
+| `controller.config.mio-sync.accepts-scope-bound-repository` | MIO 同步协调器只接受 MIO scope Repository，不再把 MIO 误判为未支持后访问 ONE。 | Repository + sync coordinator | 无 | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.repository.scope.is-exposed-to-callers` | Repository 对外暴露其绑定的 `ConfigurationScope`，ONE/MIO 实例不会混淆。 | Repository contract | 无 | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 | `controller.config.mio-remote-swing.rejects-without-write` | MIO 收到 swing 远端快照时，在事务写入前拒绝，且不创建波形或同步状态。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
 | `controller.config.scope.isolates-writes-and-reset` | ONE 与 MIO 可分别写入 vibration；MIO 删除或 reset 不影响 ONE，且 reset 后 MIO 仅保存 vibration。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
 | `controller.config.mio-swing.rejects-local-write` | MIO 拒绝本地创建 swing 自定义波形，数据库不产生写入。 | Repository + 内存 Drift | 无 | ✅ | 同上 |

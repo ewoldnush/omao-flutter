@@ -13,6 +13,7 @@ class DeviceOfficialCatalogSources {
     this.one = const DefaultBundledOfficialCatalogSource(),
     this.mio = const DefaultBundledOfficialCatalogSource(
       loader: BundledOfficialCatalogLoader(
+        catalogAssetPath: BundledOfficialCatalogLoader.mioAssetPath,
         requiredChannels: {WaveformChannel.vibration},
       ),
     ),

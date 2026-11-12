@@ -80,7 +80,7 @@ void main() {
       ));
       expect(
         harness.container
-            .read(controllerStateNotifierProvider)
+            .read(oneControllerStateNotifierProvider)
             .vibrationIntensity,
         33,
       );
@@ -104,7 +104,7 @@ void main() {
       );
       expect(harness.arbitrator.authorizedSource, SignalSource.resonance);
       final controller = harness.container.read(
-        controllerStateNotifierProvider,
+        oneControllerStateNotifierProvider,
       );
       expect(controller.swingIntensity, 0);
       expect(controller.vibrationIntensity, 0);
@@ -120,7 +120,7 @@ void main() {
     'signal.mode.preset-last-strength-off-releases-output-through-safety-stop',
     () async {
       final controller = harness.container.read(
-        controllerStateNotifierProvider.notifier,
+        oneControllerStateNotifierProvider.notifier,
       );
       controller.selectSwingWaveform(
         const Waveform(
@@ -231,10 +231,10 @@ void main() {
         keyframes: [WaveformKeyframe(timeMs: 0, value: 80)],
       );
       harness.container
-          .read(controllerStateNotifierProvider.notifier)
+          .read(oneControllerStateNotifierProvider.notifier)
           .selectSwingWaveform(waveform);
       harness.container
-          .read(controllerStateNotifierProvider.notifier)
+          .read(oneControllerStateNotifierProvider.notifier)
           .setSwingIntensity(66);
       await _flush();
 
@@ -282,7 +282,9 @@ void main() {
       expect(harness.arbitrator.authorizedSource, SignalSource.story);
       expect(harness.player.isPlaying, isFalse);
       expect(
-        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .swingIntensity,
         0,
       );
       expect(harness.container.read(resonanceIntensityNotifierProvider), (
@@ -304,7 +306,9 @@ void main() {
       expect(harness.arbitrator.exclusiveSource, isNull);
       expect(harness.arbitrator.authorizedSource, SignalSource.preset);
       expect(
-        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .swingIntensity,
         0,
       );
     },
@@ -339,7 +343,7 @@ void main() {
       expect(harness.arbitrator.authorizedSource, isNull);
 
       final controller = harness.container.read(
-        controllerStateNotifierProvider.notifier,
+        oneControllerStateNotifierProvider.notifier,
       );
       controller.selectSwingWaveform(
         const Waveform(
@@ -459,7 +463,9 @@ void main() {
     await _flush();
 
     expect(harness.container.read(signalModeNotifierProvider), SignalMode.off);
-    final controller = harness.container.read(controllerStateNotifierProvider);
+    final controller = harness.container.read(
+      oneControllerStateNotifierProvider,
+    );
     expect(controller.swingIntensity, 0);
     expect(controller.vibrationIntensity, 0);
     expect(harness.container.read(resonanceIntensityNotifierProvider), (
@@ -487,7 +493,9 @@ void main() {
       );
       expect(harness.arbitrator.authorizedSource, isNull);
       expect(
-        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .swingIntensity,
         0,
       );
       expect(harness.player.isPlaying, isFalse);
@@ -497,7 +505,9 @@ void main() {
       harness.playerState.setPlaying(true);
       await _flush();
       expect(
-        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .swingIntensity,
         0,
       );
       expect(harness.player.isPlaying, isFalse);
@@ -535,7 +545,9 @@ void main() {
       expect(harness.arbitrator.authorizedSource, isNull);
       expect(harness.player.isPlaying, isFalse);
       expect(
-        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .swingIntensity,
         0,
       );
     },
@@ -594,7 +606,9 @@ void main() {
       );
       expect(harness.player.isPlaying, isFalse);
       expect(
-        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .swingIntensity,
         0,
       );
     },
@@ -759,7 +773,7 @@ void main() {
         isBuiltIn: false,
       );
       final controller = harness.container.read(
-        controllerStateNotifierProvider.notifier,
+        oneControllerStateNotifierProvider.notifier,
       );
 
       controller
@@ -769,10 +783,10 @@ void main() {
       // ControllerScreen and PlayerBottomDevicePanel both consume this one
       // global state; reading it from either surface must yield the same pair.
       final controllerSurface = harness.container.read(
-        controllerStateNotifierProvider,
+        oneControllerStateNotifierProvider,
       );
       final resonanceSurface = harness.container.read(
-        controllerStateNotifierProvider,
+        oneControllerStateNotifierProvider,
       );
       expect(controllerSurface.selectedSwingWaveform, swing);
       expect(controllerSurface.selectedVibrationWaveform, vibration);
@@ -784,7 +798,7 @@ void main() {
     'controller.mode.resonance-leaves-controller-defaults-and-intensities-off',
     () async {
       final controller = harness.container.read(
-        controllerStateNotifierProvider.notifier,
+        oneControllerStateNotifierProvider.notifier,
       );
       const swing = Waveform(
         id: 811,
@@ -805,7 +819,7 @@ void main() {
         ..setVibrationIntensity(33);
 
       await harness.mode.setMode(SignalMode.resonance);
-      final state = harness.container.read(controllerStateNotifierProvider);
+      final state = harness.container.read(oneControllerStateNotifierProvider);
       expect(state.selectedSwingWaveform, swing);
       expect(state.selectedVibrationWaveform, vibration);
       expect(state.swingIntensity, 0);
@@ -830,7 +844,7 @@ void main() {
     ));
     expect(
       harness.container
-          .read(controllerStateNotifierProvider)
+          .read(oneControllerStateNotifierProvider)
           .vibrationIntensity,
       33,
     );
@@ -855,7 +869,9 @@ void main() {
         vibration: 0,
       ));
       expect(
-        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .swingIntensity,
         33,
       );
     },
@@ -879,7 +895,9 @@ void main() {
       );
       expect(harness.arbitrator.authorizedSource, SignalSource.preset);
       expect(
-        harness.container.read(controllerStateNotifierProvider).swingIntensity,
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .swingIntensity,
         66,
       );
     } finally {

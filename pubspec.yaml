@@ -109,6 +109,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/config/controller/official_waveform_catalog.v1.json
+    - assets/config/controller/official_mio_waveform_catalog.v1.json
     - assets/contact/
     - assets/legal/
     - assets/avatars/
