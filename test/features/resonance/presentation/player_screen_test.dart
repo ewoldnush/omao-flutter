@@ -5,7 +5,11 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/subtitle_providers.dart';
 import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
@@ -389,6 +393,58 @@ void main() {
     expect(find.byType(PlayerBottomDevicePanel), findsOneWidget);
   });
 
+  testWidgets('resonance.player.device.current-target-displays-name', (
+    tester,
+  ) async {
+    const deviceName = '当前 OMAO-ONE';
+    final harness = await _pumpPlayer(
+      tester,
+      overrides: [
+        deviceConnectionFactsProvider.overrideWithValue(
+          DeviceConnectionFacts(
+            DeviceConnectionStoreState(
+              devicesByLogicalDeviceId: {
+                'one-current': _readyDevice('one-current', deviceName),
+              },
+              selectedLogicalDeviceId: 'one-current',
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    expect(find.text('打开控制 · $deviceName'), findsOneWidget);
+  });
+
+  testWidgets('resonance.player.device.no-target-hides-ready-device', (
+    tester,
+  ) async {
+    const readyButUnselectedName = '未选择的 OMAO-ONE';
+    final harness = await _pumpPlayer(
+      tester,
+      overrides: [
+        deviceConnectionFactsProvider.overrideWithValue(
+          DeviceConnectionFacts(
+            DeviceConnectionStoreState(
+              devicesByLogicalDeviceId: {
+                'one-ready': _readyDevice('one-ready', readyButUnselectedName),
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(harness.dispose);
+    await harness.startPlaying();
+    await tester.pump();
+
+    expect(find.text('连接设备'), findsOneWidget);
+    expect(find.textContaining(readyButUnselectedName), findsNothing);
+  });
+
   testWidgets('resonance.player.fullscreen.cover-subtitle-horizontal-swipe', (
     tester,
   ) async {
@@ -441,6 +497,7 @@ String _fileImagePath(WidgetTester tester) {
 Future<_Harness> _pumpPlayer(
   WidgetTester tester, {
   Size surfaceSize = const Size(800, 1000),
+  List<Override> overrides = const [],
 }) async {
   await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -452,6 +509,7 @@ Future<_Harness> _pumpPlayer(
     overrides: [
       audioPlayerServiceProvider.overrideWithValue(audio),
       playlistServiceProvider.overrideWithValue(PlaylistService()),
+      ...overrides,
     ],
   );
   await tester.pumpWidget(
@@ -466,6 +524,26 @@ Future<_Harness> _pumpPlayer(
       .activateSessionPlayback();
   return _Harness(resources, container, audio);
 }
+
+DeviceConnectionViewState _readyDevice(String id, String displayName) =>
+    DeviceConnectionViewState.fromManagedConnection(
+      BleManagedConnection(
+        logicalDeviceId: id,
+        platformDeviceId: 'platform-$id',
+        identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+        connectionSessionId: 1,
+        state: BleConnectionState.ready,
+        displayName: displayName,
+        isOutputAvailable: true,
+        deviceInfo: const {},
+        serialNumber: null,
+        connectionRecord: BleConnectionRecordContext(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          connectionSessionId: 1,
+          connectedAt: DateTime.utc(2026, 1, 1),
+        ),
+      ),
+    );
 
 class _Harness {
   _Harness(this.resources, this.container, this.audio);

@@ -30,6 +30,7 @@ import 'package:omao_app/features/resonance/application/models/resonance_motor.d
 import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
+import 'package:omao_app/features/device/application/control/device_resonance_signal_output.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_device_panel.dart';
@@ -786,11 +787,24 @@ ResolvedFavoriteSlotPreset _slot(
 );
 
 class _NoopSignalSyncService extends SignalSyncService {
-  _NoopSignalSyncService(BleSignalArbitrator arbitrator)
-    : super(arbitrator: arbitrator, getPosition: () => Duration.zero);
+  _NoopSignalSyncService(BleSignalArbitrator _)
+    : super(
+        output: const _NoopResonanceOutput(),
+        getPosition: () => Duration.zero,
+      );
 
   @override
   void stop() {}
+}
+
+class _NoopResonanceOutput implements DeviceResonanceSignalOutput {
+  const _NoopResonanceOutput();
+
+  @override
+  bool submit(DeviceResonanceSignal signal) => true;
+
+  @override
+  bool submitIdle() => true;
 }
 
 class _TestPlayerStateNotifier extends PlayerStateNotifier {

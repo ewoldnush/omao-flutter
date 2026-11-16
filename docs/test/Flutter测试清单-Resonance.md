@@ -161,6 +161,8 @@
 | `resonance.player.fullscreen.short-title-static` | 歌名和歌手文本未超过可显示长度时保持固定显示，不触发滚动 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.long-title-marquee-loops` | 歌名和歌手文本超过可显示长度时，从开头滚动到末尾后跳回开头并循环显示全名 | Widget + fake player state | ✅ | 同上 | 无 |
 | `resonance.player.fullscreen.bottom-control-panel` | 全屏页底部显示播放控制面板，并与当前播放状态保持同步 | Widget + fake player state | ✅ | 同上 | 无 |
+| `resonance.player.device.current-target-displays-name` | 播放器仅展示显式选择且可输出的 Device 名称，并以该 target 开启控制入口。 | Widget + Device connection facts override | ✅ | 同上 | 无 |
+| `resonance.player.device.no-target-hides-ready-device` | 存在 ready Device 但未显式选择时，播放器显示连接入口且不回退展示任意 ready Device 名称。 | Widget + Device connection facts override | ✅ | 同上 | 无 |
 | `resonance.active-motors.maps-ready-products-to-stable-motor-order` | 当前 ready 的 ONE/MIO 产品连接映射为稳定顺序的 `oneSwing`、`oneVibration`、`mioSuction` descriptor，并提供对应产品标题。 | Provider + runtime 连接 fake | ✅ | `test/features/resonance/application/resonance_motor_providers_test.dart` | 无 |
 | `resonance.active-motors.returns-empty-while-runtime-connections-are-unavailable` | 运行时连接处于 loading 或 error 时，电机 Provider 返回空集合，不得借用产品历史或虚构 ONE/MIO 控件。 | 同上 | ✅ | 同上 | 无 |
 | `resonance.active-motors.updates-with-runtime-product-change` | 运行时连接产品由 ONE 切换为 MIO 时，电机描述集合必须同步从 ONE 双电机变为仅 MIO 吮吸，不能缓存旧产品。 | 同上 | ✅ | 同上 | 无 |
@@ -346,9 +348,10 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.collection.sort-orders-items` | 改变排序方式后音声/合集返回预期顺序，排序条件不退化为插入顺序 | Provider/Repository | ✅ | `test/features/resonance/application/sort_test.dart` |
 | `resonance.playlist.update-keeps-order` | 播放列表增删和重排后内存顺序与当前项一致；播放列表不承担持久化职责 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
 | `resonance.subtitle.translation-toggles-state` | 字幕翻译/跟随开关改变 Provider 状态，并对相关 UI 显示生效 | Provider/Widget | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` |
-| `resonance.signal.sync-writes-payload` | 音频进度、信号文件和强度换算为预期 BLE payload；服务停止时经 output lease 写出双零空闲帧 | Service + fake BLE | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
-| `resonance.signal.pause-with-output-lease-writes-idle-and-resumes` | 共鸣音频暂停时，即使同步服务持有 output lease 也必须发送双零空闲帧；恢复播放后仍可沿同一 lease 继续按时间线发送非零信号 | Service + fake BLE | ✅ | 同上 |
-| `resonance.signal.paused-start-keeps-output-idle-until-resume` | 同步已暂停时即使强度为非零、异步时间线加载随后完成，也只能维持双零空闲帧；仅在音频恢复播放后才允许沿当前 lease 输出时间线信号。 | Service + fake BLE | ✅ | 同上 |
+| `resonance.signal.sync-writes-payload` | 音频进度、信号文件和强度通过 Device 共鸣输出端口换算为预期 BLE payload；服务停止时请求双零空闲帧。 | Service + Device output port + fake BLE | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
+| `resonance.signal.pause-with-output-lease-writes-idle-and-resumes` | 共鸣音频暂停时，服务经 Device 输出端口请求双零空闲帧；恢复播放后仍可沿当前 Device 授予的输出资格继续按时间线发送非零信号。 | Service + Device output port + fake BLE | ✅ | 同上 |
+| `resonance.signal.paused-start-keeps-output-idle-until-resume` | 同步已暂停时即使强度为非零、异步时间线加载随后完成，也只能经 Device 输出端口维持双零空闲帧；仅在音频恢复播放后才允许沿当前输出资格发送时间线信号。 | Service + Device output port + fake BLE | ✅ | 同上 |
+| `resonance.signal-output.avoids-ble-dependencies` | 共鸣同步服务及其 Provider 不得直接导入 BLE registry、manager、arbitrator、lease 或 BLE 信号类型；所有输出必须经过 Device 共鸣输出端口。 | 静态依赖契约 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
 | `signal.mode.paused-strength-keeps-resonance-output-idle-until-playback-resumes` | 已有音频条目且处于暂停状态时，用户调高共鸣强度不得触发时间线加载后的非零 BLE 输出；切回播放后才允许通过同一共鸣模式链路输出波形。 | Provider + 内存 Drift + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 
 真实音频播放、系统媒体控制、系统选择器、视频转码为 ⏸️。

@@ -31,6 +31,8 @@ import 'package:omao_app/features/resonance/application/providers/resonance_prov
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_domain.dart';
+import 'package:omao_app/features/device/application/control/device_resonance_control.dart';
+import 'package:omao_app/features/device/application/control/device_resonance_signal_output.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
@@ -694,6 +696,34 @@ void main() {
   });
 
   test(
+    'device.resonance-control.unavailable-target.rejects-commands',
+    () async {
+      final control = harness.container.read(deviceResonanceControlProvider);
+      harness.connectionStore.update(
+        _connectionStoreStateFor(
+          harness.manager,
+          connectionState: BleConnectionState.ready,
+          isOutputAvailable: false,
+        ),
+      );
+      await _flush();
+
+      expect(await control.selectSynchronousResonance(), isFalse);
+      expect(control.setSwingIntensity(66), isFalse);
+      expect(control.setVibrationIntensity(33), isFalse);
+      expect(
+        harness.container.read(signalModeNotifierProvider),
+        SignalMode.off,
+      );
+      expect(harness.container.read(resonanceIntensityNotifierProvider), (
+        swing: 0,
+        vibration: 0,
+      ));
+      expect(harness.arbitrator.activeLease, isNull);
+    },
+  );
+
+  test(
     'signal.mode.bluetooth-stop.never-restores-sync-strength-automatically',
     () async {
       final mode = harness.mode;
@@ -1082,8 +1112,11 @@ class _SignalModeHarness {
 }
 
 class _RecordingSignalSyncService extends SignalSyncService {
-  _RecordingSignalSyncService(BleSignalArbitrator arbitrator)
-    : super(arbitrator: arbitrator, getPosition: () => Duration.zero);
+  _RecordingSignalSyncService(BleSignalArbitrator _)
+    : super(
+        output: const _NoopResonanceOutput(),
+        getPosition: () => Duration.zero,
+      );
 
   int pauseCalls = 0;
   int resumeCalls = 0;
@@ -1103,6 +1136,16 @@ class _RecordingSignalSyncService extends SignalSyncService {
   void stop() {
     stopCalls++;
   }
+}
+
+class _NoopResonanceOutput implements DeviceResonanceSignalOutput {
+  const _NoopResonanceOutput();
+
+  @override
+  bool submit(DeviceResonanceSignal signal) => true;
+
+  @override
+  bool submitIdle() => true;
 }
 
 class _NoopWaveformUsageLogService extends WaveformUsageLogService {

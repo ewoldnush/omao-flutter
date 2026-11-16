@@ -142,8 +142,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       playerStateNotifierProvider.select((state) => state.playlistTitle),
     );
     final hasEntry = currentEntry != null;
-    final selectedDevice = ref.watch(deviceConnectionStoreProvider).selectedDevice;
-    final isDeviceConnected = selectedDevice?.isOutputAvailable == true;
+    final currentDevice =
+        ref.watch(deviceConnectionFactsProvider).currentOutputDevice;
+    final isDeviceConnected = currentDevice != null;
     final showSubtitleStage = hasEntry && _displayMode == 1;
     final showScriptStage = hasEntry && _displayMode == 2;
     final bottomInset = MediaQuery.of(context).padding.bottom;
@@ -356,7 +357,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               appearanceMode: appearanceMode,
               hasEntry: hasEntry,
               isDeviceConnected: isDeviceConnected,
-              deviceName: selectedDevice?.displayName,
+              deviceName: currentDevice?.displayName,
             ),
           ],
         ),

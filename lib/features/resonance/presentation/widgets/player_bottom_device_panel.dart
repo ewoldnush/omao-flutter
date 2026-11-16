@@ -17,6 +17,7 @@ import '../../application/models/resonance_motor.dart';
 import '../../application/models/resonance_motor_preset.dart';
 import '../../application/providers/resonance_motor_providers.dart';
 import '../../../device/application/control/device_control_providers.dart';
+import '../../../device/application/control/device_resonance_control.dart';
 import '../../domain/models/player_state.dart';
 
 /// 播放器底部设备控制面板：连接设备按钮、同步共鸣 / 使用预设展开区及预设选择弹框。
@@ -132,9 +133,12 @@ class _PlayerBottomDevicePanelState
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final showExpanded = panelHeight > previewHeight + 36;
     final actionEnabled = widget.hasEntry;
+    final deviceName = widget.deviceName?.trim();
     final actionLabel =
         widget.isDeviceConnected
-            ? '打开控制'
+            ? deviceName == null || deviceName.isEmpty
+                ? '打开控制'
+                : '打开控制 · $deviceName'
             : actionEnabled
             ? '连接设备'
             : '暂无设备';
@@ -497,8 +501,8 @@ class _PlayerBottomDevicePanelState
               metrics: metrics,
               onTap: () async {
                 await ref
-                    .read(signalModeNotifierProvider.notifier)
-                    .setMode(SignalMode.resonance);
+                    .read(deviceResonanceControlProvider)
+                    .selectSynchronousResonance();
               },
               playerTokens: playerTokens,
             ),
@@ -591,9 +595,7 @@ class _PlayerBottomDevicePanelState
       enabled: true,
       onChanged: (value) {
         final intensity = _strengthValues[value.round()];
-        ref
-            .read(signalModeNotifierProvider.notifier)
-            .setResonanceSwingIntensity(intensity);
+        ref.read(deviceResonanceControlProvider).setSwingIntensity(intensity);
       },
     ),
     ResonanceMotorId.oneVibration => _buildPresetSection(
@@ -608,8 +610,8 @@ class _PlayerBottomDevicePanelState
       onChanged: (value) {
         final intensity = _strengthValues[value.round()];
         ref
-            .read(signalModeNotifierProvider.notifier)
-            .setResonanceVibrationIntensity(intensity);
+            .read(deviceResonanceControlProvider)
+            .setVibrationIntensity(intensity);
       },
     ),
     ResonanceMotorId.mioSuction => _buildPresetSection(

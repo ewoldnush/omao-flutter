@@ -6,6 +6,7 @@ import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import '../../../controller/application/services/waveform_player_service.dart';
 import '../../../controller/application/services/waveform_playback_registry.dart';
 import '../../../resonance/application/services/signal_sync_service.dart';
+import 'device_resonance_signal_output.dart';
 import 'device_signal_control_registry.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
@@ -33,8 +34,9 @@ class DeviceControlDomain {
       arbitrator,
       playbackRegistry: playbackRegistry,
     );
+    resonanceOutput = DeviceResonanceSignalOutputAdapter(arbitrator);
     resonanceProducer = SignalSyncService(
-      arbitrator: arbitrator,
+      output: resonanceOutput,
       getPosition: getPlaybackPosition,
     );
     this.storyLeaseBinding = storyLeaseBinding ?? StoryOutputLeaseBinding();
@@ -47,7 +49,7 @@ class DeviceControlDomain {
       clearPreset: presetProducer.stop,
       clearResonance: resonanceProducer.stop,
       bindPresetLease: presetProducer.bindOutputLease,
-      bindResonanceLease: resonanceProducer.bindOutputLease,
+      bindResonanceLease: resonanceOutput.bindLease,
       bindStoryLease: this.storyLeaseBinding.update,
     );
   }
@@ -56,6 +58,7 @@ class DeviceControlDomain {
   final BleSignalArbitrator arbitrator;
   late final WaveformPlayerService presetProducer;
   late final SignalSyncService resonanceProducer;
+  late final DeviceResonanceSignalOutputAdapter resonanceOutput;
   late final StoryOutputLeaseBinding storyLeaseBinding;
   late final SignalControlCoordinator coordinator;
 

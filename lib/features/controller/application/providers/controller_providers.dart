@@ -18,7 +18,6 @@ import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../data/bundled_official_catalog_source.dart';
 import '../../data/bundled_official_catalog_loader.dart';
 import '../../data/device_official_catalog_sources.dart';
-import '../../../../core/database/daos/controller_dao.dart';
 import '../../domain/models/device_binding.dart' as domain;
 import '../../domain/models/favorite_slot.dart' as domain;
 import '../../domain/models/waveform.dart';
@@ -287,7 +286,7 @@ final mioControllerCatalogInitializationCoordinatorProvider =
         repairCoordinator: ControllerConfigurationRepairCoordinator(
           ControllerDao.scoped(
             storage.db.controllerDao,
-            ConfigurationScope.omaoMio.storageCode,
+            ConfigurationScope.omaoMio,
           ),
         ),
         targetChannels: const {WaveformChannel.vibration},

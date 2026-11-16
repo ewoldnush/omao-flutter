@@ -24,6 +24,9 @@
 | `device.connection-facts.exposes-typed-current-and-ready-devices` | Device 公开连接事实按稳定逻辑 ID 返回可输出设备；未选择时返回类型化不可用原因，显式选择后才公开当前输出设备与可控 target。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
 | `device.control.current-target.rejects-unavailable` | 控制命令入口在没有可用当前 target 时不访问控制域，并返回包含类型化不可用原因的拒绝结果。 | Application / Domain | 无 | ✅ | 同上 |
 | `device.control.current-target.routes-available-target` | 控制命令入口对可用目标必须原样转交该逻辑设备 ID 与连接代次及控制意图，不能退化为全局或首个连接 target。 | Application / Domain fake | 无 | ✅ | 同上 |
+| `device.resonance-output.unbound.rejects-submission` | 共鸣业务输出端口尚未由 Device 绑定当前 target 的 lease 时，非零信号与空闲信号都必须拒绝，不得发送 BLE 数据。 | 输出契约 + fake BLE | 无 | ✅ | `test/features/device/application/device_resonance_signal_output_test.dart` |
+| `device.resonance-output.revoked-lease.rejects-submission` | Device 撤销当前 target 的 lease 后，先前端口不得继续发送非零或空闲信号；已发送的旧帧不产生后续写入。 | 输出契约 + fake BLE | 无 | ✅ | 同上 |
+| `device.resonance-control.unavailable-target.rejects-commands` | Resonance 面向 Device 的控制门面在当前 target 不可用时拒绝模式和双通道强度命令，不改变共鸣状态、不创建 lease，也不发送输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.configuration-scope.products.have-distinct-stable-codes` | ONE 与 MIO 使用不同的稳定配置作用域编码；未知编码不能被解析为已知作用域。 | Domain | 无 | ✅ | `test/features/device/domain/models/configuration_scope_test.dart` |
 
 ### 2.2 设备上下文与连接投影

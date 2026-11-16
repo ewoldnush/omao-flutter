@@ -1,8 +1,9 @@
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/control/device_resonance_signal_output_provider.dart'
+    show deviceResonanceSignalOutputProvider;
 import '../services/signal_sync_service.dart';
 import 'player_providers.dart';
 
@@ -18,10 +19,9 @@ final signalAnalysisStatusProvider = StateProvider<SignalAnalysisStatus>(
 
 @Riverpod(keepAlive: true)
 SignalSyncService signalSyncService(Ref ref) {
-  final arbitrator = ref.watch(bleSignalArbitratorProvider);
   final audioPlayer = ref.read(audioPlayerServiceProvider);
   final service = SignalSyncService(
-    arbitrator: arbitrator,
+    output: ref.watch(deviceResonanceSignalOutputProvider),
     getPosition: () => audioPlayer.player.position,
   );
   ref.onDispose(() => service.dispose());

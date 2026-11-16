@@ -6,6 +6,7 @@ import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
+import 'package:omao_app/features/device/application/control/device_resonance_signal_output.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/domain/models/signal_timeline.dart';
 
@@ -26,8 +27,9 @@ void main() {
       ),
       (arbitrator) => arbitrator.dispose(),
     );
+    final output = DeviceResonanceSignalOutputAdapter(arbitrator);
     final service = resources.own(
-      SignalSyncService(arbitrator: arbitrator, getPosition: () => position),
+      SignalSyncService(output: output, getPosition: () => position),
       (service) => service.dispose(),
     );
     addTearDown(resources.dispose);
@@ -39,7 +41,7 @@ void main() {
       target: _testTarget,
     );
     final lease = (acquired as BleOutputLeaseGranted).lease;
-    service.bindOutputLease(lease);
+    output.bindLease(lease);
     manager.payloads.clear();
 
     service.setIntensity(swingPercent: 50, vibrationPercent: 50);
@@ -88,9 +90,10 @@ void main() {
       ),
       (arbitrator) => arbitrator.dispose(),
     );
+    final output = DeviceResonanceSignalOutputAdapter(arbitrator);
     final service = resources.own(
       SignalSyncService(
-        arbitrator: arbitrator,
+        output: output,
         getPosition: () => const Duration(milliseconds: 500),
       ),
       (service) => service.dispose(),
@@ -104,7 +107,7 @@ void main() {
       target: _testTarget,
     );
     final lease = (acquired as BleOutputLeaseGranted).lease;
-    service.bindOutputLease(lease);
+    output.bindLease(lease);
     service.setIntensity(swingPercent: 100, vibrationPercent: 100);
     service.start(
       const SignalTimeline(
@@ -143,8 +146,9 @@ void main() {
         ),
         (arbitrator) => arbitrator.dispose(),
       );
+      final output = DeviceResonanceSignalOutputAdapter(arbitrator);
       final service = resources.own(
-        SignalSyncService(arbitrator: arbitrator, getPosition: () => position),
+        SignalSyncService(output: output, getPosition: () => position),
         (service) => service.dispose(),
       );
       addTearDown(resources.dispose);
@@ -156,7 +160,7 @@ void main() {
         target: _testTarget,
       );
       final lease = (acquired as BleOutputLeaseGranted).lease;
-      service.bindOutputLease(lease);
+      output.bindLease(lease);
       service.setIntensity(swingPercent: 50, vibrationPercent: 50);
       service.start(
         const SignalTimeline(

@@ -1,17 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
-import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/logging/app_logger.dart';
+import '../../../device/application/control/device_resonance_signal_output.dart';
 import '../../../controller/domain/services/waveform_strength_policy.dart';
 import '../../domain/models/signal_timeline.dart';
 
 /// Synchronizes signal output with audio playback position.
 /// Uses 200ms timer to interpolate between keyframes and submit to BLE.
 class SignalSyncService {
-  final BleSignalArbitrator _arbitrator;
-  BleOutputLease? _outputLease;
+  final DeviceResonanceSignalOutput _output;
   final Duration Function() _getPosition;
 
   Timer? _syncTimer;
@@ -23,18 +21,14 @@ class SignalSyncService {
   static const _syncInterval = Duration(milliseconds: 200);
 
   SignalSyncService({
-    required BleSignalArbitrator arbitrator,
+    required DeviceResonanceSignalOutput output,
     required Duration Function() getPosition,
-  }) : _arbitrator = arbitrator,
+  }) : _output = output,
        _getPosition = getPosition;
 
   bool get isActive => _syncTimer != null;
 
   bool get hasTimeline => _timeline != null;
-
-  void bindOutputLease(BleOutputLease? lease) {
-    _outputLease = lease;
-  }
 
   /// Parse a signal timeline from JSON content.
   SignalTimeline parseTimeline(String jsonContent) {
@@ -61,7 +55,7 @@ class SignalSyncService {
   /// A pause preserves resonance mode and its lease so playback can resume
   /// without another control hand-off. Simply stopping the timer leaves the
   /// most recent non-zero frame active on the device; submit one idle
-  /// [DeviceSignal] through the lease instead.
+  /// signal through the Device output capability instead.
   void pause() {
     _isPlaybackActive = false;
     _syncTimer?.cancel();
@@ -128,28 +122,11 @@ class SignalSyncService {
 
     if (swing == 0 && vibration == 0) return;
 
-    final lease = _outputLease;
-    if (lease == null) return;
-    _arbitrator.submit(
-      lease,
-      DeviceSignal(
-        levels: {
-          DeviceSignalOutput.swing: swing,
-          DeviceSignalOutput.vibration: vibration,
-        },
-      ),
-      logicalDeviceId: lease.logicalDeviceId,
-    );
+    _output.submit(DeviceResonanceSignal(swing: swing, vibration: vibration));
   }
 
   void _submitIdleOutput() {
-    final lease = _outputLease;
-    if (lease == null) return;
-    _arbitrator.submit(
-      lease,
-      DeviceSignal(levels: const {}),
-      logicalDeviceId: lease.logicalDeviceId,
-    );
+    _output.submitIdle();
   }
 
   int _applyIntensity({required int rawValue, required int intensityPercent}) {

@@ -32,6 +32,7 @@ import 'device_signal_control_registry.dart';
 import 'device_current_target_resolver.dart';
 import 'device_control_domain.dart';
 import 'device_control_domain_lifecycle.dart';
+import 'device_resonance_signal_output_provider.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
 
@@ -89,7 +90,8 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
         (lease) =>
             ref.read(waveformPlayerServiceProvider).bindOutputLease(lease),
     bindResonanceLease:
-        (lease) => ref.read(signalSyncServiceProvider).bindOutputLease(lease),
+        (lease) =>
+            ref.read(deviceResonanceSignalOutputProvider).bindLease(lease),
     bindStoryLease:
         (lease) => ref.read(storyOutputLeaseBindingProvider).update(lease),
   );
