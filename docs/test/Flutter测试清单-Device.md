@@ -55,11 +55,26 @@
 | `device.connection-store.rejects-unknown-target-without-fallback` | 选择未知设备时不回退到其他 ready 设备。 | 同上 | 无 | ✅ | 同上 |
 | `device.current-target.reports-availability` | 当前目标以类型化结果区分未选择、设备消失、未知产品、同产品冲突、非 ready、不可输出、无效会话和可输出状态，调用方无需解释裸逻辑设备 ID。 | Domain + 连接投影 | 无 | ✅ | `test/features/device/application/connection/device_current_target_test.dart` |
 | `device.current-target.control-target.requires-availability` | 仅类型化结果为可用时才能转换成精确的逻辑设备和会话控制 target；未选择或不可输出时不得构造控制 target。 | 输出契约 / Domain | 无 | ✅ | 同上 |
+| `device.selected-context.projects-target-capability-and-scope` | 已选择设备统一投影类型化 target、精确会话、能力和配置作用域；未选择时不伪造 context，MIO 不暴露 swing 能力。 | Provider + Registry snapshot fake | 无 | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
+| `device.selected-context.session-change.requires-fresh-context` | 连接代次变更后，旧 context 即使暂时保留也不能继续标记为可输出；仅新会话 context 完成后恢复输出可用。 | 同上 | 无 | ✅ | 同上 |
 | `device.current-target.output-loss.revokes-control` | 当前目标由可用变不可用时，`SignalModeNotifier` 必须撤销其输出控制并关闭模式；恢复后当前 target 必须切换到新 session，旧 session 的控制 slot 必须移除且不能恢复输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.connection-store.blocks-conflicting-product-devices` | 同产品存在冲突连接时，产品入口与设备上下文均不授予能力和输出可用状态。 | 同上 | 无 | ✅ | 同上 |
 | `device.connection-store.preserves-other-product-on-reconnect` | 一台设备重连或会话变化时，不改写另一产品的选择与连接投影。 | 同上 | 无 | ✅ | 同上 |
 
-### 2.3 设备绑定与升级
+### 2.3 设备输出契约
+
+| 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
+|---|---|---|---|---|---|
+| `device.output.frame.preserves-logical-levels` | 输出帧复制逻辑通道强度、缺失通道按零读取且不允许调用方修改已提交帧。 | Domain | 无 | ✅ | `test/features/device/application/control/device_signal_output_port_test.dart` |
+| `device.output.frame.rejects-out-of-range-levels` | Device 输出帧拒绝小于 0 或大于 100 的逻辑强度。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.frame.empty-levels.is-idle` | 空逻辑输出帧代表空闲，并为未给出的每个逻辑通道返回零。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.producer-id.trims-and-rejects-blank` | 生产者标识标准化首尾空白，并拒绝空白标识，避免不同生产者共享不可辨认的授权。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.handle.exposes-exact-session` | 输出 handle 必须携带生产者、稳定逻辑设备 ID 与连接代次，供后续 Device 实现阻断旧会话发送。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.handle.rejects-invalid-target` | 输出 handle 拒绝空逻辑设备 ID 或非正连接代次，不允许构造不可校验的授权。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.submission.preserves-typed-rejection` | 输出端口的拒绝结果保留类型化状态和原因，不退化为裸布尔值或异常文本。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.submission.rejects-accepted-as-failure` | 拒绝结果不能伪装为 accepted；成功必须使用独立的 accepted 结果。 | 同上 | 无 | ✅ | 同上 |
+
+### 2.4 设备绑定与升级
 
 | 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
 |---|---|---|---|---|---|
@@ -68,14 +83,14 @@
 | `device.product-history.connection.records-confirmed-mio-product` | 模拟确认 MIO Profile 时记录 MIO 产品历史与版本 1 绑定。 | Flow + Registry fake + 内存 Drift | 无 | ✅ | 同上 |
 | `device.binding.prerelease-v15.restores-missing-capability-column` | 未发布的旧 v15 开发库缺少能力版本字段时，打开后补列并保留绑定，版本为空。 | 真实 SQLite 文件 | 无 | ✅ | `test/core/database/v15_device_capability_migration_test.dart` |
 
-### 2.4 产品连接上限
+### 2.5 产品连接上限
 
 | 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
 |---|---|---|---|---|---|
 | `core.bluetooth.connection-registry.product-group.rejects-concurrent-profiles` | 同一产品的不同 Profile 并发连接时，第二个预约被拒绝，不创建第二个 Manager。 | Registry + fake discovery / manager | 无 | ✅ | `test/core/bluetooth/ble_connection_registry_test.dart` |
 | `core.bluetooth.connection-registry.product-group.disconnect-releases-other-profile` | 同产品第一台断开后释放配额，另一 Profile 的设备可以连接。 | 同上 | 无 | ✅ | 同上 |
 
-### 2.5 后续接入
+### 2.6 后续接入
 
 Controller 配置已按 scope 隔离；MIO 仍仅开放 vibration，未适配的 swing 入口必须在 Repository 边界拒绝。
 

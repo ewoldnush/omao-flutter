@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/models/device_signal.dart';
+import '../../../device/application/control/device_session_signal_output_port.dart';
+import '../../../device/application/control/device_signal_output_port.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/services/waveform_strength_policy.dart';
@@ -11,9 +11,8 @@ class WaveformPlayerService {
   static const _tag = 'WaveformPlayerService';
   static const _defaultTickInterval = Duration(milliseconds: 200);
 
-  final BleSignalArbitrator _arbitrator;
   final WaveformPlaybackRegistry? _playbackRegistry;
-  BleOutputLease? _outputLease;
+  DeviceSignalOutputPort? _outputPort;
 
   Timer? _timer;
   Waveform? _swingWaveform;
@@ -22,15 +21,20 @@ class WaveformPlayerService {
   int _swingIntensity = 0;
   int _vibrationIntensity = 0;
 
-  WaveformPlayerService(
-    this._arbitrator, {
+  WaveformPlayerService({
+    DeviceSignalOutputPort? outputPort,
     WaveformPlaybackRegistry? playbackRegistry,
-  }) : _playbackRegistry = playbackRegistry;
+  }) : _outputPort = outputPort,
+       _playbackRegistry = playbackRegistry;
 
   bool get isPlaying => _timer != null;
 
-  void bindOutputLease(BleOutputLease? lease) {
-    _outputLease = lease;
+  /// Rebinds this Controller-owned playback session to one exact Device
+  /// session. The port owns lease validation and silently rejects stale output.
+  void bindOutputPort(DeviceSignalOutputPort? outputPort) {
+    if (identical(_outputPort, outputPort)) return;
+    _submitIdleOutput();
+    _outputPort = outputPort;
   }
 
   Waveform? get swingWaveform => _swingWaveform;
@@ -97,30 +101,33 @@ class WaveformPlayerService {
     //   '$_tag: tick elapsedMs=$_elapsedMs send=[$swing, $vibration]',
     // );
 
-    final lease = _outputLease;
-    if (lease == null) return;
-    _arbitrator.submit(
-      lease,
-      DeviceSignal(
-        levels: {
-          DeviceSignalOutput.swing: swing,
-          DeviceSignalOutput.vibration: vibration,
-        },
+    final port = _outputPort;
+    final handle = port?.handleFor(
+      DeviceSessionSignalOutputPort.presetProducer,
+    );
+    if (port == null || handle == null) return;
+    unawaited(
+      port.submit(
+        handle: handle,
+        frame: DeviceSignalFrame(
+          levels: {
+            WaveformChannel.swing: swing,
+            WaveformChannel.vibration: vibration,
+          },
+        ),
       ),
-      logicalDeviceId: lease.logicalDeviceId,
     );
 
     _elapsedMs += _defaultTickInterval.inMilliseconds;
   }
 
   void _submitIdleOutput() {
-    final lease = _outputLease;
-    if (lease == null) return;
-    _arbitrator.submit(
-      lease,
-      DeviceSignal(levels: const {}),
-      logicalDeviceId: lease.logicalDeviceId,
+    final port = _outputPort;
+    final handle = port?.handleFor(
+      DeviceSessionSignalOutputPort.presetProducer,
     );
+    if (port == null || handle == null) return;
+    unawaited(port.stop(handle: handle));
   }
 
   void _syncPlaybackRegistry() {

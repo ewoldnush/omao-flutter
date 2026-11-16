@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
@@ -240,8 +241,9 @@ void main() {
           .setSwingIntensity(66);
       await _flush();
 
-      expect(domain.presetProducer.swingWaveform?.id, waveform.id);
-      expect(domain.presetProducer.isPlaying, isTrue);
+      final player = harness.container.read(waveformPlayerServiceProvider);
+      expect(player.swingWaveform?.id, waveform.id);
+      expect(player.isPlaying, isTrue);
     },
   );
 
@@ -324,15 +326,44 @@ void main() {
       exitStoryControl: mode.exitStoryControl,
     );
     addTearDown(coordinator.dispose);
+    late final DeviceControlDomain domain;
 
     try {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
+      );
+      final router = harness.container.read(bleDeviceOutputRouterProvider);
+      await router.registerReadySession(
+        target: const BleDeviceOutputTarget(
+          logicalDeviceId: 'ios-peripheral-identifier',
+          connectionSessionId: 41,
+        ),
+        profile: LegacyDualMotorBleDeviceProfile(),
+        transport: harness.manager,
+        sessionGeneration: 1,
+      );
+      domain = DeviceControlDomain(
+        target: target,
+        router: router,
+        getPlaybackPosition: () => Duration.zero,
+      )..activateSessionOutput(sessionGeneration: 1);
+      harness.container
+          .read(deviceSignalControlRegistryProvider)
+          .registerDomain(
+            domain: domain,
+            isSessionOutputEnabled: () => true,
+            isDeviceReady: () => true,
+          );
+      await _flush();
+
       final lease = await coordinator.acquire();
       expect(lease, isNotNull);
       expect(
         harness.container.read(signalModeNotifierProvider),
         SignalMode.story,
       );
-      expect(harness.arbitrator.exclusiveSource, SignalSource.story);
+      expect(domain.arbitrator.exclusiveSource, SignalSource.story);
 
       // This is the same durable release invoked by Unity requestExit. The
       // controller must be able to acquire normal preset ownership afterwards,
@@ -341,8 +372,8 @@ void main() {
         await coordinator.releaseCurrent(reason: 'unity-request-exit'),
         isTrue,
       );
-      expect(harness.arbitrator.exclusiveSource, isNull);
-      expect(harness.arbitrator.authorizedSource, isNull);
+      expect(domain.arbitrator.exclusiveSource, isNull);
+      expect(domain.arbitrator.authorizedSource, isNull);
 
       final controller = harness.container.read(
         oneControllerStateNotifierProvider.notifier,
@@ -360,7 +391,7 @@ void main() {
         harness.container.read(signalModeNotifierProvider),
         SignalMode.preset,
       );
-      expect(harness.arbitrator.authorizedSource, SignalSource.preset);
+      expect(domain.arbitrator.authorizedSource, SignalSource.preset);
 
       // The player and sender use production timers. Keep this test outside
       // WidgetTester/FakeAsync, which is shared with unrelated widget suites.
@@ -380,7 +411,7 @@ void main() {
     } finally {
       // Do not leak periodic producers if an assertion fails.
       harness.player.stop();
-      await harness.arbitrator.stopAllOutput();
+      await domain.arbitrator.stopAllOutput();
     }
   });
 
@@ -991,7 +1022,7 @@ class _SignalModeHarness {
       (arbitrator) => arbitrator.dispose(),
     );
     player = resources.own(
-      WaveformPlayerService(arbitrator),
+      WaveformPlayerService(),
       (player) => player.dispose(),
     );
     sync = _RecordingSignalSyncService(arbitrator);

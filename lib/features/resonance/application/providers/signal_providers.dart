@@ -34,7 +34,7 @@ class ResonanceIntensityNotifier extends _$ResonanceIntensityNotifier {
   @override
   ({int swing, int vibration}) build() {
     ref.listen<DeviceCurrentTarget>(deviceCurrentTargetProvider, (prev, next) {
-      if (!next.isAvailable) {
+      if (!next.isAvailable && (state.swing != 0 || state.vibration != 0)) {
         state = (swing: 0, vibration: 0);
       }
     });

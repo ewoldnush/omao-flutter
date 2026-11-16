@@ -14,6 +14,8 @@ import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/data/controller_debug_waveform_presets.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/device/application/control/device_session_signal_output_port.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 
 const _baselinePath =
     'test/features/controller/fixtures/controller_waveform_output_baseline.json';
@@ -232,7 +234,14 @@ class _OutputHarness {
     );
     // Payload baselines describe normal output from an authenticated session.
     arbitrator.activateSessionOutput();
-    player = WaveformPlayerService(arbitrator);
+    outputPort = DeviceSessionSignalOutputPort(
+      target: const DeviceSignalControlTarget(
+        logicalDeviceId: 'test-logical-device',
+        connectionSessionId: 1,
+      ),
+      arbitrator: arbitrator,
+    );
+    player = WaveformPlayerService(outputPort: outputPort);
   }
 
   static Future<_OutputHarness> create() async {
@@ -242,13 +251,17 @@ class _OutputHarness {
       exclusive: false,
       target: _testTarget,
     );
-    harness.player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
+    harness.outputPort.bindLease(
+      DeviceSessionSignalOutputPort.presetProducer,
+      (acquired as BleOutputLeaseGranted).lease,
+    );
     return harness;
   }
 
   final _RecordingBleConnectionManager manager;
   final BleDeviceProtocol protocol;
   late final BleSignalArbitrator arbitrator;
+  late final DeviceSessionSignalOutputPort outputPort;
   late final WaveformPlayerService player;
 
   List<String> get payloads => manager.payloads;
@@ -271,6 +284,7 @@ class _OutputHarness {
 
   void dispose() {
     player.dispose();
+    outputPort.dispose();
     arbitrator.dispose();
     manager.dispose();
   }

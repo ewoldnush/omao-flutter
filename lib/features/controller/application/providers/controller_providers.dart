@@ -13,7 +13,6 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/database/daos/controller_dao.dart';
-import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../data/bundled_official_catalog_source.dart';
 import '../../data/bundled_official_catalog_loader.dart';
@@ -40,6 +39,7 @@ import '../../domain/services/official_catalog_authority_resolver.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
 import '../../domain/services/favorite_slot_preset_resolver.dart';
 import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/connection/selected_device_context_provider.dart';
 part 'controller_providers.g.dart';
 
 /// Replace a product source here when its independent catalog is available.
@@ -763,9 +763,7 @@ Future<domain.DeviceBinding?> activeDeviceBinding(Ref ref) {
 WaveformPlayerService waveformPlayerService(Ref ref) {
   ref.keepAlive();
 
-  final arbitrator = ref.watch(bleSignalArbitratorProvider);
   final service = WaveformPlayerService(
-    arbitrator,
     playbackRegistry: ref.watch(waveformPlaybackRegistryProvider),
   );
   ref.onDispose(service.dispose);
@@ -783,38 +781,31 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     ref.keepAlive();
     ref.watch(waveformPlayerServiceProvider);
 
-    _wasConnectedInCurrentFlow =
-        ref
-            .read(deviceConnectionStoreProvider)
-            .selectedDevice
-            ?.isOutputAvailable ==
-        true;
-    final initialTarget =
-        ref.read(deviceConnectionStoreProvider).selectedDevice;
-    _logicalDeviceId = initialTarget?.logicalDeviceId;
-    _connectionSessionId = initialTarget?.connectionSessionId;
-    ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
+    final initialTarget = ref.read(selectedDeviceContextProvider);
+    _wasConnectedInCurrentFlow = initialTarget.isOutputAvailable;
+    _logicalDeviceId = initialTarget.logicalDeviceId;
+    _connectionSessionId = initialTarget.connectionSessionId;
+    ref.listen<SelectedDeviceContext>(selectedDeviceContextProvider, (
       previous,
       next,
     ) {
-      final previousId = previous?.selectedLogicalDeviceId;
-      final nextId = next.selectedLogicalDeviceId;
-      final previousSession = previous?.selectedDevice?.connectionSessionId;
-      final nextSession = next.selectedDevice?.connectionSessionId;
+      final previousId = previous?.logicalDeviceId;
+      final nextId = next.logicalDeviceId;
+      final previousSession = previous?.connectionSessionId;
+      final nextSession = next.connectionSessionId;
       if (previous != null &&
           (previousId != nextId ||
               previousId != null && previousSession != nextSession)) {
         _onDisconnected();
-        _logicalDeviceId = next.selectedDevice?.logicalDeviceId;
-        _connectionSessionId = next.selectedDevice?.connectionSessionId;
+        _logicalDeviceId = next.logicalDeviceId;
+        _connectionSessionId = next.connectionSessionId;
         if (_currentTargetUsesOneConfiguration) {
           Future.microtask(_syncDefaultSelections);
         }
-        _wasConnectedInCurrentFlow =
-            next.selectedDevice?.isOutputAvailable == true;
+        _wasConnectedInCurrentFlow = next.isOutputAvailable;
         return;
       }
-      if (next.selectedDevice?.isOutputAvailable == true) {
+      if (next.isOutputAvailable) {
         _wasConnectedInCurrentFlow = true;
         return;
       }
@@ -1137,27 +1128,21 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       return false;
     }
     if (_logicalDeviceId == null || _connectionSessionId == null) return true;
-    final target = ref.read(deviceConnectionStoreProvider).selectedDevice;
-    return target?.logicalDeviceId == _logicalDeviceId &&
-        target?.connectionSessionId == _connectionSessionId;
+    final target = ref.read(selectedDeviceContextProvider);
+    return target.logicalDeviceId == _logicalDeviceId &&
+        target.connectionSessionId == _connectionSessionId;
   }
 
   // Until MIO has isolated configuration, never play ONE presets on another
   // connected product. No selected device retains the existing offline UI.
   bool get _currentTargetUsesOneConfiguration {
-    final store = ref.read(deviceConnectionStoreProvider);
-    final target = store.selectedDevice;
-    return target == null
-        ? store.selectedLogicalDeviceId == null
-        : target.product == OmaoProductId.omaoOne;
+    final selected = ref.read(selectedDeviceContextProvider);
+    return !selected.hasSelection || selected.isProduct(OmaoProductId.omaoOne);
   }
 
   bool get _currentTargetCanOutput {
-    final store = ref.read(deviceConnectionStoreProvider);
-    final target = store.selectedDevice;
-    return target == null
-        ? store.selectedLogicalDeviceId == null
-        : target.isOutputAvailable;
+    final selected = ref.read(selectedDeviceContextProvider);
+    return !selected.hasSelection || selected.isOutputAvailable;
   }
 }
 
@@ -1269,11 +1254,8 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
   @override
   MioControllerUiState build() {
     ref.keepAlive();
-    final initialStore = ref.read(deviceConnectionStoreProvider);
-    ref.listen<DeviceConnectionStoreState>(deviceConnectionStoreProvider, (
-      _,
-      next,
-    ) {
+    final initialSelected = ref.read(selectedDeviceContextProvider);
+    ref.listen<SelectedDeviceContext>(selectedDeviceContextProvider, (_, next) {
       _syncSelectedTarget(next);
     });
     ref.listen<MioControllerPresetCandidates>(
@@ -1285,7 +1267,7 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
       if (!next.isActive) reset();
     });
     ref.onDispose(subscription.cancel);
-    return _stateForSelectedTarget(initialStore);
+    return _stateForSelectedTarget(initialSelected);
   }
 
   bool selectPreset(
@@ -1375,28 +1357,27 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     );
   }
 
-  void _syncSelectedTarget(DeviceConnectionStoreState store) {
-    final target = store.selectedDevice;
-    if (target?.product != OmaoProductId.omaoMio) {
+  void _syncSelectedTarget(SelectedDeviceContext selected) {
+    if (!selected.isProduct(OmaoProductId.omaoMio)) {
       if (state.isSelectedTarget || state.intensity != 0) {
         state = state.copyWith(isSelectedTarget: false, intensity: 0);
       }
       return;
     }
-    if (!target!.isOutputAvailable) {
+    if (!selected.isOutputAvailable) {
       state = const MioControllerUiState();
       return;
     }
     final isSameSession =
-        state.logicalDeviceId == target.logicalDeviceId &&
-        state.connectionSessionId == target.connectionSessionId;
+        state.logicalDeviceId == selected.logicalDeviceId &&
+        state.connectionSessionId == selected.connectionSessionId;
     if (isSameSession) {
       state = state.copyWith(isSelectedTarget: true);
       return;
     }
     state = MioControllerUiState(
-      logicalDeviceId: target.logicalDeviceId,
-      connectionSessionId: target.connectionSessionId,
+      logicalDeviceId: selected.logicalDeviceId!,
+      connectionSessionId: selected.connectionSessionId!,
       isSelectedTarget: true,
       selectedPresetId: _defaultMioPresetId,
     );
@@ -1409,30 +1390,26 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     if ((logicalDeviceId == null) != (connectionSessionId == null)) {
       return false;
     }
-    final currentTarget =
-        ref.read(deviceConnectionStoreProvider).selectedDevice;
+    final currentTarget = ref.read(selectedDeviceContextProvider);
     if (logicalDeviceId == null) {
-      if (currentTarget == null) return state.logicalDeviceId == null;
+      if (!currentTarget.hasSelection) return state.logicalDeviceId == null;
       return state.logicalDeviceId == currentTarget.logicalDeviceId &&
           state.connectionSessionId == currentTarget.connectionSessionId;
     }
     return state.logicalDeviceId == logicalDeviceId &&
         state.connectionSessionId == connectionSessionId &&
-        currentTarget?.logicalDeviceId == logicalDeviceId &&
-        currentTarget?.connectionSessionId == connectionSessionId;
+        currentTarget.logicalDeviceId == logicalDeviceId &&
+        currentTarget.connectionSessionId == connectionSessionId;
   }
 
-  MioControllerUiState _stateForSelectedTarget(
-    DeviceConnectionStoreState store,
-  ) {
-    final target = store.selectedDevice;
-    if (target?.product != OmaoProductId.omaoMio ||
-        target?.isOutputAvailable != true) {
+  MioControllerUiState _stateForSelectedTarget(SelectedDeviceContext selected) {
+    if (!selected.isProduct(OmaoProductId.omaoMio) ||
+        !selected.isOutputAvailable) {
       return const MioControllerUiState();
     }
     return MioControllerUiState(
-      logicalDeviceId: target!.logicalDeviceId,
-      connectionSessionId: target.connectionSessionId,
+      logicalDeviceId: selected.logicalDeviceId!,
+      connectionSessionId: selected.connectionSessionId!,
       isSelectedTarget: true,
       selectedPresetId: _defaultMioPresetId,
     );
