@@ -573,7 +573,7 @@ class _CrossSurfaceHarness {
     );
     resources.own(arbitrator, (arbitrator) => arbitrator.dispose());
     arbitrator.activateSessionOutput();
-    player = WaveformPlayerService(arbitrator);
+    player = WaveformPlayerService();
     resources.own(player, (player) => player.dispose());
     sync = _NoopSignalSyncService(arbitrator);
     apiClient = _NoRemoteConfigApiClient();

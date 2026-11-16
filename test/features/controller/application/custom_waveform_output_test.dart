@@ -12,6 +12,8 @@ import 'package:omao_app/features/controller/application/services/waveform_playe
 import 'package:omao_app/features/controller/application/services/waveform_playback_registry.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/device/application/control/device_session_signal_output_port.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -86,7 +88,14 @@ void main() {
         transport: manager,
         profile: LegacyDualMotorBleDeviceProfile(),
       );
-      final player = WaveformPlayerService(arbitrator);
+      final outputPort = DeviceSessionSignalOutputPort(
+        target: const DeviceSignalControlTarget(
+          logicalDeviceId: 'test-logical-device',
+          connectionSessionId: 1,
+        ),
+        arbitrator: arbitrator,
+      );
+      final player = WaveformPlayerService(outputPort: outputPort);
 
       arbitrator.activateSessionOutput();
       player.update(
@@ -107,6 +116,7 @@ void main() {
 
       expect(manager.payloads, isEmpty);
       player.dispose();
+      outputPort.dispose();
       arbitrator.dispose();
     },
   );
@@ -179,8 +189,15 @@ class _OutputHarness {
       profile: LegacyDualMotorBleDeviceProfile(),
     );
     arbitrator.activateSessionOutput();
+    outputPort = DeviceSessionSignalOutputPort(
+      target: const DeviceSignalControlTarget(
+        logicalDeviceId: 'test-logical-device',
+        connectionSessionId: 1,
+      ),
+      arbitrator: arbitrator,
+    );
     player = WaveformPlayerService(
-      arbitrator,
+      outputPort: outputPort,
       playbackRegistry: playbackRegistry,
     );
   }
@@ -194,18 +211,23 @@ class _OutputHarness {
       exclusive: false,
       target: _testTarget,
     );
-    harness.player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
+    harness.outputPort.bindLease(
+      DeviceSessionSignalOutputPort.presetProducer,
+      (acquired as BleOutputLeaseGranted).lease,
+    );
     return harness;
   }
 
   late final _RecordingBleConnectionManager manager;
   late final BleSignalArbitrator arbitrator;
+  late final DeviceSessionSignalOutputPort outputPort;
   late final WaveformPlayerService player;
 
   List<String> get payloads => manager.payloads;
 
   void dispose() {
     player.dispose();
+    outputPort.dispose();
     arbitrator.dispose();
   }
 }

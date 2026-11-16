@@ -3,9 +3,8 @@ import 'dart:async';
 import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/story_output_lease_binding.dart';
-import '../../../controller/application/services/waveform_player_service.dart';
-import '../../../controller/application/services/waveform_playback_registry.dart';
 import '../../../resonance/application/services/signal_sync_service.dart';
+import 'device_session_signal_output_port.dart';
 import 'device_signal_control_registry.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
@@ -20,7 +19,6 @@ class DeviceControlDomain {
     required this.target,
     required BleDeviceOutputRouter router,
     required Duration Function() getPlaybackPosition,
-    WaveformPlaybackRegistry? playbackRegistry,
     StoryOutputLeaseBinding? storyLeaseBinding,
   }) : arbitrator = BleSignalArbitrator.forRouter(router) {
     arbitrator.replaceOutputTargets(<BleDeviceOutputTarget>[
@@ -29,9 +27,9 @@ class DeviceControlDomain {
         connectionSessionId: target.connectionSessionId,
       ),
     ]);
-    presetProducer = WaveformPlayerService(
-      arbitrator,
-      playbackRegistry: playbackRegistry,
+    outputPort = DeviceSessionSignalOutputPort(
+      target: target,
+      arbitrator: arbitrator,
     );
     resonanceProducer = SignalSyncService(
       arbitrator: arbitrator,
@@ -42,11 +40,21 @@ class DeviceControlDomain {
       arbitrator: arbitrator,
       policy: const SignalArbitrationPolicy(),
       capability: const DeviceOutputCapability(),
-      stopPreset: presetProducer.stop,
+      stopPreset:
+          () => outputPort.stopProducer(
+            DeviceSessionSignalOutputPort.presetProducer,
+          ),
       stopResonance: resonanceProducer.stop,
-      clearPreset: presetProducer.stop,
+      clearPreset:
+          () => outputPort.stopProducer(
+            DeviceSessionSignalOutputPort.presetProducer,
+          ),
       clearResonance: resonanceProducer.stop,
-      bindPresetLease: presetProducer.bindOutputLease,
+      bindPresetLease:
+          (lease) => outputPort.bindLease(
+            DeviceSessionSignalOutputPort.presetProducer,
+            lease,
+          ),
       bindResonanceLease: resonanceProducer.bindOutputLease,
       bindStoryLease: this.storyLeaseBinding.update,
     );
@@ -54,7 +62,7 @@ class DeviceControlDomain {
 
   final DeviceSignalControlTarget target;
   final BleSignalArbitrator arbitrator;
-  late final WaveformPlayerService presetProducer;
+  late final DeviceSessionSignalOutputPort outputPort;
   late final SignalSyncService resonanceProducer;
   late final StoryOutputLeaseBinding storyLeaseBinding;
   late final SignalControlCoordinator coordinator;
@@ -73,7 +81,7 @@ class DeviceControlDomain {
     // gate before its target-scoped safety stop awaits the Router. Do not let
     // a removed domain keep a still-valid lease during that asynchronous stop.
     unawaited(terminateSessionOutput());
-    presetProducer.dispose();
+    outputPort.dispose();
     resonanceProducer.dispose();
     arbitrator.dispose();
   }

@@ -8,13 +8,15 @@ import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/story_output_lease_binding.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
+import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_session_signal_output_port.dart';
+import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
 import 'package:omao_app/features/device/application/control/device_control_domain.dart';
 import 'package:omao_app/features/device/application/control/device_control_domain_lifecycle.dart';
 import 'package:omao_app/features/device/application/control/signal_arbitration_policy.dart';
 import 'package:omao_app/features/device/application/control/signal_control_coordinator.dart';
-import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 
 void main() {
@@ -210,7 +212,7 @@ void main() {
         expect(registry.domainOf(second.target), same(second));
         expect(identical(first.arbitrator, second.arbitrator), isFalse);
         expect(identical(first.coordinator, second.coordinator), isFalse);
-        expect(identical(first.presetProducer, second.presetProducer), isFalse);
+        expect(identical(first.outputPort, second.outputPort), isFalse);
         expect(
           identical(first.resonanceProducer, second.resonanceProducer),
           isFalse,
@@ -239,11 +241,7 @@ void main() {
         final firstLease = (firstResult as SignalControlApplied).lease!;
         final secondLease = (secondResult as SignalControlApplied).lease!;
 
-        harness.first.presetProducer.update(
-          swingWaveform: _testWaveform(WaveformChannel.swing),
-          swingIntensity: 60,
-          vibrationIntensity: 0,
-        );
+        await _submitPreset(harness.first, swing: 60);
         expect(
           harness.second.arbitrator.submit(
             secondLease,
@@ -266,7 +264,12 @@ void main() {
         );
 
         expect(harness.first.arbitrator.activeLease, isNull);
-        expect(harness.first.presetProducer.isPlaying, isFalse);
+        expect(
+          harness.first.outputPort.handleFor(
+            DeviceSessionSignalOutputPort.presetProducer,
+          ),
+          isNull,
+        );
         expect(harness.firstManager.safetyStops, isNotEmpty);
         expect(
           harness.registry.stateOf(harness.first.target)!.status,
@@ -421,7 +424,12 @@ void main() {
 
       final domain = lifecycle.domainOf(controlTarget)!;
       expect(domain.arbitrator.activeLease, isNull);
-      expect(domain.presetProducer.isPlaying, isFalse);
+      expect(
+        domain.outputPort.handleFor(
+          DeviceSessionSignalOutputPort.presetProducer,
+        ),
+        isNull,
+      );
       expect(domain.resonanceProducer.isActive, isFalse);
       expect(storyBindings.last, isNull);
       expect(
@@ -595,14 +603,7 @@ void main() {
                   )
                   as SignalControlApplied)
               .lease!;
-      lifecycle
-          .domainOf(oldControlTarget)!
-          .presetProducer
-          .update(
-            swingWaveform: _testWaveform(WaveformChannel.swing),
-            swingIntensity: 70,
-            vibrationIntensity: 0,
-          );
+      await _submitPreset(lifecycle.domainOf(oldControlTarget)!, swing: 70);
       await _flushOutput();
       expect(oldManager.outputs, isNotEmpty);
 
@@ -637,7 +638,12 @@ void main() {
       );
       final replacement = lifecycle.domainOf(newControlTarget)!;
       expect(replacement.arbitrator.activeLease, isNull);
-      expect(replacement.presetProducer.isPlaying, isFalse);
+      expect(
+        replacement.outputPort.handleFor(
+          DeviceSessionSignalOutputPort.presetProducer,
+        ),
+        isNull,
+      );
       expect(replacement.resonanceProducer.isActive, isFalse);
       expect(
         registry.stateOf(newControlTarget)!.status,
@@ -697,7 +703,12 @@ void main() {
 
       expect(domain.arbitrator.isSessionOutputEnabled, isFalse);
       expect(domain.arbitrator.activeLease, isNull);
-      expect(domain.presetProducer.isPlaying, isFalse);
+      expect(
+        domain.outputPort.handleFor(
+          DeviceSessionSignalOutputPort.presetProducer,
+        ),
+        isNull,
+      );
       expect(domain.resonanceProducer.isActive, isFalse);
       expect(lifecycle.domainOf(controlTarget), isNull);
       expect(registry.domainOf(controlTarget), isNull);
@@ -813,7 +824,12 @@ void main() {
         DeviceControlStatus.unavailable,
       );
       expect(firstDomain.arbitrator.activeLease, isNull);
-      expect(firstDomain.presetProducer.isPlaying, isFalse);
+      expect(
+        firstDomain.outputPort.handleFor(
+          DeviceSessionSignalOutputPort.presetProducer,
+        ),
+        isNull,
+      );
       expect(firstDomain.resonanceProducer.isActive, isFalse);
       expect(
         firstDomain.arbitrator.submit(
@@ -842,7 +858,12 @@ void main() {
 
       final replacementDomain = lifecycle.domainOf(replacementControlTarget)!;
       expect(replacementDomain.arbitrator.activeLease, isNull);
-      expect(replacementDomain.presetProducer.isPlaying, isFalse);
+      expect(
+        replacementDomain.outputPort.handleFor(
+          DeviceSessionSignalOutputPort.presetProducer,
+        ),
+        isNull,
+      );
       expect(replacementDomain.resonanceProducer.isActive, isFalse);
       expect(
         registry.stateOf(replacementControlTarget)!.status,
@@ -966,16 +987,17 @@ void main() {
         const SelectSignalMode(SignalMode.preset),
       );
       expect(result, isA<SignalControlApplied>());
-      harness.first.presetProducer.update(
-        swingWaveform: _testWaveform(WaveformChannel.swing),
-        swingIntensity: 50,
-        vibrationIntensity: 0,
-      );
+      await _submitPreset(harness.first, swing: 50);
 
       await harness.first.terminateSessionOutput();
 
       expect(harness.first.arbitrator.activeLease, isNull);
-      expect(harness.first.presetProducer.isPlaying, isFalse);
+      expect(
+        harness.first.outputPort.handleFor(
+          DeviceSessionSignalOutputPort.presetProducer,
+        ),
+        isNull,
+      );
       expect(harness.first.resonanceProducer.isActive, isFalse);
       expect(harness.firstManager.safetyStops, isNotEmpty);
     });
@@ -1007,7 +1029,12 @@ void main() {
           same(replacement),
         );
         expect(harness.first.arbitrator.activeLease, isNull);
-        expect(harness.first.presetProducer.isPlaying, isFalse);
+        expect(
+          harness.first.outputPort.handleFor(
+            DeviceSessionSignalOutputPort.presetProducer,
+          ),
+          isNull,
+        );
         expect(
           harness.first.arbitrator.submit(
             oldLease,
@@ -1356,18 +1383,6 @@ void main() {
   });
 }
 
-Waveform _testWaveform(WaveformChannel channel) => Waveform(
-  id: channel.index + 1,
-  waveformKey: 'test-${channel.name}',
-  name: 'Test ${channel.name}',
-  channel: channel,
-  durationMs: 200,
-  keyframes: const [
-    WaveformKeyframe(timeMs: 0, value: 100),
-    WaveformKeyframe(timeMs: 200, value: 100),
-  ],
-);
-
 class _DomainHarness {
   _DomainHarness._({
     required this.registry,
@@ -1558,6 +1573,21 @@ void _expectSecondDomainUnchanged(_Harness second, BleOutputLease lease) {
   expect(second.presetBindings.last, isNull);
   expect(second.resonanceBindings.last, same(lease));
   expect(second.manager.safetyStops, isEmpty);
+}
+
+Future<void> _submitPreset(
+  DeviceControlDomain domain, {
+  required int swing,
+}) async {
+  final handle = domain.outputPort.handleFor(
+    DeviceSessionSignalOutputPort.presetProducer,
+  );
+  expect(handle, isNotNull);
+  final result = await domain.outputPort.submit(
+    handle: handle!,
+    frame: DeviceSignalFrame(levels: {WaveformChannel.swing: swing}),
+  );
+  expect(result.isAccepted, isTrue);
 }
 
 Future<void> _flushOutput() =>

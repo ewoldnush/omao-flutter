@@ -11,6 +11,7 @@ import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configurat
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
+import 'package:omao_app/features/device/application/connection/selected_device_context_provider.dart';
 import 'package:omao_app/features/device/application/control/device_control_access.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/device/application/control/signal_arbitration_policy.dart';
@@ -212,6 +213,113 @@ void main() {
         OmaoProductId.omaoMio,
       );
       expect(container.read(deviceCurrentTargetProvider).isAvailable, isTrue);
+    },
+  );
+
+  test(
+    'device.selected-context.projects-target-capability-and-scope',
+    () async {
+      final registry = _SnapshotRegistry();
+      final container = ProviderContainer(
+        overrides: [bleConnectionRegistryProvider.overrideWithValue(registry)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+
+      container.read(deviceConnectionStoreProvider);
+      expect(
+        container.read(selectedDeviceContextProvider).target.availability,
+        DeviceCurrentTargetAvailability.noSelection,
+      );
+      expect(container.read(selectedDeviceContextProvider).context, isNull);
+
+      registry.emitConnections(<BleManagedConnection>[
+        _connection(
+          logicalDeviceId: 'mio',
+          profileId: OmaoMioBleProfileConfiguration.profileId,
+          displayName: 'OMAO-MIO',
+          batteryLevel: 50,
+          connectionSessionId: 7,
+        ),
+      ]);
+      await _flush();
+      container
+          .read(deviceConnectionStoreProvider.notifier)
+          .selectCurrent('mio');
+      await container.read(deviceContextProvider('mio').future);
+
+      final selected = container.read(selectedDeviceContextProvider);
+      expect(selected.logicalDeviceId, 'mio');
+      expect(selected.connectionSessionId, 7);
+      expect(selected.isProduct(OmaoProductId.omaoMio), isTrue);
+      expect(selected.configurationScope, 'omao_mio');
+      expect(selected.supportsChannel(WaveformChannel.vibration), isTrue);
+      expect(selected.supportsChannel(WaveformChannel.swing), isFalse);
+      expect(selected.isOutputAvailable, isTrue);
+    },
+  );
+
+  test(
+    'device.selected-context.session-change.requires-fresh-context',
+    () async {
+      final registry = _SnapshotRegistry();
+      final container = ProviderContainer(
+        overrides: [bleConnectionRegistryProvider.overrideWithValue(registry)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+      container.read(deviceConnectionStoreProvider);
+      registry.emitConnections(<BleManagedConnection>[
+        _connection(
+          logicalDeviceId: 'one',
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          displayName: 'OMAO-ONE',
+          batteryLevel: 80,
+          connectionSessionId: 7,
+        ),
+      ]);
+      await _flush();
+      container
+          .read(deviceConnectionStoreProvider.notifier)
+          .selectCurrent('one');
+      final previousContext = await container.read(
+        deviceContextProvider('one').future,
+      );
+      expect(
+        container.read(selectedDeviceContextProvider).isOutputAvailable,
+        isTrue,
+      );
+
+      registry.emitConnections(<BleManagedConnection>[
+        _connection(
+          logicalDeviceId: 'one',
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          displayName: 'OMAO-ONE',
+          batteryLevel: 80,
+          connectionSessionId: 8,
+        ),
+      ]);
+      await _flush();
+
+      final currentTarget = container.read(deviceCurrentTargetProvider);
+      expect(currentTarget.connectionSessionId, 8);
+      expect(
+        SelectedDeviceContext(
+          target: currentTarget,
+          context: AsyncData(previousContext),
+        ).isOutputAvailable,
+        isFalse,
+      );
+
+      await container.read(deviceContextProvider('one').future);
+      expect(
+        container.read(selectedDeviceContextProvider).isOutputAvailable,
+        isTrue,
+      );
     },
   );
 

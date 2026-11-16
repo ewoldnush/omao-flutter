@@ -23,6 +23,8 @@ import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/presentation/controllers/custom_waveform_editor.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
+import 'package:omao_app/features/device/application/control/device_session_signal_output_port.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/test_database.dart';
@@ -1116,13 +1118,23 @@ void main() {
     );
     // This fixture represents an authenticated user controlling a waveform.
     arbitrator.activateSessionOutput();
-    final player = WaveformPlayerService(arbitrator);
+    final outputPort = DeviceSessionSignalOutputPort(
+      target: const DeviceSignalControlTarget(
+        logicalDeviceId: 'test-logical-device',
+        connectionSessionId: 1,
+      ),
+      arbitrator: arbitrator,
+    );
+    final player = WaveformPlayerService(outputPort: outputPort);
     final acquired = await arbitrator.acquire(
       const BleOutputOwner('preset'),
       exclusive: false,
       target: _testTarget,
     );
-    player.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
+    outputPort.bindLease(
+      DeviceSessionSignalOutputPort.presetProducer,
+      (acquired as BleOutputLeaseGranted).lease,
+    );
     player.update(
       swingWaveform: saved,
       vibrationWaveform: null,
@@ -1134,6 +1146,7 @@ void main() {
     // 从 100 向 0 的线性插值结果 80。
     expect(manager.payloads, ['500000C800']);
     player.dispose();
+    outputPort.dispose();
     arbitrator.dispose();
   });
 

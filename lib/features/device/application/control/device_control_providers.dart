@@ -85,9 +85,10 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
             ref
                 .read(resonanceIntensityNotifierProvider.notifier)
                 .resetIntensities(),
-    bindPresetLease:
-        (lease) =>
-            ref.read(waveformPlayerServiceProvider).bindOutputLease(lease),
+    // Compatibility coordinator has no target-scoped Device port. Production
+    // output always uses a DeviceControlDomain and binds the Controller player
+    // through [_bindSelectedPresetOutputPort].
+    bindPresetLease: (_) {},
     bindResonanceLease:
         (lease) => ref.read(signalSyncServiceProvider).bindOutputLease(lease),
     bindStoryLease:
@@ -117,7 +118,6 @@ final deviceControlDomainLifecycleProvider = Provider<
   final connectionRegistry = ref.watch(bleConnectionRegistryProvider);
   final controlRegistry = ref.watch(deviceSignalControlRegistryProvider);
   final router = ref.watch(bleDeviceOutputRouterProvider);
-  final playbackRegistry = ref.watch(waveformPlaybackRegistryProvider);
   final sessionLifecycle = ref.watch(sessionLifecycleProvider);
   final lifecycle = DeviceControlDomainLifecycle(
     targetLifecycle: connectionRegistry.outputTargetLifecycle,
@@ -127,7 +127,6 @@ final deviceControlDomainLifecycleProvider = Provider<
         (target) => DeviceControlDomain(
           target: target,
           router: router,
-          playbackRegistry: playbackRegistry,
           getPlaybackPosition:
               () => ref.read(audioPlayerServiceProvider).player.position,
         ),
@@ -263,9 +262,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // (for example a waveform picker). Mirror those changes only into the
     // selected production domain; other ready devices retain their own
     // producer state and lease.
-    ref.listen(oneControllerStateNotifierProvider, (_, __) {
-      _syncSelectedPresetProducer();
-    });
     ref.listen(resonanceIntensityNotifierProvider, (_, __) {
       _syncSelectedResonanceProducer();
     });
@@ -383,7 +379,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(oneControllerStateNotifierProvider.notifier)
         .setSwingIntensity(value);
-    _syncSelectedPresetProducer();
     _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
   }
@@ -395,7 +390,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     ref
         .read(oneControllerStateNotifierProvider.notifier)
         .setVibrationIntensity(value);
-    _syncSelectedPresetProducer();
     _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
   }
@@ -551,6 +545,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // arbitrator, target set, or producers with the former global instances.
     if (registry.domainOf(target) != null) {
       _usesLegacyControlTarget = false;
+      _bindSelectedPresetOutputPort();
       _controlStateSubscription = registry
           .watch(target)
           .listen(_onDeviceControlStateChanged);
@@ -591,6 +586,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   void _invalidateCurrentDeviceControlTarget() {
     final target = _controlTarget;
     if (target == null || !_usesLegacyControlTarget) return;
+    ref.read(waveformPlayerServiceProvider).bindOutputPort(null);
     ref
         .read(bleSignalArbitratorProvider)
         .replaceOutputTargets(const <BleDeviceOutputTarget>[]);
@@ -659,18 +655,13 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     _controlStateSubscription = registry
         .watch(target)
         .listen(_onDeviceControlStateChanged);
+    _bindSelectedPresetOutputPort();
   }
 
-  void _syncSelectedPresetProducer() {
-    final domain = _selectedDomain;
-    if (domain == null) return;
-    final controllerState = ref.read(oneControllerStateNotifierProvider);
-    domain.presetProducer.update(
-      swingWaveform: controllerState.selectedSwingWaveform,
-      vibrationWaveform: controllerState.selectedVibrationWaveform,
-      swingIntensity: controllerState.swingIntensity,
-      vibrationIntensity: controllerState.vibrationIntensity,
-    );
+  void _bindSelectedPresetOutputPort() {
+    ref
+        .read(waveformPlayerServiceProvider)
+        .bindOutputPort(_selectedDomain?.outputPort);
   }
 
   void _syncSelectedResonanceProducer() {

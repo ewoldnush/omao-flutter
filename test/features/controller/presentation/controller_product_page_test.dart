@@ -128,15 +128,8 @@ void main() {
         database.controllerDaoFor(),
         database.db.userDao,
       );
-      final arbitrator = resources.own(
-        BleSignalArbitrator.forTestTarget(
-          transport: manager,
-          profile: LegacyDualMotorBleDeviceProfile(),
-        ),
-        (arbitrator) => arbitrator.dispose(),
-      );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (player) => player.dispose(),
       );
       final apiClient = _NoRemoteConfigApiClient();
@@ -417,15 +410,8 @@ void main() {
         database.controllerDaoFor(),
         database.db.userDao,
       );
-      final arbitrator = resources.own(
-        BleSignalArbitrator.forTestTarget(
-          transport: manager,
-          profile: LegacyDualMotorBleDeviceProfile(),
-        ),
-        (arbitrator) => arbitrator.dispose(),
-      );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (player) => player.dispose(),
       );
       final apiClient = _NoRemoteConfigApiClient();
@@ -587,15 +573,8 @@ void main() {
         database.controllerDaoFor(),
         database.db.userDao,
       );
-      final arbitrator = resources.own(
-        BleSignalArbitrator.forTestTarget(
-          transport: manager,
-          profile: LegacyDualMotorBleDeviceProfile(),
-        ),
-        (arbitrator) => arbitrator.dispose(),
-      );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (player) => player.dispose(),
       );
       final apiClient = _NoRemoteConfigApiClient();
@@ -988,15 +967,8 @@ void main() {
         database.controllerDaoFor(),
         database.db.userDao,
       );
-      final arbitrator = resources.own(
-        BleSignalArbitrator.forTestTarget(
-          transport: manager,
-          profile: LegacyDualMotorBleDeviceProfile(),
-        ),
-        (arbitrator) => arbitrator.dispose(),
-      );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (player) => player.dispose(),
       );
       final apiClient = _DeferredConfigApiClient();
@@ -1689,15 +1661,8 @@ void main() {
         database.controllerDaoFor(),
         database.db.userDao,
       );
-      final arbitrator = resources.own(
-        BleSignalArbitrator.forTestTarget(
-          transport: manager,
-          profile: LegacyDualMotorBleDeviceProfile(),
-        ),
-        (arbitrator) => arbitrator.dispose(),
-      );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (player) => player.dispose(),
       );
       final apiClient = _NoRemoteConfigApiClient();
@@ -1781,15 +1746,8 @@ void main() {
       database.controllerDaoFor(),
       database.db.userDao,
     );
-    final arbitrator = resources.own(
-      BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      ),
-      (arbitrator) => arbitrator.dispose(),
-    );
     final player = resources.own(
-      WaveformPlayerService(arbitrator),
+      WaveformPlayerService(),
       (player) => player.dispose(),
     );
     final apiClient = _NoRemoteConfigApiClient();
@@ -1911,7 +1869,7 @@ void main() {
         (arbitrator) => arbitrator.dispose(),
       );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (player) => player.dispose(),
       );
       final apiClient = _NoRemoteConfigApiClient();
@@ -2016,7 +1974,7 @@ void main() {
         (value) => value.dispose(),
       );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (value) => value.dispose(),
       );
       final api = resources.own(
@@ -2161,7 +2119,7 @@ void main() {
         (value) => value.dispose(),
       );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (value) => value.dispose(),
       );
       final api = resources.own(
@@ -2270,7 +2228,7 @@ void main() {
         (value) => value.dispose(),
       );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (value) => value.dispose(),
       );
       final api = resources.own(
@@ -2378,7 +2336,7 @@ void main() {
         (value) => value.dispose(),
       );
       final player = resources.own(
-        WaveformPlayerService(arbitrator),
+        WaveformPlayerService(),
         (value) => value.dispose(),
       );
       final api = resources.own(
@@ -2494,7 +2452,7 @@ void main() {
       (value) => value.dispose(),
     );
     final player = resources.own(
-      WaveformPlayerService(arbitrator),
+      WaveformPlayerService(),
       (value) => value.dispose(),
     );
     final api = _SequencedConfigApiClient({
@@ -2620,7 +2578,7 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
     (arbitrator) => arbitrator.dispose(),
   );
   final player = resources.own(
-    WaveformPlayerService(arbitrator),
+    WaveformPlayerService(),
     (player) => player.dispose(),
   );
   final configuredApiClient = apiClient ?? _NoRemoteConfigApiClient();

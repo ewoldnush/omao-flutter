@@ -6,10 +6,8 @@ import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
-import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
@@ -1001,15 +999,8 @@ class _ControllerHarness {
       database.controllerDaoFor(),
       database.db.userDao,
     );
-    final arbitrator = resources.own(
-      BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      ),
-      (arbitrator) => arbitrator.dispose(),
-    );
     player = resources.own(
-      WaveformPlayerService(arbitrator),
+      WaveformPlayerService(),
       (player) => player.dispose(),
     );
     container = resources.providerContainer(
