@@ -179,20 +179,65 @@ void main() {
     expect(writes, (fixture['traces'] as List).cast<String>());
     harness.dispose();
   });
+
+  testWidgets('controller.waveform-player.rebinds-to-exact-session-port', (
+    tester,
+  ) async {
+    final first = await _OutputHarness.create(target: _testTarget);
+    final second = await _OutputHarness.create(target: _replacementTarget);
+    final player = first.player;
+    const waveform = Waveform(
+      id: 74,
+      waveformKey: 'custom:rebind-session',
+      name: '会话重绑',
+      channel: WaveformChannel.vibration,
+      kind: WaveformKind.custom,
+      isBuiltIn: false,
+      keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
+    );
+
+    try {
+      player.update(
+        swingWaveform: null,
+        vibrationWaveform: waveform,
+        swingIntensity: 0,
+        vibrationIntensity: 66,
+      );
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(first.payloads, isNotEmpty);
+
+      player.bindOutputPort(second.outputPort);
+      await tester.pump(const Duration(milliseconds: 450));
+      final firstWritesAfterRebind = first.payloads.length;
+      expect(second.payloads, isNotEmpty);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(first.payloads, hasLength(firstWritesAfterRebind));
+      expect(second.payloads.last, '005000C800');
+    } finally {
+      first.dispose();
+      second.dispose();
+    }
+  });
 }
 
 class _OutputHarness {
-  _OutputHarness._({WaveformPlaybackRegistry? playbackRegistry}) {
+  _OutputHarness._({
+    required this.target,
+    WaveformPlaybackRegistry? playbackRegistry,
+  }) {
     manager = _RecordingBleConnectionManager();
     arbitrator = BleSignalArbitrator.forTestTarget(
       transport: manager,
       profile: LegacyDualMotorBleDeviceProfile(),
+      logicalDeviceId: target.logicalDeviceId,
+      connectionSessionId: target.connectionSessionId,
     );
     arbitrator.activateSessionOutput();
     outputPort = DeviceSessionSignalOutputPort(
-      target: const DeviceSignalControlTarget(
-        logicalDeviceId: 'test-logical-device',
-        connectionSessionId: 1,
+      target: DeviceSignalControlTarget(
+        logicalDeviceId: target.logicalDeviceId,
+        connectionSessionId: target.connectionSessionId,
       ),
       arbitrator: arbitrator,
     );
@@ -203,13 +248,17 @@ class _OutputHarness {
   }
 
   static Future<_OutputHarness> create({
+    BleDeviceOutputTarget target = _testTarget,
     WaveformPlaybackRegistry? playbackRegistry,
   }) async {
-    final harness = _OutputHarness._(playbackRegistry: playbackRegistry);
+    final harness = _OutputHarness._(
+      target: target,
+      playbackRegistry: playbackRegistry,
+    );
     final acquired = await harness.arbitrator.acquire(
       const BleOutputOwner('preset'),
       exclusive: false,
-      target: _testTarget,
+      target: target,
     );
     harness.outputPort.bindLease(
       DeviceSessionSignalOutputPort.presetProducer,
@@ -222,6 +271,7 @@ class _OutputHarness {
   late final BleSignalArbitrator arbitrator;
   late final DeviceSessionSignalOutputPort outputPort;
   late final WaveformPlayerService player;
+  final BleDeviceOutputTarget target;
 
   List<String> get payloads => manager.payloads;
 
@@ -235,6 +285,11 @@ class _OutputHarness {
 const _testTarget = BleDeviceOutputTarget(
   logicalDeviceId: 'test-logical-device',
   connectionSessionId: 1,
+);
+
+const _replacementTarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'replacement-logical-device',
+  connectionSessionId: 2,
 );
 
 class _RecordingBleConnectionManager extends BleConnectionManager {

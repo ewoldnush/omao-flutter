@@ -73,6 +73,8 @@
 | `device.output.handle.rejects-invalid-target` | 输出 handle 拒绝空逻辑设备 ID 或非正连接代次，不允许构造不可校验的授权。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.submission.preserves-typed-rejection` | 输出端口的拒绝结果保留类型化状态和原因，不退化为裸布尔值或异常文本。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.submission.rejects-accepted-as-failure` | 拒绝结果不能伪装为 accepted；成功必须使用独立的 accepted 结果。 | 同上 | 无 | ✅ | 同上 |
+| `device.session-output.rejects-unbound-and-stale-handle` | 未绑定 lease 的 handle 必须被拒绝；逻辑设备或连接代次不匹配的 handle 必须标为 stale，不得提交输出。 | Application + fake BLE transport | 无 | ✅ | 同上 |
+| `device.session-output.submits-only-bound-exact-session` | 已绑定的 handle 只能通过其精确 session 输出；lease 释放并解绑后，旧 handle 不能继续提交。 | Application + recording BLE transport | 无 | ✅ | 同上 |
 
 ### 2.4 设备绑定与升级
 

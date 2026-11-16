@@ -541,6 +541,7 @@
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.output.target-switch.stops-previous-intensities` | 当前控制目标由 ONE 切至 MIO 时，ONE 的实际输出必须停止、强度归零，但已选 ONE 波形仍保留为其独立内存选择。 | Provider/Service + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.waveform-player.rebinds-to-exact-session-port` | 全局波形播放器重绑到新 Device session 输出端口后，旧 session 最多收到切换时的一次空闲帧，后续波形输出只能写入新 session。 | Service + recording BLE transport | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
 | `controller.mio-state.select.preserves-one-state` | MIO 选择预设和强度后切换至 ONE，MIO 强度归零而同 session 预设可恢复展示；选择 ONE 波形不得覆盖 MIO 选择。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.session-change.resets-local-state` | 同一 MIO logical device 进入新 connection session 时，旧预设与强度不得复用，新状态回到安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.session-guard.rejects-late-writes-and-clears` | 页面或异步回调携带旧 MIO target/session 时，preset、强度和清理操作均被拒绝；当前 session 清理可以成功。 | Provider + runtime connection fake | ✅ | 同上 |
