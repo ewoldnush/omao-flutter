@@ -310,6 +310,13 @@ void main() {
       expect(
         SelectedDeviceContext(
           target: currentTarget,
+          context: const AsyncLoading<DeviceContext>(),
+        ).isOutputAvailable,
+        isTrue,
+      );
+      expect(
+        SelectedDeviceContext(
+          target: currentTarget,
           context: AsyncData(previousContext),
         ).isOutputAvailable,
         isFalse,
