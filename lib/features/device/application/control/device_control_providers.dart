@@ -34,6 +34,7 @@ import 'device_control_domain.dart';
 import 'device_control_domain_lifecycle.dart';
 import 'device_output_participant_registry.dart';
 import 'device_resonance_signal_output_provider.dart';
+import 'device_story_output_access.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
 
@@ -118,6 +119,18 @@ final deviceOutputParticipantRegistryProvider =
       ref.onDispose(registry.dispose);
       return registry;
     });
+
+/// Story's target-scoped Device output port. Story must not inspect a control
+/// domain or resolve a BLE arbitrator by itself.
+final deviceStoryOutputAccessProvider = Provider<DeviceStoryOutputAccess>((
+  ref,
+) {
+  return DeviceStoryOutputAccess(
+    controlRegistry: ref.watch(deviceSignalControlRegistryProvider),
+    fallbackArbitrator: ref.watch(bleSignalArbitratorProvider),
+    fallbackLeaseBinding: ref.watch(storyOutputLeaseBindingProvider),
+  );
+});
 
 /// App-session owner of domains created from Registry-confirmed Router targets.
 ///

@@ -1,0 +1,17 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('story.output-access.avoids-domain-lookup', () {
+    final source =
+        File(
+          'lib/features/story/application/providers/story_providers.dart',
+        ).readAsStringSync();
+
+    expect(source, isNot(contains('.domainOf(')));
+    expect(source, isNot(contains('arbitratorForTarget')));
+    expect(source, isNot(contains('arbitratorForLease')));
+    expect(source, contains('deviceStoryOutputAccessProvider'));
+  });
+}

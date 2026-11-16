@@ -18,7 +18,6 @@ import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../device/application/control/device_control_providers.dart';
-import '../../../device/application/control/device_signal_control_registry.dart';
 import '../../../device/application/control/device_current_target_resolver.dart';
 import '../../../device/application/connection/device_connection_store.dart';
 import '../services/story_bridge_service.dart';
@@ -74,9 +73,7 @@ Future<List<StoryCheckpoint>> storyCheckpoints(
 StoryBridgeService storyBridgeService(Ref ref) {
   final unityBridge = ref.watch(unityBridgeProvider);
   final storyRepository = ref.watch(storyRepositoryProvider);
-  final signalArbitrator = ref.watch(bleSignalArbitratorProvider);
-  final fallbackOutputLeaseBinding = ref.read(storyOutputLeaseBindingProvider);
-  final controlRegistry = ref.watch(deviceSignalControlRegistryProvider);
+  final storyOutput = ref.watch(deviceStoryOutputAccessProvider);
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
   // StoryBridgeService 会跨越 Unity 切换与认证/设备校验等异步边界存活。
@@ -93,26 +90,9 @@ StoryBridgeService storyBridgeService(Ref ref) {
     ref.read(deviceCurrentTargetProvider),
   );
 
-  BleSignalArbitrator arbitratorForTarget(DeviceSignalControlTarget? target) =>
-      target == null
-          ? signalArbitrator
-          : controlRegistry.domainOf(target)?.arbitrator ?? signalArbitrator;
-
-  BleSignalArbitrator arbitratorForLease(BleOutputLease lease) =>
-      arbitratorForTarget(
-        DeviceSignalControlTarget(
-          logicalDeviceId: lease.logicalDeviceId,
-          connectionSessionId: lease.connectionSessionId,
-        ),
-      );
-
   void syncSelectedStoryBinding() {
     final target = selectedControlTarget;
-    final next =
-        target == null
-            ? fallbackOutputLeaseBinding
-            : controlRegistry.domainOf(target)?.storyLeaseBinding ??
-                fallbackOutputLeaseBinding;
+    final next = storyOutput.leaseBindingFor(target);
     if (identical(attachedOutputLeaseBinding, next)) return;
     final previous = attachedOutputLeaseBinding;
     if (previous != null) previous.detach(bindOutputLease);
@@ -240,15 +220,11 @@ StoryBridgeService storyBridgeService(Ref ref) {
     },
     initUnityEngine: nativeBridge.initUnityEngine,
     storyRepository: storyRepository,
-    signalArbitrator: signalArbitrator,
+    signalArbitrator: ref.watch(bleSignalArbitratorProvider),
     prepareStoryOutput: () {
-      arbitratorForTarget(selectedControlTarget).prepareForStorySession();
+      storyOutput.prepare(selectedControlTarget);
     },
-    submitStoryOutput: (lease, signal) {
-      arbitratorForLease(
-        lease,
-      ).submit(lease, signal, logicalDeviceId: lease.logicalDeviceId);
-    },
+    submitStoryOutput: storyOutput.submit,
     pauseResonancePlayback: () async {
       if (!playerStateNotifier.isPlaying) return;
       await playerStateNotifier.pause();
@@ -274,13 +250,17 @@ StoryBridgeService storyBridgeService(Ref ref) {
     selectedControlTarget = resolveDeviceSignalControlTarget(next);
     syncSelectedStoryBinding();
   });
-  final domainSubscription = controlRegistry.domainRegistered.listen((domain) {
-    final selected = selectedControlTarget;
-    if (selected?.logicalDeviceId == domain.target.logicalDeviceId &&
-        selected?.connectionSessionId == domain.target.connectionSessionId) {
-      syncSelectedStoryBinding();
-    }
-  });
+  final domainSubscription = ref
+      .read(deviceSignalControlRegistryProvider)
+      .domainRegistered
+      .listen((domain) {
+        final selected = selectedControlTarget;
+        if (selected?.logicalDeviceId == domain.target.logicalDeviceId &&
+            selected?.connectionSessionId ==
+                domain.target.connectionSessionId) {
+          syncSelectedStoryBinding();
+        }
+      });
 
   Future<void> syncBluetoothState(DeviceConnectionViewState? device) {
     final connected = device != null;

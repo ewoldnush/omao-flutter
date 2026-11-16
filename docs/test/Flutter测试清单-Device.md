@@ -37,6 +37,9 @@
 | `device.output-participant.grants-only-owning-source` | 输出授权仅通知当前模式所属的 participant source，不误唤醒其他 Feature producer。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.lifecycle-attaches-and-revokes-session` | Device target 生命周期 ready/disconnected 必须驱动 participant attach 与 revoke/detach，且不暴露 BLE lease。 | Application + lifecycle fake | 无 | ✅ | 同上 |
 | `device.output-participant.lifecycle-grants-owning-source` | 真实 Device 控制模式授权必须通知精确 target/session 的所属 participant source，不授权其他 producer。 | Application + lifecycle/Router fake | 无 | ✅ | 同上 |
+| `device.story-output.binding-selects-exact-session` | Story 输出端口按精确逻辑设备与连接代次选择 binding；替换 session 不可复用旧 binding，未指定 target 才使用兼容 fallback。 | Application + Router fake | 无 | ✅ | `test/features/device/application/device_story_output_access_test.dart` |
+| `device.story-output.submits-to-exact-session` | Story lease 提交信号时只能写入该 lease 的精确连接 session，不能回退到全局输出端。 | Application + recording BLE transport | 无 | ✅ | 同上 |
+| `device.story-output.stale-session-does-not-fallback` | 旧连接 session 被移除后，携带其 lease 的迟到 Story 信号不得写回旧 transport，也不得回退到兼容全局输出端。 | Application + recording BLE transport | 无 | ✅ | 同上 |
 | `device.configuration-scope.products.have-distinct-stable-codes` | ONE 与 MIO 使用不同的稳定配置作用域编码；未知编码不能被解析为已知作用域。 | Domain | 无 | ✅ | `test/features/device/domain/models/configuration_scope_test.dart` |
 
 ### 2.2 设备上下文与连接投影
