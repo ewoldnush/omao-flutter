@@ -31,7 +31,7 @@ import 'package:omao_app/features/resonance/application/providers/resonance_prov
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_domain.dart';
-import 'package:omao_app/features/device/application/control/device_resonance_control.dart';
+import 'package:omao_app/features/resonance/application/control/resonance_device_control.dart';
 import 'package:omao_app/features/device/application/control/device_resonance_signal_output.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';

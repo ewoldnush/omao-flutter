@@ -2,8 +2,8 @@ import 'dart:async';
 
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/ble_device_output_router.dart';
-import '../../../resonance/domain/models/player_state.dart';
 import 'device_control_domain.dart';
+import 'device_output_mode.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
 

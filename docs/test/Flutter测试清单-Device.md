@@ -27,6 +27,16 @@
 | `device.resonance-output.unbound.rejects-submission` | 共鸣业务输出端口尚未由 Device 绑定当前 target 的 lease 时，非零信号与空闲信号都必须拒绝，不得发送 BLE 数据。 | 输出契约 + fake BLE | 无 | ✅ | `test/features/device/application/device_resonance_signal_output_test.dart` |
 | `device.resonance-output.revoked-lease.rejects-submission` | Device 撤销当前 target 的 lease 后，先前端口不得继续发送非零或空闲信号；已发送的旧帧不产生后续写入。 | 输出契约 + fake BLE | 无 | ✅ | 同上 |
 | `device.resonance-control.unavailable-target.rejects-commands` | Resonance 面向 Device 的控制门面在当前 target 不可用时拒绝模式和双通道强度命令，不改变共鸣状态、不创建 lease，也不发送输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `device.control-contracts.avoid-resonance-domain-model` | Device 仲裁、控制意图、协调器与 session registry 使用 Device 控制契约，不能重新导入 Resonance domain 的模式模型。 | 静态依赖契约 | 无 | ✅ | `test/features/device/application/device_control_contract_dependency_test.dart` |
+| `device.output-participant.attaches-exact-session` | Feature 注册的输出 participant 仅为精确 `logicalDeviceId + connectionSessionId` 创建一次，不能由 UI 选择或其他 session 复用。 | Application | 无 | ✅ | `test/features/device/application/device_output_participant_registry_test.dart` |
+| `device.output-participant.late-factory-attaches-active-targets` | Feature 在 Device target 已 ready 后注册 factory 时，必须只补挂当前活跃 target。 | Application | 无 | ✅ | 同上 |
+| `device.output-participant.duplicate-factory.rejects` | 同一 source 不能注册两个 Feature factory，防止一个模式将授权分派给不确定 producer。 | Application | 无 | ✅ | 同上 |
+| `device.output-participant.invalid-target.rejects` | 空逻辑设备 ID 或无效 session 的 target 不得创建 participant。 | Application | 无 | ✅ | 同上 |
+| `device.output-participant.unregister-disposes-attached` | Feature 注销 factory 时必须释放已 attach participant，后续控制不能继续访问该 source。 | Application | 无 | ✅ | 同上 |
+| `device.output-participant.revokes-and-disposes-exact-session` | 旧 session detach 时仅撤销、停止、清理并释放它自己的 participant，替换 session 保持完整。 | Application | 无 | ✅ | 同上 |
+| `device.output-participant.grants-only-owning-source` | 输出授权仅通知当前模式所属的 participant source，不误唤醒其他 Feature producer。 | Application | 无 | ✅ | 同上 |
+| `device.output-participant.lifecycle-attaches-and-revokes-session` | Device target 生命周期 ready/disconnected 必须驱动 participant attach 与 revoke/detach，且不暴露 BLE lease。 | Application + lifecycle fake | 无 | ✅ | 同上 |
+| `device.output-participant.lifecycle-grants-owning-source` | 真实 Device 控制模式授权必须通知精确 target/session 的所属 participant source，不授权其他 producer。 | Application + lifecycle/Router fake | 无 | ✅ | 同上 |
 | `device.configuration-scope.products.have-distinct-stable-codes` | ONE 与 MIO 使用不同的稳定配置作用域编码；未知编码不能被解析为已知作用域。 | Domain | 无 | ✅ | `test/features/device/domain/models/configuration_scope_test.dart` |
 
 ### 2.2 设备上下文与连接投影

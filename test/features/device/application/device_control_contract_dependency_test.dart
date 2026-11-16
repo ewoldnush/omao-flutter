@@ -1,0 +1,24 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('device.control-contracts.avoid-resonance-domain-model', () {
+    const sourceFiles = [
+      'lib/features/device/application/control/device_output_mode.dart',
+      'lib/features/device/application/control/signal_arbitration_policy.dart',
+      'lib/features/device/application/control/signal_control_coordinator.dart',
+      'lib/features/device/application/control/device_signal_control_registry.dart',
+    ];
+
+    for (final sourceFile in sourceFiles) {
+      final source = File(sourceFile).readAsStringSync();
+      expect(
+        source.contains('features/resonance/domain'),
+        isFalse,
+        reason:
+            '$sourceFile must use Device control contracts rather than a Resonance domain model.',
+      );
+    }
+  });
+}

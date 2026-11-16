@@ -1,14 +1,12 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../device/application/control/device_output_mode.dart';
 import 'audio_entry.dart';
 
-part 'player_state.freezed.dart';
+export '../../../device/application/control/device_output_mode.dart'
+    show SignalMode;
 
-/// The effective Bluetooth control owner.
-///
-/// `story` is an exclusive overlay while Unity's story surface is active; it
-/// is intentionally not a directly user-selectable mode.
-enum SignalMode { off, resonance, preset, story }
+part 'player_state.freezed.dart';
 
 @freezed
 class PlayerState with _$PlayerState {

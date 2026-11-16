@@ -32,6 +32,7 @@ import 'device_signal_control_registry.dart';
 import 'device_current_target_resolver.dart';
 import 'device_control_domain.dart';
 import 'device_control_domain_lifecycle.dart';
+import 'device_output_participant_registry.dart';
 import 'device_resonance_signal_output_provider.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
@@ -109,6 +110,15 @@ final deviceSignalControlRegistryProvider =
       return registry;
     });
 
+/// Feature producers register target-scoped output participants here. Device
+/// owns their attach/revoke/detach lifecycle but does not construct them.
+final deviceOutputParticipantRegistryProvider =
+    Provider<DeviceOutputParticipantRegistry>((ref) {
+      final registry = DeviceOutputParticipantRegistry();
+      ref.onDispose(registry.dispose);
+      return registry;
+    });
+
 /// App-session owner of domains created from Registry-confirmed Router targets.
 ///
 /// It has no UI selection policy: every ready target receives an independent
@@ -118,6 +128,9 @@ final deviceControlDomainLifecycleProvider = Provider<
 >((ref) {
   final connectionRegistry = ref.watch(bleConnectionRegistryProvider);
   final controlRegistry = ref.watch(deviceSignalControlRegistryProvider);
+  final participantRegistry = ref.watch(
+    deviceOutputParticipantRegistryProvider,
+  );
   final router = ref.watch(bleDeviceOutputRouterProvider);
   final playbackRegistry = ref.watch(waveformPlaybackRegistryProvider);
   final sessionLifecycle = ref.watch(sessionLifecycleProvider);
@@ -125,6 +138,7 @@ final deviceControlDomainLifecycleProvider = Provider<
     targetLifecycle: connectionRegistry.outputTargetLifecycle,
     readyTargetsSnapshot: () => connectionRegistry.outputTargetsSnapshot,
     controlRegistry: controlRegistry,
+    participantRegistry: participantRegistry,
     createDomain:
         (target) => DeviceControlDomain(
           target: target,

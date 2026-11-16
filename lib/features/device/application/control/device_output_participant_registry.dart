@@ -1,0 +1,127 @@
+import 'device_signal_control_registry.dart';
+
+/// A Feature-owned producer category that may participate in a Device output
+/// hand-off. The category is deliberately a Device contract: it identifies
+/// arbitration ownership without importing any Feature model.
+enum DeviceOutputParticipantSource { preset, resonance, story }
+
+/// Feature-owned behavior attached to one exact Device connection session.
+///
+/// A participant never receives a BLE arbitrator or lease. Device retains
+/// that authority and informs the participant only about business lifecycle
+/// transitions. A Feature sends through its Device-owned output port.
+abstract interface class DeviceOutputParticipant {
+  void onOutputGranted();
+
+  void onOutputRevoked();
+
+  void stop();
+
+  void clearIntent();
+
+  void dispose();
+}
+
+typedef DeviceOutputParticipantFactory =
+    DeviceOutputParticipant Function(DeviceSignalControlTarget target);
+
+/// Registry for Feature producer factories and target-scoped participants.
+///
+/// Device lifecycle code attaches and detaches exact targets. Features may
+/// register once from their own application composition and never need to
+/// derive a target from UI selection or inspect a BLE connection.
+class DeviceOutputParticipantRegistry {
+  final Map<DeviceOutputParticipantSource, DeviceOutputParticipantFactory>
+  _factories = {};
+  final Map<String, Map<DeviceOutputParticipantSource, DeviceOutputParticipant>>
+  _participantsByTarget = {};
+  final Map<String, DeviceSignalControlTarget> _attachedTargets = {};
+
+  void registerFactory({
+    required DeviceOutputParticipantSource source,
+    required DeviceOutputParticipantFactory factory,
+  }) {
+    if (_factories.containsKey(source)) {
+      throw StateError(
+        'A $source Device output participant is already registered.',
+      );
+    }
+    _factories[source] = factory;
+    for (final target in _attachedTargets.values) {
+      _attachParticipant(target, source, factory);
+    }
+  }
+
+  void unregisterFactory(DeviceOutputParticipantSource source) {
+    _factories.remove(source);
+    for (final participants in _participantsByTarget.values) {
+      participants.remove(source)?.dispose();
+    }
+  }
+
+  void attachTarget(DeviceSignalControlTarget target) {
+    if (!target.isValid) {
+      throw ArgumentError.value(target, 'target', 'Target must be valid.');
+    }
+    if (_attachedTargets.containsKey(target.key)) return;
+    _attachedTargets[target.key] = target;
+    for (final entry in _factories.entries) {
+      _attachParticipant(target, entry.key, entry.value);
+    }
+  }
+
+  void revokeTarget(DeviceSignalControlTarget target) {
+    for (final participant
+        in _participantsByTarget[target.key]?.values ??
+            const <DeviceOutputParticipant>[]) {
+      participant.onOutputRevoked();
+      participant.stop();
+      participant.clearIntent();
+    }
+  }
+
+  /// Publishes an already-arbitrated output grant to only the owning Feature
+  /// producer for this exact target/session.
+  void grantTarget(
+    DeviceSignalControlTarget target,
+    DeviceOutputParticipantSource source,
+  ) {
+    _participantsByTarget[target.key]?[source]?.onOutputGranted();
+  }
+
+  void detachTarget(DeviceSignalControlTarget target) {
+    revokeTarget(target);
+    final participants = _participantsByTarget.remove(target.key);
+    if (participants != null) {
+      for (final participant in participants.values) {
+        participant.dispose();
+      }
+    }
+    _attachedTargets.remove(target.key);
+  }
+
+  DeviceOutputParticipant? participantOf(
+    DeviceSignalControlTarget target,
+    DeviceOutputParticipantSource source,
+  ) => _participantsByTarget[target.key]?[source];
+
+  void dispose() {
+    for (final target in _attachedTargets.values.toList(growable: false)) {
+      detachTarget(target);
+    }
+    _factories.clear();
+  }
+
+  void _attachParticipant(
+    DeviceSignalControlTarget target,
+    DeviceOutputParticipantSource source,
+    DeviceOutputParticipantFactory factory,
+  ) {
+    final participants = _participantsByTarget.putIfAbsent(
+      target.key,
+      () => {},
+    );
+    if (participants.containsKey(source)) return;
+    participants[source] = factory(target);
+  }
+}
