@@ -350,6 +350,7 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.signal.pause-with-output-lease-writes-idle-and-resumes` | 共鸣音频暂停时，即使同步服务持有 output lease 也必须发送双零空闲帧；恢复播放后仍可沿同一 lease 继续按时间线发送非零信号 | Service + fake BLE | ✅ | 同上 |
 | `resonance.signal.paused-start-keeps-output-idle-until-resume` | 同步已暂停时即使强度为非零、异步时间线加载随后完成，也只能维持双零空闲帧；仅在音频恢复播放后才允许沿当前 lease 输出时间线信号。 | Service + fake BLE | ✅ | 同上 |
 | `signal.mode.paused-strength-keeps-resonance-output-idle-until-playback-resumes` | 已有音频条目且处于暂停状态时，用户调高共鸣强度不得触发时间线加载后的非零 BLE 输出；切回播放后才允许通过同一共鸣模式链路输出波形。 | Provider + 内存 Drift + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `story.control.return.restores-controller-output` | Story 独占控制释放后，用户重新开启 Controller 预设时，当前 Device session domain 必须重新授权并经其 output port 写出非零帧，而不是仅停留在 Flutter 状态或安全停止帧。 | Provider + Device domain + fake BLE transport | ✅ | 同上 |
 
 真实音频播放、系统媒体控制、系统选择器、视频转码为 ⏸️。
 

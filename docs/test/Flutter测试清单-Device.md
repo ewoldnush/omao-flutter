@@ -40,7 +40,7 @@
 | `device.current-target.reports-availability` | 当前目标以类型化结果区分未选择、设备消失、未知产品、同产品冲突、非 ready、不可输出、无效会话和可输出状态，调用方无需解释裸逻辑设备 ID。 | Domain + 连接投影 | 无 | ✅ | `test/features/device/application/connection/device_current_target_test.dart` |
 | `device.current-target.control-target.requires-availability` | 仅类型化结果为可用时才能转换成精确的逻辑设备和会话控制 target；未选择或不可输出时不得构造控制 target。 | 输出契约 / Domain | 无 | ✅ | 同上 |
 | `device.selected-context.projects-target-capability-and-scope` | 已选择设备统一投影类型化 target、精确会话、能力和配置作用域；未选择时不伪造 context，MIO 不暴露 swing 能力。 | Provider + Registry snapshot fake | 无 | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
-| `device.selected-context.session-change.requires-fresh-context` | 连接代次变更后，旧 context 即使暂时保留也不能继续标记为可输出；仅新会话 context 完成后恢复输出可用。 | 同上 | 无 | ✅ | 同上 |
+| `device.selected-context.session-change.requires-fresh-context` | 连接代次变更后，旧 context 即使暂时保留也不能继续标记为可输出；ready typed target 在 context 刷新中可持续输出，而新 context 必须与新会话精确匹配。 | 同上 | 无 | ✅ | 同上 |
 | `device.current-target.output-loss.revokes-control` | 当前目标由可用变不可用时，`SignalModeNotifier` 必须撤销其输出控制并关闭模式；恢复后当前 target 必须切换到新 session，旧 session 的控制 slot 必须移除且不能恢复输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.connection-store.blocks-conflicting-product-devices` | 同产品存在冲突连接时，产品入口与设备上下文均不授予能力和输出可用状态。 | 同上 | 无 | ✅ | 同上 |
 | `device.connection-store.preserves-other-product-on-reconnect` | 一台设备重连或会话变化时，不改写另一产品的选择与连接投影。 | 同上 | 无 | ✅ | 同上 |
@@ -57,6 +57,10 @@
 | `device.output.handle.rejects-invalid-target` | 输出 handle 拒绝空逻辑设备 ID 或非正连接代次，不允许构造不可校验的授权。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.submission.preserves-typed-rejection` | 输出端口的拒绝结果保留类型化状态和原因，不退化为裸布尔值或异常文本。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.submission.rejects-accepted-as-failure` | 拒绝结果不能伪装为 accepted；成功必须使用独立的 accepted 结果。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.port.submits-authorized-frame-and-stops` | 精确 target/session 的有效授权 handle 能提交非零逻辑帧并写出 payload；停止后写出空闲帧。 | 输出契约 + fake BLE transport | 无 | ✅ | `test/features/device/application/control/device_session_signal_output_port_test.dart` |
+| `device.output.port.rejects-missing-or-stale-handle` | 未绑定生产者的 handle 返回 `notAuthorized`，不同连接代次的 handle 返回 `staleHandle`，两者均不得写出 payload。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.port.revoked-lease-removes-producer-handle` | Device 撤销 producer lease 后不再发放 handle，已发放的 handle 也不能停止或继续输出。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.port.rejects-foreign-lease` | 其他逻辑设备或连接代次签发的 BLE lease 不能绑定到当前 Device session 的 producer。 | 同上 | 无 | ✅ | 同上 |
 
 ### 2.4 设备绑定与升级
 
