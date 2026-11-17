@@ -9,6 +9,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/connection/device_usage_context.dart';
 import '../../domain/models/usage_log.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
@@ -19,11 +20,13 @@ class WaveformUsageLogService {
     required ApiClient apiClient,
     BleConnectionManager? bleConnectionManager,
     DeviceConnectionStore? deviceConnectionStore,
+    DeviceUsageContext Function()? deviceUsageContext,
     SessionLifecycle? sessionLifecycle,
   }) : _repository = repository,
        _apiClient = apiClient,
        _bleConnectionManager = bleConnectionManager,
        _deviceConnectionStore = deviceConnectionStore,
+       _deviceUsageContext = deviceUsageContext,
        _sessionLifecycle = sessionLifecycle;
 
   static final DateFormat _timestampFormatter = DateFormat(
@@ -36,6 +39,7 @@ class WaveformUsageLogService {
   /// Kept only for legacy unit-test migration. Production injects Store.
   final BleConnectionManager? _bleConnectionManager;
   final DeviceConnectionStore? _deviceConnectionStore;
+  final DeviceUsageContext Function()? _deviceUsageContext;
   final SessionLifecycle? _sessionLifecycle;
 
   Future<void> _operationChain = Future<void>.value();
@@ -279,15 +283,23 @@ class WaveformUsageLogService {
     // Production records usage for the explicit current control target.
     // Never select the first ready Registry entry or latest persisted binding:
     // both are ambiguous when more than one product is connected.
+    final usageContext = _deviceUsageContext?.call();
     BleManagedConnection? connection =
-        _deviceConnectionStore?.selectedDevice?.managedConnection;
+        usageContext == null
+            ? _deviceConnectionStore?.selectedDevice?.managedConnection
+            : null;
     final connectedDevice = _bleConnectionManager?.connectedDevice;
-    final binding = connection == null
-        ? null
-        : await _repository.getDeviceBinding(connection.logicalDeviceId);
+    final logicalDeviceId =
+        usageContext?.logicalDeviceId ?? connection?.logicalDeviceId;
+    final binding =
+        logicalDeviceId == null
+            ? null
+            : await _repository.getDeviceBinding(logicalDeviceId);
     return _DeviceContext(
       deviceModel:
-          connection?.displayName.trim().isNotEmpty == true
+          usageContext?.displayName?.trim().isNotEmpty == true
+              ? usageContext?.displayName
+              : connection?.displayName.trim().isNotEmpty == true
               ? connection?.displayName
               : connectedDevice?.name.trim().isNotEmpty == true
               ? connectedDevice?.name

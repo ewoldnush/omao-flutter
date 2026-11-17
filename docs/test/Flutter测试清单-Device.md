@@ -24,10 +24,9 @@
 | `device.connection-facts.exposes-typed-current-and-ready-devices` | Device 公开连接事实按稳定逻辑 ID 返回可输出设备；未选择时返回类型化不可用原因，显式选择后才公开当前输出设备与可控 target。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
 | `device.control.current-target.rejects-unavailable` | 控制命令入口在没有可用当前 target 时不访问控制域，并返回包含类型化不可用原因的拒绝结果。 | Application / Domain | 无 | ✅ | 同上 |
 | `device.control.current-target.routes-available-target` | 控制命令入口对可用目标必须原样转交该逻辑设备 ID 与连接代次及控制意图，不能退化为全局或首个连接 target。 | Application / Domain fake | 无 | ✅ | 同上 |
-| `device.resonance-output.unbound.rejects-submission` | 共鸣业务输出端口尚未由 Device 绑定当前 target 的 lease 时，非零信号与空闲信号都必须拒绝，不得发送 BLE 数据。 | 输出契约 + fake BLE | 无 | ✅ | `test/features/device/application/device_resonance_signal_output_test.dart` |
-| `device.resonance-output.revoked-lease.rejects-submission` | Device 撤销当前 target 的 lease 后，先前端口不得继续发送非零或空闲信号；已发送的旧帧不产生后续写入。 | 输出契约 + fake BLE | 无 | ✅ | 同上 |
 | `device.resonance-control.unavailable-target.rejects-commands` | Resonance 面向 Device 的控制门面在当前 target 不可用时拒绝模式和双通道强度命令，不改变共鸣状态、不创建 lease，也不发送输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.control-contracts.avoid-resonance-domain-model` | Device 仲裁、控制意图、协调器与 session registry 使用 Device 控制契约，不能重新导入 Resonance domain 的模式模型。 | 静态依赖契约 | 无 | ✅ | `test/features/device/application/device_control_contract_dependency_test.dart` |
+| `device.control-providers.avoid-resonance-feature-dependency` | Device 控制 Provider 只能暴露中立意图和 participant 生命周期，不能读取 Resonance 的播放、强度、时间线或同步实现。 | 静态依赖契约 | 无 | ✅ | 同上 |
 | `device.output-participant.attaches-exact-session` | Feature 注册的输出 participant 仅为精确 `logicalDeviceId + connectionSessionId` 创建一次，不能由 UI 选择或其他 session 复用。 | Application | 无 | ✅ | `test/features/device/application/device_output_participant_registry_test.dart` |
 | `device.output-participant.late-factory-attaches-active-targets` | Feature 在 Device target 已 ready 后注册 factory 时，必须只补挂当前活跃 target。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.duplicate-factory.rejects` | 同一 source 不能注册两个 Feature factory，防止一个模式将授权分派给不确定 producer。 | Application | 无 | ✅ | 同上 |
@@ -37,6 +36,7 @@
 | `device.output-participant.grants-only-owning-source` | 输出授权仅通知当前模式所属的 participant source，不误唤醒其他 Feature producer。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.lifecycle-attaches-and-revokes-session` | Device target 生命周期 ready/disconnected 必须驱动 participant attach 与 revoke/detach，且不暴露 BLE lease。 | Application + lifecycle fake | 无 | ✅ | 同上 |
 | `device.output-participant.lifecycle-grants-owning-source` | 真实 Device 控制模式授权必须通知精确 target/session 的所属 participant source，不授权其他 producer。 | Application + lifecycle/Router fake | 无 | ✅ | 同上 |
+| `device.output-participant.context-provides-exact-port` | Factory 接收的 context 必须同时携带精确 target/session 与其 Device 输出端口，Feature 无需回查 domain 或当前选择。 | Application | 无 | ✅ | 同上 |
 | `device.story-output.binding-selects-exact-session` | Story 输出端口按精确逻辑设备与连接代次选择 binding；替换 session 不可复用旧 binding，未指定 target 才使用兼容 fallback。 | Application + Router fake | 无 | ✅ | `test/features/device/application/device_story_output_access_test.dart` |
 | `device.story-output.submits-to-exact-session` | Story lease 提交信号时只能写入该 lease 的精确连接 session，不能回退到全局输出端。 | Application + recording BLE transport | 无 | ✅ | 同上 |
 | `device.story-output.stale-session-does-not-fallback` | 旧连接 session 被移除后，携带其 lease 的迟到 Story 信号不得写回旧 transport，也不得回退到兼容全局输出端。 | Application + recording BLE transport | 无 | ✅ | 同上 |

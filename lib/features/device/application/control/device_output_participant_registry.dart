@@ -23,8 +23,23 @@ abstract interface class DeviceOutputParticipant {
   void dispose();
 }
 
+/// Immutable Device-owned context for one Feature producer instance.
+///
+/// The context is created only after Device has confirmed the exact target
+/// session and installed its output port. A Feature must use [outputPort]
+/// directly instead of resolving a current target or looking up a domain.
+class DeviceOutputParticipantContext {
+  const DeviceOutputParticipantContext({
+    required this.target,
+    required this.outputPort,
+  });
+
+  final DeviceSignalControlTarget target;
+  final DeviceSignalOutputPort outputPort;
+}
+
 typedef DeviceOutputParticipantFactory =
-    DeviceOutputParticipant Function(DeviceSignalControlTarget target);
+    DeviceOutputParticipant Function(DeviceOutputParticipantContext context);
 
 /// Registry for Feature producer factories and target-scoped participants.
 ///
@@ -63,14 +78,14 @@ class DeviceOutputParticipantRegistry {
 
   void attachTarget(
     DeviceSignalControlTarget target, {
-    DeviceSignalOutputPort? outputPort,
+    required DeviceSignalOutputPort outputPort,
   }) {
     if (!target.isValid) {
       throw ArgumentError.value(target, 'target', 'Target must be valid.');
     }
     if (_attachedTargets.containsKey(target.key)) return;
     _attachedTargets[target.key] = target;
-    if (outputPort != null) _outputPortsByTarget[target.key] = outputPort;
+    _outputPortsByTarget[target.key] = outputPort;
     for (final entry in _factories.entries) {
       _attachParticipant(target, entry.key, entry.value);
     }
@@ -134,6 +149,12 @@ class DeviceOutputParticipantRegistry {
       () => {},
     );
     if (participants.containsKey(source)) return;
-    participants[source] = factory(target);
+    final outputPort = _outputPortsByTarget[target.key];
+    if (outputPort == null) {
+      throw StateError('No Device output port is attached for ${target.key}.');
+    }
+    participants[source] = factory(
+      DeviceOutputParticipantContext(target: target, outputPort: outputPort),
+    );
   }
 }

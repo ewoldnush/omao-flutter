@@ -25,7 +25,7 @@ abstract interface class DevicePresetSignalOutput
     implements DeviceFeatureSignalOutput {}
 
 /// Resonance producer output contract.
-abstract interface class DeviceResonanceFrameOutput
+abstract interface class DeviceResonanceSignalOutput
     implements DeviceFeatureSignalOutput {}
 
 /// Story producer output contract.

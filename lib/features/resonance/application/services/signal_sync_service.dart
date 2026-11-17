@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../../../core/devices/models/device_channel.dart';
 import '../../../../core/logging/app_logger.dart';
-import '../../../device/application/control/device_resonance_signal_output.dart';
+import '../../../device/application/control/device_feature_signal_output.dart';
+import '../../../device/application/control/device_signal_output_port.dart';
 import '../../../controller/domain/services/waveform_strength_policy.dart';
 import '../../domain/models/signal_timeline.dart';
 
@@ -122,11 +124,20 @@ class SignalSyncService {
 
     if (swing == 0 && vibration == 0) return;
 
-    _output.submit(DeviceResonanceSignal(swing: swing, vibration: vibration));
+    unawaited(
+      _output.submit(
+        DeviceSignalFrame(
+          levels: {
+            WaveformChannel.swing: swing,
+            WaveformChannel.vibration: vibration,
+          },
+        ),
+      ),
+    );
   }
 
   void _submitIdleOutput() {
-    _output.submitIdle();
+    unawaited(_output.submitIdle());
   }
 
   int _applyIntensity({required int rawValue, required int intensityPercent}) {

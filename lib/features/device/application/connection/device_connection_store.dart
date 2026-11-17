@@ -336,6 +336,7 @@ class DeviceConnectionFacts implements DeviceConnectionCatalog {
 
   /// The selected ready output device only. There is intentionally no
   /// first-ready fallback for control actions.
+  @override
   DeviceConnectionViewState? get currentOutputDevice =>
       currentTarget.isAvailable ? selectedDevice : null;
 }
@@ -353,6 +354,8 @@ abstract interface class DeviceConnectionCatalog {
   List<DeviceConnectionViewState> get devices;
 
   List<DeviceConnectionViewState> get readyOutputDevices;
+
+  DeviceConnectionViewState? get currentOutputDevice;
 
   DeviceConnectionViewState? deviceOf(String logicalDeviceId);
 }

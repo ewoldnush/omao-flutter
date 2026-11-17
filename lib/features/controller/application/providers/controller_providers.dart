@@ -38,7 +38,7 @@ import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/services/official_catalog_authority_resolver.dart';
 import '../../domain/services/official_catalog_snapshot_validator.dart';
 import '../../domain/services/favorite_slot_preset_resolver.dart';
-import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/connection/device_usage_context.dart';
 import '../../../device/application/connection/selected_device_context_provider.dart';
 part 'controller_providers.g.dart';
 
@@ -100,7 +100,7 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
   return WaveformUsageLogService(
     repository: ref.watch(controllerRepositoryProvider),
     apiClient: ref.watch(apiClientProvider),
-    deviceConnectionStore: ref.watch(deviceConnectionStoreProvider.notifier),
+    deviceUsageContext: () => ref.read(deviceUsageContextProvider),
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
   );
 });

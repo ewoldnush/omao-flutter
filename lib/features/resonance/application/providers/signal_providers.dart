@@ -1,21 +1,31 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../../core/logging/app_logger.dart';
+import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/session/session_task_registry.dart';
+import '../../../../core/storage/file_manager.dart';
 import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/control/device_output_participant_registry.dart';
 import '../../../device/application/control/device_control_providers.dart'
     show
         deviceOutputParticipantRegistryProvider,
-        deviceSignalControlRegistryProvider;
-import '../../../device/application/control/device_current_target_resolver.dart';
-import '../../../device/application/control/device_resonance_signal_output.dart';
+        deviceResonanceIntensityIntentProvider,
+        signalModeNotifierProvider;
+import '../../../device/application/control/device_feature_signal_output.dart';
+import '../../../device/application/control/device_output_mode.dart';
 import '../../../device/application/control/device_session_signal_output_port.dart';
+import '../../../device/application/control/device_signal_control_registry.dart';
 import '../../../device/application/control/device_signal_output_port.dart';
-import '../../../../core/devices/models/device_channel.dart';
+import '../../domain/models/signal_timeline.dart';
 import '../services/signal_sync_service.dart';
+import 'audio_analysis_providers.dart';
 import 'player_providers.dart';
+import 'resonance_providers.dart';
 
 part 'signal_providers.g.dart';
 
@@ -27,10 +37,33 @@ final signalAnalysisStatusProvider = StateProvider<SignalAnalysisStatus>(
   (ref) => SignalAnalysisStatus.idle,
 );
 
+/// Resonance-owned bridge between Device mode intent and playback lifecycle.
+/// Device never reads this provider; UI composition activates it together with
+/// [DeviceResonanceControl].
+final resonanceOutputLifecycleProvider = Provider<void>((ref) {
+  final service = ref.read(signalSyncServiceProvider);
+  ref.listen<SignalMode>(signalModeNotifierProvider, (_, mode) {
+    if (mode != SignalMode.resonance) service.stop();
+  });
+  ref.listen(deviceResonanceIntensityIntentProvider, (_, intent) {
+    ref.read(resonanceIntensityNotifierProvider.notifier)
+      ..setSwingIntensity(intent.swing)
+      ..setVibrationIntensity(intent.vibration);
+  });
+  ref.listen(playerStateNotifierProvider, (previous, next) {
+    if (ref.read(signalModeNotifierProvider) != SignalMode.resonance) return;
+    if (next.isPlaying) {
+      service.resume();
+    } else {
+      service.pause();
+    }
+  });
+});
+
 @Riverpod(keepAlive: true)
 SignalSyncService signalSyncService(Ref ref) {
   final audioPlayer = ref.read(audioPlayerServiceProvider);
-  final output = _SelectedResonanceOutput(ref);
+  final output = _ResonanceOutputRouter();
   final service = SignalSyncService(
     output: output,
     getPosition: () => audioPlayer.player.position,
@@ -38,8 +71,111 @@ SignalSyncService signalSyncService(Ref ref) {
   final participants = ref.read(deviceOutputParticipantRegistryProvider);
   participants.registerFactory(
     source: DeviceOutputParticipantSource.resonance,
-    factory: (_) => _ResonanceOutputParticipant(service),
+    factory:
+        (context) => _ResonanceOutputParticipant(
+          service: service,
+          output: output,
+          context: context,
+        ),
   );
+  Future<void> startForCurrentEntry(int entryId) async {
+    final lease = ref.read(sessionLifecycleProvider).activeLease;
+    if (lease == null ||
+        ref.read(signalModeNotifierProvider) != SignalMode.resonance) {
+      return;
+    }
+    final registration = ref
+        .read(sessionTaskRegistryProvider)
+        .register(lease, label: 'resonance-signal-sync');
+    final repository = ref.read(resonanceRepositoryProvider);
+    bool canCommit() =>
+        lease.isCurrent &&
+        ref.read(signalModeNotifierProvider) == SignalMode.resonance;
+
+    try {
+      var path = await repository.getSignalFilePathForEntry(entryId);
+      if (!canCommit()) return;
+
+      // Analysis belongs to Resonance because its generated timeline is a
+      // Resonance asset, not a Device concern.
+      if (path == null) {
+        final entry = await repository.getEntry(entryId);
+        if (!canCommit() || entry == null) return;
+        ref.read(signalAnalysisStatusProvider.notifier).state =
+            SignalAnalysisStatus.analyzing;
+        try {
+          path = await ref
+              .read(audioAnalysisServiceProvider)
+              .analyzeAndSave(
+                audioFilePath: entry.filePath,
+                entryId: entryId,
+                importDir: ref.read(fileManagerProvider).getImportDirectory(),
+              );
+          if (!canCommit()) return;
+          await repository.insertSignalFile(entryId, path);
+          if (!canCommit()) return;
+        } catch (error) {
+          AppLogger().warning(
+            '[Signal] Analysis failed for entry $entryId: $error',
+          );
+          return;
+        } finally {
+          if (lease.isCurrent) {
+            ref.read(signalAnalysisStatusProvider.notifier).state =
+                SignalAnalysisStatus.idle;
+          }
+        }
+      }
+      final timeline = SignalTimeline.fromJson(
+        json.decode(await File(path).readAsString()) as Map<String, dynamic>,
+      );
+      final player = ref.read(playerStateNotifierProvider);
+      if (canCommit() &&
+          player.isPlaying &&
+          player.currentEntry?.id == entryId) {
+        service.start(timeline, isPlaybackActive: true);
+      }
+    } catch (_) {
+      // Missing or malformed optional signal files never break audio playback.
+    } finally {
+      registration.complete();
+    }
+  }
+
+  ref.listen<SignalMode>(signalModeNotifierProvider, (previous, next) {
+    if (next != SignalMode.resonance) {
+      service.stop();
+      return;
+    }
+    final player = ref.read(playerStateNotifierProvider);
+    if (player.isPlaying && player.currentEntry != null) {
+      unawaited(startForCurrentEntry(player.currentEntry!.id));
+    }
+  });
+  ref.listen(playerStateNotifierProvider, (previous, next) {
+    if (ref.read(signalModeNotifierProvider) != SignalMode.resonance) return;
+    if (!next.isPlaying) {
+      service.pause();
+    } else if (next.currentEntry != null) {
+      if (previous?.currentEntry?.id == next.currentEntry?.id &&
+          service.hasTimeline) {
+        service.resume();
+      } else {
+        unawaited(startForCurrentEntry(next.currentEntry!.id));
+      }
+    }
+  });
+  ref.listen(resonanceIntensityNotifierProvider, (_, intensity) {
+    service.setIntensity(
+      swingPercent: intensity.swing,
+      vibrationPercent: intensity.vibration,
+    );
+  });
+  ref.listen(deviceResonanceIntensityIntentProvider, (_, intent) {
+    ref.read(resonanceIntensityNotifierProvider.notifier)
+      ..setSwingIntensity(intent.swing)
+      ..setVibrationIntensity(intent.vibration);
+  });
   ref.onDispose(() {
     // A ProviderContainer disposes its elements in an implementation-defined
     // order. Do not resolve another provider while this output is shutting
@@ -53,68 +189,116 @@ SignalSyncService signalSyncService(Ref ref) {
 }
 
 class _ResonanceOutputParticipant implements DeviceOutputParticipant {
-  _ResonanceOutputParticipant(this._service);
+  _ResonanceOutputParticipant({
+    required SignalSyncService service,
+    required _ResonanceOutputRouter output,
+    required DeviceOutputParticipantContext context,
+  }) : _service = service,
+       _output = output,
+       _context = context {
+    _output.attach(_context);
+  }
 
   final SignalSyncService _service;
+  final _ResonanceOutputRouter _output;
+  final DeviceOutputParticipantContext _context;
 
   @override
-  void clearIntent() => _service.stop();
-
-  @override
-  void dispose() => _service.stop();
-
-  @override
-  void onOutputGranted() {}
-
-  @override
-  void onOutputRevoked() => _service.stop();
-
-  @override
-  void stop() => _service.stop();
-}
-
-class _SelectedResonanceOutput implements DeviceResonanceSignalOutput {
-  _SelectedResonanceOutput(this._ref);
-
-  final Ref _ref;
-  var _active = true;
-
-  void deactivate() => _active = false;
-
-  DeviceSignalOutputPort? get _port {
-    if (!_active) return null;
-    final target = resolveDeviceSignalControlTarget(
-      _ref.read(deviceCurrentTargetProvider),
-    );
-    return target == null
-        ? null
-        : _ref
-            .read(deviceSignalControlRegistryProvider)
-            .domainOf(target)
-            ?.outputPort;
+  void clearIntent() {
+    if (_output.isActiveFor(_context.target)) _service.stop();
   }
 
   @override
-  bool submit(DeviceResonanceSignal signal) => _submit(
-    DeviceSignalFrame(
-      levels: <WaveformChannel, int>{
-        WaveformChannel.swing: signal.swing,
-        WaveformChannel.vibration: signal.vibration,
-      },
-    ),
-  );
+  void dispose() {
+    if (_output.isActiveFor(_context.target)) _service.stop();
+    _output.detach(_context.target);
+  }
 
   @override
-  bool submitIdle() => _submit(DeviceSignalFrame(levels: const {}));
+  void onOutputGranted() => _output.activate(_context);
 
-  bool _submit(DeviceSignalFrame frame) {
+  @override
+  void onOutputRevoked() {
+    if (_output.isActiveFor(_context.target)) _service.stop();
+    _output.deactivateTarget(_context.target);
+  }
+
+  @override
+  void stop() {
+    if (_output.isActiveFor(_context.target)) _service.stop();
+  }
+}
+
+class _ResonanceOutputRouter implements DeviceResonanceSignalOutput {
+  _ResonanceOutputRouter();
+
+  var _active = true;
+  final Map<String, DeviceOutputParticipantContext> _contexts = {};
+  DeviceOutputParticipantContext? _activeContext;
+
+  @override
+  DeviceOutputProducerId get producer =>
+      DeviceSessionSignalOutputPort.resonanceProducer;
+
+  @override
+  DeviceSignalControlTarget get target {
+    final context = _activeContext;
+    if (context == null) {
+      throw StateError('No Device participant has granted Resonance output.');
+    }
+    return context.target;
+  }
+
+  void deactivate() => _active = false;
+
+  void attach(DeviceOutputParticipantContext context) {
+    if (!_active) return;
+    _contexts[context.target.key] = context;
+  }
+
+  /// Device grants one exact target/session to this producer. The router does
+  /// not resolve a target from UI selection or look up a Device control domain.
+  void activate(DeviceOutputParticipantContext context) {
+    if (!_active || _contexts[context.target.key] != context) return;
+    _activeContext = context;
+  }
+
+  void deactivateTarget(DeviceSignalControlTarget target) {
+    if (_activeContext?.target.key == target.key) {
+      _activeContext = null;
+    }
+  }
+
+  bool isActiveFor(DeviceSignalControlTarget target) =>
+      _activeContext?.target.key == target.key;
+
+  void detach(DeviceSignalControlTarget target) {
+    _contexts.remove(target.key);
+    deactivateTarget(target);
+  }
+
+  DeviceSignalOutputPort? get _port {
+    if (!_active) return null;
+    return _activeContext?.outputPort;
+  }
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) =>
+      _submit(frame);
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() =>
+      _submit(DeviceSignalFrame(levels: const {}));
+
+  Future<DeviceOutputSubmissionResult> _submit(DeviceSignalFrame frame) async {
     final port = _port;
-    final handle = port?.handleFor(
-      DeviceSessionSignalOutputPort.resonanceProducer,
-    );
-    if (port == null || handle == null) return false;
-    unawaited(port.submit(handle: handle, frame: frame));
-    return true;
+    final handle = port?.handleFor(producer);
+    if (port == null || handle == null) {
+      return DeviceOutputSubmissionResult.rejected(
+        DeviceOutputSubmissionStatus.notAuthorized,
+      );
+    }
+    return port.submit(handle: handle, frame: frame);
   }
 }
 
@@ -123,6 +307,10 @@ class _SelectedResonanceOutput implements DeviceResonanceSignalOutput {
 class ResonanceIntensityNotifier extends _$ResonanceIntensityNotifier {
   @override
   ({int swing, int vibration}) build() {
+    ref.listen(deviceResonanceIntensityIntentProvider, (_, intent) {
+      state = intent;
+      _applyToSyncService();
+    });
     ref.listen<DeviceCurrentTarget>(deviceCurrentTargetProvider, (prev, next) {
       if (!next.isAvailable && (state.swing != 0 || state.vibration != 0)) {
         state = (swing: 0, vibration: 0);

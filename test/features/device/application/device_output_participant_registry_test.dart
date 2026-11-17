@@ -11,6 +11,7 @@ import 'package:omao_app/features/device/application/control/device_control_doma
 import 'package:omao_app/features/device/application/control/device_output_mode.dart';
 import 'package:omao_app/features/device/application/control/device_output_participant_registry.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
 import 'package:omao_app/features/device/application/control/signal_arbitration_policy.dart';
 
 void main() {
@@ -18,10 +19,12 @@ void main() {
     final registry = DeviceOutputParticipantRegistry();
     addTearDown(registry.dispose);
     final createdTargets = <DeviceSignalControlTarget>[];
+    final createdContexts = <DeviceOutputParticipantContext>[];
     registry.registerFactory(
       source: DeviceOutputParticipantSource.resonance,
-      factory: (target) {
-        createdTargets.add(target);
+      factory: (context) {
+        createdContexts.add(context);
+        createdTargets.add(context.target);
         return _RecordingParticipant();
       },
     );
@@ -30,10 +33,13 @@ void main() {
       connectionSessionId: 7,
     );
 
-    registry.attachTarget(target);
-    registry.attachTarget(target);
+    const outputPort = _FakeOutputPort(target);
+    registry.attachTarget(target, outputPort: outputPort);
+    registry.attachTarget(target, outputPort: const _FakeOutputPort(target));
 
     expect(createdTargets, [target]);
+    expect(createdContexts.single.target, target);
+    expect(createdContexts.single.outputPort, same(outputPort));
     expect(
       registry.participantOf(target, DeviceOutputParticipantSource.resonance),
       isA<_RecordingParticipant>(),
@@ -47,18 +53,41 @@ void main() {
       logicalDeviceId: 'one-a',
       connectionSessionId: 7,
     );
-    registry.attachTarget(target);
+    registry.attachTarget(target, outputPort: const _FakeOutputPort(target));
     final createdTargets = <DeviceSignalControlTarget>[];
 
     registry.registerFactory(
       source: DeviceOutputParticipantSource.resonance,
-      factory: (target) {
-        createdTargets.add(target);
+      factory: (context) {
+        createdTargets.add(context.target);
         return _RecordingParticipant();
       },
     );
 
     expect(createdTargets, [target]);
+  });
+
+  test('device.output-participant.context-provides-exact-port', () {
+    final registry = DeviceOutputParticipantRegistry();
+    addTearDown(registry.dispose);
+    const target = DeviceSignalControlTarget(
+      logicalDeviceId: 'one-a',
+      connectionSessionId: 7,
+    );
+    const outputPort = _FakeOutputPort(target);
+    DeviceOutputParticipantContext? received;
+
+    registry.registerFactory(
+      source: DeviceOutputParticipantSource.story,
+      factory: (context) {
+        received = context;
+        return _RecordingParticipant();
+      },
+    );
+    registry.attachTarget(target, outputPort: outputPort);
+
+    expect(received?.target, target);
+    expect(received?.outputPort, same(outputPort));
   });
 
   test('device.output-participant.duplicate-factory.rejects', () {
@@ -88,6 +117,7 @@ void main() {
           logicalDeviceId: '',
           connectionSessionId: 0,
         ),
+        outputPort: const _FakeOutputPort(_invalidTarget),
       ),
       throwsArgumentError,
     );
@@ -106,7 +136,7 @@ void main() {
       connectionSessionId: 7,
     );
     registry
-      ..attachTarget(target)
+      ..attachTarget(target, outputPort: const _FakeOutputPort(target))
       ..unregisterFactory(DeviceOutputParticipantSource.resonance);
 
     expect(participant.events, ['disposed']);
@@ -122,7 +152,9 @@ void main() {
     final participants = <String, _RecordingParticipant>{};
     registry.registerFactory(
       source: DeviceOutputParticipantSource.resonance,
-      factory: (target) => participants[target.key] = _RecordingParticipant(),
+      factory:
+          (context) =>
+              participants[context.target.key] = _RecordingParticipant(),
     );
     const first = DeviceSignalControlTarget(
       logicalDeviceId: 'one-a',
@@ -133,8 +165,11 @@ void main() {
       connectionSessionId: 8,
     );
     registry
-      ..attachTarget(first)
-      ..attachTarget(replacement)
+      ..attachTarget(first, outputPort: const _FakeOutputPort(first))
+      ..attachTarget(
+        replacement,
+        outputPort: const _FakeOutputPort(replacement),
+      )
       ..detachTarget(first);
 
     final firstParticipant = participants[first.key]!;
@@ -178,7 +213,7 @@ void main() {
       connectionSessionId: 7,
     );
     registry
-      ..attachTarget(target)
+      ..attachTarget(target, outputPort: const _FakeOutputPort(target))
       ..grantTarget(target, DeviceOutputParticipantSource.resonance);
 
     expect(resonance.events, ['granted']);
@@ -196,7 +231,9 @@ void main() {
       final participants = <String, _RecordingParticipant>{};
       participantRegistry.registerFactory(
         source: DeviceOutputParticipantSource.resonance,
-        factory: (target) => participants[target.key] = _RecordingParticipant(),
+        factory:
+            (context) =>
+                participants[context.target.key] = _RecordingParticipant(),
       );
       final lifecycle = DeviceControlDomainLifecycle(
         targetLifecycle: events.stream,
@@ -320,6 +357,36 @@ void main() {
 }
 
 Future<void> _pumpLifecycle() => Future<void>.delayed(Duration.zero);
+
+const _invalidTarget = DeviceSignalControlTarget(
+  logicalDeviceId: '',
+  connectionSessionId: 0,
+);
+
+class _FakeOutputPort implements DeviceSignalOutputPort {
+  const _FakeOutputPort(this.target);
+
+  @override
+  final DeviceSignalControlTarget target;
+
+  @override
+  DeviceOutputHandle? handleFor(DeviceOutputProducerId producer) => null;
+
+  @override
+  Future<DeviceOutputSubmissionResult> stop({
+    required DeviceOutputHandle handle,
+  }) async => DeviceOutputSubmissionResult.rejected(
+    DeviceOutputSubmissionStatus.notAuthorized,
+  );
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit({
+    required DeviceOutputHandle handle,
+    required DeviceSignalFrame frame,
+  }) async => DeviceOutputSubmissionResult.rejected(
+    DeviceOutputSubmissionStatus.notAuthorized,
+  );
+}
 
 class _RecordingParticipant implements DeviceOutputParticipant {
   final events = <String>[];

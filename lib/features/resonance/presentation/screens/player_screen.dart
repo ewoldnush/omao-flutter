@@ -143,7 +143,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
     final hasEntry = currentEntry != null;
     final currentDevice =
-        ref.watch(deviceConnectionFactsProvider).currentOutputDevice;
+        ref.watch(deviceConnectionCatalogProvider).currentOutputDevice;
     final isDeviceConnected = currentDevice != null;
     final showSubtitleStage = hasEntry && _displayMode == 1;
     final showScriptStage = hasEntry && _displayMode == 2;

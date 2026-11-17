@@ -21,4 +21,18 @@ void main() {
       );
     }
   });
+
+  test('device.control-providers.avoid-resonance-feature-dependency', () {
+    const sourceFile =
+        'lib/features/device/application/control/device_control_providers.dart';
+    final source = File(sourceFile).readAsStringSync();
+
+    expect(
+      source.contains('features/resonance/'),
+      isFalse,
+      reason:
+          '$sourceFile must expose neutral Device intents and participant '
+          'lifecycle only; Resonance owns playback and signal synchronization.',
+    );
+  });
 }

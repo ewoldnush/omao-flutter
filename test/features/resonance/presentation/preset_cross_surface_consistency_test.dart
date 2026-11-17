@@ -30,7 +30,9 @@ import 'package:omao_app/features/resonance/application/models/resonance_motor.d
 import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
-import 'package:omao_app/features/device/application/control/device_resonance_signal_output.dart';
+import 'package:omao_app/features/device/application/control/device_feature_signal_output.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_device_panel.dart';
@@ -801,10 +803,21 @@ class _NoopResonanceOutput implements DeviceResonanceSignalOutput {
   const _NoopResonanceOutput();
 
   @override
-  bool submit(DeviceResonanceSignal signal) => true;
+  DeviceOutputProducerId get producer => DeviceOutputProducerId('test');
 
   @override
-  bool submitIdle() => true;
+  DeviceSignalControlTarget get target => const DeviceSignalControlTarget(
+    logicalDeviceId: 'test',
+    connectionSessionId: 1,
+  );
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
+      const DeviceOutputSubmissionResult.accepted();
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() async =>
+      const DeviceOutputSubmissionResult.accepted();
 }
 
 class _TestPlayerStateNotifier extends PlayerStateNotifier {

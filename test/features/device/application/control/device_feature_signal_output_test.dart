@@ -71,7 +71,7 @@ class _PresetOutput extends _Output implements DevicePresetSignalOutput {
     : super(target, DeviceOutputProducerId('preset'));
 }
 
-class _ResonanceOutput extends _Output implements DeviceResonanceFrameOutput {
+class _ResonanceOutput extends _Output implements DeviceResonanceSignalOutput {
   _ResonanceOutput(DeviceSignalControlTarget target)
     : super(target, DeviceOutputProducerId('resonance'));
 }

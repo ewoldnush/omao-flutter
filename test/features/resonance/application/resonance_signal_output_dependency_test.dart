@@ -22,4 +22,17 @@ void main() {
       );
     }
   });
+
+  test('resonance.signal-output.router-target-comes-from-participant', () {
+    const sourceFile =
+        'lib/features/resonance/application/providers/signal_providers.dart';
+    final source = File(sourceFile).readAsStringSync();
+    final routerStart = source.indexOf('class _ResonanceOutputRouter');
+    final routerEnd = source.indexOf('/// 共鸣模式专用的强度状态', routerStart);
+    final routerSource = source.substring(routerStart, routerEnd);
+
+    expect(routerSource, contains('DeviceOutputParticipantContext'));
+    expect(routerSource.contains('deviceCurrentTargetProvider'), isFalse);
+    expect(routerSource.contains('resolveDeviceSignalControlTarget'), isFalse);
+  });
 }

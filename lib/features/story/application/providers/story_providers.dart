@@ -101,7 +101,8 @@ StoryBridgeService storyBridgeService(Ref ref) {
   }
 
   DeviceConnectionViewState? currentReadyDevice() {
-    final devices = ref.read(deviceConnectionFactsProvider).readyOutputDevices;
+    final devices =
+        ref.read(deviceConnectionCatalogProvider).readyOutputDevices;
     return devices.isEmpty ? null : devices.first;
   }
 
@@ -281,7 +282,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
 
   unawaited(syncBluetoothUiForUnity(reason: 'providerInit'));
 
-  ref.listen<DeviceConnectionFacts>(deviceConnectionFactsProvider, (_, __) {
+  ref.listen<DeviceConnectionCatalog>(deviceConnectionCatalogProvider, (_, __) {
     unawaited(syncBluetoothState(currentReadyDevice()));
   });
 

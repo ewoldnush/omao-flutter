@@ -33,7 +33,8 @@ import 'package:omao_app/features/resonance/application/providers/signal_provide
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_domain.dart';
 import 'package:omao_app/features/resonance/application/control/resonance_device_control.dart';
-import 'package:omao_app/features/device/application/control/device_resonance_signal_output.dart';
+import 'package:omao_app/features/device/application/control/device_feature_signal_output.dart';
+import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
@@ -1066,6 +1067,7 @@ class _SignalModeHarness {
         playerStateNotifierProvider.overrideWith(_TestPlayerStateNotifier.new),
       ],
     );
+    container.read(resonanceOutputLifecycleProvider);
     // Force construction before SignalModeNotifier is listened to. The
     // production notifier now consumes DeviceConnectionStore rather than the
     // old Controller Flow, so the Store is the harness connection trigger.
@@ -1173,10 +1175,21 @@ class _NoopResonanceOutput implements DeviceResonanceSignalOutput {
   const _NoopResonanceOutput();
 
   @override
-  bool submit(DeviceResonanceSignal signal) => true;
+  DeviceOutputProducerId get producer => DeviceOutputProducerId('test');
 
   @override
-  bool submitIdle() => true;
+  DeviceSignalControlTarget get target => const DeviceSignalControlTarget(
+    logicalDeviceId: 'test',
+    connectionSessionId: 1,
+  );
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
+      const DeviceOutputSubmissionResult.accepted();
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() async =>
+      const DeviceOutputSubmissionResult.accepted();
 }
 
 class _NoopWaveformUsageLogService extends WaveformUsageLogService {
