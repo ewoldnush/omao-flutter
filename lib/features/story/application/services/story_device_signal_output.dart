@@ -1,6 +1,5 @@
 import '../../../device/application/control/device_feature_signal_output.dart';
 import '../../../device/application/control/device_output_participant_registry.dart';
-import '../../../device/application/control/device_session_signal_output_port.dart';
 import '../../../device/application/control/device_signal_control_registry.dart';
 import '../../../device/application/control/device_signal_output_port.dart';
 
@@ -8,14 +7,15 @@ import '../../../device/application/control/device_signal_output_port.dart';
 ///
 /// It never resolves UI selection or a Device domain. Only the participant
 /// receiving [onOutputGranted] selects the exact target/session port.
-class StoryDeviceSignalOutput implements DeviceStorySignalOutput {
+class StoryDeviceSignalOutput implements DeviceFeatureSignalOutput {
   var _active = true;
   final Map<String, DeviceOutputParticipantContext> _contexts = {};
   DeviceOutputParticipantContext? _activeContext;
 
   @override
   DeviceOutputProducerId get producer =>
-      DeviceSessionSignalOutputPort.storyProducer;
+      _activeContext?.output.producer ??
+      (throw StateError('No Device participant has granted Story output.'));
 
   @override
   DeviceSignalControlTarget get target =>
@@ -50,7 +50,6 @@ class StoryDeviceSignalOutput implements DeviceStorySignalOutput {
     _contexts.clear();
   }
 
-  @override
   Future<void> prepare() async {}
 
   @override
@@ -62,14 +61,13 @@ class StoryDeviceSignalOutput implements DeviceStorySignalOutput {
       _submit(DeviceSignalFrame(levels: const {}));
 
   Future<DeviceOutputSubmissionResult> _submit(DeviceSignalFrame frame) async {
-    final port = _active ? _activeContext?.outputPort : null;
-    final handle = port?.handleFor(producer);
-    if (port == null || handle == null) {
+    final output = _active ? _activeContext?.output : null;
+    if (output == null) {
       return DeviceOutputSubmissionResult.rejected(
         DeviceOutputSubmissionStatus.notAuthorized,
       );
     }
-    return port.submit(handle: handle, frame: frame);
+    return output.submit(frame);
   }
 }
 

@@ -799,7 +799,7 @@ class _NoopSignalSyncService extends SignalSyncService {
   void stop() {}
 }
 
-class _NoopResonanceOutput implements DeviceResonanceSignalOutput {
+class _NoopResonanceOutput implements DeviceFeatureSignalOutput {
   const _NoopResonanceOutput();
 
   @override

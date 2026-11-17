@@ -18,7 +18,7 @@ void main() {
         forbiddenImport.hasMatch(source),
         isFalse,
         reason:
-            '$sourceFile must submit through DeviceResonanceSignalOutput, not import BLE ownership types.',
+            '$sourceFile must submit through DeviceFeatureSignalOutput, not import BLE ownership types.',
       );
     }
   });

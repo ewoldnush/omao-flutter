@@ -432,7 +432,6 @@ void main() {
         ),
       );
 
-      expect(output.prepareCalls, 1);
       expect(output.frames, hasLength(1));
       expect(output.frames.single.levelOf(WaveformChannel.swing), 40);
       expect(output.frames.single.levelOf(WaveformChannel.vibration), 25);
@@ -1031,9 +1030,8 @@ class _StoryHarness {
   }
 }
 
-class _RecordingStoryOutput implements DeviceStorySignalOutput {
+class _RecordingStoryOutput implements DeviceFeatureSignalOutput {
   var enabled = false;
-  var prepareCalls = 0;
   final frames = <DeviceSignalFrame>[];
 
   @override
@@ -1044,11 +1042,6 @@ class _RecordingStoryOutput implements DeviceStorySignalOutput {
     logicalDeviceId: 'story-test',
     connectionSessionId: 1,
   );
-
-  @override
-  Future<void> prepare() async {
-    prepareCalls++;
-  }
 
   @override
   Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async {

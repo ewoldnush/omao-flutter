@@ -20,7 +20,7 @@ class StoryBridgeService {
     required Future<void> Function() showFlutter,
     required Future<void> Function() initUnityEngine,
     required StoryRepository storyRepository,
-    DeviceStorySignalOutput? storyOutput,
+    DeviceFeatureSignalOutput? storyOutput,
     Future<void> Function()? pauseResonancePlayback,
     Future<void> Function()? enterStoryControl,
     FutureOr<void> Function()? exitStoryControl,
@@ -65,7 +65,7 @@ class StoryBridgeService {
   final Future<void> Function() _showFlutter;
   final Future<void> Function() _initUnityEngine;
   final StoryRepository _storyRepository;
-  final DeviceStorySignalOutput? _storyOutput;
+  final DeviceFeatureSignalOutput? _storyOutput;
   final Future<void> Function()? _pauseResonancePlayback;
   final Future<void> Function()? _enterStoryControl;
   final FutureOr<void> Function()? _exitStoryControl;
@@ -116,11 +116,9 @@ class StoryBridgeService {
     );
   }
 
-  /// Ensures the signal sender can run after reconnecting BLE.
-  void prepareSignalSenderForUnity() {
-    final output = _storyOutput;
-    if (output != null) unawaited(output.prepare());
-  }
+  /// Device authorization is delivered through the Story participant. There
+  /// is no BLE/session preparation API for Features to call.
+  void prepareSignalSenderForUnity() {}
 
   int _unityVisitCount = 0;
   int? _configProgressPublishedVisit;

@@ -214,7 +214,7 @@ const _controlTarget = DeviceSignalControlTarget(
   connectionSessionId: 1,
 );
 
-class _PortResonanceOutput implements DeviceResonanceSignalOutput {
+class _PortResonanceOutput implements DeviceFeatureSignalOutput {
   _PortResonanceOutput(this._port);
 
   final DeviceSignalOutputPort _port;

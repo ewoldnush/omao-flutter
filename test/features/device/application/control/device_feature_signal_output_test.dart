@@ -12,9 +12,9 @@ void main() {
       connectionSessionId: 2,
     );
     final outputs = <DeviceFeatureSignalOutput>[
-      _PresetOutput(target),
-      _ResonanceOutput(target),
-      _StoryOutput(target),
+      _Output(target, DeviceOutputProducerId('preset')),
+      _Output(target, DeviceOutputProducerId('resonance')),
+      _Output(target, DeviceOutputProducerId('story')),
     ];
 
     for (final output in outputs) {
@@ -26,7 +26,6 @@ void main() {
       );
       expect((await output.submitIdle()).isAccepted, isTrue);
     }
-    await (outputs.last as DeviceStorySignalOutput).prepare();
   });
 
   test('device.connection-catalog.exposes-read-only-projections', () {
@@ -48,7 +47,7 @@ void main() {
   });
 }
 
-abstract class _Output implements DeviceFeatureSignalOutput {
+class _Output implements DeviceFeatureSignalOutput {
   _Output(this.target, this.producer);
 
   @override
@@ -64,22 +63,4 @@ abstract class _Output implements DeviceFeatureSignalOutput {
   @override
   Future<DeviceOutputSubmissionResult> submitIdle() async =>
       const DeviceOutputSubmissionResult.accepted();
-}
-
-class _PresetOutput extends _Output implements DevicePresetSignalOutput {
-  _PresetOutput(DeviceSignalControlTarget target)
-    : super(target, DeviceOutputProducerId('preset'));
-}
-
-class _ResonanceOutput extends _Output implements DeviceResonanceSignalOutput {
-  _ResonanceOutput(DeviceSignalControlTarget target)
-    : super(target, DeviceOutputProducerId('resonance'));
-}
-
-class _StoryOutput extends _Output implements DeviceStorySignalOutput {
-  _StoryOutput(DeviceSignalControlTarget target)
-    : super(target, DeviceOutputProducerId('story'));
-
-  @override
-  Future<void> prepare() async {}
 }

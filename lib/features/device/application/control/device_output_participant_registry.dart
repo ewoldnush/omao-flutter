@@ -1,4 +1,6 @@
 import 'device_signal_control_registry.dart';
+import 'device_feature_signal_output.dart';
+import 'device_session_signal_output_port.dart';
 import 'device_signal_output_port.dart';
 
 /// A Feature-owned producer category that may participate in a Device output
@@ -10,7 +12,7 @@ enum DeviceOutputParticipantSource { preset, resonance, story }
 ///
 /// A participant never receives a BLE arbitrator or lease. Device retains
 /// that authority and informs the participant only about business lifecycle
-/// transitions. A Feature sends through its Device-owned output port.
+/// transitions. A Feature sends through a Device-owned typed output contract.
 abstract interface class DeviceOutputParticipant {
   void onOutputGranted();
 
@@ -26,16 +28,16 @@ abstract interface class DeviceOutputParticipant {
 /// Immutable Device-owned context for one Feature producer instance.
 ///
 /// The context is created only after Device has confirmed the exact target
-/// session and installed its output port. A Feature must use [outputPort]
-/// directly instead of resolving a current target or looking up a domain.
+/// session and installed its output port. A Feature receives only [output],
+/// never a port, handle, lease, or BLE object.
 class DeviceOutputParticipantContext {
   const DeviceOutputParticipantContext({
     required this.target,
-    required this.outputPort,
+    required this.output,
   });
 
   final DeviceSignalControlTarget target;
-  final DeviceSignalOutputPort outputPort;
+  final DeviceFeatureSignalOutput output;
 }
 
 typedef DeviceOutputParticipantFactory =
@@ -122,8 +124,8 @@ class DeviceOutputParticipantRegistry {
     _outputPortsByTarget.remove(target.key);
   }
 
-  /// Resolves the opaque output port only for an exact attached target.
-  /// Factories never receive a BLE arbitrator or output lease.
+  /// Resolves the opaque output port only for Device composition.
+  /// Feature factories receive [DeviceFeatureSignalOutput] instead.
   DeviceSignalOutputPort? outputPortOf(DeviceSignalControlTarget target) =>
       _outputPortsByTarget[target.key];
 
@@ -154,7 +156,24 @@ class DeviceOutputParticipantRegistry {
       throw StateError('No Device output port is attached for ${target.key}.');
     }
     participants[source] = factory(
-      DeviceOutputParticipantContext(target: target, outputPort: outputPort),
+      DeviceOutputParticipantContext(
+        target: target,
+        output: DeviceSessionFeatureSignalOutput(
+          target: target,
+          port: outputPort,
+          producer: _producerFor(source),
+        ),
+      ),
     );
   }
+
+  DeviceOutputProducerId _producerFor(DeviceOutputParticipantSource source) =>
+      switch (source) {
+        DeviceOutputParticipantSource.preset =>
+          DeviceSessionSignalOutputPort.presetProducer,
+        DeviceOutputParticipantSource.resonance =>
+          DeviceSessionSignalOutputPort.resonanceProducer,
+        DeviceOutputParticipantSource.story =>
+          DeviceSessionSignalOutputPort.storyProducer,
+      };
 }

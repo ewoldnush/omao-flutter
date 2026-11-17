@@ -197,10 +197,10 @@
 | `controller.screen.configuration-reset.committed-but-unpublished.refreshes-without-second-reset` | 重置事务已提交但读取刷新发布失败时，页面提示正在刷新并重新初始化/读取；不得再次执行重置、不得把已提交状态显示为可重置失败。 | Widget + reset coordinator override | ✅ | 同上 |
 | `controller.screen.configuration-reset.failure-keeps-recoverable-state` | 重置返回 Authority 不可用、Authority 非法或存储失败时，页面保留原修复失败态并给出对应失败提示；不得误报成功、自动重复重置或跳转远程同步流程。 | Widget + reset coordinator override | ✅ | 同上 |
 | `controller.favorite-slot.defaults-select-from-later-pages` | 第 1 页为空、摇摆仅在第 2 页且震动仅在第 3 页有常用波形时，两个频道仍默认选中各自首个有效槽位 | Provider + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，播放器停止并清除两个频道的输出波形 | Provider + fake BLE | ✅ | 同上 |
+| `controller.connection.disconnected-resets-intensity` | 连接断开后摇摆与震动强度归零，participant 停止并清除两个频道的输出波形 | Provider + fake BLE | 🟡 | 同上；旧断言仍依赖迁移适配器 |
 | `controller-connection.multiple-candidate-selection-keeps-discovery-records` | 扫描发现多个候选后停止底层扫描并展示选择列表时，必须保留 Registry 候选记录；用户选择任一已展示项仍可进入连接，不能误报“设备已离开搜索范围”。 | Provider + Registry + fake BLE | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller.connection.logout.keeps-other-product-binding` | 当前会话在 binding 写入后失效时，仅允许按该写入 receipt 的 token 清理该 logicalDeviceId；已存在的其他产品 binding 不得被停用或删除 | Flow + SessionLifecycle + 真实 SQLite + 可控写入 | 🟡 | `test/features/controller/application/controller_connection_flow_session_test.dart` |
-| `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零并停止播放器 | Provider + fake BLE | ✅ | 同上 |
+| `controller.favorite-slot.empty-clears-selection-and-intensity` | 常用槽位变为空且此前已选中并有强度时，摇摆/震动选中项清空、强度归零；participant 停止输出由输出 participant 测试覆盖。 | Provider + fake Device target | 🟡 | 同上 |
 | `controller.favorite-slot.removing-selected-falls-back-to-next` | 移除当前选中的常用槽位后，自动选中同频道下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.deleting-selected-falls-back-to-next` | 当前选中波形被删除、旧槽位短暂残留时，自动跳过失效引用并回退到下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
 | `controller.waveform.moving-selected-out-of-channel-falls-back` | 当前选中波形被移出频道、旧槽位短暂残留时，自动跳过跨频道引用并回退到同频道下一个有效波形 | Provider + fake BLE | ✅ | 同上 |
@@ -209,7 +209,7 @@
 | `controller.vibration.disconnected-cannot-change-strength` | 未连接时震动强度滑杆语义为不可用，点击不得触发强度变更 | Widget | ✅ | 同上 |
 | `controller.waveform.empty-slot-cannot-select` | 没有配置波形的常用槽位不可触发选中回调 | Widget | ✅ | 同上 |
 | `controller.waveform.no-config-disables-strength` | 页面没有任何配置波形时，传入禁用状态的强度控件为不可用语义，点击不得改变强度 | Widget | ✅ | 同上 |
-| `controller.connection.flow-disconnect-stops-output-and-keeps-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零、播放器停止；后台悬浮控制保持开启，并同步未连接状态 | Widget + Provider + fake BLE / 悬浮桥 | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
+| `controller.connection.flow-disconnect-stops-output-and-keeps-background-control` | 可推送连接 flow 从已连接切至断开时，控制器页状态和按钮同步更新，两个强度控件禁用、预设强度归零；participant 停止输出由 participant 专项测试覆盖，后台悬浮控制保持开启并同步未连接状态。 | Widget + Provider + fake BLE / 悬浮桥 | 🟡 | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `controller.screen.selected-waveforms-resolve-to-their-slot-pages` | ControllerProductPage 根据已选摇摆/震动波形及其常用槽位，分别自动展示第 3 页对应卡片，而非仅由卡片接收页码 | Widget + Provider | ✅ | 同上 |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.swing` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.vibration` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | 同上 |
@@ -540,7 +540,7 @@
 
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.output.target-switch.stops-previous-intensities` | 当前控制目标由 ONE 切至 MIO 时，ONE 的实际输出必须停止、强度归零，但已选 ONE 波形仍保留为其独立内存选择。 | Provider/Service + fake BLE | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.output.target-switch.stops-previous-intensities` | 当前控制目标由 ONE 切至 MIO 时，ONE 的业务强度归零且已选波形仍保留；participant 停止输出由 participant 专项测试覆盖。 | Provider/Service + fake Device target | 🟡 | `test/features/controller/application/controller_state_test.dart` |
 | `controller.waveform-player.rebinds-to-exact-session-port` | 全局波形播放器重绑到新 Device session 输出端口后，旧 session 最多收到切换时的一次空闲帧，后续波形输出只能写入新 session。 | Service + recording BLE transport | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
 | `controller.mio-state.select.preserves-one-state` | MIO 选择预设和强度后切换至 ONE，MIO 强度归零而同 session 预设可恢复展示；选择 ONE 波形不得覆盖 MIO 选择。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.session-change.resets-local-state` | 同一 MIO logical device 进入新 connection session 时，旧预设与强度不得复用，新状态回到安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
@@ -944,6 +944,8 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.waveform-playback.identity-requires-a-usable-id-or-key` | 播放/修改目标必须至少提供正数 waveform id 或非空 stable key；空、空白和非正 id 在构造期拒绝。 | Application service | ✅ | `test/features/controller/application/services/waveform_playback_registry_test.dart` |
+| `controller.waveform-scheduler.interpolates-logical-frame` | 纯 Controller 调度器只根据波形时间轴和强度生成共享通道 `0..100` 逻辑帧，并按 target/session 记录活动；不依赖 Device 输出。 | Application service | ✅ | `test/features/controller/application/services/waveform_playback_scheduler_test.dart` |
+| `controller.waveform-scheduler.anonymous-waveform-stays-idle` | 完全匿名的临时占位波形不得注册播放保护或生成逻辑输出；对应强度保持 idle，避免把未解析的槽位当作真实波形发送。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.activity-rejects-out-of-range-intensity` | 活动强度不在 0–100 时拒绝登记，避免非法运行时事实进入 Registry。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.active-matching-waveform-denies-mutation-lease` | 正在实际输出的同一波形拒绝 mutation lease，并返回冲突活动。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.all-matching-activities-are-returned-as-mutation-blockers` | 多个来源/频道同时输出同一波形时，拒绝结果必须完整包含全部冲突活动，供后续 UI 或诊断准确说明。 | Application service | ✅ | 同上 |
@@ -957,6 +959,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.waveform-playback.disjoint-mutations-and-playback-can-proceed-in-parallel` | 不同波形的 mutation lease 与播放可并行；只阻止与现有 lease 重叠的播放。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.overlapping-mutations-are-serialized` | 相同 waveform 的 id/key 表示方式不同仍视作同一目标，第二个 mutation lease 必须拒绝。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.stop-and-clear-source-are-isolated` | 停止单一 source/channel 或清理一个 source 时，不得删除其他频道或其他来源的活动。 | Application service | ✅ | 同上 |
+| `controller.waveform-playback.target-session-stop-keeps-replacement-active` | 清理旧 connection session 的活动时，只移除旧 target/session，替换 session 的同一波形活动必须保留。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.updating-the-same-source-channel-replaces-the-old-activity` | 同一来源和频道更新波形时覆盖旧活动，不能残留两条过时输出事实。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.activity-snapshot-cannot-be-mutated` | 对外活动快照不可写，调用方不能篡改 Registry 内部运行时状态。 | Application service | ✅ | 同上 |
 | `controller.waveform-playback.reports-activity-changes-to-listeners` | 有效登记与停止活动必须通知监听者；无变化的 source 清理不产生伪刷新。 | Application service | ✅ | 同上 |
@@ -1135,7 +1138,15 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.mio-editor.shows-single-suction-channel-without-tabs` | MIO 常用配置复用波形模型但仅读取 vibration；页面显示“吮吸”且不创建双通道切换标签。 | Widget + scoped Provider override | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.editor.mio-routes.allow-vibration-scope` | Router 在 MIO device context 的 scope 与 vibration 能力匹配时，常用配置和新建波形路由均进入对应编辑页面。 | Router + Widget | ✅ | `test/core/router/app_router_test.dart` |
 | `controller.config.mio-sync.rejects-unscoped-backend` | 远端协议尚未携带 scope 时，MIO 的启动同步、上传重试和恢复默认配置均不得调用 ONE 的无 scope 接口。 | Application + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.output.preset.intent-waits-for-grant` | Controller preset participant 在 Device 授权前只保留播放意图，不提交非零逻辑帧；测试使用可控 Timer。 | Application + fake Device port | ✅ | `test/features/controller/application/controller_preset_output_participant_test.dart` |
+| `controller.output.preset.revocation.stops-and-clears-output` | 输出撤销并清理意图后停止 Controller 播放定时器、提交 idle，撤销后不再产生新帧。 | Application + fake Device port | ✅ | 同上 |
+| `controller.output.preset.lifecycle.is-idempotent` | 重复 revoke、stop、clearIntent、dispose 不重复提交 idle，且最终清理播放注册状态。 | Application + fake Device port + playback registry | ✅ | 同上 |
+| `controller.output.preset.missing-participant.does-not-fallback` | 当前 Device target 没有 Controller participant 时，Controller 不回退读取可跨设备复用的全局 player。 | Provider + unavailable Device target | ✅ | 同上 |
+| `controller.output.preset.registration.unregisters-on-dispose` | Controller provider dispose 时注销 preset factory，释放已 attach participant，并为不同 connection session 创建隔离 participant。 | Provider + fake Device registry | ✅ | 同上 |
 | `controller.product-page.mio-controls-update-mio-state` | 当前 MIO 目标下，产品页卡片选择 preset 和调整强度后，分别更新独立的 MIO 状态，不触碰 ONE 状态。 | 同上 | ✅ | 同上 |
+| `controller.mode-entry.preset-uses-device-control-access` | ONE/MIO Notifier 的非零强度入口只提交 `SelectSignalMode(preset)` 到 Device 控制访问；没有控制域时返回类型化不可用，不抛出异常或竞争 BLE lease。 | Provider + typed Device control boundary | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
+| `controller.mode-entry.notifier-keeps-intent-without-control-domain` | 控制域尚未 attach 时，Controller Notifier 的强度意图仍保持在本地状态，但不抛出异常、不取得其他 target 的授权，也不产生输出。 | Provider + unavailable Device control domain | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.notifier.capability-rejects-unsupported-channel` | SelectedDeviceContext 已提供能力事实时，ONE Notifier 拒绝未声明的通道选择、强度和双通道提交；不产生播放意图。 | Provider + SelectedDeviceContext | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 | `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
@@ -1154,11 +1165,15 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.waveform.strength.normalizes-designed-boundaries` | 固定断言设计值 0/1/2/3/7/8/14/15/16/33/66/100 的归一化结果保持兼容 | Golden/Domain | ✅ | 同上 |
 | `controller.waveform.strength.applies-modes-and-rounds` | 固定断言波形值 8/15/16/33/66/100 在 33%、66%、100% 三档强度下的输出与取整结果保持兼容 | Golden/Domain | ✅ | 同上 |
 | `controller.waveform.custom.mapping-preserves-input` | 编辑器中的名称、频道及首个滑块值保存后映射为自定义 Waveform；波形值按既定阈值归一化 | Widget + 内存 Drift | ✅ | `test/features/controller/presentation/new_waveform_screen_test.dart` |
-| `controller.favorite-slot.select-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | `test/features/controller/application/controller_state_test.dart` |
-| `controller.favorite-slot.select-swing-updates-player` | 控制器分别选择震动、摇摆波形并设置对应强度后，状态与播放器均持有同一 Waveform | Provider/Service | ✅ | 同上 |
-| `controller.connection.disconnected-resets-intensity` | fake BLE 断开时两个强度归零、播放器停止且不再保留预设信号源 | Provider + fake BLE | ✅ | 同上 |
-| `controller.connection.initial-ready-keeps-output-off` | 刚连接且用户尚未操作时，可保留两个频道的默认常用波形选中，但摇摆、震动强度均为 0，预设播放器不得启动 | Provider + fake BLE | ✅ | 同上 |
+| `controller.favorite-slot.select-updates-player` | 控制器选择波形并设置强度后，状态与当前 target participant 持有同一 Waveform | Provider/Service | 🟡 | `test/features/controller/application/controller_state_test.dart`；旧断言仍依赖迁移适配器 |
+| `controller.favorite-slot.select-swing-updates-player` | 控制器选择摇摆波形并设置强度后，状态与当前 target participant 持有同一 Waveform | Provider/Service | 🟡 | 同上；旧断言仍依赖迁移适配器 |
+| `controller.connection.disconnected-resets-intensity` | fake BLE 断开时两个强度归零、participant 停止且不再保留预设信号源 | Provider + fake BLE | 🟡 | 同上；旧断言仍依赖迁移适配器 |
+| `controller.connection.initial-ready-keeps-output-off` | 刚连接且用户尚未操作时，可保留两个频道的默认常用波形选中，但强度均为 0，participant 不得启动 | Provider + fake BLE | 🟡 | 同上；旧断言仍依赖迁移适配器 |
 | `controller.waveform.custom.output-matches-baseline` | 数据库读回 fixture 中的自定义波形后，连续 1 个周期及回绕首包的 `逻辑时间:payload` 与 fixture 一致 | 输出契约 | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
+| `controller.waves.consistency.01` | 内置调试波形目录与输出基线的名称、频道、时序和关键帧结构一致。 | 输出契约 | ✅ | `test/features/controller/controller_waveform_output_consistency_test.dart` |
+| `controller.waves.consistency.02` | 单频道各强度档位的定时逻辑输出与基线一致，并在停止时只发送一次 idle。 | 输出契约 + fake BLE | ✅ | 同上 |
+| `controller.waves.consistency.03` | 双频道组合波形在共享调度器下的逻辑输出序列与基线一致。 | 输出契约 + fake BLE | ✅ | 同上 |
+| `controller.waves.consistency.04` | 首帧延迟符合输出基线，调度器不会提前提交波形帧。 | 输出契约 + fake BLE | ✅ | 同上 |
 | `controller.waveform.custom.delete-cleans-slots` | 删除自定义波形后，数据库中的波形、关键帧及关联常用槽位均不再保留 | Repository + 内存 Drift | ✅ | `test/features/controller/data/controller_repository_test.dart` |
 
 

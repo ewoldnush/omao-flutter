@@ -18,7 +18,6 @@ import '../../../device/application/control/device_control_providers.dart'
         signalModeNotifierProvider;
 import '../../../device/application/control/device_feature_signal_output.dart';
 import '../../../device/application/control/device_output_mode.dart';
-import '../../../device/application/control/device_session_signal_output_port.dart';
 import '../../../device/application/control/device_signal_control_registry.dart';
 import '../../../device/application/control/device_signal_output_port.dart';
 import '../../domain/models/signal_timeline.dart';
@@ -229,7 +228,7 @@ class _ResonanceOutputParticipant implements DeviceOutputParticipant {
   }
 }
 
-class _ResonanceOutputRouter implements DeviceResonanceSignalOutput {
+class _ResonanceOutputRouter implements DeviceFeatureSignalOutput {
   _ResonanceOutputRouter();
 
   var _active = true;
@@ -238,7 +237,8 @@ class _ResonanceOutputRouter implements DeviceResonanceSignalOutput {
 
   @override
   DeviceOutputProducerId get producer =>
-      DeviceSessionSignalOutputPort.resonanceProducer;
+      _activeContext?.output.producer ??
+      (throw StateError('No Device participant has granted Resonance output.'));
 
   @override
   DeviceSignalControlTarget get target {
@@ -277,9 +277,9 @@ class _ResonanceOutputRouter implements DeviceResonanceSignalOutput {
     deactivateTarget(target);
   }
 
-  DeviceSignalOutputPort? get _port {
+  DeviceFeatureSignalOutput? get _output {
     if (!_active) return null;
-    return _activeContext?.outputPort;
+    return _activeContext?.output;
   }
 
   @override
@@ -291,14 +291,13 @@ class _ResonanceOutputRouter implements DeviceResonanceSignalOutput {
       _submit(DeviceSignalFrame(levels: const {}));
 
   Future<DeviceOutputSubmissionResult> _submit(DeviceSignalFrame frame) async {
-    final port = _port;
-    final handle = port?.handleFor(producer);
-    if (port == null || handle == null) {
+    final output = _output;
+    if (output == null) {
       return DeviceOutputSubmissionResult.rejected(
         DeviceOutputSubmissionStatus.notAuthorized,
       );
     }
-    return port.submit(handle: handle, frame: frame);
+    return output.submit(frame);
   }
 }
 

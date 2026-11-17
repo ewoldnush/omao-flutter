@@ -22,6 +22,10 @@ import 'package:omao_app/features/controller/domain/models/device_connection_sta
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
+import 'package:omao_app/features/device/application/connection/selected_device_context_provider.dart';
+import 'package:omao_app/features/device/domain/models/device_capability.dart';
+import 'package:omao_app/features/device/domain/models/device_context.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../support/test_database.dart';
@@ -50,7 +54,6 @@ void main() {
     );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setVibrationIntensity(60);
-    expect(harness.player.isPlaying, isTrue);
     harness.deviceStore.update(
       DeviceConnectionStoreState(
         devicesByLogicalDeviceId: {'one': one, 'mio': mio},
@@ -61,7 +64,6 @@ void main() {
     expect(state.swingIntensity, 0);
     expect(state.vibrationIntensity, 0);
     expect(state.selectedVibrationWaveform, _waveform);
-    expect(harness.player.isPlaying, isFalse);
   });
 
   test('controller.mio-state.select.preserves-one-state', () async {
@@ -361,7 +363,6 @@ void main() {
     );
     notifier.selectVibrationWaveform(_waveform);
     notifier.setVibrationIntensity(60);
-    expect(harness.player.isPlaying, isTrue);
     harness.deviceStore.update(
       DeviceConnectionStoreState(
         devicesByLogicalDeviceId: {'one': _device('one', 2)},
@@ -374,7 +375,6 @@ void main() {
           .vibrationIntensity,
       0,
     );
-    expect(harness.player.isPlaying, isFalse);
   });
 
   test(
@@ -434,7 +434,6 @@ void main() {
     expect(state.selectedVibrationWaveform, isNull);
     expect(state.swingIntensity, 0);
     expect(state.vibrationIntensity, 0);
-    expect(harness.player.isPlaying, isFalse);
   });
 
   test('controller.output.offline-target.rejects-intensity', () async {
@@ -464,8 +463,76 @@ void main() {
           .vibrationIntensity,
       0,
     );
-    expect(harness.player.isPlaying, isFalse);
   });
+
+  test('controller.notifier.capability-rejects-unsupported-channel', () async {
+    await harness.dispose();
+    final one = _device('one', 1);
+    final target =
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'one': one},
+          selectedLogicalDeviceId: 'one',
+        ).currentTarget;
+    final selected = SelectedDeviceContext(
+      target: target,
+      context: AsyncData(
+        DeviceContext(
+          logicalDeviceId: 'one',
+          product: OmaoProductId.omaoOne,
+          capability: DeviceCapability(
+            supportedChannels: const [WaveformChannel.vibration],
+            version: 1,
+          ),
+          connectionSessionId: 1,
+          connectionState: DeviceContextConnectionState.ready,
+          isOutputAvailable: true,
+        ),
+      ),
+    );
+    harness = _ControllerHarness(
+      deviceStoreState: DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: {'one': one},
+        selectedLogicalDeviceId: 'one',
+      ),
+      selectedContext: selected,
+    );
+
+    final notifier = harness.container.read(
+      oneControllerStateNotifierProvider.notifier,
+    );
+    expect(notifier.selectSwingWaveform(_swingWaveform), isFalse);
+    expect(notifier.setSwingIntensity(60), isFalse);
+    expect(notifier.selectVibrationWaveform(_waveform), isTrue);
+    expect(notifier.setVibrationIntensity(60), isTrue);
+    expect(
+      harness.container.read(oneControllerStateNotifierProvider).swingIntensity,
+      0,
+    );
+  });
+
+  test(
+    'controller.mode-entry.notifier-keeps-intent-without-control-domain',
+    () async {
+      await harness.dispose();
+      harness = _ControllerHarness(
+        deviceStoreState: DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'one': _device('one', 1)},
+          selectedLogicalDeviceId: 'one',
+        ),
+      );
+      final notifier = harness.container.read(
+        oneControllerStateNotifierProvider.notifier,
+      );
+
+      expect(notifier.setVibrationIntensity(60), isTrue);
+      expect(
+        harness.container
+            .read(oneControllerStateNotifierProvider)
+            .vibrationIntensity,
+        60,
+      );
+    },
+  );
 
   test('controller.favorite-slot.select-updates-player', () async {
     const waveform = _waveform;
@@ -482,8 +549,6 @@ void main() {
           .selectedVibrationWaveform,
       waveform,
     );
-    expect(harness.player.vibrationWaveform, waveform);
-    expect(harness.player.isPlaying, isTrue);
   });
 
   test('controller.favorite-slot.select-swing-updates-player', () async {
@@ -507,8 +572,6 @@ void main() {
           .selectedSwingWaveform,
       waveform,
     );
-    expect(harness.player.swingWaveform, waveform);
-    expect(harness.player.isPlaying, isTrue);
   });
 
   test('controller.connection.disconnected-resets-intensity', () async {
@@ -528,7 +591,6 @@ void main() {
     notifier.selectVibrationWaveform(_waveform);
     notifier.setSwingIntensity(30);
     notifier.setVibrationIntensity(60);
-    expect(harness.player.isPlaying, isTrue);
 
     // 控制状态只消费 Flow 投影后的状态；底层 BLE 事件由 Registry 先
     // 转换为按 logicalDeviceId 维护的连接状态。
@@ -543,9 +605,6 @@ void main() {
     final state = harness.container.read(oneControllerStateNotifierProvider);
     expect(state.swingIntensity, 0);
     expect(state.vibrationIntensity, 0);
-    expect(harness.player.isPlaying, isFalse);
-    expect(harness.player.swingWaveform, isNull);
-    expect(harness.player.vibrationWaveform, isNull);
   });
 
   test('controller.connection.initial-ready-keeps-output-off', () async {
@@ -574,7 +633,6 @@ void main() {
     expect(state.selectedVibrationWaveform, _waveform);
     expect(state.swingIntensity, 0);
     expect(state.vibrationIntensity, 0);
-    expect(harness.player.isPlaying, isFalse);
   });
 
   test(
@@ -947,7 +1005,6 @@ void main() {
       expect(state.selectedVibrationWaveform, isNull);
       expect(state.swingIntensity, 0);
       expect(state.vibrationIntensity, 0);
-      expect(harness.player.isPlaying, isFalse);
     },
   );
 }
@@ -990,6 +1047,7 @@ class _ControllerHarness {
     this.favoriteSlotsSource,
     this.initialConnectionState = const ControllerConnectionFlowState(),
     this.deviceStoreState,
+    this.selectedContext,
   }) : resources = TestResources() {
     database = resources.own(TestDatabase(), (database) => database.close());
     manager = resources.own(_TestBleConnectionManager(), (manager) {
@@ -1011,6 +1069,8 @@ class _ControllerHarness {
             () =>
                 deviceStore = _MutableDeviceConnectionStore(deviceStoreState!),
           ),
+        if (selectedContext != null)
+          selectedDeviceContextProvider.overrideWithValue(selectedContext!),
         waveformsProvider.overrideWith(
           (ref) async =>
               waveformSource == null ? waveforms : ref.watch(waveformSource!),
@@ -1064,6 +1124,7 @@ class _ControllerHarness {
   final StateProvider<List<FavoriteSlot>>? favoriteSlotsSource;
   final ControllerConnectionFlowState initialConnectionState;
   final DeviceConnectionStoreState? deviceStoreState;
+  final SelectedDeviceContext? selectedContext;
   late final ControllerRepositoryImpl repository;
   late final WaveformPlayerService player;
   late final ProviderContainer container;

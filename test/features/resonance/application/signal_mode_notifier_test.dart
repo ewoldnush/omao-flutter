@@ -1171,7 +1171,7 @@ class _RecordingSignalSyncService extends SignalSyncService {
   }
 }
 
-class _NoopResonanceOutput implements DeviceResonanceSignalOutput {
+class _NoopResonanceOutput implements DeviceFeatureSignalOutput {
   const _NoopResonanceOutput();
 
   @override

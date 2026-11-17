@@ -15,8 +15,12 @@ enum WaveformPlaybackSource { controllerPreset, resonance }
 /// currently only holds the stable waveform key (and vice versa).
 @immutable
 class WaveformPlaybackIdentity {
-  WaveformPlaybackIdentity({this.waveformId, String? waveformKey})
-    : waveformKey = waveformKey?.trim() {
+  WaveformPlaybackIdentity({
+    this.waveformId,
+    String? waveformKey,
+    this.logicalDeviceId,
+    this.connectionSessionId,
+  }) : waveformKey = waveformKey?.trim() {
     if (waveformId == null &&
         (this.waveformKey == null || this.waveformKey!.isEmpty)) {
       throw ArgumentError(
@@ -30,8 +34,18 @@ class WaveformPlaybackIdentity {
 
   final int? waveformId;
   final String? waveformKey;
+  final String? logicalDeviceId;
+  final int? connectionSessionId;
 
   bool overlaps(WaveformPlaybackIdentity other) {
+    if (logicalDeviceId != null &&
+        connectionSessionId != null &&
+        other.logicalDeviceId != null &&
+        other.connectionSessionId != null &&
+        (logicalDeviceId != other.logicalDeviceId ||
+            connectionSessionId != other.connectionSessionId)) {
+      return false;
+    }
     return (waveformId != null && waveformId == other.waveformId) ||
         (waveformKey != null && waveformKey == other.waveformKey);
   }
@@ -165,7 +179,11 @@ class WaveformPlaybackRegistry extends ChangeNotifier {
             _conflictsWithLease(activity.identity))) {
       return false;
     }
-    _activities[_PlaybackActivityKey(activity.source, activity.channel)] =
+    _activities[_PlaybackActivityKey(
+          activity.source,
+          activity.channel,
+          activity.identity,
+        )] =
         activity;
     notifyListeners();
     return true;
@@ -174,17 +192,43 @@ class WaveformPlaybackRegistry extends ChangeNotifier {
   void stop({
     required WaveformPlaybackSource source,
     required WaveformChannel channel,
+    String? logicalDeviceId,
+    int? connectionSessionId,
   }) {
     if (_disposed) return;
-    if (_activities.remove(_PlaybackActivityKey(source, channel)) != null) {
-      notifyListeners();
+    final keys = _activities.keys
+        .where(
+          (key) =>
+              key.source == source &&
+              key.channel == channel &&
+              (logicalDeviceId == null ||
+                  key.identity?.logicalDeviceId == logicalDeviceId) &&
+              (connectionSessionId == null ||
+                  key.identity?.connectionSessionId == connectionSessionId),
+        )
+        .toList(growable: false);
+    if (keys.isEmpty) return;
+    for (final key in keys) {
+      _activities.remove(key);
     }
+    notifyListeners();
   }
 
-  void clearSource(WaveformPlaybackSource source) {
+  void clearSource(
+    WaveformPlaybackSource source, {
+    String? logicalDeviceId,
+    int? connectionSessionId,
+  }) {
     if (_disposed) return;
     final removed = _activities.keys
-        .where((key) => key.source == source)
+        .where(
+          (key) =>
+              key.source == source &&
+              (logicalDeviceId == null ||
+                  key.identity?.logicalDeviceId == logicalDeviceId) &&
+              (connectionSessionId == null ||
+                  key.identity?.connectionSessionId == connectionSessionId),
+        )
         .toList(growable: false);
     if (removed.isEmpty) return;
     for (final key in removed) {
@@ -258,17 +302,25 @@ class WaveformPlaybackRegistry extends ChangeNotifier {
 
 @immutable
 class _PlaybackActivityKey {
-  const _PlaybackActivityKey(this.source, this.channel);
+  const _PlaybackActivityKey(this.source, this.channel, this.identity);
 
   final WaveformPlaybackSource source;
   final WaveformChannel channel;
+  final WaveformPlaybackIdentity? identity;
 
   @override
   bool operator ==(Object other) =>
       other is _PlaybackActivityKey &&
       source == other.source &&
-      channel == other.channel;
+      channel == other.channel &&
+      identity?.logicalDeviceId == other.identity?.logicalDeviceId &&
+      identity?.connectionSessionId == other.identity?.connectionSessionId;
 
   @override
-  int get hashCode => Object.hash(source, channel);
+  int get hashCode => Object.hash(
+    source,
+    channel,
+    identity?.logicalDeviceId,
+    identity?.connectionSessionId,
+  );
 }

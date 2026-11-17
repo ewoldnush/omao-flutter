@@ -11,7 +11,7 @@ import '../../domain/models/signal_timeline.dart';
 /// Synchronizes signal output with audio playback position.
 /// Uses 200ms timer to interpolate between keyframes and submit to BLE.
 class SignalSyncService {
-  final DeviceResonanceSignalOutput _output;
+  final DeviceFeatureSignalOutput _output;
   final Duration Function() _getPosition;
 
   Timer? _syncTimer;
@@ -23,7 +23,7 @@ class SignalSyncService {
   static const _syncInterval = Duration(milliseconds: 200);
 
   SignalSyncService({
-    required DeviceResonanceSignalOutput output,
+    required DeviceFeatureSignalOutput output,
     required Duration Function() getPosition,
   }) : _output = output,
        _getPosition = getPosition;

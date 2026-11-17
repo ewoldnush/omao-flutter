@@ -20,20 +20,46 @@ abstract interface class DeviceFeatureSignalOutput {
   Future<DeviceOutputSubmissionResult> submitIdle();
 }
 
-/// Controller preset producer output contract.
-abstract interface class DevicePresetSignalOutput
-    implements DeviceFeatureSignalOutput {}
+/// Device-owned adapter that exposes one producer's logical output without
+/// leaking the underlying port or authorization handle to a Feature.
+class DeviceSessionFeatureSignalOutput implements DeviceFeatureSignalOutput {
+  DeviceSessionFeatureSignalOutput({
+    required this.target,
+    required DeviceSignalOutputPort? port,
+    required this.producer,
+  }) : _port = port;
 
-/// Resonance producer output contract.
-abstract interface class DeviceResonanceSignalOutput
-    implements DeviceFeatureSignalOutput {}
+  @override
+  final DeviceSignalControlTarget target;
+  @override
+  final DeviceOutputProducerId producer;
+  final DeviceSignalOutputPort? _port;
 
-/// Story producer output contract.
-///
-/// `prepare` is deliberately separate from submitting a frame: Story may need
-/// to establish its Unity-side session before it starts producing output, but
-/// it still receives no BLE ownership object.
-abstract interface class DeviceStorySignalOutput
-    implements DeviceFeatureSignalOutput {
-  Future<void> prepare();
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) {
+    final port = _port;
+    final handle = port?.handleFor(producer);
+    if (port == null || handle == null) {
+      return Future.value(
+        DeviceOutputSubmissionResult.rejected(
+          DeviceOutputSubmissionStatus.notAuthorized,
+        ),
+      );
+    }
+    return port.submit(handle: handle, frame: frame);
+  }
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() {
+    final port = _port;
+    final handle = port?.handleFor(producer);
+    if (port == null || handle == null) {
+      return Future.value(
+        DeviceOutputSubmissionResult.rejected(
+          DeviceOutputSubmissionStatus.notAuthorized,
+        ),
+      );
+    }
+    return port.stop(handle: handle);
+  }
 }

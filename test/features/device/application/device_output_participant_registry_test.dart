@@ -39,7 +39,8 @@ void main() {
 
     expect(createdTargets, [target]);
     expect(createdContexts.single.target, target);
-    expect(createdContexts.single.outputPort, same(outputPort));
+    expect(createdContexts.single.output.target, target);
+    expect(createdContexts.single.output.producer.value, 'resonance');
     expect(
       registry.participantOf(target, DeviceOutputParticipantSource.resonance),
       isA<_RecordingParticipant>(),
@@ -87,7 +88,8 @@ void main() {
     registry.attachTarget(target, outputPort: outputPort);
 
     expect(received?.target, target);
-    expect(received?.outputPort, same(outputPort));
+    expect(received?.output.target, target);
+    expect(received?.output.producer.value, 'story');
   });
 
   test('device.output-participant.duplicate-factory.rejects', () {
