@@ -1,4 +1,5 @@
 import 'device_signal_control_registry.dart';
+import 'device_signal_output_port.dart';
 
 /// A Feature-owned producer category that may participate in a Device output
 /// hand-off. The category is deliberately a Device contract: it identifies
@@ -36,6 +37,7 @@ class DeviceOutputParticipantRegistry {
   final Map<String, Map<DeviceOutputParticipantSource, DeviceOutputParticipant>>
   _participantsByTarget = {};
   final Map<String, DeviceSignalControlTarget> _attachedTargets = {};
+  final Map<String, DeviceSignalOutputPort> _outputPortsByTarget = {};
 
   void registerFactory({
     required DeviceOutputParticipantSource source,
@@ -59,12 +61,16 @@ class DeviceOutputParticipantRegistry {
     }
   }
 
-  void attachTarget(DeviceSignalControlTarget target) {
+  void attachTarget(
+    DeviceSignalControlTarget target, {
+    DeviceSignalOutputPort? outputPort,
+  }) {
     if (!target.isValid) {
       throw ArgumentError.value(target, 'target', 'Target must be valid.');
     }
     if (_attachedTargets.containsKey(target.key)) return;
     _attachedTargets[target.key] = target;
+    if (outputPort != null) _outputPortsByTarget[target.key] = outputPort;
     for (final entry in _factories.entries) {
       _attachParticipant(target, entry.key, entry.value);
     }
@@ -98,7 +104,13 @@ class DeviceOutputParticipantRegistry {
       }
     }
     _attachedTargets.remove(target.key);
+    _outputPortsByTarget.remove(target.key);
   }
+
+  /// Resolves the opaque output port only for an exact attached target.
+  /// Factories never receive a BLE arbitrator or output lease.
+  DeviceSignalOutputPort? outputPortOf(DeviceSignalControlTarget target) =>
+      _outputPortsByTarget[target.key];
 
   DeviceOutputParticipant? participantOf(
     DeviceSignalControlTarget target,

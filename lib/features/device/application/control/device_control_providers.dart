@@ -89,8 +89,7 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
                 .read(resonanceIntensityNotifierProvider.notifier)
                 .resetIntensities(),
     // Compatibility coordinator has no target-scoped Device port. Production
-    // output always uses a DeviceControlDomain and binds the Controller player
-    // through [_bindSelectedPresetOutputPort].
+    // output is granted through Feature-owned output participants.
     bindPresetLease: (_) {},
     bindResonanceLease:
         (lease) =>
@@ -153,12 +152,7 @@ final deviceControlDomainLifecycleProvider = Provider<
     controlRegistry: controlRegistry,
     participantRegistry: participantRegistry,
     createDomain:
-        (target) => DeviceControlDomain(
-          target: target,
-          router: router,
-          getPlaybackPosition:
-              () => ref.read(audioPlayerServiceProvider).player.position,
-        ),
+        (target) => DeviceControlDomain(target: target, router: router),
   );
   lifecycle.start();
   final activeLease = sessionLifecycle.activeLease;
@@ -387,9 +381,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (state == SignalMode.resonance) {
       final playerState = ref.read(playerStateNotifierProvider);
-      final SignalSyncService syncService =
-          _selectedDomain?.resonanceProducer ??
-          ref.read(signalSyncServiceProvider)!;
+      final SignalSyncService syncService = ref.read(signalSyncServiceProvider);
       if (!syncService.isActive &&
           playerState.isPlaying &&
           playerState.currentEntry != null) {
@@ -607,6 +599,22 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     _controlStateSubscription = registry
         .watch(target)
         .listen(_onDeviceControlStateChanged);
+    _bindSelectedPresetOutputPort();
+  }
+
+  /// Compatibility fallback for legacy compositions which have not built the
+  /// Controller participant factory yet. Production domains also receive this
+  /// binding from the participant grant lifecycle.
+  void _bindSelectedPresetOutputPort() {
+    final target = _controlTarget;
+    final port =
+        target == null
+            ? null
+            : ref
+                .read(deviceSignalControlRegistryProvider)
+                .domainOf(target)
+                ?.outputPort;
+    ref.read(waveformPlayerServiceProvider).bindOutputPort(port);
   }
 
   /// Ends the output authority for exactly the target that was selected while
@@ -632,6 +640,11 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   void _onDeviceControlStateChanged(DeviceControlState controlState) {
     switch (controlState.status) {
       case DeviceControlStatus.granted:
+        // A Story release followed by preset selection can grant the new lease
+        // after the Controller has already updated its waveform timer. Bind
+        // the exact target port at the grant boundary so the next tick sees
+        // the newly authorized handle rather than retaining a revoked one.
+        _bindSelectedPresetOutputPort();
         state = controlState.effectiveMode;
         ref
             .read(playerStateNotifierProvider.notifier)
@@ -663,12 +676,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     }
   }
 
-  DeviceControlDomain? get _selectedDomain {
-    final target = _controlTarget;
-    if (target == null || _usesLegacyControlTarget) return null;
-    return ref.read(deviceSignalControlRegistryProvider).domainOf(target);
-  }
-
   void _adoptDomainIfAvailable(
     DeviceSignalControlRegistry registry,
     DeviceSignalControlTarget target,
@@ -684,23 +691,16 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     _controlStateSubscription = registry
         .watch(target)
         .listen(_onDeviceControlStateChanged);
-    _bindSelectedPresetOutputPort();
-  }
-
-  void _bindSelectedPresetOutputPort() {
-    ref
-        .read(waveformPlayerServiceProvider)
-        .bindOutputPort(_selectedDomain?.outputPort);
   }
 
   void _syncSelectedResonanceProducer() {
-    final domain = _selectedDomain;
-    if (domain == null) return;
     final intensity = ref.read(resonanceIntensityNotifierProvider);
-    domain.resonanceProducer.setIntensity(
-      swingPercent: intensity.swing,
-      vibrationPercent: intensity.vibration,
-    );
+    ref
+        .read(signalSyncServiceProvider)
+        .setIntensity(
+          swingPercent: intensity.swing,
+          vibrationPercent: intensity.vibration,
+        );
   }
 
   Future<void> _startSync(int entryId) async {
@@ -710,9 +710,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
         .read(sessionTaskRegistryProvider)
         .register(lease, label: 'resonance-signal-sync');
     final repo = ref.read(resonanceRepositoryProvider);
-    final SignalSyncService syncService =
-        _selectedDomain?.resonanceProducer ??
-        ref.read(signalSyncServiceProvider)!;
+    final SignalSyncService syncService = ref.read(signalSyncServiceProvider);
 
     try {
       var signalPath = await repo.getSignalFilePathForEntry(entryId);
@@ -779,9 +777,7 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   }
 
   void _onPlayingChanged(PlayerState playerState) {
-    final SignalSyncService syncService =
-        _selectedDomain?.resonanceProducer ??
-        ref.read(signalSyncServiceProvider)!;
+    final SignalSyncService syncService = ref.read(signalSyncServiceProvider);
     if (!_hasActiveSessionLease || state != SignalMode.resonance) return;
 
     if (playerState.isPlaying) {

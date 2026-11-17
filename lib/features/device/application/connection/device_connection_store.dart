@@ -290,16 +290,34 @@ const _sentinel = Object();
 /// exposes [DeviceConnectionViewState] scalar facts only; features must not
 /// reach into the Registry or a managed BLE connection to determine whether a
 /// device is ready.
-class DeviceConnectionFacts {
+class DeviceConnectionFacts implements DeviceConnectionCatalog {
   DeviceConnectionFacts(this._state);
 
   final DeviceConnectionStoreState _state;
 
+  @override
   DeviceCurrentTarget get currentTarget => _state.currentTarget;
 
+  @override
   DeviceConnectionViewState? get selectedDevice => _state.selectedDevice;
 
+  /// All connected Device projections, in deterministic logical-device order.
+  @override
+  List<DeviceConnectionViewState> get devices {
+    final devices =
+        _state.devicesByLogicalDeviceId.values.toList()..sort(
+          (left, right) =>
+              left.logicalDeviceId.compareTo(right.logicalDeviceId),
+        );
+    return List<DeviceConnectionViewState>.unmodifiable(devices);
+  }
+
+  @override
+  DeviceConnectionViewState? deviceOf(String logicalDeviceId) =>
+      _state.deviceOf(logicalDeviceId);
+
   /// All ready output devices, in a deterministic logical-device order.
+  @override
   List<DeviceConnectionViewState> get readyOutputDevices {
     final devices =
         _state.devicesByLogicalDeviceId.values
@@ -322,9 +340,33 @@ class DeviceConnectionFacts {
       currentTarget.isAvailable ? selectedDevice : null;
 }
 
+/// Read-only Device connection catalog for Feature application code.
+///
+/// The catalog exposes immutable Device projections only. It deliberately
+/// does not expose [BleManagedConnection], a connection manager, or a way to
+/// select a target; lifecycle and selection remain separate Device services.
+abstract interface class DeviceConnectionCatalog {
+  DeviceCurrentTarget get currentTarget;
+
+  DeviceConnectionViewState? get selectedDevice;
+
+  List<DeviceConnectionViewState> get devices;
+
+  List<DeviceConnectionViewState> get readyOutputDevices;
+
+  DeviceConnectionViewState? deviceOf(String logicalDeviceId);
+}
+
 /// Typed Device facts used by Feature application code.
 final deviceConnectionFactsProvider = Provider<DeviceConnectionFacts>((ref) {
   return DeviceConnectionFacts(ref.watch(deviceConnectionStoreProvider));
+});
+
+/// Public read-only catalog for Feature code that needs connection facts.
+final deviceConnectionCatalogProvider = Provider<DeviceConnectionCatalog>((
+  ref,
+) {
+  return ref.watch(deviceConnectionFactsProvider);
 });
 
 /// Typed availability for the explicitly selected Device control target.

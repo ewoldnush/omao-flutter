@@ -3,8 +3,6 @@ import 'dart:async';
 import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/story_output_lease_binding.dart';
-import '../../../resonance/application/services/signal_sync_service.dart';
-import 'device_resonance_signal_output.dart';
 import 'device_session_signal_output_port.dart';
 import 'device_signal_control_registry.dart';
 import 'signal_arbitration_policy.dart';
@@ -19,7 +17,8 @@ class DeviceControlDomain {
   DeviceControlDomain({
     required this.target,
     required BleDeviceOutputRouter router,
-    required Duration Function() getPlaybackPosition,
+    @Deprecated('Resonance producers are Feature-owned participants.')
+    Duration Function()? getPlaybackPosition,
     StoryOutputLeaseBinding? storyLeaseBinding,
   }) : arbitrator = BleSignalArbitrator.forRouter(router) {
     arbitrator.replaceOutputTargets(<BleDeviceOutputTarget>[
@@ -32,11 +31,6 @@ class DeviceControlDomain {
       target: target,
       arbitrator: arbitrator,
     );
-    resonanceOutput = DeviceResonanceSignalOutputAdapter(arbitrator);
-    resonanceProducer = SignalSyncService(
-      output: resonanceOutput,
-      getPosition: getPlaybackPosition,
-    );
     this.storyLeaseBinding = storyLeaseBinding ?? StoryOutputLeaseBinding();
     coordinator = SignalControlCoordinator(
       arbitrator: arbitrator,
@@ -46,18 +40,28 @@ class DeviceControlDomain {
           () => outputPort.stopProducer(
             DeviceSessionSignalOutputPort.presetProducer,
           ),
-      stopResonance: resonanceProducer.stop,
+      stopResonance:
+          () => outputPort.stopProducer(
+            DeviceSessionSignalOutputPort.resonanceProducer,
+          ),
       clearPreset:
           () => outputPort.stopProducer(
             DeviceSessionSignalOutputPort.presetProducer,
           ),
-      clearResonance: resonanceProducer.stop,
+      clearResonance:
+          () => outputPort.stopProducer(
+            DeviceSessionSignalOutputPort.resonanceProducer,
+          ),
       bindPresetLease:
           (lease) => outputPort.bindLease(
             DeviceSessionSignalOutputPort.presetProducer,
             lease,
           ),
-      bindResonanceLease: resonanceOutput.bindLease,
+      bindResonanceLease:
+          (lease) => outputPort.bindLease(
+            DeviceSessionSignalOutputPort.resonanceProducer,
+            lease,
+          ),
       bindStoryLease: this.storyLeaseBinding.update,
     );
   }
@@ -65,8 +69,8 @@ class DeviceControlDomain {
   final DeviceSignalControlTarget target;
   final BleSignalArbitrator arbitrator;
   late final DeviceSessionSignalOutputPort outputPort;
-  late final SignalSyncService resonanceProducer;
-  late final DeviceResonanceSignalOutputAdapter resonanceOutput;
+  @Deprecated('Resonance producers are Feature-owned participants.')
+  final resonanceProducer = _DetachedResonanceProducer();
   late final StoryOutputLeaseBinding storyLeaseBinding;
   late final SignalControlCoordinator coordinator;
 
@@ -85,7 +89,12 @@ class DeviceControlDomain {
     // a removed domain keep a still-valid lease during that asynchronous stop.
     unawaited(terminateSessionOutput());
     outputPort.dispose();
-    resonanceProducer.dispose();
     arbitrator.dispose();
   }
+}
+
+/// Compatibility observation used only by focused legacy tests. Actual
+/// Resonance playback is now owned by its Feature participant.
+class _DetachedResonanceProducer {
+  bool get isActive => false;
 }

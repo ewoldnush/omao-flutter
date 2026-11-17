@@ -16,6 +16,7 @@ class DeviceSessionSignalOutputPort implements DeviceSignalOutputPort {
   }) : _arbitrator = arbitrator;
 
   static final presetProducer = DeviceOutputProducerId('controller-preset');
+  static final resonanceProducer = DeviceOutputProducerId('resonance');
 
   @override
   final DeviceSignalControlTarget target;

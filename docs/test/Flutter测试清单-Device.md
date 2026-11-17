@@ -79,6 +79,9 @@
 | `device.output.port.rejects-missing-or-stale-handle` | 未绑定生产者的 handle 返回 `notAuthorized`，不同连接代次的 handle 返回 `staleHandle`，两者均不得写出 payload。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.port.revoked-lease-removes-producer-handle` | Device 撤销 producer lease 后不再发放 handle，已发放的 handle 也不能停止或继续输出。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.port.rejects-foreign-lease` | 其他逻辑设备或连接代次签发的 BLE lease 不能绑定到当前 Device session 的 producer。 | 同上 | 无 | ✅ | 同上 |
+| `device.feature-output.contracts.expose-target-bound-frames` | Controller、Resonance、Story 的对外输出类型统一为 target/session 绑定的逻辑帧契约，Story 额外声明异步 `prepare`，不暴露 BLE 类型。 | Application 契约 | 无 | ✅ | `test/features/device/application/control/device_feature_signal_output_test.dart` |
+| `device.connection-catalog.exposes-read-only-projections` | 连接目录只暴露不可变 Device 投影、当前目标和可输出设备；Feature 不需要读取 `BleManagedConnection`。 | Application 契约 | 无 | ✅ | 同上 |
+| `device.usage-context.captures-selected-device-snapshot` | 使用日志上下文保留选中设备的稳定身份和可用性快照；无选择时返回类型化不可用快照。 | Application 契约 | 无 | ✅ | 同上 |
 
 <br>
 <br>

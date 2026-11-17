@@ -104,7 +104,10 @@ class DeviceControlDomainLifecycle {
     if (_domains.containsKey(controlTarget.key)) return;
     final domain = _createDomain(controlTarget);
     _domains[controlTarget.key] = domain;
-    _participantRegistry.attachTarget(controlTarget);
+    _participantRegistry.attachTarget(
+      controlTarget,
+      outputPort: domain.outputPort,
+    );
     final generation = _sessionGeneration;
     if (_sessionOutputEnabled && generation != null) {
       domain.activateSessionOutput(sessionGeneration: generation);
