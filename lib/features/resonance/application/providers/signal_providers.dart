@@ -6,9 +6,8 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/control/device_output_participant_registry.dart';
 import '../../../device/application/control/device_control_providers.dart'
-    show
-        deviceOutputParticipantRegistryProvider,
-        deviceSignalControlRegistryProvider;
+    show deviceSignalControlRegistryProvider;
+import '../../../device/application/control/device_output_participant_providers.dart';
 import '../../../device/application/control/device_current_target_resolver.dart';
 import '../../../device/application/control/device_resonance_signal_output.dart';
 import '../../../device/application/control/device_session_signal_output_port.dart';
@@ -38,7 +37,7 @@ SignalSyncService signalSyncService(Ref ref) {
   final participants = ref.read(deviceOutputParticipantRegistryProvider);
   participants.registerFactory(
     source: DeviceOutputParticipantSource.resonance,
-    factory: (_) => _ResonanceOutputParticipant(service),
+    factory: (target, output) => _ResonanceOutputParticipant(service),
   );
   ref.onDispose(() {
     // A ProviderContainer disposes its elements in an implementation-defined

@@ -32,11 +32,16 @@ import 'device_signal_control_registry.dart';
 import 'device_current_target_resolver.dart';
 import 'device_control_domain.dart';
 import 'device_control_domain_lifecycle.dart';
-import 'device_output_participant_registry.dart';
+import 'device_output_participant_providers.dart';
 import 'device_resonance_signal_output_provider.dart';
 import 'device_story_output_access.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
+
+// Transitional export: callers should import the neutral output provider
+// directly, while existing Device composition imports remain source-compatible.
+export 'device_output_participant_providers.dart'
+    show deviceOutputParticipantRegistryProvider;
 
 part 'device_control_providers.g.dart';
 
@@ -107,15 +112,6 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
 final deviceSignalControlRegistryProvider =
     Provider<DeviceSignalControlRegistry>((ref) {
       final registry = DeviceSignalControlRegistry();
-      ref.onDispose(registry.dispose);
-      return registry;
-    });
-
-/// Feature producers register target-scoped output participants here. Device
-/// owns their attach/revoke/detach lifecycle but does not construct them.
-final deviceOutputParticipantRegistryProvider =
-    Provider<DeviceOutputParticipantRegistry>((ref) {
-      final registry = DeviceOutputParticipantRegistry();
       ref.onDispose(registry.dispose);
       return registry;
     });

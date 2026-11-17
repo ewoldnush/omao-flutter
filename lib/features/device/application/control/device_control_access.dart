@@ -38,7 +38,21 @@ class DeviceControlAccess {
         ),
       );
     }
-    return _registry.handle(resolved, intent);
+    // A selected target can become visible before its control domain is
+    // attached (notably during startup and reconnect). Treat that window as
+    // a typed unavailability, never as an exception leaking into a Feature
+    // Notifier. The catch also preserves lightweight registry fakes used by
+    // application tests, which may implement handle() without stateOf().
+    try {
+      return _registry.handle(resolved, intent);
+    } on StateError {
+      return Future<SignalControlResult>.value(
+        const SignalControlRejected(
+          SignalControlFailure.connectionUnavailable,
+          reason: 'controlDomainUnavailable',
+        ),
+      );
+    }
   }
 }
 

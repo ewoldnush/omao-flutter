@@ -24,6 +24,50 @@ abstract interface class DeviceFeatureSignalOutput {
 abstract interface class DevicePresetSignalOutput
     implements DeviceFeatureSignalOutput {}
 
+/// Device-owned adapter that exposes one producer's logical output without
+/// leaking the underlying port or authorization handle to a Feature.
+class DevicePresetSignalOutputAdapter implements DevicePresetSignalOutput {
+  DevicePresetSignalOutputAdapter({
+    required this.target,
+    required DeviceSignalOutputPort? port,
+    required this.producer,
+  }) : _port = port;
+
+  @override
+  final DeviceSignalControlTarget target;
+  @override
+  final DeviceOutputProducerId producer;
+  final DeviceSignalOutputPort? _port;
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) {
+    final port = _port;
+    final handle = port?.handleFor(producer);
+    if (port == null || handle == null) {
+      return Future.value(
+        DeviceOutputSubmissionResult.rejected(
+          DeviceOutputSubmissionStatus.notAuthorized,
+        ),
+      );
+    }
+    return port.submit(handle: handle, frame: frame);
+  }
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() {
+    final port = _port;
+    final handle = port?.handleFor(producer);
+    if (port == null || handle == null) {
+      return Future.value(
+        DeviceOutputSubmissionResult.rejected(
+          DeviceOutputSubmissionStatus.notAuthorized,
+        ),
+      );
+    }
+    return port.stop(handle: handle);
+  }
+}
+
 /// Resonance producer output contract.
 abstract interface class DeviceResonanceFrameOutput
     implements DeviceFeatureSignalOutput {}

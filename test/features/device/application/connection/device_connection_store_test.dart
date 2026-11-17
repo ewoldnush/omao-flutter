@@ -354,6 +354,49 @@ void main() {
     );
   });
 
+  test('controller.mode-entry.preset-uses-device-control-access', () async {
+    final registry = DeviceSignalControlRegistry();
+    addTearDown(registry.dispose);
+    final target =
+        DeviceConnectionStoreState(
+          selectedLogicalDeviceId: 'one',
+          devicesByLogicalDeviceId: {
+            'one': DeviceConnectionViewState.fromManagedConnection(
+              _connection(
+                logicalDeviceId: 'one',
+                profileId: OmaoOneBleProfileConfiguration.profileId,
+                displayName: 'OMAO-ONE',
+                batteryLevel: 80,
+                connectionSessionId: 1,
+              ),
+            ),
+          },
+        ).currentTarget;
+    final access = DeviceControlAccess(
+      registry: registry,
+      currentTarget: () => target,
+    );
+
+    final result = await access.handle(
+      const SelectSignalMode(SignalMode.preset),
+    );
+
+    expect(
+      result,
+      isA<SignalControlRejected>()
+          .having(
+            (result) => result.failure,
+            'failure',
+            SignalControlFailure.connectionUnavailable,
+          )
+          .having(
+            (result) => result.reason,
+            'reason',
+            'controlDomainUnavailable',
+          ),
+    );
+  });
+
   test('device.control.current-target.routes-available-target', () async {
     final registry = _RecordingDeviceControlRegistry();
     addTearDown(registry.dispose);

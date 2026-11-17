@@ -274,6 +274,39 @@ void main() {
     );
   });
 
+  test(
+    'controller.waveform-playback.target-session-stop-keeps-replacement-active',
+    () {
+      final oldSession = WaveformPlaybackIdentity(
+        waveformId: 7,
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+      final newSession = WaveformPlaybackIdentity(
+        waveformId: 7,
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 2,
+      );
+      registry
+        ..tryRegister(
+          _activity(identity: oldSession, channel: WaveformChannel.vibration),
+        )
+        ..tryRegister(
+          _activity(identity: newSession, channel: WaveformChannel.vibration),
+        );
+
+      registry.stop(
+        source: WaveformPlaybackSource.controllerPreset,
+        channel: WaveformChannel.vibration,
+        logicalDeviceId: 'device-a',
+        connectionSessionId: 1,
+      );
+
+      expect(registry.activities, hasLength(1));
+      expect(registry.activities.single.identity, newSession);
+    },
+  );
+
   test('controller.waveform-playback.stop-and-clear-source-are-isolated', () {
     expect(registry.tryRegister(_activity()), isTrue);
     expect(

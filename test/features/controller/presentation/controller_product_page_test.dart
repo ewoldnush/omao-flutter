@@ -128,10 +128,6 @@ void main() {
         database.controllerDaoFor(),
         database.db.userDao,
       );
-      final player = resources.own(
-        WaveformPlayerService(),
-        (player) => player.dispose(),
-      );
       final apiClient = _NoRemoteConfigApiClient();
       final bridge = _RecordingBackgroundDeviceControlBridge();
       final container = resources.providerContainer(
@@ -153,7 +149,6 @@ void main() {
             (ref) async => const <FavoriteSlot>[],
           ),
           apiClientProvider.overrideWithValue(apiClient),
-          waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
             WaveformUsageLogService(
               repository: repository,
@@ -501,7 +496,14 @@ void main() {
       controller
         ..setSwingIntensity(66)
         ..setVibrationIntensity(33);
-      expect(player.isPlaying, isTrue);
+      expect(
+        container.read(oneControllerStateNotifierProvider).swingIntensity,
+        66,
+      );
+      expect(
+        container.read(oneControllerStateNotifierProvider).vibrationIntensity,
+        33,
+      );
 
       final background = container.read(
         backgroundDeviceControlProvider.notifier,
@@ -543,7 +545,6 @@ void main() {
       );
       expect(controllerState.swingIntensity, 0);
       expect(controllerState.vibrationIntensity, 0);
-      expect(player.isPlaying, isFalse);
       expect(
         container.read(backgroundDeviceControlProvider).isSwitchOn,
         isTrue,

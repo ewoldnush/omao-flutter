@@ -20,7 +20,7 @@ void main() {
     final createdTargets = <DeviceSignalControlTarget>[];
     registry.registerFactory(
       source: DeviceOutputParticipantSource.resonance,
-      factory: (target) {
+      factory: (target, output) {
         createdTargets.add(target);
         return _RecordingParticipant();
       },
@@ -52,7 +52,7 @@ void main() {
 
     registry.registerFactory(
       source: DeviceOutputParticipantSource.resonance,
-      factory: (target) {
+      factory: (target, output) {
         createdTargets.add(target);
         return _RecordingParticipant();
       },
@@ -66,13 +66,13 @@ void main() {
     addTearDown(registry.dispose);
     registry.registerFactory(
       source: DeviceOutputParticipantSource.resonance,
-      factory: (_) => _RecordingParticipant(),
+      factory: (target, output) => _RecordingParticipant(),
     );
 
     expect(
       () => registry.registerFactory(
         source: DeviceOutputParticipantSource.resonance,
-        factory: (_) => _RecordingParticipant(),
+        factory: (target, output) => _RecordingParticipant(),
       ),
       throwsStateError,
     );
@@ -99,7 +99,7 @@ void main() {
     final participant = _RecordingParticipant();
     registry.registerFactory(
       source: DeviceOutputParticipantSource.resonance,
-      factory: (_) => participant,
+      factory: (target, output) => participant,
     );
     const target = DeviceSignalControlTarget(
       logicalDeviceId: 'one-a',
@@ -122,7 +122,9 @@ void main() {
     final participants = <String, _RecordingParticipant>{};
     registry.registerFactory(
       source: DeviceOutputParticipantSource.resonance,
-      factory: (target) => participants[target.key] = _RecordingParticipant(),
+      factory:
+          (target, output) =>
+              participants[target.key] = _RecordingParticipant(),
     );
     const first = DeviceSignalControlTarget(
       logicalDeviceId: 'one-a',
@@ -167,11 +169,11 @@ void main() {
     registry
       ..registerFactory(
         source: DeviceOutputParticipantSource.resonance,
-        factory: (_) => resonance,
+        factory: (target, output) => resonance,
       )
       ..registerFactory(
         source: DeviceOutputParticipantSource.preset,
-        factory: (_) => preset,
+        factory: (target, output) => preset,
       );
     const target = DeviceSignalControlTarget(
       logicalDeviceId: 'one-a',
@@ -196,7 +198,9 @@ void main() {
       final participants = <String, _RecordingParticipant>{};
       participantRegistry.registerFactory(
         source: DeviceOutputParticipantSource.resonance,
-        factory: (target) => participants[target.key] = _RecordingParticipant(),
+        factory:
+            (target, output) =>
+                participants[target.key] = _RecordingParticipant(),
       );
       final lifecycle = DeviceControlDomainLifecycle(
         targetLifecycle: events.stream,
@@ -261,11 +265,11 @@ void main() {
     participantRegistry
       ..registerFactory(
         source: DeviceOutputParticipantSource.resonance,
-        factory: (_) => resonance,
+        factory: (target, output) => resonance,
       )
       ..registerFactory(
         source: DeviceOutputParticipantSource.preset,
-        factory: (_) => preset,
+        factory: (target, output) => preset,
       );
     final lifecycle = DeviceControlDomainLifecycle(
       targetLifecycle: events.stream,

@@ -1,4 +1,5 @@
 import 'device_signal_control_registry.dart';
+import 'device_feature_signal_output.dart';
 import 'device_signal_output_port.dart';
 
 /// A Feature-owned producer category that may participate in a Device output
@@ -10,7 +11,7 @@ enum DeviceOutputParticipantSource { preset, resonance, story }
 ///
 /// A participant never receives a BLE arbitrator or lease. Device retains
 /// that authority and informs the participant only about business lifecycle
-/// transitions. A Feature sends through its Device-owned output port.
+/// transitions. A Feature sends through a Device-owned typed output contract.
 abstract interface class DeviceOutputParticipant {
   void onOutputGranted();
 
@@ -24,7 +25,16 @@ abstract interface class DeviceOutputParticipant {
 }
 
 typedef DeviceOutputParticipantFactory =
-    DeviceOutputParticipant Function(DeviceSignalControlTarget target);
+    DeviceOutputParticipant Function(
+      DeviceSignalControlTarget target,
+      DeviceFeatureSignalOutput output,
+    );
+
+typedef DevicePresetOutputParticipantFactory =
+    DeviceOutputParticipant Function(
+      DeviceSignalControlTarget target,
+      DevicePresetSignalOutput output,
+    );
 
 /// Registry for Feature producer factories and target-scoped participants.
 ///
@@ -52,6 +62,19 @@ class DeviceOutputParticipantRegistry {
     for (final target in _attachedTargets.values) {
       _attachParticipant(target, source, factory);
     }
+  }
+
+  /// Registers Controller's typed preset producer without exposing the
+  /// generic output contract at the Feature call site.
+  void registerPresetFactory({
+    required DevicePresetOutputParticipantFactory factory,
+  }) {
+    registerFactory(
+      source: DeviceOutputParticipantSource.preset,
+      factory:
+          (target, output) =>
+              factory(target, output as DevicePresetSignalOutput),
+    );
   }
 
   void unregisterFactory(DeviceOutputParticipantSource source) {
@@ -108,7 +131,8 @@ class DeviceOutputParticipantRegistry {
   }
 
   /// Resolves the opaque output port only for an exact attached target.
-  /// Factories never receive a BLE arbitrator or output lease.
+  /// Kept for Device composition and compatibility; factories receive a typed
+  /// output adapter instead of this port.
   DeviceSignalOutputPort? outputPortOf(DeviceSignalControlTarget target) =>
       _outputPortsByTarget[target.key];
 
@@ -134,6 +158,26 @@ class DeviceOutputParticipantRegistry {
       () => {},
     );
     if (participants.containsKey(source)) return;
-    participants[source] = factory(target);
+    participants[source] = factory(target, _outputFor(target, source));
+  }
+
+  DeviceFeatureSignalOutput _outputFor(
+    DeviceSignalControlTarget target,
+    DeviceOutputParticipantSource source,
+  ) {
+    final producer = switch (source) {
+      DeviceOutputParticipantSource.preset => DeviceOutputProducerId(
+        'controller-preset',
+      ),
+      DeviceOutputParticipantSource.resonance => DeviceOutputProducerId(
+        'resonance',
+      ),
+      DeviceOutputParticipantSource.story => DeviceOutputProducerId('story'),
+    };
+    return DevicePresetSignalOutputAdapter(
+      target: target,
+      port: _outputPortsByTarget[target.key],
+      producer: producer,
+    );
   }
 }

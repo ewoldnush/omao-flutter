@@ -1095,8 +1095,8 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   void _setPresetSwingIntensity(int intensity) {
     ref
-        .read(signalModeNotifierProvider.notifier)
-        .setPresetSwingIntensity(intensity);
+        .read(oneControllerStateNotifierProvider.notifier)
+        .setSwingIntensity(intensity);
   }
 
   Object _editorRouteExtra(
@@ -1114,8 +1114,8 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   void _setPresetVibrationIntensity(int intensity) {
     ref
-        .read(signalModeNotifierProvider.notifier)
-        .setPresetVibrationIntensity(intensity);
+        .read(oneControllerStateNotifierProvider.notifier)
+        .setVibrationIntensity(intensity);
   }
 
   Future<void> _showDeviceSheet() async {
