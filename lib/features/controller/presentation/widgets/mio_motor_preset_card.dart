@@ -16,6 +16,7 @@ class MioMotorPresetCard extends StatelessWidget {
     this.strengthIndex,
     this.onPresetSelected,
     this.onStrengthChanged,
+    this.onSettingsTap,
     this.isEnabled = true,
     this.visualState = ControllerMotorWaveformCardVisualState.ready,
     this.unavailableMessage,
@@ -27,6 +28,7 @@ class MioMotorPresetCard extends StatelessWidget {
   final int? strengthIndex;
   final ValueChanged<String>? onPresetSelected;
   final ValueChanged<int>? onStrengthChanged;
+  final VoidCallback? onSettingsTap;
   final bool isEnabled;
   final ControllerMotorWaveformCardVisualState visualState;
   final String? unavailableMessage;
@@ -44,9 +46,9 @@ class MioMotorPresetCard extends StatelessWidget {
 
     return ControllerMotorWaveformCard(
       cardId: 'mio-vibration',
-      title: 'MIO 单电机设置',
-      description: 'OMAO-MIO 单电机控制器',
-      semanticLabel: 'OMAO-MIO 单电机控制',
+      title: 'MIO 吮吸设置',
+      description: 'OMAO-MIO 单通道吮吸控制',
+      semanticLabel: 'OMAO-MIO 单通道吮吸控制',
       headerIconAsset: ControllerAssets.vibratingTag,
       waveformIconAsset: ControllerAssets.vibratingItemTag,
       visualState: visualState,
@@ -66,7 +68,9 @@ class MioMotorPresetCard extends StatelessWidget {
               }
               : null,
       onStrengthChanged: isEnabled ? onStrengthChanged : null,
-      showSettings: false,
+      onSettingsTap: isEnabled ? onSettingsTap : null,
+      showSettings: true,
+      isSettingsEnabled: isEnabled,
       isStrengthEnabled: isEnabled,
     );
   }

@@ -131,8 +131,6 @@ Controller 配置已按 scope 隔离；MIO 仍仅开放 vibration，未适配的
 | `controller.background.mio-target.blocks-overlay` | MIO 不能开启未适配的后台悬浮控制；从 ONE 切换到 MIO 时关闭悬浮窗。 | Provider + bridge fake | 无 | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `controller.editor.offline-one.allows-supported-channel` | 已确认 ONE 的离线缓存允许进入受支持通道的编辑页面。 | Widget + Provider | 无 | ✅ | `test/features/controller/presentation/controller_editor_context_gate_test.dart` |
 | `controller.editor.invalid-capability.blocks-access` | 设备能力不支持路由通道时拒绝进入编辑页。 | 同上 | 无 | ✅ | 同上 |
-| `controller.editor.mio-scope.blocks-unisolated-storage` | MIO 配置尚未隔离时拒绝访问现有编辑页。 | 同上 | 无 | ✅ | 同上 |
-| `controller.editor.mio-routes.block-unisolated-storage` | MIO 作用域的常用配置及新建波形路由均不能进入未隔离存储。 | Router + Widget | 无 | ✅ | `test/core/router/app_router_test.dart` |
 | `device.mio.confirmed-profile.exposes-single-channel` | 真实 MIO Profile 与输出映射确认后，从连接到能力发布验证单通道；目前 Profile 尚未注册。 | BLE + Device 集成 | 无 | ⬜ | 待新增 |
 | `device.context.configuration.isolates-products` | Controller 接入配置作用域后，验证 ONE / MIO 的波形、槽位及同步数据隔离。 | Device + Controller 集成 | 无 | ⬜ | 待新增 |
 | `device.context.offline.permits-config-only` | 页面接入上下文后，离线可查看编辑配置，“使用”和强度开关不可操作。 | Widget + Provider | 无 | ⬜ | 待新增 |

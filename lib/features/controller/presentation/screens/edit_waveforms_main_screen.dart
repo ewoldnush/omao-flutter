@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
+import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../../core/error/omao_exception.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
@@ -50,14 +51,31 @@ class _EditWaveformsMainScreenState
     extends ConsumerState<EditWaveformsMainScreen> {
   static const _maxCustomWaveformsPerChannel = 18;
   late int _selectedChannelIndex =
-      widget.initialChannel == WaveformChannel.swing ? 0 : 1;
-  final List<int> _selectedCommonPageIndices = [0, 0];
+      _supportedChannels
+          .indexOf(widget.initialChannel)
+          .clamp(0, _supportedChannels.length - 1)
+          .toInt();
+  late final List<int> _selectedCommonPageIndices = List.filled(
+    _supportedChannels.length,
+    0,
+  );
   bool _isSaving = false;
   late final WaveformConfigEditingSession _editingSession;
   late final int _editingToken;
   var _editorInitializationQueued = false;
   List<Waveform>? _lastEditorWaveforms;
   List<FavoriteSlot>? _lastEditorFavoriteSlots;
+
+  ConfigurationScope get _scope =>
+      widget.routeContext?.scope ?? ConfigurationScope.omaoOne;
+
+  List<WaveformChannel> get _supportedChannels =>
+      _scope == ConfigurationScope.omaoMio
+          ? const [WaveformChannel.vibration]
+          : WaveformChannel.values;
+
+  WaveformChannel get _currentChannel =>
+      _supportedChannels[_selectedChannelIndex];
 
   @override
   void initState() {
@@ -74,8 +92,14 @@ class _EditWaveformsMainScreenState
 
   @override
   Widget build(BuildContext context) {
-    final favoriteSlotsAsync = ref.watch(favoriteSlotsProvider);
-    final waveformsAsync = ref.watch(waveformsProvider);
+    final favoriteSlotsAsync =
+        _scope == ConfigurationScope.omaoOne
+            ? ref.watch(favoriteSlotsProvider)
+            : ref.watch(favoriteSlotsForScopeProvider(_scope));
+    final waveformsAsync =
+        _scope == ConfigurationScope.omaoOne
+            ? ref.watch(waveformsProvider)
+            : ref.watch(waveformsForScopeProvider(_scope));
     final editorState = ref.watch(favoriteSlotConfigurationEditorProvider);
     final appearanceMode = ref.watch(appAppearanceProvider);
     final controllerTokens = AppearanceTokenCatalog.controller(appearanceMode);
@@ -133,10 +157,7 @@ class _EditWaveformsMainScreenState
                     final eligibleWaveforms =
                         editorState.waveformsById.values.toList();
 
-                    final currentChannel =
-                        _selectedChannelIndex == 0
-                            ? WaveformChannel.swing
-                            : WaveformChannel.vibration;
+                    final currentChannel = _currentChannel;
                     final currentCommonPageIndex =
                         _selectedCommonPageIndices[_selectedChannelIndex];
                     final currentChannelSlots =
@@ -176,17 +197,32 @@ class _EditWaveformsMainScreenState
                             foregroundColor: Colors.white,
                           ),
                           const SizedBox(height: 16),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 75),
-                            child: EditWaveformsChannelTabs(
-                              selectedIndex: _selectedChannelIndex,
-                              onChanged: (index) {
-                                setState(() {
-                                  _selectedChannelIndex = index;
-                                });
-                              },
+                          if (_supportedChannels.length > 1)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 75,
+                              ),
+                              child: EditWaveformsChannelTabs(
+                                selectedIndex: _selectedChannelIndex,
+                                onChanged: (index) {
+                                  setState(() {
+                                    _selectedChannelIndex = index;
+                                  });
+                                },
+                              ),
+                            )
+                          else
+                            Semantics(
+                              identifier: 'controller.waveform.editor.channel',
+                              child: const Text(
+                                '吮吸',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                          ),
                           const SizedBox(height: 24),
                           EditWaveformsCommonWaveformsSection(
                             pages: pages,
@@ -331,6 +367,7 @@ class _EditWaveformsMainScreenState
     final seed = FavoriteSlotConfigurationEditorSeed(
       waveforms: waveforms,
       favoriteSlots: favoriteSlots,
+      channels: _supportedChannels,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _editorInitializationQueued = false;
@@ -391,9 +428,7 @@ class _EditWaveformsMainScreenState
     List<FavoriteSlot> slots,
     List<Waveform> waveforms,
   ) {
-    return _selectedChannelIndex == 0
-        ? _buildWaveformPages(WaveformChannel.swing, slots, waveforms)
-        : _buildWaveformPages(WaveformChannel.vibration, slots, waveforms);
+    return _buildWaveformPages(_currentChannel, slots, waveforms);
   }
 
   List<List<Waveform>> _buildWaveformPages(
@@ -493,8 +528,9 @@ class _EditWaveformsMainScreenState
     });
 
     try {
-      final mutation = await ref
-          .read(waveformMutationCoordinatorProvider)
+      final mutation = await (_scope == ConfigurationScope.omaoOne
+              ? ref.read(waveformMutationCoordinatorProvider)
+              : ref.read(waveformMutationCoordinatorForScopeProvider(_scope)))
           .commitFavoriteSlotConfiguration(request);
 
       if (mutation case WaveformMutationFailed(:final error)) {
@@ -517,7 +553,10 @@ class _EditWaveformsMainScreenState
         return;
       }
       final result = (mutation as WaveformMutationSucceeded).commitResult;
-      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+      final coordinator =
+          _scope == ConfigurationScope.omaoOne
+              ? ref.read(waveformConfigSyncCoordinatorProvider)
+              : ref.read(waveformConfigSyncCoordinatorForScopeProvider(_scope));
 
       if (!mounted) {
         return;
@@ -643,12 +682,12 @@ class _EditWaveformsMainScreenState
   }
 
   Future<void> _showNewWaveformDialog() async {
-    final channel =
-        _selectedChannelIndex == 0
-            ? WaveformChannel.swing
-            : WaveformChannel.vibration;
+    final channel = _currentChannel;
     final waveforms =
-        ref.read(waveformsProvider).valueOrNull ?? const <Waveform>[];
+        (_scope == ConfigurationScope.omaoOne
+            ? ref.read(waveformsProvider).valueOrNull
+            : ref.read(waveformsForScopeProvider(_scope)).valueOrNull) ??
+        const <Waveform>[];
     final customWaveformCount =
         waveforms
             .where(

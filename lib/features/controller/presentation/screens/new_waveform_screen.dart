@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/features/controller/controller_assets.dart';
 import 'package:omao_app/shared/widgets/omao_toast.dart';
 
+import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/services/waveform_config_editing_session.dart';
@@ -17,6 +18,7 @@ import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/favorite_slot_configuration_commit.dart';
 import '../../domain/models/waveform.dart';
 import '../controllers/custom_waveform_editor.dart';
+import '../models/controller_editor_route_context.dart';
 import '../../../../shared/widgets/omao_app_bar.dart';
 import '../widgets/new_waveform_editor_card.dart';
 import '../widgets/waveform_editor_page_background.dart';
@@ -26,12 +28,14 @@ class NewWaveformScreen extends ConsumerStatefulWidget {
     required this.initialName,
     required this.channel,
     this.existingWaveform,
+    this.routeContext,
     super.key,
   });
 
   final String initialName;
   final WaveformChannel channel;
   final Waveform? existingWaveform;
+  final ControllerEditorRouteContext? routeContext;
 
   @override
   ConsumerState<NewWaveformScreen> createState() => _NewWaveformScreenState();
@@ -43,6 +47,9 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   late final WaveformConfigEditingSession _editingSession;
   late final int _editingToken;
   bool _editorInitialized = false;
+
+  ConfigurationScope get _scope =>
+      widget.routeContext?.scope ?? ConfigurationScope.omaoOne;
 
   @override
   void initState() {
@@ -60,7 +67,10 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
   @override
   Widget build(BuildContext context) {
     final allWaveforms =
-        ref.watch(waveformsProvider).valueOrNull ?? const <Waveform>[];
+        (_scope == ConfigurationScope.omaoOne
+            ? ref.watch(waveformsProvider).valueOrNull
+            : ref.watch(waveformsForScopeProvider(_scope)).valueOrNull) ??
+        const <Waveform>[];
     final channelWaveforms = allWaveforms
         .where((waveform) => waveform.channel == widget.channel)
         .toList(growable: false);
@@ -392,8 +402,9 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
     final notifier = ref.read(customWaveformEditorProvider.notifier);
     notifier.setSaving(true);
     try {
-      final mutation = await ref
-          .read(waveformMutationCoordinatorProvider)
+      final mutation = await (_scope == ConfigurationScope.omaoOne
+              ? ref.read(waveformMutationCoordinatorProvider)
+              : ref.read(waveformMutationCoordinatorForScopeProvider(_scope)))
           .commitCustomWaveform(waveform);
       if (mutation case CustomWaveformMutationBlocked(:final reason)) {
         if (!mounted) return;
@@ -429,7 +440,10 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
       }
       final commitResult =
           (mutation as CustomWaveformMutationSucceeded).commitResult;
-      final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+      final coordinator =
+          _scope == ConfigurationScope.omaoOne
+              ? ref.read(waveformConfigSyncCoordinatorProvider)
+              : ref.read(waveformConfigSyncCoordinatorForScopeProvider(_scope));
 
       if (commitResult.changedConfigurationChannels.contains(widget.channel)) {
         coordinator.notifyLocalConfigDataChanged(editLease: editLease);
@@ -524,8 +538,9 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
       final notifier = ref.read(customWaveformEditorProvider.notifier);
       notifier.setDeleting(true);
       try {
-        final mutation = await ref
-            .read(waveformMutationCoordinatorProvider)
+        final mutation = await (_scope == ConfigurationScope.omaoOne
+                ? ref.read(waveformMutationCoordinatorProvider)
+                : ref.read(waveformMutationCoordinatorForScopeProvider(_scope)))
             .deleteCustomWaveform(existing);
         if (mutation case CustomWaveformMutationBlocked(:final reason)) {
           if (!mounted) return;
@@ -560,7 +575,12 @@ class _NewWaveformScreenState extends ConsumerState<NewWaveformScreen> {
           return;
         }
         final success = mutation as CustomWaveformMutationSucceeded;
-        final coordinator = ref.read(waveformConfigSyncCoordinatorProvider);
+        final coordinator =
+            _scope == ConfigurationScope.omaoOne
+                ? ref.read(waveformConfigSyncCoordinatorProvider)
+                : ref.read(
+                  waveformConfigSyncCoordinatorForScopeProvider(_scope),
+                );
         if (success.commitResult.changedConfigurationChannels.contains(
           widget.channel,
         )) {

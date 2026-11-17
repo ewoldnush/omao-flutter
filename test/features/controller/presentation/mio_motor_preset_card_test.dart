@@ -58,6 +58,30 @@ void main() {
     expect(strength, isNotNull);
   });
 
+  testWidgets('controller.mio-card.exposes-suction-settings', (tester) async {
+    var opened = false;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: MioMotorPresetCard(
+              candidates: const MioControllerPresetCandidates(),
+              onSettingsTap: () => opened = true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('MIO 吮吸设置'), findsOneWidget);
+    await tester.tap(
+      find.bySemanticsIdentifier(
+        'controller.motor-card.mio-vibration.settings',
+      ),
+    );
+    expect(opened, isTrue);
+  });
+
   testWidgets('controller.mio-card.disabled-does-not-select', (tester) async {
     String? selected;
     await tester.pumpWidget(

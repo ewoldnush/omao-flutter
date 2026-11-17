@@ -68,6 +68,31 @@ void main() {
     expect(coordinator, isNotNull);
   });
 
+  test('controller.config.mio-sync.rejects-unscoped-backend', () async {
+    final mioRepository = ControllerRepositoryImpl(
+      database.controllerDaoFor(ConfigurationScope.omaoMio),
+      database.db.userDao,
+      configurationScope: ConfigurationScope.omaoMio,
+    );
+    final api = _RecordingConfigApiClient();
+    final coordinator = WaveformConfigSyncCoordinator(
+      repository: mioRepository,
+      apiClient: api,
+      lifecycle: lifecycle,
+      editingSession: editingSession,
+      configurationScope: ConfigurationScope.omaoMio,
+    );
+
+    await coordinator.startForActiveSession();
+    await coordinator.retryPendingLocalUploads();
+    await coordinator.flushPendingLocalUpload(WaveformChannel.vibration);
+    final reset = await coordinator.restoreFactoryDefaultsAndFetchRemote();
+
+    expect(api.getPaths, isEmpty);
+    expect(api.postPaths, isEmpty);
+    expect(reset, WaveformConfigFactoryResetResult.officialDefaultsRetained);
+  });
+
   test('controller.config.startup.fetches-channels-before-comparing', () async {
     final api = _RecordingConfigApiClient(delayedGets: true);
     final coordinator = coordinatorFor(api);

@@ -253,8 +253,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('初始化测试设备'), findsOneWidget);
-    expect(find.text('MIO 单电机设置'), findsOneWidget);
-    expect(find.text('OMAO-MIO 单电机控制器'), findsOneWidget);
+    expect(find.text('MIO 吮吸设置'), findsOneWidget);
+    expect(find.text('OMAO-MIO 单通道吮吸控制'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier('controller.motor-card.one-swing'),
       findsNothing,

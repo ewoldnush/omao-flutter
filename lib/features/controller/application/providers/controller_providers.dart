@@ -204,6 +204,24 @@ final waveformMutationCoordinatorProvider =
       );
     });
 
+/// Scope-bound mutation entry point for product-specific editor routes.
+///
+/// The legacy provider above remains the ONE default. New product surfaces
+/// must use this family so their local writes cannot accidentally use ONE's
+/// repository merely because the UI model is shared.
+final waveformMutationCoordinatorForScopeProvider = Provider.autoDispose
+    .family<WaveformMutationCoordinator, ConfigurationScope>(
+      (ref, scope) => WaveformMutationCoordinator(
+        repository: ref.watch(controllerRepositoryForScopeProvider(scope)),
+        playbackRegistry: ref.watch(waveformPlaybackRegistryProvider),
+        publishReadRefresh:
+            () =>
+                ref
+                    .read(controllerConfigurationReadRefreshProvider.notifier)
+                    .publishCommittedChange(),
+      ),
+    );
+
 /// Limits retry noise for deterministic historical-data conflicts while still
 /// allowing a repaired database to be retried after its storage epoch changes.
 class ControllerCatalogRetryGate {
@@ -632,6 +650,19 @@ Future<List<Waveform>> waveforms(Ref ref) async {
   return ref.read(controllerRepositoryProvider).getAllWaveforms();
 }
 
+/// Reads configuration from the repository and initialization pipeline of one
+/// product scope. The waveform model is shared; the scope is the isolation
+/// boundary for rows, catalog initialization and supported channels.
+final waveformsForScopeProvider = FutureProvider.autoDispose
+    .family<List<Waveform>, ConfigurationScope>((ref, scope) async {
+      ref.watch(controllerConfigurationReadRefreshProvider);
+      final initialization = await _catalogInitializationForScope(ref, scope);
+      _requireSuccessfulCatalogInitialization(initialization);
+      return ref
+          .read(controllerRepositoryForScopeProvider(scope))
+          .getAllWaveforms();
+    });
+
 /// Sync waveform presets from remote API, then refresh local provider.
 /// Returns true if remote sync succeeded, false if fell back to local.
 Future<bool> syncWaveformsFromRemote(Ref ref) async {
@@ -691,6 +722,17 @@ Future<List<domain.FavoriteSlot>> favoriteSlots(Ref ref) async {
   return ref.read(controllerRepositoryProvider).getAllFavoriteSlots();
 }
 
+/// Scope-bound counterpart of [favoriteSlotsProvider] for shared editor UI.
+final favoriteSlotsForScopeProvider = FutureProvider.autoDispose
+    .family<List<domain.FavoriteSlot>, ConfigurationScope>((ref, scope) async {
+      ref.watch(controllerConfigurationReadRefreshProvider);
+      final initialization = await _catalogInitializationForScope(ref, scope);
+      _requireSuccessfulCatalogInitialization(initialization);
+      return ref
+          .read(controllerRepositoryForScopeProvider(scope))
+          .getAllFavoriteSlots();
+    });
+
 @riverpod
 Future<List<domain.FavoriteSlot>> favoriteSlotsByChannel(
   Ref ref,
@@ -735,6 +777,18 @@ void _requireSuccessfulCatalogInitialization(
   }
   throw ControllerCatalogInitializationReadBlocked(result);
 }
+
+Future<ControllerCatalogInitializationResult> _catalogInitializationForScope(
+  Ref ref,
+  ConfigurationScope scope,
+) => switch (scope) {
+  ConfigurationScope.omaoOne => ref.watch(
+    controllerCatalogInitializationProvider.future,
+  ),
+  ConfigurationScope.omaoMio => ref.watch(
+    mioControllerCatalogInitializationProvider.future,
+  ),
+};
 
 @riverpod
 Future<List<domain.DeviceBinding>> deviceBindings(Ref ref) {
