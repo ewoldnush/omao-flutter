@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
-import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/models/device_signal.dart';
+import '../../../../core/devices/models/device_channel.dart';
+import '../../../device/application/control/device_feature_signal_output.dart';
+import '../../../device/application/control/device_signal_output_port.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/unity_message.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -19,9 +20,7 @@ class StoryBridgeService {
     required Future<void> Function() showFlutter,
     required Future<void> Function() initUnityEngine,
     required StoryRepository storyRepository,
-    required BleSignalArbitrator signalArbitrator,
-    void Function()? prepareStoryOutput,
-    void Function(BleOutputLease lease, DeviceSignal signal)? submitStoryOutput,
+    DeviceStorySignalOutput? storyOutput,
     Future<void> Function()? pauseResonancePlayback,
     Future<void> Function()? enterStoryControl,
     FutureOr<void> Function()? exitStoryControl,
@@ -37,9 +36,7 @@ class StoryBridgeService {
        _showFlutter = showFlutter,
        _initUnityEngine = initUnityEngine,
        _storyRepository = storyRepository,
-       _signalArbitrator = signalArbitrator,
-       _prepareStoryOutput = prepareStoryOutput,
-       _submitStoryOutput = submitStoryOutput,
+       _storyOutput = storyOutput,
        _pauseResonancePlayback = pauseResonancePlayback,
        _enterStoryControl = enterStoryControl,
        _exitStoryControl = exitStoryControl,
@@ -68,11 +65,7 @@ class StoryBridgeService {
   final Future<void> Function() _showFlutter;
   final Future<void> Function() _initUnityEngine;
   final StoryRepository _storyRepository;
-  final BleSignalArbitrator _signalArbitrator;
-  final void Function()? _prepareStoryOutput;
-  final void Function(BleOutputLease lease, DeviceSignal signal)?
-  _submitStoryOutput;
-  BleOutputLease? _outputLease;
+  final DeviceStorySignalOutput? _storyOutput;
   final Future<void> Function()? _pauseResonancePlayback;
   final Future<void> Function()? _enterStoryControl;
   final FutureOr<void> Function()? _exitStoryControl;
@@ -102,10 +95,6 @@ class StoryBridgeService {
   String? get lastAnimationState => _lastAnimationState;
   int get unityVisitCount => _unityVisitCount;
 
-  void bindOutputLease(BleOutputLease? lease) {
-    _outputLease = lease;
-  }
-
   /// 每次 Flutter 侧显示 Unity 容器时递增，便于区分同一次测试中的第几次进入。
   void onUnitySurfaceShown() {
     _unityVisitCount += 1;
@@ -129,12 +118,8 @@ class StoryBridgeService {
 
   /// Ensures the signal sender can run after reconnecting BLE.
   void prepareSignalSenderForUnity() {
-    final prepare = _prepareStoryOutput;
-    if (prepare != null) {
-      prepare();
-      return;
-    }
-    _signalArbitrator.prepareForStorySession();
+    final output = _storyOutput;
+    if (output != null) unawaited(output.prepare());
   }
 
   int _unityVisitCount = 0;
@@ -314,6 +299,7 @@ class StoryBridgeService {
     _storyControlActive = false;
     _lastAnimationState = null;
     _bluetoothEnabled = true;
+    _submitIdleOutput(reason: 'exit-scene');
     if (releaseStoryControl) await _exitStoryControl?.call();
     AppLogger().info(
       '[BT-Sync] exitScene reset bluetoothEnabled=true '
@@ -662,7 +648,6 @@ class StoryBridgeService {
         '[BT-Sync] handleUnityMessage dispatch type=${message.type} '
         'visit=$_unityVisitCount bluetoothEnabled=$_bluetoothEnabled '
         'hasActiveSession=${_activeSession != null} '
-        'arbitratorSource=${_signalArbitrator.activeSource?.name} '
         'ts=${DateTime.now().toIso8601String()}',
       );
     }
@@ -855,6 +840,14 @@ class StoryBridgeService {
     final delayMs = _readInt(data, const ['delayMs', 'signalDelayMs']);
     final isActiveSignal = swing > 0 || vibration > 0;
 
+    if (!_storyControlActive) {
+      AppLogger().info(
+        '[BT-Sync] _handleBluetoothSignal DROPPED inactive Story control '
+        'visit=$_unityVisitCount data=$data',
+      );
+      return;
+    }
+
     // Unity may send bluetoothToggle(false) from timeline StopEvent while local
     // BlueEnable stays true and PlayBlue still fires. Forward active signals
     // whenever Unity emits them; rely on Unity to stop emitting when the user
@@ -883,23 +876,24 @@ class StoryBridgeService {
       'ts=${DateTime.now().toIso8601String()}',
     );
 
-    final lease = _outputLease;
-    if (lease == null) {
+    final output = _storyOutput;
+    if (output == null) {
       AppLogger().warning(
-        '[BT-Sync] _handleBluetoothSignal dropped: no Story output lease '
+        '[BT-Sync] _handleBluetoothSignal dropped: no authorized Story output '
         'visit=$_unityVisitCount swing=$swing vibration=$vibration',
       );
       return;
     }
-    _submitStorySignal(
-      lease,
-      DeviceSignal(
-        levels: {
-          DeviceSignalOutput.swing: swing.clamp(0, 100),
-          DeviceSignalOutput.vibration: vibration.clamp(0, 100),
-        },
-        durationMs: durationMs,
-        delayMs: delayMs,
+    unawaited(
+      output.submit(
+        DeviceSignalFrame(
+          levels: {
+            WaveformChannel.swing: swing.clamp(0, 100),
+            WaveformChannel.vibration: vibration.clamp(0, 100),
+          },
+          durationMs: durationMs,
+          delayMs: delayMs,
+        ),
       ),
     );
   }
@@ -1054,6 +1048,7 @@ class StoryBridgeService {
       ),
     );
     _invalidateStoryProgress(session.characterId, storyId);
+    _submitIdleOutput(reason: 'story-complete');
   }
 
   Future<void> _handleRequestNextStory(Map<String, dynamic> data) async {
@@ -1227,26 +1222,13 @@ class StoryBridgeService {
   }
 
   void _submitIdleOutput({required String reason}) {
-    final lease = _outputLease;
-    if (lease == null) return;
+    final output = _storyOutput;
+    if (output == null) return;
     AppLogger().info(
       '[BT-Sync] submit Story idle output reason=$reason '
       'visit=$_unityVisitCount',
     );
-    _submitStorySignal(lease, DeviceSignal(levels: const {}));
-  }
-
-  void _submitStorySignal(BleOutputLease lease, DeviceSignal signal) {
-    final submit = _submitStoryOutput;
-    if (submit != null) {
-      submit(lease, signal);
-      return;
-    }
-    _signalArbitrator.submit(
-      lease,
-      signal,
-      logicalDeviceId: lease.logicalDeviceId,
-    );
+    unawaited(output.submitIdle());
   }
 
   _ProgressPublishGuard? _captureProgressPublishGuard() {

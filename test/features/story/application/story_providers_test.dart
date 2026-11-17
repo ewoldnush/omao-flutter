@@ -20,7 +20,6 @@ import 'package:omao_app/features/story/application/providers/story_providers.da
 import 'package:omao_app/features/story/application/services/story_bridge_service.dart';
 import 'package:omao_app/features/story/application/services/story_control_lease_coordinator.dart';
 import 'package:omao_app/features/story/application/services/story_unity_sync_coordinator.dart';
-import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/story/domain/models/story_checkpoint.dart';
@@ -160,7 +159,6 @@ void main() {
         showFlutter: () async {},
         initUnityEngine: () async {},
         storyRepository: _FakeStoryRepository(),
-        signalArbitrator: arbitrator,
         invalidateStoryProgress: (_, _) {},
         invalidateStoryCheckpoints: (_) {},
         onUnitySurfaceVisibilityChanged: surfaceVisibility.add,
@@ -221,7 +219,6 @@ void main() {
         showFlutter: () async {},
         initUnityEngine: () async {},
         storyRepository: _FakeStoryRepository(),
-        signalArbitrator: arbitrator,
         invalidateStoryProgress: (_, _) {},
         invalidateStoryCheckpoints: (_) {},
         onUnitySurfaceVisibilityChanged:

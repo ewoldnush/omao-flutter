@@ -30,8 +30,11 @@ class DeviceOutputProducerId {
 /// active profile's BLE protocol only after target, capability and authority
 /// checks have passed.
 class DeviceSignalFrame {
-  DeviceSignalFrame({required Map<WaveformChannel, int> levels})
-    : levels = Map.unmodifiable(levels) {
+  DeviceSignalFrame({
+    required Map<WaveformChannel, int> levels,
+    this.durationMs,
+    this.delayMs,
+  }) : levels = Map.unmodifiable(levels) {
     for (final entry in this.levels.entries) {
       if (entry.value < 0 || entry.value > 100) {
         throw ArgumentError.value(
@@ -44,6 +47,12 @@ class DeviceSignalFrame {
   }
 
   final Map<WaveformChannel, int> levels;
+
+  /// Optional timing supplied by producers such as Story. Device forwards
+  /// this logical timing to the confirmed profile encoder without exposing a
+  /// BLE signal model to the Feature.
+  final int? durationMs;
+  final int? delayMs;
 
   int levelOf(WaveformChannel channel) => levels[channel] ?? 0;
 

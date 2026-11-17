@@ -6,7 +6,6 @@ import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/story_output_lease_binding.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
@@ -360,9 +359,6 @@ void main() {
       final router = BleDeviceOutputRouter();
       final registry = DeviceSignalControlRegistry();
       final manager = _FakeManager();
-      final storyBinding = StoryOutputLeaseBinding();
-      final storyBindings = <BleOutputLease?>[];
-      storyBinding.attach(storyBindings.add);
       const target = BleDeviceOutputTarget(
         logicalDeviceId: 'device-a',
         connectionSessionId: 1,
@@ -380,7 +376,6 @@ void main() {
               target: target,
               router: router,
               getPlaybackPosition: () => Duration.zero,
-              storyLeaseBinding: storyBinding,
             ),
       );
       addTearDown(() async {
@@ -406,12 +401,7 @@ void main() {
                 const SelectSignalMode(SignalMode.preset),
               )
               as SignalControlApplied;
-      // Story playback is an external producer. Model its currently bound
-      // lease here so invalidation verifies it is detached with the built-in
-      // preset and resonance producers.
-      storyBinding.update(applied.lease);
       expect(applied.lease, isNotNull);
-      expect(storyBindings.last, same(applied.lease));
 
       await router.invalidate(target);
       events.add(
@@ -431,7 +421,6 @@ void main() {
         isNull,
       );
       expect(domain.resonanceProducer.isActive, isFalse);
-      expect(storyBindings.last, isNull);
       expect(
         registry.stateOf(controlTarget)!.status,
         DeviceControlStatus.unavailable,

@@ -17,6 +17,7 @@ class DeviceSessionSignalOutputPort implements DeviceSignalOutputPort {
 
   static final presetProducer = DeviceOutputProducerId('controller-preset');
   static final resonanceProducer = DeviceOutputProducerId('resonance');
+  static final storyProducer = DeviceOutputProducerId('story');
 
   @override
   final DeviceSignalControlTarget target;
@@ -65,6 +66,8 @@ class DeviceSessionSignalOutputPort implements DeviceSignalOutputPort {
           for (final entry in frame.levels.entries)
             DeviceSignalOutput.values.byName(entry.key.name): entry.value,
         },
+        durationMs: frame.durationMs,
+        delayMs: frame.delayMs,
       ),
       logicalDeviceId: target.logicalDeviceId,
     );

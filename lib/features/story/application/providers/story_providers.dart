@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/story_progress.dart';
 import '../../domain/models/story_checkpoint.dart';
@@ -18,10 +16,11 @@ import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../device/application/control/device_control_providers.dart';
-import '../../../device/application/control/device_current_target_resolver.dart';
 import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/control/device_output_participant_registry.dart';
 import '../services/story_bridge_service.dart';
 import '../services/story_control_lease_coordinator.dart';
+import '../services/story_device_signal_output.dart';
 
 part 'story_providers.g.dart';
 
@@ -73,7 +72,14 @@ Future<List<StoryCheckpoint>> storyCheckpoints(
 StoryBridgeService storyBridgeService(Ref ref) {
   final unityBridge = ref.watch(unityBridgeProvider);
   final storyRepository = ref.watch(storyRepositoryProvider);
-  final storyOutput = ref.watch(deviceStoryOutputAccessProvider);
+  final storyOutput = StoryDeviceSignalOutput();
+  final participants = ref.read(deviceOutputParticipantRegistryProvider);
+  participants.registerFactory(
+    source: DeviceOutputParticipantSource.story,
+    factory:
+        (context) =>
+            StoryOutputParticipant(output: storyOutput, context: context),
+  );
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
   // StoryBridgeService 会跨越 Unity 切换与认证/设备校验等异步边界存活。
@@ -84,21 +90,6 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final playerStateNotifier = ref.read(playerStateNotifierProvider.notifier);
 
   late final StoryBridgeService service;
-  late final void Function(BleOutputLease? lease) bindOutputLease;
-  StoryOutputLeaseBinding? attachedOutputLeaseBinding;
-  var selectedControlTarget = resolveDeviceSignalControlTarget(
-    ref.read(deviceCurrentTargetProvider),
-  );
-
-  void syncSelectedStoryBinding() {
-    final target = selectedControlTarget;
-    final next = storyOutput.leaseBindingFor(target);
-    if (identical(attachedOutputLeaseBinding, next)) return;
-    final previous = attachedOutputLeaseBinding;
-    if (previous != null) previous.detach(bindOutputLease);
-    attachedOutputLeaseBinding = next;
-    next.attach(bindOutputLease);
-  }
 
   DeviceConnectionViewState? currentReadyDevice() {
     final devices =
@@ -221,11 +212,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
     },
     initUnityEngine: nativeBridge.initUnityEngine,
     storyRepository: storyRepository,
-    signalArbitrator: ref.watch(bleSignalArbitratorProvider),
-    prepareStoryOutput: () {
-      storyOutput.prepare(selectedControlTarget);
-    },
-    submitStoryOutput: storyOutput.submit,
+    storyOutput: storyOutput,
     pauseResonancePlayback: () async {
       if (!playerStateNotifier.isPlaying) return;
       await playerStateNotifier.pause();
@@ -245,24 +232,6 @@ StoryBridgeService storyBridgeService(Ref ref) {
     // Keeping this service passive prevents duplicate progress publishes.
     listenToUnityMessages: false,
   );
-  bindOutputLease = service.bindOutputLease;
-  syncSelectedStoryBinding();
-  ref.listen(deviceCurrentTargetProvider, (_, next) {
-    selectedControlTarget = resolveDeviceSignalControlTarget(next);
-    syncSelectedStoryBinding();
-  });
-  final domainSubscription = ref
-      .read(deviceSignalControlRegistryProvider)
-      .domainRegistered
-      .listen((domain) {
-        final selected = selectedControlTarget;
-        if (selected?.logicalDeviceId == domain.target.logicalDeviceId &&
-            selected?.connectionSessionId ==
-                domain.target.connectionSessionId) {
-          syncSelectedStoryBinding();
-        }
-      });
-
   Future<void> syncBluetoothState(DeviceConnectionViewState? device) {
     final connected = device != null;
     AppLogger().info(
@@ -287,12 +256,8 @@ StoryBridgeService storyBridgeService(Ref ref) {
   });
 
   ref.onDispose(() {
-    unawaited(domainSubscription.cancel());
-    attachedOutputLeaseBinding?.detach(bindOutputLease);
-    // A storage-driven provider rebuild may already have attached the lease to
-    // its replacement service. Do not let this stale instance submit an idle
-    // frame while disposing.
-    service.bindOutputLease(null);
+    storyOutput.deactivate();
+    participants.unregisterFactory(DeviceOutputParticipantSource.story);
     service.dispose();
   });
 

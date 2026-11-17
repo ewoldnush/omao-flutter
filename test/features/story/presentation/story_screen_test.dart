@@ -26,7 +26,6 @@ import 'package:omao_app/features/story/domain/models/story_checkpoint.dart';
 import 'package:omao_app/features/story/domain/models/story_progress.dart';
 import 'package:omao_app/features/story/domain/repositories/story_repository.dart';
 import 'package:omao_app/features/story/presentation/screens/story_screen.dart';
-import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
@@ -59,7 +58,6 @@ void main() {
         showFlutter: () async {},
         initUnityEngine: () async {},
         storyRepository: _FakeStoryRepository(),
-        signalArbitrator: arbitrator,
         enterStoryControl: () async {},
         exitStoryControl: () {},
         invalidateStoryProgress: (_, _) {},
@@ -131,7 +129,6 @@ void main() {
       showFlutter: () async => showFlutterCalls++,
       initUnityEngine: () async {},
       storyRepository: _FakeStoryRepository(),
-      signalArbitrator: arbitrator,
       invalidateStoryProgress: (_, _) {},
       invalidateStoryCheckpoints: (_) {},
       listenToUnityMessages: false,
@@ -200,7 +197,6 @@ void main() {
       showFlutter: () async => showFlutterCalls++,
       initUnityEngine: () async => throw StateError('init failed'),
       storyRepository: _FakeStoryRepository(),
-      signalArbitrator: arbitrator,
       invalidateStoryProgress: (_, _) {},
       invalidateStoryCheckpoints: (_) {},
       listenToUnityMessages: false,
@@ -263,7 +259,6 @@ void main() {
       showFlutter: () async {},
       initUnityEngine: () async {},
       storyRepository: _FakeStoryRepository(),
-      signalArbitrator: arbitrator,
       enterStoryControl: () async {},
       exitStoryControl: () => exitCalls += 1,
       invalidateStoryProgress: (_, _) {},
@@ -402,7 +397,6 @@ void main() {
         showFlutter: () async {},
         initUnityEngine: () async {},
         storyRepository: _FakeStoryRepository(),
-        signalArbitrator: arbitrator,
         invalidateStoryProgress: (_, _) {},
         invalidateStoryCheckpoints: (_) {},
         listenToUnityMessages: false,
@@ -550,7 +544,6 @@ void main() {
           showFlutter: () async {},
           initUnityEngine: () async {},
           storyRepository: _FakeStoryRepository(),
-          signalArbitrator: arbitrator,
           invalidateStoryProgress: (_, _) {},
           invalidateStoryCheckpoints: (_) {},
           onUnitySurfaceVisibilityChanged:

@@ -8,11 +8,14 @@ import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
-import 'package:omao_app/core/bluetooth/models/device_signal.dart';
+import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/core/platform/native_bridge.dart';
 import 'package:omao_app/core/platform/page_switcher.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
 import 'package:omao_app/features/story/application/services/story_bridge_service.dart';
+import 'package:omao_app/features/device/application/control/device_feature_signal_output.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
 import 'package:omao_app/features/story/domain/models/story_catalog.dart';
 import 'package:omao_app/features/story/domain/models/story_checkpoint.dart';
 import 'package:omao_app/features/story/domain/models/story_progress.dart';
@@ -43,7 +46,6 @@ void main() {
       showUnity: () async => calls.add('show'),
       showFlutter: () async {},
       storyRepository: _FakeStoryRepository(),
-      signalArbitrator: arbitrator,
       pauseResonancePlayback: () async => calls.add('pause-resonance'),
       enterStoryControl: () async => calls.add('enter-story-control'),
       invalidateStoryProgress: (_, _) {},
@@ -78,7 +80,6 @@ void main() {
       showUnity: () async => calls.add('show-unity'),
       showFlutter: () async => calls.add('show-flutter'),
       storyRepository: _FakeStoryRepository(),
-      signalArbitrator: arbitrator,
       enterStoryControl: () async {
         calls.add('enter-story-control');
         arbitrator.beginExclusiveControl(SignalSource.story);
@@ -132,7 +133,6 @@ void main() {
       showUnity: () async => calls.add('show-unity'),
       showFlutter: () async => calls.add('show-flutter'),
       storyRepository: _FakeStoryRepository(),
-      signalArbitrator: arbitrator,
       enterStoryControl: () async {
         calls.add('enter-story-control');
         arbitrator.beginExclusiveControl(SignalSource.story);
@@ -321,12 +321,13 @@ void main() {
   test('story.bridge.bluetooth-state-and-toggle-stay-synchronized', () async {
     final harness = _StoryHarness();
     addTearDown(harness.dispose);
-    final acquired = await harness.arbitrator.acquire(
+    await harness.service.showStoryMenu();
+    await harness.arbitrator.acquire(
       const BleOutputOwner('story'),
       exclusive: true,
       target: _testTarget,
     );
-    harness.service.bindOutputLease((acquired as BleOutputLeaseGranted).lease);
+    harness.output.enabled = true;
 
     await harness.service.syncBluetoothState(
       connected: true,
@@ -346,12 +347,7 @@ void main() {
       ),
     );
     await _flushUnityMessage();
-    expect(
-      harness.arbitrator.lastDispatchedDeviceSignal?.levelOf(
-        DeviceSignalOutput.swing,
-      ),
-      40,
-    );
+    expect(harness.output.frames.last.levelOf(WaveformChannel.swing), 40);
 
     harness.messages.add(
       const UnityMessage(
@@ -360,23 +356,13 @@ void main() {
       ),
     );
     await _flushUnityMessage();
-    expect(
-      harness.arbitrator.lastDispatchedDeviceSignal?.levelOf(
-        DeviceSignalOutput.swing,
-      ),
-      0,
-    );
+    expect(harness.output.frames.last.levelOf(WaveformChannel.swing), 0);
 
     harness.messages.add(
       const UnityMessage(type: UnityToFlutterMessages.bluetoothSignalEnded),
     );
     await _flushUnityMessage();
-    expect(
-      harness.arbitrator.lastDispatchedDeviceSignal?.levelOf(
-        DeviceSignalOutput.vibration,
-      ),
-      0,
-    );
+    expect(harness.output.frames.last.levelOf(WaveformChannel.vibration), 0);
 
     harness.messages.add(
       const UnityMessage(
@@ -385,30 +371,28 @@ void main() {
       ),
     );
     await _flushUnityMessage();
-    expect(
-      harness.arbitrator.lastDispatchedDeviceSignal?.levelOf(
-        DeviceSignalOutput.swing,
-      ),
-      50,
-    );
-  });
-
-  test('story.bridge.bluetooth-signal-without-lease-is-dropped', () async {
-    final harness = _StoryHarness();
-    addTearDown(harness.dispose);
-
-    await harness.service.handleUnityMessage(
-      const UnityMessage(
-        type: UnityToFlutterMessages.bluetoothSignal,
-        data: {'swing': 40, 'vibration': 30},
-      ),
-    );
-
-    expect(harness.arbitrator.lastDispatchedDeviceSignal, isNull);
+    expect(harness.output.frames.last.levelOf(WaveformChannel.swing), 50);
   });
 
   test(
-    'story.bridge.lease-bound-output-uses-injected-target-dispatcher',
+    'story.bridge.bluetooth-signal-without-authorization-is-dropped',
+    () async {
+      final harness = _StoryHarness();
+      addTearDown(harness.dispose);
+
+      await harness.service.handleUnityMessage(
+        const UnityMessage(
+          type: UnityToFlutterMessages.bluetoothSignal,
+          data: {'swing': 40, 'vibration': 30},
+        ),
+      );
+
+      expect(harness.output.frames, isEmpty);
+    },
+  );
+
+  test(
+    'story.bridge.participant-output-converts-unity-frame-and-timing',
     () async {
       final messages = StreamController<UnityMessage>();
       final manager = _FakeBleConnectionManager();
@@ -416,8 +400,7 @@ void main() {
         transport: manager,
         profile: LegacyDualMotorBleDeviceProfile(),
       )..activateSessionOutput();
-      final submitted = <(BleOutputLease, DeviceSignal)>[];
-      var prepareCalls = 0;
+      final output = _RecordingStoryOutput()..enabled = true;
       final service = StoryBridgeService(
         unityMessages: messages.stream,
         sendToUnity: (_) async {},
@@ -425,9 +408,7 @@ void main() {
         showUnity: () async {},
         showFlutter: () async {},
         storyRepository: _FakeStoryRepository(),
-        signalArbitrator: arbitrator,
-        prepareStoryOutput: () => prepareCalls++,
-        submitStoryOutput: (lease, signal) => submitted.add((lease, signal)),
+        storyOutput: output,
         invalidateStoryProgress: (_, _) {},
         invalidateStoryCheckpoints: (_) {},
       );
@@ -437,29 +418,87 @@ void main() {
         await messages.close();
         manager.dispose();
       });
-      final acquired = await arbitrator.acquire(
-        const BleOutputOwner('story'),
-        exclusive: true,
-        target: _testTarget,
-      );
-      final lease = (acquired as BleOutputLeaseGranted).lease;
-      service.bindOutputLease(lease);
-
+      await service.showStoryMenu();
       service.prepareSignalSenderForUnity();
       await service.handleUnityMessage(
         const UnityMessage(
           type: UnityToFlutterMessages.bluetoothSignal,
-          data: {'swing': 40, 'vibration': 25},
+          data: {
+            'swing': 40,
+            'vibration': 25,
+            'durationMs': 0x1234,
+            'delayMs': 100,
+          },
         ),
       );
 
-      expect(prepareCalls, 1);
-      expect(submitted, hasLength(1));
-      expect(submitted.single.$1, same(lease));
-      expect(submitted.single.$2.levelOf(DeviceSignalOutput.swing), 40);
-      expect(submitted.single.$2.levelOf(DeviceSignalOutput.vibration), 25);
+      expect(output.prepareCalls, 1);
+      expect(output.frames, hasLength(1));
+      expect(output.frames.single.levelOf(WaveformChannel.swing), 40);
+      expect(output.frames.single.levelOf(WaveformChannel.vibration), 25);
+      expect(output.frames.single.durationMs, 0x1234);
+      expect(output.frames.single.delayMs, 100);
     },
   );
+
+  test('story.bridge.exit-stops-output-and-drops-late-unity-signal', () async {
+    final harness = _StoryHarness();
+    addTearDown(harness.dispose);
+    harness.output.enabled = true;
+    await harness.service.showStoryMenu();
+    await harness.service.handleUnityMessage(
+      const UnityMessage(
+        type: UnityToFlutterMessages.bluetoothSignal,
+        data: {'swing': 60, 'vibration': 20},
+      ),
+    );
+    await _flushUnityMessage();
+    expect(harness.output.frames.last.isIdle, isFalse);
+
+    await harness.service.exitScene();
+    await _flushUnityMessage();
+    expect(harness.output.frames.last.isIdle, isTrue);
+    final frameCount = harness.output.frames.length;
+
+    await harness.service.handleUnityMessage(
+      const UnityMessage(
+        type: UnityToFlutterMessages.bluetoothSignal,
+        data: {'swing': 90, 'vibration': 90},
+      ),
+    );
+    await _flushUnityMessage();
+    expect(harness.output.frames, hasLength(frameCount));
+  });
+
+  test('story.bridge.story-complete-stops-current-output', () async {
+    final harness = _StoryHarness();
+    addTearDown(harness.dispose);
+    harness.output.enabled = true;
+    final entry = StoryCatalog.entries.first;
+    await harness.service.enterScene(
+      characterId: entry.characterId,
+      sceneId: entry.sceneId,
+      storyId: entry.storyId,
+      unityStoryId: entry.unityStoryId,
+    );
+    await harness.service.handleUnityMessage(
+      const UnityMessage(
+        type: UnityToFlutterMessages.bluetoothSignal,
+        data: {'swing': 50, 'vibration': 10},
+      ),
+    );
+    await _flushUnityMessage();
+    expect(harness.output.frames.last.isIdle, isFalse);
+
+    await harness.service.handleUnityMessage(
+      UnityMessage(
+        type: UnityToFlutterMessages.storyComplete,
+        data: {'storyId': entry.storyId},
+      ),
+    );
+    await _flushUnityMessage();
+    expect(harness.output.frames.last.isIdle, isTrue);
+  });
 
   test('story.bridge.story-entered-restores-progress-for-menu-entry', () async {
     final entry = StoryCatalog.entries.first;
@@ -955,7 +994,7 @@ class _StoryHarness {
         if (showFlutterError != null) throw showFlutterError;
       },
       storyRepository: repository,
-      signalArbitrator: arbitrator,
+      storyOutput: output,
       pauseResonancePlayback: () async => calls.add('pause-resonance'),
       enterStoryControl: () async {
         calls.add('enter-story-control');
@@ -980,6 +1019,7 @@ class _StoryHarness {
   final sentMessages = <UnityMessage>[];
   final invalidatedProgress = <String>[];
   final invalidatedCheckpoints = <String>[];
+  final output = _RecordingStoryOutput();
   late final BleSignalArbitrator arbitrator;
   late final StoryBridgeService service;
 
@@ -989,6 +1029,41 @@ class _StoryHarness {
     await messages.close();
     manager.dispose();
   }
+}
+
+class _RecordingStoryOutput implements DeviceStorySignalOutput {
+  var enabled = false;
+  var prepareCalls = 0;
+  final frames = <DeviceSignalFrame>[];
+
+  @override
+  DeviceOutputProducerId get producer => DeviceOutputProducerId('story-test');
+
+  @override
+  DeviceSignalControlTarget get target => const DeviceSignalControlTarget(
+    logicalDeviceId: 'story-test',
+    connectionSessionId: 1,
+  );
+
+  @override
+  Future<void> prepare() async {
+    prepareCalls++;
+  }
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async {
+    if (!enabled) {
+      return DeviceOutputSubmissionResult.rejected(
+        DeviceOutputSubmissionStatus.notAuthorized,
+      );
+    }
+    frames.add(frame);
+    return const DeviceOutputSubmissionResult.accepted();
+  }
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() =>
+      submit(DeviceSignalFrame(levels: const {}));
 }
 
 class _FakeBleConnectionManager extends BleConnectionManager {

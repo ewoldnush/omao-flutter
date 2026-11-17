@@ -7,7 +7,6 @@ import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -19,7 +18,6 @@ import 'device_control_domain.dart';
 import 'device_control_domain_lifecycle.dart';
 import 'device_output_participant_registry.dart';
 import 'device_output_mode.dart';
-import 'device_story_output_access.dart';
 import 'signal_arbitration_policy.dart';
 import 'signal_control_coordinator.dart';
 
@@ -83,8 +81,7 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
     // Resonance output is target-scoped and supplied by its Feature
     // participant. The legacy global coordinator never owns that port.
     bindResonanceLease: (_) {},
-    bindStoryLease:
-        (lease) => ref.read(storyOutputLeaseBindingProvider).update(lease),
+    bindStoryLease: (_) {},
   );
 });
 
@@ -108,18 +105,6 @@ final deviceOutputParticipantRegistryProvider =
       ref.onDispose(registry.dispose);
       return registry;
     });
-
-/// Story's target-scoped Device output port. Story must not inspect a control
-/// domain or resolve a BLE arbitrator by itself.
-final deviceStoryOutputAccessProvider = Provider<DeviceStoryOutputAccess>((
-  ref,
-) {
-  return DeviceStoryOutputAccess(
-    controlRegistry: ref.watch(deviceSignalControlRegistryProvider),
-    fallbackArbitrator: ref.watch(bleSignalArbitratorProvider),
-    fallbackLeaseBinding: ref.watch(storyOutputLeaseBindingProvider),
-  );
-});
 
 /// App-session owner of domains created from Registry-confirmed Router targets.
 ///

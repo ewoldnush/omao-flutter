@@ -30,7 +30,7 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 | `story.bridge.story-entered-restores-progress-for-menu-entry` | Unity 从菜单进入已知剧情并发送 `storyEntered` 时，Flutter 建立正确会话、同步服务端进度并回传两种解锁进度消息 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.config-ready-and-request-progress-publish-correct-scope` | Unity `configReady` 或 `requestUserProgress` 时，有活动剧情则始终推送该剧情进度；仅菜单态按请求的 `storyId` 推送，不混入其他剧情 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.progress-events-persist-and-invalidate-correctly` | `sectionComplete`、`checkpointReached`、`checkpointProgress`、`storyComplete` 分别保存本地进度/检查点、触发对应缓存失效，并在上传失败时保留本地可恢复状态 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
-| `story.bridge.request-next-story-transitions-without-dropping-session` | Unity 请求下一剧情时，Flutter 按目录解析下一项、经当前 Story lease 写入双零空闲帧、同步新进度并发送新 `enterScene`；无下一项或未知当前项时不退出 Unity、不误改会话 | Service + fake Unity bridge + fake Repository + fake BLE 仲裁器 | ✅ | 同上 |
+| `story.bridge.request-next-story-transitions-without-dropping-session` | Unity 请求下一剧情时，Flutter 按目录解析下一项、经当前获授的 Story Device 输出提交双零空闲帧、同步新进度并发送新 `enterScene`；无下一项或未知当前项时不退出 Unity、不误改会话 | Service + fake Unity bridge + fake Repository + fake Device 输出 | ✅ | 同上 |
 
 <br>
 <br>
@@ -60,10 +60,13 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 | `story.entry.init-or-show-failure-releases-exclusive-control` | Unity 初始化或显示失败时，向调用方返回可恢复错误；不保留活动剧情会话或剧情蓝牙独占 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.unity-request-releases-exclusive-control` | Unity 发出 `requestExit` 后切回 Flutter、不回发 `exitScene`，并释放剧情独占与授权 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.flutter-return-releases-exclusive-control` | Flutter 主动返回时向 Unity 发送 `exitScene`、切回 Flutter，并释放剧情独占与授权 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
-| `story.bridge.bluetooth-state-and-toggle-stay-synchronized` | Flutter 连接状态变化及 Unity `unityReady` 后，Unity 收到缓存的 `bluetoothState` 与 `bluetoothToggle`；Unity 关闭蓝牙或结束当前信号时，经 Story lease 写入双零空闲帧且保留剧情控制权，后续有效剧情信号可恢复转发 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
-| `story.bridge.lease-bound-output-uses-injected-target-dispatcher` | 已绑定 Story lease 时，Unity 信号与 prepare 操作必须走 lease 所属 target 的注入 dispatcher；不得隐式写入全局 Arbitrator | Service + fake Unity bridge + lease-aware dispatcher | ✅ | 同上 |
-| `story.output-access.avoids-domain-lookup` | Story Provider 只能经 Device 提供的 Story 输出访问端口取得目标 session 能力，不得反查 `DeviceControlDomain` 或保留本地 arbitrator 路由逻辑 | Architecture contract | ✅ | `test/features/story/application/story_output_access_dependency_test.dart` |
-| `story.bridge.bluetooth-signal-without-lease-is-dropped` | 未绑定或已撤销 Story output lease 时，Unity `bluetoothSignal` 必须被丢弃，不能回退为 legacy source 输出或重启外设 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
+| `story.bridge.bluetooth-state-and-toggle-stay-synchronized` | Flutter 连接状态变化及 Unity `unityReady` 后，Unity 收到缓存的 `bluetoothState` 与 `bluetoothToggle`；Unity 关闭蓝牙或结束当前信号时，经 `DeviceStorySignalOutput` 提交双零空闲帧且保留剧情控制权，后续有效剧情信号可恢复转发 | Service + fake Unity bridge + fake Device 输出 | ✅ | 同上 |
+| `story.bridge.participant-output-converts-unity-frame-and-timing` | 已获 Device 授权时，Unity 信号和 `prepare` 只能走 Story participant 的 target/session 输出，并完整保留强度、duration、delay；不得隐式写全局 arbitrator | Service + fake Unity bridge + fake Device 输出 | ✅ | 同上 |
+| `story.output-participant.grant-revoke-and-session-replacement-scope-output` | Story participant 未获授权拒绝输出；授权后仅写入该 target/session；撤销写空闲帧并拒绝旧帧，session 替换后仅新 session 可接收输出 | Service + Device participant registry + recording output ports | ✅ | `test/features/story/application/story_device_signal_output_test.dart` |
+| `story.output-participant.avoids-device-domain-and-ble-dependencies` | Story composition 注册 `story` participant，Bridge 只依赖 Device 输出契约；不得反查 `DeviceControlDomain`、保存 lease 或 import BLE arbitrator/`DeviceSignal` | Architecture contract | ✅ | `test/features/story/application/story_output_access_dependency_test.dart` |
+| `story.bridge.bluetooth-signal-without-authorization-is-dropped` | 未获 Story participant 授权时，Unity `bluetoothSignal` 必须被丢弃，不能回退为 legacy source 输出或重启外设 | Service + fake Unity bridge + fake Device 输出 | ✅ | 同上 |
+| `story.bridge.exit-stops-output-and-drops-late-unity-signal` | Story 退出时先提交空闲帧；退出后的迟到 Unity 信号不得再写入原输出目标 | Service + fake Unity bridge + fake Device 输出 | ✅ | 同上 |
+| `story.bridge.story-complete-stops-current-output` | Unity 声明当前剧情完成后，Flutter 保存进度并提交空闲帧，避免完成页仍维持外设非零输出 | Service + fake Unity bridge + fake Device 输出 | ✅ | 同上 |
 | `core.platform.activity-lifecycle.native-owned` | Android/iOS Activity 前后台切换与返回手势分发由原生宿主负责；Flutter 仅消费桥接后的结果 | Patrol + 原生测试/人工真机回归 | ⏸️ | `android/`、`ios/`、Patrol 真机回归 |
 | `core.platform.unity-surface-lifecycle.native-owned` | Unity Surface 创建、销毁、恢复和跨 Activity 复用由原生 Unity 宿主负责 | Android/iOS 原生测试 + 人工真机回归 | ⏸️ | `android/`、`ios/`、Unity 工程 |
 | `core.platform.native-resource-release.native-owned` | Unity 引擎、Surface、音频及 Android/iOS 原生资源的最终释放由宿主层验证 | Android/iOS 原生测试 + 内存/生命周期真机回归 | ⏸️ | 同上 |

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
-import '../../../../core/bluetooth/story_output_lease_binding.dart';
 import 'device_session_signal_output_port.dart';
 import 'device_signal_control_registry.dart';
 import 'signal_arbitration_policy.dart';
@@ -19,7 +18,6 @@ class DeviceControlDomain {
     required BleDeviceOutputRouter router,
     @Deprecated('Resonance producers are Feature-owned participants.')
     Duration Function()? getPlaybackPosition,
-    StoryOutputLeaseBinding? storyLeaseBinding,
   }) : arbitrator = BleSignalArbitrator.forRouter(router) {
     arbitrator.replaceOutputTargets(<BleDeviceOutputTarget>[
       BleDeviceOutputTarget(
@@ -31,7 +29,6 @@ class DeviceControlDomain {
       target: target,
       arbitrator: arbitrator,
     );
-    this.storyLeaseBinding = storyLeaseBinding ?? StoryOutputLeaseBinding();
     coordinator = SignalControlCoordinator(
       arbitrator: arbitrator,
       policy: const SignalArbitrationPolicy(),
@@ -62,7 +59,7 @@ class DeviceControlDomain {
             DeviceSessionSignalOutputPort.resonanceProducer,
             lease,
           ),
-      bindStoryLease: this.storyLeaseBinding.update,
+      bindStoryLease: (_) {},
     );
   }
 
@@ -71,7 +68,6 @@ class DeviceControlDomain {
   late final DeviceSessionSignalOutputPort outputPort;
   @Deprecated('Resonance producers are Feature-owned participants.')
   final resonanceProducer = _DetachedResonanceProducer();
-  late final StoryOutputLeaseBinding storyLeaseBinding;
   late final SignalControlCoordinator coordinator;
 
   void activateSessionOutput({required int sessionGeneration}) {
