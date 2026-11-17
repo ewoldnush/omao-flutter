@@ -596,6 +596,7 @@
 |---|---|---|---|---|
 | `controller.mio-card.selects-mio-preset` | MIO 卡片点击候选时只回调 MIO preset ID。 | Widget | ✅ | `test/features/controller/presentation/mio_motor_preset_card_test.dart` |
 | `controller.mio-card.forwards-strength` | MIO 卡片将强度滑动值转发给 MIO 回调。 | Widget | ✅ | 同上 |
+| `controller.mio-card.exposes-suction-settings` | MIO 卡片使用“吮吸”文案，并向单通道常用波形配置暴露设置入口。 | Widget | ✅ | 同上 |
 | `controller.mio-card.disabled-does-not-select` | 卡片禁用时不得触发 MIO preset 选择回调。 | Widget | ✅ | 同上 |
 | `controller.mio-card.unavailable.shows-message` | 卡片 unavailable 时显示原因，不展示可选择候选。 | Widget | ✅ | 同上 |
 
@@ -1129,6 +1130,11 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.first-connection.back-stops-active-scan` | 首次连接完整页面返回时，若扫描仍在进行，必须先停止扫描再执行返回意图。 | 同上 | ✅ | 同上 |
 | `controller.product-page.composes-scrollable-product-content` | 单个产品页必须直接持有独立纵向滚动容器、产品滚动语义和状态卡；不再依赖额外的通用内容容器组件。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `controller.product-page.mio-composes-single-motor-content` | MIO 产品页持有独立滚动容器和状态卡，只渲染一张具有 MIO 标题/描述的 `mio-vibration` 单电机卡，且不得渲染 ONE 的摇摆或震动卡。 | 同上 | ✅ | 同上 |
+| `controller.editor.mio-scope.allows-vibration-only-device` | MIO 的 vibration 路由在设备 scope 与能力匹配时允许进入编辑器；仍由能力校验拒绝不支持频道。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_editor_context_gate_test.dart` |
+| `controller.editor.mio-scope.rejects-unsupported-swing` | MIO 路由即使携带正确 scope，若请求未声明的 swing 频道仍必须在入口处拒绝。 | Widget + Provider override | ✅ | 同上 |
+| `controller.mio-editor.shows-single-suction-channel-without-tabs` | MIO 常用配置复用波形模型但仅读取 vibration；页面显示“吮吸”且不创建双通道切换标签。 | Widget + scoped Provider override | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
+| `controller.editor.mio-routes.allow-vibration-scope` | Router 在 MIO device context 的 scope 与 vibration 能力匹配时，常用配置和新建波形路由均进入对应编辑页面。 | Router + Widget | ✅ | `test/core/router/app_router_test.dart` |
+| `controller.config.mio-sync.rejects-unscoped-backend` | 远端协议尚未携带 scope 时，MIO 的启动同步、上传重试和恢复默认配置均不得调用 ONE 的无 scope 接口。 | Application + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.product-page.mio-controls-update-mio-state` | 当前 MIO 目标下，产品页卡片选择 preset 和调整强度后，分别更新独立的 MIO 状态，不触碰 ONE 状态。 | 同上 | ✅ | 同上 |
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |

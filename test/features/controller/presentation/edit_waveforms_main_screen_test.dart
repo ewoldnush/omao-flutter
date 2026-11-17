@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -16,6 +17,8 @@ import 'package:omao_app/features/controller/domain/services/official_catalog_au
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
 import 'package:omao_app/features/controller/presentation/controllers/favorite_slot_configuration_editor.dart';
+import 'package:omao_app/features/controller/presentation/models/controller_editor_route_context.dart';
+import 'package:omao_app/features/controller/presentation/widgets/edit_waveforms_channel_tabs.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,6 +28,54 @@ import '../../../support/test_resources.dart';
 var _configurationFallbackSequence = 0;
 
 void main() {
+  testWidgets(
+    'controller.mio-editor.shows-single-suction-channel-without-tabs',
+    (tester) async {
+      const waveform = Waveform(
+        id: 801,
+        waveformKey: 'mio:custom:801',
+        name: 'MIO 吮吸波形',
+        channel: WaveformChannel.vibration,
+        kind: WaveformKind.custom,
+        isBuiltIn: false,
+        keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+      );
+      const slot = FavoriteSlot(
+        channel: WaveformChannel.vibration,
+        page: 0,
+        index: 0,
+        waveformId: 801,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            waveformsForScopeProvider(
+              ConfigurationScope.omaoMio,
+            ).overrideWith((ref) async => const [waveform]),
+            favoriteSlotsForScopeProvider(
+              ConfigurationScope.omaoMio,
+            ).overrideWith((ref) async => const [slot]),
+          ],
+          child: const MaterialApp(
+            home: EditWaveformsMainScreen(
+              initialChannel: WaveformChannel.vibration,
+              routeContext: ControllerEditorRouteContext(
+                logicalDeviceId: 'mio',
+                scope: ConfigurationScope.omaoMio,
+                channel: WaveformChannel.vibration,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('吮吸'), findsOneWidget);
+      expect(find.byType(EditWaveformsChannelTabs), findsNothing);
+      expect(find.text('MIO 吮吸波形'), findsNWidgets(2));
+    },
+  );
+
   for (final channel in WaveformChannel.values) {
     testWidgets(
       'controller.favorite-slot.save-persists-config-changes.${channel.name}',

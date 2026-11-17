@@ -590,6 +590,14 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
               connectionSessionId: uiState.connectionSessionId,
             );
           },
+          onSettingsTap:
+              () => context.pushNamed(
+                RouteNames.editWaveformsMain,
+                extra: _editorRouteExtra(
+                  connectionFlow,
+                  WaveformChannel.vibration,
+                ),
+              ),
         ),
       ],
     );

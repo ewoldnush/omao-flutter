@@ -10,7 +10,9 @@ import 'package:omao_app/features/device/domain/models/device_capability.dart';
 import 'package:omao_app/features/device/domain/models/device_context.dart';
 
 void main() {
-  testWidgets('controller.editor.offline-one.allows-supported-channel', (tester) async {
+  testWidgets('controller.editor.offline-one.allows-supported-channel', (
+    tester,
+  ) async {
     final device = DeviceContext(
       logicalDeviceId: 'one',
       configurationScope: 'omao_one',
@@ -20,50 +22,123 @@ void main() {
       ),
       capabilitySource: DeviceCapabilitySource.bindingCache,
     );
-    await tester.pumpWidget(ProviderScope(
-      overrides: [deviceContextProvider('one').overrideWith((ref) async => device)],
-      child: const MaterialApp(home: ControllerEditorContextGate(
-        routeContext: ControllerEditorRouteContext(
-          logicalDeviceId: 'one', scope: ConfigurationScope.omaoOne,
-          channel: WaveformChannel.vibration,
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          deviceContextProvider('one').overrideWith((ref) async => device),
+        ],
+        child: const MaterialApp(
+          home: ControllerEditorContextGate(
+            routeContext: ControllerEditorRouteContext(
+              logicalDeviceId: 'one',
+              scope: ConfigurationScope.omaoOne,
+              channel: WaveformChannel.vibration,
+            ),
+            child: Text('editor'),
+          ),
         ),
-        child: Text('editor'),
-      )),
-    ));
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('editor'), findsOneWidget);
   });
 
-  testWidgets('controller.editor.invalid-capability.blocks-access', (tester) async {
+  testWidgets('controller.editor.invalid-capability.blocks-access', (
+    tester,
+  ) async {
     final device = DeviceContext(
       logicalDeviceId: 'one',
       configurationScope: 'omao_one',
-      capability: DeviceCapability(supportedChannels: [WaveformChannel.vibration], version: 1),
+      capability: DeviceCapability(
+        supportedChannels: [WaveformChannel.vibration],
+        version: 1,
+      ),
     );
-    await tester.pumpWidget(ProviderScope(
-      overrides: [deviceContextProvider('one').overrideWith((ref) async => device)],
-      child: const MaterialApp(home: ControllerEditorContextGate(
-        routeContext: ControllerEditorRouteContext(
-          logicalDeviceId: 'one', scope: ConfigurationScope.omaoOne,
-          channel: WaveformChannel.swing,
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          deviceContextProvider('one').overrideWith((ref) async => device),
+        ],
+        child: const MaterialApp(
+          home: ControllerEditorContextGate(
+            routeContext: ControllerEditorRouteContext(
+              logicalDeviceId: 'one',
+              scope: ConfigurationScope.omaoOne,
+              channel: WaveformChannel.swing,
+            ),
+            child: Text('editor'),
+          ),
         ),
-        child: Text('editor'),
-      )),
-    ));
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('editor'), findsNothing);
     expect(find.text('设备配置暂不可用，请重新连接设备'), findsOneWidget);
   });
 
-  testWidgets('controller.editor.mio-scope.blocks-unisolated-storage', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: ControllerEditorContextGate(
-      routeContext: ControllerEditorRouteContext(
-        logicalDeviceId: 'mio', scope: ConfigurationScope.omaoMio,
-        channel: WaveformChannel.vibration,
+  testWidgets('controller.editor.mio-scope.allows-vibration-only-device', (
+    tester,
+  ) async {
+    final device = DeviceContext(
+      logicalDeviceId: 'mio',
+      configurationScope: 'omao_mio',
+      capability: DeviceCapability(
+        supportedChannels: [WaveformChannel.vibration],
+        version: 1,
       ),
-      child: Text('editor'),
-    ))));
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          deviceContextProvider('mio').overrideWith((ref) async => device),
+        ],
+        child: const MaterialApp(
+          home: ControllerEditorContextGate(
+            routeContext: ControllerEditorRouteContext(
+              logicalDeviceId: 'mio',
+              scope: ConfigurationScope.omaoMio,
+              channel: WaveformChannel.vibration,
+            ),
+            child: Text('editor'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('editor'), findsOneWidget);
+  });
+
+  testWidgets('controller.editor.mio-scope.rejects-unsupported-swing', (
+    tester,
+  ) async {
+    final device = DeviceContext(
+      logicalDeviceId: 'mio',
+      configurationScope: 'omao_mio',
+      capability: DeviceCapability(
+        supportedChannels: [WaveformChannel.vibration],
+        version: 1,
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          deviceContextProvider('mio').overrideWith((ref) async => device),
+        ],
+        child: const MaterialApp(
+          home: ControllerEditorContextGate(
+            routeContext: ControllerEditorRouteContext(
+              logicalDeviceId: 'mio',
+              scope: ConfigurationScope.omaoMio,
+              channel: WaveformChannel.swing,
+            ),
+            child: Text('editor'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
     expect(find.text('editor'), findsNothing);
-    expect(find.text('该设备配置功能尚未开放'), findsOneWidget);
+    expect(find.text('设备配置暂不可用，请重新连接设备'), findsOneWidget);
   });
 }

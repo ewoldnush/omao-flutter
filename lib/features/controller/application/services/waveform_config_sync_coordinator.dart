@@ -67,6 +67,13 @@ class WaveformConfigSyncCoordinator {
           ? const [WaveformChannel.vibration]
           : WaveformChannel.values;
 
+  /// The deployed endpoints identify only ONE's channel, not the product
+  /// configuration scope. Until the backend accepts a scope/product identity,
+  /// sending MIO's vibration configuration to that endpoint could overwrite
+  /// ONE data. MIO therefore keeps its local outbox but performs no remote I/O.
+  bool get _hasScopedRemoteProtocol =>
+      _configurationScope == ConfigurationScope.omaoOne;
+
   /// Restores the local controller configuration to bundled defaults, then
   /// fetches the current cloud configuration without holding the database
   /// write queue. Transport failures retain the defaults; malformed or
@@ -84,6 +91,9 @@ class WaveformConfigSyncCoordinator {
     await _repository.resetWaveformConfigurationToOfficialDefaults();
     if (!lease.isCurrent) return WaveformConfigFactoryResetResult.cancelled;
     onConfigDataChanged?.call();
+    if (!_hasScopedRemoteProtocol) {
+      return WaveformConfigFactoryResetResult.officialDefaultsRetained;
+    }
 
     final guards = <WaveformChannel, WaveformConfigLocalGuard>{
       for (final channel in _supportedChannels)
@@ -179,6 +189,7 @@ class WaveformConfigSyncCoordinator {
   }
 
   Future<void> startForActiveSession() {
+    if (!_hasScopedRemoteProtocol) return Future<void>.value();
     final lease = _lifecycle.activeLease;
     if (lease == null) return Future<void>.value();
     if (_completedGeneration == lease.generation) {
@@ -481,6 +492,7 @@ class WaveformConfigSyncCoordinator {
   }
 
   Future<void> flushPendingLocalUploads() async {
+    if (!_hasScopedRemoteProtocol) return;
     final lease = _lifecycle.activeLease;
     if (lease == null) return;
     for (final channel in _supportedChannels) {
@@ -493,6 +505,7 @@ class WaveformConfigSyncCoordinator {
   /// Network availability is only a hint, so every failure remains queued and
   /// is intentionally swallowed after logging.
   Future<void> retryPendingLocalUploads() {
+    if (!_hasScopedRemoteProtocol) return Future<void>.value();
     final lease = _lifecycle.activeLease;
     if (lease == null) return Future<void>.value();
     final existing = _pendingUploadRetryInFlight;
@@ -527,6 +540,7 @@ class WaveformConfigSyncCoordinator {
   /// Attempts the newest queued local revision for one channel. A failed
   /// request deliberately leaves its outbox entry intact for a later session.
   Future<void> flushPendingLocalUpload(WaveformChannel channel) async {
+    if (!_hasScopedRemoteProtocol) return;
     final lease = _lifecycle.activeLease;
     if (lease == null) return;
     await _flushPendingLocalUpload(channel, lease);

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:riverpod/riverpod.dart';
@@ -233,11 +233,14 @@ GoRouter appRouter(Ref ref) {
             initialName: initialName,
             channel: channel,
             existingWaveform: existingWaveform,
+            routeContext:
+                extra?['deviceContext'] as ControllerEditorRouteContext?,
           );
           final deviceContext = extra?['deviceContext'];
           if (deviceContext is ControllerEditorRouteContext) {
             if (deviceContext.channel != channel ||
-                existingWaveform != null && existingWaveform.channel != channel) {
+                existingWaveform != null &&
+                    existingWaveform.channel != channel) {
               return const Scaffold(
                 body: Center(child: Text('设备配置暂不可用，请重新连接设备')),
               );

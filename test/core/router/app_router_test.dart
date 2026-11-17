@@ -7,14 +7,37 @@ import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_editor_route_context.dart';
+import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
+import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
+import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
+import 'package:omao_app/features/device/domain/models/device_capability.dart';
+import 'package:omao_app/features/device/domain/models/device_context.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 
 import '../../support/test_app_harness.dart';
 
 void main() {
-  testWidgets('controller.editor.mio-routes.block-unisolated-storage', (tester) async {
-    final harness = _RouterHarness(user: const User(id: '7', phone: '13800138000'));
+  testWidgets('controller.editor.mio-routes.allow-vibration-scope', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final harness = _RouterHarness(
+      user: const User(id: '7', phone: '13800138000'),
+      overrides: [
+        deviceContextProvider('mio').overrideWith(
+          (ref) async => DeviceContext(
+            logicalDeviceId: 'mio',
+            configurationScope: ConfigurationScope.omaoMio.storageCode,
+            capability: DeviceCapability(
+              supportedChannels: [WaveformChannel.vibration],
+              version: 1,
+            ),
+          ),
+        ),
+      ],
+    );
     await tester.pumpWidget(harness.widget);
     const device = ControllerEditorRouteContext(
       logicalDeviceId: 'mio',
@@ -23,13 +46,13 @@ void main() {
     );
     harness.router.goNamed(RouteNames.editWaveformsMain, extra: device);
     await tester.pumpAndSettle();
-    expect(find.text('该设备配置功能尚未开放'), findsOneWidget);
-    harness.router.goNamed(RouteNames.newWaveform, extra: {
-      'channel': WaveformChannel.vibration,
-      'deviceContext': device,
-    });
+    expect(find.byType(EditWaveformsMainScreen), findsOneWidget);
+    harness.router.goNamed(
+      RouteNames.newWaveform,
+      extra: {'channel': WaveformChannel.vibration, 'deviceContext': device},
+    );
     await tester.pumpAndSettle();
-    expect(find.text('该设备配置功能尚未开放'), findsOneWidget);
+    expect(find.byType(NewWaveformScreen), findsOneWidget);
     await harness.dispose(tester);
   });
 
@@ -125,10 +148,11 @@ void main() {
 }
 
 class _RouterHarness {
-  _RouterHarness({required User? user}) {
+  _RouterHarness({required User? user, List<Override> overrides = const []}) {
     app = TestAppHarness(
       overrides: [
         authNotifierProvider.overrideWith(() => _FixedAuthNotifier(user)),
+        ...overrides,
       ],
     );
     container = app.container;
