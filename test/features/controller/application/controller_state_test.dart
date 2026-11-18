@@ -23,6 +23,8 @@ import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/selected_device_context_provider.dart';
+import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
+import 'package:omao_app/features/device/data/device_binding_repository_impl.dart';
 import 'package:omao_app/features/device/domain/models/device_capability.dart';
 import 'package:omao_app/features/device/domain/models/device_context.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
@@ -1064,6 +1066,9 @@ class _ControllerHarness {
     container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
+        deviceBindingRepositoryProvider.overrideWithValue(
+          DeviceBindingRepositoryImpl(database.db.userDao),
+        ),
         if (deviceStoreState != null)
           deviceConnectionStoreProvider.overrideWith(
             () =>

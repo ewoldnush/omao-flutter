@@ -6,8 +6,8 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../auth/application/services/verification_guard.dart';
-import '../../../controller/application/providers/controller_providers.dart';
-import '../../../controller/domain/models/device_binding.dart';
+import '../../../device/application/providers/device_binding_providers.dart';
+import '../../../device/domain/models/device_binding.dart';
 import '../../../device/application/providers/device_history_providers.dart';
 
 /// 进剧情前的入场闸门——必须满足：
@@ -65,7 +65,7 @@ class StoryEntryGate {
     // 网络不可用/超时 → 仅在此情况下用任一已确认的本地 binding 兜底。
     // Story does not choose a control target here; it only verifies that this
     // account has connected a recoverable device before.
-    final localBindingsAsync = ref.read(deviceBindingsProvider);
+    final localBindingsAsync = ref.read(activeDeviceBindingsProvider);
     final localBindings = localBindingsAsync.valueOrNull;
     if (localBindings?.any(
           (binding) =>
@@ -76,7 +76,7 @@ class StoryEntryGate {
     }
 
     try {
-      final fetched = await ref.read(deviceBindingsProvider.future);
+      final fetched = await ref.read(activeDeviceBindingsProvider.future);
       if (!context.mounted) return false;
       if (fetched.any(
         (binding) =>

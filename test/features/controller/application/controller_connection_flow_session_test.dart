@@ -18,11 +18,15 @@ import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_product_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
-import 'package:omao_app/features/controller/domain/models/device_binding.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/device/application/providers/device_history_providers.dart';
+import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
 import 'package:omao_app/features/device/application/providers/device_product_history_providers.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_orchestrator.dart';
+import 'package:omao_app/features/device/data/device_binding_repository_impl.dart';
+import 'package:omao_app/features/device/domain/models/device_binding.dart'
+    as device_binding;
 import 'package:omao_app/features/device/domain/models/device_history_record.dart';
 import 'package:omao_app/features/device/domain/models/device_product_history.dart';
 import 'package:omao_app/features/device/domain/repositories/device_history_repository.dart';
@@ -63,6 +67,51 @@ void main() {
   );
 
   test(
+    'device.connection-orchestration.multiple-candidates.await-selection',
+    () async {
+      final resources = TestResources();
+      final manager = resources.own(
+        _RecordingBleConnectionManager(),
+        (manager) => manager.dispose(),
+      );
+      final container = resources.providerContainer(
+        overrides: [
+          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
+          bleDeviceDiscoveryProvider.overrideWithValue(
+            manager.discoveryService,
+          ),
+        ],
+      );
+      addTearDown(resources.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+      final orchestrator = container.read(
+        deviceConnectionOrchestratorProvider.notifier,
+      );
+      await orchestrator.startDiscovery();
+      await manager.waitForDiscoverySubscription();
+      manager.emitScanResult(const <BleDeviceCandidate>[
+        BleDeviceCandidate(
+          device: BleDevice(id: 'lower-rssi', name: 'OMAO A', rssi: -60),
+        ),
+        BleDeviceCandidate(
+          device: BleDevice(id: 'higher-rssi', name: 'OMAO B', rssi: -40),
+        ),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      final state = container.read(deviceConnectionOrchestratorProvider);
+      expect(state.awaitingCandidateSelection, isTrue);
+      expect(state.isDiscovering, isFalse);
+      expect(state.candidates.map((candidate) => candidate.device.id), <String>[
+        'higher-rssi',
+        'lower-rssi',
+      ]);
+      expect(manager.disconnectAndScanEvents, contains('stopScan'));
+    },
+  );
+
+  test(
     'controller-connection.termination-rejects-late-scan-and-connect',
     () async {
       final resources = TestResources();
@@ -85,6 +134,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           // This test projects Registry lifecycle only. It has no user
           // storage fixture, so keep Flow's optional binding lookup from
           // invoking the SharedPreferences platform channel.
@@ -145,6 +197,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
         ],
       );
@@ -211,6 +266,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
         ],
       );
       addTearDown(resources.dispose);
@@ -345,6 +403,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
@@ -413,6 +474,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
@@ -482,6 +546,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(history),
           userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
         ],
@@ -498,12 +565,17 @@ void main() {
       manager.emitScanResult(<BleDeviceCandidate>[candidate]);
       await Future<void>.delayed(Duration.zero);
       await flow.connectCandidate(candidate);
-      final binding = await repository.getDeviceBinding('device-1');
+      final binding = await container
+          .read(deviceBindingRepositoryProvider)
+          .getByLogicalDeviceId('device-1');
       expect(binding?.logicalDeviceId, 'device-1');
       expect(binding?.platformDeviceId, 'device-1');
       expect(binding?.serialNumber, isNull);
       expect(binding?.profileId, manager.profileId);
-      expect(binding?.identityStatus, DeviceBindingIdentityStatus.resolved);
+      expect(
+        binding?.identityStatus,
+        device_binding.DeviceBindingIdentityStatus.resolved,
+      );
       expect(binding?.deviceName, 'Registry device');
       expect(
         history.records,
@@ -581,18 +653,21 @@ void main() {
       _RecordingBleConnectionManager(),
       (manager) => manager.dispose(),
     );
-    final repository = _BlockingBindingRepository(
+    final repository = ControllerRepositoryImpl(
       database.controllerDaoFor(),
       database.db.userDao,
     );
-    await repository.saveDeviceBinding(
-      DeviceBinding(
+    final bindingRepository = _BlockingDeviceBindingRepository(
+      database.db.userDao,
+    );
+    await bindingRepository.saveResolved(
+      device_binding.DeviceBinding(
         deviceId: 'mio-platform',
         logicalDeviceId: 'mio-logical',
         profileId: OmaoMioBleProfileConfiguration.profileId,
         deviceName: 'MIO',
         boundAt: DateTime(2026),
-        identityStatus: DeviceBindingIdentityStatus.resolved,
+        identityStatus: device_binding.DeviceBindingIdentityStatus.resolved,
       ),
     );
     final container = resources.providerContainer(
@@ -600,6 +675,7 @@ void main() {
         bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
         bleDeviceDiscoveryProvider.overrideWithValue(manager.discoveryService),
         controllerRepositoryProvider.overrideWithValue(repository),
+        deviceBindingRepositoryProvider.overrideWithValue(bindingRepository),
         deviceHistoryRepositoryProvider.overrideWithValue(
           _NoopDeviceHistoryRepository(),
         ),
@@ -618,18 +694,18 @@ void main() {
     manager.emitScanResult(<BleDeviceCandidate>[candidate]);
     await Future<void>.delayed(Duration.zero);
 
-    repository.blockNextBindingWrite();
+    bindingRepository.blockNextBindingWrite();
     final connecting = flow.connectCandidate(candidate);
-    await repository.bindingWriteCompleted.future;
+    await bindingRepository.bindingWriteCompleted.future;
     container
         .read(sessionLifecycleProvider)
         .beginTermination(SessionTerminationReason.userLogout);
-    repository.releaseBindingWrite();
+    bindingRepository.releaseBindingWrite();
     await connecting;
 
-    expect(await repository.getDeviceBinding('device-1'), isNull);
+    expect(await bindingRepository.getByLogicalDeviceId('device-1'), isNull);
     expect(
-      (await repository.getDeviceBinding('mio-logical'))?.deviceName,
+      (await bindingRepository.getByLogicalDeviceId('mio-logical'))?.deviceName,
       'MIO',
     );
   });
@@ -657,6 +733,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
@@ -718,6 +797,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
@@ -792,6 +874,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
         ],
       );
       addTearDown(resources.dispose);
@@ -850,6 +935,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
@@ -873,7 +961,9 @@ void main() {
       await flow.connectCandidate(candidate);
 
       expect(
-        (await repository.getDeviceBinding('one-device'))?.capabilityVersion,
+        (await container
+            .read(deviceBindingRepositoryProvider)
+            .getByLogicalDeviceId('one-device'))?.capabilityVersion,
         1,
       );
       expect(products.records, hasLength(1));
@@ -914,6 +1004,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
@@ -939,7 +1032,9 @@ void main() {
       expect(products.records, hasLength(1));
       expect(products.records.single.product, OmaoProductId.omaoMio);
       expect(
-        (await repository.getDeviceBinding('mio-device'))?.capabilityVersion,
+        (await container
+            .read(deviceBindingRepositoryProvider)
+            .getByLogicalDeviceId('mio-device'))?.capabilityVersion,
         1,
       );
       expect(products.records.single.lastDeviceId, 'mio-device');
@@ -977,6 +1072,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
@@ -1037,6 +1135,9 @@ void main() {
             manager.discoveryService,
           ),
           controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            DeviceBindingRepositoryImpl(database.db.userDao),
+          ),
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
@@ -1092,6 +1193,9 @@ void main() {
         bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
         bleDeviceDiscoveryProvider.overrideWithValue(manager.discoveryService),
         controllerRepositoryProvider.overrideWithValue(repository),
+        deviceBindingRepositoryProvider.overrideWithValue(
+          DeviceBindingRepositoryImpl(database.db.userDao),
+        ),
         deviceHistoryRepositoryProvider.overrideWithValue(
           _NoopDeviceHistoryRepository(),
         ),
@@ -1137,6 +1241,9 @@ void main() {
         bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
         bleDeviceDiscoveryProvider.overrideWithValue(manager.discoveryService),
         controllerRepositoryProvider.overrideWithValue(repository),
+        deviceBindingRepositoryProvider.overrideWithValue(
+          DeviceBindingRepositoryImpl(database.db.userDao),
+        ),
         deviceHistoryRepositoryProvider.overrideWithValue(
           _NoopDeviceHistoryRepository(),
         ),
@@ -1190,16 +1297,18 @@ BleManagedConnection _managedConnection({
   ),
 );
 
-class _BlockingBindingRepository extends ControllerRepositoryImpl {
-  _BlockingBindingRepository(super.controllerDao, super.userDao);
+class _BlockingDeviceBindingRepository extends DeviceBindingRepositoryImpl {
+  _BlockingDeviceBindingRepository(super.userDao);
 
   final bindingWriteCompleted = Completer<void>();
   final _bindingWriteRelease = Completer<void>();
   var _shouldBlockNextWrite = false;
 
   @override
-  Future<BindingWriteReceipt> saveDeviceBinding(DeviceBinding binding) async {
-    final receipt = await super.saveDeviceBinding(binding);
+  Future<device_binding.BindingWriteReceipt> saveResolved(
+    device_binding.DeviceBinding binding,
+  ) async {
+    final receipt = await super.saveResolved(binding);
     if (!_shouldBlockNextWrite) return receipt;
     _shouldBlockNextWrite = false;
     bindingWriteCompleted.complete();

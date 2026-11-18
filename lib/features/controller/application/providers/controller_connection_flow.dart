@@ -4,17 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_device_discovery_service.dart';
-import '../../../../core/bluetooth/ble_scanner.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
-import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
-import '../../../../core/session/session_task_registry.dart';
 import '../../../device/application/connection/device_connection_store.dart';
-import '../../../device/application/connection/device_capability_catalog.dart';
-import '../../../device/application/providers/device_history_providers.dart';
-import '../../../device/application/providers/device_product_history_providers.dart';
-import '../../domain/models/device_binding.dart';
+import '../../../device/application/connection/device_connection_orchestrator.dart';
 import '../../domain/models/device_connection_status.dart';
 import 'controller_providers.dart';
 import 'controller_product_providers.dart';
@@ -338,11 +332,8 @@ final controllerConnectionFlowProvider = NotifierProvider<
 
 class ControllerConnectionFlowController
     extends Notifier<ControllerConnectionFlowState> {
-  StreamSubscription<List<BleDeviceCandidate>>? _scanSub;
   StreamSubscription<SessionSnapshot>? _sessionSub;
   final Set<String> _knownLogicalDeviceIds = <String>{};
-  Timer? _firstDeviceWindowTimer;
-  Timer? _timeoutTimer;
 
   @override
   ControllerConnectionFlowState build() {
@@ -351,18 +342,19 @@ class ControllerConnectionFlowController
       deviceConnectionStoreProvider,
       (_, next) => _handleDeviceConnectionStore(next),
     );
+    ref.listen<DeviceConnectionOperationState>(
+      deviceConnectionOrchestratorProvider,
+      (_, next) => _handleDeviceOperation(next),
+    );
     _sessionSub ??= ref.read(sessionLifecycleProvider).changes.listen((
       snapshot,
     ) {
       if (!snapshot.isActive) {
-        unawaited(_stopForSessionTermination());
+        _clearForSessionTermination();
       }
     });
     ref.onDispose(() {
-      _scanSub?.cancel();
       _sessionSub?.cancel();
-      _firstDeviceWindowTimer?.cancel();
-      _timeoutTimer?.cancel();
     });
 
     // Registry lifecycle facts belong to the shared Device application layer.
@@ -379,289 +371,43 @@ class ControllerConnectionFlowController
   Future<void> startScan({
     OmaoProductId? targetProduct,
     Duration timeout = const Duration(seconds: 30),
-  }) async {
-    final lease = _activeSessionLease;
-    if (lease == null) return;
-    final registry = ref.read(bleConnectionRegistryProvider);
-
-    await _stopScanInternal(
-      clearDevices: true,
-      // Releasing this UI subscription is enough. If an authorized recovery
-      // owns shared discovery, Registry keeps that scan alive and this new UI
-      // listener joins it instead of interrupting/restarting platform scan.
-      stopManagerScan: false,
-      clearPendingSingleDevice: true,
-      nextStatus: DeviceConnectionStatus.connecting,
-    );
-    // stopScan may await platform work. Do not revive scanning if the account
-    // session ended while that old scan was being torn down.
-    if (!lease.isCurrent) return;
-
-    state = state.copyWith(
-      isSearching: true,
-      didTimeout: false,
-      errorMessage: null,
-      infoMessage: null,
-      devices: const [],
-      pendingSingleDevice: null,
-      connectingDeviceId: null,
-      isAwaitingDeviceSelection: false,
-      connectionStatus: DeviceConnectionStatus.connecting,
-      operationProduct: targetProduct,
-    );
-
-    _timeoutTimer = Timer(timeout, () {
-      if (!lease.isCurrent) return;
-      if (!state.isSearching ||
-          state.hasDevices ||
-          state.isConnecting == false) {
-        return;
-      }
-      state = state.copyWith(
-        isSearching: false,
-        didTimeout: true,
-        infoMessage: '未搜索到设备',
-        connectionStatus: DeviceConnectionStatus.disconnected,
-        operationProduct: null,
-      );
-    });
-
-    _scanSub = registry
-        .discoverDevices(BleScanRequest(timeout: timeout))
-        .listen(
-          (devices) {
-            if (lease.isCurrent) {
-              _handleDiscoveredDevices(devices, lease);
-            }
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            if (!lease.isCurrent) return;
-            final errorMessage =
-                error is BleScannerException ? error.message : '扫描失败，请重试';
-            state = state.copyWith(
-              isSearching: false,
-              connectionStatus: DeviceConnectionStatus.disconnected,
-              errorMessage: errorMessage,
-              operationProduct: null,
-            );
-          },
-        );
+  }) {
+    return ref
+        .read(deviceConnectionOrchestratorProvider.notifier)
+        .startDiscovery(productIntent: targetProduct, timeout: timeout);
   }
 
   Future<void> connectPendingSingleDevice() async {
-    final candidate = state.pendingSingleDevice;
-    if (candidate == null) {
-      return;
-    }
-    await connectCandidate(candidate);
+    await ref
+        .read(deviceConnectionOrchestratorProvider.notifier)
+        .connectPendingSingleCandidate();
   }
 
   Future<void> stopScan({bool clearDevices = true}) {
-    return _stopScanInternal(
-      clearDevices: clearDevices,
-      stopManagerScan: true,
-      clearPendingSingleDevice: true,
-      nextStatus:
-          state.isConnected
-              ? DeviceConnectionStatus.connected
-              : DeviceConnectionStatus.disconnected,
-    );
+    return ref
+        .read(deviceConnectionOrchestratorProvider.notifier)
+        .stopDiscovery();
   }
 
   Future<void> cancelDeviceSelection() {
-    return _stopScanInternal(
-      clearDevices: true,
-      stopManagerScan: true,
-      clearPendingSingleDevice: true,
-      nextStatus:
-          state.isConnected
-              ? DeviceConnectionStatus.connected
-              : DeviceConnectionStatus.disconnected,
-    ).then((_) {
-      state = state.copyWith(isAwaitingDeviceSelection: false);
-    });
+    return ref
+        .read(deviceConnectionOrchestratorProvider.notifier)
+        .cancelCandidateSelection();
   }
 
   Future<void> connectCandidate(BleDeviceCandidate candidate) async {
-    final lease = _activeSessionLease;
-    if (lease == null) return;
-    final device = candidate.device;
-    if (state.isConnecting && state.connectingDeviceId == device.id) {
-      return;
-    }
-
-    final registry = ref.read(bleConnectionRegistryProvider);
-    await _stopScanInternal(
-      clearDevices: false,
-      stopManagerScan: true,
-      preserveDiscoveryCandidates: true,
-      clearPendingSingleDevice: true,
-      nextStatus: DeviceConnectionStatus.connecting,
-    );
-    if (!lease.isCurrent) return;
-
-    state = state.copyWith(
-      connectionStatus: DeviceConnectionStatus.connecting,
-      errorMessage: null,
-      infoMessage: null,
-      didTimeout: false,
-      deviceName: device.name,
-      connectingDeviceId: device.id,
-      isAwaitingDeviceSelection: false,
-    );
-    final registration = ref
-        .read(sessionTaskRegistryProvider)
-        .register(lease, label: 'ble-connect');
-
-    try {
-      final result = await registry.connectCandidate(
-        candidate,
-        const BleConnectionRequest(
-          reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
-        ),
-      );
-      if (!lease.isCurrent) {
-        // Session shutdown already owns invalidating the old connection intent
-        // and disconnecting BLE. Do not issue a second, unscoped disconnect
-        // here: this delayed callback may run after a new account reconnects.
-        return;
-      }
-      if (result case BleConnectionFailed(:final reason)) {
-        state = state.copyWith(
-          isSearching: false,
-          connectionStatus: DeviceConnectionStatus.disconnected,
-          connectingDeviceId: null,
-          errorMessage: _connectionFailureMessage(reason),
-          operationProduct: null,
-        );
-        return;
-      }
-      final success = result as BleConnectionSucceeded;
-      final logicalDeviceId = success.logicalDeviceId?.trim();
-      if (logicalDeviceId == null || logicalDeviceId.isEmpty) {
-        state = state.copyWith(
-          isSearching: false,
-          connectionStatus: DeviceConnectionStatus.disconnected,
-          connectingDeviceId: null,
-          errorMessage: '设备身份确认失败，请重试',
-          operationProduct: null,
-        );
-        return;
-      }
-      _knownLogicalDeviceIds.add(logicalDeviceId);
-      // A Registry success is not complete for feature consumption until the
-      // matching Entry snapshot is available. Bindings, UI details and backend
-      // history must all use this one logical-device-scoped source rather than
-      // the transient result or a legacy singleton Manager.
-      final connection = registry.connectionOf(logicalDeviceId);
-      if (connection == null) {
-        await registry.requestDisconnect(logicalDeviceId);
-        state = state.copyWith(
-          isSearching: false,
-          connectionStatus: DeviceConnectionStatus.disconnected,
-          connectingDeviceId: null,
-          errorMessage: '设备连接状态同步失败，请重试',
-          operationProduct: null,
-        );
-        return;
-      }
-      final device = DeviceConnectionViewState.fromManagedConnection(
-        connection,
-      );
-      final confirmedProduct = device.product;
-      final operationProduct = state.operationProduct;
-      if (operationProduct != null && confirmedProduct != operationProduct) {
-        await registry.requestDisconnect(logicalDeviceId);
-        state = state.copyWith(
-          isSearching: false,
-          connectionStatus: DeviceConnectionStatus.disconnected,
-          connectedDevice: null,
-          connectingDeviceId: null,
-          operationProduct: null,
-          errorMessage: '搜索到的设备与当前产品不匹配，请重新选择',
-        );
-        return;
-      }
-      AppLogger().info(
-        '[ControllerConnectionFlow] registry connection confirmed '
-        'logicalDeviceId=${device.logicalDeviceId} '
-        'profileId=${device.profileId} '
-        'sessionId=${device.connectionSessionId}',
-      );
-      final platformDeviceId = device.platformDeviceId;
-      final serialNumber = device.serialNumber?.trim();
-      final deviceName = device.displayName;
-
-      final repository = ref.read(controllerRepositoryProvider);
-      final bindingWrite = await repository.saveDeviceBinding(
-        DeviceBinding(
-          deviceId: platformDeviceId,
-          logicalDeviceId: logicalDeviceId,
-          platformDeviceId: platformDeviceId,
-          serialNumber:
-              serialNumber == null || serialNumber.isEmpty
-                  ? null
-                  : serialNumber,
-          profileId: device.profileId,
-          capabilityVersion:
-              DeviceCapabilityCatalog.resolve(device.profileId)?.version,
-          deviceName: deviceName,
-          boundAt: DateTime.now(),
-          identityStatus: DeviceBindingIdentityStatus.resolved,
-        ),
-      );
-      if (!lease.isCurrent) {
-        // A write may finish after logout. The receipt limits compensation to
-        // this exact write, so another product or a newer session cannot be
-        // deactivated by a stale connection task.
-        await repository.deleteBindingIfWriteTokenMatches(
-          bindingWrite.logicalDeviceId,
-          bindingWrite.writeToken,
-        );
-        return;
-      }
-      ref.invalidate(deviceBindingsProvider);
-      ref.invalidate(deviceBindingByLogicalDeviceProvider(logicalDeviceId));
-      final didRecordProduct = await _recordConfirmedProductConnection(
-        ref,
-        device,
-      );
-      if (!lease.isCurrent) return;
-      if (didRecordProduct) {
-        ref.read(controllerProductHistoryReadRefreshProvider.notifier).state++;
-      }
-      await _recordDeviceConnectionToBackend(ref, device);
-      if (!lease.isCurrent) return;
+    final previousTarget =
+        ref.read(deviceConnectionStoreProvider).selectedLogicalDeviceId;
+    await ref
+        .read(deviceConnectionOrchestratorProvider.notifier)
+        .connect(candidate);
+    final store = ref.read(deviceConnectionStoreProvider);
+    final selected = store.selectedDevice;
+    if (selected != null &&
+        selected.logicalDeviceId != previousTarget &&
+        selected.connectionState == BleConnectionState.ready) {
       ref.read(oneControllerStateNotifierProvider.notifier).resetIntensities();
-
-      // Selection is shared app state. It changes the current control target
-      // but never owns or replaces other Registry entries.
-      ref
-          .read(deviceConnectionStoreProvider.notifier)
-          .selectCurrent(logicalDeviceId);
-      state = state.copyWith(
-        isSearching: false,
-        operationProduct: null,
-        devices: const [],
-        connectingDeviceId: null,
-        pendingSingleDevice: null,
-        isAwaitingDeviceSelection: false,
-        selectedLogicalDeviceId: logicalDeviceId,
-      );
-    } catch (_) {
-      // A disconnect caused by logout can make the old connect future fail
-      // after the session is already gone. Never surface that stale failure
-      // in the anonymous or next-account UI.
-      if (!lease.isCurrent) return;
-      state = state.copyWith(
-        isSearching: false,
-        connectionStatus: DeviceConnectionStatus.disconnected,
-        connectingDeviceId: null,
-        errorMessage: '连接失败，请重试',
-        operationProduct: null,
-      );
-    } finally {
-      registration.complete();
+      ref.read(controllerProductHistoryReadRefreshProvider.notifier).state++;
     }
   }
 
@@ -670,60 +416,9 @@ class ControllerConnectionFlowController
   /// The old [disconnect] API remains as a selected-target wrapper while
   /// callers migrate to this explicit operation.
   Future<void> disconnectDevice(String logicalDeviceId) async {
-    final registry = ref.read(bleConnectionRegistryProvider);
-    final isSelectedTarget = state.selectedLogicalDeviceId == logicalDeviceId;
-    // requestDisconnect synchronously invalidates the user connection intent
-    // before it starts the asynchronous physical disconnect. Do this before
-    // awaiting stopScan: a platform link-loss event during scan shutdown must
-    // never be allowed to start an authorized recovery.
-    final localScanCleanup =
-        isSelectedTarget
-            ? _stopScanInternal(
-              clearDevices: false,
-              stopManagerScan: false,
-              clearPendingSingleDevice: true,
-              nextStatus: DeviceConnectionStatus.disconnecting,
-            )
-            : Future<void>.value();
-    final disconnectFuture = registry.requestDisconnect(logicalDeviceId);
-
-    try {
-      await localScanCleanup;
-      if (isSelectedTarget) {
-        await registry.stopDiscovery();
-      }
-    } finally {
-      // Even if scan shutdown fails, wait for the physical disconnect that
-      // was already initiated above.
-      try {
-        await disconnectFuture;
-      } finally {
-        // The Registry state stream is the normal source of this terminal
-        // update. Still converge locally when the entry was already removed
-        // by an external disconnect or a race, so UI never stays busy.
-        state = state.copyWith(
-          connectionStatus:
-              isSelectedTarget
-                  ? DeviceConnectionStatus.disconnected
-                  : state.connectionStatus,
-          connectedDevice: isSelectedTarget ? null : _sentinel,
-          connectedProduct: isSelectedTarget ? null : _sentinel,
-          operationProduct: isSelectedTarget ? null : _sentinel,
-          connectingDeviceId: isSelectedTarget ? null : _sentinel,
-          isSearching: isSelectedTarget ? false : null,
-          devices: isSelectedTarget ? const [] : null,
-          pendingSingleDevice: isSelectedTarget ? null : _sentinel,
-          isAwaitingDeviceSelection: isSelectedTarget ? false : null,
-          connectionStatesByLogicalDeviceId: _withConnectionState(
-            logicalDeviceId,
-            BleConnectionState.disconnected,
-          ),
-        );
-        if (isSelectedTarget) {
-          ref.read(deviceConnectionStoreProvider.notifier).selectCurrent(null);
-        }
-      }
-    }
+    await ref
+        .read(deviceConnectionOrchestratorProvider.notifier)
+        .disconnect(logicalDeviceId);
   }
 
   Future<void> disconnect() {
@@ -745,7 +440,7 @@ class ControllerConnectionFlowController
   /// in the latest Registry snapshot.
   void selectCurrentDevice(String logicalDeviceId) {
     ref
-        .read(deviceConnectionStoreProvider.notifier)
+        .read(deviceConnectionOrchestratorProvider.notifier)
         .selectCurrent(logicalDeviceId);
   }
 
@@ -763,49 +458,10 @@ class ControllerConnectionFlowController
     state = state.copyWith(infoMessage: null);
   }
 
-  void _handleDiscoveredDevices(
-    List<BleDeviceCandidate> devices,
-    SessionLease lease,
-  ) {
-    final sortedDevices = [...devices]
-      ..sort((a, b) => b.device.rssi.compareTo(a.device.rssi));
-    state = state.copyWith(devices: sortedDevices, isSearching: true);
-
-    if (sortedDevices.isEmpty) {
-      return;
-    }
-
-    if (_firstDeviceWindowTimer == null) {
-      _firstDeviceWindowTimer = Timer(
-        const Duration(seconds: 2),
-        () => _handleSingleDeviceWindowElapsed(lease),
-      );
-      return;
-    }
-
-    if (sortedDevices.length > 1) {
-      _presentMultipleDeviceSelection(sortedDevices);
-    }
-  }
-
-  void _handleSingleDeviceWindowElapsed(SessionLease lease) {
-    _firstDeviceWindowTimer?.cancel();
-    _firstDeviceWindowTimer = null;
-
-    if (!lease.isCurrent ||
-        !state.isSearching ||
-        state.devices.isEmpty ||
-        state.hasMultipleDevices) {
-      return;
-    }
-
-    unawaited(connectCandidate(state.devices.first));
-  }
-
   SessionLease? get _activeSessionLease =>
       ref.read(sessionLifecycleProvider).activeLease;
 
-  Future<void> _stopForSessionTermination() {
+  void _clearForSessionTermination() {
     _knownLogicalDeviceIds.clear();
     // Do not leave a connected/searching UI visible while the platform scan
     // call is still awaiting. The lifecycle gate is already closed here.
@@ -827,38 +483,6 @@ class ControllerConnectionFlowController
       connectionStatesByLogicalDeviceId: const {},
       connectedDevices: const [],
       selectedLogicalDeviceId: null,
-    );
-    return _stopScanInternal(
-      clearDevices: true,
-      stopManagerScan: true,
-      clearPendingSingleDevice: true,
-      nextStatus: DeviceConnectionStatus.disconnected,
-    );
-  }
-
-  void _presentMultipleDeviceSelection(List<BleDeviceCandidate> devices) {
-    _firstDeviceWindowTimer?.cancel();
-    _firstDeviceWindowTimer = null;
-    _timeoutTimer?.cancel();
-    _timeoutTimer = null;
-    _scanSub?.cancel();
-    _scanSub = null;
-    // The user will choose one of the already rendered candidates next. Stop
-    // the platform scan, but retain the Registry's discovered-device records
-    // so `connectCandidate` can resolve that selection after the sheet opens.
-    unawaited(
-      ref
-          .read(bleConnectionRegistryProvider)
-          .stopDiscovery(clearCandidates: false),
-    );
-
-    state = state.copyWith(
-      devices: devices,
-      isSearching: false,
-      pendingSingleDevice: null,
-      isAwaitingDeviceSelection: true,
-      deviceSheetRequestToken: state.deviceSheetRequestToken + 1,
-      connectionStatus: DeviceConnectionStatus.connecting,
     );
   }
 
@@ -898,6 +522,34 @@ class ControllerConnectionFlowController
     _projectSelectedDevice(selected);
   }
 
+  void _handleDeviceOperation(DeviceConnectionOperationState operation) {
+    final wasAwaitingSelection = state.isAwaitingDeviceSelection;
+    final isBusy =
+        operation.isDiscovering ||
+        operation.isConnecting ||
+        operation.awaitingCandidateSelection;
+    state = state.copyWith(
+      devices: operation.candidates,
+      isSearching: operation.isDiscovering,
+      didTimeout: operation.didTimeout,
+      operationProduct: operation.productIntent,
+      pendingSingleDevice: operation.pendingSingleCandidate,
+      connectingDeviceId: operation.connectingPlatformDeviceId,
+      isAwaitingDeviceSelection: operation.awaitingCandidateSelection,
+      deviceSheetRequestToken:
+          !wasAwaitingSelection && operation.awaitingCandidateSelection
+              ? state.deviceSheetRequestToken + 1
+              : state.deviceSheetRequestToken,
+      connectionStatus:
+          isBusy
+              ? DeviceConnectionStatus.connecting
+              : operation.failure != null
+              ? DeviceConnectionStatus.disconnected
+              : state.connectionStatus,
+      errorMessage: _operationFailureMessage(operation.failure),
+    );
+  }
+
   void _projectSelectedDevice(DeviceConnectionViewState device) {
     // This is a compatibility projection for Controller surfaces which have
     // not yet consumed DeviceConnectionStore directly. The shared Store stays
@@ -909,17 +561,6 @@ class ControllerConnectionFlowController
       batteryLevel: device.batteryLevel,
     );
     _handleConnectionState(device.connectionState);
-  }
-
-  Map<String, BleConnectionState> _withConnectionState(
-    String logicalDeviceId,
-    BleConnectionState connectionState,
-  ) {
-    _knownLogicalDeviceIds.add(logicalDeviceId);
-    return Map.unmodifiable(<String, BleConnectionState>{
-      ...state.connectionStatesByLogicalDeviceId,
-      logicalDeviceId: connectionState,
-    });
   }
 
   void _handleConnectionState(BleConnectionState connectionState) {
@@ -961,46 +602,6 @@ class ControllerConnectionFlowController
         return;
     }
   }
-
-  Future<void> _stopScanInternal({
-    required bool clearDevices,
-    required bool stopManagerScan,
-    bool preserveDiscoveryCandidates = false,
-    required bool clearPendingSingleDevice,
-    DeviceConnectionStatus? nextStatus,
-  }) async {
-    final scanSubscription = _scanSub;
-    _scanSub = null;
-    if (scanSubscription != null) {
-      await scanSubscription.cancel();
-    }
-    _firstDeviceWindowTimer?.cancel();
-    _firstDeviceWindowTimer = null;
-    _timeoutTimer?.cancel();
-    _timeoutTimer = null;
-
-    if (stopManagerScan) {
-      await ref
-          .read(bleConnectionRegistryProvider)
-          .stopDiscovery(clearCandidates: !preserveDiscoveryCandidates);
-    }
-
-    state = state.copyWith(
-      isSearching: false,
-      devices: clearDevices ? const [] : state.devices,
-      pendingSingleDevice:
-          clearPendingSingleDevice ? null : state.pendingSingleDevice,
-      connectionStatus: nextStatus ?? state.connectionStatus,
-      connectingDeviceId:
-          nextStatus == DeviceConnectionStatus.connecting
-              ? state.connectingDeviceId
-              : null,
-      operationProduct:
-          nextStatus == DeviceConnectionStatus.connecting
-              ? state.operationProduct
-              : null,
-    );
-  }
 }
 
 BleConnectionState _featureConnectionStateForController(
@@ -1023,72 +624,15 @@ DeviceConnectionStatus _deviceConnectionStatusFor(
   BleConnectionState.degraded => DeviceConnectionStatus.disconnected,
 };
 
-String _connectionFailureMessage(BleConnectionFailureReason reason) =>
-    switch (reason) {
-      BleConnectionFailureReason.candidateUnavailable => '设备已离开扫描范围，请重新搜索',
-      BleConnectionFailureReason.incompatibleDevice ||
-      BleConnectionFailureReason.identityVerificationFailed ||
-      BleConnectionFailureReason.identityResolutionFailed ||
-      BleConnectionFailureReason.ambiguousProfile => '设备识别失败，请重新搜索',
-      BleConnectionFailureReason.profileConnectionLimitReached =>
-        '该类型设备已连接，请先断开当前设备',
-      BleConnectionFailureReason.cancelled => '连接已取消',
-      BleConnectionFailureReason.linkFailed ||
-      BleConnectionFailureReason.gattDiscoveryFailed ||
-      BleConnectionFailureReason.routerRegistrationFailed ||
-      BleConnectionFailureReason.logicalDeviceAlreadyManaged ||
-      BleConnectionFailureReason.operationFailed => '连接失败，请重试',
-    };
-
-Future<void> _recordDeviceConnectionToBackend(
-  Ref ref,
-  DeviceConnectionViewState device,
-) async {
-  // Keep the historical backend contract unchanged: it expects the confirmed
-  // serial when available and otherwise the platform id. The Registry id is
-  // sent separately as an additive field.
-  final deviceSn =
-      device.serialNumber?.trim().isNotEmpty == true
-          ? device.serialNumber!.trim()
-          : device.platformDeviceId.trim();
-  if (deviceSn.isEmpty) {
-    AppLogger().warning(
-      '[ControllerConnectionFlow] recordConnection skipped: empty deviceSn',
-    );
-    return;
-  }
-
-  await ref
-      .read(deviceHistoryRepositoryProvider)
-      .recordConnection(
-        deviceSn: deviceSn,
-        logicalDeviceId: device.logicalDeviceId,
-        platformDeviceId: device.platformDeviceId,
-        deviceModel: device.displayName.isNotEmpty ? device.displayName : null,
-      );
-  ref.invalidate(hasEverConnectedDeviceProvider);
-}
-
-Future<bool> _recordConfirmedProductConnection(
-  Ref ref,
-  DeviceConnectionViewState device,
-) async {
-  final product = device.product;
-  if (product == null) {
-    AppLogger().info(
-      '[ControllerConnectionFlow] product history skipped: '
-      'unrecognized confirmed profile ${device.profileId}',
-    );
-    return false;
-  }
-
-  await ref
-      .read(deviceProductHistoryRepositoryProvider)
-      .recordProductConnected(
-        product: product,
-        connectedAt: DateTime.now(),
-        deviceId: device.platformDeviceId,
-        deviceName: device.displayName,
-      );
-  return true;
-}
+String? _operationFailureMessage(
+  DeviceConnectionOperationFailure? failure,
+) => switch (failure) {
+  null => null,
+  DeviceConnectionOperationFailure.scanFailed => '扫描失败，请重试',
+  DeviceConnectionOperationFailure.candidateUnavailable => '设备已离开扫描范围，请重新搜索',
+  DeviceConnectionOperationFailure.identityUnconfirmed => '设备识别失败，请重新搜索',
+  DeviceConnectionOperationFailure.productMismatch => '搜索到的设备与当前产品不匹配，请重新选择',
+  DeviceConnectionOperationFailure.productConnectionLimitReached =>
+    '该类型设备已连接，请先断开当前设备',
+  DeviceConnectionOperationFailure.connectionFailed => '连接失败，请重试',
+};

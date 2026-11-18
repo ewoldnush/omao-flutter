@@ -253,6 +253,13 @@ class SignalModeNotifier extends _$SignalModeNotifier {
         state = SignalMode.off;
       }
     });
+    // `ref.listen` does not replay the Store's current value. The Store can
+    // legitimately be constructed before this notifier (notably after app
+    // restoration), so adopt an already-ready selected target as well.
+    final initialTarget = ref.read(deviceConnectionStoreProvider).currentTarget;
+    if (initialTarget.isAvailable) {
+      _registerDeviceControlTarget(initialTarget);
+    }
     final domainSubscription = controlRegistry.domainRegistered.listen((
       domain,
     ) {

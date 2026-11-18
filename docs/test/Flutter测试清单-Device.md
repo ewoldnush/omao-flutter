@@ -62,6 +62,8 @@
 | `device.current-target.output-loss.revokes-control` | 当前目标由可用变不可用时，`SignalModeNotifier` 必须撤销其输出控制并关闭模式；恢复后当前 target 必须切换到新 session，旧 session 的控制 slot 必须移除且不能恢复输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.connection-store.blocks-conflicting-product-devices` | 同产品存在冲突连接时，产品入口与设备上下文均不授予能力和输出可用状态。 | 同上 | 无 | ✅ | 同上 |
 | `device.connection-store.preserves-other-product-on-reconnect` | 一台设备重连或会话变化时，不改写另一产品的选择与连接投影。 | 同上 | 无 | ✅ | 同上 |
+| `device.connection-orchestration.anonymous-session.ignores-discovery` | 未建立账号 session 时，通用 Device 编排不得创建扫描订阅、调用 BLE Registry 或遗留候选/操作状态。 | Provider + SessionLifecycle | 无 | ✅ | `test/features/device/application/connection/device_connection_orchestrator_test.dart` |
+| `device.connection-orchestration.multiple-candidates.await-selection` | 扫描同时发现多个候选时，Device 按信号强度排序、停止扫描并进入候选选择状态，不由 Controller 决定连接生命周期。 | Provider + Registry fake | 无 | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 
 ### 2.3 设备输出契约
 
@@ -93,7 +95,14 @@
 
 | 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
 |---|---|---|---|---|---|
-| `device.binding.capability-version.persists-and-updates` | 绑定能力版本可写入、按逻辑设备读回并更新，重复写入不创建重复行。 | Repository + 内存 Drift | 无 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
+| `device.binding.save.persists-and-updates-capability-version` | Device binding 写入后可按逻辑设备读回能力版本；同一逻辑设备更新不创建重复有效绑定。 | Repository + 内存 Drift | 无 | ✅ | `test/features/device/data/device_binding_repository_test.dart` |
+| `device.binding.save.replaces-same-product-only` | 写入同产品新 binding 时失活旧 binding，但 ONE 与 MIO 的有效 binding 相互保留。 | 同上 | 无 | ✅ | 同上 |
+| `device.binding.save.keeps-unknown-profiles-independent` | 未知 Profile 不推断产品归属，不会相互替换有效 binding。 | 同上 | 无 | ✅ | 同上 |
+| `device.binding.save.rejects-unconfirmed-identity` | 缺少逻辑设备 ID 或已确认 Profile 的 binding 在事务前被拒绝且不写库。 | 同上 | 无 | ✅ | 同上 |
+| `device.binding.write-token.protects-newer-binding` | 迟到 session 只能按自己的 write token 补偿；不得删除后续写入的 binding。 | 同上 | 无 | ✅ | 同上 |
+| `device.binding.save.failure-preserves-replaced-product` | 同产品替换写入失败时事务回滚，原有效 binding 保持可恢复。 | 同上 | 无 | ✅ | 同上 |
+| `device.binding.save.rejects-expired-write-lease` | 已失效的账号数据库写入租约拒绝 binding 写入，不污染当前用户库。 | 同上 | 无 | ✅ | 同上 |
+| `device.binding.capability-version.persists-and-updates` | Controller 兼容仓储在迁移期间仍可写入并按逻辑设备更新 binding 能力版本。 | Repository + 内存 Drift | 无 | ✅ | `test/features/controller/data/controller_repository_sync_test.dart` |
 | `device.product-history.connection.records-confirmed-known-product` | ONE 确认连接后记录产品历史及绑定，并保存能力版本 1。 | Flow + Registry fake + 内存 Drift | 无 | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `device.product-history.connection.records-confirmed-mio-product` | 模拟确认 MIO Profile 时记录 MIO 产品历史与版本 1 绑定。 | Flow + Registry fake + 内存 Drift | 无 | ✅ | 同上 |
 | `device.binding.prerelease-v15.restores-missing-capability-column` | 未发布的旧 v15 开发库缺少能力版本字段时，打开后补列并保留绑定，版本为空。 | 真实 SQLite 文件 | 无 | ✅ | `test/core/database/v15_device_capability_migration_test.dart` |

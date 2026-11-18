@@ -30,9 +30,11 @@ import 'package:omao_app/features/resonance/application/models/resonance_motor.d
 import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
+import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
 import 'package:omao_app/features/device/application/control/device_feature_signal_output.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
+import 'package:omao_app/features/device/data/device_binding_repository_impl.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/resonance/presentation/widgets/player_bottom_device_panel.dart';
@@ -586,6 +588,9 @@ class _CrossSurfaceHarness {
     container = resources.providerContainer(
       overrides: [
         controllerRepositoryProvider.overrideWithValue(repository),
+        deviceBindingRepositoryProvider.overrideWithValue(
+          DeviceBindingRepositoryImpl(database.db.userDao),
+        ),
         // ControllerScreen now deliberately waits for catalog initialization
         // before reading the waveform/slot providers. This harness supplies
         // in-memory, already healthy configuration, so mirror that completed

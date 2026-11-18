@@ -1146,6 +1146,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.connection.product-view.keeps-products-independent` | ONE 与 MIO 同时连接时，两个产品页必须各自投影自己的设备名和连接态；将 MIO 选为当前控制目标不得使 ONE 断开或被隐藏。 | Application model / pure unit | ✅ | 同上 |
 | `controller.connection.current-device-picker.selects-page-target-without-registry-action` | 当前设备选择器消费 Device 连接快照；切换当前操作目标只更新逻辑设备选择，不连接、断开或替换其他 BLE 连接。 | Widget + Device snapshot | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `controller.connection-contracts.keep-ble-out-of-feature-read-models` | Controller 连接流不重新暴露 `managedConnections`，使用日志不重新依赖 `BleConnectionManager` 或 `BleManagedConnection`。 | Static dependency contract | 无 | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
+| `controller.usage-log.device-binding.serializes-fallback-identity` | 使用日志已有明确逻辑设备但连接快照缺少名称/序列号时，必须经 Device binding 仓储补全型号和序列号，并按既有上传请求契约发送。 | Service + Device Repository + 内存 Drift + recording HTTP adapter | ✅ | `test/features/controller/application/services/waveform_usage_log_service_test.dart` |
 | `controller.connection.product-intent.rejects-mismatched-profile` | 从 MIO 页面发起连接而最终确认 ONE Profile 时，连接流必须主动断开、清除产品操作/连接身份并且不写产品历史。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 
 <br>

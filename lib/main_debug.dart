@@ -7,8 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 import 'core/error/client_error_reporter.dart';
 import 'core/storage/app_storage.dart';
-import 'features/controller/application/providers/controller_providers.dart';
-import 'features/controller/domain/models/device_binding.dart';
+import 'features/device/application/providers/device_binding_providers.dart';
+import 'features/device/domain/models/device_binding.dart';
 
 /// Local-debug entry point.
 ///
@@ -27,7 +27,7 @@ void main() {
       runApp(
         ProviderScope(
           overrides: [
-            deviceBindingsProvider.overrideWith(
+            activeDeviceBindingsProvider.overrideWith(
               (ref) async => <DeviceBinding>[
                 DeviceBinding(
                   deviceId: 'debug-controller-device',

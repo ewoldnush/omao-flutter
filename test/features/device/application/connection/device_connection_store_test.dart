@@ -11,6 +11,7 @@ import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configurat
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
+import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
 import 'package:omao_app/features/device/application/connection/selected_device_context_provider.dart';
 import 'package:omao_app/features/device/application/control/device_control_access.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
@@ -21,9 +22,8 @@ import 'package:omao_app/features/device/domain/models/device_context.dart';
 import 'package:omao_app/features/device/domain/models/device_status.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
-import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
-import 'package:omao_app/features/controller/domain/models/device_binding.dart';
-import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
+import 'package:omao_app/features/device/data/device_binding_repository_impl.dart';
+import 'package:omao_app/features/device/domain/models/device_binding.dart';
 
 import '../../../../support/test_database.dart';
 
@@ -435,14 +435,11 @@ void main() {
     () async {
       final registry = _SnapshotRegistry();
       final database = TestDatabase();
-      final repository = ControllerRepositoryImpl(
-        database.controllerDaoFor(),
-        database.db.userDao,
-      );
+      final repository = DeviceBindingRepositoryImpl(database.db.userDao);
       final container = ProviderContainer(
         overrides: [
           bleConnectionRegistryProvider.overrideWithValue(registry),
-          controllerRepositoryProvider.overrideWithValue(repository),
+          deviceBindingRepositoryProvider.overrideWithValue(repository),
         ],
       );
       addTearDown(() async {
@@ -450,7 +447,7 @@ void main() {
         await registry.dispose();
         await database.close();
       });
-      await repository.saveDeviceBinding(
+      await repository.saveResolved(
         DeviceBinding(
           deviceId: 'one-platform',
           logicalDeviceId: 'one',
@@ -631,9 +628,14 @@ void main() {
             'one',
           ).overrideWith((ref) async => binding),
           deviceBindingByLogicalDeviceProvider('old').overrideWith(
-            (ref) async => binding.copyWith(
+            (ref) async => DeviceBinding(
+              deviceId: binding.deviceId,
               logicalDeviceId: 'old',
+              profileId: binding.profileId,
               capabilityVersion: null,
+              deviceName: binding.deviceName,
+              boundAt: binding.boundAt,
+              identityStatus: binding.identityStatus,
             ),
           ),
         ],

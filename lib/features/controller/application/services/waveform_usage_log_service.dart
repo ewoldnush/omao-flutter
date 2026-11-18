@@ -7,6 +7,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../device/application/connection/device_usage_context.dart';
+import '../../../device/domain/repositories/device_binding_repository.dart';
 import '../../domain/models/usage_log.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
@@ -15,10 +16,12 @@ class WaveformUsageLogService {
   WaveformUsageLogService({
     required ControllerRepository repository,
     required ApiClient apiClient,
+    DeviceBindingRepository? deviceBindingRepository,
     DeviceUsageContext Function()? deviceUsageContext,
     SessionLifecycle? sessionLifecycle,
   }) : _repository = repository,
        _apiClient = apiClient,
+       _deviceBindingRepository = deviceBindingRepository,
        _deviceUsageContext = deviceUsageContext,
        _sessionLifecycle = sessionLifecycle;
 
@@ -28,6 +31,7 @@ class WaveformUsageLogService {
 
   final ControllerRepository _repository;
   final ApiClient _apiClient;
+  final DeviceBindingRepository? _deviceBindingRepository;
 
   final DeviceUsageContext Function()? _deviceUsageContext;
   final SessionLifecycle? _sessionLifecycle;
@@ -278,7 +282,9 @@ class WaveformUsageLogService {
     final binding =
         logicalDeviceId == null
             ? null
-            : await _repository.getDeviceBinding(logicalDeviceId);
+            : await _deviceBindingRepository?.getByLogicalDeviceId(
+              logicalDeviceId,
+            );
     return _DeviceContext(
       deviceModel:
           usageContext?.displayName?.trim().isNotEmpty == true

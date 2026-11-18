@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/auth/application/providers/auth_providers.dart';
 import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:omao_app/features/auth/domain/models/verification_status.dart';
-import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
-import 'package:omao_app/features/controller/domain/models/device_binding.dart';
+import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
+import 'package:omao_app/features/device/domain/models/device_binding.dart';
 import 'package:omao_app/features/device/application/providers/device_history_providers.dart';
 import 'package:omao_app/features/story/application/services/story_entry_gate.dart';
 
@@ -161,7 +161,7 @@ Future<void> _pumpGate(
       overrides: [
         authNotifierProvider.overrideWith(() => auth),
         hasEverConnectedDeviceProvider.overrideWith((_) => hasEverConnected()),
-        deviceBindingsProvider.overrideWith(
+        activeDeviceBindingsProvider.overrideWith(
           (_) async =>
               deviceBindings == null ? const <DeviceBinding>[] : await deviceBindings(),
         ),
