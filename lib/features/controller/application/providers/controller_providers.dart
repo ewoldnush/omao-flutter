@@ -44,6 +44,8 @@ import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/connection/selected_device_context_provider.dart';
 import '../../../device/application/control/device_current_target_resolver.dart';
 import '../../../device/application/control/device_control_access.dart';
+import '../../../device/application/control/device_control_providers.dart'
+    show devicePresetIntensityIntentProvider, signalModeNotifierProvider;
 import '../../../device/application/control/signal_arbitration_policy.dart';
 import '../../../device/application/control/device_output_mode.dart';
 import '../../../device/application/control/device_output_participant_providers.dart';
@@ -821,12 +823,10 @@ Future<domain.DeviceBinding?> activeDeviceBinding(Ref ref) {
   return ref.watch(controllerRepositoryProvider).getActiveDeviceBinding();
 }
 
-/// Migration-only compatibility adapter for legacy callers and tests.
+/// The sole Controller waveform scheduler.
 ///
-/// New Controller code must resolve the target-scoped
-/// [ControllerPresetOutputParticipant] instead. This service is not a valid
-/// cross-device output owner and must not be used to submit Device output.
-@Deprecated('Use controllerPresetOutputParticipantProvider.')
+/// It owns timing/interpolation globally, while a Device-granted preset
+/// participant binds it to exactly one target/session output at a time.
 @riverpod
 WaveformPlayerService waveformPlayerService(Ref ref) {
   ref.keepAlive();
@@ -845,7 +845,7 @@ final controllerPresetOutputRegistrationProvider =
     Provider<ControllerPresetOutputRegistration>((ref) {
       final registration = ControllerPresetOutputRegistration(
         registry: ref.watch(deviceOutputParticipantRegistryProvider),
-        playbackRegistry: ref.watch(waveformPlaybackRegistryProvider),
+        player: ref.watch(waveformPlayerServiceProvider),
       );
       registration.register();
       ref.onDispose(registration.dispose);
@@ -879,6 +879,13 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
   OneControllerUiState build() {
     ref.keepAlive();
     ref.watch(controllerPresetOutputRegistrationProvider);
+
+    // Device records legacy preset gestures as a neutral intent.  The
+    // Controller provider can be created after such a gesture (for example
+    // when a page opens), so seed its initial state from the current value as
+    // well as listening for later changes.  Device never needs to read this
+    // Controller provider to keep the two sides in sync.
+    final initialPresetIntent = ref.read(devicePresetIntensityIntentProvider);
 
     final initialTarget = ref.read(selectedDeviceContextProvider);
     _wasConnectedInCurrentFlow = initialTarget.isOutputAvailable;
@@ -918,10 +925,33 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       oneControllerPresetCandidatesProvider,
       (_, __) => _syncDefaultSelections(),
     );
+    ref.listen(devicePresetIntensityIntentProvider, (_, intent) {
+      if (!_currentTargetUsesOneConfiguration) return;
+      state = state.copyWith(
+        swingIntensity: intent.swing,
+        vibrationIntensity: intent.vibration,
+      );
+      _requestPresetMode(intent.swing != 0 || intent.vibration != 0);
+      _updatePlayer();
+    });
+    ref.listen<SignalMode>(signalModeNotifierProvider, (_, mode) {
+      if (mode == SignalMode.preset || mode == SignalMode.off ||
+          (state.swingIntensity == 0 && state.vibrationIntensity == 0)) {
+        return;
+      }
+      // Device owns mode arbitration. Controller reacts to a completed
+      // hand-off by clearing only its own business intent and scheduler; it
+      // does not read or alter a lease/port.
+      state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
+      ref.read(controllerPresetOutputParticipantProvider)?.stop();
+    });
 
     Future.microtask(_syncDefaultSelections);
 
-    return const OneControllerUiState();
+    return OneControllerUiState(
+      swingIntensity: initialPresetIntent.swing,
+      vibrationIntensity: initialPresetIntent.vibration,
+    );
   }
 
   void _syncDefaultSelections() {

@@ -573,14 +573,6 @@
 
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.mio-output.submit.rejects-without-target` | 没有活动 MIO target/session 时拒绝输出意图，且不产生活动意图。 | Service | ✅ | `test/features/controller/application/mio_controller_output_service_test.dart` |
-| `controller.mio-output.submit.accepts-current-target-session` | 当前 target/session 匹配时接受单电机意图并保留活动快照。 | Service | ✅ | 同上 |
-| `controller.mio-output.submit.rejects-stale-target-session` | 迟到的旧 target/session 意图必须拒绝，不能覆盖当前活动意图。 | Service | ✅ | 同上 |
-| `controller.mio-output.submit.rejects-invalid-input` | 空 preset 或超出 0–100 的强度输入必须拒绝。 | Service | ✅ | 同上 |
-| `controller.mio-output.submit.accepts-strength-boundaries` | 强度边界 0 和 100 是合法输入并可接受。 | Service | ✅ | 同上 |
-| `controller.mio-output.bind.replaces-target-and-clears-intent` | target/session 替换时清除旧活动意图，避免跨 session 输出。 | Service | ✅ | 同上 |
-| `controller.mio-output.stop.clears-only-current-target` | 只有当前 target/session 可以停止其活动意图，其他 target 不能误清理。 | Service | ✅ | 同上 |
-| `controller.mio-output.clear.removes-target-and-intent` | 清理 target 时同时移除 target/session 和活动意图。 | Service | ✅ | 同上 |
 
 ##### ONE 产品适配卡片
 
@@ -1141,6 +1133,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.output.preset.intent-waits-for-grant` | Controller preset participant 在 Device 授权前只保留播放意图，不提交非零逻辑帧；测试使用可控 Timer。 | Application + fake Device port | ✅ | `test/features/controller/application/controller_preset_output_participant_test.dart` |
 | `controller.output.preset.revocation.stops-and-clears-output` | 输出撤销并清理意图后停止 Controller 播放定时器、提交 idle，撤销后不再产生新帧。 | Application + fake Device port | ✅ | 同上 |
 | `controller.output.preset.lifecycle.is-idempotent` | 重复 revoke、stop、clearIntent、dispose 不重复提交 idle，且最终清理播放注册状态。 | Application + fake Device port + playback registry | ✅ | 同上 |
+| `controller.output.preset.late-old-revocation-keeps-new-target-bound` | 全局播放器切换至新 connection session 后，旧 participant 的迟到 revoke 不得停止或解绑新 target 的输出。 | Application + fake Device port + 可控 Timer | ✅ | 同上 |
 | `controller.output.preset.missing-participant.does-not-fallback` | 当前 Device target 没有 Controller participant 时，Controller 不回退读取可跨设备复用的全局 player。 | Provider + unavailable Device target | ✅ | 同上 |
 | `controller.output.preset.registration.unregisters-on-dispose` | Controller provider dispose 时注销 preset factory，释放已 attach participant，并为不同 connection session 创建隔离 participant。 | Provider + fake Device registry | ✅ | 同上 |
 | `controller.product-page.mio-controls-update-mio-state` | 当前 MIO 目标下，产品页卡片选择 preset 和调整强度后，分别更新独立的 MIO 状态，不触碰 ONE 状态。 | 同上 | ✅ | 同上 |
@@ -1150,7 +1143,9 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 | `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
-| `controller.connection.product-view.keeps-products-independent` | ONE 与 MIO 同时连接时，两个产品页必须各自投影自己的设备名和连接态；将 MIO 选为当前控制目标不得使 ONE 断开或被隐藏。 | Application model / pure unit | 🟡 | 同上 |
+| `controller.connection.product-view.keeps-products-independent` | ONE 与 MIO 同时连接时，两个产品页必须各自投影自己的设备名和连接态；将 MIO 选为当前控制目标不得使 ONE 断开或被隐藏。 | Application model / pure unit | ✅ | 同上 |
+| `controller.connection.current-device-picker.selects-page-target-without-registry-action` | 当前设备选择器消费 Device 连接快照；切换当前操作目标只更新逻辑设备选择，不连接、断开或替换其他 BLE 连接。 | Widget + Device snapshot | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
+| `controller.connection-contracts.keep-ble-out-of-feature-read-models` | Controller 连接流不重新暴露 `managedConnections`，使用日志不重新依赖 `BleConnectionManager` 或 `BleManagedConnection`。 | Static dependency contract | 无 | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 | `controller.connection.product-intent.rejects-mismatched-profile` | 从 MIO 页面发起连接而最终确认 ONE Profile 时，连接流必须主动断开、清除产品操作/连接身份并且不写产品历史。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 
 <br>

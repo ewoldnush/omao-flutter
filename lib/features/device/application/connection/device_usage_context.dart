@@ -24,6 +24,8 @@ class DeviceUsageContext {
     this.product,
     this.displayName,
     this.connectionSessionId,
+    this.platformDeviceId,
+    this.serialNumber,
   });
 
   factory DeviceUsageContext.fromSelectedDevice(
@@ -46,6 +48,8 @@ class DeviceUsageContext {
       product: device.product,
       displayName: device.displayName,
       connectionSessionId: device.connectionSessionId,
+      platformDeviceId: device.platformDeviceId,
+      serialNumber: device.serialNumber,
     );
   }
 
@@ -54,6 +58,8 @@ class DeviceUsageContext {
   final OmaoProductId? product;
   final String? displayName;
   final int? connectionSessionId;
+  final String? platformDeviceId;
+  final String? serialNumber;
 
   bool get isAttributable =>
       logicalDeviceId != null && logicalDeviceId!.trim().isNotEmpty;

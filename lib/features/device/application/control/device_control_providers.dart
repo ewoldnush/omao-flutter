@@ -11,7 +11,6 @@ import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../connection/device_connection_store.dart';
-import '../../../controller/application/providers/controller_providers.dart';
 import 'device_signal_control_registry.dart';
 import 'device_current_target_resolver.dart';
 import 'device_control_domain.dart';
@@ -38,6 +37,14 @@ final requestedSignalModeProvider = Provider<SignalMode>((ref) {
 /// strength through [SignalModeNotifier]. Device stores only scalar intent;
 /// Resonance owns applying it to playback and signal synchronization.
 final deviceResonanceIntensityIntentProvider =
+    StateProvider<({int swing, int vibration})>(
+      (ref) => (swing: 0, vibration: 0),
+    );
+
+/// Neutral preset-strength intent retained only for legacy control surfaces.
+/// Controller consumes it from its own composition; Device never reads a
+/// Controller notifier or player.
+final devicePresetIntensityIntentProvider =
     StateProvider<({int swing, int vibration})>(
       (ref) => (swing: 0, vibration: 0),
     );
@@ -72,13 +79,9 @@ final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
     arbitrator: arbitrator,
     policy: const SignalArbitrationPolicy(),
     capability: const DeviceOutputCapability(),
-    stopPreset: () => ref.read(waveformPlayerServiceProvider).stop(),
+    stopPreset: () {},
     stopResonance: () {},
-    clearPreset:
-        () =>
-            ref
-                .read(oneControllerStateNotifierProvider.notifier)
-                .resetIntensities(),
+    clearPreset: () {},
     clearResonance: () {},
     // Compatibility coordinator has no target-scoped Device port. Production
     // output is granted through Feature-owned output participants.
@@ -187,12 +190,14 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     }
     _usesLegacyControlTarget = false;
     _requestedMode = SignalMode.off;
-    ref.read(waveformPlayerServiceProvider).stop();
+    ref.read(devicePresetIntensityIntentProvider.notifier).state = (
+      swing: 0,
+      vibration: 0,
+    );
     ref.read(deviceResonanceIntensityIntentProvider.notifier).state = (
       swing: 0,
       vibration: 0,
     );
-    ref.read(oneControllerStateNotifierProvider.notifier).resetIntensities();
     state = SignalMode.off;
   }
 
@@ -287,6 +292,16 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     }
 
     _requestedMode = mode;
+    if (mode != SignalMode.preset) {
+      // This is Device-owned compatibility intent, not Controller state.
+      // Clear it at every hand-off so a later Controller composition cannot
+      // replay a stale preset strength after Resonance, Story, or off takes
+      // ownership.
+      ref.read(devicePresetIntensityIntentProvider.notifier).state = (
+        swing: 0,
+        vibration: 0,
+      );
+    }
     if (mode != SignalMode.resonance) {
       ref.read(deviceResonanceIntensityIntentProvider.notifier).state = (
         swing: 0,
@@ -321,9 +336,11 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   bool setPresetSwingIntensity(int value) {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (value > 0 && !activatePresetForUserInput()) return false;
-    ref
-        .read(oneControllerStateNotifierProvider.notifier)
-        .setSwingIntensity(value);
+    final current = ref.read(devicePresetIntensityIntentProvider);
+    ref.read(devicePresetIntensityIntentProvider.notifier).state = (
+      swing: value.clamp(0, 100),
+      vibration: current.vibration,
+    );
     _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
   }
@@ -332,9 +349,11 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   bool setPresetVibrationIntensity(int value) {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
     if (value > 0 && !activatePresetForUserInput()) return false;
-    ref
-        .read(oneControllerStateNotifierProvider.notifier)
-        .setVibrationIntensity(value);
+    final current = ref.read(devicePresetIntensityIntentProvider);
+    ref.read(devicePresetIntensityIntentProvider.notifier).state = (
+      swing: current.swing,
+      vibration: value.clamp(0, 100),
+    );
     _stopPresetOutputWhenAllStrengthsAreZero();
     return true;
   }
@@ -384,9 +403,8 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// zero-strength safety frame.
   void _stopPresetOutputWhenAllStrengthsAreZero() {
     if (state != SignalMode.preset) return;
-    final controllerState = ref.read(oneControllerStateNotifierProvider);
-    if (controllerState.swingIntensity != 0 ||
-        controllerState.vibrationIntensity != 0) {
+    final intensity = ref.read(devicePresetIntensityIntentProvider);
+    if (intensity.swing != 0 || intensity.vibration != 0) {
       return;
     }
     unawaited(setMode(SignalMode.off));
@@ -492,7 +510,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // arbitrator, target set, or producers with the former global instances.
     if (registry.domainOf(target) != null) {
       _usesLegacyControlTarget = false;
-      _bindSelectedPresetOutputPort();
       _controlStateSubscription = registry
           .watch(target)
           .listen(_onDeviceControlStateChanged);
@@ -525,22 +542,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     _controlStateSubscription = registry
         .watch(target)
         .listen(_onDeviceControlStateChanged);
-    _bindSelectedPresetOutputPort();
-  }
-
-  /// Compatibility fallback for legacy compositions which have not built the
-  /// Controller participant factory yet. Production domains also receive this
-  /// binding from the participant grant lifecycle.
-  void _bindSelectedPresetOutputPort() {
-    final target = _controlTarget;
-    final port =
-        target == null
-            ? null
-            : ref
-                .read(deviceSignalControlRegistryProvider)
-                .domainOf(target)
-                ?.outputPort;
-    ref.read(waveformPlayerServiceProvider).bindOutputPort(port);
   }
 
   /// Ends the output authority for exactly the target that was selected while
@@ -549,7 +550,6 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   void _invalidateCurrentDeviceControlTarget() {
     final target = _controlTarget;
     if (target == null || !_usesLegacyControlTarget) return;
-    ref.read(waveformPlayerServiceProvider).bindOutputPort(null);
     ref
         .read(bleSignalArbitratorProvider)
         .replaceOutputTargets(const <BleDeviceOutputTarget>[]);
@@ -566,11 +566,8 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   void _onDeviceControlStateChanged(DeviceControlState controlState) {
     switch (controlState.status) {
       case DeviceControlStatus.granted:
-        // A Story release followed by preset selection can grant the new lease
-        // after the Controller has already updated its waveform timer. Bind
-        // the exact target port at the grant boundary so the next tick sees
-        // the newly authorized handle rather than retaining a revoked one.
-        _bindSelectedPresetOutputPort();
+        // The Device lifecycle grants the exact target/session directly to
+        // the owning Feature participant before this UI-mode projection.
         state = controlState.effectiveMode;
       case DeviceControlStatus.idle:
         // `watch()` first yields the slot's current idle snapshot. That

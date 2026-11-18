@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
@@ -9,6 +11,21 @@ import 'package:omao_app/features/controller/domain/models/device_connection_sta
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 
 void main() {
+  test('controller.connection-contracts.keep-ble-out-of-feature-read-models', () {
+    final flowSource =
+        File(
+          'lib/features/controller/application/providers/controller_connection_flow.dart',
+        ).readAsStringSync();
+    final usageSource =
+        File(
+          'lib/features/controller/application/services/waveform_usage_log_service.dart',
+        ).readAsStringSync();
+
+    expect(flowSource.contains('managedConnections'), isFalse);
+    expect(usageSource.contains('BleConnectionManager'), isFalse);
+    expect(usageSource.contains('BleManagedConnection'), isFalse);
+  });
+
   test('controller.connection.product-view.hides-other-connected-product', () {
     const global = ControllerConnectionFlowState(
       deviceName: 'OMAO-ONE 测试设备',
@@ -56,7 +73,7 @@ void main() {
       displayName: 'MIO-A',
       batteryLevel: 62,
     );
-    final global = ControllerConnectionFlowState(
+    const global = ControllerConnectionFlowState(
       selectedLogicalDeviceId: 'mio-a',
     );
     final store = DeviceConnectionStoreState(
@@ -80,35 +97,42 @@ void main() {
     expect(mio.isSelectedControlTarget, isTrue);
   });
 
-  test('controller.connection.product-view.blocks-conflicting-product-devices', () {
-    final oneA = _connection(
-      logicalDeviceId: 'one-a',
-      profileId: OmaoOneBleProfileConfiguration.profileId,
-      displayName: 'ONE-A',
-      batteryLevel: 81,
-    );
-    final oneB = _connection(
-      logicalDeviceId: 'one-b',
-      profileId: OmaoOneBleProfileConfiguration.profileId,
-      displayName: 'ONE-B',
-      batteryLevel: 62,
-    );
-    final store = DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: <String, DeviceConnectionViewState>{
-        oneA.logicalDeviceId: DeviceConnectionViewState.fromManagedConnection(oneA),
-        oneB.logicalDeviceId: DeviceConnectionViewState.fromManagedConnection(oneB),
-      },
-    );
+  test(
+    'controller.connection.product-view.blocks-conflicting-product-devices',
+    () {
+      final oneA = _connection(
+        logicalDeviceId: 'one-a',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        displayName: 'ONE-A',
+        batteryLevel: 81,
+      );
+      final oneB = _connection(
+        logicalDeviceId: 'one-b',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        displayName: 'ONE-B',
+        batteryLevel: 62,
+      );
+      final store = DeviceConnectionStoreState(
+        devicesByLogicalDeviceId: <String, DeviceConnectionViewState>{
+          oneA.logicalDeviceId: DeviceConnectionViewState.fromManagedConnection(
+            oneA,
+          ),
+          oneB.logicalDeviceId: DeviceConnectionViewState.fromManagedConnection(
+            oneB,
+          ),
+        },
+      );
 
-    final view = const ControllerConnectionFlowState().productView(
-      OmaoProductId.omaoOne,
-      store,
-    );
+      final view = const ControllerConnectionFlowState().productView(
+        OmaoProductId.omaoOne,
+        store,
+      );
 
-    expect(view.hasConflictingDevices, isTrue);
-    expect(view.isConnected, isFalse);
-    expect(view.productLogicalDeviceId, isNull);
-  });
+      expect(view.hasConflictingDevices, isTrue);
+      expect(view.isConnected, isFalse);
+      expect(view.productLogicalDeviceId, isNull);
+    },
+  );
 }
 
 BleManagedConnection _connection({

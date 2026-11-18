@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../../device/application/control/device_feature_signal_output.dart';
 import '../../../device/application/control/device_session_signal_output_port.dart';
+import '../../../device/application/control/device_signal_control_registry.dart';
 import '../../../device/application/control/device_signal_output_port.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
@@ -53,6 +54,10 @@ class WaveformPlayerService {
   bool get isPlaying => _scheduler.isPlaying;
   Waveform? get swingWaveform => _scheduler.swingWaveform;
   Waveform? get vibrationWaveform => _scheduler.vibrationWaveform;
+  DeviceSignalControlTarget? get target => _sessionOutput?.output.target;
+
+  /// Whether this global scheduler is currently owned by [candidate].
+  bool isBoundTo(DeviceSignalControlTarget candidate) => target == candidate;
 
   void bindOutputPort(DeviceSignalOutputPort? outputPort) {
     if (identical(_outputPort, outputPort)) return;

@@ -68,6 +68,29 @@ void main() {
     expect(createdTargets, [target]);
   });
 
+  test(
+    'device.output-participant.late-factory-receives-active-source-grant',
+    () {
+      final registry = DeviceOutputParticipantRegistry();
+      addTearDown(registry.dispose);
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'one-a',
+        connectionSessionId: 7,
+      );
+      registry
+        ..attachTarget(target, outputPort: const _FakeOutputPort(target))
+        ..grantTarget(target, DeviceOutputParticipantSource.preset);
+      final participant = _RecordingParticipant();
+
+      registry.registerFactory(
+        source: DeviceOutputParticipantSource.preset,
+        factory: (_) => participant,
+      );
+
+      expect(participant.events, ['granted']);
+    },
+  );
+
   test('device.output-participant.context-provides-exact-port', () {
     final registry = DeviceOutputParticipantRegistry();
     addTearDown(registry.dispose);

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
-import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_device_discovery_service.dart';
 import '../../../../core/bluetooth/ble_scanner.dart';
 import '../../../../core/bluetooth/models/ble_device.dart';
@@ -15,7 +14,6 @@ import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/connection/device_capability_catalog.dart';
 import '../../../device/application/providers/device_history_providers.dart';
 import '../../../device/application/providers/device_product_history_providers.dart';
-import '../../../device/domain/services/ble_profile_product_resolver.dart';
 import '../../domain/models/device_binding.dart';
 import '../../domain/models/device_connection_status.dart';
 import 'controller_providers.dart';
@@ -37,7 +35,7 @@ class ControllerConnectionFlowState {
     this.pendingSingleDevice,
     this.connectingDeviceId,
     this.connectionStatesByLogicalDeviceId = const {},
-    this.managedConnections = const [],
+    this.connectedDevices = const [],
     this.selectedLogicalDeviceId,
     this.productLogicalDeviceId,
     this.deviceSheetRequestToken = 0,
@@ -71,12 +69,12 @@ class ControllerConnectionFlowState {
   /// terminal state from a missing map key.
   final Map<String, BleConnectionState> connectionStatesByLogicalDeviceId;
 
-  /// Registry entries currently available for the Controller target picker.
+  /// Device snapshots currently available for the Controller target picker.
   ///
   /// This is a read-only projection: selecting one of these entries changes
   /// only the Controller page target. It never connects, disconnects, or
   /// otherwise changes the lifecycle of any Registry entry.
-  final List<BleManagedConnection> managedConnections;
+  final List<DeviceConnectionViewState> connectedDevices;
 
   /// The in-memory logical device selected for Controller operations.
   ///
@@ -124,7 +122,7 @@ class ControllerConnectionFlowState {
     device: store.activeDeviceForProduct(product),
     hasConflictingDevices: store.hasConflictingDevicesForProduct(product),
     usesStoreSnapshot: store.devicesByLogicalDeviceId.isNotEmpty,
-    storeManagedConnections: store.managedConnections,
+    storeConnectedDevices: store.devicesByLogicalDeviceId.values.toList(),
     storeSelectedLogicalDeviceId: store.selectedLogicalDeviceId,
   );
 
@@ -136,12 +134,9 @@ class ControllerConnectionFlowState {
   /// connected device.
   @Deprecated('Use productView(product, store) from Controller pages.')
   ControllerConnectionFlowState forProduct(OmaoProductId product) {
-    BleManagedConnection? productConnection;
-    for (final connection in managedConnections) {
-      final resolvedProduct = BleProfileProductResolver.tryResolveProfileId(
-        connection.connectionRecord.profileId,
-      );
-      if (resolvedProduct == product) {
+    DeviceConnectionViewState? productConnection;
+    for (final connection in connectedDevices) {
+      if (connection.product == product) {
         productConnection = connection;
         break;
       }
@@ -149,19 +144,14 @@ class ControllerConnectionFlowState {
     if (productConnection != null) {
       final connection = productConnection;
       final featureState = _featureConnectionStateForController(
-        connection.state,
+        connection.connectionState,
       );
       return copyWith(
-        connectedDevice: BleDevice(
-          id: connection.platformDeviceId,
-          name: _deviceNameFromConnection(connection),
-          rssi: 0,
-          isConnected: featureState == BleConnectionState.ready,
-        ),
+        connectedDevice: connection.legacyDevice,
         connectedProduct: product,
         connectionStatus: _deviceConnectionStatusFor(featureState),
-        deviceName: _deviceNameFromConnection(connection),
-        batteryLevel: _batteryLevelFromConnection(connection),
+        deviceName: connection.displayName,
+        batteryLevel: connection.batteryLevel,
         productLogicalDeviceId: connection.logicalDeviceId,
       );
     }
@@ -198,7 +188,7 @@ class ControllerConnectionFlowState {
     Object? pendingSingleDevice = _sentinel,
     Object? connectingDeviceId = _sentinel,
     Map<String, BleConnectionState>? connectionStatesByLogicalDeviceId,
-    List<BleManagedConnection>? managedConnections,
+    List<DeviceConnectionViewState>? connectedDevices,
     Object? selectedLogicalDeviceId = _sentinel,
     Object? productLogicalDeviceId = _sentinel,
     int? deviceSheetRequestToken,
@@ -242,7 +232,7 @@ class ControllerConnectionFlowState {
       connectionStatesByLogicalDeviceId:
           connectionStatesByLogicalDeviceId ??
           this.connectionStatesByLogicalDeviceId,
-      managedConnections: managedConnections ?? this.managedConnections,
+      connectedDevices: connectedDevices ?? this.connectedDevices,
       selectedLogicalDeviceId:
           identical(selectedLogicalDeviceId, _sentinel)
               ? this.selectedLogicalDeviceId
@@ -272,7 +262,7 @@ class ControllerProductConnectionView {
     required this.device,
     required this.hasConflictingDevices,
     required this.usesStoreSnapshot,
-    required this.storeManagedConnections,
+    required this.storeConnectedDevices,
     required this.storeSelectedLogicalDeviceId,
   });
 
@@ -281,7 +271,7 @@ class ControllerProductConnectionView {
   final DeviceConnectionViewState? device;
   final bool hasConflictingDevices;
   final bool usesStoreSnapshot;
-  final List<BleManagedConnection> storeManagedConnections;
+  final List<DeviceConnectionViewState> storeConnectedDevices;
   final String? storeSelectedLogicalDeviceId;
 
   bool get isConnected =>
@@ -330,8 +320,8 @@ class ControllerProductConnectionView {
       productLogicalDeviceId != null &&
       productLogicalDeviceId == selectedLogicalDeviceId;
 
-  List<BleManagedConnection> get managedConnections =>
-      usesStoreSnapshot ? storeManagedConnections : flow.managedConnections;
+  List<DeviceConnectionViewState> get connectedDevices =>
+      usesStoreSnapshot ? storeConnectedDevices : flow.connectedDevices;
 
   String? get selectedLogicalDeviceId =>
       usesStoreSnapshot
@@ -575,10 +565,10 @@ class ControllerConnectionFlowController
         );
         return;
       }
-      final record = connection.connectionRecord;
-      final confirmedProduct = BleProfileProductResolver.tryResolveProfileId(
-        record.profileId,
+      final device = DeviceConnectionViewState.fromManagedConnection(
+        connection,
       );
+      final confirmedProduct = device.product;
       final operationProduct = state.operationProduct;
       if (operationProduct != null && confirmedProduct != operationProduct) {
         await registry.requestDisconnect(logicalDeviceId);
@@ -594,13 +584,13 @@ class ControllerConnectionFlowController
       }
       AppLogger().info(
         '[ControllerConnectionFlow] registry connection confirmed '
-        'logicalDeviceId=${connection.logicalDeviceId} '
-        'profileId=${record.profileId} '
-        'sessionId=${record.connectionSessionId}',
+        'logicalDeviceId=${device.logicalDeviceId} '
+        'profileId=${device.profileId} '
+        'sessionId=${device.connectionSessionId}',
       );
-      final platformDeviceId = connection.platformDeviceId;
-      final serialNumber = connection.serialNumber?.trim();
-      final deviceName = _deviceNameFromConnection(connection);
+      final platformDeviceId = device.platformDeviceId;
+      final serialNumber = device.serialNumber?.trim();
+      final deviceName = device.displayName;
 
       final repository = ref.read(controllerRepositoryProvider);
       final bindingWrite = await repository.saveDeviceBinding(
@@ -612,9 +602,9 @@ class ControllerConnectionFlowController
               serialNumber == null || serialNumber.isEmpty
                   ? null
                   : serialNumber,
-          profileId: record.profileId,
+          profileId: device.profileId,
           capabilityVersion:
-              DeviceCapabilityCatalog.resolve(record.profileId)?.version,
+              DeviceCapabilityCatalog.resolve(device.profileId)?.version,
           deviceName: deviceName,
           boundAt: DateTime.now(),
           identityStatus: DeviceBindingIdentityStatus.resolved,
@@ -634,13 +624,13 @@ class ControllerConnectionFlowController
       ref.invalidate(deviceBindingByLogicalDeviceProvider(logicalDeviceId));
       final didRecordProduct = await _recordConfirmedProductConnection(
         ref,
-        connection,
+        device,
       );
       if (!lease.isCurrent) return;
       if (didRecordProduct) {
         ref.read(controllerProductHistoryReadRefreshProvider.notifier).state++;
       }
-      await _recordDeviceConnectionToBackend(ref, connection);
+      await _recordDeviceConnectionToBackend(ref, device);
       if (!lease.isCurrent) return;
       ref.read(oneControllerStateNotifierProvider.notifier).resetIntensities();
 
@@ -835,7 +825,7 @@ class ControllerConnectionFlowController
       infoMessage: null,
       didTimeout: false,
       connectionStatesByLogicalDeviceId: const {},
-      managedConnections: const [],
+      connectedDevices: const [],
       selectedLogicalDeviceId: null,
     );
     return _stopScanInternal(
@@ -888,7 +878,7 @@ class ControllerConnectionFlowController
     }
     state = state.copyWith(
       connectionStatesByLogicalDeviceId: Map.unmodifiable(connectionStates),
-      managedConnections: store.managedConnections,
+      connectedDevices: store.devicesByLogicalDeviceId.values.toList(),
       selectedLogicalDeviceId: store.selectedLogicalDeviceId,
     );
 
@@ -1052,15 +1042,15 @@ String _connectionFailureMessage(BleConnectionFailureReason reason) =>
 
 Future<void> _recordDeviceConnectionToBackend(
   Ref ref,
-  BleManagedConnection connection,
+  DeviceConnectionViewState device,
 ) async {
   // Keep the historical backend contract unchanged: it expects the confirmed
   // serial when available and otherwise the platform id. The Registry id is
   // sent separately as an additive field.
   final deviceSn =
-      connection.serialNumber?.trim().isNotEmpty == true
-          ? connection.serialNumber!.trim()
-          : connection.platformDeviceId.trim();
+      device.serialNumber?.trim().isNotEmpty == true
+          ? device.serialNumber!.trim()
+          : device.platformDeviceId.trim();
   if (deviceSn.isEmpty) {
     AppLogger().warning(
       '[ControllerConnectionFlow] recordConnection skipped: empty deviceSn',
@@ -1068,29 +1058,26 @@ Future<void> _recordDeviceConnectionToBackend(
     return;
   }
 
-  final deviceName = _deviceNameFromConnection(connection);
   await ref
       .read(deviceHistoryRepositoryProvider)
       .recordConnection(
         deviceSn: deviceSn,
-        logicalDeviceId: connection.logicalDeviceId,
-        platformDeviceId: connection.platformDeviceId,
-        deviceModel: deviceName.isNotEmpty ? deviceName : null,
+        logicalDeviceId: device.logicalDeviceId,
+        platformDeviceId: device.platformDeviceId,
+        deviceModel: device.displayName.isNotEmpty ? device.displayName : null,
       );
   ref.invalidate(hasEverConnectedDeviceProvider);
 }
 
 Future<bool> _recordConfirmedProductConnection(
   Ref ref,
-  BleManagedConnection connection,
+  DeviceConnectionViewState device,
 ) async {
-  final product = BleProfileProductResolver.tryResolveProfileId(
-    connection.connectionRecord.profileId,
-  );
+  final product = device.product;
   if (product == null) {
     AppLogger().info(
       '[ControllerConnectionFlow] product history skipped: '
-      'unrecognized confirmed profile ${connection.connectionRecord.profileId}',
+      'unrecognized confirmed profile ${device.profileId}',
     );
     return false;
   }
@@ -1100,27 +1087,8 @@ Future<bool> _recordConfirmedProductConnection(
       .recordProductConnected(
         product: product,
         connectedAt: DateTime.now(),
-        deviceId: connection.platformDeviceId,
-        deviceName: _deviceNameFromConnection(connection),
+        deviceId: device.platformDeviceId,
+        deviceName: device.displayName,
       );
   return true;
-}
-
-String _deviceNameFromConnection(BleManagedConnection connection) {
-  final telemetryName = connection.deviceInfo['deviceName'];
-  if (telemetryName is String && telemetryName.trim().isNotEmpty) {
-    return telemetryName.trim();
-  }
-  return connection.displayName;
-}
-
-int _batteryLevelFromConnection(BleManagedConnection connection) {
-  final value = connection.deviceInfo['batteryLevel'];
-  final batteryLevel = switch (value) {
-    int() => value,
-    num() => value.toInt(),
-    String() => int.tryParse(value),
-    _ => null,
-  };
-  return batteryLevel?.clamp(0, 100) ?? 0;
 }

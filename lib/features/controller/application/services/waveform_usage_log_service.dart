@@ -2,13 +2,10 @@ import 'dart:async';
 
 import 'package:intl/intl.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart';
-import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/session/session_lifecycle.dart';
-import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/connection/device_usage_context.dart';
 import '../../domain/models/usage_log.dart';
 import '../../domain/models/waveform.dart';
@@ -18,14 +15,10 @@ class WaveformUsageLogService {
   WaveformUsageLogService({
     required ControllerRepository repository,
     required ApiClient apiClient,
-    BleConnectionManager? bleConnectionManager,
-    DeviceConnectionStore? deviceConnectionStore,
     DeviceUsageContext Function()? deviceUsageContext,
     SessionLifecycle? sessionLifecycle,
   }) : _repository = repository,
        _apiClient = apiClient,
-       _bleConnectionManager = bleConnectionManager,
-       _deviceConnectionStore = deviceConnectionStore,
        _deviceUsageContext = deviceUsageContext,
        _sessionLifecycle = sessionLifecycle;
 
@@ -36,9 +29,6 @@ class WaveformUsageLogService {
   final ControllerRepository _repository;
   final ApiClient _apiClient;
 
-  /// Kept only for legacy unit-test migration. Production injects Store.
-  final BleConnectionManager? _bleConnectionManager;
-  final DeviceConnectionStore? _deviceConnectionStore;
   final DeviceUsageContext Function()? _deviceUsageContext;
   final SessionLifecycle? _sessionLifecycle;
 
@@ -284,13 +274,7 @@ class WaveformUsageLogService {
     // Never select the first ready Registry entry or latest persisted binding:
     // both are ambiguous when more than one product is connected.
     final usageContext = _deviceUsageContext?.call();
-    BleManagedConnection? connection =
-        usageContext == null
-            ? _deviceConnectionStore?.selectedDevice?.managedConnection
-            : null;
-    final connectedDevice = _bleConnectionManager?.connectedDevice;
-    final logicalDeviceId =
-        usageContext?.logicalDeviceId ?? connection?.logicalDeviceId;
+    final logicalDeviceId = usageContext?.logicalDeviceId;
     final binding =
         logicalDeviceId == null
             ? null
@@ -299,18 +283,12 @@ class WaveformUsageLogService {
       deviceModel:
           usageContext?.displayName?.trim().isNotEmpty == true
               ? usageContext?.displayName
-              : connection?.displayName.trim().isNotEmpty == true
-              ? connection?.displayName
-              : connectedDevice?.name.trim().isNotEmpty == true
-              ? connectedDevice?.name
               : binding?.deviceName,
       deviceSerial:
-          connection?.serialNumber?.trim().isNotEmpty == true
-              ? connection?.serialNumber
-              : connection?.platformDeviceId.trim().isNotEmpty == true
-              ? connection?.platformDeviceId
-              : connectedDevice?.id.trim().isNotEmpty == true
-              ? connectedDevice?.id
+          usageContext?.serialNumber?.trim().isNotEmpty == true
+              ? usageContext?.serialNumber
+              : usageContext?.platformDeviceId?.trim().isNotEmpty == true
+              ? usageContext?.platformDeviceId
               : binding?.deviceId,
     );
   }

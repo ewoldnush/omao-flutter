@@ -1,4 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/device_usage_context.dart';
 import 'package:omao_app/features/device/application/control/device_feature_signal_output.dart';
@@ -38,12 +42,44 @@ void main() {
     expect(catalog.deviceOf('unknown'), isNull);
   });
 
-  test('device.usage-context.captures-selected-device-snapshot', () {
+  test('device.usage-context.no-selection-returns-typed-unavailable', () {
     final context = DeviceUsageContext.fromSelectedDevice(null);
 
     expect(context.availability, DeviceUsageAvailability.noSelectedDevice);
     expect(context.isAttributable, isFalse);
     expect(context.logicalDeviceId, isNull);
+  });
+
+  test('device.usage-context.captures-selected-device-snapshot', () {
+    final context = DeviceUsageContext.fromSelectedDevice(
+      DeviceConnectionViewState.fromManagedConnection(
+        BleManagedConnection(
+          logicalDeviceId: 'one-logical',
+          platformDeviceId: 'platform-one',
+          identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+          connectionSessionId: 7,
+          state: BleConnectionState.ready,
+          displayName: 'ONE',
+          isOutputAvailable: true,
+          deviceInfo: const {},
+          serialNumber: 'serial-one',
+          connectionRecord: BleConnectionRecordContext(
+            profileId: OmaoOneBleProfileConfiguration.profileId,
+            connectionSessionId: 7,
+            connectedAt: DateTime(2026),
+          ),
+        ),
+      ),
+    );
+
+    expect(context.availability, DeviceUsageAvailability.available);
+    expect(context.isAttributable, isTrue);
+    expect(context.logicalDeviceId, 'one-logical');
+    expect(context.product, OmaoProductId.omaoOne);
+    expect(context.displayName, 'ONE');
+    expect(context.connectionSessionId, 7);
+    expect(context.platformDeviceId, 'platform-one');
+    expect(context.serialNumber, 'serial-one');
   });
 }
 

@@ -653,11 +653,7 @@ class _CrossSurfaceHarness {
         signalSyncServiceProvider.overrideWithValue(sync),
         apiClientProvider.overrideWithValue(apiClient),
         waveformUsageLogServiceProvider.overrideWithValue(
-          WaveformUsageLogService(
-            repository: repository,
-            apiClient: apiClient,
-            bleConnectionManager: manager,
-          ),
+          WaveformUsageLogService(repository: repository, apiClient: apiClient),
         ),
         activeResonanceMotorsProvider.overrideWith(
           (ref) => ref.watch(runtimeMotorDescriptors),

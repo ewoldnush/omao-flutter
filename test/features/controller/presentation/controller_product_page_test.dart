@@ -121,9 +121,6 @@ void main() {
         TestDatabase(),
         (database) => database.close(),
       );
-      final manager = resources.own(_TestBleConnectionManager(), (manager) {
-        manager.dispose();
-      });
       final repository = ControllerRepositoryImpl(
         database.controllerDaoFor(),
         database.db.userDao,
@@ -153,7 +150,6 @@ void main() {
             WaveformUsageLogService(
               repository: repository,
               apiClient: apiClient,
-              bleConnectionManager: manager,
             ),
           ),
           backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
@@ -348,16 +344,20 @@ void main() {
           connectionStatus: DeviceConnectionStatus.connected,
           connectedProduct: OmaoProductId.omaoOne,
           selectedLogicalDeviceId: 'logical-one',
-          managedConnections: <BleManagedConnection>[
-            _pickerConnection(
-              logicalDeviceId: 'logical-one',
-              displayName: '设备一',
-              batteryLevel: 30,
+          connectedDevices: <DeviceConnectionViewState>[
+            _deviceView(
+              _pickerConnection(
+                logicalDeviceId: 'logical-one',
+                displayName: '设备一',
+                batteryLevel: 30,
+              ),
             ),
-            _pickerConnection(
-              logicalDeviceId: 'logical-two',
-              displayName: '设备二',
-              batteryLevel: 80,
+            _deviceView(
+              _pickerConnection(
+                logicalDeviceId: 'logical-two',
+                displayName: '设备二',
+                batteryLevel: 80,
+              ),
             ),
           ],
         ),
@@ -398,9 +398,6 @@ void main() {
         TestDatabase(),
         (database) => database.close(),
       );
-      final manager = resources.own(_TestBleConnectionManager(), (manager) {
-        manager.dispose();
-      });
       final repository = ControllerRepositoryImpl(
         database.controllerDaoFor(),
         database.db.userDao,
@@ -444,7 +441,6 @@ void main() {
             WaveformUsageLogService(
               repository: repository,
               apiClient: apiClient,
-              bleConnectionManager: manager,
             ),
           ),
           backgroundDeviceControlBridgeProvider.overrideWithValue(bridge),
@@ -567,9 +563,6 @@ void main() {
         TestDatabase(),
         (database) => database.close(),
       );
-      final manager = resources.own(_TestBleConnectionManager(), (manager) {
-        manager.dispose();
-      });
       final repository = ControllerRepositoryImpl(
         database.controllerDaoFor(),
         database.db.userDao,
@@ -626,7 +619,6 @@ void main() {
             WaveformUsageLogService(
               repository: repository,
               apiClient: apiClient,
-              bleConnectionManager: manager,
             ),
           ),
         ],
@@ -961,9 +953,6 @@ void main() {
         (lifecycle) => lifecycle.dispose(),
       );
       lifecycle.beginSession('reset-user');
-      final manager = resources.own(_TestBleConnectionManager(), (manager) {
-        manager.dispose();
-      });
       final repository = ControllerRepositoryImpl(
         database.controllerDaoFor(),
         database.db.userDao,
@@ -1034,7 +1023,6 @@ void main() {
             WaveformUsageLogService(
               repository: repository,
               apiClient: apiClient,
-              bleConnectionManager: manager,
               sessionLifecycle: lifecycle,
             ),
           ),
@@ -1655,9 +1643,6 @@ void main() {
         TestDatabase(),
         (database) => database.close(),
       );
-      final manager = resources.own(_TestBleConnectionManager(), (manager) {
-        manager.dispose();
-      });
       final repository = ControllerRepositoryImpl(
         database.controllerDaoFor(),
         database.db.userDao,
@@ -1718,7 +1703,6 @@ void main() {
               WaveformUsageLogService(
                 repository: repository,
                 apiClient: apiClient,
-                bleConnectionManager: manager,
               ),
             ),
           ],
@@ -1740,9 +1724,6 @@ void main() {
       TestDatabase(),
       (database) => database.close(),
     );
-    final manager = resources.own(_TestBleConnectionManager(), (manager) {
-      manager.dispose();
-    });
     final repository = ControllerRepositoryImpl(
       database.controllerDaoFor(),
       database.db.userDao,
@@ -1817,7 +1798,6 @@ void main() {
             WaveformUsageLogService(
               repository: repository,
               apiClient: apiClient,
-              bleConnectionManager: manager,
             ),
           ),
         ],
@@ -1889,7 +1869,6 @@ void main() {
             WaveformUsageLogService(
               repository: repository,
               apiClient: apiClient,
-              bleConnectionManager: manager,
             ),
           ),
         ],
@@ -1994,11 +1973,7 @@ void main() {
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
-            WaveformUsageLogService(
-              repository: repository,
-              apiClient: api,
-              bleConnectionManager: manager,
-            ),
+            WaveformUsageLogService(repository: repository, apiClient: api),
           ),
           backgroundDeviceControlBridgeProvider.overrideWithValue(
             _RecordingBackgroundDeviceControlBridge(),
@@ -2139,11 +2114,7 @@ void main() {
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
-            WaveformUsageLogService(
-              repository: repository,
-              apiClient: api,
-              bleConnectionManager: manager,
-            ),
+            WaveformUsageLogService(repository: repository, apiClient: api),
           ),
           backgroundDeviceControlBridgeProvider.overrideWithValue(
             _RecordingBackgroundDeviceControlBridge(),
@@ -2248,11 +2219,7 @@ void main() {
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
-            WaveformUsageLogService(
-              repository: repository,
-              apiClient: api,
-              bleConnectionManager: manager,
-            ),
+            WaveformUsageLogService(repository: repository, apiClient: api),
           ),
           backgroundDeviceControlBridgeProvider.overrideWithValue(
             _RecordingBackgroundDeviceControlBridge(),
@@ -2356,11 +2323,7 @@ void main() {
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           waveformPlayerServiceProvider.overrideWithValue(player),
           waveformUsageLogServiceProvider.overrideWithValue(
-            WaveformUsageLogService(
-              repository: repository,
-              apiClient: api,
-              bleConnectionManager: manager,
-            ),
+            WaveformUsageLogService(repository: repository, apiClient: api),
           ),
           backgroundDeviceControlBridgeProvider.overrideWithValue(
             _RecordingBackgroundDeviceControlBridge(),
@@ -2484,11 +2447,7 @@ void main() {
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         waveformPlayerServiceProvider.overrideWithValue(player),
         waveformUsageLogServiceProvider.overrideWithValue(
-          WaveformUsageLogService(
-            repository: repository,
-            apiClient: api,
-            bleConnectionManager: manager,
-          ),
+          WaveformUsageLogService(repository: repository, apiClient: api),
         ),
         backgroundDeviceControlBridgeProvider.overrideWithValue(
           _RecordingBackgroundDeviceControlBridge(),
@@ -2610,7 +2569,6 @@ _ControllerProductPageFixture _createControllerProductPageFixture(
         WaveformUsageLogService(
           repository: repository,
           apiClient: configuredApiClient,
-          bleConnectionManager: manager,
         ),
       ),
       backgroundDeviceControlBridgeProvider.overrideWithValue(
@@ -2991,6 +2949,9 @@ BleManagedConnection _pickerConnection({
   ),
 );
 
+DeviceConnectionViewState _deviceView(BleManagedConnection connection) =>
+    DeviceConnectionViewState.fromManagedConnection(connection);
+
 class _MutableControllerConnectionFlow
     extends ControllerConnectionFlowController {
   _MutableControllerConnectionFlow(this._initialState);
@@ -3006,19 +2967,18 @@ class _MutableControllerConnectionFlow
 
   @override
   void selectCurrentDevice(String logicalDeviceId) {
-    BleManagedConnection? selected;
-    for (final connection in state.managedConnections) {
+    DeviceConnectionViewState? selected;
+    for (final connection in state.connectedDevices) {
       if (connection.logicalDeviceId == logicalDeviceId) {
         selected = connection;
         break;
       }
     }
     if (selected == null) return;
-    final batteryValue = selected.deviceInfo['batteryLevel'];
     state = state.copyWith(
       selectedLogicalDeviceId: logicalDeviceId,
       deviceName: selected.displayName,
-      batteryLevel: batteryValue is num ? batteryValue.toInt() : 0,
+      batteryLevel: selected.batteryLevel,
       connectionStatus: DeviceConnectionStatus.connected,
     );
   }

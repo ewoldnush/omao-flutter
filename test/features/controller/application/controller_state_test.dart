@@ -1104,7 +1104,6 @@ class _ControllerHarness {
           WaveformUsageLogService(
             repository: repository,
             apiClient: ApiClient(Dio()),
-            bleConnectionManager: manager,
           ),
         ),
       ],

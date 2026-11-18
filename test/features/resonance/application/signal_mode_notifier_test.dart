@@ -1060,7 +1060,6 @@ class _SignalModeHarness {
           _NoopWaveformUsageLogService(
             repository: repository,
             apiClient: ApiClient(Dio()),
-            bleConnectionManager: manager,
           ),
         ),
         signalSyncServiceProvider.overrideWithValue(sync),
@@ -1196,7 +1195,6 @@ class _NoopWaveformUsageLogService extends WaveformUsageLogService {
   _NoopWaveformUsageLogService({
     required super.repository,
     required super.apiClient,
-    required super.bleConnectionManager,
   });
 
   @override

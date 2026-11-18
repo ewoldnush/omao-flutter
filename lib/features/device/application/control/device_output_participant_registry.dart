@@ -55,6 +55,7 @@ class DeviceOutputParticipantRegistry {
   _participantsByTarget = {};
   final Map<String, DeviceSignalControlTarget> _attachedTargets = {};
   final Map<String, DeviceSignalOutputPort> _outputPortsByTarget = {};
+  final Map<String, DeviceOutputParticipantSource> _grantedSourceByTarget = {};
 
   void registerFactory({
     required DeviceOutputParticipantSource source,
@@ -94,6 +95,7 @@ class DeviceOutputParticipantRegistry {
   }
 
   void revokeTarget(DeviceSignalControlTarget target) {
+    _grantedSourceByTarget.remove(target.key);
     for (final participant
         in _participantsByTarget[target.key]?.values ??
             const <DeviceOutputParticipant>[]) {
@@ -109,6 +111,7 @@ class DeviceOutputParticipantRegistry {
     DeviceSignalControlTarget target,
     DeviceOutputParticipantSource source,
   ) {
+    _grantedSourceByTarget[target.key] = source;
     _participantsByTarget[target.key]?[source]?.onOutputGranted();
   }
 
@@ -122,6 +125,7 @@ class DeviceOutputParticipantRegistry {
     }
     _attachedTargets.remove(target.key);
     _outputPortsByTarget.remove(target.key);
+    _grantedSourceByTarget.remove(target.key);
   }
 
   /// Resolves the opaque output port only for Device composition.
@@ -155,7 +159,7 @@ class DeviceOutputParticipantRegistry {
     if (outputPort == null) {
       throw StateError('No Device output port is attached for ${target.key}.');
     }
-    participants[source] = factory(
+    final participant = factory(
       DeviceOutputParticipantContext(
         target: target,
         output: DeviceSessionFeatureSignalOutput(
@@ -165,6 +169,14 @@ class DeviceOutputParticipantRegistry {
         ),
       ),
     );
+    participants[source] = participant;
+    // A Feature may be composed after Device has already granted the current
+    // source (for example after navigation restores a control surface). Its
+    // new exact-session participant must receive that existing grant; it must
+    // never infer permission from target selection itself.
+    if (_grantedSourceByTarget[target.key] == source) {
+      participant.onOutputGranted();
+    }
   }
 
   DeviceOutputProducerId _producerFor(DeviceOutputParticipantSource source) =>

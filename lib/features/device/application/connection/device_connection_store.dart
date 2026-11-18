@@ -46,9 +46,8 @@ class DeviceConnectionViewState {
   final OmaoProductId? product;
   final String? serialNumber;
 
-  /// Transitional compatibility handle for existing consumers that need the
-  /// Registry's feature-safe connection projection. New consumers should use
-  /// the scalar fields above wherever possible.
+  /// Device-internal compatibility handle. Feature read models must use the
+  /// scalar snapshot fields and must not expose this through their own state.
   final BleManagedConnection managedConnection;
 
   /// Temporary compatibility projection for screens that have not yet migrated
@@ -98,10 +97,10 @@ class DeviceConnectionViewState {
           remainingTimeFailure is String && remainingTimeFailure.isNotEmpty
               ? remainingTimeFailure
               : null,
+      managedConnection: connection,
       product: BleProfileProductResolver.tryResolveProfileId(profileId),
       serialNumber:
           serialNumber == null || serialNumber.isEmpty ? null : serialNumber,
-      managedConnection: connection,
     );
   }
 
@@ -238,6 +237,15 @@ class DeviceConnectionStoreState {
   DeviceConnectionViewState? deviceOf(String logicalDeviceId) =>
       devicesByLogicalDeviceId[logicalDeviceId];
 
+  /// Internal compatibility projection for Device control code. Feature code
+  /// should consume [DeviceConnectionCatalog] instead.
+  List<BleManagedConnection> get managedConnections =>
+      List<BleManagedConnection>.unmodifiable(
+        devicesByLogicalDeviceId.values.map(
+          (device) => device.managedConnection,
+        ),
+      );
+
   Iterable<DeviceConnectionViewState> devicesForProduct(
     OmaoProductId product,
   ) => devicesByLogicalDeviceId.values.where(
@@ -260,13 +268,6 @@ class DeviceConnectionStoreState {
   bool hasReadyDeviceForProduct(OmaoProductId product) =>
       activeDeviceForProduct(product)?.connectionState ==
       BleConnectionState.ready;
-
-  List<BleManagedConnection> get managedConnections =>
-      List<BleManagedConnection>.unmodifiable(
-        devicesByLogicalDeviceId.values.map(
-          (device) => device.managedConnection,
-        ),
-      );
 
   DeviceConnectionStoreState copyWith({
     Map<String, DeviceConnectionViewState>? devicesByLogicalDeviceId,

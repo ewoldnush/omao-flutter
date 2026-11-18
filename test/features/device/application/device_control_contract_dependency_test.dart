@@ -35,4 +35,19 @@ void main() {
           'lifecycle only; Resonance owns playback and signal synchronization.',
     );
   });
+
+  test('device.control-providers.avoid-controller-feature-dependency', () {
+    const sourceFile =
+        'lib/features/device/application/control/device_control_providers.dart';
+    final source = File(sourceFile).readAsStringSync();
+
+    expect(
+      source.contains('features/controller/'),
+      isFalse,
+      reason:
+          '$sourceFile must retain only neutral preset intent and Device '
+          'lifecycle; Controller owns waveform scheduling and participant '
+          'registration.',
+    );
+  });
 }

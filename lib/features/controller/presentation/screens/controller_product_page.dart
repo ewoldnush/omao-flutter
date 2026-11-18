@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/router/route_names.dart';
@@ -1150,7 +1149,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   Future<void> _showCurrentDevicePicker(
     ControllerProductConnectionView connectionFlow,
   ) async {
-    final connections = connectionFlow.managedConnections;
+    final connections = connectionFlow.connectedDevices;
     if (connections.isEmpty || !mounted) return;
 
     await showModalBottomSheet<void>(
@@ -1195,7 +1194,7 @@ class _ControllerCurrentDevicePicker extends StatelessWidget {
     required this.onSelected,
   });
 
-  final List<BleManagedConnection> connections;
+  final List<DeviceConnectionViewState> connections;
   final String? selectedLogicalDeviceId;
   final ValueChanged<String> onSelected;
 
@@ -1233,7 +1232,7 @@ class _ControllerCurrentDevicePicker extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 title: Text(connection.displayName),
                 subtitle: Text(
-                  '${connection.state.name} · ${connection.logicalDeviceId}',
+                  '${connection.connectionState.name} · ${connection.logicalDeviceId}',
                 ),
                 trailing:
                     connection.logicalDeviceId == selectedLogicalDeviceId

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/controller_preset_output_participant.dart';
 import 'package:omao_app/features/controller/application/services/waveform_playback_registry.dart';
+import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/device/application/control/device_output_participant_providers.dart';
 import 'package:omao_app/features/device/application/control/device_feature_signal_output.dart';
@@ -18,13 +19,16 @@ void main() {
   test('controller.output.preset.intent-waits-for-grant', () {
     final port = _RecordingOutputPort(_target);
     final timer = _ManualTimerController();
+    final player = WaveformPlayerService(periodicTimerFactory: timer.create);
     final participant = ControllerPresetOutputParticipant(
       target: _target,
       output: _outputFor(port),
-      playbackRegistry: WaveformPlaybackRegistry(),
-      periodicTimerFactory: timer.create,
+      player: player,
     );
-    addTearDown(participant.dispose);
+    addTearDown(() {
+      participant.dispose();
+      player.dispose();
+    });
 
     participant.update(
       vibrationWaveform: _waveform,
@@ -38,13 +42,16 @@ void main() {
   test('controller.output.preset.revocation.stops-and-clears-output', () {
     final port = _RecordingOutputPort(_target);
     final timer = _ManualTimerController();
+    final player = WaveformPlayerService(periodicTimerFactory: timer.create);
     final participant = ControllerPresetOutputParticipant(
       target: _target,
       output: _outputFor(port),
-      playbackRegistry: WaveformPlaybackRegistry(),
-      periodicTimerFactory: timer.create,
+      player: player,
     );
-    addTearDown(participant.dispose);
+    addTearDown(() {
+      participant.dispose();
+      player.dispose();
+    });
 
     participant.update(
       vibrationWaveform: _waveform,
@@ -72,13 +79,19 @@ void main() {
     final port = _RecordingOutputPort(_target);
     final timer = _ManualTimerController();
     final playbackRegistry = WaveformPlaybackRegistry();
-    final participant = ControllerPresetOutputParticipant(
-      target: _target,
-      output: _outputFor(port),
+    final player = WaveformPlayerService(
       playbackRegistry: playbackRegistry,
       periodicTimerFactory: timer.create,
     );
-    addTearDown(playbackRegistry.dispose);
+    final participant = ControllerPresetOutputParticipant(
+      target: _target,
+      output: _outputFor(port),
+      player: player,
+    );
+    addTearDown(() {
+      player.dispose();
+      playbackRegistry.dispose();
+    });
 
     participant.update(
       vibrationWaveform: _waveform,
@@ -104,6 +117,66 @@ void main() {
     expect(playbackRegistry.activities, isEmpty);
     expect(participant.isOutputGranted, isFalse);
   });
+
+  test(
+    'controller.output.preset.late-old-revocation-keeps-new-target-bound',
+    () {
+      final firstPort = _RecordingOutputPort(_target);
+      const replacementTarget = DeviceSignalControlTarget(
+        logicalDeviceId: 'controller-test',
+        connectionSessionId: 12,
+      );
+      final replacementPort = _RecordingOutputPort(replacementTarget);
+      final timer = _ManualTimerController();
+      final player = WaveformPlayerService(periodicTimerFactory: timer.create);
+      final first = ControllerPresetOutputParticipant(
+        target: _target,
+        output: _outputFor(firstPort),
+        player: player,
+      );
+      final replacement = ControllerPresetOutputParticipant(
+        target: replacementTarget,
+        output: _outputFor(replacementPort),
+        player: player,
+      );
+      addTearDown(() {
+        first.dispose();
+        replacement.dispose();
+        player.dispose();
+      });
+
+      first
+        ..update(
+          vibrationWaveform: _waveform,
+          swingIntensity: 0,
+          vibrationIntensity: 80,
+        )
+        ..onOutputGranted();
+      timer.tick();
+      expect(firstPort.frames, isNotEmpty);
+      expect(player.target, _target);
+
+      replacement
+        ..update(
+          vibrationWaveform: _waveform,
+          swingIntensity: 0,
+          vibrationIntensity: 60,
+        )
+        ..onOutputGranted();
+      timer.tick();
+      final replacementFrames = replacementPort.frames.length;
+      expect(replacementFrames, greaterThan(0));
+      expect(player.target, replacementTarget);
+
+      // A delayed callback from the replaced session must not stop or unbind
+      // the global scheduler after the new target has become its owner.
+      first.onOutputRevoked();
+      timer.tick();
+
+      expect(player.target, replacementTarget);
+      expect(replacementPort.frames.length, greaterThan(replacementFrames));
+    },
+  );
 
   test('controller.output.preset.registration.unregisters-on-dispose', () {
     final registry = DeviceOutputParticipantRegistry();

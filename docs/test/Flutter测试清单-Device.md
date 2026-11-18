@@ -27,8 +27,10 @@
 | `device.resonance-control.unavailable-target.rejects-commands` | Resonance 面向 Device 的控制门面在当前 target 不可用时拒绝模式和双通道强度命令，不改变共鸣状态、不创建 lease，也不发送输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.control-contracts.avoid-resonance-domain-model` | Device 仲裁、控制意图、协调器与 session registry 使用 Device 控制契约，不能重新导入 Resonance domain 的模式模型。 | 静态依赖契约 | 无 | ✅ | `test/features/device/application/device_control_contract_dependency_test.dart` |
 | `device.control-providers.avoid-resonance-feature-dependency` | Device 控制 Provider 只能暴露中立意图和 participant 生命周期，不能读取 Resonance 的播放、强度、时间线或同步实现。 | 静态依赖契约 | 无 | ✅ | 同上 |
+| `device.control-providers.avoid-controller-feature-dependency` | Device 控制 Provider 只能保留中立 preset 意图与 participant 生命周期，不能读取 Controller 的波形状态、播放器或 provider。 | 静态依赖契约 | 无 | ✅ | 同上 |
 | `device.output-participant.attaches-exact-session` | Feature 注册的输出 participant 仅为精确 `logicalDeviceId + connectionSessionId` 创建一次，不能由 UI 选择或其他 session 复用。 | Application | 无 | ✅ | `test/features/device/application/device_output_participant_registry_test.dart` |
 | `device.output-participant.late-factory-attaches-active-targets` | Feature 在 Device target 已 ready 后注册 factory 时，必须只补挂当前活跃 target。 | Application | 无 | ✅ | 同上 |
+| `device.output-participant.late-factory-receives-active-source-grant` | 已获授权的精确 target/session 在 Feature 延迟注册 factory 后，只有同一 source 的新 participant 获得既有授权；不得从当前选择推断授权。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.duplicate-factory.rejects` | 同一 source 不能注册两个 Feature factory，防止一个模式将授权分派给不确定 producer。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.invalid-target.rejects` | 空逻辑设备 ID 或无效 session 的 target 不得创建 participant。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.unregister-disposes-attached` | Feature 注销 factory 时必须释放已 attach participant，后续控制不能继续访问该 source。 | Application | 无 | ✅ | 同上 |
@@ -81,7 +83,8 @@
 | `device.output.port.rejects-foreign-lease` | 其他逻辑设备或连接代次签发的 BLE lease 不能绑定到当前 Device session 的 producer。 | 同上 | 无 | ✅ | 同上 |
 | `device.feature-output.contracts.expose-target-bound-frames` | Controller、Resonance、Story 的对外输出类型统一为 target/session 绑定的逻辑帧契约，Story 额外声明异步 `prepare`，不暴露 BLE 类型。 | Application 契约 | 无 | ✅ | `test/features/device/application/control/device_feature_signal_output_test.dart` |
 | `device.connection-catalog.exposes-read-only-projections` | 连接目录只暴露不可变 Device 投影、当前目标和可输出设备；Feature 不需要读取 `BleManagedConnection`。 | Application 契约 | 无 | ✅ | 同上 |
-| `device.usage-context.captures-selected-device-snapshot` | 使用日志上下文保留选中设备的稳定身份和可用性快照；无选择时返回类型化不可用快照。 | Application 契约 | 无 | ✅ | 同上 |
+| `device.usage-context.no-selection-returns-typed-unavailable` | 无选中设备时，使用日志上下文返回类型化不可用结果，不伪造逻辑设备身份。 | Application 契约 | 无 | ✅ | 同上 |
+| `device.usage-context.captures-selected-device-snapshot` | 使用日志上下文保留选中设备的逻辑 ID、产品、名称、session、平台 ID 和序列号快照。 | Application 契约 | 无 | ✅ | 同上 |
 
 <br>
 <br>

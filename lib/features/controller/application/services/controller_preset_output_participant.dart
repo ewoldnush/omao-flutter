@@ -1,11 +1,8 @@
-import 'dart:async';
-
 import '../../../device/application/control/device_feature_signal_output.dart';
 import '../../../device/application/control/device_output_participant_registry.dart';
 import '../../../device/application/control/device_signal_control_registry.dart';
 import '../../domain/models/waveform.dart';
 import 'waveform_player_service.dart';
-import 'waveform_playback_registry.dart';
 
 /// Controller's target/session-bound preset producer.
 ///
@@ -16,15 +13,12 @@ class ControllerPresetOutputParticipant implements DeviceOutputParticipant {
   ControllerPresetOutputParticipant({
     required this.target,
     required DeviceFeatureSignalOutput output,
-    required WaveformPlaybackRegistry playbackRegistry,
-    WaveformPeriodicTimerFactory periodicTimerFactory = Timer.periodic,
-  }) : _player = WaveformPlayerService(
-         output: output,
-         playbackRegistry: playbackRegistry,
-         periodicTimerFactory: periodicTimerFactory,
-       );
+    required WaveformPlayerService player,
+  }) : _output = output,
+       _player = player;
 
   final DeviceSignalControlTarget target;
+  final DeviceFeatureSignalOutput _output;
   final WaveformPlayerService _player;
   Waveform? _swingWaveform;
   Waveform? _vibrationWaveform;
@@ -53,6 +47,7 @@ class ControllerPresetOutputParticipant implements DeviceOutputParticipant {
   @override
   void onOutputGranted() {
     if (_disposed) return;
+    _player.bindOutput(_output);
     _outputGranted = true;
     _applyIntent();
   }
@@ -60,7 +55,7 @@ class ControllerPresetOutputParticipant implements DeviceOutputParticipant {
   @override
   void onOutputRevoked() {
     _outputGranted = false;
-    _releasePlayback();
+    _releasePlayback(unbind: true);
   }
 
   @override
@@ -80,7 +75,7 @@ class ControllerPresetOutputParticipant implements DeviceOutputParticipant {
     if (_disposed) return;
     _disposed = true;
     _outputGranted = false;
-    _releasePlayback();
+    _releasePlayback(unbind: true);
   }
 
   void _applyIntent() {
@@ -97,10 +92,13 @@ class ControllerPresetOutputParticipant implements DeviceOutputParticipant {
     );
   }
 
-  void _releasePlayback() {
-    if (_playbackReleased) return;
-    _playbackReleased = true;
-    _player.stop();
+  void _releasePlayback({bool unbind = false}) {
+    if (!_player.isBoundTo(target)) return;
+    if (!_playbackReleased) {
+      _playbackReleased = true;
+      _player.stop();
+    }
+    if (unbind) _player.bindOutput(null);
   }
 }
 
@@ -109,12 +107,12 @@ class ControllerPresetOutputParticipant implements DeviceOutputParticipant {
 class ControllerPresetOutputRegistration {
   ControllerPresetOutputRegistration({
     required DeviceOutputParticipantRegistry registry,
-    required WaveformPlaybackRegistry playbackRegistry,
+    required WaveformPlayerService player,
   }) : _registry = registry,
-       _playbackRegistry = playbackRegistry;
+       _player = player;
 
   final DeviceOutputParticipantRegistry _registry;
-  final WaveformPlaybackRegistry _playbackRegistry;
+  final WaveformPlayerService _player;
   var _registered = false;
 
   void register() {
@@ -125,7 +123,7 @@ class ControllerPresetOutputRegistration {
           (context) => ControllerPresetOutputParticipant(
             target: context.target,
             output: context.output,
-            playbackRegistry: _playbackRegistry,
+            player: _player,
           ),
     );
     _registered = true;
