@@ -39,6 +39,50 @@ void main() {
     expect(participant.isOutputGranted, isFalse);
   });
 
+  test(
+    'controller.output.preset.one-channel-zero-keeps-other-channel-running',
+    () async {
+      final port = _RecordingOutputPort(_target);
+      final timer = _ManualTimerController();
+      final player = WaveformPlayerService(periodicTimerFactory: timer.create);
+      final participant = ControllerPresetOutputParticipant(
+        target: _target,
+        output: _outputFor(port),
+        player: player,
+      );
+      addTearDown(() {
+        participant.dispose();
+        player.dispose();
+      });
+
+      participant
+        ..update(
+          swingWaveform: _swingWaveform,
+          vibrationWaveform: _waveform,
+          swingIntensity: 70,
+          vibrationIntensity: 80,
+        )
+        ..onOutputGranted();
+      timer.tick();
+      await Future<void>.delayed(Duration.zero);
+
+      participant.update(
+        swingWaveform: _swingWaveform,
+        vibrationWaveform: _waveform,
+        swingIntensity: 0,
+        vibrationIntensity: 80,
+      );
+      timer.tick();
+      await Future<void>.delayed(Duration.zero);
+
+      final frame = port.frames.last;
+      expect(frame.levelOf(WaveformChannel.swing), 0);
+      expect(frame.levelOf(WaveformChannel.vibration), 100);
+      expect(player.isPlaying, isTrue);
+      expect(port.stopCount, 0);
+    },
+  );
+
   test('controller.output.preset.revocation.stops-and-clears-output', () {
     final port = _RecordingOutputPort(_target);
     final timer = _ManualTimerController();
@@ -178,6 +222,68 @@ void main() {
     },
   );
 
+  test('controller.output.preset.target-players-run-concurrently', () async {
+    final firstPort = _RecordingOutputPort(_target);
+    const secondTarget = DeviceSignalControlTarget(
+      logicalDeviceId: 'mio-controller-test',
+      connectionSessionId: 7,
+    );
+    final secondPort = _RecordingOutputPort(secondTarget);
+    final firstTimer = _ManualTimerController();
+    final secondTimer = _ManualTimerController();
+    final firstPlayer = WaveformPlayerService(
+      periodicTimerFactory: firstTimer.create,
+    );
+    final secondPlayer = WaveformPlayerService(
+      periodicTimerFactory: secondTimer.create,
+    );
+    final first = ControllerPresetOutputParticipant(
+      target: _target,
+      output: _outputFor(firstPort),
+      player: firstPlayer,
+    );
+    final second = ControllerPresetOutputParticipant(
+      target: secondTarget,
+      output: _outputFor(secondPort),
+      player: secondPlayer,
+    );
+    addTearDown(() {
+      first.dispose();
+      second.dispose();
+      firstPlayer.dispose();
+      secondPlayer.dispose();
+    });
+
+    first
+      ..update(
+        vibrationWaveform: _waveform,
+        swingIntensity: 0,
+        vibrationIntensity: 80,
+      )
+      ..onOutputGranted();
+    second
+      ..update(
+        vibrationWaveform: _waveform,
+        swingIntensity: 0,
+        vibrationIntensity: 60,
+      )
+      ..onOutputGranted();
+    firstTimer.tick();
+    secondTimer.tick();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(firstPort.frames, isNotEmpty);
+    expect(secondPort.frames, isNotEmpty);
+
+    first.onOutputRevoked();
+    final secondFrames = secondPort.frames.length;
+    secondTimer.tick();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(secondPort.frames.length, greaterThan(secondFrames));
+    expect(secondPlayer.isPlaying, isTrue);
+  });
+
   test('controller.output.preset.registration.unregisters-on-dispose', () {
     final registry = DeviceOutputParticipantRegistry();
     final playbackRegistry = WaveformPlaybackRegistry();
@@ -255,6 +361,14 @@ const _waveform = Waveform(
   waveformKey: 'custom:controller-output-test',
   name: '输出测试波形',
   channel: WaveformChannel.vibration,
+  keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
+);
+
+const _swingWaveform = Waveform(
+  id: 702,
+  waveformKey: 'custom:controller-output-swing-test',
+  name: '摇摆输出测试波形',
+  channel: WaveformChannel.swing,
   keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
 );
 

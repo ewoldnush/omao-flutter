@@ -9,21 +9,96 @@ import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 
 void main() {
   test('controller.connection-contracts.keep-ble-out-of-feature-read-models', () {
-    final flowSource =
-        File(
-          'lib/features/controller/application/providers/controller_connection_flow.dart',
-        ).readAsStringSync();
-    final usageSource =
-        File(
-          'lib/features/controller/application/services/waveform_usage_log_service.dart',
-        ).readAsStringSync();
+    final flowSource = File(
+      'lib/features/controller/application/providers/controller_connection_flow.dart',
+    ).readAsStringSync();
+    final usageSource = File(
+      'lib/features/controller/application/services/waveform_usage_log_service.dart',
+    ).readAsStringSync();
 
     expect(flowSource.contains('managedConnections'), isFalse);
     expect(usageSource.contains('BleConnectionManager'), isFalse);
     expect(usageSource.contains('BleManagedConnection'), isFalse);
+  });
+
+  test(
+    'controller.architecture.device-boundary.rejects-ble-compatibility-dependencies',
+    () {
+      const featureRoots = <String>[
+        'lib/features/controller/application',
+        'lib/features/controller/presentation',
+        'lib/features/resonance/application',
+        'lib/features/resonance/presentation',
+        'lib/features/story/application',
+        'lib/features/story/presentation',
+      ];
+      const prohibitedReferences = <String>[
+        'BleManagedConnection',
+        'BleOutputLease',
+        'BleSignalArbitrator',
+        'bleConnectionRegistryProvider',
+        'bleConnectionManagerProvider',
+        'core/bluetooth/ble_session_participant.dart',
+        'core/bluetooth/profiles/',
+        'ble_device_output_encoder.dart',
+      ];
+
+      for (final root in featureRoots) {
+        for (final entity in Directory(root).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final source = entity.readAsStringSync();
+          for (final prohibited in prohibitedReferences) {
+            expect(
+              source.contains(prohibited),
+              isFalse,
+              reason:
+                  '${entity.path} must consume Device context/control/output '
+                  'contracts instead of $prohibited.',
+            );
+          }
+        }
+      }
+    },
+  );
+
+  test('controller.binding.compatibility-entry.remains-removed', () {
+    const controllerProviderFiles = <String>[
+      'lib/features/controller/application/providers/controller_providers.dart',
+      'lib/features/controller/application/providers/controller_providers.g.dart',
+    ];
+
+    for (final sourceFile in controllerProviderFiles) {
+      final source = File(sourceFile).readAsStringSync();
+      expect(source.contains('deviceBindingsProvider'), isFalse);
+      expect(source.contains('activeDeviceBindingProvider'), isFalse);
+      expect(source.contains('getActiveDeviceBindings'), isFalse);
+      expect(source.contains('getActiveDeviceBinding'), isFalse);
+    }
+  });
+
+  test('device.connection-contracts.keep-managed-handles-internal', () {
+    const publicConnectionFiles = <String>[
+      'lib/features/device/application/connection/device_connection_store.dart',
+      'lib/features/device/application/providers/connected_omao_product_connections_provider.dart',
+    ];
+
+    for (final sourceFile in publicConnectionFiles) {
+      final source = File(sourceFile).readAsStringSync();
+      expect(
+        source.contains('final BleManagedConnection managedConnection'),
+        isFalse,
+        reason: '$sourceFile must publish scalar Device facts only.',
+      );
+      expect(
+        source.contains('List<BleManagedConnection> get managedConnections'),
+        isFalse,
+        reason: '$sourceFile must not reopen the raw connection collection.',
+      );
+    }
   });
 
   test('controller.connection.product-view.hides-other-connected-product', () {
@@ -86,8 +161,9 @@ void main() {
       selectedLogicalDeviceId: 'mio-a',
     );
 
-    final one = global.productView(OmaoProductId.omaoOne, store);
-    final mio = global.productView(OmaoProductId.omaoMio, store);
+    final catalog = _RuntimeCatalog(store);
+    final one = global.productView(OmaoProductId.omaoOne, catalog);
+    final mio = global.productView(OmaoProductId.omaoMio, catalog);
 
     expect(one.isConnected, isTrue);
     expect(one.deviceName, 'ONE-A');
@@ -125,7 +201,7 @@ void main() {
 
       final view = const ControllerConnectionFlowState().productView(
         OmaoProductId.omaoOne,
-        store,
+        _RuntimeCatalog(store),
       );
 
       expect(view.hasConflictingDevices, isTrue);
@@ -133,6 +209,28 @@ void main() {
       expect(view.productLogicalDeviceId, isNull);
     },
   );
+}
+
+class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {
+  _RuntimeCatalog(DeviceConnectionStoreState state)
+    : devices = state.devicesByLogicalDeviceId.values
+          .map(DeviceRuntimeSnapshot.fromConnectionView)
+          .toList();
+
+  @override
+  final List<DeviceRuntimeSnapshot> devices;
+
+  @override
+  List<DeviceRuntimeSnapshot> get readyOutputDevices =>
+      devices.where((device) => device.isOutputAvailable).toList();
+
+  @override
+  DeviceRuntimeSnapshot? deviceOf(String logicalDeviceId) {
+    for (final device in devices) {
+      if (device.logicalDeviceId == logicalDeviceId) return device;
+    }
+    return null;
+  }
 }
 
 BleManagedConnection _connection({

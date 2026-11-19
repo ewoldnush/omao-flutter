@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_connection_registry.dart';
-import '../../../../core/bluetooth/models/ble_device.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import '../../../../core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
@@ -24,11 +23,11 @@ class DeviceConnectionViewState {
     required this.connectionState,
     required this.displayName,
     required this.batteryLevel,
+    this.hasBatteryLevel = true,
     required this.isOutputAvailable,
     required this.profileId,
     this.remainingTimeMinutes,
     this.remainingTimeFailure,
-    required this.managedConnection,
     this.product,
     this.serialNumber,
   });
@@ -39,25 +38,13 @@ class DeviceConnectionViewState {
   final BleConnectionState connectionState;
   final String displayName;
   final int batteryLevel;
+  final bool hasBatteryLevel;
   final bool isOutputAvailable;
   final String profileId;
   final int? remainingTimeMinutes;
   final String? remainingTimeFailure;
   final OmaoProductId? product;
   final String? serialNumber;
-
-  /// Device-internal compatibility handle. Feature read models must use the
-  /// scalar snapshot fields and must not expose this through their own state.
-  final BleManagedConnection managedConnection;
-
-  /// Temporary compatibility projection for screens that have not yet migrated
-  /// away from `ControllerConnectionFlowState.connectedDevice`.
-  BleDevice get legacyDevice => BleDevice(
-    id: platformDeviceId,
-    name: displayName,
-    rssi: 0,
-    isConnected: connectionState == BleConnectionState.ready,
-  );
 
   factory DeviceConnectionViewState.fromManagedConnection(
     BleManagedConnection connection,
@@ -90,6 +77,7 @@ class DeviceConnectionViewState {
       connectionState: _featureConnectionState(connection.state),
       displayName: displayName,
       batteryLevel: batteryLevel?.clamp(0, 100) ?? 0,
+      hasBatteryLevel: batteryLevel != null,
       isOutputAvailable: connection.isOutputAvailable,
       profileId: profileId,
       remainingTimeMinutes: remainingTimeMinutes,
@@ -97,7 +85,6 @@ class DeviceConnectionViewState {
           remainingTimeFailure is String && remainingTimeFailure.isNotEmpty
               ? remainingTimeFailure
               : null,
-      managedConnection: connection,
       product: BleProfileProductResolver.tryResolveProfileId(profileId),
       serialNumber:
           serialNumber == null || serialNumber.isEmpty ? null : serialNumber,
@@ -236,15 +223,6 @@ class DeviceConnectionStoreState {
 
   DeviceConnectionViewState? deviceOf(String logicalDeviceId) =>
       devicesByLogicalDeviceId[logicalDeviceId];
-
-  /// Internal compatibility projection for Device control code. Feature code
-  /// should consume [DeviceConnectionCatalog] instead.
-  List<BleManagedConnection> get managedConnections =>
-      List<BleManagedConnection>.unmodifiable(
-        devicesByLogicalDeviceId.values.map(
-          (device) => device.managedConnection,
-        ),
-      );
 
   Iterable<DeviceConnectionViewState> devicesForProduct(
     OmaoProductId product,

@@ -34,17 +34,7 @@ class DeviceSignalFrame {
     required Map<WaveformChannel, int> levels,
     this.durationMs,
     this.delayMs,
-  }) : levels = Map.unmodifiable(levels) {
-    for (final entry in this.levels.entries) {
-      if (entry.value < 0 || entry.value > 100) {
-        throw ArgumentError.value(
-          entry.value,
-          'levels[${entry.key.name}]',
-          'Device signal levels must be within 0..100.',
-        );
-      }
-    }
-  }
+  }) : levels = Map.unmodifiable(levels);
 
   final Map<WaveformChannel, int> levels;
 
@@ -89,17 +79,20 @@ class DeviceOutputHandle {
 enum DeviceOutputSubmissionStatus {
   accepted,
   targetUnavailable,
+  grantRevoked,
   staleHandle,
   unsupportedChannel,
+  invalidFrame,
   notAuthorized,
+  safetyStopFailed,
 }
 
 /// Type-safe result for a frame or stop submission.
 class DeviceOutputSubmissionResult {
-  const DeviceOutputSubmissionResult._(this.status, {this.reason});
+  const DeviceOutputSubmissionResult({required this.status, this.reason});
 
   const DeviceOutputSubmissionResult.accepted()
-    : this._(DeviceOutputSubmissionStatus.accepted);
+    : this(status: DeviceOutputSubmissionStatus.accepted);
 
   factory DeviceOutputSubmissionResult.rejected(
     DeviceOutputSubmissionStatus status, {
@@ -112,7 +105,7 @@ class DeviceOutputSubmissionResult {
         'Use DeviceOutputSubmissionResult.accepted for an accepted result.',
       );
     }
-    return DeviceOutputSubmissionResult._(status, reason: reason);
+    return DeviceOutputSubmissionResult(status: status, reason: reason);
   }
 
   final DeviceOutputSubmissionStatus status;

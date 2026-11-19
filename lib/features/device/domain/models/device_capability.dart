@@ -1,16 +1,26 @@
 import '../../../../core/devices/models/device_channel.dart';
 
 /// Stable business capabilities, independent of connection state and protocol.
-class DeviceCapability {
-  DeviceCapability({
+final class DeviceCapability {
+  DeviceCapability._({required this.supportedChannels, required this.version});
+
+  factory DeviceCapability.create({
     required Iterable<WaveformChannel> supportedChannels,
-    required this.version,
-  }) : supportedChannels = List.unmodifiable(supportedChannels) {
-    if (this.supportedChannels.isEmpty ||
-        this.supportedChannels.toSet().length != this.supportedChannels.length ||
-        version < 1) {
-      throw ArgumentError('Capabilities require unique channels and a positive version');
+    required int version,
+  }) {
+    final channels = supportedChannels.toList(growable: false);
+    if (channels.isEmpty || channels.toSet().length != channels.length) {
+      throw ArgumentError('supportedChannels must be non-empty and distinct');
     }
+    if (version < 1) {
+      throw ArgumentError.value(version, 'version', 'must be >= 1');
+    }
+    final sorted = [...channels]
+      ..sort((left, right) => left.index.compareTo(right.index));
+    return DeviceCapability._(
+      supportedChannels: List<WaveformChannel>.unmodifiable(sorted),
+      version: version,
+    );
   }
 
   final List<WaveformChannel> supportedChannels;

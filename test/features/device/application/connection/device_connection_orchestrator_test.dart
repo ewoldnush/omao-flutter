@@ -1,6 +1,32 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
+import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/bluetooth/ble_scanner.dart';
+import 'package:omao_app/core/bluetooth/models/ble_device.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
+import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_orchestrator.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_policy.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/application/control/device_control_manager.dart';
+import 'package:omao_app/features/device/application/control/device_logical_output_adapter.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
+import 'package:omao_app/features/device/application/providers/device_history_providers.dart';
+import 'package:omao_app/features/device/application/providers/device_product_history_providers.dart';
+import 'package:omao_app/features/device/domain/models/device_binding.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
+import 'package:omao_app/features/device/domain/models/device_history_record.dart';
+import 'package:omao_app/features/device/domain/models/device_product_history.dart';
+import 'package:omao_app/features/device/domain/repositories/device_binding_repository.dart';
+import 'package:omao_app/features/device/domain/repositories/device_history_repository.dart';
+import 'package:omao_app/features/device/domain/repositories/device_product_history_repository.dart';
 
 void main() {
   test(
@@ -10,13 +36,1044 @@ void main() {
       addTearDown(container.dispose);
 
       await container
-          .read(deviceConnectionOrchestratorProvider.notifier)
+          .read(deviceConnectionCoordinatorProvider.notifier)
           .startDiscovery();
 
-      final state = container.read(deviceConnectionOrchestratorProvider);
+      final state = container.read(deviceConnectionCoordinatorProvider);
       expect(state.isDiscovering, isFalse);
       expect(state.candidates, isEmpty);
       expect(state.failure, isNull);
     },
   );
+
+  test(
+    'device.connection-actions.anonymous-session-keeps-public-operation-idle',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+
+      final operation = container.read(deviceConnectionOperationStateProvider);
+      expect(operation, isA<DeviceConnectionIdle>());
+    },
+  );
+
+  test(
+    'device.connection-coordinator.discovery-restart.stops-previous-and-invalidates-candidates',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      final actions = container.read(deviceConnectionActionsProvider);
+      await actions.startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'first', name: 'OMAO First', rssi: -40),
+      ]);
+      await _flush();
+      final staleRef =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceDiscovering)
+              .candidates
+              .single
+              .ref;
+      final stopsBeforeRestart = discovery.stopCalls;
+
+      await actions.startDiscovery();
+      await discovery.secondSubscription;
+
+      final restarted = container.read(deviceConnectionOperationStateProvider);
+      expect(discovery.stopCalls, greaterThan(stopsBeforeRestart));
+      expect(restarted, isA<DeviceDiscovering>());
+      expect((restarted as DeviceDiscovering).candidates, isEmpty);
+      await actions.connectCandidate(staleRef);
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceDiscovering>(),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.discovery-publishes-safe-candidate-snapshot',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      final starting = container.read(deviceConnectionOperationStateProvider);
+      expect(starting, isA<DeviceDiscovering>());
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'platform-only-id', name: 'Nearby MIO', rssi: -53),
+      ]);
+      await _flush();
+
+      final candidate =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceDiscovering)
+              .candidates
+              .single;
+      expect(candidate.displayName, 'Nearby MIO');
+      expect(candidate.rssi, -53);
+      expect(candidate.ref.discoverySessionId, greaterThan(0));
+      expect(candidate.ref.candidateId, isNotEmpty);
+    },
+  );
+
+  test('device.discovery.candidate-lists.are-immutable-snapshots', () async {
+    final discovery = _RecordingDiscovery();
+    final container = _container(discovery);
+    addTearDown(() async {
+      container.dispose();
+      await discovery.dispose();
+    });
+    container.read(sessionLifecycleProvider).beginSession('device-user');
+    await container.read(deviceConnectionActionsProvider).startDiscovery();
+    await discovery.firstSubscription;
+    discovery.emit(<BleDiscoveredDevice>[
+      _candidate(id: 'one', name: 'One', rssi: -40),
+    ]);
+    await _flush();
+    final candidate =
+        (container.read(deviceConnectionOperationStateProvider)
+                as DeviceDiscovering)
+            .candidates
+            .single;
+    final input = <DeviceDiscoveryCandidate>[candidate];
+    final scanning = DeviceDiscovering(input);
+    final selection = DeviceCandidateSelectionRequired(input);
+
+    input.clear();
+    expect(scanning.candidates, [candidate]);
+    expect(selection.candidates, [candidate]);
+    expect(() => scanning.candidates.clear(), throwsUnsupportedError);
+    expect(() => selection.candidates.add(candidate), throwsUnsupportedError);
+  });
+
+  test(
+    'device.connection-coordinator.discovery-completed-without-candidates-publishes-completion',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      await _flush();
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceDiscovering>(),
+      );
+      await discovery.close();
+      await _flush();
+
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceDiscoveryCompleted>().having(
+          (state) => state.reason,
+          'reason',
+          DeviceDiscoveryCompletionReason.noCandidates,
+        ),
+      );
+    },
+  );
+
+  test(
+    'device.connection-operation-state.forwards-ble-completion-to-business',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      final observed = <DeviceConnectionOperationState>[];
+      final subscription = container.listen(
+        deviceConnectionOperationStateProvider,
+        (_, next) => observed.add(next),
+        fireImmediately: true,
+      );
+      addTearDown(subscription.close);
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      await _flush();
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceDiscovering>(),
+      );
+      await discovery.close();
+      await _flush();
+      await _flush();
+
+      expect(observed.first, isA<DeviceConnectionIdle>());
+      expect(observed, contains(isA<DeviceDiscovering>()));
+      expect(
+        observed.last,
+        isA<DeviceDiscoveryCompleted>().having(
+          (state) => state.reason,
+          'reason',
+          DeviceDiscoveryCompletionReason.noCandidates,
+        ),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.discovery-completed-one-candidate-connects-immediately',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _PendingConnectRegistry(discovery);
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'candidate', name: 'Nearby OMAO', rssi: -40),
+      ]);
+      await _flush();
+      await discovery.close();
+      await registry.connectInvoked.future;
+
+      expect(registry.connectCalls, 1);
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnecting>().having(
+          (state) => state.attempt.displayName,
+          'display name',
+          'Nearby OMAO',
+        ),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.discovery-completed-many-candidates-requires-selection',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'first', name: 'OMAO First', rssi: -50),
+        _candidate(id: 'second', name: 'OMAO Second', rssi: -40),
+      ]);
+      await _flush();
+      await discovery.close();
+      await _flush();
+
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceCandidateSelectionRequired>().having(
+          (state) => state.candidates.map((candidate) => candidate.displayName),
+          'candidates',
+          <String>['OMAO Second', 'OMAO First'],
+        ),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.stop-discovery-returns-to-idle',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      final actions = container.read(deviceConnectionActionsProvider);
+      await actions.startDiscovery();
+      await discovery.firstSubscription;
+      await actions.stopDiscovery();
+
+      expect(discovery.stopCalls, greaterThanOrEqualTo(1));
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnectionIdle>(),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.multiple-candidates.require-selection',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'lower', name: 'OMAO A', rssi: -60),
+        _candidate(id: 'higher', name: 'OMAO B', rssi: -40),
+      ]);
+      await _flush();
+
+      final operation = container.read(deviceConnectionOperationStateProvider);
+      expect(operation, isA<DeviceCandidateSelectionRequired>());
+      final selection = operation as DeviceCandidateSelectionRequired;
+      expect(
+        selection.candidates.map((candidate) => candidate.displayName),
+        <String>['OMAO B', 'OMAO A'],
+      );
+    },
+  );
+
+  test(
+    'device.connection-policy.single-candidate.schedules-auto-connect',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'candidate', name: 'OMAO Candidate', rssi: -40),
+      ]);
+      await _flush();
+      final candidate =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceDiscovering)
+              .candidates
+              .single;
+
+      final decision = _policy.evaluateDiscovery(
+        DeviceDiscoveryPolicyInput(
+          discoverySessionId: candidate.ref.discoverySessionId,
+          candidates: <DeviceDiscoveryCandidate>[candidate],
+          scanEnded: false,
+        ),
+      );
+
+      expect(
+        decision,
+        isA<ScheduleAutoConnect>()
+            .having(
+              (value) => value.candidate.ref,
+              'candidate ref',
+              candidate.ref,
+            )
+            .having(
+              (value) => value.delay,
+              'delay',
+              const Duration(seconds: 2),
+            ),
+      );
+    },
+  );
+
+  test(
+    'device.connection-policy.multiple-candidates.requires-selection',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'first', name: 'OMAO First', rssi: -50),
+        _candidate(id: 'second', name: 'OMAO Second', rssi: -40),
+      ]);
+      await _flush();
+      final candidates =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceCandidateSelectionRequired)
+              .candidates;
+
+      expect(
+        _policy.evaluateDiscovery(
+          DeviceDiscoveryPolicyInput(
+            discoverySessionId: candidates.first.ref.discoverySessionId,
+            candidates: candidates,
+            scanEnded: false,
+          ),
+        ),
+        isA<RequireCandidateSelection>(),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.discovery-error.clears-candidates-and-fails',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container.read(deviceConnectionActionsProvider).startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'candidate', name: 'OMAO Candidate', rssi: -40),
+      ]);
+      await _flush();
+      final stopsBeforeFailure = discovery.stopCalls;
+      discovery.fail(const BleScannerException('scan unavailable'));
+      await _flush();
+
+      final operation = container.read(deviceConnectionOperationStateProvider);
+      expect(
+        operation,
+        isA<DeviceConnectionFailed>().having(
+          (state) => state.reason,
+          'reason',
+          DeviceConnectionOperationFailure.scanFailed,
+        ),
+      );
+      expect(discovery.stopCalls, greaterThan(stopsBeforeFailure));
+      container.read(deviceConnectionActionsProvider).resetOperation();
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnectionIdle>(),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.connect.consumes-ref-and-hides-it',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _PendingConnectRegistry(discovery);
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      final actions = container.read(deviceConnectionActionsProvider);
+      await actions.startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'candidate', name: 'Nearby OMAO', rssi: -40),
+      ]);
+      await _flush();
+      final ref =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceDiscovering)
+              .candidates
+              .single
+              .ref;
+
+      final connecting = actions.connectCandidate(ref);
+      await registry.connectInvoked.future;
+
+      final operation = container.read(deviceConnectionOperationStateProvider);
+      expect(
+        operation,
+        isA<DeviceConnecting>().having(
+          (state) => state.attempt.displayName,
+          'attempt display name',
+          'Nearby OMAO',
+        ),
+      );
+      await actions.connectCandidate(ref);
+      expect(registry.connectCalls, 1);
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnecting>(),
+      );
+
+      registry.completeWithFailure();
+      await connecting;
+    },
+  );
+
+  test(
+    'device.connection-coordinator.connect.rejects-unsupported-profile-before-admission',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _ConfirmedConnectionRegistry(
+        discovery,
+        connection: _connection(profileId: 'unsupported.profile'),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      final actions = container.read(deviceConnectionActionsProvider);
+      await actions.startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'candidate', name: 'Unknown OMAO', rssi: -40),
+      ]);
+      await _flush();
+      final ref =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceDiscovering)
+              .candidates
+              .single
+              .ref;
+
+      await actions.connectCandidate(ref);
+
+      expect(registry.disconnectRequests, <String>['device']);
+      expect(registry.expectedConnectionSessionIds, <int?>[1]);
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnectionFailed>().having(
+          (state) => state.reason,
+          'reason',
+          DeviceConnectionOperationFailure.unsupportedProfile,
+        ),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.confirmed-runtime.survives-persistence-failure',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _ConfirmedConnectionRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          deviceBindingRepositoryProvider.overrideWithValue(
+            _FailingBindingRepository(),
+          ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(
+            _FailingProductHistoryRepository(),
+          ),
+          deviceHistoryRepositoryProvider.overrideWithValue(
+            _FailingDeviceHistoryRepository(),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      final actions = container.read(deviceConnectionActionsProvider);
+      await actions.startDiscovery();
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'candidate', name: 'Confirmed OMAO', rssi: -40),
+      ]);
+      await _flush();
+      final candidate =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceDiscovering)
+              .candidates
+              .single;
+
+      await actions.connectCandidate(candidate.ref);
+      await _flush();
+
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnectionCompleted>().having(
+          (state) => state.logicalDeviceId,
+          'logical device id',
+          'device',
+        ),
+      );
+      expect(
+        container
+            .read(deviceRuntimeStoreProvider)
+            .devicesByLogicalDeviceId['device']
+            ?.connectionSessionId,
+        1,
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.disconnect.terminates-exact-session-first',
+    () async {
+      final events = <String>[];
+      final registry = _DisconnectRecordingRegistry(events);
+      final manager = _DisconnectRecordingManager(events);
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          deviceControlManagerProvider.overrideWithValue(manager),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+      container
+          .read(deviceRuntimeStoreProvider.notifier)
+          .replace(
+            DeviceRuntimeState(
+              devicesByLogicalDeviceId: <String, DeviceRuntimeSnapshot>{
+                'device': const DeviceRuntimeSnapshot(
+                  logicalDeviceId: 'device',
+                  connectionSessionId: 7,
+                  connectionState: DeviceConnectionState.ready,
+                  displayName: 'Device',
+                  isOutputAvailable: true,
+                  product: OmaoProductId.omaoOne,
+                ),
+              },
+            ),
+          );
+
+      await container
+          .read(deviceConnectionActionsProvider)
+          .disconnect('device');
+
+      expect(events, <String>['terminate:device#7', 'disconnect:device']);
+      expect(registry.expectedConnectionSessionIds, <int?>[7]);
+      expect(registry.disconnectReasons, <BleDisconnectReason>[
+        BleDisconnectReason.userDisconnect,
+      ]);
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnectionIdle>(),
+      );
+      expect(
+        container
+            .read(deviceRuntimeStoreProvider)
+            .devicesByLogicalDeviceId
+            .containsKey('device'),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.disconnect.nonblocking-termination-continues-registry',
+    () async {
+      for (final result in <DeviceOutputTerminationResult>[
+        const DeviceOutputStopped(),
+        const DeviceOutputAlreadyInactive(),
+      ]) {
+        final events = <String>[];
+        final registry = _DisconnectRecordingRegistry(events);
+        final manager = _DisconnectRecordingManager(events, result: result);
+        final container = ProviderContainer(
+          overrides: <Override>[
+            bleConnectionRegistryProvider.overrideWithValue(registry),
+            deviceControlManagerProvider.overrideWithValue(manager),
+          ],
+        );
+        addTearDown(() async {
+          container.dispose();
+          await registry.dispose();
+        });
+        _setRuntimeDevice(container);
+
+        await container
+            .read(deviceConnectionActionsProvider)
+            .disconnect('device');
+
+        expect(events, <String>['terminate:device#7', 'disconnect:device']);
+      }
+    },
+  );
+
+  test(
+    'device.connection-coordinator.disconnect.registry-failure-keeps-runtime',
+    () async {
+      final events = <String>[];
+      final registry = _DisconnectRecordingRegistry(
+        events,
+        disconnectError: StateError('disconnect rejected'),
+      );
+      final manager = _DisconnectRecordingManager(events);
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          deviceControlManagerProvider.overrideWithValue(manager),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+      _setRuntimeDevice(container);
+
+      await expectLater(
+        container.read(deviceConnectionActionsProvider).disconnect('device'),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(events, <String>['terminate:device#7', 'disconnect:device']);
+      expect(
+        container
+            .read(deviceRuntimeStoreProvider)
+            .devicesByLogicalDeviceId
+            .containsKey('device'),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.disconnect.missing-runtime-completes-without-side-effects',
+    () async {
+      final events = <String>[];
+      final registry = _DisconnectRecordingRegistry(events);
+      final manager = _DisconnectRecordingManager(events);
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          deviceControlManagerProvider.overrideWithValue(manager),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+      });
+
+      await container.read(deviceConnectionActionsProvider).disconnect('gone');
+
+      expect(events, isEmpty);
+    },
+  );
+}
+
+const _policy = DeviceConnectionPolicy(
+  maxActiveConnectionsByProduct: <OmaoProductId, int>{
+    OmaoProductId.omaoOne: 1,
+    OmaoProductId.omaoMio: 1,
+  },
+);
+
+ProviderContainer _container(_RecordingDiscovery discovery) =>
+    ProviderContainer(
+      overrides: <Override>[
+        bleDeviceDiscoveryProvider.overrideWithValue(discovery),
+        bleRegistryManagerFactoryProvider.overrideWithValue(_unusedManager),
+      ],
+    );
+
+BleDiscoveredDevice _candidate({
+  required String id,
+  required String name,
+  required int rssi,
+}) => BleDiscoveredDevice(
+  device: BleDevice(id: id, name: name, rssi: rssi),
+  advertisement: BleScanAdvertisement(deviceId: id, name: name, rssi: rssi),
+  candidateProfiles: const [],
+);
+
+Never _unusedManager() => throw UnimplementedError();
+
+Future<void> _flush() => Future<void>.delayed(Duration.zero);
+
+void _setRuntimeDevice(ProviderContainer container) {
+  container
+      .read(deviceRuntimeStoreProvider.notifier)
+      .replace(
+        DeviceRuntimeState(
+          devicesByLogicalDeviceId: <String, DeviceRuntimeSnapshot>{
+            'device': const DeviceRuntimeSnapshot(
+              logicalDeviceId: 'device',
+              connectionSessionId: 7,
+              connectionState: DeviceConnectionState.ready,
+              displayName: 'Device',
+              isOutputAvailable: true,
+              product: OmaoProductId.omaoOne,
+            ),
+          },
+        ),
+      );
+}
+
+class _RecordingDiscovery implements BleDeviceDiscovery {
+  final StreamController<List<BleDiscoveredDevice>> _events =
+      StreamController<List<BleDiscoveredDevice>>.broadcast();
+  final Completer<void> _firstSubscription = Completer<void>();
+  final Completer<void> _secondSubscription = Completer<void>();
+  var _subscriptions = 0;
+  var stopCalls = 0;
+
+  Future<void> get firstSubscription => _firstSubscription.future;
+  Future<void> get secondSubscription => _secondSubscription.future;
+
+  @override
+  Stream<List<BleDiscoveredDevice>> discover(BleScanRequest request) async* {
+    _subscriptions++;
+    if (!_firstSubscription.isCompleted) _firstSubscription.complete();
+    if (_subscriptions >= 2 && !_secondSubscription.isCompleted) {
+      _secondSubscription.complete();
+    }
+    yield* _events.stream;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+  }
+
+  void emit(List<BleDiscoveredDevice> candidates) => _events.add(candidates);
+
+  void fail(Object error) => _events.addError(error);
+
+  Future<void> close() => _events.close();
+
+  Future<void> dispose() => _events.close();
+}
+
+class _PendingConnectRegistry extends BleConnectionRegistry {
+  _PendingConnectRegistry(BleDeviceDiscovery discovery)
+    : super(
+        discoveryService: discovery,
+        managerFactory: _unusedManager,
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+      );
+
+  final connectInvoked = Completer<void>();
+  final _result = Completer<BleConnectionResult>();
+  var connectCalls = 0;
+
+  @override
+  Future<BleConnectionResult> connectCandidate(
+    BleDeviceCandidate candidate,
+    BleConnectionRequest request,
+  ) {
+    connectCalls++;
+    if (!connectInvoked.isCompleted) connectInvoked.complete();
+    return _result.future;
+  }
+
+  void completeWithFailure() {
+    _result.complete(
+      const BleConnectionFailed(
+        candidate: BleDeviceCandidate(
+          device: BleDevice(id: 'candidate', name: 'Nearby OMAO', rssi: -40),
+        ),
+        reason: BleConnectionFailureReason.linkFailed,
+      ),
+    );
+  }
+}
+
+class _ConfirmedConnectionRegistry extends BleConnectionRegistry {
+  _ConfirmedConnectionRegistry(
+    BleDeviceDiscovery discovery, {
+    required this.connection,
+  }) : super(
+         discoveryService: discovery,
+         managerFactory: _unusedManager,
+         identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+       );
+
+  final BleManagedConnection connection;
+  final List<String> disconnectRequests = <String>[];
+  final List<int?> expectedConnectionSessionIds = <int?>[];
+
+  @override
+  Future<BleConnectionResult> connectCandidate(
+    BleDeviceCandidate candidate,
+    BleConnectionRequest request,
+  ) => Future<BleConnectionResult>.value(
+    BleConnectionSucceeded(
+      candidate: candidate,
+      device: candidate.device,
+      sessionId: connection.connectionSessionId,
+      logicalDeviceId: connection.logicalDeviceId,
+    ),
+  );
+
+  @override
+  BleManagedConnection? connectionOf(String logicalDeviceId) =>
+      logicalDeviceId == connection.logicalDeviceId ? connection : null;
+
+  @override
+  Future<void> requestDisconnect(
+    String logicalDeviceId, {
+    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+    int? expectedConnectionSessionId,
+  }) async {
+    disconnectRequests.add(logicalDeviceId);
+    expectedConnectionSessionIds.add(expectedConnectionSessionId);
+  }
+}
+
+BleManagedConnection _connection({required String profileId}) =>
+    BleManagedConnection(
+      logicalDeviceId: 'device',
+      platformDeviceId: 'platform-device',
+      identityType: BleLogicalDeviceIdentityType.platformDeviceId,
+      connectionSessionId: 1,
+      state: BleConnectionState.ready,
+      displayName: 'Unknown OMAO',
+      isOutputAvailable: true,
+      deviceInfo: const <String, dynamic>{},
+      serialNumber: 'serial-device',
+      connectionRecord: BleConnectionRecordContext(
+        profileId: profileId,
+        connectionSessionId: 1,
+        connectedAt: DateTime.utc(2026),
+      ),
+    );
+
+class _DisconnectRecordingManager extends DeviceControlManager {
+  _DisconnectRecordingManager(
+    this.events, {
+    this.result = const DeviceOutputStopFailed(),
+  }) : super(adapterFactory: const _NoopAdapterFactory());
+
+  final List<String> events;
+  final DeviceOutputTerminationResult result;
+
+  @override
+  Future<DeviceOutputTerminationResult> terminateTarget(
+    DeviceSignalControlTarget target,
+  ) async {
+    events.add('terminate:${target.key}');
+    return result;
+  }
+}
+
+class _FailingBindingRepository implements DeviceBindingRepository {
+  @override
+  Future<bool> deleteIfWriteTokenMatches(
+    String logicalDeviceId,
+    String writeToken,
+  ) async => false;
+
+  @override
+  Future<List<DeviceBinding>> getActiveBindings() async => const [];
+
+  @override
+  Future<DeviceBinding?> getByLogicalDeviceId(String logicalDeviceId) async =>
+      null;
+
+  @override
+  Future<BindingWriteReceipt> saveResolved(DeviceBinding binding) =>
+      Future<BindingWriteReceipt>.error(StateError('binding unavailable'));
+}
+
+class _FailingProductHistoryRepository
+    implements DeviceProductHistoryRepository {
+  @override
+  Future<List<DeviceProductHistory>> getConnectedProductHistories() async =>
+      const [];
+
+  @override
+  Future<void> recordProductConnected({
+    required OmaoProductId product,
+    required DateTime connectedAt,
+    String? deviceId,
+    String? deviceName,
+  }) => Future<void>.error(StateError('product history unavailable'));
+}
+
+class _FailingDeviceHistoryRepository extends DeviceHistoryRepository {
+  @override
+  Future<List<DeviceHistoryRecord>> fetchMyDevices() async => const [];
+
+  @override
+  Future<bool> hasEverConnected() async => false;
+
+  @override
+  Future<void> recordConnection({
+    required String deviceSn,
+    String? logicalDeviceId,
+    String? platformDeviceId,
+    String? deviceModel,
+    String? brand,
+  }) => Future<void>.error(StateError('device history unavailable'));
+}
+
+class _NoopAdapterFactory implements DeviceLogicalOutputAdapterFactory {
+  const _NoopAdapterFactory();
+
+  @override
+  DeviceLogicalOutputAdapter? create(DeviceSignalControlTarget target) => null;
+}
+
+class _DisconnectRecordingRegistry extends BleConnectionRegistry {
+  _DisconnectRecordingRegistry(this.events, {this.disconnectError})
+    : super(
+        discoveryService: _RecordingDiscovery(),
+        managerFactory: _unusedManager,
+        identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
+      );
+
+  final List<String> events;
+  final Object? disconnectError;
+  final List<int?> expectedConnectionSessionIds = <int?>[];
+  final List<BleDisconnectReason> disconnectReasons = <BleDisconnectReason>[];
+
+  @override
+  Future<void> requestDisconnect(
+    String logicalDeviceId, {
+    BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+    int? expectedConnectionSessionId,
+  }) async {
+    events.add('disconnect:$logicalDeviceId');
+    expectedConnectionSessionIds.add(expectedConnectionSessionId);
+    disconnectReasons.add(reason);
+    if (disconnectError case final error?) throw error;
+  }
 }

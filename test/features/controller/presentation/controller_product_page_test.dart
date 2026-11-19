@@ -3019,7 +3019,6 @@ DeviceConnectionStoreState _readyDeviceConnectionStoreState() {
         isOutputAvailable: true,
         profileId: OmaoOneBleProfileConfiguration.profileId,
         product: OmaoProductId.omaoOne,
-        managedConnection: connection,
       ),
     },
     selectedLogicalDeviceId: connection.logicalDeviceId,

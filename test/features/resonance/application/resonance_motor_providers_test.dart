@@ -1,11 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
-import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
-import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
-import 'package:omao_app/features/device/application/providers/connected_omao_product_connections_provider.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/resonance/application/models/resonance_motor.dart';
 import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
 import 'package:riverpod/riverpod.dart';
@@ -15,8 +12,8 @@ void main() {
     test('maps-ready-products-to-stable-motor-order', () {
       final container = ProviderContainer(
         overrides: [
-          connectedOmaoProductConnectionsProvider.overrideWithValue(
-            AsyncData([
+          deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+            _RuntimeCatalog([
               _connection(OmaoProductId.omaoMio),
               _connection(OmaoProductId.omaoOne),
             ]),
@@ -40,37 +37,27 @@ void main() {
       expect(motors.last.isControlImplemented, isTrue);
     });
 
-    test('returns-empty-while-runtime-connections-are-unavailable', () {
-      final loading = ProviderContainer(
+    test('returns-empty-when-runtime-catalog-has-no-ready-output', () {
+      final container = ProviderContainer(
         overrides: [
-          connectedOmaoProductConnectionsProvider.overrideWithValue(
-            const AsyncLoading(),
+          deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+            _RuntimeCatalog(const []),
           ),
         ],
       );
-      final failed = ProviderContainer(
-        overrides: [
-          connectedOmaoProductConnectionsProvider.overrideWithValue(
-            AsyncError(StateError('registry unavailable'), StackTrace.empty),
-          ),
-        ],
-      );
-      addTearDown(loading.dispose);
-      addTearDown(failed.dispose);
+      addTearDown(container.dispose);
 
-      expect(loading.read(activeResonanceMotorsProvider), isEmpty);
-      expect(failed.read(activeResonanceMotorsProvider), isEmpty);
+      expect(container.read(activeResonanceMotorsProvider), isEmpty);
     });
 
     test('updates-with-runtime-product-change', () {
-      final runtimeConnections =
-          StateProvider<AsyncValue<List<ConnectedOmaoProductConnection>>>(
-            (ref) => AsyncData([_connection(OmaoProductId.omaoOne)]),
-          );
+      final runtimeConnections = StateProvider<List<DeviceRuntimeSnapshot>>(
+        (ref) => [_connection(OmaoProductId.omaoOne)],
+      );
       final container = ProviderContainer(
         overrides: [
-          connectedOmaoProductConnectionsProvider.overrideWith(
-            (ref) => ref.watch(runtimeConnections),
+          deviceConnectionRuntimeCatalogProvider.overrideWith(
+            (ref) => _RuntimeCatalog(ref.watch(runtimeConnections)),
           ),
         ],
       );
@@ -81,9 +68,9 @@ void main() {
         [ResonanceMotorId.oneSwing, ResonanceMotorId.oneVibration],
       );
 
-      container.read(runtimeConnections.notifier).state = AsyncData([
+      container.read(runtimeConnections.notifier).state = [
         _connection(OmaoProductId.omaoMio),
-      ]);
+      ];
 
       expect(
         container.read(activeResonanceMotorsProvider).map((motor) => motor.id),
@@ -111,7 +98,7 @@ void main() {
       expect(initial.motor.id, ResonanceMotorId.mioSuction);
       expect(initial.selectedPreset?.name, '默认吮吸');
       expect(initial.intensity, 0);
-      expect(initial.isOutputImplemented, isFalse);
+      expect(initial.isOutputImplemented, isTrue);
 
       final notifier = container.read(
         mioSuctionPresetNotifierProvider.notifier,
@@ -156,28 +143,35 @@ void main() {
   });
 }
 
-ConnectedOmaoProductConnection _connection(OmaoProductId product) {
-  final profileId = switch (product) {
-    OmaoProductId.omaoOne => OmaoOneBleProfileConfiguration.profileId,
-    OmaoProductId.omaoMio => OmaoMioBleProfileConfiguration.profileId,
-  };
-  return ConnectedOmaoProductConnection(
+DeviceRuntimeSnapshot _connection(OmaoProductId product) {
+  return DeviceRuntimeSnapshot(
     product: product,
-    connection: BleManagedConnection(
-      logicalDeviceId: product.storageCode,
-      platformDeviceId: 'platform-${product.storageCode}',
-      identityType: BleLogicalDeviceIdentityType.platformDeviceId,
-      connectionSessionId: 1,
-      state: BleConnectionState.ready,
-      displayName: product.storageCode,
-      isOutputAvailable: true,
-      deviceInfo: const {},
-      serialNumber: null,
-      connectionRecord: BleConnectionRecordContext(
-        profileId: profileId,
-        connectionSessionId: 1,
-        connectedAt: DateTime.utc(2026, 1, 1),
-      ),
-    ),
+    logicalDeviceId: product.storageCode,
+    connectionSessionId: 1,
+    displayName: product.storageCode,
+    connectionState: DeviceConnectionState.ready,
+    isOutputAvailable: true,
   );
+}
+
+class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {
+  const _RuntimeCatalog(this.devices);
+
+  @override
+  final List<DeviceRuntimeSnapshot> devices;
+
+  @override
+  List<DeviceRuntimeSnapshot> get readyOutputDevices => devices
+      .where(
+        (device) =>
+            device.connectionState == DeviceConnectionState.ready &&
+            device.isOutputAvailable,
+      )
+      .toList(growable: false);
+
+  @override
+  DeviceRuntimeSnapshot? deviceOf(String logicalDeviceId) =>
+      devices
+          .where((device) => device.logicalDeviceId == logicalDeviceId)
+          .firstOrNull;
 }

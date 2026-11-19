@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/devices/models/omao_product_id.dart';
-import '../../../device/application/connection/device_connection_store.dart';
 import '../models/controller_catalog_initialization_result.dart';
 import '../models/mio_controller_preset.dart';
 import '../../domain/models/controller_preset_candidates.dart';
@@ -44,7 +43,7 @@ class MioControllerPresetCandidatesNotifier
         if (waveformsById[slot.waveformId] case final waveform?)
           ResolvedFavoriteSlotPreset(slot: slot, waveform: waveform),
     ];
-    final target = ref.read(deviceConnectionStoreProvider).selectedDevice;
+    final target = ref.read(controllerSelectedDeviceRuntimeProvider);
     replaceCandidates(
       revision: initialization.authorityRevision,
       presets: presets,
@@ -105,7 +104,7 @@ class MioControllerPresetCandidatesNotifier
     if ((logicalDeviceId == null) != (connectionSessionId == null)) {
       return false;
     }
-    final target = ref.read(deviceConnectionStoreProvider).selectedDevice;
+    final target = ref.read(controllerSelectedDeviceRuntimeProvider);
     if (logicalDeviceId == null) {
       return target?.product != OmaoProductId.omaoMio;
     }

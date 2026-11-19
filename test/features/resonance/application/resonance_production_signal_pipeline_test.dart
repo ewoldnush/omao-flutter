@@ -28,7 +28,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'resonance.signal-output.grant-routes-only-current-participant',
+    'resonance.signal-output.grant-broadcasts-to-every-authorized-target',
     () async {
       final harness = await _PipelineHarness.create();
       addTearDown(harness.dispose);
@@ -47,26 +47,27 @@ void main() {
       harness.participants
         ..attachTarget(first, outputPort: firstPort)
         ..attachTarget(second, outputPort: secondPort)
-        ..grantTarget(first, DeviceOutputParticipantSource.resonance);
+        ..grantTarget(first, DeviceOutputParticipantSource.resonance)
+        ..grantTarget(second, DeviceOutputParticipantSource.resonance);
 
       service
         ..setIntensity(swingPercent: 100, vibrationPercent: 100)
         ..start(_timeline);
       await _waitFor(() => firstPort.hasNonIdleFrame);
-      expect(secondPort.frames, isEmpty);
+      await _waitFor(() => secondPort.hasNonIdleFrame);
 
-      // An unrelated ready target can be revoked without stopping the
-      // participant currently granted for the first target/session.
-      final framesBeforeSecondRevocation = firstPort.frames.length;
-      harness.participants.revokeTarget(second);
+      // Revoking one exact session removes only that output. The other
+      // authorized device continues to receive the shared audio timeline.
+      final firstFramesBeforeRevocation = firstPort.frames.length;
+      final framesBeforeFirstRevocation = secondPort.frames.length;
+      harness.participants.revokeTarget(first);
       await _waitFor(
-        () => firstPort.frames.length > framesBeforeSecondRevocation,
+        () => secondPort.frames.length > framesBeforeFirstRevocation,
       );
       expect(service.isActive, isTrue);
-      expect(secondPort.frames, isEmpty);
+      expect(firstPort.frames.length, firstFramesBeforeRevocation);
 
-      harness.participants.revokeTarget(first);
-      await _waitFor(() => firstPort.frames.any((frame) => frame.isIdle));
+      harness.participants.revokeTarget(second);
       expect(service.isActive, isFalse);
 
       harness.container.dispose();

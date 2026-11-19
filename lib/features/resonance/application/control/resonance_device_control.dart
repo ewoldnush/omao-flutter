@@ -1,9 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/control/device_control_providers.dart';
 import '../../../device/application/control/device_output_mode.dart';
+import '../../../device/application/control/device_target_provider.dart';
 import '../providers/signal_providers.dart';
+import 'resonance_device_target.dart';
 
 /// Resonance UI commands for the explicitly selected Device target.
 ///
@@ -13,27 +14,27 @@ import '../providers/signal_providers.dart';
 class DeviceResonanceControl {
   DeviceResonanceControl(
     this._signalMode, {
-    required DeviceCurrentTarget Function() currentTarget,
+    required DeviceTargetAvailability Function() targetAvailability,
     required void Function(int value) setSwingIntensity,
     required void Function(int value) setVibrationIntensity,
-  }) : _currentTarget = currentTarget,
+  }) : _targetAvailability = targetAvailability,
        _setSwingIntensity = setSwingIntensity,
        _setVibrationIntensity = setVibrationIntensity;
 
   final SignalModeNotifier _signalMode;
-  final DeviceCurrentTarget Function() _currentTarget;
+  final DeviceTargetAvailability Function() _targetAvailability;
   final void Function(int value) _setSwingIntensity;
   final void Function(int value) _setVibrationIntensity;
 
   /// Returns false when there is no explicitly selected output-capable Device.
   Future<bool> selectSynchronousResonance() async {
-    if (!_currentTarget().isAvailable) return false;
+    if (_targetAvailability() is! DeviceTargetAvailable) return false;
     await _signalMode.setMode(SignalMode.resonance);
     return true;
   }
 
   bool setSwingIntensity(int value) {
-    if (!_currentTarget().isAvailable ||
+    if (_targetAvailability() is! DeviceTargetAvailable ||
         !_signalMode.setResonanceSwingIntensity(value)) {
       return false;
     }
@@ -42,7 +43,7 @@ class DeviceResonanceControl {
   }
 
   bool setVibrationIntensity(int value) {
-    if (!_currentTarget().isAvailable ||
+    if (_targetAvailability() is! DeviceTargetAvailable ||
         !_signalMode.setResonanceVibrationIntensity(value)) {
       return false;
     }
@@ -55,7 +56,7 @@ final deviceResonanceControlProvider = Provider<DeviceResonanceControl>((ref) {
   ref.watch(resonanceOutputLifecycleProvider);
   return DeviceResonanceControl(
     ref.watch(signalModeNotifierProvider.notifier),
-    currentTarget: () => ref.read(deviceCurrentTargetProvider),
+    targetAvailability: () => ref.read(resonanceDeviceTargetProvider),
     setSwingIntensity:
         (value) => ref
             .read(resonanceIntensityNotifierProvider.notifier)

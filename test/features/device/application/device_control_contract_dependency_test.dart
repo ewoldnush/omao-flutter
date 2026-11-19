@@ -50,4 +50,27 @@ void main() {
           'registration.',
     );
   });
+
+  test('device.feature-code.does-not-construct-device-control-targets', () {
+    const featureRoots = <String>[
+      'lib/features/controller',
+      'lib/features/resonance',
+      'lib/features/story',
+    ];
+    final constructorCall = RegExp(r'(?<![\w.])DeviceSignalControlTarget\s*\(');
+
+    for (final root in featureRoots) {
+      for (final entity in Directory(root).listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final source = entity.readAsStringSync();
+        expect(
+          constructorCall.hasMatch(source),
+          isFalse,
+          reason:
+              '${entity.path} must receive DeviceSignalControlTarget from '
+              'DeviceTargetAvailable instead of constructing a target.',
+        );
+      }
+    }
+  });
 }

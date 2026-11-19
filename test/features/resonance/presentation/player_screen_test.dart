@@ -5,11 +5,13 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
-import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
-import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_target_provider.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
+import 'package:omao_app/features/resonance/application/control/resonance_device_target.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/subtitle_providers.dart';
 import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
@@ -400,14 +402,23 @@ void main() {
     final harness = await _pumpPlayer(
       tester,
       overrides: [
-        deviceConnectionFactsProvider.overrideWithValue(
-          DeviceConnectionFacts(
-            DeviceConnectionStoreState(
-              devicesByLogicalDeviceId: {
-                'one-current': _readyDevice('one-current', deviceName),
-              },
-              selectedLogicalDeviceId: 'one-current',
+        resonanceDeviceTargetProvider.overrideWithValue(
+          const DeviceTargetAvailable(
+            target: DeviceSignalControlTarget(
+              logicalDeviceId: 'one-current',
+              connectionSessionId: 1,
             ),
+            product: OmaoProductId.omaoOne,
+          ),
+        ),
+        deviceRuntimeProvider('one-current').overrideWith(
+          (ref) => const DeviceRuntimeSnapshot(
+            logicalDeviceId: 'one-current',
+            connectionSessionId: 1,
+            connectionState: DeviceConnectionState.ready,
+            displayName: deviceName,
+            isOutputAvailable: true,
+            product: OmaoProductId.omaoOne,
           ),
         ),
       ],
@@ -426,13 +437,9 @@ void main() {
     final harness = await _pumpPlayer(
       tester,
       overrides: [
-        deviceConnectionFactsProvider.overrideWithValue(
-          DeviceConnectionFacts(
-            DeviceConnectionStoreState(
-              devicesByLogicalDeviceId: {
-                'one-ready': _readyDevice('one-ready', readyButUnselectedName),
-              },
-            ),
+        resonanceDeviceTargetProvider.overrideWithValue(
+          const DeviceTargetUnavailable(
+            DeviceTargetUnavailableReason.deviceMissing,
           ),
         ),
       ],
@@ -524,26 +531,6 @@ Future<_Harness> _pumpPlayer(
       .activateSessionPlayback();
   return _Harness(resources, container, audio);
 }
-
-DeviceConnectionViewState _readyDevice(String id, String displayName) =>
-    DeviceConnectionViewState.fromManagedConnection(
-      BleManagedConnection(
-        logicalDeviceId: id,
-        platformDeviceId: 'platform-$id',
-        identityType: BleLogicalDeviceIdentityType.platformDeviceId,
-        connectionSessionId: 1,
-        state: BleConnectionState.ready,
-        displayName: displayName,
-        isOutputAvailable: true,
-        deviceInfo: const {},
-        serialNumber: null,
-        connectionRecord: BleConnectionRecordContext(
-          profileId: OmaoOneBleProfileConfiguration.profileId,
-          connectionSessionId: 1,
-          connectedAt: DateTime.utc(2026, 1, 1),
-        ),
-      ),
-    );
 
 class _Harness {
   _Harness(this.resources, this.container, this.audio);

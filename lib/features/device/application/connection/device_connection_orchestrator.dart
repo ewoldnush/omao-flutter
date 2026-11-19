@@ -3,17 +3,28 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_device_discovery_service.dart';
 import '../../../../core/bluetooth/ble_scanner.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
+import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../providers/device_binding_providers.dart';
 import '../providers/device_history_providers.dart';
 import '../providers/device_product_history_providers.dart';
 import '../../domain/models/device_binding.dart';
-import 'device_capability_catalog.dart';
+import '../../domain/models/device_connection_state.dart';
+import '../facts/device_profile_fact_catalog.dart';
+import '../facts/device_telemetry_fact_mapper.dart';
+import '../status/device_telemetry_store.dart';
+import 'device_connection_policy.dart';
 import 'device_connection_store.dart';
+import 'device_connection_state_mapper.dart';
+import 'device_runtime_reducer.dart';
+import 'device_runtime_store.dart';
+import '../control/device_control_manager.dart';
+import '../control/device_signal_control_registry.dart';
 
 /// Feature-neutral result of a connection operation.
 ///
@@ -23,9 +34,105 @@ enum DeviceConnectionOperationFailure {
   scanFailed,
   candidateUnavailable,
   identityUnconfirmed,
+  unsupportedProfile,
   productMismatch,
   productConnectionLimitReached,
   connectionFailed,
+}
+
+/// Opaque reference to one candidate from the current discovery session.
+class DeviceDiscoveryCandidateRef {
+  const DeviceDiscoveryCandidateRef._({
+    required Object sessionIdentity,
+    required this.discoverySessionId,
+    required this.candidateId,
+  }) : _sessionIdentity = sessionIdentity;
+
+  final Object _sessionIdentity;
+  final int discoverySessionId;
+  final String candidateId;
+}
+
+/// Minimal, Feature-safe presentation of a BLE discovery candidate.
+class DeviceDiscoveryCandidate {
+  const DeviceDiscoveryCandidate({
+    required this.ref,
+    required this.displayName,
+    this.rssi,
+  });
+
+  final DeviceDiscoveryCandidateRef ref;
+  final String displayName;
+  final int? rssi;
+}
+
+/// Minimal presentation data for an in-flight connection.
+///
+/// This deliberately does not retain a discovery reference or any BLE identity.
+class DeviceConnectionAttempt {
+  const DeviceConnectionAttempt({required this.displayName});
+
+  final String displayName;
+}
+
+/// Read-only public state for Device's short-lived discovery/connection flow.
+sealed class DeviceConnectionOperationState {
+  const DeviceConnectionOperationState();
+}
+
+class DeviceConnectionIdle extends DeviceConnectionOperationState {
+  const DeviceConnectionIdle();
+}
+
+class DeviceDiscovering extends DeviceConnectionOperationState {
+  DeviceDiscovering(List<DeviceDiscoveryCandidate> candidates)
+    : candidates = List.unmodifiable(candidates);
+
+  final List<DeviceDiscoveryCandidate> candidates;
+}
+
+class DeviceCandidateSelectionRequired extends DeviceConnectionOperationState {
+  DeviceCandidateSelectionRequired(List<DeviceDiscoveryCandidate> candidates)
+    : candidates = List.unmodifiable(candidates);
+
+  final List<DeviceDiscoveryCandidate> candidates;
+}
+
+class DeviceConnecting extends DeviceConnectionOperationState {
+  const DeviceConnecting(this.attempt);
+
+  final DeviceConnectionAttempt attempt;
+}
+
+class DeviceConnectionCompleted extends DeviceConnectionOperationState {
+  const DeviceConnectionCompleted(this.logicalDeviceId);
+
+  final String logicalDeviceId;
+}
+
+enum DeviceDiscoveryCompletionReason { noCandidates }
+
+class DeviceDiscoveryCompleted extends DeviceConnectionOperationState {
+  const DeviceDiscoveryCompleted(this.reason);
+
+  final DeviceDiscoveryCompletionReason reason;
+}
+
+class DeviceConnectionFailed extends DeviceConnectionOperationState {
+  const DeviceConnectionFailed(this.reason);
+
+  final DeviceConnectionOperationFailure reason;
+}
+
+/// The only Feature-facing entry point for discovery and connection actions.
+abstract interface class DeviceConnectionActions {
+  Future<void> startDiscovery({OmaoProductId? productIntent});
+  Future<void> stopDiscovery();
+  Future<void> connectCandidate(DeviceDiscoveryCandidateRef candidate);
+  Future<void> cancelCandidateSelection();
+  Future<void> disconnect(String logicalDeviceId);
+  void selectCurrent(String logicalDeviceId);
+  void resetOperation();
 }
 
 /// Device-owned scan and connection operation state.
@@ -33,8 +140,8 @@ enum DeviceConnectionOperationFailure {
 /// Confirmed connection facts remain in [DeviceConnectionStore]. This state
 /// deliberately contains only the transient work needed to discover, choose
 /// and connect a device.
-class DeviceConnectionOperationState {
-  const DeviceConnectionOperationState({
+class DeviceConnectionOrchestratorState {
+  const DeviceConnectionOrchestratorState({
     this.candidates = const [],
     this.productIntent,
     this.isDiscovering = false,
@@ -42,22 +149,29 @@ class DeviceConnectionOperationState {
     this.awaitingCandidateSelection = false,
     this.pendingSingleCandidate,
     this.connectingPlatformDeviceId,
+    this.connectingDisplayName,
+    this.completedLogicalDeviceId,
+    this.discoveryCompletion,
     this.failure,
   });
 
   final List<BleDeviceCandidate> candidates;
   final OmaoProductId? productIntent;
   final bool isDiscovering;
+  @Deprecated('Only retained for transitional Controller scan UI.')
   final bool didTimeout;
   final bool awaitingCandidateSelection;
   final BleDeviceCandidate? pendingSingleCandidate;
   final String? connectingPlatformDeviceId;
+  final String? connectingDisplayName;
+  final String? completedLogicalDeviceId;
+  final DeviceDiscoveryCompletionReason? discoveryCompletion;
   final DeviceConnectionOperationFailure? failure;
 
   bool get isConnecting => connectingPlatformDeviceId != null;
   bool get hasMultipleCandidates => candidates.length > 1;
 
-  DeviceConnectionOperationState copyWith({
+  DeviceConnectionOrchestratorState copyWith({
     List<BleDeviceCandidate>? candidates,
     Object? productIntent = _unset,
     bool? isDiscovering,
@@ -65,49 +179,127 @@ class DeviceConnectionOperationState {
     bool? awaitingCandidateSelection,
     Object? pendingSingleCandidate = _unset,
     Object? connectingPlatformDeviceId = _unset,
+    Object? connectingDisplayName = _unset,
+    Object? completedLogicalDeviceId = _unset,
+    Object? discoveryCompletion = _unset,
     Object? failure = _unset,
-  }) => DeviceConnectionOperationState(
+  }) => DeviceConnectionOrchestratorState(
     candidates: candidates ?? this.candidates,
-    productIntent:
-        identical(productIntent, _unset)
-            ? this.productIntent
-            : productIntent as OmaoProductId?,
+    productIntent: identical(productIntent, _unset)
+        ? this.productIntent
+        : productIntent as OmaoProductId?,
     isDiscovering: isDiscovering ?? this.isDiscovering,
     didTimeout: didTimeout ?? this.didTimeout,
     awaitingCandidateSelection:
         awaitingCandidateSelection ?? this.awaitingCandidateSelection,
-    pendingSingleCandidate:
-        identical(pendingSingleCandidate, _unset)
-            ? this.pendingSingleCandidate
-            : pendingSingleCandidate as BleDeviceCandidate?,
-    connectingPlatformDeviceId:
-        identical(connectingPlatformDeviceId, _unset)
-            ? this.connectingPlatformDeviceId
-            : connectingPlatformDeviceId as String?,
-    failure:
-        identical(failure, _unset)
-            ? this.failure
-            : failure as DeviceConnectionOperationFailure?,
+    pendingSingleCandidate: identical(pendingSingleCandidate, _unset)
+        ? this.pendingSingleCandidate
+        : pendingSingleCandidate as BleDeviceCandidate?,
+    connectingPlatformDeviceId: identical(connectingPlatformDeviceId, _unset)
+        ? this.connectingPlatformDeviceId
+        : connectingPlatformDeviceId as String?,
+    connectingDisplayName: identical(connectingDisplayName, _unset)
+        ? this.connectingDisplayName
+        : connectingDisplayName as String?,
+    completedLogicalDeviceId: identical(completedLogicalDeviceId, _unset)
+        ? this.completedLogicalDeviceId
+        : completedLogicalDeviceId as String?,
+    discoveryCompletion: identical(discoveryCompletion, _unset)
+        ? this.discoveryCompletion
+        : discoveryCompletion as DeviceDiscoveryCompletionReason?,
+    failure: identical(failure, _unset)
+        ? this.failure
+        : failure as DeviceConnectionOperationFailure?,
   );
 }
 
 const _unset = Object();
 
-final deviceConnectionOrchestratorProvider = NotifierProvider<
-  DeviceConnectionOrchestrator,
-  DeviceConnectionOperationState
->(DeviceConnectionOrchestrator.new);
+final deviceConnectionCoordinatorProvider =
+    NotifierProvider<
+      DeviceConnectionCoordinator,
+      DeviceConnectionOrchestratorState
+    >(DeviceConnectionCoordinator.new);
 
-/// Owns the Feature-neutral scan → confirmed connection → binding lifecycle.
-class DeviceConnectionOrchestrator
-    extends Notifier<DeviceConnectionOperationState> {
-  StreamSubscription<List<BleDeviceCandidate>>? _scanSubscription;
-  StreamSubscription<SessionSnapshot>? _sessionSubscription;
-  Timer? _singleCandidateTimer;
-  Timer? _timeoutTimer;
+/// Transitional name retained while callers move to the internal coordinator
+/// terminology. Feature-facing code must use [deviceConnectionActionsProvider].
+@Deprecated('Use deviceConnectionCoordinatorProvider internally.')
+final deviceConnectionOrchestratorProvider =
+    deviceConnectionCoordinatorProvider;
+
+@Deprecated('Use DeviceConnectionCoordinator internally.')
+typedef DeviceConnectionOrchestrator = DeviceConnectionCoordinator;
+
+final deviceConnectionOperationStateProvider =
+    Provider<DeviceConnectionOperationState>((ref) {
+      final internal = ref.watch(deviceConnectionCoordinatorProvider);
+      return ref
+          .read(deviceConnectionCoordinatorProvider.notifier)
+          .operationSnapshot(internal);
+    });
+
+final deviceConnectionActionsProvider = Provider<DeviceConnectionActions>(
+  (ref) => _DeviceConnectionActions(ref),
+);
+
+class _DeviceConnectionActions implements DeviceConnectionActions {
+  const _DeviceConnectionActions(this._ref);
+
+  final Ref _ref;
+
+  DeviceConnectionCoordinator get _coordinator =>
+      _ref.read(deviceConnectionCoordinatorProvider.notifier);
 
   @override
-  DeviceConnectionOperationState build() {
+  Future<void> startDiscovery({OmaoProductId? productIntent}) =>
+      _coordinator.startDiscovery(productIntent: productIntent);
+
+  @override
+  Future<void> stopDiscovery() => _coordinator.stopDiscovery();
+
+  @override
+  Future<void> connectCandidate(DeviceDiscoveryCandidateRef candidate) =>
+      _coordinator.connectCandidateRef(candidate);
+
+  @override
+  Future<void> cancelCandidateSelection() =>
+      _coordinator.cancelCandidateSelection();
+
+  @override
+  Future<void> disconnect(String logicalDeviceId) =>
+      _coordinator.disconnect(logicalDeviceId);
+
+  @override
+  void selectCurrent(String logicalDeviceId) =>
+      _coordinator.selectCurrent(logicalDeviceId);
+
+  @override
+  void resetOperation() => _coordinator.resetOperation();
+}
+
+/// Owns the Feature-neutral scan → confirmed connection → binding lifecycle.
+class DeviceConnectionCoordinator
+    extends Notifier<DeviceConnectionOrchestratorState> {
+  StreamSubscription<BleDiscoveryEvent>? _scanSubscription;
+  StreamSubscription<List<BleManagedConnection>>? _connectionsSubscription;
+  StreamSubscription<SessionSnapshot>? _sessionSubscription;
+  Timer? _singleCandidateTimer;
+  DeviceDiscoveryCandidateRef? _scheduledAutoConnectCandidate;
+  Timer? _legacyTimeoutTimer;
+  var _discoverySessionId = 0;
+  var _connectionAttemptId = 0;
+  var _nextCandidateToken = 0;
+  Object _discoveryIdentity = Object();
+  final Map<String, DeviceDiscoveryCandidateRef> _refsByPlatformId = {};
+  final Set<({String logicalDeviceId, int connectionSessionId})>
+  _acceptedSessionKeys = {};
+
+  @override
+  DeviceConnectionOrchestratorState build() {
+    _connectionsSubscription = ref
+        .read(bleConnectionRegistryProvider)
+        .watchConnections()
+        .listen(_onRegistryConnections);
     _sessionSubscription = ref.read(sessionLifecycleProvider).changes.listen((
       snapshot,
     ) {
@@ -115,79 +307,115 @@ class DeviceConnectionOrchestrator
     });
     ref.onDispose(() {
       _scanSubscription?.cancel();
+      _connectionsSubscription?.cancel();
       _sessionSubscription?.cancel();
       _singleCandidateTimer?.cancel();
-      _timeoutTimer?.cancel();
+      _legacyTimeoutTimer?.cancel();
     });
-    return const DeviceConnectionOperationState();
+    return const DeviceConnectionOrchestratorState();
   }
 
   Future<void> startDiscovery({
     OmaoProductId? productIntent,
-    Duration timeout = const Duration(seconds: 30),
+    @Deprecated('Feature code must use DeviceConnectionActions.startDiscovery.')
+    Duration? timeout,
   }) async {
     final lease = _activeLease;
     if (lease == null) return;
     final registry = ref.read(bleConnectionRegistryProvider);
-    await _stopDiscoveryInternal(clearCandidates: true, stopRegistry: false);
+    await _stopDiscoveryInternal(clearCandidates: true);
     if (!lease.isCurrent) return;
-    state = DeviceConnectionOperationState(
+    _beginDiscoverySession();
+    final discoverySessionId = _discoverySessionId;
+    state = DeviceConnectionOrchestratorState(
       productIntent: productIntent,
       isDiscovering: true,
     );
-    _timeoutTimer = Timer(timeout, () {
-      if (!lease.isCurrent ||
-          !state.isDiscovering ||
-          state.candidates.isNotEmpty) {
-        return;
-      }
-      state = state.copyWith(isDiscovering: false, didTimeout: true);
-    });
-    _scanSubscription = registry
-        .discoverDevices(BleScanRequest(timeout: timeout))
-        .listen(
-          (candidates) => _onCandidates(candidates, lease),
-          onError: (Object error, StackTrace _) {
-            if (!lease.isCurrent) return;
-            state = state.copyWith(
-              isDiscovering: false,
-              failure: DeviceConnectionOperationFailure.scanFailed,
-              productIntent: null,
-            );
-          },
-        );
+    try {
+      _scanSubscription = registry
+          .discoverDevices(
+            BleScanRequest(timeout: timeout ?? const Duration(seconds: 10)),
+          )
+          .listen((event) {
+            switch (event) {
+              case BleDiscoveryCandidates(:final candidates):
+                _onCandidates(candidates, lease, discoverySessionId);
+              case BleDiscoveryCompleted():
+                _onDiscoveryCompleted(lease, discoverySessionId);
+              case BleDiscoveryFailed():
+                _handleScanFailure(lease, discoverySessionId);
+            }
+          });
+    } catch (_) {
+      _handleScanFailure(lease, discoverySessionId);
+    }
+    if (timeout case final legacyTimeout?) {
+      _legacyTimeoutTimer = Timer(legacyTimeout, () {
+        if (!lease.isCurrent ||
+            discoverySessionId != _discoverySessionId ||
+            !state.isDiscovering ||
+            state.candidates.isNotEmpty) {
+          return;
+        }
+        state = state.copyWith(isDiscovering: false, didTimeout: true);
+      });
+    }
   }
 
-  Future<void> stopDiscovery() =>
-      _stopDiscoveryInternal(clearCandidates: true, stopRegistry: true);
+  Future<void> stopDiscovery() {
+    _connectionAttemptId += 1;
+    return _stopDiscoveryInternal(clearCandidates: true);
+  }
 
   Future<void> cancelCandidateSelection() async {
-    await _stopDiscoveryInternal(clearCandidates: true, stopRegistry: true);
+    _connectionAttemptId += 1;
+    await _stopDiscoveryInternal(clearCandidates: true);
     state = state.copyWith(awaitingCandidateSelection: false);
   }
 
   Future<void> connectPendingSingleCandidate() async {
     final candidate = state.pendingSingleCandidate;
-    if (candidate != null) await connect(candidate);
+    if (candidate != null) await _connectCandidate(candidate);
   }
 
-  Future<void> connect(BleDeviceCandidate candidate) async {
+  /// Resolves only a ref emitted by the current operation snapshot.
+  Future<void> connectCandidateRef(DeviceDiscoveryCandidateRef ref) async {
+    if (!identical(ref._sessionIdentity, _discoveryIdentity)) {
+      return;
+    }
+    BleDeviceCandidate? candidate;
+    for (final item in state.candidates) {
+      final current = _refsByPlatformId[item.device.id];
+      if (identical(current, ref)) {
+        candidate = item;
+        break;
+      }
+    }
+    if (candidate == null) {
+      return;
+    }
+    await _connectCandidate(candidate);
+  }
+
+  Future<void> _connectCandidate(BleDeviceCandidate candidate) async {
     final lease = _activeLease;
     if (lease == null || state.isConnecting) return;
+    final discoverySessionId = _discoverySessionId;
+    final connectionAttemptId = ++_connectionAttemptId;
     final registry = ref.read(bleConnectionRegistryProvider);
     final productIntent = state.productIntent;
-    await _stopDiscoveryInternal(
-      clearCandidates: false,
-      stopRegistry: true,
-      preserveRegistryCandidates: true,
-    );
-    if (!lease.isCurrent) return;
+    _invalidateCandidateRefs();
     state = state.copyWith(
+      candidates: const [],
+      isDiscovering: false,
       connectingPlatformDeviceId: candidate.device.id,
+      connectingDisplayName: candidate.device.name,
       awaitingCandidateSelection: false,
       pendingSingleCandidate: null,
       failure: null,
     );
+    await _stopDiscoveryInternal(clearCandidates: true);
+    if (!lease.isCurrent) return;
     final task = ref
         .read(sessionTaskRegistryProvider)
         .register(lease, label: 'device-connect');
@@ -198,7 +426,20 @@ class DeviceConnectionOrchestrator
           reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
         ),
       );
-      if (!lease.isCurrent) return;
+      if (!lease.isCurrent ||
+          connectionAttemptId != _connectionAttemptId ||
+          discoverySessionId != _discoverySessionId) {
+        if (result case BleConnectionSucceeded(
+          :final logicalDeviceId?,
+          :final sessionId,
+        )) {
+          await registry.requestDisconnect(
+            logicalDeviceId,
+            expectedConnectionSessionId: sessionId,
+          );
+        }
+        return;
+      }
       if (result case BleConnectionFailed(:final reason)) {
         state = state.copyWith(
           connectingPlatformDeviceId: null,
@@ -208,18 +449,34 @@ class DeviceConnectionOrchestrator
         return;
       }
       final success = result as BleConnectionSucceeded;
-      final logicalDeviceId = success.logicalDeviceId?.trim();
-      if (logicalDeviceId == null || logicalDeviceId.isEmpty) {
+      final logicalDeviceId = success.logicalDeviceId?.trim() ?? '';
+      if (logicalDeviceId.isEmpty) {
+        final decision = ref
+            .read(deviceConnectionPolicyProvider)
+            .evaluateAdmission(
+              DeviceConnectionAdmissionInput(
+                productIntent: productIntent,
+                identity: const ConfirmedDeviceIdentity(isConfirmed: false),
+                runtime: ref
+                    .read(deviceRuntimeStoreProvider.notifier)
+                    .summary(),
+              ),
+            );
         state = state.copyWith(
           connectingPlatformDeviceId: null,
           productIntent: null,
-          failure: DeviceConnectionOperationFailure.identityUnconfirmed,
+          failure: (decision as RejectConnection).failure,
         );
         return;
       }
       final connection = registry.connectionOf(logicalDeviceId);
       if (connection == null) {
-        await registry.requestDisconnect(logicalDeviceId);
+        if (logicalDeviceId.isNotEmpty) {
+          await registry.requestDisconnect(
+            logicalDeviceId,
+            expectedConnectionSessionId: success.sessionId,
+          );
+        }
         state = state.copyWith(
           connectingPlatformDeviceId: null,
           productIntent: null,
@@ -230,51 +487,53 @@ class DeviceConnectionOrchestrator
       final device = DeviceConnectionViewState.fromManagedConnection(
         connection,
       );
-      if (productIntent != null && device.product != productIntent) {
-        await registry.requestDisconnect(logicalDeviceId);
+      final facts = const DeviceProfileFactCatalog().resolveConfirmed(
+        device.profileId,
+      );
+      if (facts == null) {
+        await registry.requestDisconnect(
+          logicalDeviceId,
+          expectedConnectionSessionId: connection.connectionSessionId,
+        );
         state = state.copyWith(
           connectingPlatformDeviceId: null,
+          connectingDisplayName: null,
           productIntent: null,
-          failure: DeviceConnectionOperationFailure.productMismatch,
+          failure: DeviceConnectionOperationFailure.unsupportedProfile,
         );
         return;
       }
-      final bindingWrite = await ref
-          .read(deviceBindingRepositoryProvider)
-          .saveResolved(
-            DeviceBinding(
-              deviceId: device.platformDeviceId,
-              logicalDeviceId: logicalDeviceId,
-              platformDeviceId: device.platformDeviceId,
-              serialNumber:
-                  device.serialNumber?.trim().isNotEmpty == true
-                      ? device.serialNumber!.trim()
-                      : null,
-              profileId: device.profileId,
-              capabilityVersion:
-                  DeviceCapabilityCatalog.resolve(device.profileId)?.version,
-              deviceName: device.displayName,
-              boundAt: DateTime.now(),
-              identityStatus: DeviceBindingIdentityStatus.resolved,
+      final decision = ref
+          .read(deviceConnectionPolicyProvider)
+          .evaluateAdmission(
+            DeviceConnectionAdmissionInput(
+              productIntent: productIntent,
+              identity: ConfirmedDeviceIdentity(
+                isConfirmed: true,
+                logicalDeviceId: logicalDeviceId,
+                product: facts.product,
+              ),
+              runtime: ref.read(deviceRuntimeStoreProvider.notifier).summary(),
             ),
           );
-      if (!lease.isCurrent) {
-        await ref
-            .read(deviceBindingRepositoryProvider)
-            .deleteIfWriteTokenMatches(
-              bindingWrite.logicalDeviceId,
-              bindingWrite.writeToken,
-            );
+      if (decision case RejectConnection(:final failure)) {
+        await registry.requestDisconnect(
+          logicalDeviceId,
+          expectedConnectionSessionId: connection.connectionSessionId,
+        );
+        state = state.copyWith(
+          connectingPlatformDeviceId: null,
+          productIntent: null,
+          failure: failure,
+        );
         return;
       }
-      ref.invalidate(activeDeviceBindingsProvider);
-      ref.invalidate(deviceBindingByLogicalDeviceProvider(logicalDeviceId));
-      await _recordConnection(device);
-      if (!lease.isCurrent) return;
-      ref
-          .read(deviceConnectionStoreProvider.notifier)
-          .selectCurrent(logicalDeviceId);
-      state = const DeviceConnectionOperationState();
+      _acceptRuntimeConnection(connection, device, facts);
+      state = DeviceConnectionOrchestratorState(
+        completedLogicalDeviceId: logicalDeviceId,
+      );
+      unawaited(_persistConfirmedBinding(device, facts.capability.version));
+      unawaited(_recordConfirmedConnection(device, facts.product));
     } catch (_) {
       if (lease.isCurrent) {
         state = state.copyWith(
@@ -288,64 +547,295 @@ class DeviceConnectionOrchestrator
     }
   }
 
+  /// Transitional Controller-only path. Feature code must use a candidate ref.
+  @Deprecated('Feature code must use DeviceConnectionActions.connectCandidate.')
+  Future<void> connect(BleDeviceCandidate candidate) =>
+      _connectCandidate(candidate);
+
   Future<void> disconnect(String logicalDeviceId) async {
-    final store = ref.read(deviceConnectionStoreProvider);
-    final isSelected = store.selectedLogicalDeviceId == logicalDeviceId;
+    final runtime = ref
+        .read(deviceRuntimeStoreProvider)
+        .devicesByLogicalDeviceId[logicalDeviceId];
+    if (runtime == null) return;
+    final target = DeviceSignalControlTarget(
+      logicalDeviceId: logicalDeviceId,
+      connectionSessionId: runtime.connectionSessionId,
+    );
+    await ref.read(deviceControlManagerProvider).terminateTarget(target);
     final registry = ref.read(bleConnectionRegistryProvider);
-    await registry.requestDisconnect(logicalDeviceId);
-    if (isSelected) {
-      await registry.stopDiscovery();
-      ref.read(deviceConnectionStoreProvider.notifier).selectCurrent(null);
-    }
+    await registry.requestDisconnect(
+      logicalDeviceId,
+      reason: BleDisconnectReason.userDisconnect,
+      expectedConnectionSessionId: target.connectionSessionId,
+    );
   }
 
-  void selectCurrent(String logicalDeviceId) => ref
-      .read(deviceConnectionStoreProvider.notifier)
-      .selectCurrent(logicalDeviceId);
+  void selectCurrent(String logicalDeviceId) =>
+      _applyRuntimeEvent(RuntimeCurrentDeviceSelected(logicalDeviceId));
 
-  void clearFailure() {
-    if (state.failure != null) state = state.copyWith(failure: null);
+  void resetOperation() {
+    _connectionAttemptId += 1;
+    state = const DeviceConnectionOrchestratorState();
   }
 
   SessionLease? get _activeLease =>
       ref.read(sessionLifecycleProvider).activeLease;
 
-  void _onCandidates(List<BleDeviceCandidate> candidates, SessionLease lease) {
-    if (!lease.isCurrent) return;
+  void _acceptRuntimeConnection(
+    BleManagedConnection connection,
+    DeviceConnectionViewState device,
+    DeviceProfileFacts facts,
+  ) {
+    final replaced = _acceptedSessionKeys
+        .where((key) => key.logicalDeviceId == connection.logicalDeviceId)
+        .toList(growable: false);
+    _acceptedSessionKeys.removeWhere(
+      (key) => key.logicalDeviceId == connection.logicalDeviceId,
+    );
+    final telemetryStore = ref.read(deviceTelemetryStoreProvider.notifier);
+    for (final key in replaced) {
+      telemetryStore.removeExactSession(
+        logicalDeviceId: key.logicalDeviceId,
+        connectionSessionId: key.connectionSessionId,
+      );
+    }
+    _acceptedSessionKeys.add((
+      logicalDeviceId: connection.logicalDeviceId,
+      connectionSessionId: connection.connectionSessionId,
+    ));
+    _applyRuntimeEvent(
+      RuntimeConnectionConfirmed(
+        logicalDeviceId: connection.logicalDeviceId,
+        connectionSessionId: connection.connectionSessionId,
+        connectionState: deviceConnectionStateFromBle(connection.state),
+        displayName: device.displayName,
+        isOutputAvailable: device.isOutputAvailable,
+        product: facts.product,
+        telemetrySupport: facts.telemetrySupport,
+      ),
+    );
+    _applyTelemetryPatch(connection, facts);
+  }
+
+  void _onRegistryConnections(List<BleManagedConnection> connections) {
+    final bySession =
+        <
+          ({String logicalDeviceId, int connectionSessionId}),
+          BleManagedConnection
+        >{
+          for (final connection in connections)
+            (
+              logicalDeviceId: connection.logicalDeviceId,
+              connectionSessionId: connection.connectionSessionId,
+            ): connection,
+        };
+    for (final key in _acceptedSessionKeys.toList(growable: false)) {
+      final connection = bySession[key];
+      if (connection == null ||
+          deviceConnectionStateFromBle(connection.state) ==
+              DeviceConnectionState.offline) {
+        _applyRuntimeEvent(
+          RuntimeConnectionDisconnected(
+            logicalDeviceId: key.logicalDeviceId,
+            connectionSessionId: key.connectionSessionId,
+          ),
+        );
+        ref
+            .read(deviceTelemetryStoreProvider.notifier)
+            .removeExactSession(
+              logicalDeviceId: key.logicalDeviceId,
+              connectionSessionId: key.connectionSessionId,
+            );
+        _acceptedSessionKeys.remove(key);
+        continue;
+      }
+      final device = DeviceConnectionViewState.fromManagedConnection(
+        connection,
+      );
+      _applyRuntimeEvent(
+        RuntimeConnectionStateUpdated(
+          logicalDeviceId: key.logicalDeviceId,
+          connectionSessionId: key.connectionSessionId,
+          connectionState: deviceConnectionStateFromBle(connection.state),
+          displayName: device.displayName,
+          isOutputAvailable: device.isOutputAvailable,
+        ),
+      );
+      final facts = const DeviceProfileFactCatalog().resolveConfirmed(
+        connection.connectionRecord.profileId,
+      );
+      if (facts != null) _applyTelemetryPatch(connection, facts);
+    }
+  }
+
+  void _applyTelemetryPatch(
+    BleManagedConnection connection,
+    DeviceProfileFacts facts,
+  ) {
+    final patch = const DeviceTelemetryFactMapper().mapPatch(
+      deviceInfo: connection.deviceInfo,
+      profile: facts,
+    );
+    ref
+        .read(deviceTelemetryStoreProvider.notifier)
+        .applyPatch(
+          logicalDeviceId: connection.logicalDeviceId,
+          connectionSessionId: connection.connectionSessionId,
+          patch: patch,
+        );
+  }
+
+  void _applyRuntimeEvent(DeviceRuntimeEvent event) {
+    const reducer = DeviceRuntimeReducer();
+    final store = ref.read(deviceRuntimeStoreProvider.notifier);
+    store.replace(reducer.reduce(current: store.state, event: event));
+  }
+
+  void _onCandidates(
+    List<BleDeviceCandidate> candidates,
+    SessionLease lease,
+    int discoverySessionId,
+  ) {
+    if (!lease.isCurrent || discoverySessionId != _discoverySessionId) return;
     final sorted = [...candidates]
       ..sort((left, right) => right.device.rssi.compareTo(left.device.rssi));
+    final activeIds = sorted.map((candidate) => candidate.device.id).toSet();
+    _refsByPlatformId.removeWhere((id, _) => !activeIds.contains(id));
+    for (final candidate in sorted) {
+      _refsByPlatformId.putIfAbsent(
+        candidate.device.id,
+        () => DeviceDiscoveryCandidateRef._(
+          sessionIdentity: _discoveryIdentity,
+          discoverySessionId: _discoverySessionId,
+          candidateId: 'candidate-${_nextCandidateToken++}',
+        ),
+      );
+    }
     state = state.copyWith(
       candidates: sorted,
       pendingSingleCandidate: sorted.length == 1 ? sorted.single : null,
     );
-    if (sorted.length > 1) {
-      _presentCandidateSelection(sorted);
+    _applyDiscoveryDecision(sorted, lease, discoverySessionId);
+  }
+
+  void _applyDiscoveryDecision(
+    List<BleDeviceCandidate> candidates,
+    SessionLease lease,
+    int discoverySessionId,
+  ) {
+    final decision = ref
+        .read(deviceConnectionPolicyProvider)
+        .evaluateDiscovery(
+          DeviceDiscoveryPolicyInput(
+            discoverySessionId: discoverySessionId,
+            candidates: _publicCandidates(candidates),
+            scanEnded: false,
+          ),
+        );
+    switch (decision) {
+      case KeepDiscovering():
+        _cancelAutoConnect();
+      case ScheduleAutoConnect(:final candidate, :final delay):
+        final scheduled = _scheduledAutoConnectCandidate;
+        if (identical(scheduled, candidate.ref) &&
+            _singleCandidateTimer != null) {
+          return;
+        }
+        _cancelAutoConnect();
+        _scheduledAutoConnectCandidate = candidate.ref;
+        _singleCandidateTimer = Timer(
+          delay,
+          () => _runAutoConnect(lease, discoverySessionId, candidate.ref),
+        );
+      case RequireCandidateSelection():
+        _presentCandidateSelection(candidates);
+      case ConnectCandidateNow():
+      case CompleteDiscovery():
+    }
+  }
+
+  void _onDiscoveryCompleted(SessionLease lease, int discoverySessionId) {
+    if (!lease.isCurrent || discoverySessionId != _discoverySessionId) return;
+    final decision = ref
+        .read(deviceConnectionPolicyProvider)
+        .evaluateDiscovery(
+          DeviceDiscoveryPolicyInput(
+            discoverySessionId: discoverySessionId,
+            candidates: _publicCandidates(state.candidates),
+            scanEnded: true,
+          ),
+        );
+    switch (decision) {
+      case CompleteDiscovery(:final reason):
+        _cancelAutoConnect();
+        _invalidateCandidateRefs();
+        state = DeviceConnectionOrchestratorState(discoveryCompletion: reason);
+      case ConnectCandidateNow(:final candidate):
+        final raw = state.candidates
+            .where(
+              (item) =>
+                  identical(_refsByPlatformId[item.device.id], candidate.ref),
+            )
+            .firstOrNull;
+        if (raw != null) unawaited(_connectCandidate(raw));
+      case RequireCandidateSelection():
+        _presentCandidateSelection(state.candidates);
+      case KeepDiscovering() || ScheduleAutoConnect():
+        _handleScanFailure(lease, discoverySessionId);
+    }
+  }
+
+  void _runAutoConnect(
+    SessionLease lease,
+    int discoverySessionId,
+    DeviceDiscoveryCandidateRef candidateRef,
+  ) {
+    _singleCandidateTimer = null;
+    _scheduledAutoConnectCandidate = null;
+    if (!lease.isCurrent ||
+        discoverySessionId != _discoverySessionId ||
+        !state.isDiscovering) {
       return;
     }
-    if (sorted.isEmpty || _singleCandidateTimer != null) return;
-    _singleCandidateTimer = Timer(const Duration(seconds: 2), () {
-      _singleCandidateTimer = null;
-      if (!lease.isCurrent ||
-          !state.isDiscovering ||
-          state.candidates.length != 1) {
-        return;
-      }
-      unawaited(connect(state.candidates.single));
-    });
+    final decision = ref
+        .read(deviceConnectionPolicyProvider)
+        .evaluateDiscovery(
+          DeviceDiscoveryPolicyInput(
+            discoverySessionId: discoverySessionId,
+            candidates: _publicCandidates(state.candidates),
+            scanEnded: false,
+          ),
+        );
+    if (decision case ScheduleAutoConnect(
+      candidate: final candidate,
+    ) when identical(candidate.ref, candidateRef)) {
+      final rawCandidate = state.candidates
+          .where(
+            (item) =>
+                identical(_refsByPlatformId[item.device.id], candidateRef),
+          )
+          .firstOrNull;
+      if (rawCandidate != null) unawaited(_connectCandidate(rawCandidate));
+      return;
+    }
+    _applyDiscoveryDecision(state.candidates, lease, discoverySessionId);
+  }
+
+  void _handleScanFailure(SessionLease lease, int discoverySessionId) {
+    if (!lease.isCurrent || discoverySessionId != _discoverySessionId) return;
+    unawaited(_scanSubscription?.cancel());
+    _scanSubscription = null;
+    _cancelAutoConnect();
+    _invalidateCandidateRefs();
+    state = const DeviceConnectionOrchestratorState(
+      failure: DeviceConnectionOperationFailure.scanFailed,
+    );
   }
 
   void _presentCandidateSelection(List<BleDeviceCandidate> candidates) {
-    _singleCandidateTimer?.cancel();
-    _singleCandidateTimer = null;
-    _timeoutTimer?.cancel();
-    _timeoutTimer = null;
+    _cancelAutoConnect();
     unawaited(_scanSubscription?.cancel());
     _scanSubscription = null;
-    unawaited(
-      ref
-          .read(bleConnectionRegistryProvider)
-          .stopDiscovery(clearCandidates: false),
-    );
     state = state.copyWith(
       candidates: candidates,
       isDiscovering: false,
@@ -354,60 +844,160 @@ class DeviceConnectionOrchestrator
   }
 
   Future<void> _stopForSessionTermination() async {
-    state = const DeviceConnectionOperationState();
-    await _stopDiscoveryInternal(clearCandidates: true, stopRegistry: true);
+    _connectionAttemptId += 1;
+    state = const DeviceConnectionOrchestratorState();
+    _invalidateCandidateRefs();
+    await _stopDiscoveryInternal(clearCandidates: true);
   }
 
-  Future<void> _stopDiscoveryInternal({
-    required bool clearCandidates,
-    required bool stopRegistry,
-    bool preserveRegistryCandidates = false,
-  }) async {
+  Future<void> _stopDiscoveryInternal({required bool clearCandidates}) async {
     final subscription = _scanSubscription;
     _scanSubscription = null;
     await subscription?.cancel();
-    _singleCandidateTimer?.cancel();
-    _singleCandidateTimer = null;
-    _timeoutTimer?.cancel();
-    _timeoutTimer = null;
-    if (stopRegistry) {
-      await ref
-          .read(bleConnectionRegistryProvider)
-          .stopDiscovery(clearCandidates: !preserveRegistryCandidates);
-    }
+    _cancelAutoConnect();
+    _legacyTimeoutTimer?.cancel();
+    _legacyTimeoutTimer = null;
     state = state.copyWith(
       isDiscovering: false,
       candidates: clearCandidates ? const [] : state.candidates,
       pendingSingleCandidate: null,
     );
+    if (clearCandidates) _invalidateCandidateRefs();
   }
 
-  Future<void> _recordConnection(DeviceConnectionViewState device) async {
-    if (device.product != null) {
+  DeviceConnectionOperationState operationSnapshot(
+    DeviceConnectionOrchestratorState internal,
+  ) {
+    if (internal.failure case final failure?) {
+      return DeviceConnectionFailed(failure);
+    }
+    if (internal.completedLogicalDeviceId case final logicalDeviceId?) {
+      return DeviceConnectionCompleted(logicalDeviceId);
+    }
+    if (internal.discoveryCompletion case final completion?) {
+      return DeviceDiscoveryCompleted(completion);
+    }
+    final candidates = _publicCandidates(internal.candidates);
+    if (internal.isConnecting) {
+      final displayName = internal.connectingDisplayName;
+      return displayName == null
+          ? const DeviceConnectionFailed(
+              DeviceConnectionOperationFailure.connectionFailed,
+            )
+          : DeviceConnecting(DeviceConnectionAttempt(displayName: displayName));
+    }
+    if (internal.awaitingCandidateSelection) {
+      return DeviceCandidateSelectionRequired(candidates);
+    }
+    if (internal.isDiscovering) return DeviceDiscovering(candidates);
+    return const DeviceConnectionIdle();
+  }
+
+  void _beginDiscoverySession() {
+    _discoverySessionId += 1;
+    _discoveryIdentity = Object();
+    _nextCandidateToken = 0;
+    _refsByPlatformId.clear();
+  }
+
+  void _invalidateCandidateRefs() => _refsByPlatformId.clear();
+
+  List<DeviceDiscoveryCandidate> _publicCandidates(
+    List<BleDeviceCandidate> candidates,
+  ) => List<DeviceDiscoveryCandidate>.unmodifiable(
+    candidates.map(
+      (candidate) => DeviceDiscoveryCandidate(
+        ref: _refsByPlatformId[candidate.device.id]!,
+        displayName: candidate.device.name,
+        rssi: candidate.device.rssi,
+      ),
+    ),
+  );
+
+  void _cancelAutoConnect() {
+    _singleCandidateTimer?.cancel();
+    _singleCandidateTimer = null;
+    _scheduledAutoConnectCandidate = null;
+  }
+
+  Future<void> _persistConfirmedBinding(
+    DeviceConnectionViewState device,
+    int capabilityVersion,
+  ) async {
+    try {
+      await ref
+          .read(deviceBindingRepositoryProvider)
+          .saveResolved(
+            DeviceBinding(
+              deviceId: device.platformDeviceId,
+              logicalDeviceId: device.logicalDeviceId,
+              platformDeviceId: device.platformDeviceId,
+              serialNumber: device.serialNumber?.trim().isNotEmpty == true
+                  ? device.serialNumber!.trim()
+                  : null,
+              profileId: device.profileId,
+              capabilityVersion: capabilityVersion,
+              deviceName: device.displayName,
+              boundAt: DateTime.now(),
+              identityStatus: DeviceBindingIdentityStatus.resolved,
+            ),
+          );
+      ref.invalidate(activeDeviceBindingsProvider);
+      ref.invalidate(
+        deviceBindingByLogicalDeviceProvider(device.logicalDeviceId),
+      );
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        'DeviceConnectionCoordinator: failed to persist confirmed binding',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> _recordConfirmedConnection(
+    DeviceConnectionViewState device,
+    OmaoProductId product,
+  ) async {
+    try {
       await ref
           .read(deviceProductHistoryRepositoryProvider)
           .recordProductConnected(
-            product: device.product!,
+            product: product,
             connectedAt: DateTime.now(),
             deviceId: device.platformDeviceId,
             deviceName: device.displayName,
           );
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        'DeviceConnectionCoordinator: failed to record product history',
+        error: error,
+        stackTrace: stackTrace,
+      );
     }
-    final deviceSn =
-        device.serialNumber?.trim().isNotEmpty == true
-            ? device.serialNumber!.trim()
-            : device.platformDeviceId.trim();
-    if (deviceSn.isNotEmpty) {
+
+    final deviceSn = device.serialNumber?.trim().isNotEmpty == true
+        ? device.serialNumber!.trim()
+        : device.platformDeviceId.trim();
+    if (deviceSn.isEmpty) return;
+    try {
       await ref
           .read(deviceHistoryRepositoryProvider)
           .recordConnection(
             deviceSn: deviceSn,
             logicalDeviceId: device.logicalDeviceId,
             platformDeviceId: device.platformDeviceId,
-            deviceModel:
-                device.displayName.isNotEmpty ? device.displayName : null,
+            deviceModel: device.displayName.isNotEmpty
+                ? device.displayName
+                : null,
           );
       ref.invalidate(hasEverConnectedDeviceProvider);
+    } catch (error, stackTrace) {
+      AppLogger().error(
+        'DeviceConnectionCoordinator: failed to record device history',
+        error: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 }
@@ -420,8 +1010,8 @@ DeviceConnectionOperationFailure _mapConnectionFailure(
   BleConnectionFailureReason.incompatibleDevice ||
   BleConnectionFailureReason.identityVerificationFailed ||
   BleConnectionFailureReason.identityResolutionFailed ||
-  BleConnectionFailureReason
-      .ambiguousProfile => DeviceConnectionOperationFailure.identityUnconfirmed,
+  BleConnectionFailureReason.ambiguousProfile =>
+    DeviceConnectionOperationFailure.identityUnconfirmed,
   BleConnectionFailureReason.profileConnectionLimitReached =>
     DeviceConnectionOperationFailure.productConnectionLimitReached,
   _ => DeviceConnectionOperationFailure.connectionFailed,

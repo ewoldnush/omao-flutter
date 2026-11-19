@@ -68,13 +68,21 @@ void main() {
     expect(coordinator, isNotNull);
   });
 
-  test('controller.config.mio-sync.rejects-unscoped-backend', () async {
+  test('controller.config.mio-sync.requests-scoped-vibration-only', () async {
     final mioRepository = ControllerRepositoryImpl(
       database.controllerDaoFor(ConfigurationScope.omaoMio),
       database.db.userDao,
       configurationScope: ConfigurationScope.omaoMio,
     );
-    final api = _RecordingConfigApiClient();
+    await mioRepository.initializeOfficialCatalog();
+    final api = _RecordingConfigApiClient(
+      getResponses: {
+        ApiEndpoints.queryVibration: _response(
+          'mio vibration',
+          scope: ConfigurationScope.omaoMio,
+        ),
+      },
+    );
     final coordinator = WaveformConfigSyncCoordinator(
       repository: mioRepository,
       apiClient: api,
@@ -84,13 +92,74 @@ void main() {
     );
 
     await coordinator.startForActiveSession();
-    await coordinator.retryPendingLocalUploads();
-    await coordinator.flushPendingLocalUpload(WaveformChannel.vibration);
-    final reset = await coordinator.restoreFactoryDefaultsAndFetchRemote();
+    expect(api.getPaths, [ApiEndpoints.queryVibration]);
+    expect(api.getQueries, [
+      {'scope': ConfigurationScope.omaoMio.storageCode},
+    ]);
+  });
 
-    expect(api.getPaths, isEmpty);
-    expect(api.postPaths, isEmpty);
-    expect(reset, WaveformConfigFactoryResetResult.officialDefaultsRetained);
+  test(
+    'controller.config.mio-sync.rejects-unscoped-or-cross-scope-response',
+    () async {
+      final mioRepository = ControllerRepositoryImpl(
+        database.controllerDaoFor(ConfigurationScope.omaoMio),
+        database.db.userDao,
+        configurationScope: ConfigurationScope.omaoMio,
+      );
+      await mioRepository.initializeOfficialCatalog();
+      final api = _RecordingConfigApiClient(
+        getResponses: {
+          // Missing scope remains legacy OMAO One data.
+          ApiEndpoints.queryVibration: _response('legacy one vibration'),
+        },
+      );
+      final coordinator = WaveformConfigSyncCoordinator(
+        repository: mioRepository,
+        apiClient: api,
+        lifecycle: lifecycle,
+        editingSession: editingSession,
+        configurationScope: ConfigurationScope.omaoMio,
+      );
+
+      await coordinator.startForActiveSession();
+
+      expect(api.getPaths, [ApiEndpoints.queryVibration]);
+      expect(
+        await mioRepository.getPendingRemoteChannelConfig(
+          WaveformChannel.vibration,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test('controller.config.mio-sync.uploads-scoped-payload', () async {
+    final mioRepository = ControllerRepositoryImpl(
+      database.controllerDaoFor(ConfigurationScope.omaoMio),
+      database.db.userDao,
+      configurationScope: ConfigurationScope.omaoMio,
+    );
+    await mioRepository.initializeOfficialCatalog();
+    final api = _RecordingConfigApiClient();
+    final coordinator = WaveformConfigSyncCoordinator(
+      repository: mioRepository,
+      apiClient: api,
+      lifecycle: lifecycle,
+      editingSession: editingSession,
+      configurationScope: ConfigurationScope.omaoMio,
+    );
+
+    final result = await coordinator.keepLatestLocal([
+      WaveformChannel.vibration,
+    ]);
+
+    expect(result.failed, isEmpty);
+    expect(api.postPaths, [ApiEndpoints.saveVibration]);
+    expect(api.postBodies.single, isA<Map<String, dynamic>>());
+    expect(
+      (api.postBodies.single as Map<String, dynamic>)['scope'],
+      ConfigurationScope.omaoMio.storageCode,
+    );
   });
 
   test('controller.config.startup.fetches-channels-before-comparing', () async {
@@ -1319,9 +1388,10 @@ void main() {
   );
 }
 
-Map<String, dynamic> _response(String name) => {
+Map<String, dynamic> _response(String name, {ConfigurationScope? scope}) => {
   'code': 200,
   'data': {
+    if (scope != null) 'scope': scope.storageCode,
     'optionalWaveformsData': [
       {
         'waveformName': name,
@@ -1421,6 +1491,7 @@ class _RecordingConfigApiClient extends ApiClient {
   final bool failPosts;
   final Map<String, Map<String, dynamic>> getResponses;
   final getPaths = <String>[];
+  final getQueries = <Map<String, dynamic>?>[];
   final postPaths = <String>[];
   final postBodies = <Object?>[];
   final _getCompleters = <String, Completer<Map<String, dynamic>>>{};
@@ -1432,6 +1503,7 @@ class _RecordingConfigApiClient extends ApiClient {
     Options? options,
   }) {
     getPaths.add(path);
+    getQueries.add(queryParameters);
     if (failGets || failGetPaths.contains(path)) {
       return Future.error(StateError('network unavailable'));
     }

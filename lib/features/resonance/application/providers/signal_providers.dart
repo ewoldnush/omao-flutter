@@ -9,7 +9,6 @@ import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/storage/file_manager.dart';
-import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/control/device_output_participant_registry.dart';
 import '../../../device/application/control/device_control_providers.dart'
     show
@@ -20,6 +19,8 @@ import '../../../device/application/control/device_feature_signal_output.dart';
 import '../../../device/application/control/device_output_mode.dart';
 import '../../../device/application/control/device_signal_control_registry.dart';
 import '../../../device/application/control/device_signal_output_port.dart';
+import '../../../device/application/control/device_target_provider.dart';
+import '../control/resonance_device_target.dart';
 import '../../domain/models/signal_timeline.dart';
 import '../services/signal_sync_service.dart';
 import 'audio_analysis_providers.dart';
@@ -204,13 +205,14 @@ class _ResonanceOutputParticipant implements DeviceOutputParticipant {
 
   @override
   void clearIntent() {
-    if (_output.isActiveFor(_context.target)) _service.stop();
+    // Device invokes this after revocation. The shared audio service stops in
+    // [onOutputRevoked] only once no authorized target remains.
   }
 
   @override
   void dispose() {
-    if (_output.isActiveFor(_context.target)) _service.stop();
     _output.detach(_context.target);
+    if (!_output.hasActiveTargets) _service.stop();
   }
 
   @override
@@ -218,8 +220,8 @@ class _ResonanceOutputParticipant implements DeviceOutputParticipant {
 
   @override
   void onOutputRevoked() {
-    if (_output.isActiveFor(_context.target)) _service.stop();
     _output.deactivateTarget(_context.target);
+    if (!_output.hasActiveTargets) _service.stop();
   }
 
   @override
@@ -233,16 +235,16 @@ class _ResonanceOutputRouter implements DeviceFeatureSignalOutput {
 
   var _active = true;
   final Map<String, DeviceOutputParticipantContext> _contexts = {};
-  DeviceOutputParticipantContext? _activeContext;
+  final Map<String, DeviceOutputParticipantContext> _activeContexts = {};
 
   @override
   DeviceOutputProducerId get producer =>
-      _activeContext?.output.producer ??
+      _activeContexts.values.firstOrNull?.output.producer ??
       (throw StateError('No Device participant has granted Resonance output.'));
 
   @override
   DeviceSignalControlTarget get target {
-    final context = _activeContext;
+    final context = _activeContexts.values.firstOrNull;
     if (context == null) {
       throw StateError('No Device participant has granted Resonance output.');
     }
@@ -260,26 +262,26 @@ class _ResonanceOutputRouter implements DeviceFeatureSignalOutput {
   /// not resolve a target from UI selection or look up a Device control domain.
   void activate(DeviceOutputParticipantContext context) {
     if (!_active || _contexts[context.target.key] != context) return;
-    _activeContext = context;
+    _activeContexts[context.target.key] = context;
   }
 
   void deactivateTarget(DeviceSignalControlTarget target) {
-    if (_activeContext?.target.key == target.key) {
-      _activeContext = null;
-    }
+    _activeContexts.remove(target.key);
   }
 
+  bool get hasActiveTargets => _activeContexts.isNotEmpty;
+
   bool isActiveFor(DeviceSignalControlTarget target) =>
-      _activeContext?.target.key == target.key;
+      _activeContexts.containsKey(target.key);
 
   void detach(DeviceSignalControlTarget target) {
     _contexts.remove(target.key);
     deactivateTarget(target);
   }
 
-  DeviceFeatureSignalOutput? get _output {
-    if (!_active) return null;
-    return _activeContext?.output;
+  Iterable<DeviceFeatureSignalOutput> get _outputs {
+    if (!_active) return const <DeviceFeatureSignalOutput>[];
+    return _activeContexts.values.map((context) => context.output);
   }
 
   @override
@@ -291,13 +293,20 @@ class _ResonanceOutputRouter implements DeviceFeatureSignalOutput {
       _submit(DeviceSignalFrame(levels: const {}));
 
   Future<DeviceOutputSubmissionResult> _submit(DeviceSignalFrame frame) async {
-    final output = _output;
-    if (output == null) {
+    final outputs = _outputs.toList(growable: false);
+    if (outputs.isEmpty) {
       return DeviceOutputSubmissionResult.rejected(
         DeviceOutputSubmissionStatus.notAuthorized,
       );
     }
-    return output.submit(frame);
+    final results = await Future.wait(
+      outputs.map((output) => output.submit(frame)),
+    );
+    return results.any(
+          (result) => result.status == DeviceOutputSubmissionStatus.accepted,
+        )
+        ? const DeviceOutputSubmissionResult.accepted()
+        : results.first;
   }
 }
 
@@ -310,8 +319,12 @@ class ResonanceIntensityNotifier extends _$ResonanceIntensityNotifier {
       state = intent;
       _applyToSyncService();
     });
-    ref.listen<DeviceCurrentTarget>(deviceCurrentTargetProvider, (prev, next) {
-      if (!next.isAvailable && (state.swing != 0 || state.vibration != 0)) {
+    ref.listen<DeviceTargetAvailability>(resonanceDeviceTargetProvider, (
+      prev,
+      next,
+    ) {
+      if (next is! DeviceTargetAvailable &&
+          (state.swing != 0 || state.vibration != 0)) {
         state = (swing: 0, vibration: 0);
       }
     });

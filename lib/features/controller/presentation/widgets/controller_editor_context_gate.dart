@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../device/application/connection/device_context_provider.dart';
+import '../../../device/domain/models/device_context.dart';
 import '../models/controller_editor_route_context.dart';
 
 /// Revalidates route identity instead of trusting an old capability snapshot.
@@ -25,14 +26,17 @@ class ControllerEditorContextGate extends ConsumerWidget {
                 body: Center(child: CircularProgressIndicator()),
               ),
           error: (_, __) => const _EditorUnavailable(),
-          data: (device) {
-            if (device.configurationScope != routeContext.scope.storageCode ||
-                device.capability?.supportsChannel(routeContext.channel) !=
-                    true) {
-              return const _EditorUnavailable();
-            }
-            return child;
-          },
+          data:
+              (device) => switch (device) {
+                DeviceContextAvailable() =>
+                  device.configurationScope == routeContext.scope &&
+                          device.capability.supportsChannel(
+                            routeContext.channel,
+                          )
+                      ? child
+                      : const _EditorUnavailable(),
+                DeviceContextUnavailable() => const _EditorUnavailable(),
+              },
         );
   }
 }

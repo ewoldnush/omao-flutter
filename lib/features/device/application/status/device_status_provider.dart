@@ -1,66 +1,86 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../domain/models/device_connection_state.dart';
 import '../../domain/models/device_status.dart';
-import '../connection/device_connection_store.dart';
+import '../connection/device_runtime_catalog.dart';
+import '../connection/device_runtime_store.dart';
+import '../facts/device_profile_fact_catalog.dart';
+import '../facts/device_telemetry_fact_mapper.dart';
+import 'device_telemetry_store.dart';
+
+/// Stateless projection from exact-session runtime and telemetry facts.
+class DeviceStatusResolver {
+  const DeviceStatusResolver();
+
+  DeviceStatusSnapshot resolve({
+    required DeviceRuntimeSnapshot? runtime,
+    required DeviceProfileTelemetrySupport? telemetrySupport,
+    required DeviceTelemetryFacts? telemetry,
+  }) {
+    if (runtime == null) {
+      return _unavailable(DeviceStatusUnavailableReason.deviceMissing);
+    }
+    if (runtime.connectionState != DeviceConnectionState.ready) {
+      return _unavailable(DeviceStatusUnavailableReason.connectionNotReady);
+    }
+    // A ready runtime entry is created only from confirmed profile facts.
+    if (telemetrySupport == null) {
+      return _unavailable(DeviceStatusUnavailableReason.deviceMissing);
+    }
+    return DeviceStatusSnapshot(
+      batteryLevel: _resolveField(
+        supported: telemetrySupport.batteryLevel,
+        observation: telemetry?.batteryLevel,
+      ),
+      remainingTime: _resolveField(
+        supported: telemetrySupport.remainingTime,
+        observation: telemetry?.remainingTimeMinutes,
+      ),
+    );
+  }
+
+  DeviceStatusSnapshot _unavailable(DeviceStatusUnavailableReason reason) =>
+      DeviceStatusSnapshot(
+        batteryLevel: DeviceStatusUnavailable<int>(reason),
+        remainingTime: DeviceStatusUnavailable<int>(reason),
+      );
+
+  DeviceStatusValue<int> _resolveField({
+    required bool supported,
+    required DeviceTelemetryObservation<int>? observation,
+  }) {
+    if (!supported) return const DeviceStatusUnsupported<int>();
+    return switch (observation) {
+      null => const DeviceStatusNotObserved<int>(),
+      DeviceTelemetryAvailable(:final value) => DeviceStatusAvailable(value),
+      DeviceTelemetryReadFailed(:final failure) => DeviceStatusReadFailed(
+        failure.kind,
+      ),
+    };
+  }
+}
+
+const _deviceStatusResolver = DeviceStatusResolver();
 
 /// The independent Device status-read entry point for one logical device.
 final deviceStatusProvider = Provider.family<DeviceStatusSnapshot, String>((
   ref,
   logicalDeviceId,
 ) {
-  final device = ref.watch(
-    deviceConnectionStoreProvider.select(
-      (state) => state.deviceOf(logicalDeviceId),
-    ),
+  final runtimeState = ref.watch(deviceRuntimeStoreProvider);
+  final runtime = runtimeState.devicesByLogicalDeviceId[logicalDeviceId];
+  final telemetry =
+      runtime == null
+          ? null
+          : ref.watch(
+            deviceTelemetryStoreProvider.select(
+              (state) =>
+                  state.factsOf(logicalDeviceId, runtime.connectionSessionId),
+            ),
+          );
+  return _deviceStatusResolver.resolve(
+    runtime: runtime,
+    telemetrySupport: runtimeState.telemetrySupportOf(logicalDeviceId),
+    telemetry: telemetry,
   );
-  return resolveDeviceStatus(device);
 });
-
-DeviceStatusSnapshot resolveDeviceStatus(DeviceConnectionViewState? device) {
-  DeviceStatusValue<Object> unavailable(
-    DeviceStatusAvailability availability, {
-    String? failureReason,
-  }) => DeviceStatusValue<Object>.unavailable(
-    availability,
-    failureReason: failureReason,
-  );
-
-  if (device == null) {
-    return DeviceStatusSnapshot(<DeviceStatusKey, DeviceStatusValue<Object>>{
-      DeviceStatusKey.remainingTime: unavailable(
-        DeviceStatusAvailability.deviceMissing,
-      ),
-    });
-  }
-  if (device.connectionState != BleConnectionState.ready) {
-    return DeviceStatusSnapshot(<DeviceStatusKey, DeviceStatusValue<Object>>{
-      DeviceStatusKey.remainingTime: unavailable(
-        DeviceStatusAvailability.connectionNotReady,
-      ),
-    });
-  }
-  if (!device.supportsRemainingTime) {
-    return DeviceStatusSnapshot(<DeviceStatusKey, DeviceStatusValue<Object>>{
-      DeviceStatusKey.remainingTime: unavailable(
-        DeviceStatusAvailability.unsupported,
-      ),
-    });
-  }
-  final failure = device.remainingTimeFailure;
-  final int? minutes = device.remainingTimeMinutes;
-  final DeviceStatusValue<Object> remainingTime;
-  if (failure != null) {
-    remainingTime = unavailable(
-      DeviceStatusAvailability.readFailed,
-      failureReason: failure,
-    );
-  } else if (minutes != null) {
-    remainingTime = DeviceStatusValue<Object>.available(minutes);
-  } else {
-    remainingTime = unavailable(DeviceStatusAvailability.pending);
-  }
-  return DeviceStatusSnapshot(<DeviceStatusKey, DeviceStatusValue<Object>>{
-    DeviceStatusKey.remainingTime: remainingTime,
-  });
-}

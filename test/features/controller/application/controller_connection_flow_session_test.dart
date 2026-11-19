@@ -325,7 +325,7 @@ void main() {
       expect(state.batteryLevel, 80);
       expect(state.connectionStatus, DeviceConnectionStatus.connected);
       expect(
-        container.read(activeSignalDeviceConnectionProvider)?.logicalDeviceId,
+        container.read(activeSignalDeviceTargetProvider).logicalDeviceId,
         'logical-two',
       );
       expect(registry.lifecycleOperations, isEmpty);
@@ -372,8 +372,8 @@ void main() {
       flow.selectCurrentDevice('logical-reconnecting');
 
       expect(
-        container.read(activeSignalDeviceConnectionProvider),
-        isNull,
+        container.read(activeSignalDeviceTargetProvider).isAvailable,
+        isFalse,
         reason: '用户已选择不可用设备时，控制输出不能静默改发给另一台设备。',
       );
       expect(registry.lifecycleOperations, isEmpty);
@@ -1355,6 +1355,7 @@ class _SnapshotRegistry extends BleConnectionRegistry {
   Future<void> requestDisconnect(
     String logicalDeviceId, {
     BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+    int? expectedConnectionSessionId,
   }) async {
     lifecycleOperations.add('disconnect:$logicalDeviceId');
   }

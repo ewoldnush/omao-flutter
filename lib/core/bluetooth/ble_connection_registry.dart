@@ -163,6 +163,10 @@ abstract interface class BleRegistryDeviceConnectionManager {
 typedef BleRegistryManagerFactory =
     BleRegistryDeviceConnectionManager Function();
 
+/// Schedules one Registry-owned discovery deadline.
+typedef BleDiscoveryDeadlineTimer =
+    Timer Function(Duration duration, void Function() callback);
+
 /// A Core-only fact about the exact Router target owned by one Registry Entry.
 ///
 /// It deliberately contains no business lease, producer, or UI state. Feature
@@ -256,9 +260,37 @@ class BleManagedConnection {
     deviceInfo: deviceInfo ?? this.deviceInfo,
     serialNumber: serialNumber ?? this.serialNumber,
     connectionRecord: connectionRecord ?? this.connectionRecord,
-    lastFailureReason:
-        clearFailureReason ? null : lastFailureReason ?? this.lastFailureReason,
+    lastFailureReason: clearFailureReason
+        ? null
+        : lastFailureReason ?? this.lastFailureReason,
   );
+}
+
+/// One fact emitted by a shared Registry discovery session.
+sealed class BleDiscoveryEvent {
+  const BleDiscoveryEvent();
+}
+
+class BleDiscoveryCandidates extends BleDiscoveryEvent {
+  const BleDiscoveryCandidates(this.candidates);
+
+  final List<BleDeviceCandidate> candidates;
+}
+
+enum BleDiscoveryCompletionReason { completed, timedOut }
+
+class BleDiscoveryCompleted extends BleDiscoveryEvent {
+  const BleDiscoveryCompleted(this.reason);
+
+  final BleDiscoveryCompletionReason reason;
+}
+
+enum BleDiscoveryFailure { startFailed, scanFailed }
+
+class BleDiscoveryFailed extends BleDiscoveryEvent {
+  const BleDiscoveryFailed(this.failure);
+
+  final BleDiscoveryFailure failure;
 }
 
 /// Core BLE multi-device facade.
@@ -274,12 +306,14 @@ class BleConnectionRegistry {
     BleDeviceOutputRouter? outputRouter,
     BleProfileConnectionPolicy? profileConnectionPolicy,
     String? Function(String profileId)? connectionGroupForProfile,
+    BleDiscoveryDeadlineTimer? discoveryDeadlineTimer,
   }) : _discoveryService = discoveryService,
        _managerFactory = managerFactory,
        _identityResolver = identityResolver,
        _outputRouter = outputRouter ?? BleDeviceOutputRouter(),
        _ownsOutputRouter = outputRouter == null,
        _connectionGroupForProfile = connectionGroupForProfile,
+       _discoveryDeadlineTimer = discoveryDeadlineTimer ?? Timer.new,
        _profileConnectionPolicy =
            profileConnectionPolicy ?? FixedBleProfileConnectionPolicy();
 
@@ -290,9 +324,12 @@ class BleConnectionRegistry {
   final bool _ownsOutputRouter;
   final BleProfileConnectionPolicy _profileConnectionPolicy;
   final String? Function(String profileId)? _connectionGroupForProfile;
+  final BleDiscoveryDeadlineTimer _discoveryDeadlineTimer;
 
   final Map<String, BleDiscoveredDevice> _discoveredDevices =
       <String, BleDiscoveredDevice>{};
+  final Expando<BleDiscoveredDevice> _issuedCandidates =
+      Expando<BleDiscoveredDevice>('registry candidate');
   final Map<String, _PendingConnection> _pending =
       <String, _PendingConnection>{};
   final Map<String, _PendingPlatformConnection> _pendingByPlatformDeviceId =
@@ -302,34 +339,87 @@ class BleConnectionRegistry {
       <String, List<_ProfileSlot>>{};
   final _connectionsController =
       StreamController<List<BleManagedConnection>>.broadcast();
-  final _discoveryController =
-      StreamController<List<BleDeviceCandidate>>.broadcast();
+  StreamController<BleDiscoveryEvent>? _discoveryController;
   final _outputTargetLifecycleController =
       StreamController<BleOutputTargetLifecycleEvent>.broadcast();
 
   StreamSubscription<List<BleDiscoveredDevice>>? _discoverySub;
   BleScanRequest? _activeScanRequest;
   Completer<void>? _discoveryDone;
+  Timer? _discoveryDeadline;
+  bool _discoveryTerminal = false;
+  int _nextDiscoverySessionId = 0;
+  int? _activeDiscoverySessionId;
   int _discoveryListeners = 0;
   int _recoveryDiscoveryClaims = 0;
   int _nextOperationId = 0;
   bool _disposed = false;
 
-  /// Shares one discovery task among all listeners using an equivalent request.
-  Stream<List<BleDeviceCandidate>> discoverDevices(
-    BleScanRequest request,
-  ) async* {
+  /// Joins the current shared discovery session or starts one for [request].
+  ///
+  /// Every session emits at most one typed terminal event before its stream
+  /// closes. Cancelling a caller's subscription is not a terminal fact.
+  Stream<BleDiscoveryEvent> discoverDevices(BleScanRequest request) {
     _ensureNotDisposed();
-    await _acquireDiscovery(
-      request,
-      allowActiveRequestReuse: _recoveryDiscoveryClaims > 0,
-    );
-    try {
-      yield _candidateSnapshot();
-      yield* _discoveryController.stream;
-    } finally {
+    late final StreamController<BleDiscoveryEvent> client;
+    StreamSubscription<BleDiscoveryEvent>? sessionSubscription;
+    var joined = false;
+    var released = false;
+    var cancelled = false;
+    var sessionEnded = false;
+
+    Future<void> release() async {
+      if (!joined || released) return;
+      released = true;
       await _releaseDiscovery();
     }
+
+    Future<void> start() async {
+      try {
+        await _acquireDiscovery(
+          request,
+          allowActiveRequestReuse: _recoveryDiscoveryClaims > 0,
+          onSessionAvailable: (session) {
+            joined = true;
+            sessionSubscription = session.stream.listen(
+              client.add,
+              onDone: () {
+                sessionEnded = true;
+                unawaited(client.close());
+              },
+            );
+          },
+          onSnapshot: () =>
+              client.add(BleDiscoveryCandidates(_candidateSnapshot())),
+        );
+        if (cancelled || sessionEnded) {
+          await sessionSubscription?.cancel();
+          await release();
+          return;
+        }
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          'BleConnectionRegistry: failed to start discovery',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        await release();
+        if (!joined && !cancelled && !client.isClosed) {
+          client.add(const BleDiscoveryFailed(BleDiscoveryFailure.startFailed));
+          await client.close();
+        }
+      }
+    }
+
+    client = StreamController<BleDiscoveryEvent>(
+      onListen: () => unawaited(start()),
+      onCancel: () async {
+        cancelled = true;
+        await sessionSubscription?.cancel();
+        await release();
+      },
+    );
+    return client.stream;
   }
 
   /// Stops discovery. A selected candidate can be retained briefly while its
@@ -352,7 +442,7 @@ class BleConnectionRegistry {
     BleConnectionRequest request,
   ) {
     _ensureNotDisposed();
-    final discovered = _discoveredDevices[candidate.device.id];
+    final discovered = _issuedCandidates[candidate];
     if (discovered == null) {
       return Future<BleConnectionResult>.value(
         BleConnectionFailed(
@@ -416,10 +506,9 @@ class BleConnectionRegistry {
       );
     }
     final operationId = 'pending-${++_nextOperationId}';
-    final uniqueProfile =
-        discovered.candidateProfiles.length == 1
-            ? discovered.candidateProfiles.single
-            : null;
+    final uniqueProfile = discovered.candidateProfiles.length == 1
+        ? discovered.candidateProfiles.single
+        : null;
     if (uniqueProfile != null &&
         !_reserveProfile(uniqueProfile.id, operationId)) {
       return BleConnectionFailed(
@@ -585,16 +674,16 @@ class BleConnectionRegistry {
     BleDeviceSessionFailureReason.missingRequiredService ||
     BleDeviceSessionFailureReason.missingRequiredCharacteristic ||
     BleDeviceSessionFailureReason.missingRequiredAccess ||
-    BleDeviceSessionFailureReason
-        .incompatibleProfile => BleConnectionFailureReason.incompatibleDevice,
+    BleDeviceSessionFailureReason.incompatibleProfile =>
+      BleConnectionFailureReason.incompatibleDevice,
     BleDeviceSessionFailureReason.identityReadFailed ||
     BleDeviceSessionFailureReason.identityMismatch =>
       BleConnectionFailureReason.identityVerificationFailed,
     BleDeviceSessionFailureReason.ambiguousProfile =>
       BleConnectionFailureReason.ambiguousProfile,
     BleDeviceSessionFailureReason.linkFailed ||
-    BleDeviceSessionFailureReason
-        .linkLost => BleConnectionFailureReason.linkFailed,
+    BleDeviceSessionFailureReason.linkLost =>
+      BleConnectionFailureReason.linkFailed,
     BleDeviceSessionFailureReason.gattDiscoveryFailed =>
       BleConnectionFailureReason.gattDiscoveryFailed,
     BleDeviceSessionFailureReason.cancelled =>
@@ -712,9 +801,14 @@ class BleConnectionRegistry {
   Future<void> requestDisconnect(
     String logicalDeviceId, {
     BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
+    int? expectedConnectionSessionId,
   }) async {
     final entry = _entries[logicalDeviceId];
     if (entry == null) return;
+    if (expectedConnectionSessionId != null &&
+        entry.manager.connectionSessionId != expectedConnectionSessionId) {
+      return;
+    }
     // Keep a terminal-transition snapshot visible until the Manager closes
     // the physical link. Removing the entry first made Registry consumers
     // jump from ready to absent and left connection UIs without a reliable
@@ -725,17 +819,14 @@ class BleConnectionRegistry {
       reason: BleOutputTargetInvalidationReason.terminated,
     );
     _publishConnections();
-    try {
-      await entry.manager.requestDisconnect(reason: reason);
-    } finally {
-      if (identical(_entries[logicalDeviceId], entry)) {
-        _entries.remove(logicalDeviceId);
-        _releaseProfileSlot(entry.profileId, logicalDeviceId);
-        await entry.subscription?.cancel();
-        await entry.telemetrySubscription?.cancel();
-        await entry.manager.dispose();
-        _publishConnections();
-      }
+    await entry.manager.requestDisconnect(reason: reason);
+    if (identical(_entries[logicalDeviceId], entry)) {
+      _entries.remove(logicalDeviceId);
+      _releaseProfileSlot(entry.profileId, logicalDeviceId);
+      await entry.subscription?.cancel();
+      await entry.telemetrySubscription?.cancel();
+      await entry.manager.dispose();
+      _publishConnections();
     }
   }
 
@@ -761,7 +852,6 @@ class BleConnectionRegistry {
     await requestDisconnectAll(BleDisconnectReason.dispose);
     if (_ownsOutputRouter) await _outputRouter.dispose();
     await _connectionsController.close();
-    await _discoveryController.close();
     await _outputTargetLifecycleController.close();
   }
 
@@ -813,10 +903,9 @@ class BleConnectionRegistry {
         state == BleConnectionState.reconnecting) {
       await _invalidateEntryOutput(
         entry,
-        reason:
-            state == BleConnectionState.degraded
-                ? BleOutputTargetInvalidationReason.degraded
-                : BleOutputTargetInvalidationReason.disconnected,
+        reason: state == BleConnectionState.degraded
+            ? BleOutputTargetInvalidationReason.degraded
+            : BleOutputTargetInvalidationReason.disconnected,
       );
       _setProfileSlotState(
         entry.profileId,
@@ -880,10 +969,12 @@ class BleConnectionRegistry {
 
   bool _reserveProfile(String profileId, String operationId) {
     final group = _connectionGroupForProfile?.call(profileId);
-    if (group != null && _profileSlots.entries.any(
-      (entry) => _connectionGroupForProfile?.call(entry.key) == group &&
-          entry.value.any((slot) => slot.owner != operationId),
-    )) {
+    if (group != null &&
+        _profileSlots.entries.any(
+          (entry) =>
+              _connectionGroupForProfile?.call(entry.key) == group &&
+              entry.value.any((slot) => slot.owner != operationId),
+        )) {
       return false;
     }
     final slots = _profileSlots.putIfAbsent(profileId, () => <_ProfileSlot>[]);
@@ -952,6 +1043,9 @@ class BleConnectionRegistry {
   Future<void> _acquireDiscovery(
     BleScanRequest request, {
     bool allowActiveRequestReuse = false,
+    void Function(StreamController<BleDiscoveryEvent> session)?
+    onSessionAvailable,
+    void Function()? onSnapshot,
   }) async {
     final active = _activeScanRequest;
     if (active != null &&
@@ -960,33 +1054,85 @@ class BleConnectionRegistry {
       throw StateError('A different BLE discovery request is already active');
     }
     _discoveryListeners++;
-    if (_discoverySub != null) return;
+    if (_discoverySub != null) {
+      final controller = _discoveryController;
+      if (controller != null) {
+        onSessionAvailable?.call(controller);
+        onSnapshot?.call();
+      }
+      return;
+    }
+    final sessionId = ++_nextDiscoverySessionId;
+    final controller = StreamController<BleDiscoveryEvent>.broadcast();
     _activeScanRequest = request;
     _discoveryDone = Completer<void>();
+    _discoveryTerminal = false;
+    _activeDiscoverySessionId = sessionId;
+    _discoveryController = controller;
     _discoveredDevices.clear();
-    _discoverySub = _discoveryService
-        .discover(request)
-        .listen(
-          (devices) {
-            for (final device in devices) {
-              _discoveredDevices[device.device.id] = device;
-            }
-            if (!_discoveryController.isClosed) {
-              _discoveryController.add(_candidateSnapshot());
-            }
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            if (!_discoveryController.isClosed) {
-              _discoveryController.addError(error, stackTrace);
-            }
-            _completeDiscovery();
-          },
-          onDone: () {
-            _discoverySub = null;
-            _activeScanRequest = null;
-            _completeDiscovery();
-          },
+    try {
+      onSessionAvailable?.call(controller);
+      final source = _discoveryService.discover(request);
+      onSnapshot?.call();
+      _discoveryDeadline = _discoveryDeadlineTimer(request.timeout, () {
+        unawaited(
+          _finishDiscovery(
+            sessionId,
+            controller,
+            const BleDiscoveryCompleted(BleDiscoveryCompletionReason.timedOut),
+            stopSource: true,
+          ),
         );
+      });
+      final subscription = source.listen(
+        (devices) {
+          if (!_isCurrentDiscoverySession(sessionId, controller)) return;
+          for (final device in devices) {
+            _discoveredDevices[device.device.id] = device;
+          }
+          if (!controller.isClosed) {
+            controller.add(BleDiscoveryCandidates(_candidateSnapshot()));
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!_isCurrentDiscoverySession(sessionId, controller)) return;
+          AppLogger().error(
+            'BleConnectionRegistry: discovery stream failed',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          unawaited(
+            _finishDiscovery(
+              sessionId,
+              controller,
+              const BleDiscoveryFailed(BleDiscoveryFailure.scanFailed),
+              stopSource: true,
+            ),
+          );
+        },
+        onDone: () {
+          if (!_isCurrentDiscoverySession(sessionId, controller)) return;
+          unawaited(
+            _finishDiscovery(
+              sessionId,
+              controller,
+              const BleDiscoveryCompleted(
+                BleDiscoveryCompletionReason.completed,
+              ),
+              stopSource: false,
+            ),
+          );
+        },
+      );
+      if (_isCurrentDiscoverySession(sessionId, controller)) {
+        _discoverySub = subscription;
+      } else {
+        await subscription.cancel();
+      }
+    } catch (_) {
+      await _abortDiscoveryStart(sessionId, controller);
+      rethrow;
+    }
   }
 
   /// Uses the Registry-owned discovery task to locate one recovery candidate.
@@ -1005,15 +1151,18 @@ class BleConnectionRegistry {
       if (cached != null) return cached;
 
       final result = Completer<BleDiscoveredDevice?>();
-      late final StreamSubscription<List<BleDeviceCandidate>> subscription;
-      subscription = _discoveryController.stream.listen(
-        (_) {
+      final controller = _discoveryController;
+      if (controller == null) return null;
+      late final StreamSubscription<BleDiscoveryEvent> subscription;
+      subscription = controller.stream.listen(
+        (event) {
+          if (event is! BleDiscoveryCandidates) return;
           final candidate = matchingCandidate();
           if (candidate != null && !result.isCompleted) {
             result.complete(candidate);
           }
         },
-        onError: (_, __) {
+        onDone: () {
           if (!result.isCompleted) result.complete(null);
         },
       );
@@ -1034,31 +1183,105 @@ class BleConnectionRegistry {
     }
   }
 
-  void _completeDiscovery() {
-    final done = _discoveryDone;
+  void _completeDiscovery([Completer<void>? done]) {
+    done ??= _discoveryDone;
     if (done != null && !done.isCompleted) done.complete();
   }
 
   Future<void> _releaseDiscovery() async {
     if (_discoveryListeners > 0) _discoveryListeners--;
-    if (_discoveryListeners == 0 && !_disposed) {
+    if (_discoveryListeners == 0 &&
+        !_disposed &&
+        _activeDiscoverySessionId != null) {
       await _stopDiscovery(clearCandidates: false);
     }
   }
 
   Future<void> _stopDiscovery({required bool clearCandidates}) async {
     final subscription = _discoverySub;
+    final controller = _discoveryController;
+    final done = _discoveryDone;
     _discoverySub = null;
+    _discoveryController = null;
+    _activeDiscoverySessionId = null;
+    _discoveryDone = null;
     _activeScanRequest = null;
+    _discoveryTerminal = true;
+    _discoveryDeadline?.cancel();
+    _discoveryDeadline = null;
     if (subscription != null) await subscription.cancel();
     await _discoveryService.stop();
-    _completeDiscovery();
+    if (controller != null && !controller.isClosed) await controller.close();
+    _completeDiscovery(done);
     if (clearCandidates) _discoveredDevices.clear();
+  }
+
+  Future<void> _finishDiscovery(
+    int sessionId,
+    StreamController<BleDiscoveryEvent> controller,
+    BleDiscoveryEvent terminal, {
+    required bool stopSource,
+  }) async {
+    if (!_isCurrentDiscoverySession(sessionId, controller) ||
+        _discoveryTerminal) {
+      return;
+    }
+    _discoveryTerminal = true;
+    _discoveryDeadline?.cancel();
+    _discoveryDeadline = null;
+    final subscription = _discoverySub;
+    final done = _discoveryDone;
+    _discoverySub = null;
+    _discoveryController = null;
+    _activeDiscoverySessionId = null;
+    _discoveryDone = null;
+    _activeScanRequest = null;
+    if (stopSource) {
+      await subscription?.cancel();
+      await _discoveryService.stop();
+    }
+    if (!controller.isClosed) {
+      controller.add(terminal);
+      await controller.close();
+    }
+    _completeDiscovery(done);
+  }
+
+  bool _isCurrentDiscoverySession(
+    int sessionId,
+    StreamController<BleDiscoveryEvent> controller,
+  ) =>
+      _activeDiscoverySessionId == sessionId &&
+      identical(_discoveryController, controller);
+
+  Future<void> _abortDiscoveryStart(
+    int sessionId,
+    StreamController<BleDiscoveryEvent> controller,
+  ) async {
+    if (!_isCurrentDiscoverySession(sessionId, controller)) return;
+    _discoveryTerminal = true;
+    _discoveryDeadline?.cancel();
+    _discoveryDeadline = null;
+    final done = _discoveryDone;
+    _discoverySub = null;
+    _discoveryController = null;
+    _activeDiscoverySessionId = null;
+    _discoveryDone = null;
+    _activeScanRequest = null;
+    if (!controller.isClosed) {
+      controller.add(const BleDiscoveryFailed(BleDiscoveryFailure.startFailed));
+      await controller.close();
+    }
+    _completeDiscovery(done);
   }
 
   List<BleDeviceCandidate> _candidateSnapshot() =>
       List<BleDeviceCandidate>.unmodifiable(
-        _discoveredDevices.values.map((device) => device.candidate),
+        _discoveredDevices.values.map((device) {
+          final candidate = device.candidate;
+          _issuedCandidates[candidate] = device;
+          return candidate;
+        }),
       );
 
   List<BleManagedConnection> _connectionSnapshot() =>

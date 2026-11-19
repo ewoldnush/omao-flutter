@@ -107,12 +107,16 @@ class ControllerPresetOutputParticipant implements DeviceOutputParticipant {
 class ControllerPresetOutputRegistration {
   ControllerPresetOutputRegistration({
     required DeviceOutputParticipantRegistry registry,
-    required WaveformPlayerService player,
+    required WaveformPlayerService Function(
+      DeviceOutputParticipantContext context,
+    )
+    createPlayer,
   }) : _registry = registry,
-       _player = player;
+       _createPlayer = createPlayer;
 
   final DeviceOutputParticipantRegistry _registry;
-  final WaveformPlayerService _player;
+  final WaveformPlayerService Function(DeviceOutputParticipantContext context)
+  _createPlayer;
   var _registered = false;
 
   void register() {
@@ -123,7 +127,9 @@ class ControllerPresetOutputRegistration {
           (context) => ControllerPresetOutputParticipant(
             target: context.target,
             output: context.output,
-            player: _player,
+            // A player is target/session-local. Sharing a scheduler here made
+            // the later grant rebind and stop the earlier device.
+            player: _createPlayer(context),
           ),
     );
     _registered = true;

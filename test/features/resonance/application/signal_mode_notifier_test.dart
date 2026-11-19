@@ -15,6 +15,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/media_path_resolver.dart';
@@ -32,11 +33,14 @@ import 'package:omao_app/features/resonance/application/providers/resonance_prov
 import 'package:omao_app/features/resonance/application/providers/signal_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_providers.dart';
 import 'package:omao_app/features/device/application/control/device_control_domain.dart';
+import 'package:omao_app/features/device/application/control/device_output_participant_registry.dart';
 import 'package:omao_app/features/resonance/application/control/resonance_device_control.dart';
 import 'package:omao_app/features/device/application/control/device_feature_signal_output.dart';
 import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
+import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 import 'package:omao_app/features/resonance/application/services/signal_sync_service.dart';
+import 'package:omao_app/features/resonance/application/control/resonance_device_target.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/resonance/data/resonance_repository_impl.dart';
 import 'package:omao_app/features/resonance/domain/models/audio_entry.dart';
@@ -51,7 +55,10 @@ import '../../../support/test_resources.dart';
 void main() {
   late _SignalModeHarness harness;
 
-  setUp(() => harness = _SignalModeHarness());
+  setUp(() async {
+    harness = _SignalModeHarness();
+    await harness.ready;
+  });
   tearDown(() => harness.dispose());
 
   test(
@@ -61,6 +68,7 @@ void main() {
 
       await mode.setMode(SignalMode.resonance);
       expect(mode.setResonanceSwingIntensity(66), isTrue);
+      harness.selectFixtureWaveforms();
       expect(
         harness.container.read(signalModeNotifierProvider),
         SignalMode.resonance,
@@ -72,6 +80,7 @@ void main() {
       ));
 
       expect(mode.setPresetVibrationIntensity(33), isTrue);
+      await _flush();
 
       expect(
         harness.container.read(signalModeNotifierProvider),
@@ -88,6 +97,7 @@ void main() {
             .vibrationIntensity,
         33,
       );
+      await _waitFor(() => harness.player.isPlaying);
       expect(harness.player.isPlaying, isTrue);
       expect(harness.sync.stopCalls, greaterThanOrEqualTo(1));
     },
@@ -95,9 +105,11 @@ void main() {
 
   test(
     'signal.mode.preset-to-sync.stops-preset-and-clears-preset-strength',
-    () {
+    () async {
       final mode = harness.mode;
+      harness.selectFixtureWaveforms();
       expect(mode.setPresetSwingIntensity(66), isTrue);
+      await _waitFor(() => harness.player.isPlaying);
       expect(harness.player.isPlaying, isTrue);
 
       expect(mode.setResonanceVibrationIntensity(33), isTrue);
@@ -187,7 +199,6 @@ void main() {
         ),
         connectionSessionId: 41,
       );
-      harness.container.invalidate(activeSignalDeviceConnectionProvider);
       harness.updateConnection(DeviceConnectionStatus.connected);
       await _flush();
 
@@ -206,47 +217,60 @@ void main() {
     },
   );
 
-  test(
-    'signal.mode.selected-domain-mirrors-direct-controller-ui-changes',
-    () async {
-      const target = DeviceSignalControlTarget(
+  test('controller.output.domain-replacement.replays-granted-intent', () async {
+    const target = DeviceSignalControlTarget(
+      logicalDeviceId: 'ios-peripheral-identifier',
+      connectionSessionId: 41,
+    );
+    final registry = harness.container.read(
+      deviceSignalControlRegistryProvider,
+    );
+    final router = harness.container.read(bleDeviceOutputRouterProvider);
+    await router.registerReadySession(
+      target: const BleDeviceOutputTarget(
         logicalDeviceId: 'ios-peripheral-identifier',
         connectionSessionId: 41,
-      );
-      final registry = harness.container.read(
-        deviceSignalControlRegistryProvider,
-      );
-      final domain = DeviceControlDomain(
-        target: target,
-        router: harness.container.read(bleDeviceOutputRouterProvider),
-        getPlaybackPosition: () => Duration.zero,
-      )..activateSessionOutput(sessionGeneration: 1);
-      registry.registerDomain(
-        domain: domain,
-        isSessionOutputEnabled: () => true,
-        isDeviceReady: () => true,
-      );
-      await _flush();
+      ),
+      profile: LegacyDualMotorBleDeviceProfile(),
+      transport: harness.manager,
+      sessionGeneration: 1,
+    );
+    final domain = DeviceControlDomain(
+      target: target,
+      router: router,
+      getPlaybackPosition: () => Duration.zero,
+    )..activateSessionOutput(sessionGeneration: 1);
+    registry.registerDomain(
+      domain: domain,
+      isSessionOutputEnabled: () => true,
+      isDeviceReady: () => true,
+    );
+    await harness.attachParticipantToDomain(domain.outputPort);
+    await _flush();
 
-      const waveform = Waveform(
-        id: 932,
-        name: 'Domain picker waveform',
-        channel: WaveformChannel.swing,
-        keyframes: [WaveformKeyframe(timeMs: 0, value: 80)],
-      );
-      harness.container
-          .read(oneControllerStateNotifierProvider.notifier)
-          .selectSwingWaveform(waveform);
-      harness.container
-          .read(oneControllerStateNotifierProvider.notifier)
-          .setSwingIntensity(66);
-      await _flush();
+    const waveform = Waveform(
+      id: 932,
+      name: 'Domain picker waveform',
+      channel: WaveformChannel.swing,
+      keyframes: [WaveformKeyframe(timeMs: 0, value: 80)],
+    );
+    harness.container
+        .read(oneControllerStateNotifierProvider.notifier)
+        .selectSwingWaveform(waveform);
+    harness.container
+        .read(oneControllerStateNotifierProvider.notifier)
+        .setSwingIntensity(66);
+    await _flush();
 
-      final player = harness.container.read(waveformPlayerServiceProvider);
-      expect(player.swingWaveform?.id, waveform.id);
-      expect(player.isPlaying, isTrue);
-    },
-  );
+    // The target can have its own scheduler when another ready Device already
+    // owns the legacy compatibility player. Assert the observable BLE output,
+    // not a process-global player instance.
+    await _waitFor(
+      () => harness.manager.payloads.any(
+        (payload) => payload.length >= 2 && payload[0] > 0,
+      ),
+    );
+  });
 
   test(
     'signal.mode.initial-target-idle-does-not-overwrite-preset-intent',
@@ -356,6 +380,7 @@ void main() {
             isSessionOutputEnabled: () => true,
             isDeviceReady: () => true,
           );
+      await harness.attachParticipantToDomain(domain.outputPort);
       await _flush();
 
       final lease = await coordinator.acquire();
@@ -514,7 +539,9 @@ void main() {
     'signal.mode.bluetooth-stop.never-restores-preset-strength-automatically',
     () async {
       final mode = harness.mode;
+      harness.selectFixtureWaveforms();
       expect(mode.setPresetSwingIntensity(66), isTrue);
+      await _flush();
       expect(harness.player.isPlaying, isTrue);
       await _flush();
 
@@ -658,12 +685,8 @@ void main() {
     );
 
     expect(
-      harness.container.read(activeSignalDeviceTargetProvider).availability,
-      DeviceCurrentTargetAvailability.available,
-    );
-    expect(
-      harness.container.read(activeSignalDeviceConnectionProvider),
-      isNotNull,
+      harness.container.read(resonanceDeviceTargetProvider),
+      isA<DeviceTargetAvailable>(),
     );
     expect(harness.mode.setPresetSwingIntensity(66), isTrue);
     await _flush();
@@ -684,12 +707,12 @@ void main() {
     await _flush();
 
     expect(
-      harness.container.read(activeSignalDeviceTargetProvider).availability,
-      DeviceCurrentTargetAvailability.outputUnavailable,
-    );
-    expect(
-      harness.container.read(activeSignalDeviceConnectionProvider),
-      isNull,
+      harness.container.read(resonanceDeviceTargetProvider),
+      isA<DeviceTargetUnavailable>().having(
+        (availability) => availability.reason,
+        'reason',
+        DeviceTargetUnavailableReason.outputUnavailable,
+      ),
     );
     expect(registry.stateOf(unavailableTarget)!.effectiveMode, SignalMode.off);
     expect(
@@ -711,15 +734,9 @@ void main() {
     harness.updateConnection(DeviceConnectionStatus.connected);
     await _flush();
 
-    final restored = harness.container.read(activeSignalDeviceTargetProvider);
-    expect(restored.availability, DeviceCurrentTargetAvailability.available);
-    expect(restored.connectionSessionId, 42);
-    expect(
-      harness.container
-          .read(activeSignalDeviceConnectionProvider)
-          ?.connectionSessionId,
-      42,
-    );
+    final restored = harness.container.read(resonanceDeviceTargetProvider);
+    expect(restored, isA<DeviceTargetAvailable>());
+    expect((restored as DeviceTargetAvailable).target.connectionSessionId, 42);
     // A new physical session replaces the old target completely. Revocation
     // is observable while the link is unavailable, but no stale slot may
     // survive once the replacement session is ready.
@@ -995,6 +1012,14 @@ Future<void> _waitForZeroPayload(_TestBleConnectionManager manager) async {
   fail('Expected a zero-strength safety payload.');
 }
 
+Future<void> _waitFor(bool Function() condition) async {
+  for (var attempt = 0; attempt < 12; attempt++) {
+    if (condition()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  fail('Timed out waiting for the expected Device participant state.');
+}
+
 class _SignalModeHarness {
   _SignalModeHarness({this.activateSessionOutput = true})
     : resources = TestResources() {
@@ -1017,8 +1042,8 @@ class _SignalModeHarness {
       BleSignalArbitrator.forTestTarget(
         transport: manager,
         profile: LegacyDualMotorBleDeviceProfile(),
-        logicalDeviceId: 'test-logical-device',
-        connectionSessionId: 1,
+        logicalDeviceId: 'ios-peripheral-identifier',
+        connectionSessionId: 41,
       ),
       (arbitrator) => arbitrator.dispose(),
     );
@@ -1033,10 +1058,7 @@ class _SignalModeHarness {
         deviceConnectionStoreProvider.overrideWith(
           () =>
               connectionStore = _MutableDeviceConnectionStore(
-                _connectionStoreStateFor(
-                  manager,
-                  connectionState: BleConnectionState.ready,
-                ),
+                DeviceConnectionStoreState(),
               ),
         ),
         controllerRepositoryProvider.overrideWithValue(repository),
@@ -1056,6 +1078,7 @@ class _SignalModeHarness {
         }),
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         waveformPlayerServiceProvider.overrideWithValue(player),
+        deviceOutputParticipantRegistryProvider.overrideWithValue(participants),
         waveformUsageLogServiceProvider.overrideWithValue(
           _NoopWaveformUsageLogService(
             repository: repository,
@@ -1076,6 +1099,16 @@ class _SignalModeHarness {
       container.listen(signalModeNotifierProvider, (_, __) {}),
       (subscription) => subscription.close(),
     );
+    // Produce Device's ready fact only after the signal projection exists;
+    // production follows this same connection-publication ordering.
+    updateConnection(DeviceConnectionStatus.connected);
+    container.invalidate(resonanceDeviceTargetProvider);
+    container.read(resonanceDeviceTargetProvider);
+    // Use the actual Controller participant factory. The fixture only adapts
+    // the focused legacy transport to Device's target/session-bound port.
+    container.read(oneControllerStateNotifierProvider);
+    participants.attachTarget(target, outputPort: outputPort);
+    controlSubscription = _watchParticipantGrants();
     if (activateSessionOutput) {
       // Application tests exercise an authenticated session explicitly; normal
       // output is closed by default in production until AuthNotifier activates it.
@@ -1083,6 +1116,10 @@ class _SignalModeHarness {
       container
           .read(signalModeNotifierProvider.notifier)
           .activateSessionOutput();
+      // The focused harness supplies the legacy transport directly instead of
+      // a production Router lifecycle; open its session gate with the same
+      // authenticated generation the production lifecycle would publish.
+      arbitrator.activateSessionOutput(sessionGeneration: 1);
     }
   }
 
@@ -1095,6 +1132,15 @@ class _SignalModeHarness {
   late final BleSignalArbitrator arbitrator;
   late final WaveformPlayerService player;
   late final _RecordingSignalSyncService sync;
+  late final DeviceOutputParticipantRegistry participants =
+      DeviceOutputParticipantRegistry();
+  late final DeviceSignalControlTarget target = const DeviceSignalControlTarget(
+    logicalDeviceId: 'ios-peripheral-identifier',
+    connectionSessionId: 41,
+  );
+  late final _ArbitratorBackedOutputPort outputPort =
+      _ArbitratorBackedOutputPort(target: target, arbitrator: arbitrator);
+  late StreamSubscription<DeviceControlState> controlSubscription;
   late final _MutableDeviceConnectionStore connectionStore;
   late final ProviderContainer container;
   late final ProviderSubscription<SignalMode> subscription;
@@ -1107,6 +1153,67 @@ class _SignalModeHarness {
   _TestPlayerStateNotifier get playerState =>
       container.read(playerStateNotifierProvider.notifier)
           as _TestPlayerStateNotifier;
+
+  void attachParticipantTo(DeviceSignalOutputPort port) {
+    participants.detachTarget(target);
+    participants.attachTarget(target, outputPort: port);
+  }
+
+  /// Mirrors the production lifecycle's target-local grant bridge when a
+  /// focused test replaces the harness compatibility slot with a real Device
+  /// domain. Keeping this replacement explicit prevents the fixture from
+  /// observing a disposed slot while production is controlling a new one.
+  Future<void> attachParticipantToDomain(DeviceSignalOutputPort port) async {
+    attachParticipantTo(port);
+    await controlSubscription.cancel();
+    controlSubscription = _watchParticipantGrants();
+  }
+
+  StreamSubscription<DeviceControlState> _watchParticipantGrants() {
+    final registry = container.read(deviceSignalControlRegistryProvider);
+    void apply(DeviceControlState state) {
+      final source = switch (state.effectiveMode) {
+        SignalMode.preset => DeviceOutputParticipantSource.preset,
+        SignalMode.resonance => DeviceOutputParticipantSource.resonance,
+        SignalMode.story => DeviceOutputParticipantSource.story,
+        SignalMode.off => null,
+      };
+      if (state.status == DeviceControlStatus.granted && source != null) {
+        participants.grantTarget(target, source);
+      } else if (state.status != DeviceControlStatus.granted) {
+        participants.revokeTarget(target);
+      }
+    }
+
+    final initial = registry.stateOf(target);
+    if (initial != null) apply(initial);
+    return registry.watch(target).listen(apply);
+  }
+
+  void selectFixtureWaveforms() {
+    container.read(oneControllerStateNotifierProvider.notifier)
+      ..selectSwingWaveform(
+        const Waveform(
+          id: 1,
+          name: 'fixture swing',
+          channel: WaveformChannel.swing,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      )
+      ..selectVibrationWaveform(
+        const Waveform(
+          id: 2,
+          name: 'fixture vibration',
+          channel: WaveformChannel.vibration,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 50)],
+        ),
+      );
+  }
+
+  /// [BleSignalArbitrator.forTestTarget] composes its ready router session
+  /// asynchronously, just like the production registry. Tests must begin
+  /// only after that target is actually dispatchable.
+  Future<void> get ready => Future<void>.delayed(Duration.zero);
 
   void updateConnection(DeviceConnectionStatus status) {
     switch (status) {
@@ -1139,8 +1246,84 @@ class _SignalModeHarness {
   }
 
   Future<void> dispose() async {
+    await controlSubscription.cancel();
+    participants.detachTarget(target);
+    participants.dispose();
     await resources.dispose();
   }
+}
+
+/// A Device-port adapter for this focused legacy-arbitrator harness.
+///
+/// It preserves the production boundary: Controller talks only to a
+/// target/session-bound [DeviceSignalOutputPort], while authorization remains
+/// the Device registry's responsibility and each submission checks the active
+/// lease again.
+class _ArbitratorBackedOutputPort implements DeviceSignalOutputPort {
+  const _ArbitratorBackedOutputPort({
+    required this.target,
+    required this.arbitrator,
+  });
+
+  @override
+  final DeviceSignalControlTarget target;
+  final BleSignalArbitrator arbitrator;
+
+  @override
+  DeviceOutputHandle? handleFor(DeviceOutputProducerId producer) {
+    final lease = arbitrator.activeLease;
+    if (lease == null ||
+        lease.logicalDeviceId != target.logicalDeviceId ||
+        lease.connectionSessionId != target.connectionSessionId) {
+      return null;
+    }
+    return DeviceOutputHandle(
+      producer: producer,
+      logicalDeviceId: target.logicalDeviceId,
+      connectionSessionId: target.connectionSessionId,
+    );
+  }
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit({
+    required DeviceOutputHandle handle,
+    required DeviceSignalFrame frame,
+  }) async {
+    final lease = arbitrator.activeLease;
+    if (lease == null ||
+        handle.logicalDeviceId != target.logicalDeviceId ||
+        handle.connectionSessionId != target.connectionSessionId) {
+      return DeviceOutputSubmissionResult.rejected(
+        DeviceOutputSubmissionStatus.notAuthorized,
+      );
+    }
+    final result = arbitrator.submit(
+      lease,
+      DeviceSignal(
+        levels: {
+          DeviceSignalOutput.swing: frame.levelOf(WaveformChannel.swing),
+          DeviceSignalOutput.vibration: frame.levelOf(
+            WaveformChannel.vibration,
+          ),
+        },
+        durationMs: frame.durationMs,
+        delayMs: frame.delayMs,
+      ),
+      logicalDeviceId: target.logicalDeviceId,
+    );
+    return switch (result) {
+      BleOutputSubmitAccepted() || BleOutputSubmitBuffered() =>
+        const DeviceOutputSubmissionResult.accepted(),
+      BleOutputSubmitRejected() => DeviceOutputSubmissionResult.rejected(
+        DeviceOutputSubmissionStatus.notAuthorized,
+      ),
+    };
+  }
+
+  @override
+  Future<DeviceOutputSubmissionResult> stop({
+    required DeviceOutputHandle handle,
+  }) => submit(handle: handle, frame: DeviceSignalFrame(levels: const {}));
 }
 
 class _RecordingSignalSyncService extends SignalSyncService {

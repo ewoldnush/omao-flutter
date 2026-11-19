@@ -87,7 +87,7 @@ class BleDeviceOutputRouter {
     }
     final sender = BleSignalSender.forProfile(transport, profile)
       ..activateSessionOutput(sessionGeneration: sessionGeneration);
-    _domains[target.logicalDeviceId] = _OutputDomain(target, sender);
+    _domains[target.logicalDeviceId] = _OutputDomain(target, sender, profile);
     _publish(target, DeviceOutputAvailability.ready);
   }
 
@@ -163,6 +163,17 @@ class BleDeviceOutputRouter {
         : DeviceOutputAvailability.unavailable;
   }
 
+  /// Returns the Profile confirmed for this exact ready output target.
+  ///
+  /// The Router retains the protocol Profile as session metadata; consumers
+  /// must translate its ID to their own domain facts instead of depending on
+  /// BLE encoder details.
+  String? confirmedProfileIdOf(BleDeviceOutputTarget target) {
+    if (!_isValidTarget(target)) return null;
+    final domain = _domains[target.logicalDeviceId];
+    return domain != null && domain.target == target ? domain.profile.id : null;
+  }
+
   Stream<DeviceOutputAvailability> watchAvailability(
     BleDeviceOutputTarget target,
   ) async* {
@@ -219,10 +230,11 @@ class BleDeviceOutputRouter {
 }
 
 class _OutputDomain {
-  const _OutputDomain(this.target, this.sender);
+  const _OutputDomain(this.target, this.sender, this.profile);
 
   final BleDeviceOutputTarget target;
   final BleSignalSender sender;
+  final BleDeviceProfile profile;
 }
 
 class _AvailabilityEvent {

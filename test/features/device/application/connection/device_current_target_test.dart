@@ -4,8 +4,27 @@ import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/control/device_current_target_resolver.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 
 void main() {
+  test('targets use exact session value equality', () {
+    const first = DeviceSignalControlTarget(
+      logicalDeviceId: 'one',
+      connectionSessionId: 1,
+    );
+    const sameSession = DeviceSignalControlTarget(
+      logicalDeviceId: 'one',
+      connectionSessionId: 1,
+    );
+    const reconnected = DeviceSignalControlTarget(
+      logicalDeviceId: 'one',
+      connectionSessionId: 2,
+    );
+    expect(first, sameSession);
+    expect(first.hashCode, sameSession.hashCode);
+    expect(first, isNot(reconnected));
+  });
   test('device.current-target.reports-availability', () {
     DeviceConnectionViewState view({
       String id = 'one',
@@ -70,14 +89,13 @@ void main() {
     expect(available.connectionSessionId, 7);
 
     final first = view(id: 'one-a');
-    final conflicting =
-        DeviceConnectionStoreState(
-          devicesByLogicalDeviceId: {
-            first.logicalDeviceId: first,
-            'one-b': view(id: 'one-b'),
-          },
-          selectedLogicalDeviceId: first.logicalDeviceId,
-        ).currentTarget;
+    final conflicting = DeviceConnectionStoreState(
+      devicesByLogicalDeviceId: {
+        first.logicalDeviceId: first,
+        'one-b': view(id: 'one-b'),
+      },
+      selectedLogicalDeviceId: first.logicalDeviceId,
+    ).currentTarget;
     expect(
       conflicting.availability,
       DeviceCurrentTargetAvailability.productConflict,
@@ -91,14 +109,13 @@ void main() {
           selectedLogicalDeviceId: device.logicalDeviceId,
         ).currentTarget;
     final first = _view(id: 'one-a');
-    final conflicting =
-        DeviceConnectionStoreState(
-          devicesByLogicalDeviceId: {
-            first.logicalDeviceId: first,
-            'one-b': _view(id: 'one-b'),
-          },
-          selectedLogicalDeviceId: first.logicalDeviceId,
-        ).currentTarget;
+    final conflicting = DeviceConnectionStoreState(
+      devicesByLogicalDeviceId: {
+        first.logicalDeviceId: first,
+        'one-b': _view(id: 'one-b'),
+      },
+      selectedLogicalDeviceId: first.logicalDeviceId,
+    ).currentTarget;
 
     final unavailableTargets = <DeviceCurrentTarget>[
       DeviceConnectionStoreState().currentTarget,
@@ -119,14 +136,101 @@ void main() {
       );
     }
 
-    final available =
-        DeviceConnectionStoreState(
-          devicesByLogicalDeviceId: {'one': _view(sessionId: 7)},
-          selectedLogicalDeviceId: 'one',
-        ).currentTarget;
+    final available = DeviceConnectionStoreState(
+      devicesByLogicalDeviceId: {'one': _view(sessionId: 7)},
+      selectedLogicalDeviceId: 'one',
+    ).currentTarget;
     final target = resolveDeviceSignalControlTarget(available);
     expect(target?.logicalDeviceId, 'one');
     expect(target?.connectionSessionId, 7);
+  });
+
+  test('device.target.resolves-explicit-session-or-typed-unavailability', () {
+    DeviceConnectionStoreState state(DeviceConnectionViewState device) =>
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {device.logicalDeviceId: device},
+        );
+
+    expect(
+      resolveDeviceTargetAvailability(DeviceConnectionStoreState(), 'missing'),
+      isA<DeviceTargetUnavailable>().having(
+        (availability) => availability.reason,
+        'reason',
+        DeviceTargetUnavailableReason.deviceMissing,
+      ),
+    );
+    expect(
+      resolveDeviceTargetAvailability(
+        state(_view(profileId: 'unknown.profile')),
+        'one',
+      ),
+      isA<DeviceTargetUnavailable>().having(
+        (availability) => availability.reason,
+        'reason',
+        DeviceTargetUnavailableReason.productUnknown,
+      ),
+    );
+    expect(
+      resolveDeviceTargetAvailability(
+        state(_view(state: BleConnectionState.connecting)),
+        'one',
+      ),
+      isA<DeviceTargetUnavailable>().having(
+        (availability) => availability.reason,
+        'reason',
+        DeviceTargetUnavailableReason.connectionNotReady,
+      ),
+    );
+    expect(
+      resolveDeviceTargetAvailability(
+        state(_view(isOutputAvailable: false)),
+        'one',
+      ),
+      isA<DeviceTargetUnavailable>().having(
+        (availability) => availability.reason,
+        'reason',
+        DeviceTargetUnavailableReason.outputUnavailable,
+      ),
+    );
+    expect(
+      resolveDeviceTargetAvailability(state(_view(sessionId: 0)), 'one'),
+      isA<DeviceTargetUnavailable>().having(
+        (availability) => availability.reason,
+        'reason',
+        DeviceTargetUnavailableReason.sessionInvalid,
+      ),
+    );
+    final first = _view(id: 'one-a');
+    expect(
+      resolveDeviceTargetAvailability(
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {
+            first.logicalDeviceId: first,
+            'one-b': _view(id: 'one-b'),
+          },
+        ),
+        'one-a',
+      ),
+      isA<DeviceTargetUnavailable>().having(
+        (availability) => availability.reason,
+        'reason',
+        DeviceTargetUnavailableReason.productConflict,
+      ),
+    );
+    expect(
+      resolveDeviceTargetAvailability(state(_view(sessionId: 7)), 'one'),
+      isA<DeviceTargetAvailable>()
+          .having(
+            (availability) => availability.target.logicalDeviceId,
+            'id',
+            'one',
+          )
+          .having(
+            (availability) => availability.target.connectionSessionId,
+            'session',
+            7,
+          ),
+    );
   });
 }
 

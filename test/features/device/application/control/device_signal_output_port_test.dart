@@ -28,18 +28,20 @@ void main() {
     );
   });
 
-  test('device.output.frame.rejects-out-of-range-levels', () {
+  test('device.output.frame.defers-invalid-input-to-submit', () {
     expect(
       () => DeviceSignalFrame(
         levels: const <WaveformChannel, int>{WaveformChannel.swing: -1},
+        durationMs: 0,
+        delayMs: -1,
       ),
-      throwsArgumentError,
+      returnsNormally,
     );
     expect(
       () => DeviceSignalFrame(
         levels: const <WaveformChannel, int>{WaveformChannel.vibration: 101},
       ),
-      throwsArgumentError,
+      returnsNormally,
     );
   });
 
@@ -203,6 +205,45 @@ void main() {
     );
 
     expect(revoked.status, DeviceOutputSubmissionStatus.notAuthorized);
+  });
+
+  testWidgets('device.session-output.invalid-frame-is-rejected', (
+    tester,
+  ) async {
+    final arbitrator = BleSignalArbitrator.forTestTarget(
+      transport: _RecordingTransport(),
+      profile: LegacyDualMotorBleDeviceProfile(),
+      logicalDeviceId: _outputTarget.logicalDeviceId,
+      connectionSessionId: _outputTarget.connectionSessionId,
+    )..activateSessionOutput();
+    final port = DeviceSessionSignalOutputPort(
+      target: _controlTarget,
+      arbitrator: arbitrator,
+    );
+    addTearDown(() {
+      port.dispose();
+      arbitrator.dispose();
+    });
+    final acquired = await arbitrator.acquire(
+      const BleOutputOwner('preset'),
+      exclusive: false,
+      target: _outputTarget,
+    );
+    port.bindLease(
+      DeviceSessionSignalOutputPort.presetProducer,
+      (acquired as BleOutputLeaseGranted).lease,
+    );
+
+    final rejected = await port.submit(
+      handle: port.handleFor(DeviceSessionSignalOutputPort.presetProducer)!,
+      frame: DeviceSignalFrame(
+        levels: const {WaveformChannel.vibration: 101},
+        durationMs: 0,
+        delayMs: -1,
+      ),
+    );
+
+    expect(rejected.status, DeviceOutputSubmissionStatus.invalidFrame);
   });
 }
 

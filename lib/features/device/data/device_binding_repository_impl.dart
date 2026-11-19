@@ -52,6 +52,13 @@ class DeviceBindingRepositoryImpl implements DeviceBindingRepository {
         'Resolved bindings require a confirmed BLE profile id',
       );
     }
+    if (binding.capabilityVersion == null || binding.capabilityVersion! < 1) {
+      throw ArgumentError.value(
+        binding.capabilityVersion,
+        'binding.capabilityVersion',
+        'Resolved bindings require a positive capability version',
+      );
+    }
     final receipt = BindingWriteReceipt(
       logicalDeviceId: logicalDeviceId,
       writeToken: const Uuid().v4(),
@@ -113,9 +120,12 @@ class DeviceBindingRepositoryImpl implements DeviceBindingRepository {
     boundAt: row.boundAt as DateTime,
     isActive: row.isActive as bool,
     identityStatus:
-        row.identityStatus == 'resolved'
-            ? DeviceBindingIdentityStatus.resolved
-            : DeviceBindingIdentityStatus.legacy,
+        row.identityStatus == 'resolved' &&
+            (row.logicalDeviceId as String?)?.trim().isNotEmpty == true &&
+            (row.profileId as String?)?.trim().isNotEmpty == true &&
+            (row.capabilityVersion as int? ?? 0) >= 1
+        ? DeviceBindingIdentityStatus.resolved
+        : DeviceBindingIdentityStatus.legacy,
     writeToken: row.writeToken as String?,
   );
 }

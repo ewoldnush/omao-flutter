@@ -29,7 +29,7 @@ void main() {
         deviceContextProvider('mio').overrideWith(
           (ref) async => DeviceContext(
             logicalDeviceId: 'mio',
-            configurationScope: ConfigurationScope.omaoMio.storageCode,
+            configurationScope: ConfigurationScope.omaoMio,
             capability: DeviceCapability(
               supportedChannels: [WaveformChannel.vibration],
               version: 1,

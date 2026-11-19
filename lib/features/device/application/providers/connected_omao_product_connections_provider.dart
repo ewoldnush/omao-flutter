@@ -13,15 +13,15 @@ import '../../domain/services/ble_profile_product_resolver.dart';
 class ConnectedOmaoProductConnection {
   const ConnectedOmaoProductConnection({
     required this.product,
-    required this.connection,
+    required this.logicalDeviceId,
+    required this.connectionSessionId,
+    required this.displayName,
   });
 
   final OmaoProductId product;
-  final BleManagedConnection connection;
-
-  String get logicalDeviceId => connection.logicalDeviceId;
-  int get connectionSessionId => connection.connectionSessionId;
-  String get displayName => connection.displayName;
+  final String logicalDeviceId;
+  final int connectionSessionId;
+  final String displayName;
 }
 
 /// Raw Registry snapshots used by feature-level runtime connection read models.
@@ -74,7 +74,9 @@ List<ConnectedOmaoProductConnection> resolveConnectedOmaoProductConnections(
       if (byProduct[product] case final matches?)
         ConnectedOmaoProductConnection(
           product: product,
-          connection: _selectConnection(matches),
+          logicalDeviceId: _selectConnection(matches).logicalDeviceId,
+          connectionSessionId: _selectConnection(matches).connectionSessionId,
+          displayName: _selectConnection(matches).displayName,
         ),
   ]);
 }

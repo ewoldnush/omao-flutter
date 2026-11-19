@@ -23,6 +23,11 @@ import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/selected_device_context_provider.dart';
+import 'package:omao_app/features/device/application/control/device_control_access.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_output_mode.dart';
+import 'package:omao_app/features/device/application/control/signal_arbitration_policy.dart';
+import 'package:omao_app/features/device/application/control/signal_control_coordinator.dart';
 import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
 import 'package:omao_app/features/device/data/device_binding_repository_impl.dart';
 import 'package:omao_app/features/device/domain/models/device_capability.dart';
@@ -41,32 +46,35 @@ void main() {
   setUp(() => harness = _ControllerHarness());
   tearDown(() => harness.dispose());
 
-  test('controller.output.target-switch.stops-previous-intensities', () async {
-    await harness.dispose();
-    final one = _device('one', 1);
-    final mio = _device('mio', 1);
-    harness = _ControllerHarness(
-      deviceStoreState: DeviceConnectionStoreState(
-        devicesByLogicalDeviceId: {'one': one, 'mio': mio},
-        selectedLogicalDeviceId: 'one',
-      ),
-    );
-    final notifier = harness.container.read(
-      oneControllerStateNotifierProvider.notifier,
-    );
-    notifier.selectVibrationWaveform(_waveform);
-    notifier.setVibrationIntensity(60);
-    harness.deviceStore.update(
-      DeviceConnectionStoreState(
-        devicesByLogicalDeviceId: {'one': one, 'mio': mio},
-        selectedLogicalDeviceId: 'mio',
-      ),
-    );
-    final state = harness.container.read(oneControllerStateNotifierProvider);
-    expect(state.swingIntensity, 0);
-    expect(state.vibrationIntensity, 0);
-    expect(state.selectedVibrationWaveform, _waveform);
-  });
+  test(
+    'controller.output.target-switch.keeps-previous-target-intensities',
+    () async {
+      await harness.dispose();
+      final one = _device('one', 1);
+      final mio = _device('mio', 1);
+      harness = _ControllerHarness(
+        deviceStoreState: DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'one': one, 'mio': mio},
+          selectedLogicalDeviceId: 'one',
+        ),
+      );
+      final notifier = harness.container.read(
+        oneControllerStateNotifierProvider.notifier,
+      );
+      notifier.selectVibrationWaveform(_waveform);
+      notifier.setVibrationIntensity(60);
+      harness.deviceStore.update(
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'one': one, 'mio': mio},
+          selectedLogicalDeviceId: 'mio',
+        ),
+      );
+      final state = harness.container.read(oneControllerStateNotifierProvider);
+      expect(state.swingIntensity, 0);
+      expect(state.vibrationIntensity, 60);
+      expect(state.selectedVibrationWaveform, _waveform);
+    },
+  );
 
   test('controller.mio-state.select.preserves-one-state', () async {
     await harness.dispose();
@@ -101,7 +109,7 @@ void main() {
       mioControllerStateNotifierProvider,
     );
     expect(afterSwitch.isSelectedTarget, isFalse);
-    expect(afterSwitch.intensity, 0);
+    expect(afterSwitch.intensity, 66);
     expect(afterSwitch.selectedPresetId, 'mio.suction.rhythm');
 
     harness.deviceStore.update(
@@ -115,7 +123,7 @@ void main() {
     );
     expect(returnedToMio.isSelectedTarget, isTrue);
     expect(returnedToMio.selectedPresetId, 'mio.suction.rhythm');
-    expect(returnedToMio.intensity, 0);
+    expect(returnedToMio.intensity, 66);
 
     final oneNotifier = harness.container.read(
       oneControllerStateNotifierProvider.notifier,
@@ -485,9 +493,6 @@ void main() {
             supportedChannels: const [WaveformChannel.vibration],
             version: 1,
           ),
-          connectionSessionId: 1,
-          connectionState: DeviceContextConnectionState.ready,
-          isOutputAvailable: true,
         ),
       ),
     );
@@ -532,6 +537,48 @@ void main() {
             .read(oneControllerStateNotifierProvider)
             .vibrationIntensity,
         60,
+      );
+    },
+  );
+
+  test(
+    'controller.output.one-channel-zero-keeps-preset-mode-for-other-channel',
+    () async {
+      await harness.dispose();
+      final access = _RecordingDeviceControlAccess();
+      addTearDown(access.dispose);
+      harness = _ControllerHarness(
+        deviceStoreState: DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'one': _device('one', 1)},
+          selectedLogicalDeviceId: 'one',
+        ),
+        controlAccess: access,
+      );
+      final notifier = harness.container.read(
+        oneControllerStateNotifierProvider.notifier,
+      );
+
+      expect(notifier.setSwingIntensity(70), isTrue);
+      expect(notifier.setVibrationIntensity(80), isTrue);
+      expect(notifier.setSwingIntensity(0), isTrue);
+
+      // Exercise the symmetric setter too: either motor may be turned off
+      // while the other one remains active.
+      expect(notifier.setSwingIntensity(70), isTrue);
+      expect(notifier.setVibrationIntensity(0), isTrue);
+
+      final state = harness.container.read(oneControllerStateNotifierProvider);
+      expect(state.swingIntensity, 70);
+      expect(state.vibrationIntensity, 0);
+      expect(
+        access.modes,
+        orderedEquals([
+          SignalMode.preset,
+          SignalMode.preset,
+          SignalMode.preset,
+          SignalMode.preset,
+          SignalMode.preset,
+        ]),
       );
     },
   );
@@ -1050,6 +1097,7 @@ class _ControllerHarness {
     this.initialConnectionState = const ControllerConnectionFlowState(),
     this.deviceStoreState,
     this.selectedContext,
+    this.controlAccess,
   }) : resources = TestResources() {
     database = resources.own(TestDatabase(), (database) => database.close());
     manager = resources.own(_TestBleConnectionManager(), (manager) {
@@ -1076,6 +1124,8 @@ class _ControllerHarness {
           ),
         if (selectedContext != null)
           selectedDeviceContextProvider.overrideWithValue(selectedContext!),
+        if (controlAccess != null)
+          deviceControlAccessProvider.overrideWithValue(controlAccess!),
         waveformsProvider.overrideWith(
           (ref) async =>
               waveformSource == null ? waveforms : ref.watch(waveformSource!),
@@ -1129,6 +1179,7 @@ class _ControllerHarness {
   final ControllerConnectionFlowState initialConnectionState;
   final DeviceConnectionStoreState? deviceStoreState;
   final SelectedDeviceContext? selectedContext;
+  final DeviceControlAccess? controlAccess;
   late final ControllerRepositoryImpl repository;
   late final WaveformPlayerService player;
   late final ProviderContainer container;
@@ -1149,6 +1200,35 @@ class _MutableDeviceConnectionStore extends DeviceConnectionStore {
   DeviceConnectionStoreState build() => initialState;
 
   void update(DeviceConnectionStoreState value) => state = value;
+}
+
+class _RecordingDeviceControlAccess extends DeviceControlAccess {
+  _RecordingDeviceControlAccess() : this._(DeviceSignalControlRegistry());
+
+  _RecordingDeviceControlAccess._(this._registry)
+    : super(
+        registry: _registry,
+        currentTarget: () => DeviceConnectionStoreState().currentTarget,
+      );
+
+  final DeviceSignalControlRegistry _registry;
+  final modes = <SignalMode>[];
+
+  @override
+  DeviceControlState? get currentState => null;
+
+  @override
+  Future<SignalControlResult> handle(SignalControlIntent intent) {
+    if (intent case SelectSignalMode(:final mode)) {
+      modes.add(mode);
+      return Future<SignalControlResult>.value(
+        SignalControlApplied(mode: mode),
+      );
+    }
+    throw UnsupportedError('Unexpected controller signal-control intent');
+  }
+
+  void dispose() => _registry.dispose();
 }
 
 DeviceConnectionViewState _device(

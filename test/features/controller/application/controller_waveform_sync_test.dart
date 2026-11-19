@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
@@ -64,11 +65,12 @@ void main() {
       for (final channel in WaveformChannel.values) {
         await repository.replaceFavoriteSlotsForChannel(channel, const []);
       }
+      final api = _PartialFailureConfigApiClient();
 
       final container = resources.providerContainer(
         overrides: [
           controllerRepositoryProvider.overrideWithValue(repository),
-          apiClientProvider.overrideWithValue(_PartialFailureConfigApiClient()),
+          apiClientProvider.overrideWithValue(api),
         ],
       );
       final synced = await container.read(_syncWaveformsProvider);
@@ -87,6 +89,9 @@ void main() {
         isNotEmpty,
         reason: '震动频道远端失败时仍必须独立回填本地配置',
       );
+      expect(api.queryParametersByPath[ApiEndpoints.querySwing], {
+        'scope': ConfigurationScope.omaoOne.storageCode,
+      });
     },
   );
 }
@@ -109,12 +114,15 @@ class _FailingConfigApiClient extends ApiClient {
 class _PartialFailureConfigApiClient extends ApiClient {
   _PartialFailureConfigApiClient() : super(Dio());
 
+  final queryParametersByPath = <String, Map<String, dynamic>?>{};
+
   @override
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
     Options? options,
   }) async {
+    queryParametersByPath[path] = queryParameters;
     if (path == ApiEndpoints.querySwing) {
       return const {
         'code': 200,

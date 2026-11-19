@@ -18,7 +18,9 @@ import '../../../../shared/widgets/marquee_text.dart';
 import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
-import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/connection/device_runtime_catalog.dart';
+import '../../../device/application/control/device_target_provider.dart';
+import '../../application/control/resonance_device_target.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/signal_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
@@ -142,9 +144,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       playerStateNotifierProvider.select((state) => state.playlistTitle),
     );
     final hasEntry = currentEntry != null;
-    final currentDevice =
-        ref.watch(deviceConnectionCatalogProvider).currentOutputDevice;
-    final isDeviceConnected = currentDevice != null;
+    final targetAvailability = ref.watch(resonanceDeviceTargetProvider);
+    final currentDevice = switch (targetAvailability) {
+      DeviceTargetAvailable(:final target) => ref.watch(
+        deviceRuntimeProvider(target.logicalDeviceId),
+      ),
+      DeviceTargetUnavailable() => null,
+    };
+    final isDeviceConnected =
+        targetAvailability is DeviceTargetAvailable && currentDevice != null;
     final showSubtitleStage = hasEntry && _displayMode == 1;
     final showScriptStage = hasEntry && _displayMode == 2;
     final bottomInset = MediaQuery.of(context).padding.bottom;

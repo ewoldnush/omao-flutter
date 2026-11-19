@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_endpoints.dart';
 import '../../data/controller_waveform_config_codec.dart';
@@ -20,15 +21,33 @@ class RemoteWaveformConfigFetcher {
   Future<RemoteWaveformConfigFetchBatch> fetch(
     RemoteWaveformConfigFetchRequest request,
   ) async {
-    final outcomes = await Future.wait(request.channels.map(_fetchChannel));
+    final outcomes = await Future.wait(
+      request.channels.map(
+        (channel) => _fetchChannel(channel, request.configurationScope),
+      ),
+    );
     return RemoteWaveformConfigFetchBatch(outcomes);
   }
 
   Future<RemoteWaveformConfigFetchOutcome> _fetchChannel(
     WaveformChannel channel,
+    ConfigurationScope configurationScope,
   ) async {
     try {
-      final response = await _apiClient.get(_endpointFor(channel));
+      final response = await _apiClient.get(
+        _endpointFor(channel),
+        queryParameters: {'scope': configurationScope.storageCode},
+      );
+      final responseScope = _decodeResponseScope(response);
+      if (responseScope == null || responseScope != configurationScope) {
+        return RemoteWaveformConfigFetchFailure(
+          channel: channel,
+          kind: RemoteWaveformConfigFetchFailureKind.invalidPayload,
+          diagnostics: [
+            'Remote configuration scope does not match the request.',
+          ],
+        );
+      }
       final slots = ControllerWaveformConfigCodec.decodeRemoteSlots(
         channel: channel,
         response: response,
@@ -42,7 +61,11 @@ class RemoteWaveformConfigFetcher {
       }
       return RemoteWaveformConfigFetchSuccess(
         channel: channel,
-        payload: RemoteWaveformConfigPayload(channel: channel, slots: slots),
+        payload: RemoteWaveformConfigPayload(
+          channel: channel,
+          configurationScope: responseScope,
+          slots: slots,
+        ),
       );
     } on DioException catch (error) {
       return RemoteWaveformConfigFetchFailure(
@@ -72,11 +95,22 @@ class RemoteWaveformConfigFetcher {
     WaveformChannel.swing => ApiEndpoints.querySwing,
     WaveformChannel.vibration => ApiEndpoints.queryVibration,
   };
+
+  /// Earlier server versions did not return a scope. Their configuration was
+  /// exclusively OMAO One data, so preserve that interpretation rather than
+  /// letting an unscoped response leak into MIO's isolated storage.
+  ConfigurationScope? _decodeResponseScope(Map<String, dynamic> response) {
+    final data = response['data'];
+    final rawScope = response['scope'] ?? (data is Map ? data['scope'] : null);
+    if (rawScope == null) return ConfigurationScope.omaoOne;
+    return rawScope is String ? ConfigurationScope.tryParse(rawScope) : null;
+  }
 }
 
 class RemoteWaveformConfigFetchRequest {
   RemoteWaveformConfigFetchRequest({
     required Iterable<WaveformChannel> channels,
+    this.configurationScope = ConfigurationScope.omaoOne,
   }) : channels = List.unmodifiable({...channels}) {
     if (this.channels.isEmpty) {
       throw ArgumentError.value(channels, 'channels', 'must not be empty');
@@ -84,6 +118,7 @@ class RemoteWaveformConfigFetchRequest {
   }
 
   final List<WaveformChannel> channels;
+  final ConfigurationScope configurationScope;
 }
 
 class RemoteWaveformConfigFetchBatch {
@@ -139,9 +174,11 @@ enum RemoteWaveformConfigFetchFailureKind {
 class RemoteWaveformConfigPayload {
   RemoteWaveformConfigPayload({
     required this.channel,
+    required this.configurationScope,
     required Iterable<DecodedWaveformSlot> slots,
   }) : slots = List.unmodifiable(slots);
 
   final WaveformChannel channel;
+  final ConfigurationScope configurationScope;
   final List<DecodedWaveformSlot> slots;
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/network/api_client.dart';
 import 'package:omao_app/core/network/api_endpoints.dart';
 import 'package:omao_app/features/controller/application/services/remote_waveform_config_fetcher.dart';
@@ -12,7 +13,7 @@ void main() {
       RemoteWaveformConfigFetcher(apiClient: client);
 
   test(
-    'controller.remote-config-fetcher.fetches-each-requested-channel',
+    'controller.remote-config-fetcher.fetches-scoped-channels-and-accepts-legacy-one-response',
     () async {
       final client = _ConfigApiClient(
         responses: {
@@ -24,12 +25,17 @@ void main() {
       final batch = await fetcherFor(client).fetch(
         RemoteWaveformConfigFetchRequest(
           channels: [WaveformChannel.swing, WaveformChannel.vibration],
+          configurationScope: ConfigurationScope.omaoOne,
         ),
       );
 
       expect(client.paths, [
         ApiEndpoints.querySwing,
         ApiEndpoints.queryVibration,
+      ]);
+      expect(client.queryParameters, [
+        {'scope': ConfigurationScope.omaoOne.storageCode},
+        {'scope': ConfigurationScope.omaoOne.storageCode},
       ]);
       final swing = batch[WaveformChannel.swing];
       final vibration = batch[WaveformChannel.vibration];
@@ -52,6 +58,39 @@ void main() {
             .waveform
             .name,
         'remote vibration',
+      );
+    },
+  );
+
+  test(
+    'controller.remote-config-fetcher.rejects-cross-scope-response',
+    () async {
+      final client = _ConfigApiClient(
+        responses: {
+          ApiEndpoints.queryVibration: _response(
+            'one vibration',
+            scope: ConfigurationScope.omaoOne,
+          ),
+        },
+      );
+
+      final batch = await fetcherFor(client).fetch(
+        RemoteWaveformConfigFetchRequest(
+          channels: [WaveformChannel.vibration],
+          configurationScope: ConfigurationScope.omaoMio,
+        ),
+      );
+
+      expect(client.queryParameters.single, {
+        'scope': ConfigurationScope.omaoMio.storageCode,
+      });
+      expect(
+        batch[WaveformChannel.vibration],
+        isA<RemoteWaveformConfigFetchFailure>().having(
+          (failure) => failure.kind,
+          'kind',
+          RemoteWaveformConfigFetchFailureKind.invalidPayload,
+        ),
       );
     },
   );
@@ -398,9 +437,10 @@ void main() {
   });
 }
 
-Map<String, dynamic> _response(String name) => {
+Map<String, dynamic> _response(String name, {ConfigurationScope? scope}) => {
   'code': 200,
   'data': {
+    if (scope != null) 'scope': scope.storageCode,
     'optionalWaveformsData': [
       {'waveformName': name, 'sliderValue': []},
     ],
@@ -418,6 +458,7 @@ class _ConfigApiClient extends ApiClient {
   final Map<String, Map<String, dynamic>> responses;
   final Map<String, Object> errors;
   final paths = <String>[];
+  final queryParameters = <Map<String, dynamic>?>[];
   final _completers = <String, Completer<Map<String, dynamic>>>{};
 
   @override
@@ -427,6 +468,7 @@ class _ConfigApiClient extends ApiClient {
     Options? options,
   }) {
     paths.add(path);
+    this.queryParameters.add(queryParameters);
     final error = errors[path];
     if (error != null) return Future.error(error);
     if (deferred) {

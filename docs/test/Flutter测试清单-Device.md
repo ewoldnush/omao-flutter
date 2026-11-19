@@ -18,59 +18,153 @@
 | `device.capability.one.exposes-immutable-channels` | ONE 的版本 1 能力声明两个逻辑通道且不可修改；未知 Profile 或版本不解析为已知能力。 | Domain + 能力目录 | 无 | ✅ | `test/features/device/application/connection/device_capability_catalog_test.dart` |
 | `device.capability.invalid-definition.rejects` | 空通道、重复通道和非正版本不能构造成能力。 | Domain | 无 | ✅ | 同上 |
 | `device.capability.single-channel.excludes-unsupported` | 单通道能力只支持所声明的通道，不推断第二通道。 | Domain | 无 | ✅ | 同上 |
+| `device.capability.create.copies-sorts-and-freezes-channels` | 工厂复制输入通道集合，按逻辑通道枚举顺序排序；输入随后改变或调用方修改返回列表均不得改变能力。 | Domain | 无 | ✅ | 同上 |
 | `device.capability.mio.exposes-vibration-only` | MIO 的业务能力版本 1 只支持 vibration，未知版本不可解析。 | Domain + 能力目录 | 无 | ✅ | 同上 |
 | `device.capability.legacy-mio.remains-readable` | 旧的预发布 MIO Profile ID 必须继续解析为单 vibration 能力，保证已持久化 binding 不会因运行时 ID 更正而变成未知设备。 | Domain + 能力目录 | 无 | ✅ | 同上 |
+| `device.profile-facts.confirmed-resolves-current-profile-facts` | 已确认 ONE/MIO Profile 只经统一 Catalog 解析产品、能力与状态字段支持事实。 | Domain + Profile facts catalog | 无 | ✅ | `test/features/device/application/facts/device_profile_fact_catalog_test.dart` |
+| `device.profile-facts.confirmed-rejects-legacy-and-unknown-profile` | binding-only 的旧 MIO Profile 与未知 Profile 不能作为当前已确认连接事实。 | 同上 | 无 | ✅ | 同上 |
+| `device.profile-facts.binding-requires-exact-capability-version` | 离线 binding 只有携带精确支持的 capability version 时可恢复事实；缺失或不匹配版本不猜测当前能力。 | 同上 | 无 | ✅ | 同上 |
+| `device.profile-facts.binding.rejects-unsupported-versions-for-all-profiles` | ONE、MIO 和旧版 MIO binding 仅接受版本 1，缺失、非正或其他版本均不解析。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry-facts.maps-valid-zero-values` | 电量和剩余分钟的零值是可用事实，不能误判为 pending。 | Domain + telemetry mapper | 无 | ✅ | `test/features/device/application/facts/device_telemetry_fact_mapper_test.dart` |
+| `device.telemetry-facts.limits.accept-maximum-and-reject-outside-range` | 电量 100 和剩余时间 60 分钟可用；小于零或超过各字段上限的值均映射为 outOfRange。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry-facts.null-values.report-malformed-input` | 显式 null 与缺失字段不同，两个字段均映射为 malformedValue。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry-facts.ignores-missing-supported-fields` | 支持的字段缺失时不产生遥测补丁，不以默认零值伪造状态。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry-facts.rejects-malformed-and-out-of-range-values` | Mapper 拒绝字符串数字及越界值，分别记录 malformedValue/outOfRange。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry-facts.rejects-non-int-numeric-values` | `double` 等非 `int` 数字不做自动转换，两个状态字段均归约为 malformedValue。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry-facts.prioritizes-transport-failure` | remainingTimeFailure 优先于同时存在的数值，归约为 transportReadFailed 并保留脱敏诊断。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry-facts.ignores-values-for-unsupported-fields` | Profile 不支持的状态字段不生成补丁，不能读取或解释 Map 中的同名值。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry-facts.ignores-unknown-and-invalid-failure-markers` | 未声明的 Map key 与空/非有效 remainingTimeFailure 标记不生成遥测补丁。 | 同上 | 无 | ✅ | 同上 |
+| `device.telemetry.session.merges-and-removes-exact-session` | 合并同一连接的遥测补丁，删除时保留其他连接的事实。 | Provider | 无 | ✅ | `test/features/device/application/status/device_telemetry_store_test.dart` |
+| `device.status.resolver.reports-session-unavailable` | 缺少设备或连接未就绪时返回对应不可用原因。 | Domain | 无 | ✅ | `test/features/device/application/status/device_status_resolver_test.dart` |
+| `device.status.resolver.projects-supported-observations` | 投影未观察、不可用、有效值和读取失败状态。 | Domain | 无 | ✅ | 同上 |
+| `device.status.resolver.unready-session.hides-observations-for-both-fields` | 缺少设备或处于任一非 ready 状态时，两个字段均返回对应不可用原因，不泄露已有观测。 | Domain | 无 | ✅ | 同上 |
+| `device.status.resolver.unsupported-fields.override-existing-observations` | 字段不受支持时，即使存在可用值或读取失败观测，仍返回 unsupported。 | Domain | 无 | ✅ | 同上 |
+| `device.status.resolver.read-failures.preserve-reason-for-each-field` | 两个字段的三种读取失败原因均原样投影，内部诊断不进入公开结果。 | Domain | 无 | ✅ | 同上 |
+| `device.status.resolver.partial-observation.keeps-other-field-unobserved` | 一个受支持字段尚未观察时保持 notObserved，另一字段的零值仍为 available。 | Domain | 无 | ✅ | 同上 |
+| `device.status.session.replacement-isolates-observations` | 状态 Provider 在连接会话替换后只读取新会话事实，旧会话迟到更新不影响结果，断开后返回 deviceMissing。 | Provider + runtime/telemetry store | 无 | ✅ | `test/features/device/application/status/device_status_session_test.dart` |
 | `device.status.remaining-time.reports-value-pending-and-read-failure` | 通用 Device 状态快照必须为 `remainingTime` 返回分钟值；缺失设备、未知 Profile、未收到首个遥测值及 BLE 读取失败均返回统一的类型化状态，不让调用方读取原始 telemetry map。 | Provider + Registry snapshot fake | 无 | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
 | `device.connection-facts.exposes-typed-current-and-ready-devices` | Device 公开连接事实按稳定逻辑 ID 返回可输出设备；未选择时返回类型化不可用原因，显式选择后才公开当前输出设备与可控 target。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
+| `device.runtime-catalog.exposes-sorted-read-only-snapshots` | 运行时设备目录只投影连接会话、状态、展示名、输出可用性和产品；设备按逻辑 ID 排序，ready 输出列表完成过滤，按 ID 查询不触发额外链路且返回列表不可修改。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
 | `device.control.current-target.rejects-unavailable` | 控制命令入口在没有可用当前 target 时不访问控制域，并返回包含类型化不可用原因的拒绝结果。 | Application / Domain | 无 | ✅ | 同上 |
 | `device.control.current-target.routes-available-target` | 控制命令入口对可用目标必须原样转交该逻辑设备 ID 与连接代次及控制意图，不能退化为全局或首个连接 target。 | Application / Domain fake | 无 | ✅ | 同上 |
 | `device.resonance-control.unavailable-target.rejects-commands` | Resonance 面向 Device 的控制门面在当前 target 不可用时拒绝模式和双通道强度命令，不改变共鸣状态、不创建 lease，也不发送输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.control-contracts.avoid-resonance-domain-model` | Device 仲裁、控制意图、协调器与 session registry 使用 Device 控制契约，不能重新导入 Resonance domain 的模式模型。 | 静态依赖契约 | 无 | ✅ | `test/features/device/application/device_control_contract_dependency_test.dart` |
+| `device.feature-code.does-not-construct-device-control-targets` | Controller、Resonance、Story 只能消费 `DeviceTargetAvailable.target`，不得按逻辑设备 ID 与 session 自行构造 `DeviceSignalControlTarget`。 | 静态依赖契约 | 无 | ✅ | 同上 |
 | `device.control-providers.avoid-resonance-feature-dependency` | Device 控制 Provider 只能暴露中立意图和 participant 生命周期，不能读取 Resonance 的播放、强度、时间线或同步实现。 | 静态依赖契约 | 无 | ✅ | 同上 |
 | `device.control-providers.avoid-controller-feature-dependency` | Device 控制 Provider 只能保留中立 preset 意图与 participant 生命周期，不能读取 Controller 的波形状态、播放器或 provider。 | 静态依赖契约 | 无 | ✅ | 同上 |
 | `device.output-participant.attaches-exact-session` | Feature 注册的输出 participant 仅为精确 `logicalDeviceId + connectionSessionId` 创建一次，不能由 UI 选择或其他 session 复用。 | Application | 无 | ✅ | `test/features/device/application/device_output_participant_registry_test.dart` |
 | `device.output-participant.late-factory-attaches-active-targets` | Feature 在 Device target 已 ready 后注册 factory 时，必须只补挂当前活跃 target。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.late-factory-receives-active-source-grant` | 已获授权的精确 target/session 在 Feature 延迟注册 factory 后，只有同一 source 的新 participant 获得既有授权；不得从当前选择推断授权。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.duplicate-factory.rejects` | 同一 source 不能注册两个 Feature factory，防止一个模式将授权分派给不确定 producer。 | Application | 无 | ✅ | 同上 |
-| `device.output-participant.invalid-target.rejects` | 空逻辑设备 ID 或无效 session 的 target 不得创建 participant。 | Application | 无 | ✅ | 同上 |
-| `device.output-participant.unregister-disposes-attached` | Feature 注销 factory 时必须释放已 attach participant，后续控制不能继续访问该 source。 | Application | 无 | ✅ | 同上 |
+| `device.connection.invalid-session.rejects-before-runtime-publication` | 空逻辑设备 ID 或非正 `connectionSessionId` 必须在 BLE→Device 准入边界被拒绝并清理；不得发布 RuntimeCatalog、target、participant 或 grant。当前测试覆盖部分会话隔离，尚未直接验证此完整合同。 | Coordinator + Reducer + Registry fake | 无 | 🟡 | `test/features/device/application/connection/device_runtime_reducer_test.dart` |
+| `device.output-participant.unregister-disposes-attached` | Feature 注销 factory 时必须释放已 attach participant，后续控制不能继续访问该 source。 | Application | 无 | ✅ | `test/features/device/application/device_output_participant_registry_test.dart` |
 | `device.output-participant.revokes-and-disposes-exact-session` | 旧 session detach 时仅撤销、停止、清理并释放它自己的 participant，替换 session 保持完整。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.grants-only-owning-source` | 输出授权仅通知当前模式所属的 participant source，不误唤醒其他 Feature producer。 | Application | 无 | ✅ | 同上 |
 | `device.output-participant.lifecycle-attaches-and-revokes-session` | Device target 生命周期 ready/disconnected 必须驱动 participant attach 与 revoke/detach，且不暴露 BLE lease。 | Application + lifecycle fake | 无 | ✅ | 同上 |
 | `device.output-participant.lifecycle-grants-owning-source` | 真实 Device 控制模式授权必须通知精确 target/session 的所属 participant source，不授权其他 producer。 | Application + lifecycle/Router fake | 无 | ✅ | 同上 |
 | `device.output-participant.context-provides-exact-port` | Factory 接收的 context 必须同时携带精确 target/session 与其 Device 输出端口，Feature 无需回查 domain 或当前选择。 | Application | 无 | ✅ | 同上 |
+| `device.connection-contracts.keep-managed-handles-internal` | Device 面向 Feature 的连接快照和产品运行时集合不得公开 `BleManagedConnection` 或原始连接集合；只可发布逻辑 ID、session、产品和展示标量。 | Static dependency contract | 无 | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 | `device.story-output.binding-selects-exact-session` | Story 输出端口按精确逻辑设备与连接代次选择 binding；替换 session 不可复用旧 binding，未指定 target 才使用兼容 fallback。 | Application + Router fake | 无 | ✅ | `test/features/device/application/device_story_output_access_test.dart` |
 | `device.story-output.submits-to-exact-session` | Story lease 提交信号时只能写入该 lease 的精确连接 session，不能回退到全局输出端。 | Application + recording BLE transport | 无 | ✅ | 同上 |
 | `device.story-output.stale-session-does-not-fallback` | 旧连接 session 被移除后，携带其 lease 的迟到 Story 信号不得写回旧 transport，也不得回退到兼容全局输出端。 | Application + recording BLE transport | 无 | ✅ | 同上 |
-| `device.configuration-scope.products.have-distinct-stable-codes` | ONE 与 MIO 使用不同的稳定配置作用域编码；未知编码不能被解析为已知作用域。 | Domain | 无 | ✅ | `test/features/device/domain/models/configuration_scope_test.dart` |
+| `device.product-id.storage-code.round-trips` | 每个已知产品的稳定存储编码可逆解析，未知产品编码不被伪造为已知产品。 | Domain | 无 | ✅ | `test/features/device/domain/models/omao_product_id_test.dart` |
+| `device.configuration-scope.mapping.resolves-one-to-one` | Device 内部唯一映射为 ONE/MIO 分别派生不同的配置 Scope。 | Domain | 无 | ✅ | `test/features/device/domain/models/configuration_scope_test.dart` |
+| `device.configuration-scope.storage-code.parses-known-and-rejects-unknown` | 已知 Scope 编码可解析（允许边界空白），未知编码返回空或由严格解析拒绝。 | Domain | 无 | ✅ | 同上 |
 
 ### 2.2 设备上下文与连接投影
 
 | 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
 |---|---|---|---|---|---|
-| `device.context.binding.rejects-unconfirmed-capabilities` | 缺失、停用、legacy、未知 Profile 和未知能力版本的绑定返回明确不可用原因，不暴露能力、作用域或输出可用状态。 | Provider + 绑定 fake | 无 | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
-| `device.context.mio-binding.restores-vibration-only` | 已确认的 MIO 绑定在离线时恢复 vibration 能力与 MIO 作用域，不能输出。 | Provider + 绑定 fake | 无 | ✅ | 同上 |
-| `device.context.persisted-binding.restores-offline-capability` | 从真实仓储写入的绑定读回 ONE 的缓存能力和作用域，离线不可输出。 | Provider + Repository + 内存 Drift | 无 | ✅ | 同上 |
-| `device.context.stale-binding.keeps-confirmed-session` | 离线绑定读取尚未完成时设备完成连接，迟到的旧绑定结果不得覆盖当前确认的能力及会话。 | Provider + 可控异步结果 | 无 | ✅ | 同上 |
-| `device.context.connection.transitions-between-cache-and-session` | 离线绑定、确认连接和重连之间切换能力来源；只有 ready 且可输出的会话开放输出，旧绑定版本不能恢复能力。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
-| `device.connection-store.projects-multi-product-state` | ONE 与 MIO 的连接投影及遥测互不干扰；确认的 MIO Profile 投影为 vibration 单通道和独立作用域。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
+| `device.context.binding.rejects-unconfirmed-capabilities` | 缺失、停用、legacy、未知 Profile 和未知能力版本的绑定返回明确不可用原因；旧链路测试尚待迁移。 | Provider + 绑定 fake | 无 | 🟡 | `test/features/device/application/connection/device_connection_store_test.dart` |
+| `device.context.binding.rejects-untrusted-identity-and-capability` | 缺失或停用 binding、未确认身份、未知 Profile、缺失或不支持的能力版本分别返回对应原因。 | Provider + 绑定 fake | 无 | ✅ | `test/features/device/application/connection/device_context_boundaries_test.dart` |
+| `device.context.binding.restores-confirmed-product-scope` | 离线确认的 MIO binding 恢复 MIO 产品、作用域、缓存来源及单 vibration 能力。 | Provider + 绑定 fake | 无 | ✅ | 同上 |
+| `device.context.confirmed-connection.overrides-stale-binding` | ready 已确认连接优先于过期 binding，返回当前产品、作用域和在线能力来源。 | Provider + 连接及绑定 fake | 无 | ✅ | 同上 |
+| `device.context.conflicting-connections.rejects-product-facts` | 同产品出现多个活跃连接时返回冲突原因，不生成可用上下文。 | Provider + 连接 fake | 无 | ✅ | 同上 |
+| `device.context.unknown-connection.rejects-product-facts` | 在线连接 Profile 未知时返回 unknownProfile，不从设备名称推断能力。 | Provider + 连接 fake | 无 | ✅ | 同上 |
+| `device.context.available-derives-scope-and-preserves-facts` | 可用上下文保留同一可信来源的产品、能力和来源，并仅从产品派生 Scope。 | Domain | 无 | ✅ | `test/features/device/domain/models/device_context_test.dart` |
+| `device.context.available-exposes-confirmed-facts` | 已确认连接来源的可用上下文保留 ONE 产品、双通道能力和 `confirmedConnection` 来源。 | Domain | 无 | ✅ | 同上 |
+| `device.context.unavailable-exposes-only-a-typed-reason` | 不可用上下文只公开逻辑设备 ID 和类型化原因，不形成包含能力或 Scope 的半成品分支。 | Domain | 无 | ✅ | 同上 |
+| `device.context.mio-binding.restores-vibration-only` | 已确认的 MIO 绑定在离线时恢复 vibration 能力与 MIO 作用域，不能输出。 | Provider + 绑定 fake | 无 | 🟡 | `test/features/device/application/connection/device_connection_store_test.dart` |
+| `device.context.persisted-binding.restores-offline-capability` | 从真实仓储写入的绑定读回 ONE 的缓存能力和作用域，离线不可输出；旧链路测试尚待迁移。 | Provider + Repository + 内存 Drift | 无 | 🟡 | 同上 |
+| `device.context.stale-binding.keeps-confirmed-session` | 离线绑定读取尚未完成时设备完成连接，迟到的旧绑定结果不得覆盖当前确认的能力及会话；旧链路测试尚待迁移。 | Provider + 可控异步结果 | 无 | 🟡 | 同上 |
+| `device.context.connection.transitions-between-cache-and-session` | 离线绑定、确认连接和重连之间切换能力来源；只有 ready 且可输出的会话开放输出，旧绑定版本不能恢复能力；旧链路测试尚待迁移。 | Provider + Registry snapshot fake | 无 | 🟡 | 同上 |
+| `device.connection-store.projects-multi-product-state` | ONE 与 MIO 的连接投影及遥测互不干扰；确认的 MIO Profile 投影为 vibration 单通道和独立作用域；旧链路测试尚待迁移。 | Provider + Registry snapshot fake | 无 | 🟡 | 同上 |
+| `device.connection-state.projects-ble-lifecycle` | Device 业务连接状态将 BLE discovering 收敛为 connecting、degraded/disconnected 收敛为 offline，其余业务可见生命周期保持明确类型，不向 Feature 暴露 BLE enum。 | Domain / 连接适配 | 无 | ✅ | `test/features/device/application/connection/device_connection_state_mapper_test.dart` |
+| `device.runtime.confirmed.replaces-newer-session` | 运行时归约器只接受同一逻辑设备的相同或更新连接代次；迟到旧 session 的确认不得覆盖当前快照。 | Domain / Runtime reducer | 无 | ✅ | `test/features/device/application/connection/device_runtime_reducer_test.dart` |
+| `device.runtime.updated.requires-exact-session` | 运行时状态更新必须匹配精确逻辑设备与连接代次，不能由旧 session 改写当前连接事实。 | 同上 | 无 | ✅ | 同上 |
+| `device.runtime.disconnected.clears-matching-selection` | 精确 session 断开时归约器移除目录条目并同步清空当前选择。 | 同上 | 无 | ✅ | 同上 |
 | `device.connection-store.rejects-unknown-target-without-fallback` | 选择未知设备时不回退到其他 ready 设备。 | 同上 | 无 | ✅ | 同上 |
+| `device.detail.aggregates-explicit-device-facts` | 指定逻辑设备的详情聚合 context、轻量 runtime、强类型 status 与精确 target；设备离开目录后 runtime 为空且 target 明确为 deviceMissing，不能回退到其他设备。 | Provider + Registry snapshot fake | 无 | ✅ | 同上 |
+| `device.target.resolves-explicit-session-or-typed-unavailability` | 指定设备 target 必须区分缺失、未知产品、冲突、未就绪、不可输出、无效会话；仅当前请求设备可用时返回由 Device 构造的精确逻辑 ID 与 session。 | Domain + 连接投影 | 无 | ✅ | `test/features/device/application/connection/device_current_target_test.dart` |
 | `device.current-target.reports-availability` | 当前目标以类型化结果区分未选择、设备消失、未知产品、同产品冲突、非 ready、不可输出、无效会话和可输出状态，调用方无需解释裸逻辑设备 ID。 | Domain + 连接投影 | 无 | ✅ | `test/features/device/application/connection/device_current_target_test.dart` |
 | `device.current-target.control-target.requires-availability` | 仅类型化结果为可用时才能转换成精确的逻辑设备和会话控制 target；未选择或不可输出时不得构造控制 target。 | 输出契约 / Domain | 无 | ✅ | 同上 |
-| `device.selected-context.projects-target-capability-and-scope` | 已选择设备统一投影类型化 target、精确会话、能力和配置作用域；未选择时不伪造 context，MIO 不暴露 swing 能力。 | Provider + Registry snapshot fake | 无 | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
-| `device.selected-context.session-change.requires-fresh-context` | 连接代次变更后，旧 context 即使暂时保留也不能继续标记为可输出；ready typed target 在 context 刷新中可持续输出，而新 context 必须与新会话精确匹配。 | 同上 | 无 | ✅ | 同上 |
+| `device.selected-context.projects-target-capability-and-scope` | 已选择设备统一投影类型化 target、精确会话、能力和枚举化配置作用域；未选择时不伪造 context，MIO 不暴露 swing 能力。runtime 输出状态不写入 `DeviceContext`。 | Provider + Registry snapshot fake | 无 | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
+| `device.selected-context.session-change.requires-fresh-context` | 连接代次变更后，稳定 context 只表达能力；会话、连接状态和输出可用性必须从 runtime/target 重新查询，不能由旧 context 缓存或伪造。 | 同上 | 无 | ✅ | 同上 |
 | `device.current-target.output-loss.revokes-control` | 当前目标由可用变不可用时，`SignalModeNotifier` 必须撤销其输出控制并关闭模式；恢复后当前 target 必须切换到新 session，旧 session 的控制 slot 必须移除且不能恢复输出。 | Provider + Registry/Router fake | 无 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `device.connection-store.blocks-conflicting-product-devices` | 同产品存在冲突连接时，产品入口与设备上下文均不授予能力和输出可用状态。 | 同上 | 无 | ✅ | 同上 |
 | `device.connection-store.preserves-other-product-on-reconnect` | 一台设备重连或会话变化时，不改写另一产品的选择与连接投影。 | 同上 | 无 | ✅ | 同上 |
+| `device.product-history.provider.reads-local-history-only` | 产品历史 provider 只读取当前账号本地成功连接记录，不推断在线连接、设备能力或输出 target。 | Provider + Repository fake | 无 | ✅ | `test/features/device/application/providers/device_product_history_providers_test.dart` |
 | `device.connection-orchestration.anonymous-session.ignores-discovery` | 未建立账号 session 时，通用 Device 编排不得创建扫描订阅、调用 BLE Registry 或遗留候选/操作状态。 | Provider + SessionLifecycle | 无 | ✅ | `test/features/device/application/connection/device_connection_orchestrator_test.dart` |
+| `device.connection-actions.anonymous-session-keeps-public-operation-idle` | Feature 经 `deviceConnectionActionsProvider` 发起扫描但没有账号会话时，对外 `deviceConnectionOperationStateProvider` 保持 `DeviceConnectionIdle`。 | Provider + SessionLifecycle | 无 | ✅ | 同上 |
+| `device.connection-coordinator.discovery-restart.stops-previous-and-invalidates-candidates` | 新扫描先停止上一次 Registry 扫描，清空候选并令旧候选引用失效；对外重新发布 discovering。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.discovery-publishes-safe-candidate-snapshot` | 启动扫描公开 `DeviceDiscovering`；候选仅投影展示名、RSSI 和当前扫描会话生成的引用。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.discovery.candidate-lists.are-immutable-snapshots` | 扫描和候选选择状态均复制输入列表；原列表修改和调用方增删均不能改变已发布快照。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.discovery-completed-without-candidates-publishes-completion` | Registry 正常结束且候选为空时，Coordinator 必须清理扫描中状态并公开 `DeviceDiscoveryCompleted(noCandidates)`，使业务层可观察本次扫描已结束。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-operation-state.forwards-ble-completion-to-business` | BLE 正常结束后，业务订阅的 `deviceConnectionOperationStateProvider` 必须依次观察到初始 Idle、扫描中及 `DeviceDiscoveryCompleted(noCandidates)`，不依赖 BLE stream 的 `onDone`。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.discovery-completed-one-candidate-connects-immediately` | Registry 正常结束且仅保留一个候选时，Coordinator 必须跳过自动连接延迟、立即消费该候选并进入 connecting。 | Provider + controllable Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.discovery-completed-many-candidates-requires-selection` | Registry 正常结束且有多个候选时，Coordinator 必须保留候选引用并公开候选选择状态，不得自动连接。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.stop-discovery-returns-to-idle` | 业务主动停止扫描时，Coordinator 必须停止 Registry 扫描、清理 transient 候选状态并回到 Idle，不将取消伪造为扫描完成。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.multiple-candidates.require-selection` | 多候选按信号强度稳定排序后，公开 `DeviceCandidateSelectionRequired`，页面只能从该分支候选取得连接引用。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.discovery-error.clears-candidates-and-fails` | 扫描底层报错后停止 Registry 扫描、清空候选和引用，并以 `DeviceConnectionFailed(scanFailed)` 发布失败状态。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.connect.consumes-ref-and-hides-it` | 使用有效候选引用开始连接时立即消费引用、停止候选公开，并只以不含 ref 的 `DeviceConnectionAttempt(displayName)` 发布连接中；重复使用旧引用不再请求 BLE。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.connect.rejects-unsupported-profile-before-admission` | BLE 已确认连接但 Catalog 不支持其 Profile 时，Coordinator 以该连接的 exact session 请求断开并发布 `unsupportedProfile`，不进入连接准入或运行时写入。 | Provider + Registry fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.confirmed-runtime.survives-persistence-failure` | 已确认且准入通过的连接先发布 RuntimeStore 与完成状态；binding、产品历史或设备历史的 best-effort 写入失败不得回滚 runtime 或伪造连接失败。 | Provider + Registry/Repository fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.disconnect.terminates-exact-session-first` | 业务调用 disconnect 后，Coordinator 从 RuntimeStore 取得精确 session，先终止 Manager 输出域，再以 `userDisconnect` 请求 Registry 断开；stopFailed 不阻止请求断连，且不新增操作状态。 | Provider + Manager/Registry recording fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.disconnect.nonblocking-termination-continues-registry` | `terminateTarget` 返回 stopped 或 alreadyInactive 时，Coordinator 同样继续向 Registry 请求断连；Registry 接受请求本身不得乐观删除 RuntimeStore。 | Provider + Manager/Registry recording fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.disconnect.registry-failure-keeps-runtime` | Registry 拒绝主动断连时，对外以错误完成，不伪造已断开事件，且保留 RuntimeStore 的当前 session。 | Provider + Manager/Registry recording fake | 无 | ✅ | 同上 |
+| `device.connection-coordinator.disconnect.missing-runtime-completes-without-side-effects` | 断开不存在于 RuntimeStore 的逻辑设备时按幂等 no-op 完成，不能调用 Manager 或 Registry，更不能按同 ID 影响潜在新 session。 | Provider + Manager/Registry recording fake | 无 | ✅ | 同上 |
 | `device.connection-orchestration.multiple-candidates.await-selection` | 扫描同时发现多个候选时，Device 按信号强度排序、停止扫描并进入候选选择状态，不由 Controller 决定连接生命周期。 | Provider + Registry fake | 无 | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `device.connection-policy.empty-candidates.keeps-discovering` | 纯连接规则在空候选时保持扫描，并使用组合根规定的 2 秒默认自动连接延迟。 | Domain | 无 | ✅ | `test/features/device/application/connection/device_connection_policy_test.dart` |
+| `device.connection-policy.completed-empty-candidates-completes` | 扫描正常结束且候选为空时，纯规则返回 `CompleteDiscovery(noCandidates)`，不再保持 scanning。 | 同上 | 无 | ✅ | 同上 |
+| `device.connection-policy.admission.prioritizes-unconfirmed-identity` | 身份未确认时优先拒绝为 `identityUnconfirmed`，不泄露产品意图或连接配额结果。 | 同上 | 无 | ✅ | 同上 |
+| `device.connection-policy.admission.rejects-incomplete-identity` | 即使 isConfirmed 为真，缺少逻辑 ID 或受支持产品仍必须以 `identityUnconfirmed` 拒绝。 | 同上 | 无 | ✅ | 同上 |
+| `device.connection-policy.admission.prioritizes-product-mismatch` | 已确认身份但产品意图不匹配时，优先返回 `productMismatch`。 | 同上 | 无 | ✅ | 同上 |
+| `device.connection-policy.admission.enforces-other-device-limit` | 同产品其他活跃逻辑设备达到配额时拒绝新连接；同一逻辑设备重连不重复计数。 | 同上 | 无 | ✅ | 同上 |
+| `device.connection-policy.single-candidate.schedules-auto-connect` | 对由 Device 创建引用的唯一候选，规则返回该候选与 2 秒延迟的 `ScheduleAutoConnect`。 | Domain + Device candidate fixture | 无 | ✅ | `test/features/device/application/connection/device_connection_orchestrator_test.dart` |
+| `device.connection-policy.multiple-candidates.requires-selection` | 多个规范化候选时规则返回 `RequireCandidateSelection`，不安排自动连接。 | 同上 | 无 | ✅ | 同上 |
+| `device.output-arbitration.unowned.grants-without-revocation` | target 没有 active owner 时，任意业务来源可直接获得输出授权，不撤销不存在的旧 owner。 | Domain / 仲裁规则 | 无 | ✅ | `test/features/device/application/control/device_output_arbitration_policy_test.dart` |
+| `device.output-arbitration.interactive-owners.replace-each-other` | preset 与 resonance 可相互切换，且新授权必须要求撤销旧 grant。 | 同上 | 无 | ✅ | 同上 |
+| `device.output-arbitration.story.preempts-interactive-owner` | Story 请求可抢占 preset 或 resonance，并要求先撤销原 owner。 | 同上 | 无 | ✅ | 同上 |
+| `device.output-arbitration.story.rejects-interactive-preemption` | Story 持有输出时，preset 与 resonance 不能在 Story 释放前抢占，返回 policyRejected。 | 同上 | 无 | ✅ | 同上 |
+| `device.output-arbitration.story.renews-with-revocation` | Story 自身重新取得授权时仍撤销旧 grant，确保 exact target 只有一份有效授权。 | 同上 | 无 | ✅ | 同上 |
+| `device.output-arbitration.status.does-not-affect-owner-decision` | Policy 只根据 owner 作仲裁；槽位控制状态由 Manager 前置校验，不改变 Story 独占的拒绝结论。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.issues-grant-and-release-ends-idle` | ready target 获得 grant 后可提交帧；主动 release 成功后状态直接收敛到 idle，旧 grant 不能再次提交。 | Application + recording adapter | 无 | ✅ | `test/features/device/application/control/device_control_manager_test.dart` |
+| `device.control-manager.story-owner-excludes-interactive-owner` | Story 持有 grant 时，Manager 拒绝 preset 等 interactive owner 的新授权。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.release-completes-on-stop-failure` | 主动 release 即使停止失败也正常完成，并将 target 保持在 revoked(safetyStopFailed)，禁止再次授权。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.rejects-explicit-unsupported-channel` | 已确认能力不包含的显式逻辑通道必须在派发前以 unsupportedChannel 拒绝。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.owns-delay-and-duration-with-injected-clock` | Manager 以可控单调时钟延迟派发、清除协议 timing，并在持续时间结束后停止输出而保留 grant 继续可用。 | Application + controllable clock/recording adapter | 无 | ✅ | 同上 |
+| `device.control-manager.replacing-running-frame-stops-before-delayed-frame` | 用延迟新帧替换运行中帧时，旧输出必须先停止；新帧仅在其开始时刻派发。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.terminate.closes-gate-before-stop` | 主动断连先同步关闭 exact session 提交闸门并撤销状态；异步 stop 尚未完成时同 target 不能再次终止或继续使用旧授权。 | Application + 可控 stop adapter | 无 | ✅ | `test/features/device/application/control/device_control_manager_test.dart` |
+| `device.control-manager.terminate.ignores-unknown-or-old-session` | 未知或旧 session 的主动断连返回 alreadyInactive，不调用 stop，也不能操作同一逻辑设备的新 session。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.terminate.keeps-revoked-after-stop-failure` | stop adapter 失败后仍维持 revoked，并记录 safetyStopFailed，供 Coordinator 继续请求底层断连。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.lifecycle.invalidates-only-exact-session` | BLE 生命周期失效只撤销并停止对应 exact session；同逻辑设备的替换 session 保持可用。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.state.reports-unavailable-for-inactive-session` | `stateOf` 与 `watch` 对未知或已销毁的 exact session 都只返回 unavailable，不复用其他连接会话的控制状态。 | 同上 | 无 | ✅ | 同上 |
+| `device.control-manager.ready-without-adapter-keeps-target-unavailable` | Factory 未能为 Router 已失效的 target 创建 Adapter 时，Manager 不建立槽位，状态维持 unavailable，终止返回 alreadyInactive。 | Application + Adapter factory fake | 无 | ✅ | 同上 |
+| `device.logical-output-adapter.factory-rejects-unready-target` | Router 未持有 exact ready session 时，Factory 不创建 Adapter，Manager 不得建立可控制槽位。 | Adapter + Router fake | 无 | ✅ | `test/features/device/application/control/device_logical_output_adapter_test.dart` |
+| `device.logical-output-adapter.derives-capability-from-confirmed-profile` | Factory 仅以 Router 当前 exact target 的已确认 Profile 映射 Device 能力；MIO Profile 只暴露 vibration。 | 同上 | 无 | ✅ | 同上 |
+| `device.logical-output-adapter.rejects-unrecognized-confirmed-profile` | Router 虽 ready 但其已确认 Profile 不在 Device 事实目录时，Factory 不创建 Adapter。 | 同上 | 无 | ✅ | 同上 |
+| `device.logical-output-adapter.maps-frame-and-owner-to-router` | Adapter 将逻辑帧映射为 Core `DeviceSignal`，并把已决策 owner 映射为审计 `SignalSource` 后提交至 exact target。 | 同上 | 无 | ✅ | 同上 |
+| `device.logical-output-adapter.maps-all-owners-to-router-source` | preset、resonance、story 均映射为各自固定的 Core `SignalSource`；Adapter 不保存或仲裁 owner。 | 同上 | 无 | ✅ | 同上 |
+| `device.logical-output-adapter.idle-and-stop-use-exact-router-target` | idle 与 stop 均通过 `Router.stop` 停止同一个 exact target，不推断或复用其他会话。 | 同上 | 无 | ✅ | 同上 |
+| `device.logical-output-adapter.maps-router-rejection-to-target-unavailable` | Router 拒绝提交/停止时，Adapter 返回 targetUnavailable；停止结果收敛为 adapterFailed。 | 同上 | 无 | ✅ | 同上 |
+| `device.logical-output-adapter.converts-router-exceptions-to-target-unavailable` | Router 提交或停止抛出异常时，Adapter 不向 Manager 泄露异常，统一收敛为 targetUnavailable/adapterFailed。 | 同上 | 无 | ✅ | 同上 |
 
 ### 2.3 设备输出契约
 
 | 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
 |---|---|---|---|---|---|
 | `device.output.frame.preserves-logical-levels` | 输出帧复制逻辑通道强度、缺失通道按零读取且不允许调用方修改已提交帧。 | Domain | 无 | ✅ | `test/features/device/application/control/device_signal_output_port_test.dart` |
-| `device.output.frame.rejects-out-of-range-levels` | Device 输出帧拒绝小于 0 或大于 100 的逻辑强度。 | 同上 | 无 | ✅ | 同上 |
+| `device.output.frame.defers-invalid-input-to-submit` | 输出帧允许构造非法逻辑参数，不在构造期抛出异常；授权输出接口会在提交时统一校验。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.frame.empty-levels.is-idle` | 空逻辑输出帧代表空闲，并为未给出的每个逻辑通道返回零。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.producer-id.trims-and-rejects-blank` | 生产者标识标准化首尾空白，并拒绝空白标识，避免不同生产者共享不可辨认的授权。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.handle.exposes-exact-session` | 输出 handle 必须携带生产者、稳定逻辑设备 ID 与连接代次，供后续 Device 实现阻断旧会话发送。 | 同上 | 无 | ✅ | 同上 |
@@ -79,6 +173,7 @@
 | `device.output.submission.rejects-accepted-as-failure` | 拒绝结果不能伪装为 accepted；成功必须使用独立的 accepted 结果。 | 同上 | 无 | ✅ | 同上 |
 | `device.session-output.rejects-unbound-and-stale-handle` | 未绑定 lease 的 handle 必须被拒绝；逻辑设备或连接代次不匹配的 handle 必须标为 stale，不得提交输出。 | Application + fake BLE transport | 无 | ✅ | 同上 |
 | `device.session-output.submits-only-bound-exact-session` | 已绑定的 handle 只能通过其精确 session 输出；lease 释放并解绑后，旧 handle 不能继续提交。 | Application + recording BLE transport | 无 | ✅ | 同上 |
+| `device.session-output.invalid-frame-is-rejected` | 已授权的精确 session 对空帧、越界强度或非法时序以 `invalidFrame` 拒绝，不将其编码或写入 BLE。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.port.submits-authorized-frame-and-stops` | 精确 target/session 的有效授权 handle 能提交非零逻辑帧并写出 payload；停止后写出空闲帧。 | 输出契约 + fake BLE transport | 无 | ✅ | `test/features/device/application/control/device_session_signal_output_port_test.dart` |
 | `device.output.port.rejects-missing-or-stale-handle` | 未绑定生产者的 handle 返回 `notAuthorized`，不同连接代次的 handle 返回 `staleHandle`，两者均不得写出 payload。 | 同上 | 无 | ✅ | 同上 |
 | `device.output.port.revoked-lease-removes-producer-handle` | Device 撤销 producer lease 后不再发放 handle，已发放的 handle 也不能停止或继续输出。 | 同上 | 无 | ✅ | 同上 |
@@ -128,7 +223,7 @@ Controller 配置已按 scope 隔离；MIO 仍仅开放 vibration，未适配的
 | `controller.config.scope.isolates-writes-and-reset` | ONE 与 MIO 可分别写入 vibration；MIO 删除或 reset 不影响 ONE，且 reset 后 MIO 仅保存 vibration。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
 | `controller.config.mio-swing.rejects-local-write` | MIO 拒绝本地创建 swing 自定义波形，数据库不产生写入。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
 | `controller.config.mio-swing.rejects-catalog-write` | MIO 拒绝写入 swing 官方目录变更，数据库不产生写入。 | Repository + 内存 Drift | 无 | ✅ | 同上 |
-| `controller.config.mio-sync.rejects-unscoped-backend` | 远端接口和 outbox 尚无作用域时拒绝 MIO 同步，不请求网络或修改 ONE 配置。 | Sync coordinator + 内存 Drift | 无 | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.mio-sync.requests-scoped-vibration-only` | MIO 同步只请求 vibration，并在请求中携带 `scope=omao_mio`。 | Sync coordinator + fake API | 无 | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `device.storage.scope.prerelease-schema-repair.is-idempotent` | 未发布的旧 v15 库补充作用域字段后，波形、常用槽位、目录状态和待上传快照均归属 ONE；重复打开不重复迁移或丢失数据。 | Migration + 真实 SQLite 文件 | 无 | ✅ | `test/core/database/v15_controller_scope_migration_test.dart` |
 | `device.storage.scope.migration.rebuilds-composite-constraints` | 从线上 v14 升级到 v15 时，重建 scope-aware 同步状态主键和目录主键；历史配置、槽位、keyframe 与同步状态归属 ONE，且无外键错误。 | Migration + 真实 SQLite 文件 | 无 | ✅ | 同上 |
 | `device.storage.scope.isolates-schema-records` | 新 v15 数据库中 ONE 与 MIO 可使用相同 waveform key、相同 vibration 槽位坐标，并保存各自同步状态与目录状态。 | SQLite schema contract | 无 | ✅ | 同上 |
@@ -143,6 +238,8 @@ Controller 配置已按 scope 隔离；MIO 仍仅开放 vibration，未适配的
 | `controller.background.mio-target.blocks-overlay` | MIO 不能开启未适配的后台悬浮控制；从 ONE 切换到 MIO 时关闭悬浮窗。 | Provider + bridge fake | 无 | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `controller.editor.offline-one.allows-supported-channel` | 已确认 ONE 的离线缓存允许进入受支持通道的编辑页面。 | Widget + Provider | 无 | ✅ | `test/features/controller/presentation/controller_editor_context_gate_test.dart` |
 | `controller.editor.invalid-capability.blocks-access` | 设备能力不支持路由通道时拒绝进入编辑页。 | 同上 | 无 | ✅ | 同上 |
-| `device.mio.confirmed-profile.exposes-single-channel` | 真实 MIO Profile 与输出映射确认后，从连接到能力发布验证单通道；目前 Profile 尚未注册。 | BLE + Device 集成 | 无 | ⬜ | 待新增 |
-| `device.context.configuration.isolates-products` | Controller 接入配置作用域后，验证 ONE / MIO 的波形、槽位及同步数据隔离。 | Device + Controller 集成 | 无 | ⬜ | 待新增 |
-| `device.context.offline.permits-config-only` | 页面接入上下文后，离线可查看编辑配置，“使用”和强度开关不可操作。 | Widget + Provider | 无 | ⬜ | 待新增 |
+| `device.mio.confirmed-profile.exposes-single-channel` | 从已确认的 MIO Profile 连接事实，经 `DeviceCapability`、`DeviceContext`、当前 target 与 `DeviceSessionSignalOutputPort` 验证只公开 vibration；授权后的实际输出必须写向 `F320` 并编码为 MIO 强度帧。Story 抢占该 preset 时必须在同一 MIO session 写出零强度安全帧。 | BLE + Device 集成 | Registry/Router/Transport fake | ✅ | `test/features/device/application/control/device_mio_output_integration_test.dart` |
+| `device.mio.output.isolates-one-and-rejects-stale-session` | ONE 与 MIO 同时 ready 时各自写入所属 transport；MIO session 替换后旧 session 的迟到帧必须拒绝，新 session 继续按 F320 编码，且不影响 ONE。 | BLE + Device 集成 | Router/Transport fake | ✅ | 同上 |
+| `device.output.story-handoff.isolates-targets-across-app-lifecycle` | ONE/MIO 同时 ready 且分别获 preset 授权后，Story 仅抢占 MIO 的精确 target/session；Story participant 经 Device lease 写入 MIO，应用退后台/回前台后两 target 仍可分别输出；MIO 断开后 Story 立即失权但 ONE 不受影响。 | BLE + Device + Story 跨 Feature 集成 | Registry lifecycle + Story participant + recording transport | ✅ | 同上 |
+| `device.context.configuration.isolates-products` | 已确认 ONE/MIO 连接分别驱动各自 scope；同名 vibration 波形、同坐标槽位可独立保存，MIO reset 不得改写 ONE。 | Device + Controller 集成 | Registry snapshot fake + 内存 Drift | ✅ | `test/features/device/application/device_configuration_scope_integration_test.dart` |
+| `device.context.offline.permits-config-only` | 已确认 binding 缓存的离线 MIO 可进入其 vibration 编辑页，但上下文仍标记为不可输出；“使用”与非零强度继续由不可输出 target 门禁。 | Widget + Provider | 无 | ✅ | `test/features/controller/presentation/controller_editor_context_gate_test.dart` |

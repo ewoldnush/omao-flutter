@@ -16,7 +16,7 @@ import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../device/application/control/device_control_providers.dart';
-import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../device/application/control/device_output_participant_registry.dart';
 import '../services/story_bridge_service.dart';
 import '../services/story_control_lease_coordinator.dart';
@@ -91,10 +91,14 @@ StoryBridgeService storyBridgeService(Ref ref) {
 
   late final StoryBridgeService service;
 
-  DeviceConnectionViewState? currentReadyDevice() {
+  DeviceRuntimeSnapshot? currentReadyDevice() {
     final devices =
-        ref.read(deviceConnectionCatalogProvider).readyOutputDevices;
-    return devices.isEmpty ? null : devices.first;
+        ref.read(deviceConnectionRuntimeCatalogProvider).readyOutputDevices;
+    // Unity's Bluetooth presentation has no target picker. Do not silently
+    // turn the first ready entry into a default target when multiple devices
+    // are connected; a Story target policy must be explicit before that is
+    // supported.
+    return devices.length == 1 ? devices.single : null;
   }
 
   Future<void> syncBluetoothUiForUnity({String reason = 'unknown'}) async {
@@ -232,7 +236,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
     // Keeping this service passive prevents duplicate progress publishes.
     listenToUnityMessages: false,
   );
-  Future<void> syncBluetoothState(DeviceConnectionViewState? device) {
+  Future<void> syncBluetoothState(DeviceRuntimeSnapshot? device) {
     final connected = device != null;
     AppLogger().info(
       '[BT-Sync] Device facts snapshot '
@@ -251,9 +255,10 @@ StoryBridgeService storyBridgeService(Ref ref) {
 
   unawaited(syncBluetoothUiForUnity(reason: 'providerInit'));
 
-  ref.listen<DeviceConnectionCatalog>(deviceConnectionCatalogProvider, (_, __) {
-    unawaited(syncBluetoothState(currentReadyDevice()));
-  });
+  ref.listen<DeviceConnectionRuntimeCatalog>(
+    deviceConnectionRuntimeCatalogProvider,
+    (_, __) => unawaited(syncBluetoothState(currentReadyDevice())),
+  );
 
   ref.onDispose(() {
     storyOutput.deactivate();

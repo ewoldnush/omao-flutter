@@ -17,7 +17,6 @@ import '../../data/controller_repository_impl.dart' as controller_data;
 import '../../data/bundled_official_catalog_source.dart';
 import '../../data/bundled_official_catalog_loader.dart';
 import '../../data/device_official_catalog_sources.dart';
-import '../../domain/models/device_binding.dart' as domain;
 import '../../domain/models/favorite_slot.dart' as domain;
 import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
@@ -41,12 +40,17 @@ import '../../domain/services/official_catalog_snapshot_validator.dart';
 import '../../domain/services/favorite_slot_preset_resolver.dart';
 import '../../../device/application/connection/device_usage_context.dart';
 import '../../../device/application/providers/device_binding_providers.dart';
-import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../device/application/connection/selected_device_context_provider.dart';
-import '../../../device/application/control/device_current_target_resolver.dart';
+import '../../../device/application/control/device_target_provider.dart';
 import '../../../device/application/control/device_control_access.dart';
+import '../../../device/application/control/device_signal_control_registry.dart';
 import '../../../device/application/control/device_control_providers.dart'
-    show devicePresetIntensityIntentProvider, signalModeNotifierProvider;
+    show
+        activeSignalDeviceControlStateProvider,
+        deviceSignalControlRegistryProvider,
+        devicePresetIntensityIntentProvider,
+        signalModeNotifierProvider;
 import '../../../device/application/control/signal_arbitration_policy.dart';
 import '../../../device/application/control/device_output_mode.dart';
 import '../../../device/application/control/device_output_participant_providers.dart';
@@ -688,7 +692,13 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
   }) async {
     var channelSynced = false;
     try {
-      final response = await apiClient.get(endpoint);
+      final response = await apiClient.get(
+        endpoint,
+        queryParameters: {'scope': ConfigurationScope.omaoOne.storageCode},
+      );
+      if (_remoteConfigurationScope(response) != ConfigurationScope.omaoOne) {
+        throw const FormatException('Remote configuration scope is invalid');
+      }
       channelSynced = await repository.syncChannelConfigFromRemoteResponse(
         channel,
         response,
@@ -722,6 +732,16 @@ Future<bool> syncWaveformsFromRemote(Ref ref) async {
   }
 
   return anyChannelSynced;
+}
+
+/// Scope was absent from the original ONE-only response schema. Preserve that
+/// compatibility explicitly, but never allow a scope-marked MIO payload into
+/// this legacy ONE helper.
+ConfigurationScope? _remoteConfigurationScope(Map<String, dynamic> response) {
+  final data = response['data'];
+  final rawScope = response['scope'] ?? (data is Map ? data['scope'] : null);
+  if (rawScope == null) return ConfigurationScope.omaoOne;
+  return rawScope is String ? ConfigurationScope.tryParse(rawScope) : null;
 }
 
 @riverpod
@@ -802,29 +822,6 @@ Future<ControllerCatalogInitializationResult> _catalogInitializationForScope(
   ),
 };
 
-@riverpod
-Future<List<domain.DeviceBinding>> deviceBindings(Ref ref) {
-  return ref.watch(controllerRepositoryProvider).getActiveDeviceBindings();
-}
-
-@riverpod
-Future<domain.DeviceBinding?> deviceBindingByLogicalDevice(
-  Ref ref,
-  String logicalDeviceId,
-) {
-  return ref
-      .watch(controllerRepositoryProvider)
-      .getDeviceBinding(logicalDeviceId);
-}
-
-@Deprecated(
-  'Use deviceBindingsProvider or deviceBindingByLogicalDeviceProvider.',
-)
-@riverpod
-Future<domain.DeviceBinding?> activeDeviceBinding(Ref ref) {
-  return ref.watch(controllerRepositoryProvider).getActiveDeviceBinding();
-}
-
 /// The sole Controller waveform scheduler.
 ///
 /// It owns timing/interpolation globally, while a Device-granted preset
@@ -845,9 +842,23 @@ WaveformPlayerService waveformPlayerService(Ref ref) {
 /// objects and are disposed with this application composition provider.
 final controllerPresetOutputRegistrationProvider =
     Provider<ControllerPresetOutputRegistration>((ref) {
+      // Preserve the legacy singleton as the first target's scheduler so
+      // existing single-device composition and read-only diagnostics keep
+      // their contract. Every additional target receives an isolated player.
+      final primaryPlayer = ref.watch(waveformPlayerServiceProvider);
+      var primaryPlayerAssigned = false;
       final registration = ControllerPresetOutputRegistration(
         registry: ref.watch(deviceOutputParticipantRegistryProvider),
-        player: ref.watch(waveformPlayerServiceProvider),
+        createPlayer: (context) {
+          if (!primaryPlayerAssigned) {
+            primaryPlayerAssigned = true;
+            return primaryPlayer;
+          }
+          return WaveformPlayerService(
+            output: context.output,
+            playbackRegistry: ref.read(waveformPlaybackRegistryProvider),
+          );
+        },
       );
       registration.register();
       ref.onDispose(registration.dispose);
@@ -860,15 +871,38 @@ final controllerPresetOutputRegistrationProvider =
 final controllerPresetOutputParticipantProvider =
     Provider<ControllerPresetOutputParticipant?>((ref) {
       ref.watch(controllerPresetOutputRegistrationProvider);
-      final currentTarget = ref.watch(deviceCurrentTargetProvider);
-      final target = resolveDeviceSignalControlTarget(currentTarget);
-      if (target == null) return null;
+      final availability = ref.watch(controllerSelectedDeviceTargetProvider);
+      if (availability is! DeviceTargetAvailable) return null;
+      final target = availability.target;
       final participant = ref
           .watch(deviceOutputParticipantRegistryProvider)
           .participantOf(target, DeviceOutputParticipantSource.preset);
       return participant is ControllerPresetOutputParticipant
           ? participant
           : null;
+    });
+
+/// Controller's selected-device bridge for the existing page selection.
+/// Downstream Controller code consumes the Device runtime/target contracts,
+/// not the legacy connection projection that still owns selection.
+final controllerSelectedDeviceRuntimeProvider =
+    Provider<DeviceRuntimeSnapshot?>((ref) {
+      final logicalDeviceId =
+          ref.watch(selectedDeviceContextProvider).logicalDeviceId;
+      return logicalDeviceId == null
+          ? null
+          : ref.watch(deviceRuntimeProvider(logicalDeviceId));
+    });
+
+final controllerSelectedDeviceTargetProvider =
+    Provider<DeviceTargetAvailability>((ref) {
+      final logicalDeviceId =
+          ref.watch(selectedDeviceContextProvider).logicalDeviceId;
+      return logicalDeviceId == null
+          ? const DeviceTargetUnavailable(
+            DeviceTargetUnavailableReason.deviceMissing,
+          )
+          : ref.watch(deviceTargetProvider(logicalDeviceId));
     });
 
 @riverpod
@@ -904,10 +938,22 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       if (previous != null &&
           (previousId != nextId ||
               previousId != null && previousSession != nextSession)) {
-        _onDisconnected();
-        _logicalDeviceId = next.logicalDeviceId;
-        _connectionSessionId = next.connectionSessionId;
-        if (_currentTargetUsesOneConfiguration) {
+        // Changing the page selection to another product is not a physical
+        // ONE disconnect. Its target-local participant keeps scheduling until
+        // that exact session is revoked; stopping it here used to make the
+        // selected device silently steal output from an already-running one.
+        final previousStillConnected =
+            previousId != null &&
+            ref.read(deviceRuntimeProvider(previousId))?.connectionSessionId ==
+                previousSession;
+        if (previous.isProduct(OmaoProductId.omaoOne) &&
+            (next.isProduct(OmaoProductId.omaoOne) ||
+                !previousStillConnected)) {
+          _onDisconnected();
+        }
+        if (next.isProduct(OmaoProductId.omaoOne)) {
+          _logicalDeviceId = next.logicalDeviceId;
+          _connectionSessionId = next.connectionSessionId;
           Future.microtask(_syncDefaultSelections);
         }
         _wasConnectedInCurrentFlow = next.isOutputAvailable;
@@ -933,12 +979,23 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
         swingIntensity: intent.swing,
         vibrationIntensity: intent.vibration,
       );
-      _requestPresetMode(intent.swing != 0 || intent.vibration != 0);
+      // This listener mirrors Device-owned intent into Controller UI. It must
+      // not issue another SelectSignalMode: SignalModeNotifier already
+      // arbitrated the user gesture that published this intent. Re-entering
+      // here races the same target lease and can revoke the just-granted
+      // participant output.
       _updatePlayer();
     });
     ref.listen<SignalMode>(signalModeNotifierProvider, (_, mode) {
-      if (mode == SignalMode.preset ||
-          mode == SignalMode.off ||
+      if (mode == SignalMode.preset) {
+        // Device clears a participant's cached intent while a target lease is
+        // transitioning. Once the exact preset participant is granted again,
+        // replay the Controller-owned UI intent through its opaque Device
+        // output contract; never reconstruct or retain a lease here.
+        _updatePlayer();
+        return;
+      }
+      if (mode == SignalMode.off ||
           (state.swingIntensity == 0 && state.vibrationIntensity == 0)) {
         return;
       }
@@ -948,8 +1005,55 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
       ref.read(controllerPresetOutputParticipantProvider)?.stop();
     });
+    ref.listen<AsyncValue<DeviceControlState?>>(
+      activeSignalDeviceControlStateProvider,
+      (_, next) {
+        final control = next.valueOrNull;
+        if (control?.status == DeviceControlStatus.idle &&
+            control?.effectiveMode == SignalMode.off &&
+            (state.swingIntensity > 0 || state.vibrationIntensity > 0)) {
+          // A Registry-ready connection can reach the selected Controller
+          // surface one provider turn before its target-scoped control domain
+          // is registered.  The initial slider gesture is intentionally kept
+          // as Controller intent in that window.  When Device publishes the
+          // new idle slot, retry the typed request so that gesture is not
+          // silently stranded with a non-zero UI but no BLE lease.
+          _requestPresetMode(true);
+          return;
+        }
+        if (control?.status != DeviceControlStatus.granted ||
+            control?.effectiveMode != SignalMode.preset) {
+          return;
+        }
+        // The Device domain grants a target-local participant only after its
+        // coordinator has finished the hand-off. Replay the current
+        // Controller intent at that point; doing it merely on the UI mode
+        // change races participant revocation and loses the first gesture.
+        _updatePlayer();
+      },
+    );
+    final domainRegistrationSubscription = ref
+        .read(deviceSignalControlRegistryProvider)
+        .domainRegistered
+        .listen((domain) {
+          final selected = ref.read(selectedDeviceContextProvider);
+          if (!_currentTargetUsesOneConfiguration ||
+              selected.logicalDeviceId != domain.target.logicalDeviceId ||
+              selected.connectionSessionId !=
+                  domain.target.connectionSessionId ||
+              (state.swingIntensity == 0 && state.vibrationIntensity == 0)) {
+            return;
+          }
+          // Do not depend on a provider-stream subscription order here.  The
+          // Registry publication is the Device fact that closes the
+          // ready-before-domain window, so replay the retained UI intent
+          // directly against that exact selected domain.
+          _requestPresetMode(true);
+        });
 
     Future.microtask(_syncDefaultSelections);
+
+    ref.onDispose(domainRegistrationSubscription.cancel);
 
     return OneControllerUiState(
       swingIntensity: initialPresetIntent.swing,
@@ -1156,8 +1260,15 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       return false;
     }
     AppLogger().debug('OneControllerStateNotifier: set swing intensity=$value');
-    _requestPresetMode(value > 0);
-    state = state.copyWith(swingIntensity: value);
+    final nextState = state.copyWith(swingIntensity: value);
+    // Preset mode owns the shared output lease for both ONE motors.  Turning
+    // one channel down must not release that lease while the other channel is
+    // still active, otherwise Device safety-stops both motors even though the
+    // UI continues to show the untouched channel as enabled.
+    _requestPresetMode(
+      nextState.swingIntensity > 0 || nextState.vibrationIntensity > 0,
+    );
+    state = nextState;
     _updatePlayer();
     return true;
   }
@@ -1176,8 +1287,13 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     AppLogger().debug(
       'OneControllerStateNotifier: set vibration intensity=$value',
     );
-    _requestPresetMode(value > 0);
-    state = state.copyWith(vibrationIntensity: value);
+    final nextState = state.copyWith(vibrationIntensity: value);
+    // See [setSwingIntensity]: mode transitions are based on the combined
+    // dual-motor state, never on the channel currently being edited.
+    _requestPresetMode(
+      nextState.swingIntensity > 0 || nextState.vibrationIntensity > 0,
+    );
+    state = nextState;
     _updatePlayer();
     return true;
   }
@@ -1252,12 +1368,19 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     if (selected.hasSelection && !selected.isOutputAvailable && enabled) {
       return;
     }
+    final access = ref.read(deviceControlAccessProvider);
+    final control = access.currentState;
+    if (enabled &&
+        ((control?.status == DeviceControlStatus.granted &&
+                control?.effectiveMode == SignalMode.preset) ||
+            (control?.status == DeviceControlStatus.transitioning &&
+                control?.requestedMode == SignalMode.preset))) {
+      return;
+    }
     unawaited(
-      ref
-          .read(deviceControlAccessProvider)
-          .handle(
-            SelectSignalMode(enabled ? SignalMode.preset : SignalMode.off),
-          ),
+      access.handle(
+        SelectSignalMode(enabled ? SignalMode.preset : SignalMode.off),
+      ),
     );
   }
 
@@ -1429,11 +1552,53 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
       mioControllerPresetCandidatesProvider,
       (_, next) => _syncCandidates(next),
     );
+    ref.listen<AsyncValue<DeviceControlState?>>(
+      activeSignalDeviceControlStateProvider,
+      (_, next) {
+        final control = next.valueOrNull;
+        if (control?.status == DeviceControlStatus.idle &&
+            control?.effectiveMode == SignalMode.off &&
+            state.isSelectedTarget &&
+            state.intensity > 0) {
+          // See ONE's equivalent listener above.  MIO must also replay an
+          // intent entered in the narrow ready-before-domain window.
+          _requestPresetMode(true);
+          return;
+        }
+        if (control?.status != DeviceControlStatus.granted ||
+            control?.effectiveMode != SignalMode.preset) {
+          return;
+        }
+        // A mode request first revokes the previous participant intent while
+        // the Device lease is transitioning.  Re-submit the MIO intent only
+        // after the exact target/session participant has been granted again;
+        // otherwise its non-zero frame is rejected as notAuthorized and only
+        // the safety-stop frame reaches F320.
+        _syncOutput();
+      },
+    );
+    final domainRegistrationSubscription = ref
+        .read(deviceSignalControlRegistryProvider)
+        .domainRegistered
+        .listen((domain) {
+          final selected = ref.read(selectedDeviceContextProvider);
+          if (!state.isSelectedTarget ||
+              state.intensity == 0 ||
+              selected.logicalDeviceId != domain.target.logicalDeviceId ||
+              selected.connectionSessionId !=
+                  domain.target.connectionSessionId) {
+            return;
+          }
+          _requestPresetMode(true);
+        });
     final lifecycle = ref.watch(sessionLifecycleProvider);
     final subscription = lifecycle.changes.listen((next) {
       if (!next.isActive) reset();
     });
-    ref.onDispose(subscription.cancel);
+    ref.onDispose(() {
+      subscription.cancel();
+      domainRegistrationSubscription.cancel();
+    });
     return _stateForSelectedTarget(initialSelected);
   }
 
@@ -1538,8 +1703,10 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
 
   void _syncSelectedTarget(SelectedDeviceContext selected) {
     if (!selected.isProduct(OmaoProductId.omaoMio)) {
-      if (state.isSelectedTarget || state.intensity != 0) {
-        state = state.copyWith(isSelectedTarget: false, intensity: 0);
+      if (state.isSelectedTarget) {
+        // Selection changes do not revoke this MIO session. Keep its intent
+        // and target-local scheduler alive so it can run alongside ONE.
+        state = state.copyWith(isSelectedTarget: false);
       }
       return;
     }
@@ -1613,6 +1780,14 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     final selected = ref.read(selectedDeviceContextProvider);
     if (!selected.isProduct(OmaoProductId.omaoMio) ||
         (enabled && !selected.isOutputAvailable)) {
+      return;
+    }
+    final control = ref.read(deviceControlAccessProvider).currentState;
+    if (enabled &&
+        ((control?.status == DeviceControlStatus.granted &&
+                control?.effectiveMode == SignalMode.preset) ||
+            (control?.status == DeviceControlStatus.transitioning &&
+                control?.requestedMode == SignalMode.preset))) {
       return;
     }
     unawaited(

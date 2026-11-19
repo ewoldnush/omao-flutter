@@ -30,27 +30,34 @@ void main() {
 
   test('device.capability.invalid-definition.rejects', () {
     expect(
-      () => DeviceCapability(supportedChannels: [], version: 1),
+      () => DeviceCapability.create(supportedChannels: [], version: 1),
       throwsArgumentError,
     );
     expect(
-      () => DeviceCapability(
+      () => DeviceCapability.create(
         supportedChannels: [WaveformChannel.swing, WaveformChannel.swing],
         version: 1,
       ),
       throwsArgumentError,
     );
     expect(
-      () => DeviceCapability(
+      () => DeviceCapability.create(
         supportedChannels: [WaveformChannel.swing],
         version: 0,
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => DeviceCapability.create(
+        supportedChannels: [WaveformChannel.swing],
+        version: -1,
       ),
       throwsArgumentError,
     );
   });
 
   test('device.capability.single-channel.excludes-unsupported', () {
-    final capability = DeviceCapability(
+    final capability = DeviceCapability.create(
       supportedChannels: [WaveformChannel.vibration],
       version: 1,
     );
@@ -72,6 +79,29 @@ void main() {
         version: 2,
       ),
       isNull,
+    );
+  });
+
+  test('device.capability.create.copies-sorts-and-freezes-channels', () {
+    final source = <WaveformChannel>[
+      WaveformChannel.vibration,
+      WaveformChannel.swing,
+    ];
+    final capability = DeviceCapability.create(
+      supportedChannels: source,
+      version: 1,
+    );
+    source
+      ..clear()
+      ..add(WaveformChannel.vibration);
+
+    expect(capability.supportedChannels, <WaveformChannel>[
+      WaveformChannel.swing,
+      WaveformChannel.vibration,
+    ]);
+    expect(
+      () => capability.supportedChannels.add(WaveformChannel.swing),
+      throwsUnsupportedError,
     );
   });
 

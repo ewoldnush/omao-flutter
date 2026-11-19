@@ -55,9 +55,20 @@ class DeviceSessionSignalOutputPort implements DeviceSignalOutputPort {
   Future<DeviceOutputSubmissionResult> submit({
     required DeviceOutputHandle handle,
     required DeviceSignalFrame frame,
+  }) => _submit(handle: handle, frame: frame, allowIdleFrame: false);
+
+  Future<DeviceOutputSubmissionResult> _submit({
+    required DeviceOutputHandle handle,
+    required DeviceSignalFrame frame,
+    required bool allowIdleFrame,
   }) async {
     final rejection = _validateHandle(handle);
     if (rejection != null) return rejection;
+    if (!_isValidFrame(frame, allowIdleFrame: allowIdleFrame)) {
+      return DeviceOutputSubmissionResult.rejected(
+        DeviceOutputSubmissionStatus.invalidFrame,
+      );
+    }
     final lease = _leases[handle.producer]!;
     final result = _arbitrator.submit(
       lease,
@@ -85,7 +96,11 @@ class DeviceSessionSignalOutputPort implements DeviceSignalOutputPort {
   @override
   Future<DeviceOutputSubmissionResult> stop({
     required DeviceOutputHandle handle,
-  }) => submit(handle: handle, frame: DeviceSignalFrame(levels: const {}));
+  }) => _submit(
+    handle: handle,
+    frame: DeviceSignalFrame(levels: const {}),
+    allowIdleFrame: true,
+  );
 
   void stopProducer(DeviceOutputProducerId producer) {
     final handle = handleFor(producer);
@@ -125,4 +140,10 @@ class DeviceSessionSignalOutputPort implements DeviceSignalOutputPort {
           DeviceOutputSubmissionStatus.targetUnavailable,
         _ => DeviceOutputSubmissionStatus.staleHandle,
       };
+
+  bool _isValidFrame(DeviceSignalFrame frame, {required bool allowIdleFrame}) =>
+      (allowIdleFrame || frame.levels.isNotEmpty) &&
+      frame.levels.values.every((level) => level >= 0 && level <= 100) &&
+      (frame.durationMs == null || frame.durationMs! > 0) &&
+      (frame.delayMs == null || frame.delayMs! >= 0);
 }

@@ -625,8 +625,8 @@ class _PlayerBottomDevicePanelState
       enabled: true,
       onChanged: (value) {
         ref
-            .read(mioControllerStateNotifierProvider.notifier)
-            .setStrength(_strengthValues[value.round()]);
+            .read(deviceResonanceControlProvider)
+            .setVibrationIntensity(_strengthValues[value.round()]);
       },
     ),
   };

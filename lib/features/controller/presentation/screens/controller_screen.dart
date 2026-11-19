@@ -22,6 +22,7 @@ class ControllerScreen extends ConsumerStatefulWidget {
     this.onBack,
     this.title = '控制',
     this.backSemanticsIdentifier = 'controller.screen.back',
+    this.onProductPageSelected,
     super.key,
   }) : assert(products.length > 0, 'At least one product is required.');
 
@@ -31,6 +32,7 @@ class ControllerScreen extends ConsumerStatefulWidget {
   final VoidCallback? onBack;
   final String title;
   final String backSemanticsIdentifier;
+  final ValueChanged<ControllerProduct>? onProductPageSelected;
 
   @override
   ConsumerState<ControllerScreen> createState() => _ControllerScreenState();
@@ -48,6 +50,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
     _products = _normalizeProducts(widget.products);
     _pageController = PageController();
     _currentPage = _ProductControllerPage(_products.first);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _notifyProductPageSelected(_products.first);
+    });
   }
 
   @override
@@ -106,6 +111,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
         _currentPageIndex = pageIndex;
         _currentPage = _pageIdentityAt(pageIndex);
       });
+      if (pageIndex < _products.length) {
+        _notifyProductPageSelected(_products[pageIndex]);
+      }
     },
     itemBuilder:
         (context, index) =>
@@ -124,6 +132,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
     key: const ValueKey('controller.page.connect-device'),
     child: widget.connectDevicePageBuilder(context),
   );
+
+  void _notifyProductPageSelected(ControllerProduct product) =>
+      widget.onProductPageSelected?.call(product);
 
   int get _pageCount => _products.length + 1;
 

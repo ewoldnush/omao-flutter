@@ -3,18 +3,14 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart'
-    show bleConnectionRegistryProvider;
-import '../../../../core/bluetooth/ble_session_participant.dart';
-import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/background_device_control_bridge.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/session/session_task_registry.dart';
 import '../../../../core/session/session_shutdown_coordinator.dart';
-import '../../../device/application/connection/device_connection_store.dart';
 import '../../../device/application/control/device_control_providers.dart';
+import '../../../device/application/control/device_target_provider.dart';
 import '../../domain/models/background_control_strength.dart';
 import 'controller_providers.dart';
 
@@ -68,15 +64,7 @@ final bleOutputSessionParticipantProvider = Provider<SessionParticipant>((ref) {
             .read(backgroundDeviceControlProvider.notifier)
             .terminateSessionControl,
     stopCoreBle:
-        BleSessionParticipant(
-          signalArbitrator: ref.read(bleSignalArbitratorProvider),
-          stopDiscovery:
-              () => ref.read(bleConnectionRegistryProvider).stopDiscovery(),
-          disconnectAll:
-              (reason) => ref
-                  .read(bleConnectionRegistryProvider)
-                  .requestDisconnectAll(reason),
-        ).terminateSession,
+        ref.read(deviceCoreBleSessionParticipantProvider).terminateSession,
   );
 });
 
@@ -161,24 +149,29 @@ class BackgroundDeviceControlNotifier
       unawaited(_syncFloatingUi());
     });
 
-    ref.listen(deviceConnectionStoreProvider, (previous, next) {
-      final previousDevice = previous?.selectedDevice;
-      final selected = next.selectedDevice;
-      if ((state.isSwitchOn || state.awaitingOverlayGrant) &&
-          selected != null &&
-          (selected.product != OmaoProductId.omaoOne ||
-              previousDevice != null &&
-                  (previousDevice.logicalDeviceId != selected.logicalDeviceId ||
-                      previousDevice.connectionSessionId !=
-                          selected.connectionSessionId))) {
-        unawaited(disableSwitch());
-        return;
-      }
-      if (!state.isSwitchOn) {
-        return;
-      }
-      unawaited(_syncFloatingUi());
-    });
+    ref.listen<DeviceTargetAvailability>(
+      controllerSelectedDeviceTargetProvider,
+      (previous, next) {
+        final previousTarget =
+            previous is DeviceTargetAvailable ? previous : null;
+        final selected = next is DeviceTargetAvailable ? next : null;
+        if ((state.isSwitchOn || state.awaitingOverlayGrant) &&
+            selected != null &&
+            (selected.product != OmaoProductId.omaoOne ||
+                previousTarget != null &&
+                    (previousTarget.target.logicalDeviceId !=
+                            selected.target.logicalDeviceId ||
+                        previousTarget.target.connectionSessionId !=
+                            selected.target.connectionSessionId))) {
+          unawaited(disableSwitch());
+          return;
+        }
+        if (!state.isSwitchOn) {
+          return;
+        }
+        unawaited(_syncFloatingUi());
+      },
+    );
 
     return const BackgroundDeviceControlUiState();
   }
@@ -186,9 +179,8 @@ class BackgroundDeviceControlNotifier
   Future<bool> tryEnableSwitch() async {
     final lease = _sessionLease;
     if (lease == null || !_isCurrentLease(lease)) return false;
-    final selected = ref.read(deviceConnectionStoreProvider).selectedDevice;
-    if (selected == null ||
-        !selected.isOutputAvailable ||
+    final selected = ref.read(controllerSelectedDeviceTargetProvider);
+    if (selected is! DeviceTargetAvailable ||
         selected.product != OmaoProductId.omaoOne) {
       return false;
     }
@@ -291,19 +283,19 @@ class BackgroundDeviceControlNotifier
 
   Future<bool> _activate(SessionLease lease) async {
     if (!_isCurrentLease(lease)) return false;
-    final target = ref.read(deviceConnectionStoreProvider).selectedDevice;
-    if (target == null ||
-        !target.isOutputAvailable ||
+    final target = ref.read(controllerSelectedDeviceTargetProvider);
+    if (target is! DeviceTargetAvailable ||
         target.product != OmaoProductId.omaoOne) {
       return false;
     }
     bool targetStillAvailable() {
-      final selected = ref.read(deviceConnectionStoreProvider).selectedDevice;
+      final selected = ref.read(controllerSelectedDeviceTargetProvider);
       return _isCurrentLease(lease) &&
-          selected?.logicalDeviceId == target.logicalDeviceId &&
-          selected?.connectionSessionId == target.connectionSessionId &&
-          selected?.isOutputAvailable == true &&
-          selected?.product == OmaoProductId.omaoOne;
+          selected is DeviceTargetAvailable &&
+          selected.target.logicalDeviceId == target.target.logicalDeviceId &&
+          selected.target.connectionSessionId ==
+              target.target.connectionSessionId &&
+          selected.product == OmaoProductId.omaoOne;
     }
 
     final registration = ref
@@ -352,11 +344,8 @@ class BackgroundDeviceControlNotifier
     if (activeLease == null || !_isCurrentLease(activeLease)) return;
     final controller = ref.read(oneControllerStateNotifierProvider);
     final connected =
-        ref
-            .read(deviceConnectionStoreProvider)
-            .selectedDevice
-            ?.isOutputAvailable ==
-        true;
+        ref.read(controllerSelectedDeviceTargetProvider)
+            is DeviceTargetAvailable;
     final swing = BackgroundStrengthLevelX.fromIntensity(
       controller.swingIntensity,
     );

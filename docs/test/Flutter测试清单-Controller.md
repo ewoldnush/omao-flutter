@@ -540,9 +540,10 @@
 
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.output.target-switch.stops-previous-intensities` | 当前控制目标由 ONE 切至 MIO 时，ONE 的业务强度归零且已选波形仍保留；participant 停止输出由 participant 专项测试覆盖。 | Provider/Service + fake Device target | 🟡 | `test/features/controller/application/controller_state_test.dart` |
+| `controller.output.target-switch.keeps-previous-target-intensities` | 当前控制目标由 ONE 切至 MIO 时，仍连接的 ONE 保留 target-local 强度与波形，以便和新 target 并发输出；物理断开仍由连接回归用例清理。 | Provider/Service + fake Device target | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.output.one-channel-zero-keeps-preset-mode-for-other-channel` | OMAO-ONE 双电机任一强度归零后，只要另一路仍非零，Controller 必须继续向 Device 请求 `preset`，不得请求全局 `off`。 | Provider + typed Device control fake | ✅ | 同上 |
 | `controller.waveform-player.rebinds-to-exact-session-port` | 全局波形播放器重绑到新 Device session 输出端口后，旧 session 最多收到切换时的一次空闲帧，后续波形输出只能写入新 session。 | Service + recording BLE transport | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
-| `controller.mio-state.select.preserves-one-state` | MIO 选择预设和强度后切换至 ONE，MIO 强度归零而同 session 预设可恢复展示；选择 ONE 波形不得覆盖 MIO 选择。 | Provider + runtime connection fake | ✅ | 同上 |
+| `controller.mio-state.select.preserves-one-state` | MIO 选择预设和强度后切换至 ONE，MIO 在同一连接 session 保留强度和预设以继续输出；选择 ONE 波形不得覆盖 MIO 选择。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.session-change.resets-local-state` | 同一 MIO logical device 进入新 connection session 时，旧预设与强度不得复用，新状态回到安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.session-guard.rejects-late-writes-and-clears` | 页面或异步回调携带旧 MIO target/session 时，preset、强度和清理操作均被拒绝；当前 session 清理可以成功。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.select.rejects-unknown-preset` | 非 MIO 候选的 preset id 必须被拒绝，现有本地选择保持不变。 | Provider | ✅ | 同上 |
@@ -1096,6 +1097,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.motor-waveform-card.parent-selection-updates-visible-page` | 父页面更新选中页后，通用卡片必须切换可见波形页并同步对应分页语义的选中状态。 | 同上 | ✅ | 同上 |
 | `controller.screen.appends-connect-device-page` | 统一产品容器只有一个产品时，必须渲染产品页与固定新增设备末页共两页，并同步两个页码指示点。 | Widget | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.screen.orders-and-pages-products` | 统一产品容器按稳定的 ONE→MIO 顺序去重后渲染产品页，并将新增设备页固定追加在末尾；左滑依次进入 MIO 与新增设备页并同步页码指示器。 | 同上 | ✅ | 同上 |
+| `controller.screen.page-change-forwards-visible-product` | 首次展示及横向切换到产品页时，必须将可见产品通知给入口组合层，以同步该产品的当前 Device 控制 target；切到 MIO 页面不得继续把强度手势路由给 ONE。 | Widget | ✅ | 同上 |
 | `controller.screen.back.invokes-provided-intent` | 调用方提供返回意图时，固定 AppBar 的返回操作必须只转发该意图。 | 同上 | ✅ | 同上 |
 | `controller.screen.product-update-resets-invalid-active-page` | 已在 MIO 页时产品集合缩减为仅 ONE，容器必须回到 ONE 页且保留产品页与新增设备页的两个指示点，不能保留失效 MIO 页。 | 同上 | ✅ | 同上 |
 | `controller.screen.product-update.preserves-current-product` | 当前停留在仍存在的产品页时，产品集合增加新型号后必须继续展示该产品，不能按旧索引或新增型号改变焦点。 | 同上 | ✅ | 同上 |
@@ -1129,23 +1131,33 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.editor.mio-scope.rejects-unsupported-swing` | MIO 路由即使携带正确 scope，若请求未声明的 swing 频道仍必须在入口处拒绝。 | Widget + Provider override | ✅ | 同上 |
 | `controller.mio-editor.shows-single-suction-channel-without-tabs` | MIO 常用配置复用波形模型但仅读取 vibration；页面显示“吮吸”且不创建双通道切换标签。 | Widget + scoped Provider override | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.editor.mio-routes.allow-vibration-scope` | Router 在 MIO device context 的 scope 与 vibration 能力匹配时，常用配置和新建波形路由均进入对应编辑页面。 | Router + Widget | ✅ | `test/core/router/app_router_test.dart` |
-| `controller.config.mio-sync.rejects-unscoped-backend` | 远端协议尚未携带 scope 时，MIO 的启动同步、上传重试和恢复默认配置均不得调用 ONE 的无 scope 接口。 | Application + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.remote-config-fetcher.fetches-scoped-channels-and-accepts-legacy-one-response` | 所有拉取请求均携带 `scope`；历史响应缺失 `scope` 时固定解释为 `omao_one`，保证 ONE 的存量数据可继续读取。 | Application + fake API | ✅ | `test/features/controller/application/remote_waveform_config_fetcher_test.dart` |
+| `controller.remote-config-fetcher.rejects-cross-scope-response` | 请求 MIO scope 时，服务端回传 ONE 或未知 scope 必须作为非法 payload 拒绝，不能进入 MIO 同步流程。 | Application + fake API | ✅ | 同上 |
+| `controller.config.mio-sync.requests-scoped-vibration-only` | MIO 启动同步只请求 vibration，并以 `scope=omao_mio` 拉取。 | Application + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
+| `controller.config.mio-sync.rejects-unscoped-or-cross-scope-response` | 缺失 scope 的历史响应按 ONE 解释；MIO 不得将其写入 pending/本地配置。 | Application + fake API | ✅ | 同上 |
+| `controller.config.mio-sync.uploads-scoped-payload` | MIO 上传 body 必须带 `scope=omao_mio`，且只写 vibration endpoint。 | Application + fake API | ✅ | 同上 |
 | `controller.output.preset.intent-waits-for-grant` | Controller preset participant 在 Device 授权前只保留播放意图，不提交非零逻辑帧；测试使用可控 Timer。 | Application + fake Device port | ✅ | `test/features/controller/application/controller_preset_output_participant_test.dart` |
+| `controller.output.preset.one-channel-zero-keeps-other-channel-running` | OMAO-ONE 双电机预设输出中任一通道归零时，另一个非零通道继续提交帧；不得提交全局 idle 或停止播放器。 | Application + fake Device port + 可控 Timer | ✅ | 同上 |
 | `controller.output.preset.revocation.stops-and-clears-output` | 输出撤销并清理意图后停止 Controller 播放定时器、提交 idle，撤销后不再产生新帧。 | Application + fake Device port | ✅ | 同上 |
 | `controller.output.preset.lifecycle.is-idempotent` | 重复 revoke、stop、clearIntent、dispose 不重复提交 idle，且最终清理播放注册状态。 | Application + fake Device port + playback registry | ✅ | 同上 |
 | `controller.output.preset.late-old-revocation-keeps-new-target-bound` | 全局播放器切换至新 connection session 后，旧 participant 的迟到 revoke 不得停止或解绑新 target 的输出。 | Application + fake Device port + 可控 Timer | ✅ | 同上 |
+| `controller.output.preset.target-players-run-concurrently` | 两个获授权 target 使用相互隔离的 Controller scheduler；撤销其中一个不得停止另一个的波形帧。 | Application + two fake Device ports + 可控 Timer | ✅ | 同上 |
 | `controller.output.preset.missing-participant.does-not-fallback` | 当前 Device target 没有 Controller participant 时，Controller 不回退读取可跨设备复用的全局 player。 | Provider + unavailable Device target | ✅ | 同上 |
 | `controller.output.preset.registration.unregisters-on-dispose` | Controller provider dispose 时注销 preset factory，释放已 attach participant，并为不同 connection session 创建隔离 participant。 | Provider + fake Device registry | ✅ | 同上 |
+| `controller.output.domain-replacement.replays-granted-intent` | 同一逻辑设备/连接代次由兼容控制 slot 替换为真实 Device Domain 后，Controller 必须重新观察新的 Device 授权状态，并仅在 preset participant 获得该 target 的输出端口后重放当前波形与强度。 | Provider + Device Domain/Router + recording transport | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `controller.product-page.mio-controls-update-mio-state` | 当前 MIO 目标下，产品页卡片选择 preset 和调整强度后，分别更新独立的 MIO 状态，不触碰 ONE 状态。 | 同上 | ✅ | 同上 |
 | `controller.mode-entry.preset-uses-device-control-access` | ONE/MIO Notifier 的非零强度入口只提交 `SelectSignalMode(preset)` 到 Device 控制访问；没有控制域时返回类型化不可用，不抛出异常或竞争 BLE lease。 | Provider + typed Device control boundary | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
 | `controller.mode-entry.notifier-keeps-intent-without-control-domain` | 控制域尚未 attach 时，Controller Notifier 的强度意图仍保持在本地状态，但不抛出异常、不取得其他 target 的授权，也不产生输出。 | Provider + unavailable Device control domain | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.notifier.capability-rejects-unsupported-channel` | SelectedDeviceContext 已提供能力事实时，ONE Notifier 拒绝未声明的通道选择、强度和双通道提交；不产生播放意图。 | Provider + SelectedDeviceContext | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
+| `controller.connection.product-view.blocks-conflicting-product-devices` | 同产品存在多个连接时，产品视图报告冲突，不暴露已连接状态或设备 ID。 | Application model / pure unit | ✅ | 同上 |
 | `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.keeps-products-independent` | ONE 与 MIO 同时连接时，两个产品页必须各自投影自己的设备名和连接态；将 MIO 选为当前控制目标不得使 ONE 断开或被隐藏。 | Application model / pure unit | ✅ | 同上 |
 | `controller.connection.current-device-picker.selects-page-target-without-registry-action` | 当前设备选择器消费 Device 连接快照；切换当前操作目标只更新逻辑设备选择，不连接、断开或替换其他 BLE 连接。 | Widget + Device snapshot | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
-| `controller.connection-contracts.keep-ble-out-of-feature-read-models` | Controller 连接流不重新暴露 `managedConnections`，使用日志不重新依赖 `BleConnectionManager` 或 `BleManagedConnection`。 | Static dependency contract | 无 | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
+| `controller.connection-contracts.keep-ble-out-of-feature-read-models` | Controller 连接流不重新暴露 `managedConnections`，使用日志不重新依赖 `BleConnectionManager` 或 `BleManagedConnection`。 | Static dependency contract | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
+| `controller.architecture.device-boundary.rejects-ble-compatibility-dependencies` | Controller、Resonance、Story 的 application/presentation 不得直接引用 BLE manager/registry、lease、arbitrator、Profile/GATT 或协议编码器；必须消费 Device 的上下文、控制与输出契约。 | Static dependency contract | ✅ | 同上 |
+| `controller.binding.compatibility-entry.remains-removed` | Controller Provider 不得重新暴露 active/list/by-id binding 入口或经 Controller repository 读取 binding；绑定读取只能从 Device Provider 进入。 | Static dependency contract | ✅ | 同上 |
 | `controller.usage-log.device-binding.serializes-fallback-identity` | 使用日志已有明确逻辑设备但连接快照缺少名称/序列号时，必须经 Device binding 仓储补全型号和序列号，并按既有上传请求契约发送。 | Service + Device Repository + 内存 Drift + recording HTTP adapter | ✅ | `test/features/controller/application/services/waveform_usage_log_service_test.dart` |
 | `controller.connection.product-intent.rejects-mismatched-profile` | 从 MIO 页面发起连接而最终确认 ONE Profile 时，连接流必须主动断开、清除产品操作/连接身份并且不写产品历史。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 

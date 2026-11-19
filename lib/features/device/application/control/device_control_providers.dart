@@ -4,12 +4,13 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../../../../core/bluetooth/ble_connection_manager.dart';
-import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_device_output_router.dart';
+import '../../../../core/bluetooth/ble_session_participant.dart';
 import '../../../../core/bluetooth/ble_signal_arbitrator.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import '../../../../core/session/session_shutdown_coordinator.dart';
 import '../connection/device_connection_store.dart';
 import 'device_signal_control_registry.dart';
 import 'device_current_target_resolver.dart';
@@ -54,22 +55,70 @@ final activeSignalDeviceTargetProvider = Provider<DeviceCurrentTarget>((ref) {
   return ref.watch(deviceCurrentTargetProvider);
 });
 
-/// Compatibility Registry projection for callers that still require it.
+/// Live Device-owned control state for the selected exact connection session.
 ///
-/// New Device control code must consume [activeSignalDeviceTargetProvider].
-final activeSignalDeviceConnectionProvider = Provider<BleManagedConnection?>((
-  ref,
-) {
-  final target = ref.watch(activeSignalDeviceTargetProvider);
-  if (resolveDeviceSignalControlTarget(target) == null ||
-      target.logicalDeviceId == null) {
-    return null;
-  }
-  return ref
-      .watch(deviceConnectionStoreProvider)
-      .deviceOf(target.logicalDeviceId!)
-      ?.managedConnection;
-});
+/// Feature projections use this to react after Device has completed a control
+/// hand-off.  In particular, an output participant must not assume that a UI
+/// mode change means it has already been granted the target-local output
+/// port.  The stream is deliberately business-level: it exposes neither a
+/// BLE lease nor a transport identifier.
+final activeSignalDeviceControlStateProvider =
+    StreamProvider<DeviceControlState?>((ref) {
+      final currentTarget = ref.watch(activeSignalDeviceTargetProvider);
+      final target = resolveDeviceSignalControlTarget(currentTarget);
+      if (target == null) {
+        return Stream<DeviceControlState?>.value(null);
+      }
+
+      final registry = ref.watch(deviceSignalControlRegistryProvider);
+      final states = StreamController<DeviceControlState?>();
+      StreamSubscription<DeviceControlState>? stateSubscription;
+      var slotBindingGeneration = 0;
+
+      void bindCurrentSlot() {
+        final bindingGeneration = ++slotBindingGeneration;
+        unawaited(stateSubscription?.cancel());
+        final initial = registry.stateOf(target);
+        states.add(initial);
+        if (initial == null) {
+          stateSubscription = null;
+          return;
+        }
+        stateSubscription = registry
+            .watch(target)
+            .listen(
+              (state) {
+                if (!states.isClosed &&
+                    bindingGeneration == slotBindingGeneration) {
+                  states.add(state);
+                }
+              },
+              onError: (Object error, StackTrace stackTrace) {
+                if (!states.isClosed &&
+                    bindingGeneration == slotBindingGeneration) {
+                  states.addError(error, stackTrace);
+                }
+              },
+            );
+      }
+
+      bindCurrentSlot();
+      final domainSubscription = registry.domainRegistered.listen((domain) {
+        if (domain.target.key == target.key) {
+          // A production domain replaces a compatibility slot for the same
+          // physical session. Rebind rather than continuing to observe the
+          // disposed slot, otherwise feature output never sees the grant.
+          bindCurrentSlot();
+        }
+      });
+      ref.onDispose(() {
+        slotBindingGeneration++;
+        unawaited(stateSubscription?.cancel());
+        unawaited(domainSubscription.cancel());
+        unawaited(states.close());
+      });
+      return states.stream;
+    });
 
 final signalControlCoordinatorProvider = Provider<SignalControlCoordinator>((
   ref,
@@ -145,6 +194,21 @@ final deviceControlDomainLifecycleProvider = Provider<
   });
   return lifecycle;
 });
+
+/// Device-owned physical shutdown boundary. Feature-level session cleanup may
+/// order its own UI teardown around this participant, but it must not reach
+/// into the BLE registry or arbitrator directly.
+final deviceCoreBleSessionParticipantProvider = Provider<SessionParticipant>(
+  (ref) => BleSessionParticipant(
+    signalArbitrator: ref.read(bleSignalArbitratorProvider),
+    stopDiscovery:
+        () => ref.read(bleConnectionRegistryProvider).stopDiscovery(),
+    disconnectAll:
+        (reason) => ref
+            .read(bleConnectionRegistryProvider)
+            .requestDisconnectAll(reason),
+  ),
+);
 
 @Riverpod(keepAlive: true)
 class SignalModeNotifier extends _$SignalModeNotifier {
@@ -294,7 +358,12 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       return;
     }
     if (state == mode) {
-      unawaited(_coordinate(SelectSignalMode(mode), currentMode: state));
+      final intent = SelectSignalMode(mode);
+      if (mode == SignalMode.resonance) {
+        unawaited(_coordinateAllReadyTargets(intent));
+      } else {
+        unawaited(_coordinate(intent, currentMode: state));
+      }
       return;
     }
 
@@ -318,7 +387,15 @@ class SignalModeNotifier extends _$SignalModeNotifier {
     // [SignalControlCoordinator.handle] performs its business handoff before
     // its first await. Starting it unawaited preserves the synchronous UI-mode
     // contract while withholding all producer output until a lease is issued.
-    unawaited(_coordinate(SelectSignalMode(mode), currentMode: state));
+    // Resonance is one audio timeline and may intentionally drive every
+    // ready Device at once.  Each target still receives an independent
+    // Device lease; no target is inferred from the UI selection.
+    final intent = SelectSignalMode(mode);
+    if (mode == SignalMode.resonance || state == SignalMode.resonance) {
+      unawaited(_coordinateAllReadyTargets(intent));
+    } else {
+      unawaited(_coordinate(intent, currentMode: state));
+    }
     state = mode;
   }
 
@@ -327,7 +404,12 @@ class SignalModeNotifier extends _$SignalModeNotifier {
   /// can emit its first packet.
   bool activatePresetForUserInput() {
     if (!_hasActiveSessionLease || state == SignalMode.story) return false;
-    unawaited(setMode(SignalMode.preset));
+    // A slider adjustment while preset already owns the exact target must not
+    // reacquire the same lease. Reacquisition revokes the participant during
+    // its own update and can discard the just-entered UI intent.
+    if (state != SignalMode.preset) {
+      unawaited(setMode(SignalMode.preset));
+    }
     return true;
   }
 
@@ -487,9 +569,34 @@ class SignalModeNotifier extends _$SignalModeNotifier {
         );
   }
 
+  Future<void> _coordinateAllReadyTargets(SignalControlIntent intent) async {
+    final registry = ref.read(deviceSignalControlRegistryProvider);
+    final targets = ref
+        .read(deviceConnectionFactsProvider)
+        .readyOutputDevices
+        .map(
+          (device) => DeviceSignalControlTarget(
+            logicalDeviceId: device.logicalDeviceId,
+            connectionSessionId: device.connectionSessionId,
+          ),
+        )
+        .toList(growable: false);
+    // Focused legacy fixtures may install only the selected control slot and
+    // deliberately omit a connection catalog. Keep that safe single-target
+    // path while production fans out to every ready target above.
+    if (targets.isEmpty) {
+      await _coordinate(intent, currentMode: state);
+      return;
+    }
+    await Future.wait<void>([
+      for (final target in targets)
+        registry.handle(target, intent).then<void>((_) {}),
+    ]);
+  }
+
   void _registerDeviceControlTarget([DeviceCurrentTarget? currentTarget]) {
     final target = resolveDeviceSignalControlTarget(
-      currentTarget ?? ref.read(activeSignalDeviceTargetProvider),
+      currentTarget ?? ref.read(deviceConnectionStoreProvider).currentTarget,
     );
     if (target == null) {
       _invalidateCurrentDeviceControlTarget();
@@ -575,6 +682,15 @@ class SignalModeNotifier extends _$SignalModeNotifier {
       case DeviceControlStatus.granted:
         // The Device lifecycle grants the exact target/session directly to
         // the owning Feature participant before this UI-mode projection.
+        // A grant from the previous asynchronous hand-off may arrive after a
+        // newer user request has already updated [_requestedMode]. Do not let
+        // that stale projection restore the old feature and clear the new
+        // feature's UI intent. Story is the sole intentional exception: its
+        // effective mode overlays the remembered requested mode.
+        if (controlState.effectiveMode != SignalMode.story &&
+            controlState.effectiveMode != _requestedMode) {
+          return;
+        }
         state = controlState.effectiveMode;
       case DeviceControlStatus.idle:
         // `watch()` first yields the slot's current idle snapshot. That

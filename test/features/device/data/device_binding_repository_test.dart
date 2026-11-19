@@ -127,6 +127,52 @@ void main() {
     expect(await repository.getActiveBindings(), isEmpty);
   });
 
+  test('resolved binding requires positive capability version', () async {
+    for (final version in <int?>[null, 0, -1]) {
+      await expectLater(
+        repository.saveResolved(
+          binding(
+            logicalDeviceId: 'one',
+            profileId: 'p',
+            capabilityVersion: version,
+          ),
+        ),
+        throwsArgumentError,
+      );
+    }
+  });
+
+  test(
+    'incomplete stored identity is projected consistently as legacy',
+    () async {
+      await repository.saveResolved(
+        binding(logicalDeviceId: 'one', profileId: 'p'),
+      );
+      for (final assignment in [
+        "profile_id = ' '",
+        'capability_version = NULL',
+        'capability_version = 0',
+      ]) {
+        await database.db.customStatement(
+          'UPDATE device_bindings SET profile_id = ?, capability_version = ? WHERE logical_device_id = ?',
+          ['p', 1, 'one'],
+        );
+        await database.db.customStatement(
+          'UPDATE device_bindings SET $assignment WHERE logical_device_id = ?',
+          ['one'],
+        );
+        expect(
+          (await repository.getByLogicalDeviceId('one'))!.identityStatus,
+          DeviceBindingIdentityStatus.legacy,
+        );
+        expect(
+          (await repository.getActiveBindings()).single.identityStatus,
+          DeviceBindingIdentityStatus.legacy,
+        );
+      }
+    },
+  );
+
   test('device.binding.write-token.protects-newer-binding', () async {
     final first = await repository.saveResolved(
       binding(

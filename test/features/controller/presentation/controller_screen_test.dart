@@ -61,6 +61,38 @@ void main() {
     expect(_pageIndicator(tester, 2).properties.selected, isTrue);
   });
 
+  testWidgets('controller.screen.page-change-forwards-visible-product', (
+    tester,
+  ) async {
+    final selectedProducts = <ControllerProduct>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: ControllerScreen(
+            products: const [
+              ControllerProduct.omaoOne,
+              ControllerProduct.omaoMio,
+            ],
+            onProductPageSelected: selectedProducts.add,
+            productPageBuilder: (_, _) => const SizedBox(),
+            connectDevicePageBuilder: (_) => const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(selectedProducts, [ControllerProduct.omaoOne]);
+
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+
+    expect(selectedProducts, [
+      ControllerProduct.omaoOne,
+      ControllerProduct.omaoMio,
+    ]);
+  });
+
   testWidgets('controller.screen.product-update-resets-invalid-active-page', (
     tester,
   ) async {

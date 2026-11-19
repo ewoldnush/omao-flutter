@@ -637,6 +637,16 @@ class BleSignalArbitrator {
   }
 
   void _invalidateLeaseState(BleSessionInvalidation reason) {
+    final leaseTarget = _activeLease?.target;
+    final configuredTargets =
+        _dispatcher is BleRouterSignalOutputDispatcher
+            ? _routerDispatcher.targets
+                .map(
+                  (target) =>
+                      '${target.logicalDeviceId}#${target.connectionSessionId}',
+                )
+                .join(',')
+            : '';
     _revokeActiveLease(_revocationReasonForSessionInvalidation(reason));
     _leaseHandoffInProgress = false;
     _outputGeneration += 1;
@@ -646,6 +656,9 @@ class BleSignalArbitrator {
     );
     AppLogger().info(
       '$_tag: invalidated output leases reason=${reason.name} '
+      'target=${leaseTarget?.logicalDeviceId ?? 'none'}'
+      '#${leaseTarget?.connectionSessionId ?? 0} '
+      'configuredTargets=${configuredTargets.isEmpty ? 'none' : configuredTargets} '
       'ts=${DateTime.now().toIso8601String()}',
     );
   }

@@ -551,12 +551,14 @@ class BleConnectionManager
           );
         }
         try {
-          final value = await gatt.read(
-            BleGattCharacteristicRef(
-              serviceUuid: definition!.serviceUuid!,
-              characteristicUuid: definition.characteristicUuid,
-            ),
-          );
+          final value = await gatt
+              .read(
+                BleGattCharacteristicRef(
+                  serviceUuid: definition!.serviceUuid!,
+                  characteristicUuid: definition.characteristicUuid,
+                ),
+              )
+              .timeout(BleDeviceSession.defaultGattOperationTimeout);
           final serial = String.fromCharCodes(value).trim();
           if (serial.isEmpty) {
             throw const BleDeviceSessionException(

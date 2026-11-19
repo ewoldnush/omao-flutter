@@ -1,0 +1,263 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
+import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
+import 'package:omao_app/core/bluetooth/models/device_signal.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/devices/models/device_channel.dart';
+import 'package:omao_app/features/device/application/control/device_control_actions.dart'
+    hide DeviceSignalOutput;
+import 'package:omao_app/features/device/application/control/device_control_manager.dart';
+import 'package:omao_app/features/device/application/control/device_logical_output_adapter.dart';
+import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
+
+void main() {
+  const target = DeviceSignalControlTarget(
+    logicalDeviceId: 'device',
+    connectionSessionId: 7,
+  );
+
+  test('device.logical-output-adapter.factory-rejects-unready-target', () {
+    final router = _RecordingRouter();
+
+    expect(
+      RouterDeviceLogicalOutputAdapterFactory(router).create(target),
+      isNull,
+    );
+    expect(router.availabilityTarget, _routerTarget);
+  });
+
+  test(
+    'device.logical-output-adapter.maps-frame-and-owner-to-router',
+    () async {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+      );
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(target)!;
+
+      final result = await adapter.submit(
+        owner: DeviceOutputOwner.resonance,
+        frame: DeviceSignalFrame(
+          levels: const <WaveformChannel, int>{WaveformChannel.vibration: 64},
+          durationMs: 500,
+          delayMs: 10,
+        ),
+      );
+
+      expect(result, isA<DeviceOutputAdapterSubmitted>());
+      expect(router.target, _routerTarget);
+      expect(router.source, SignalSource.resonance);
+      expect(router.signal!.levelOf(DeviceSignalOutput.swing), 0);
+      expect(router.signal!.levelOf(DeviceSignalOutput.vibration), 64);
+      expect(router.signal!.durationMs, 500);
+      expect(router.signal!.delayMs, 10);
+    },
+  );
+
+  test(
+    'device.logical-output-adapter.derives-capability-from-confirmed-profile',
+    () {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+        profileId: OmaoMioBleProfileConfiguration.profileId,
+      );
+
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(target)!;
+
+      expect(adapter.supportedChannels, <WaveformChannel>{
+        WaveformChannel.vibration,
+      });
+    },
+  );
+
+  test(
+    'device.logical-output-adapter.rejects-unrecognized-confirmed-profile',
+    () {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+        profileId: 'unknown.confirmed-profile',
+      );
+
+      expect(
+        RouterDeviceLogicalOutputAdapterFactory(router).create(target),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'device.logical-output-adapter.maps-all-owners-to-router-source',
+    () async {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+      );
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(target)!;
+      const expected = <DeviceOutputOwner, SignalSource>{
+        DeviceOutputOwner.preset: SignalSource.preset,
+        DeviceOutputOwner.resonance: SignalSource.resonance,
+        DeviceOutputOwner.story: SignalSource.story,
+      };
+
+      for (final entry in expected.entries) {
+        await adapter.submit(
+          owner: entry.key,
+          frame: DeviceSignalFrame(
+            levels: const <WaveformChannel, int>{WaveformChannel.swing: 1},
+          ),
+        );
+        expect(router.source, entry.value);
+      }
+    },
+  );
+
+  test(
+    'device.logical-output-adapter.idle-and-stop-use-exact-router-target',
+    () async {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+      );
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(target)!;
+
+      expect(await adapter.submitIdle(), isA<DeviceOutputAdapterSubmitted>());
+      expect(
+        await adapter.stop(reason: DeviceOutputStopReason.released),
+        isA<DeviceOutputStopSucceeded>(),
+      );
+      expect(router.stopTargets, <BleDeviceOutputTarget>[
+        _routerTarget,
+        _routerTarget,
+      ]);
+    },
+  );
+
+  test(
+    'device.logical-output-adapter.maps-router-rejection-to-target-unavailable',
+    () async {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+        acceptsSubmission: false,
+        acceptsStop: false,
+      );
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(target)!;
+
+      expect(
+        await adapter.submit(
+          owner: DeviceOutputOwner.story,
+          frame: DeviceSignalFrame(
+            levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+          ),
+        ),
+        isA<DeviceOutputAdapterTargetUnavailable>(),
+      );
+      expect(
+        await adapter.submitIdle(),
+        isA<DeviceOutputAdapterTargetUnavailable>(),
+      );
+      expect(
+        await adapter.stop(reason: DeviceOutputStopReason.disconnectRequested),
+        isA<DeviceOutputStopAdapterFailed>(),
+      );
+    },
+  );
+
+  test(
+    'device.logical-output-adapter.converts-router-exceptions-to-target-unavailable',
+    () async {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+        throwOnSubmit: true,
+        throwOnStop: true,
+      );
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(target)!;
+
+      expect(
+        await adapter.submit(
+          owner: DeviceOutputOwner.preset,
+          frame: DeviceSignalFrame(
+            levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+          ),
+        ),
+        isA<DeviceOutputAdapterTargetUnavailable>(),
+      );
+      expect(
+        await adapter.submitIdle(),
+        isA<DeviceOutputAdapterTargetUnavailable>(),
+      );
+      expect(
+        await adapter.stop(reason: DeviceOutputStopReason.sessionInvalidated),
+        isA<DeviceOutputStopAdapterFailed>(),
+      );
+    },
+  );
+}
+
+const _routerTarget = BleDeviceOutputTarget(
+  logicalDeviceId: 'device',
+  connectionSessionId: 7,
+);
+
+class _RecordingRouter extends BleDeviceOutputRouter {
+  _RecordingRouter({
+    this.availability = DeviceOutputAvailability.unavailable,
+    this.profileId = OmaoOneBleProfileConfiguration.profileId,
+    this.acceptsSubmission = true,
+    this.acceptsStop = true,
+    this.throwOnSubmit = false,
+    this.throwOnStop = false,
+  });
+
+  final DeviceOutputAvailability availability;
+  final String profileId;
+  final bool acceptsSubmission;
+  final bool acceptsStop;
+  final bool throwOnSubmit;
+  final bool throwOnStop;
+  BleDeviceOutputTarget? availabilityTarget;
+  BleDeviceOutputTarget? target;
+  SignalSource? source;
+  DeviceSignal? signal;
+  final List<BleDeviceOutputTarget> stopTargets = <BleDeviceOutputTarget>[];
+
+  @override
+  String? confirmedProfileIdOf(BleDeviceOutputTarget target) =>
+      availability == DeviceOutputAvailability.ready ? profileId : null;
+
+  @override
+  DeviceOutputAvailability availabilityOf(BleDeviceOutputTarget target) {
+    availabilityTarget = target;
+    return availability;
+  }
+
+  @override
+  bool submit(
+    BleDeviceOutputTarget target, {
+    required SignalSource source,
+    required DeviceSignal signal,
+  }) {
+    if (throwOnSubmit) throw StateError('router submit failed');
+    this.target = target;
+    this.source = source;
+    this.signal = signal;
+    return acceptsSubmission;
+  }
+
+  @override
+  Future<bool> stop(BleDeviceOutputTarget target) async {
+    if (throwOnStop) throw StateError('router stop failed');
+    stopTargets.add(target);
+    return acceptsStop;
+  }
+}

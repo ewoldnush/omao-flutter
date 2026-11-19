@@ -25,6 +25,15 @@ class DeviceSignalControlTarget {
 
   bool get isValid =>
       logicalDeviceId.trim().isNotEmpty && connectionSessionId > 0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DeviceSignalControlTarget &&
+      logicalDeviceId == other.logicalDeviceId &&
+      connectionSessionId == other.connectionSessionId;
+
+  @override
+  int get hashCode => Object.hash(logicalDeviceId, connectionSessionId);
 }
 
 enum DeviceControlStatus { idle, transitioning, granted, revoked, unavailable }
@@ -73,10 +82,9 @@ class DeviceControlState {
     requestedMode: requestedMode ?? this.requestedMode,
     effectiveMode: effectiveMode ?? this.effectiveMode,
     status: status ?? this.status,
-    revocationReason:
-        clearRevocationReason
-            ? null
-            : revocationReason ?? this.revocationReason,
+    revocationReason: clearRevocationReason
+        ? null
+        : revocationReason ?? this.revocationReason,
   );
 }
 
@@ -345,10 +353,9 @@ class _DeviceControlSlot {
         _setState(
           state.copyWith(
             effectiveMode: mode,
-            status:
-                mode == SignalMode.off
-                    ? DeviceControlStatus.idle
-                    : DeviceControlStatus.granted,
+            status: mode == SignalMode.off
+                ? DeviceControlStatus.idle
+                : DeviceControlStatus.granted,
             clearRevocationReason: true,
           ),
         );
@@ -359,13 +366,12 @@ class _DeviceControlSlot {
             effectiveMode: SignalMode.off,
             status:
                 failure == SignalControlFailure.connectionUnavailable ||
-                        failure == SignalControlFailure.safetyStopFailed
-                    ? DeviceControlStatus.unavailable
-                    : DeviceControlStatus.revoked,
-            revocationReason:
-                failure == SignalControlFailure.safetyStopFailed
-                    ? ControlRevocationReason.safetyStopFailed
-                    : null,
+                    failure == SignalControlFailure.safetyStopFailed
+                ? DeviceControlStatus.unavailable
+                : DeviceControlStatus.revoked,
+            revocationReason: failure == SignalControlFailure.safetyStopFailed
+                ? ControlRevocationReason.safetyStopFailed
+                : null,
           ),
         );
     }
@@ -392,12 +398,12 @@ class _DeviceControlSlot {
         effectiveMode: SignalMode.off,
         status:
             reason == ControlRevocationReason.disconnected ||
-                    reason == ControlRevocationReason.degraded ||
-                    reason == ControlRevocationReason.sessionReplaced ||
-                    reason == ControlRevocationReason.sessionTerminated ||
-                    reason == ControlRevocationReason.safetyStopFailed
-                ? DeviceControlStatus.unavailable
-                : DeviceControlStatus.revoked,
+                reason == ControlRevocationReason.degraded ||
+                reason == ControlRevocationReason.sessionReplaced ||
+                reason == ControlRevocationReason.sessionTerminated ||
+                reason == ControlRevocationReason.safetyStopFailed
+            ? DeviceControlStatus.unavailable
+            : DeviceControlStatus.revoked,
         revocationReason: reason,
       ),
     );

@@ -58,13 +58,22 @@ class BleDeviceSession {
     required BleDiscoveredDevice discoveredDevice,
     required BlePlatformDevice device,
     required BleDeviceProfileResolver resolver,
+    Duration gattOperationTimeout = defaultGattOperationTimeout,
   }) : _discoveredDevice = discoveredDevice,
        _device = device,
-       _resolver = resolver;
+       _resolver = resolver,
+       _gattOperationTimeout = gattOperationTimeout;
+
+  /// A platform GATT Future is not guaranteed to complete after a peripheral
+  /// becomes unresponsive. Without this bound, the feature orchestrator keeps
+  /// its connecting operation forever and the UI cannot leave "连接中" until a
+  /// later physical disconnect event happens.
+  static const defaultGattOperationTimeout = Duration(seconds: 10);
 
   final BleDiscoveredDevice _discoveredDevice;
   final BlePlatformDevice _device;
   final BleDeviceProfileResolver _resolver;
+  final Duration _gattOperationTimeout;
   BleGattSession? _gattSession;
   BleDeviceProfile? _confirmedProfile;
   var _state = BleDeviceSessionState.idle;
@@ -122,7 +131,7 @@ class BleDeviceSession {
       _gattSession = gatt;
       late final BleGattFacts facts;
       try {
-        facts = await gatt.discover();
+        facts = await gatt.discover().timeout(_gattOperationTimeout);
       } catch (_) {
         throw const BleDeviceSessionException(
           'Could not discover the GATT table',
@@ -236,12 +245,14 @@ class BleDeviceSession {
       if (matches.length != 1) continue;
       final fact = matches.single;
       try {
-        values[key] = await gatt.read(
-          BleGattCharacteristicRef(
-            serviceUuid: fact.serviceUuid,
-            characteristicUuid: fact.characteristicUuid,
-          ),
-        );
+        values[key] = await gatt
+            .read(
+              BleGattCharacteristicRef(
+                serviceUuid: fact.serviceUuid,
+                characteristicUuid: fact.characteristicUuid,
+              ),
+            )
+            .timeout(_gattOperationTimeout);
       } catch (_) {
         AppLogger().warning(
           '[BleDeviceSession:${_discoveredDevice.device.id}] could not read '

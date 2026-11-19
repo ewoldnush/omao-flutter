@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -25,8 +24,9 @@ import '../../application/services/controller_configuration_reset_coordinator.da
 import '../../application/services/controller_sync_presentation_gate.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
-import '../../../device/application/connection/device_connection_store.dart';
+import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../device/application/control/device_control_providers.dart';
+import '../../../device/domain/services/configuration_scope_for_product.dart';
 import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
 import '../../domain/models/controller_preset_candidates.dart';
@@ -109,6 +109,24 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
         unawaited(_backgroundControlNotifier.disableSwitch());
         _retryFailedCatalogInitializationIfAllowed(_providerContainer);
       });
+    } else {
+      // MIO's catalog must be initialized even when its Future completed
+      // before this page was built.  The old build-time listener did not fire
+      // for that already-completed state, leaving the two temporary seed
+      // presets on screen instead of the scoped 12-item official directory.
+      ref.listenManual<AsyncValue<ControllerCatalogInitializationResult>>(
+        mioControllerCatalogInitializationProvider,
+        (_, next) {
+          if (next.valueOrNull is ControllerCatalogInitializationSucceeded) {
+            unawaited(
+              ref
+                  .read(mioControllerPresetCandidatesProvider.notifier)
+                  .refreshFromOfficialCatalog(),
+            );
+          }
+        },
+        fireImmediately: true,
+      );
     }
 
     ref.listenManual<ControllerConnectionFlowState>(
@@ -438,7 +456,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     final flow = ref.watch(controllerConnectionFlowProvider);
     final connectionFlow = flow.productView(
       widget.product.productId,
-      ref.watch(deviceConnectionStoreProvider),
+      ref.watch(deviceConnectionRuntimeCatalogProvider),
     );
     final content = switch (widget.product) {
       ControllerProduct.omaoOne => _buildWaveformContent(connectionFlow),
@@ -546,16 +564,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   Widget _buildMioProductContent(
     ControllerProductConnectionView connectionFlow,
   ) {
-    ref.listen<AsyncValue<ControllerCatalogInitializationResult>>(
-      mioControllerCatalogInitializationProvider,
-      (_, next) {
-        if (next.valueOrNull is ControllerCatalogInitializationSucceeded) {
-          ref
-              .read(mioControllerPresetCandidatesProvider.notifier)
-              .refreshFromOfficialCatalog();
-        }
-      },
-    );
     final uiState = ref.watch(mioControllerStateNotifierProvider);
     final candidates = ref.watch(mioControllerPresetCandidatesProvider);
     final isSelectedTarget =
@@ -1106,7 +1114,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     if (deviceId == null) return channel;
     return ControllerEditorRouteContext(
       logicalDeviceId: deviceId,
-      scope: ConfigurationScope.forProduct(widget.product.productId),
+      scope: ConfigurationScopeForProduct.resolve(widget.product.productId),
       channel: channel,
     );
   }
@@ -1194,7 +1202,7 @@ class _ControllerCurrentDevicePicker extends StatelessWidget {
     required this.onSelected,
   });
 
-  final List<DeviceConnectionViewState> connections;
+  final List<DeviceRuntimeSnapshot> connections;
   final String? selectedLogicalDeviceId;
   final ValueChanged<String> onSelected;
 
@@ -1270,7 +1278,7 @@ class _ControllerDeviceSheetState
     final connectionFlow = ref.watch(controllerConnectionFlowProvider);
     final productView = connectionFlow.productView(
       widget.product.productId,
-      ref.watch(deviceConnectionStoreProvider),
+      ref.watch(deviceConnectionRuntimeCatalogProvider),
     );
 
     if (productView.isConnected && !_closeRequested) {

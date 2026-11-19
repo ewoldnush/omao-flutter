@@ -67,12 +67,10 @@ class WaveformConfigSyncCoordinator {
           ? const [WaveformChannel.vibration]
           : WaveformChannel.values;
 
-  /// The deployed endpoints identify only ONE's channel, not the product
-  /// configuration scope. Until the backend accepts a scope/product identity,
-  /// sending MIO's vibration configuration to that endpoint could overwrite
-  /// ONE data. MIO therefore keeps its local outbox but performs no remote I/O.
-  bool get _hasScopedRemoteProtocol =>
-      _configurationScope == ConfigurationScope.omaoOne;
+  /// Every request now carries an explicit product scope. Responses without a
+  /// scope are interpreted by the fetcher as legacy OMAO One data and are
+  /// therefore rejected for MIO before any local state can be changed.
+  bool get _hasScopedRemoteProtocol => true;
 
   /// Restores the local controller configuration to bundled defaults, then
   /// fetches the current cloud configuration without holding the database
@@ -467,11 +465,15 @@ class WaveformConfigSyncCoordinator {
       channel,
     );
     if (!lease.isCurrent) return;
+    final scopedPayload = <String, dynamic>{
+      ...payload,
+      'scope': _configurationScope.storageCode,
+    };
     final response = await _apiClient.post(
       channel == WaveformChannel.swing
           ? ApiEndpoints.saveSwing
           : ApiEndpoints.saveVibration,
-      data: payload,
+      data: scopedPayload,
     );
     if (!lease.isCurrent) return;
     final code = response['code'] as int?;
@@ -646,7 +648,10 @@ class WaveformConfigSyncCoordinator {
 
   Future<_ChannelResponse> _fetch(WaveformChannel channel) async {
     final outcome = await _fetcher.fetch(
-      RemoteWaveformConfigFetchRequest(channels: [channel]),
+      RemoteWaveformConfigFetchRequest(
+        channels: [channel],
+        configurationScope: _configurationScope,
+      ),
     );
     return switch (outcome[channel]) {
       RemoteWaveformConfigFetchSuccess(:final payload) => _ChannelResponse(

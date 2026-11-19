@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/devices/models/device_channel.dart';
+import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
 import '../../domain/models/device_capability.dart';
 import '../../domain/models/device_context.dart';
@@ -28,24 +29,21 @@ class SelectedDeviceContext {
 
   DeviceContext? get device => context?.valueOrNull;
 
-  OmaoProductId? get product => device?.product ?? target.product;
+  DeviceContextAvailable? get availableContext => switch (device) {
+    DeviceContextAvailable() => device as DeviceContextAvailable,
+    _ => null,
+  };
 
-  DeviceCapability? get capability => device?.capability;
+  OmaoProductId? get product => availableContext?.product ?? target.product;
 
-  String? get configurationScope => device?.configurationScope;
+  DeviceCapability? get capability => availableContext?.capability;
 
-  /// True only for the exact selected session after both Device target and
-  /// Device context (when already resolved) agree that output is currently
-  /// possible. A ready typed target remains usable while its optional
-  /// capability projection refreshes; a retained context from another
-  /// session must never be accepted.
-  bool get isOutputAvailable {
-    final resolved = device;
-    if (!target.isAvailable) return false;
-    if (resolved == null) return true;
-    return resolved.isOutputAvailable &&
-        resolved.connectionSessionId == target.connectionSessionId;
-  }
+  ConfigurationScope? get configurationScope =>
+      availableContext?.configurationScope;
+
+  /// Runtime output eligibility belongs to the current target. Context only
+  /// carries stable identity/capability facts and may be restored offline.
+  bool get isOutputAvailable => target.isAvailable;
 
   bool supportsChannel(WaveformChannel channel) =>
       capability?.supportsChannel(channel) ?? false;

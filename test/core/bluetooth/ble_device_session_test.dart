@@ -196,6 +196,33 @@ void main() {
         BleDeviceSessionFailureReason.gattDiscoveryFailed,
       );
     });
+    test(
+      'connect.gatt-discovery-timeout-cleans-up-instead-of-staying-connecting',
+      () async {
+        final p = _P();
+        final d = _D(
+          discoverFuture: Completer<List<BlePlatformService>>().future,
+        );
+        final s = BleDeviceSession(
+          discoveredDevice: _found(p),
+          device: d,
+          resolver: BleDeviceProfileResolver([p]),
+          gattOperationTimeout: const Duration(milliseconds: 1),
+        );
+
+        await expectLater(
+          s.connect(),
+          throwsA(isA<BleDeviceSessionException>()),
+        );
+
+        expect(s.snapshot.state, BleDeviceSessionState.failed);
+        expect(
+          s.snapshot.failureReason,
+          BleDeviceSessionFailureReason.gattDiscoveryFailed,
+        );
+        expect(d.connected, isFalse);
+      },
+    );
     test('connect.link-failure-reports-structured-reason', () async {
       final p = _P();
       final d = _D(connectError: StateError('link failed'));
@@ -329,6 +356,7 @@ class _D implements BlePlatformDevice {
     List<int> readValue = const [],
     this.readError,
     this.discoverError,
+    this.discoverFuture,
     this.connectError,
     this.services,
     BlePlatformCharacteristicProperties? properties,
@@ -348,6 +376,7 @@ class _D implements BlePlatformDevice {
   final String characteristicUuid;
   final Object? readError;
   final Object? discoverError;
+  final Future<List<BlePlatformService>>? discoverFuture;
   final Object? connectError;
   final List<BlePlatformService>? services;
   bool connected = false;
@@ -376,6 +405,9 @@ class _D implements BlePlatformDevice {
   @override
   Future<List<BlePlatformService>> discoverServices() async {
     if (discoverError case final Object error) throw error;
+    if (discoverFuture case final Future<List<BlePlatformService>> future) {
+      return future;
+    }
     return services ?? [_S(service, c)];
   }
 

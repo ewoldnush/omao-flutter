@@ -59,7 +59,11 @@ class DeviceControlDomain {
             DeviceSessionSignalOutputPort.resonanceProducer,
             lease,
           ),
-      bindStoryLease: (_) {},
+      bindStoryLease:
+          (lease) => outputPort.bindLease(
+            DeviceSessionSignalOutputPort.storyProducer,
+            lease,
+          ),
     );
   }
 

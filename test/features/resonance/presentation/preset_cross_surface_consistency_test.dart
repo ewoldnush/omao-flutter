@@ -42,6 +42,7 @@ import 'package:omao_app/shared/widgets/scaling_slider.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
+import '../../../support/ready_preset_output_fixture.dart';
 
 void main() {
   setUp(() => TestWidgetsFlutterBinding.ensureInitialized());
@@ -268,9 +269,15 @@ void main() {
       harness.manager.payloads.clear();
       await _setStrength(tester, sliderIndex: 0, valueIndex: 3);
       await tester.pump();
+      // This cross-surface fixture deliberately has no ready Device target;
+      // the UI must not retain an output intent in that unavailable state.
+      expect(
+        harness.container.read(resonanceIntensityNotifierProvider).vibration,
+        0,
+      );
       expect(
         harness.container.read(mioSuctionPresetNotifierProvider).intensity,
-        100,
+        0,
       );
       expect(harness.controllerState.swingIntensity, 0);
       expect(harness.controllerState.vibrationIntensity, 0);
@@ -578,7 +585,11 @@ class _CrossSurfaceHarness {
     );
     resources.own(arbitrator, (arbitrator) => arbitrator.dispose());
     arbitrator.activateSessionOutput();
-    player = WaveformPlayerService();
+    presetOutput = ReadyPresetOutputFixture(
+      logicalDeviceId: 'cross-surface-one',
+      connectionSessionId: 1,
+    );
+    player = presetOutput.player;
     resources.own(player, (player) => player.dispose());
     sync = _NoopSignalSyncService(arbitrator);
     apiClient = _NoRemoteConfigApiClient();
@@ -655,6 +666,9 @@ class _CrossSurfaceHarness {
         ),
         bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         waveformPlayerServiceProvider.overrideWithValue(player),
+        controllerPresetOutputParticipantProvider.overrideWithValue(
+          presetOutput.participant,
+        ),
         signalSyncServiceProvider.overrideWithValue(sync),
         apiClientProvider.overrideWithValue(apiClient),
         waveformUsageLogServiceProvider.overrideWithValue(
@@ -681,6 +695,7 @@ class _CrossSurfaceHarness {
   late final ControllerRepositoryImpl repository;
   late final BleSignalArbitrator arbitrator;
   late final WaveformPlayerService player;
+  late final ReadyPresetOutputFixture presetOutput;
   late final _NoopSignalSyncService sync;
   late final _NoRemoteConfigApiClient apiClient;
   late final ProviderContainer container;

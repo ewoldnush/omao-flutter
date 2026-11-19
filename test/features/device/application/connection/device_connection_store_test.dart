@@ -10,18 +10,23 @@ import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configurat
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
+import 'package:omao_app/features/device/application/connection/device_detail_provider.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
 import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
 import 'package:omao_app/features/device/application/connection/selected_device_context_provider.dart';
 import 'package:omao_app/features/device/application/control/device_control_access.dart';
+import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/device/application/control/signal_arbitration_policy.dart';
 import 'package:omao_app/features/device/application/control/signal_control_coordinator.dart';
 import 'package:omao_app/features/device/application/status/device_status_provider.dart';
 import 'package:omao_app/features/device/domain/models/device_context.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/device/domain/models/device_status.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/features/device/data/device_binding_repository_impl.dart';
 import 'package:omao_app/features/device/domain/models/device_binding.dart';
 
@@ -58,9 +63,8 @@ void main() {
     addTearDown(subscription.close);
     final context = await container.read(deviceContextProvider('mio').future);
     expect(context.capability?.supportedChannels, [WaveformChannel.vibration]);
-    expect(context.configurationScope, 'omao_mio');
+    expect(context.configurationScope, ConfigurationScope.omaoMio);
     expect(context.capabilitySource, DeviceCapabilitySource.bindingCache);
-    expect(context.isOutputAvailable, isFalse);
   });
 
   test(
@@ -78,7 +82,7 @@ void main() {
       expect(
         container
             .read(deviceStatusProvider('missing'))
-            .valueOf<int>(DeviceStatusKey.remainingTime)
+            .remainingTime
             .availability,
         DeviceStatusAvailability.deviceMissing,
       );
@@ -94,9 +98,7 @@ void main() {
       ]);
       await _flush();
       expect(
-        container
-            .read(deviceStatusProvider('mio'))
-            .valueOf<int>(DeviceStatusKey.remainingTime),
+        container.read(deviceStatusProvider('mio')).remainingTime,
         isA<DeviceStatusValue<int>>()
             .having(
               (value) => value.availability,
@@ -104,6 +106,10 @@ void main() {
               DeviceStatusAvailability.available,
             )
             .having((value) => value.value, 'value', 9),
+      );
+      expect(
+        container.read(deviceStatusProvider('mio')).batteryLevel.value,
+        50,
       );
 
       registry.emitConnections(<BleManagedConnection>[
@@ -117,10 +123,7 @@ void main() {
       ]);
       await _flush();
       expect(
-        container
-            .read(deviceStatusProvider('mio'))
-            .valueOf<int>(DeviceStatusKey.remainingTime)
-            .availability,
+        container.read(deviceStatusProvider('mio')).remainingTime.availability,
         DeviceStatusAvailability.readFailed,
       );
 
@@ -134,10 +137,7 @@ void main() {
       ]);
       await _flush();
       expect(
-        container
-            .read(deviceStatusProvider('mio'))
-            .valueOf<int>(DeviceStatusKey.remainingTime)
-            .availability,
+        container.read(deviceStatusProvider('mio')).remainingTime.availability,
         DeviceStatusAvailability.pending,
       );
 
@@ -153,12 +153,68 @@ void main() {
       expect(
         container
             .read(deviceStatusProvider('unknown'))
-            .valueOf<int>(DeviceStatusKey.remainingTime)
+            .remainingTime
             .availability,
         DeviceStatusAvailability.unsupported,
       );
     },
   );
+
+  test('device.detail.aggregates-explicit-device-facts', () async {
+    final registry = _SnapshotRegistry();
+    final container = ProviderContainer(
+      overrides: [bleConnectionRegistryProvider.overrideWithValue(registry)],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await registry.dispose();
+    });
+    container.read(deviceConnectionStoreProvider);
+    registry.emitConnections(<BleManagedConnection>[
+      _connection(
+        logicalDeviceId: 'mio',
+        profileId: OmaoMioBleProfileConfiguration.profileId,
+        displayName: 'OMAO-MIO',
+        batteryLevel: 50,
+        remainingTimeMinutes: 9,
+        connectionSessionId: 7,
+      ),
+    ]);
+    await _flush();
+
+    final detail = await container.read(deviceDetailProvider('mio').future);
+    expect(detail.context.logicalDeviceId, 'mio');
+    expect(detail.runtime?.connectionSessionId, 7);
+    expect(detail.runtime?.connectionState, DeviceConnectionState.ready);
+    expect(detail.status.batteryLevel.value, 50);
+    expect(detail.status.remainingTime.value, 9);
+    expect(
+      detail.target,
+      isA<DeviceTargetAvailable>()
+          .having(
+            (availability) => availability.target.logicalDeviceId,
+            'id',
+            'mio',
+          )
+          .having(
+            (availability) => availability.target.connectionSessionId,
+            'session',
+            7,
+          ),
+    );
+
+    registry.emitConnections(const <BleManagedConnection>[]);
+    await _flush();
+    expect(container.read(deviceRuntimeProvider('mio')), isNull);
+    expect(
+      container.read(deviceTargetProvider('mio')),
+      isA<DeviceTargetUnavailable>().having(
+        (availability) => availability.reason,
+        'reason',
+        DeviceTargetUnavailableReason.deviceMissing,
+      ),
+    );
+  });
 
   test(
     'device.connection-facts.exposes-typed-current-and-ready-devices',
@@ -216,6 +272,84 @@ void main() {
     },
   );
 
+  test('device.runtime-catalog.exposes-sorted-read-only-snapshots', () async {
+    final registry = _SnapshotRegistry();
+    final container = ProviderContainer(
+      overrides: [bleConnectionRegistryProvider.overrideWithValue(registry)],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await registry.dispose();
+    });
+    container.read(deviceConnectionStoreProvider);
+    var directoryUpdates = 0;
+    final directorySubscription = container.listen(
+      deviceConnectionRuntimeCatalogProvider,
+      (_, __) => directoryUpdates += 1,
+    );
+    addTearDown(directorySubscription.close);
+
+    registry.emitConnections(<BleManagedConnection>[
+      _connection(
+        logicalDeviceId: 'zeta',
+        profileId: OmaoMioBleProfileConfiguration.profileId,
+        displayName: 'Zeta',
+        batteryLevel: 10,
+        connectionSessionId: 2,
+      ),
+      _connection(
+        logicalDeviceId: 'alpha',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        displayName: 'Alpha',
+        batteryLevel: 90,
+        state: BleConnectionState.connecting,
+        isOutputAvailable: false,
+        connectionSessionId: 3,
+      ),
+    ]);
+    await _flush();
+
+    final catalog = container.read(deviceConnectionRuntimeCatalogProvider);
+    expect(catalog.devices.map((device) => device.logicalDeviceId), [
+      'alpha',
+      'zeta',
+    ]);
+    expect(catalog.readyOutputDevices.map((device) => device.logicalDeviceId), [
+      'zeta',
+    ]);
+    expect(catalog.deviceOf('zeta')?.connectionSessionId, 2);
+    expect(
+      container.read(deviceRuntimeProvider('alpha'))?.displayName,
+      'Alpha',
+    );
+    expect(catalog.deviceOf('missing'), isNull);
+    expect(
+      () => catalog.devices.add(catalog.devices.first),
+      throwsUnsupportedError,
+    );
+
+    registry.emitConnections(<BleManagedConnection>[
+      _connection(
+        logicalDeviceId: 'zeta',
+        profileId: OmaoMioBleProfileConfiguration.profileId,
+        displayName: 'Zeta',
+        batteryLevel: 11,
+        connectionSessionId: 2,
+      ),
+      _connection(
+        logicalDeviceId: 'alpha',
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        displayName: 'Alpha',
+        batteryLevel: 91,
+        state: BleConnectionState.connecting,
+        isOutputAvailable: false,
+        connectionSessionId: 3,
+      ),
+    ]);
+    await _flush();
+    expect(directoryUpdates, 1);
+  });
+
   test(
     'device.selected-context.projects-target-capability-and-scope',
     () async {
@@ -254,7 +388,7 @@ void main() {
       expect(selected.logicalDeviceId, 'mio');
       expect(selected.connectionSessionId, 7);
       expect(selected.isProduct(OmaoProductId.omaoMio), isTrue);
-      expect(selected.configurationScope, 'omao_mio');
+      expect(selected.configurationScope, ConfigurationScope.omaoMio);
       expect(selected.supportsChannel(WaveformChannel.vibration), isTrue);
       expect(selected.supportsChannel(WaveformChannel.swing), isFalse);
       expect(selected.isOutputAvailable, isTrue);
@@ -319,7 +453,7 @@ void main() {
           target: currentTarget,
           context: AsyncData(previousContext),
         ).isOutputAvailable,
-        isFalse,
+        isTrue,
       );
 
       await container.read(deviceContextProvider('one').future);
@@ -469,8 +603,7 @@ void main() {
         WaveformChannel.swing,
         WaveformChannel.vibration,
       ]);
-      expect(context.configurationScope, 'omao_one');
-      expect(context.isOutputAvailable, isFalse);
+      expect(context.configurationScope, ConfigurationScope.omaoOne);
     },
   );
 
@@ -545,7 +678,6 @@ void main() {
       expect(context.unavailableReason, entry.value, reason: entry.key);
       expect(context.capability, isNull);
       expect(context.configurationScope, isNull);
-      expect(context.isOutputAvailable, isFalse);
       subscription.close();
     }
   });
@@ -586,7 +718,10 @@ void main() {
       context.capabilitySource,
       DeviceCapabilitySource.confirmedConnection,
     );
-    expect(context.connectionSessionId, 3);
+    expect(
+      container.read(deviceRuntimeProvider('one'))?.connectionSessionId,
+      3,
+    );
     pending.complete(
       DeviceBinding(
         deviceId: 'one',
@@ -604,8 +739,14 @@ void main() {
       context.capabilitySource,
       DeviceCapabilitySource.confirmedConnection,
     );
-    expect(context.connectionSessionId, 3);
-    expect(context.isOutputAvailable, isTrue);
+    expect(
+      container.read(deviceRuntimeProvider('one'))?.connectionSessionId,
+      3,
+    );
+    expect(
+      container.read(deviceRuntimeProvider('one'))?.isOutputAvailable,
+      isTrue,
+    );
   });
 
   test(
@@ -656,8 +797,7 @@ void main() {
       addTearDown(oldSubscription.close);
       final offline = await container.read(deviceContextProvider('one').future);
       expect(offline.capabilitySource, DeviceCapabilitySource.bindingCache);
-      expect(offline.configurationScope, 'omao_one');
-      expect(offline.isOutputAvailable, isFalse);
+      expect(offline.configurationScope, ConfigurationScope.omaoOne);
       final old = await container.read(deviceContextProvider('old').future);
       expect(old.capability, isNull);
       expect(
@@ -680,8 +820,14 @@ void main() {
         online.capabilitySource,
         DeviceCapabilitySource.confirmedConnection,
       );
-      expect(online.connectionSessionId, 2);
-      expect(online.isOutputAvailable, isTrue);
+      expect(
+        container.read(deviceRuntimeProvider('one'))?.connectionSessionId,
+        2,
+      );
+      expect(
+        container.read(deviceRuntimeProvider('one'))?.isOutputAvailable,
+        isTrue,
+      );
 
       registry.emitConnections([
         _connection(
@@ -703,10 +849,13 @@ void main() {
         DeviceCapabilitySource.bindingCache,
       );
       expect(
-        reconnecting.connectionState,
-        DeviceContextConnectionState.reconnecting,
+        container.read(deviceRuntimeProvider('one'))?.connectionState,
+        DeviceConnectionState.reconnecting,
       );
-      expect(reconnecting.isOutputAvailable, isFalse);
+      expect(
+        container.read(deviceRuntimeProvider('one'))?.isOutputAvailable,
+        isFalse,
+      );
     },
   );
 
@@ -755,15 +904,18 @@ void main() {
       WaveformChannel.swing,
       WaveformChannel.vibration,
     ]);
-    expect(oneContext.configurationScope, 'omao_one');
-    expect(oneContext.isOutputAvailable, isTrue);
+    expect(oneContext.configurationScope, ConfigurationScope.omaoOne);
+    expect(
+      container.read(deviceRuntimeProvider('one-a'))?.isOutputAvailable,
+      isTrue,
+    );
     final mioContext = await container.read(
       deviceContextProvider('mio-a').future,
     );
     expect(mioContext.capability?.supportedChannels, [
       WaveformChannel.vibration,
     ]);
-    expect(mioContext.configurationScope, 'omao_mio');
+    expect(mioContext.configurationScope, ConfigurationScope.omaoMio);
     expect(
       mioContext.capabilitySource,
       DeviceCapabilitySource.confirmedConnection,
@@ -877,7 +1029,6 @@ void main() {
       DeviceContextUnavailableReason.conflictingDevices,
     );
     expect(context.capability, isNull);
-    expect(context.isOutputAvailable, isFalse);
   });
 
   test(

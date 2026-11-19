@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
@@ -28,10 +29,17 @@ void main() {
         await discovery.dispose();
       });
 
-      final candidates = container
-          .read(bleConnectionRegistryProvider)
-          .discoverDevices(const BleScanRequest())
-          .firstWhere((items) => items.isNotEmpty);
+      final candidates =
+          container
+              .read(bleConnectionRegistryProvider)
+              .discoverDevices(const BleScanRequest())
+              .where(
+                (event) =>
+                    event is BleDiscoveryCandidates &&
+                    event.candidates.isNotEmpty,
+              )
+              .cast<BleDiscoveryCandidates>()
+              .first;
       await discovery.started.future;
       await Future<void>.delayed(Duration.zero);
       discovery.add(
@@ -46,7 +54,7 @@ void main() {
         ),
       );
 
-      expect((await candidates).single.device.id, 'device-1');
+      expect((await candidates).candidates.single.device.id, 'device-1');
       expect(discovery.discoverCalls, 1);
       expect(discovery.stopCalls, 1);
     },

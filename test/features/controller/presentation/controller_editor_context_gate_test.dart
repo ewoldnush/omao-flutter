@@ -10,12 +10,48 @@ import 'package:omao_app/features/device/domain/models/device_capability.dart';
 import 'package:omao_app/features/device/domain/models/device_context.dart';
 
 void main() {
+  testWidgets('device.context.offline.permits-config-only', (tester) async {
+    final device = DeviceContext(
+      logicalDeviceId: 'mio-offline',
+      configurationScope: ConfigurationScope.omaoMio,
+      capability: DeviceCapability(
+        supportedChannels: [WaveformChannel.vibration],
+        version: 1,
+      ),
+      capabilitySource: DeviceCapabilitySource.bindingCache,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          deviceContextProvider(
+            'mio-offline',
+          ).overrideWith((ref) async => device),
+        ],
+        child: const MaterialApp(
+          home: ControllerEditorContextGate(
+            routeContext: ControllerEditorRouteContext(
+              logicalDeviceId: 'mio-offline',
+              scope: ConfigurationScope.omaoMio,
+              channel: WaveformChannel.vibration,
+            ),
+            child: Text('offline MIO editor'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Binding-cache capability permits local configuration routes. Runtime
+    // output eligibility is intentionally queried through the target API.
+    expect(find.text('offline MIO editor'), findsOneWidget);
+  });
+
   testWidgets('controller.editor.offline-one.allows-supported-channel', (
     tester,
   ) async {
     final device = DeviceContext(
       logicalDeviceId: 'one',
-      configurationScope: 'omao_one',
+      configurationScope: ConfigurationScope.omaoOne,
       capability: DeviceCapability(
         supportedChannels: [WaveformChannel.swing, WaveformChannel.vibration],
         version: 1,
@@ -48,7 +84,7 @@ void main() {
   ) async {
     final device = DeviceContext(
       logicalDeviceId: 'one',
-      configurationScope: 'omao_one',
+      configurationScope: ConfigurationScope.omaoOne,
       capability: DeviceCapability(
         supportedChannels: [WaveformChannel.vibration],
         version: 1,
@@ -81,7 +117,7 @@ void main() {
   ) async {
     final device = DeviceContext(
       logicalDeviceId: 'mio',
-      configurationScope: 'omao_mio',
+      configurationScope: ConfigurationScope.omaoMio,
       capability: DeviceCapability(
         supportedChannels: [WaveformChannel.vibration],
         version: 1,
@@ -113,7 +149,7 @@ void main() {
   ) async {
     final device = DeviceContext(
       logicalDeviceId: 'mio',
-      configurationScope: 'omao_mio',
+      configurationScope: ConfigurationScope.omaoMio,
       capability: DeviceCapability(
         supportedChannels: [WaveformChannel.vibration],
         version: 1,

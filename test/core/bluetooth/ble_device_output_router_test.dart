@@ -51,6 +51,33 @@ void main() {
   );
 
   test(
+    'core.bluetooth.output-router.exposes-profile-only-for-exact-session',
+    () async {
+      final router = BleDeviceOutputRouter();
+      addTearDown(router.dispose);
+      final profile = LegacyDualMotorBleDeviceProfile();
+      await router.registerReadySession(
+        target: targetA,
+        profile: profile,
+        transport: _Transport(),
+      );
+
+      expect(router.confirmedProfileIdOf(targetA), profile.id);
+      expect(
+        router.confirmedProfileIdOf(
+          const BleDeviceOutputTarget(
+            logicalDeviceId: 'device-a',
+            connectionSessionId: 2,
+          ),
+        ),
+        isNull,
+      );
+      await router.invalidate(targetA);
+      expect(router.confirmedProfileIdOf(targetA), isNull);
+    },
+  );
+
+  test(
     'core.bluetooth.output-router.rejects-stale-or-unregistered-target',
     () async {
       final router = BleDeviceOutputRouter();
@@ -350,11 +377,10 @@ void main() {
       final router = BleDeviceOutputRouter();
       final transportA = _Transport();
       final transportB = _Transport();
-      final arbitrator =
-          BleSignalArbitrator.forRouter(router)
-            ..activateSessionOutput()
-            ..replaceOutputTargets(<BleDeviceOutputTarget>[targetA, targetB])
-            ..authorizeSource(SignalSource.preset);
+      final arbitrator = BleSignalArbitrator.forRouter(router)
+        ..activateSessionOutput()
+        ..replaceOutputTargets(<BleDeviceOutputTarget>[targetA, targetB])
+        ..authorizeSource(SignalSource.preset);
       addTearDown(() {
         arbitrator.dispose();
         return router.dispose();
