@@ -94,6 +94,25 @@ void main() {
       );
     },
   );
+
+  test('product-conflict-fence-rejects-with-target-unavailable', () {
+    expect(
+      policy.decide(
+        input(
+          state: const DeviceOutputControlState.revoked(
+            target,
+            DeviceOutputRevocationReason.productConflict,
+          ),
+          requested: DeviceOutputOwner.preset,
+        ),
+      ),
+      isA<RejectOutput>().having(
+        (it) => it.reason,
+        'reason',
+        DeviceOutputRejectionReason.targetUnavailable,
+      ),
+    );
+  });
 }
 
 class _Output implements DeviceSignalOutput {

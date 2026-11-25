@@ -89,13 +89,14 @@ void main() {
     expect(available.connectionSessionId, 7);
 
     final first = view(id: 'one-a');
-    final conflicting = DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: {
-        first.logicalDeviceId: first,
-        'one-b': view(id: 'one-b'),
-      },
-      selectedLogicalDeviceId: first.logicalDeviceId,
-    ).currentTarget;
+    final conflicting =
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {
+            first.logicalDeviceId: first,
+            'one-b': view(id: 'one-b'),
+          },
+          selectedLogicalDeviceId: first.logicalDeviceId,
+        ).currentTarget;
     expect(
       conflicting.availability,
       DeviceCurrentTargetAvailability.productConflict,
@@ -109,13 +110,14 @@ void main() {
           selectedLogicalDeviceId: device.logicalDeviceId,
         ).currentTarget;
     final first = _view(id: 'one-a');
-    final conflicting = DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: {
-        first.logicalDeviceId: first,
-        'one-b': _view(id: 'one-b'),
-      },
-      selectedLogicalDeviceId: first.logicalDeviceId,
-    ).currentTarget;
+    final conflicting =
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {
+            first.logicalDeviceId: first,
+            'one-b': _view(id: 'one-b'),
+          },
+          selectedLogicalDeviceId: first.logicalDeviceId,
+        ).currentTarget;
 
     final unavailableTargets = <DeviceCurrentTarget>[
       DeviceConnectionStoreState().currentTarget,
@@ -136,10 +138,11 @@ void main() {
       );
     }
 
-    final available = DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: {'one': _view(sessionId: 7)},
-      selectedLogicalDeviceId: 'one',
-    ).currentTarget;
+    final available =
+        DeviceConnectionStoreState(
+          devicesByLogicalDeviceId: {'one': _view(sessionId: 7)},
+          selectedLogicalDeviceId: 'one',
+        ).currentTarget;
     final target = resolveDeviceSignalControlTarget(available);
     expect(target?.logicalDeviceId, 'one');
     expect(target?.connectionSessionId, 7);
@@ -193,12 +196,8 @@ void main() {
       ),
     );
     expect(
-      resolveDeviceTargetAvailability(state(_view(sessionId: 0)), 'one'),
-      isA<DeviceTargetUnavailable>().having(
-        (availability) => availability.reason,
-        'reason',
-        DeviceTargetUnavailableReason.sessionInvalid,
-      ),
+      () => resolveDeviceTargetAvailability(state(_view(sessionId: 0)), 'one'),
+      throwsStateError,
     );
     final first = _view(id: 'one-a');
     expect(

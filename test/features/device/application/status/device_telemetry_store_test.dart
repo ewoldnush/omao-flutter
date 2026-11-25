@@ -31,9 +31,8 @@ void main() {
       ),
     );
 
-    final sessionOne = container
-        .read(deviceTelemetryStoreProvider)
-        .factsOf('one', 1)!;
+    final sessionOne =
+        container.read(deviceTelemetryStoreProvider).factsOf('one', 1)!;
     expect(
       (sessionOne.batteryLevel! as DeviceTelemetryAvailable<int>).value,
       20,
@@ -52,5 +51,46 @@ void main() {
       container.read(deviceTelemetryStoreProvider).factsOf('one', 2),
       isNotNull,
     );
+  });
+
+  test('device.telemetry.session.purges-older-sessions', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(deviceTelemetryStoreProvider.notifier);
+
+    for (final sessionId in <int>[1, 2, 3]) {
+      store.applyPatch(
+        logicalDeviceId: 'one',
+        connectionSessionId: sessionId,
+        patch: const DeviceTelemetryPatch(
+          batteryLevel: DeviceTelemetryAvailable(20),
+        ),
+      );
+    }
+    store.applyPatch(
+      logicalDeviceId: 'other',
+      connectionSessionId: 1,
+      patch: const DeviceTelemetryPatch(
+        batteryLevel: DeviceTelemetryAvailable(20),
+      ),
+    );
+
+    store.removeOlderSessions(
+      logicalDeviceId: 'one',
+      beforeConnectionSessionId: 3,
+    );
+
+    final state = container.read(deviceTelemetryStoreProvider);
+    expect(state.factsOf('one', 1), isNull);
+    expect(state.factsOf('one', 2), isNull);
+    expect(state.factsOf('one', 3), isNotNull);
+    expect(state.factsOf('other', 1), isNotNull);
+
+    final unchanged = container.read(deviceTelemetryStoreProvider);
+    store.removeOlderSessions(
+      logicalDeviceId: 'one',
+      beforeConnectionSessionId: 3,
+    );
+    expect(container.read(deviceTelemetryStoreProvider), same(unchanged));
   });
 }

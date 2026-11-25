@@ -1,10 +1,12 @@
+import 'dart:async';
+
 import '../../../../core/bluetooth/ble_device_output_router.dart';
+import '../../../../core/bluetooth/ble_output_stop_registry.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/devices/models/device_channel.dart';
 import 'device_control_actions.dart' hide DeviceSignalOutput;
 import 'device_control_manager.dart';
-import 'device_signal_control_registry.dart';
 import 'device_signal_output_port.dart';
 import '../facts/device_profile_fact_catalog.dart';
 
@@ -14,7 +16,7 @@ import '../facts/device_profile_fact_catalog.dart';
 /// null when Router no longer owns the exact session, so Manager never creates
 /// a control slot for a stale target.
 abstract interface class DeviceLogicalOutputAdapterFactory {
-  DeviceLogicalOutputAdapter? create(DeviceSignalControlTarget target);
+  DeviceLogicalOutputAdapter? create(BleDeviceOutputTarget target);
 }
 
 /// Private Profile-output boundary owned by one Manager target slot.
@@ -29,7 +31,23 @@ abstract interface class DeviceLogicalOutputAdapter {
 
   Future<DeviceOutputAdapterSubmissionResult> submitIdle();
 
-  Future<DeviceOutputStopResult> stop({required DeviceOutputStopReason reason});
+  /// Begins a stop and reports completion through the registry-owned ticket.
+  ///
+  /// The adapter must not retain or fabricate outcomes: an old adapter may
+  /// report late, and the ticket makes that report harmless.
+  void stop(DeviceOutputStopRequest request);
+}
+
+final class DeviceOutputStopRequest {
+  const DeviceOutputStopRequest({
+    required this.reason,
+    required this.ticket,
+    required this.reportCompletion,
+  });
+
+  final DeviceOutputStopReason reason;
+  final BleOutputStopTicket ticket;
+  final void Function(BleOutputStopExecutionResult result) reportCompletion;
 }
 
 sealed class DeviceOutputAdapterSubmissionResult {
@@ -57,20 +75,19 @@ class RouterDeviceLogicalOutputAdapterFactory
   final BleDeviceOutputRouter _router;
 
   @override
-  DeviceLogicalOutputAdapter? create(DeviceSignalControlTarget target) {
-    final routerTarget = _routerTarget(target);
-    if (_router.availabilityOf(routerTarget) !=
-        DeviceOutputAvailability.ready) {
+  DeviceLogicalOutputAdapter? create(BleDeviceOutputTarget target) {
+    if (_router.availabilityOf(target) != DeviceOutputAvailability.ready) {
       return null;
     }
-    final profileId = _router.confirmedProfileIdOf(routerTarget);
-    final facts = profileId == null
-        ? null
-        : const DeviceProfileFactCatalog().resolveConfirmed(profileId);
+    final profileId = _router.confirmedProfileIdOf(target);
+    final facts =
+        profileId == null
+            ? null
+            : const DeviceProfileFactCatalog().resolveConfirmed(profileId);
     if (facts == null) return null;
     return _RouterDeviceLogicalOutputAdapter(
       _router,
-      routerTarget,
+      target,
       facts.capability.supportedChannels.toSet(),
     );
   }
@@ -129,22 +146,21 @@ class _RouterDeviceLogicalOutputAdapter implements DeviceLogicalOutputAdapter {
   }
 
   @override
-  Future<DeviceOutputStopResult> stop({
-    required DeviceOutputStopReason reason,
-  }) async => switch (await submitIdle()) {
-    DeviceOutputAdapterSubmitted() => const DeviceOutputStopSucceeded(),
-    DeviceOutputAdapterTargetUnavailable() =>
-      const DeviceOutputStopAdapterFailed(),
-    DeviceOutputAdapterSafetyStopFailed() =>
-      const DeviceOutputStopAdapterFailed(),
-  };
-}
+  void stop(DeviceOutputStopRequest request) {
+    unawaited(_stopAndReport(request));
+  }
 
-BleDeviceOutputTarget _routerTarget(DeviceSignalControlTarget target) =>
-    BleDeviceOutputTarget(
-      logicalDeviceId: target.logicalDeviceId,
-      connectionSessionId: target.connectionSessionId,
-    );
+  Future<void> _stopAndReport(DeviceOutputStopRequest request) async {
+    final result = await submitIdle();
+    request.reportCompletion(switch (result) {
+      DeviceOutputAdapterSubmitted() => BleOutputStopExecutionResult.stopped,
+      DeviceOutputAdapterTargetUnavailable() =>
+        BleOutputStopExecutionResult.targetUnavailable,
+      DeviceOutputAdapterSafetyStopFailed() =>
+        BleOutputStopExecutionResult.failed,
+    });
+  }
+}
 
 SignalSource _signalSource(DeviceOutputOwner owner) => switch (owner) {
   DeviceOutputOwner.preset => SignalSource.preset,

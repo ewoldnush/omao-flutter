@@ -50,12 +50,19 @@ class DeviceConnectionPolicy {
         DeviceConnectionOperationFailure.productMismatch,
       );
     }
-    final maximum = maxActiveConnectionsByProduct[product];
-    final active =
-        input.runtime.activeLogicalDeviceIdsByProduct[product] ??
-        const <String>{};
+    final configuredMaximum = maxActiveConnectionsByProduct[product];
+    final maximum =
+        configuredMaximum != null &&
+                configuredMaximum >= 1 &&
+                configuredMaximum <= 10
+            ? configuredMaximum
+            : 1;
+    final active = <String>{
+      ...?input.occupancy.committedLogicalDeviceIdsByProduct[product],
+      ...?input.occupancy.pendingLogicalDeviceIdsByProduct[product],
+    };
     final otherActiveDevices = active.where((id) => id != logicalDeviceId);
-    if (maximum != null && otherActiveDevices.length >= maximum) {
+    if (otherActiveDevices.length >= maximum) {
       return const RejectConnection(
         DeviceConnectionOperationFailure.productConnectionLimitReached,
       );
@@ -125,12 +132,12 @@ class DeviceConnectionAdmissionInput {
   const DeviceConnectionAdmissionInput({
     required this.productIntent,
     required this.identity,
-    required this.runtime,
+    required this.occupancy,
   });
 
   final OmaoProductId? productIntent;
   final ConfirmedDeviceIdentity identity;
-  final DeviceRuntimeSummary runtime;
+  final DeviceConnectionAdmissionOccupancy occupancy;
 }
 
 class ConfirmedDeviceIdentity {
@@ -149,6 +156,16 @@ class DeviceRuntimeSummary {
   const DeviceRuntimeSummary({required this.activeLogicalDeviceIdsByProduct});
 
   final Map<OmaoProductId, Set<String>> activeLogicalDeviceIdsByProduct;
+}
+
+class DeviceConnectionAdmissionOccupancy {
+  const DeviceConnectionAdmissionOccupancy({
+    required this.committedLogicalDeviceIdsByProduct,
+    required this.pendingLogicalDeviceIdsByProduct,
+  });
+
+  final Map<OmaoProductId, Set<String>> committedLogicalDeviceIdsByProduct;
+  final Map<OmaoProductId, Set<String>> pendingLogicalDeviceIdsByProduct;
 }
 
 sealed class DeviceConnectionAdmissionDecision {

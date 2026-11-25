@@ -6,12 +6,38 @@ import '../facts/device_profile_fact_catalog.dart';
 import 'device_connection_policy.dart';
 import 'device_runtime_catalog.dart';
 
+/// Business reason retained for a recently terminated exact session.
+enum DeviceConnectionUnavailableReason {
+  userDisconnected,
+  recoveryExhausted,
+  adapterUnavailable,
+  transportFailed,
+  linkLost,
+  unknown,
+}
+
+class DeviceTerminalEntry {
+  const DeviceTerminalEntry({
+    required this.connectionSessionId,
+    required this.reason,
+    required this.terminatedAt,
+  });
+
+  final int connectionSessionId;
+  final DeviceConnectionUnavailableReason reason;
+  final Duration terminatedAt;
+}
+
 /// Immutable, Device-owned directory of accepted runtime connections.
 class DeviceRuntimeState {
   DeviceRuntimeState({
     required Map<String, DeviceRuntimeSnapshot> devicesByLogicalDeviceId,
     Map<String, DeviceProfileTelemetrySupport>
         telemetrySupportByLogicalDeviceId =
+        const {},
+    Map<String, OmaoProductId?> admissionProductIntentByLogicalDeviceId =
+        const {},
+    Map<String, DeviceTerminalEntry> lastUnavailableByLogicalDeviceId =
         const {},
     this.currentLogicalDeviceId,
   }) : devicesByLogicalDeviceId =
@@ -21,6 +47,14 @@ class DeviceRuntimeState {
        telemetrySupportByLogicalDeviceId =
            Map<String, DeviceProfileTelemetrySupport>.unmodifiable(
              telemetrySupportByLogicalDeviceId,
+           ),
+       admissionProductIntentByLogicalDeviceId =
+           Map<String, OmaoProductId?>.unmodifiable(
+             admissionProductIntentByLogicalDeviceId,
+           ),
+       lastUnavailableByLogicalDeviceId =
+           Map<String, DeviceTerminalEntry>.unmodifiable(
+             lastUnavailableByLogicalDeviceId,
            );
 
   factory DeviceRuntimeState.empty() =>
@@ -29,10 +63,15 @@ class DeviceRuntimeState {
   final Map<String, DeviceRuntimeSnapshot> devicesByLogicalDeviceId;
   final Map<String, DeviceProfileTelemetrySupport>
   telemetrySupportByLogicalDeviceId;
+  final Map<String, OmaoProductId?> admissionProductIntentByLogicalDeviceId;
+  final Map<String, DeviceTerminalEntry> lastUnavailableByLogicalDeviceId;
   final String? currentLogicalDeviceId;
 
   DeviceProfileTelemetrySupport? telemetrySupportOf(String logicalDeviceId) =>
       telemetrySupportByLogicalDeviceId[logicalDeviceId];
+
+  OmaoProductId? admissionProductIntentOf(String logicalDeviceId) =>
+      admissionProductIntentByLogicalDeviceId[logicalDeviceId];
 }
 
 /// The sole writable holder of Device-confirmed runtime facts.
@@ -46,6 +85,9 @@ class DeviceRuntimeStore extends Notifier<DeviceRuntimeState> {
         devicesByLogicalDeviceId: next.devicesByLogicalDeviceId,
         telemetrySupportByLogicalDeviceId:
             next.telemetrySupportByLogicalDeviceId,
+        admissionProductIntentByLogicalDeviceId:
+            next.admissionProductIntentByLogicalDeviceId,
+        lastUnavailableByLogicalDeviceId: next.lastUnavailableByLogicalDeviceId,
         currentLogicalDeviceId: next.currentLogicalDeviceId,
       );
 

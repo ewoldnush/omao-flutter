@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
+import 'package:omao_app/core/bluetooth/ble_output_stop_registry.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/features/device/application/control/device_control_actions.dart';
 import 'package:omao_app/features/device/application/control/device_control_manager.dart';
@@ -109,6 +110,77 @@ void main() {
         DeviceOutputRejectionReason.safetyStopFailed,
       ),
     );
+  });
+
+  test('device.control-manager.release-completes-target-unavailable', () async {
+    final manager = _createManager(
+      adapterFactory: _RecordingAdapterFactory(
+        stop: (_, _) async => const DeviceOutputStopTargetUnavailable(),
+      ),
+    );
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final grant =
+        (await manager.acquireOutput(
+                  target: target,
+                  owner: DeviceOutputOwner.preset,
+                )
+                as DeviceOutputGranted)
+            .grant;
+
+    await manager.releaseOutput(grant);
+
+    expect(manager.stateOf(target).status, DeviceOutputControlStatus.unavailable);
+    expect(
+      await manager.acquireOutput(
+        target: target,
+        owner: DeviceOutputOwner.preset,
+      ),
+      isA<DeviceOutputRejected>().having(
+        (value) => value.reason,
+        'reason',
+        DeviceOutputRejectionReason.outputDomainUnavailable,
+      ),
+    );
+  });
+
+  test('device.control-manager.idle-stop-ticket-keeps-grant-and-shares-release',
+      () async {
+    final stopStarted = Completer<void>();
+    final stopResult = Completer<DeviceOutputStopResult>();
+    final reasons = <DeviceOutputStopReason>[];
+    var stopCalls = 0;
+    final manager = _createManager(
+      adapterFactory: _RecordingAdapterFactory(
+        stop: (_, reason) async {
+          stopCalls += 1;
+          reasons.add(reason);
+          stopStarted.complete();
+          return stopResult.future;
+        },
+      ),
+    );
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final grant =
+        (await manager.acquireOutput(
+                  target: target,
+                  owner: DeviceOutputOwner.preset,
+                )
+                as DeviceOutputGranted)
+            .grant;
+
+    final idle = grant.output.submitIdle();
+    await stopStarted.future;
+    final release = manager.releaseOutput(grant);
+    await _flush();
+    expect(stopCalls, 1);
+    expect(reasons, <DeviceOutputStopReason>[DeviceOutputStopReason.idleRequested]);
+
+    stopResult.complete(const DeviceOutputStopSucceeded());
+    expect((await idle).status, DeviceOutputSubmissionStatus.accepted);
+    await release;
+    expect(manager.stateOf(target).status, DeviceOutputControlStatus.idle);
   });
 
   test('device.control-manager.rejects-explicit-unsupported-channel', () async {
@@ -280,6 +352,46 @@ void main() {
     expect(await termination, isA<DeviceOutputStopped>());
   });
 
+  test('device.control-manager.stop-ticket-survives-manager-rebuild', () async {
+    final registry = BleOutputStopRegistry();
+    final stopStarted = Completer<void>();
+    final stopResult = Completer<DeviceOutputStopResult>();
+    var stopCalls = 0;
+    final first = _createManager(
+      outputStopRegistry: registry,
+      adapterFactory: _RecordingAdapterFactory(
+        stop: (_, _) async {
+          stopCalls += 1;
+          stopStarted.complete();
+          return stopResult.future;
+        },
+      ),
+    );
+    final target = _target(session: 1);
+    await first.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final firstTermination = first.terminateTarget(target);
+    await stopStarted.future;
+    await first.dispose();
+
+    final rebuilt = _createManager(
+      outputStopRegistry: registry,
+      adapterFactory: _RecordingAdapterFactory(
+        stop: (_, _) async {
+          stopCalls += 1;
+          return const DeviceOutputStopSucceeded();
+        },
+      ),
+    );
+    await rebuilt.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final rebuiltTermination = rebuilt.terminateTarget(target);
+    await _flush();
+    expect(stopCalls, 1);
+
+    stopResult.complete(const DeviceOutputStopSucceeded());
+    expect(await firstTermination, isA<DeviceOutputStopped>());
+    expect(await rebuiltTermination, isA<DeviceOutputStopped>());
+  });
+
   test(
     'device.control-manager.terminate.ignores-unknown-or-old-session',
     () async {
@@ -319,7 +431,7 @@ void main() {
 
       expect(
         await manager.terminateTarget(target),
-        isA<DeviceOutputStopFailed>(),
+        isA<DeviceOutputSafetyStopFailed>(),
       );
       final state = manager.stateOf(target);
       expect(state.status, DeviceOutputControlStatus.revoked);
@@ -425,6 +537,104 @@ void main() {
       );
     },
   );
+
+  test(
+    'device.control-manager.invalidated-session-never-reopens-on-late-ready',
+    () async {
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+        ),
+      );
+      final target = _target(session: 1);
+
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+      await manager.handleTargetLifecycle(
+        BleOutputTargetInvalidated(
+          _bleTarget(1),
+          BleOutputTargetInvalidationReason.disconnected,
+        ),
+      );
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+
+      expect(
+        manager.outputDomainOf(
+          logicalDeviceId: 'device',
+          connectionSessionId: 1,
+        ),
+        isA<DeviceOutputDomainUnavailable>().having(
+          (value) => value.reason,
+          'reason',
+          DeviceOutputDomainUnavailableReason.outputInvalidated,
+        ),
+      );
+      expect(
+        manager.stateOf(target).status,
+        DeviceOutputControlStatus.unavailable,
+      );
+    },
+  );
+
+  test(
+    'device.control-manager.product-conflict-revokes-and-only-reopens-after-clear',
+    () async {
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+        ),
+      );
+      final target = _target(session: 1);
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+      final grant =
+          (await manager.acquireOutput(
+                    target: target,
+                    owner: DeviceOutputOwner.preset,
+                  )
+                  as DeviceOutputGranted)
+              .grant;
+
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[
+          DeviceExactSessionKey(
+            logicalDeviceId: 'device',
+            connectionSessionId: 1,
+          ),
+        ],
+        active: true,
+      );
+      await _flush();
+
+      expect(
+        manager.stateOf(target).revocationReason,
+        DeviceOutputRevocationReason.productConflict,
+      );
+      expect(
+        (await grant.output.submit(
+          DeviceSignalFrame(levels: const {WaveformChannel.vibration: 50}),
+        )).status,
+        DeviceOutputSubmissionStatus.grantRevoked,
+      );
+
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[
+          DeviceExactSessionKey(
+            logicalDeviceId: 'device',
+            connectionSessionId: 1,
+          ),
+        ],
+        active: false,
+      );
+
+      expect(manager.stateOf(target).status, DeviceOutputControlStatus.idle);
+      expect(
+        await manager.acquireOutput(
+          target: target,
+          owner: DeviceOutputOwner.preset,
+        ),
+        isA<DeviceOutputGranted>(),
+      );
+    },
+  );
 }
 
 DeviceSignalControlTarget _target({required int session}) =>
@@ -441,10 +651,12 @@ BleDeviceOutputTarget _bleTarget(int session) => BleDeviceOutputTarget(
 DeviceControlManager _createManager({
   required DeviceLogicalOutputAdapterFactory adapterFactory,
   DeviceOutputClock? clock,
+  BleOutputStopRegistry? outputStopRegistry,
 }) {
   final manager = DeviceControlManager(
     adapterFactory: adapterFactory,
     clock: clock,
+    outputStopRegistry: outputStopRegistry,
   );
   addTearDown(manager.dispose);
   return manager;
@@ -478,8 +690,17 @@ class _RecordingAdapterFactory implements DeviceLogicalOutputAdapterFactory {
   onIdle;
 
   @override
-  DeviceLogicalOutputAdapter? create(DeviceSignalControlTarget target) =>
-      _RecordingAdapter(target, stop, supportedChannels, onSubmit, onIdle);
+  DeviceLogicalOutputAdapter? create(BleDeviceOutputTarget target) =>
+      _RecordingAdapter(
+        DeviceSignalControlTarget(
+          logicalDeviceId: target.logicalDeviceId,
+          connectionSessionId: target.connectionSessionId,
+        ),
+        stop,
+        supportedChannels,
+        onSubmit,
+        onIdle,
+      );
 }
 
 class _RecordingAdapter implements DeviceLogicalOutputAdapter {
@@ -521,16 +742,39 @@ class _RecordingAdapter implements DeviceLogicalOutputAdapter {
       _onIdle?.call(_target) ?? const DeviceOutputAdapterSubmitted();
 
   @override
-  Future<DeviceOutputStopResult> stop({
-    required DeviceOutputStopReason reason,
-  }) => _stop(_target, reason);
+  void stop(DeviceOutputStopRequest request) {
+    unawaited(
+      _completeStop(request).then(
+        (result) => request.reportCompletion(switch (result) {
+          DeviceOutputStopSucceeded() => BleOutputStopExecutionResult.stopped,
+          DeviceOutputStopTargetUnavailable() =>
+            BleOutputStopExecutionResult.targetUnavailable,
+          DeviceOutputStopAdapterFailed() =>
+            BleOutputStopExecutionResult.failed,
+        }),
+        onError:
+            (_, _) =>
+                request.reportCompletion(BleOutputStopExecutionResult.failed),
+      ),
+    );
+  }
+
+  Future<DeviceOutputStopResult> _completeStop(
+    DeviceOutputStopRequest request,
+  ) async {
+    final idleResult = await _onIdle?.call(_target);
+    if (idleResult != null && idleResult is! DeviceOutputAdapterSubmitted) {
+      return const DeviceOutputStopAdapterFailed();
+    }
+    return _stop(_target, request.reason);
+  }
 }
 
 class _NoAdapterFactory implements DeviceLogicalOutputAdapterFactory {
   const _NoAdapterFactory();
 
   @override
-  DeviceLogicalOutputAdapter? create(DeviceSignalControlTarget target) => null;
+  DeviceLogicalOutputAdapter? create(BleDeviceOutputTarget target) => null;
 }
 
 class _FakeClock implements DeviceOutputClock {

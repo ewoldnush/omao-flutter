@@ -157,18 +157,44 @@ void main() {
     );
     expect(acceptedReconnect, isA<AcceptConnection>());
   });
+
+  test('device.connection-policy.admission.counts-pending-reservations', () {
+    final decision = policy.evaluateAdmission(
+      _admissionInput(
+        identity: const ConfirmedDeviceIdentity(
+          isConfirmed: true,
+          logicalDeviceId: 'new-device',
+          product: OmaoProductId.omaoOne,
+        ),
+        pending: const <String>{'reserved-device'},
+      ),
+    );
+
+    expect(
+      decision,
+      isA<RejectConnection>().having(
+        (value) => value.failure,
+        'failure',
+        DeviceConnectionOperationFailure.productConnectionLimitReached,
+      ),
+    );
+  });
 }
 
 DeviceConnectionAdmissionInput _admissionInput({
   OmaoProductId? productIntent,
   required ConfirmedDeviceIdentity identity,
   Set<String> active = const <String>{},
+  Set<String> pending = const <String>{},
 }) => DeviceConnectionAdmissionInput(
   productIntent: productIntent,
   identity: identity,
-  runtime: DeviceRuntimeSummary(
-    activeLogicalDeviceIdsByProduct: <OmaoProductId, Set<String>>{
+  occupancy: DeviceConnectionAdmissionOccupancy(
+    committedLogicalDeviceIdsByProduct: <OmaoProductId, Set<String>>{
       OmaoProductId.omaoOne: active,
+    },
+    pendingLogicalDeviceIdsByProduct: <OmaoProductId, Set<String>>{
+      OmaoProductId.omaoOne: pending,
     },
   ),
 );

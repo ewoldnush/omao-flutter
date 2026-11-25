@@ -2,87 +2,114 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_reducer.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/application/facts/device_profile_fact_catalog.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 
 void main() {
   const reducer = DeviceRuntimeReducer();
 
-  test('rejects invalid connection identities without changing state', () {
-    final current = DeviceRuntimeState.empty();
-    for (final event in [
-      _confirmed(sessionId: 0),
-      const RuntimeConnectionConfirmed(
-        logicalDeviceId: '  ',
-        connectionSessionId: 1,
-        connectionState: DeviceConnectionState.ready,
-        displayName: 'invalid',
-        isOutputAvailable: true,
-        product: OmaoProductId.omaoOne,
+  DeviceRuntimeState reduce(
+    DeviceRuntimeState current,
+    DeviceRuntimeEvent event, [
+    Duration now = Duration.zero,
+  ]) => reducer.reduce(current: current, event: event, now: now);
+
+  test(
+    'device.connection.invalid-session.rejects-before-runtime-publication',
+    () {
+      final current = DeviceRuntimeState.empty();
+      final invalid = reduce(
+        current,
+        const RuntimeConnectionConfirmed(
+          logicalDeviceId: ' ',
+          connectionSessionId: 1,
+          displayName: 'invalid',
+          isOutputAvailable: true,
+          product: OmaoProductId.omaoOne,
+          admissionProductIntent: null,
+          telemetrySupport: _support,
+        ),
+      );
+
+      expect(invalid, same(current));
+    },
+  );
+
+  test('device.runtime.confirmed.same-session-freezes-profile-facts', () {
+    final current = reduce(DeviceRuntimeState.empty(), _confirmed(5));
+    final duplicate = reduce(
+      current,
+      _confirmed(5, displayName: 'mutated', intent: OmaoProductId.omaoMio),
+    );
+    final differentSupport = reduce(
+      current,
+      _confirmed(
+        5,
+        support: const DeviceProfileTelemetrySupport(
+          batteryLevel: true,
+          remainingTime: false,
+        ),
       ),
-      const RuntimeConnectionStateUpdated(
-        logicalDeviceId: ' ',
-        connectionSessionId: 1,
-        connectionState: DeviceConnectionState.ready,
-        displayName: 'invalid',
-        isOutputAvailable: true,
-      ),
-      const RuntimeConnectionDisconnected(
-        logicalDeviceId: 'one',
-        connectionSessionId: -1,
-      ),
-    ]) {
-      expect(reducer.reduce(current: current, event: event), same(current));
-    }
+    );
+
+    expect(duplicate, same(current));
+    expect(differentSupport, same(current));
+    expect(duplicate.devicesByLogicalDeviceId['one']!.displayName, 'One');
+    expect(duplicate.admissionProductIntentOf('one'), isNull);
   });
 
   test('device.runtime.confirmed.replaces-newer-session', () {
-    final confirmed = reducer.reduce(
-      current: DeviceRuntimeState.empty(),
-      event: _confirmed(sessionId: 4),
+    final disconnected = reduce(
+      reduce(DeviceRuntimeState.empty(), _confirmed(4)),
+      const RuntimeConnectionDisconnected(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        reason: DeviceConnectionUnavailableReason.userDisconnected,
+      ),
+      const Duration(seconds: 1),
     );
-    final stale = reducer.reduce(
-      current: confirmed,
-      event: _confirmed(sessionId: 3, displayName: 'stale'),
+    final stale = reduce(
+      disconnected,
+      _confirmed(3),
+      const Duration(seconds: 2),
+    );
+    final replacement = reduce(
+      disconnected,
+      _confirmed(5),
+      const Duration(seconds: 2),
     );
 
-    expect(stale.devicesByLogicalDeviceId['one']!.connectionSessionId, 4);
-    expect(stale.devicesByLogicalDeviceId['one']!.displayName, 'One');
+    expect(stale, same(disconnected));
+    expect(replacement.devicesByLogicalDeviceId['one']!.connectionSessionId, 5);
+    expect(replacement.lastUnavailableByLogicalDeviceId, isEmpty);
   });
 
-  test('device.runtime.updated.requires-exact-session', () {
-    final current = reducer.reduce(
-      current: DeviceRuntimeState.empty(),
-      event: _confirmed(sessionId: 4),
+  test('device.runtime.disconnected.ignores-stale-session', () {
+    final replacement = reduce(
+      reduce(DeviceRuntimeState.empty(), _confirmed(4)),
+      _confirmed(5),
     );
-    final stale = reducer.reduce(
-      current: current,
-      event: const RuntimeConnectionStateUpdated(
+    final result = reduce(
+      replacement,
+      const RuntimeConnectionDisconnected(
         logicalDeviceId: 'one',
-        connectionSessionId: 3,
-        connectionState: DeviceConnectionState.disconnecting,
-        displayName: 'stale',
-        isOutputAvailable: false,
+        connectionSessionId: 4,
       ),
     );
 
-    expect(
-      stale.devicesByLogicalDeviceId['one']!.connectionState,
-      DeviceConnectionState.ready,
-    );
+    expect(result, same(replacement));
+    expect(result.devicesByLogicalDeviceId['one']!.connectionSessionId, 5);
   });
 
   test('device.runtime.disconnected.clears-matching-selection', () {
-    final confirmed = reducer.reduce(
-      current: DeviceRuntimeState.empty(),
-      event: _confirmed(sessionId: 4),
+    final confirmed = reduce(DeviceRuntimeState.empty(), _confirmed(4));
+    final selected = reduce(
+      confirmed,
+      const RuntimeCurrentDeviceSelected('one'),
     );
-    final selected = reducer.reduce(
-      current: confirmed,
-      event: const RuntimeCurrentDeviceSelected('one'),
-    );
-    final disconnected = reducer.reduce(
-      current: selected,
-      event: const RuntimeConnectionDisconnected(
+    final disconnected = reduce(
+      selected,
+      const RuntimeConnectionDisconnected(
         logicalDeviceId: 'one',
         connectionSessionId: 4,
       ),
@@ -91,16 +118,142 @@ void main() {
     expect(disconnected.devicesByLogicalDeviceId, isEmpty);
     expect(disconnected.currentLogicalDeviceId, isNull);
   });
+
+  test('device.runtime.terminal.retains-until-ttl-expiry', () {
+    final disconnected = reduce(
+      reduce(DeviceRuntimeState.empty(), _confirmed(4)),
+      const RuntimeConnectionDisconnected(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        reason: DeviceConnectionUnavailableReason.recoveryExhausted,
+      ),
+      const Duration(seconds: 1),
+    );
+    final retained = reduce(
+      disconnected,
+      const RuntimeTerminalExpiryChecked(),
+      const Duration(minutes: 4, seconds: 59),
+    );
+    final expiresAtBoundary = reduce(
+      disconnected,
+      const RuntimeTerminalExpiryChecked(),
+      const Duration(minutes: 5, seconds: 1),
+    );
+
+    expect(
+      retained.lastUnavailableByLogicalDeviceId['one']!.reason,
+      DeviceConnectionUnavailableReason.recoveryExhausted,
+    );
+    expect(expiresAtBoundary.lastUnavailableByLogicalDeviceId, isEmpty);
+  });
+
+  test('device.runtime.catalog-never-stores-offline-or-connecting', () {
+    final current = reduce(DeviceRuntimeState.empty(), _confirmed(4));
+    final result = reduce(
+      current,
+      const RuntimeConnectionStateUpdated(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        connectionState: DeviceConnectionState.offline,
+        displayName: 'offline',
+        isOutputAvailable: false,
+      ),
+    );
+
+    expect(result, same(current));
+  });
+
+  test('device.runtime.updated.requires-exact-session', () {
+    final current = reduce(DeviceRuntimeState.empty(), _confirmed(4));
+    final stale = reduce(
+      current,
+      const RuntimeConnectionStateUpdated(
+        logicalDeviceId: 'one',
+        connectionSessionId: 3,
+        connectionState: DeviceConnectionState.reconnecting,
+        displayName: 'stale',
+        isOutputAvailable: false,
+      ),
+    );
+    final updated = reduce(
+      current,
+      const RuntimeConnectionStateUpdated(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        connectionState: DeviceConnectionState.reconnecting,
+        displayName: 'Reconnecting One',
+        isOutputAvailable: false,
+      ),
+    );
+
+    expect(stale, same(current));
+    expect(
+      updated.devicesByLogicalDeviceId['one']!.connectionState,
+      DeviceConnectionState.reconnecting,
+    );
+    expect(
+      updated.devicesByLogicalDeviceId['one']!.displayName,
+      'Reconnecting One',
+    );
+  });
+
+  test('device.runtime.terminal.cap-evicts-oldest-entry', () {
+    var current = DeviceRuntimeState.empty();
+    for (var sessionId = 1; sessionId <= 65; sessionId++) {
+      final logicalDeviceId = 'device-$sessionId';
+      current = reduce(
+        current,
+        _confirmedFor(logicalDeviceId, sessionId),
+        Duration(seconds: sessionId),
+      );
+      current = reduce(
+        current,
+        RuntimeConnectionDisconnected(
+          logicalDeviceId: logicalDeviceId,
+          connectionSessionId: sessionId,
+        ),
+        Duration(seconds: sessionId),
+      );
+    }
+
+    expect(current.lastUnavailableByLogicalDeviceId, hasLength(64));
+    expect(
+      current.lastUnavailableByLogicalDeviceId,
+      isNot(contains('device-1')),
+    );
+    expect(current.lastUnavailableByLogicalDeviceId, contains('device-65'));
+  });
 }
 
-RuntimeConnectionConfirmed _confirmed({
-  required int sessionId,
+const _support = DeviceProfileTelemetrySupport(
+  batteryLevel: true,
+  remainingTime: true,
+);
+
+RuntimeConnectionConfirmed _confirmed(
+  int sessionId, {
   String displayName = 'One',
+  OmaoProductId? intent,
+  DeviceProfileTelemetrySupport support = _support,
 }) => RuntimeConnectionConfirmed(
   logicalDeviceId: 'one',
   connectionSessionId: sessionId,
-  connectionState: DeviceConnectionState.ready,
   displayName: displayName,
   isOutputAvailable: true,
   product: OmaoProductId.omaoOne,
+  admissionProductIntent: intent,
+  telemetrySupport: support,
+);
+
+RuntimeConnectionConfirmed _confirmedFor(
+  String logicalDeviceId,
+  int sessionId,
+) => RuntimeConnectionConfirmed(
+  logicalDeviceId: logicalDeviceId,
+  connectionSessionId: sessionId,
+  displayName: logicalDeviceId,
+  isOutputAvailable: true,
+  product: OmaoProductId.omaoOne,
+  admissionProductIntent: null,
+  telemetrySupport: _support,
 );

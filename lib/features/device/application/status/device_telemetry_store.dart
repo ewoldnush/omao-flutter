@@ -58,6 +58,24 @@ class DeviceTelemetryStore extends Notifier<DeviceTelemetryStoreState> {
     )..remove(key);
     state = DeviceTelemetryStoreState(factsBySession: next);
   }
+
+  /// Removes stale facts after a newer session atomically replaces a logical
+  /// device in the runtime catalog. The current/newer session is preserved.
+  void removeOlderSessions({
+    required String logicalDeviceId,
+    required int beforeConnectionSessionId,
+  }) {
+    final next = Map<DeviceTelemetrySessionKey, DeviceTelemetryFacts>.of(
+      state.factsBySession,
+    );
+    next.removeWhere(
+      (key, _) =>
+          key.logicalDeviceId == logicalDeviceId &&
+          key.connectionSessionId < beforeConnectionSessionId,
+    );
+    if (next.length == state.factsBySession.length) return;
+    state = DeviceTelemetryStoreState(factsBySession: next);
+  }
 }
 
 final deviceTelemetryStoreProvider =

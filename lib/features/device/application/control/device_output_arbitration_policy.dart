@@ -19,6 +19,7 @@ class DeviceOutputArbitrationPolicy {
         ),
         DeviceOutputRevocationReason.connectionLost ||
         DeviceOutputRevocationReason.sessionReplaced ||
+        DeviceOutputRevocationReason.productConflict ||
         DeviceOutputRevocationReason.targetUnavailable => const RejectOutput(
           DeviceOutputRejectionReason.targetUnavailable,
         ),

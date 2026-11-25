@@ -23,6 +23,7 @@ enum DeviceOutputRejectionReason {
 
 enum DeviceOutputRevocationReason {
   replaced,
+  productConflict,
   connectionLost,
   sessionReplaced,
   targetUnavailable,
@@ -36,35 +37,53 @@ final class DeviceOutputGrantId {
 }
 
 final class DeviceOutputControlState {
-  const DeviceOutputControlState.idle(DeviceSignalControlTarget target)
-    : this._(target, DeviceOutputControlStatus.idle);
+  const DeviceOutputControlState.idle(
+    DeviceSignalControlTarget target, {
+    int revision = 0,
+  }) : this._(target, DeviceOutputControlStatus.idle, revision: revision);
 
-  const DeviceOutputControlState.transitioning(DeviceSignalControlTarget target)
-    : this._(target, DeviceOutputControlStatus.transitioning);
+  const DeviceOutputControlState.transitioning(
+    DeviceSignalControlTarget target, {
+    int revision = 0,
+  }) : this._(
+         target,
+         DeviceOutputControlStatus.transitioning,
+         revision: revision,
+       );
 
-  DeviceOutputControlState.granted(DeviceOutputGrant grant)
+  DeviceOutputControlState.granted(DeviceOutputGrant grant, {int revision = 0})
     : this._(
         grant.target,
         DeviceOutputControlStatus.granted,
+        revision: revision,
         activeOwner: grant.owner,
         activeGrantId: grant.id,
       );
 
   const DeviceOutputControlState.revoked(
     DeviceSignalControlTarget target,
-    DeviceOutputRevocationReason reason,
-  ) : this._(
-        target,
-        DeviceOutputControlStatus.revoked,
-        revocationReason: reason,
-      );
+    DeviceOutputRevocationReason reason, {
+    int revision = 0,
+  }) : this._(
+         target,
+         DeviceOutputControlStatus.revoked,
+         revision: revision,
+         revocationReason: reason,
+       );
 
-  const DeviceOutputControlState.unavailable(DeviceSignalControlTarget target)
-    : this._(target, DeviceOutputControlStatus.unavailable);
+  const DeviceOutputControlState.unavailable(
+    DeviceSignalControlTarget target, {
+    int revision = 0,
+  }) : this._(
+         target,
+         DeviceOutputControlStatus.unavailable,
+         revision: revision,
+       );
 
   const DeviceOutputControlState._(
     this.target,
     this.status, {
+    required this.revision,
     this.activeOwner,
     this.activeGrantId,
     this.revocationReason,
@@ -72,6 +91,9 @@ final class DeviceOutputControlState {
 
   final DeviceSignalControlTarget target;
   final DeviceOutputControlStatus status;
+
+  /// Monotonically increases for observable changes of one exact target.
+  final int revision;
   final DeviceOutputOwner? activeOwner;
   final DeviceOutputGrantId? activeGrantId;
   final DeviceOutputRevocationReason? revocationReason;
@@ -81,6 +103,30 @@ final class DeviceOutputControlState {
       target == grant.target &&
       activeOwner == grant.owner &&
       identical(activeGrantId, grant.id);
+
+  DeviceOutputControlState withRevision(int value) => switch (status) {
+    DeviceOutputControlStatus.idle => DeviceOutputControlState.idle(
+      target,
+      revision: value,
+    ),
+    DeviceOutputControlStatus.transitioning =>
+      DeviceOutputControlState.transitioning(target, revision: value),
+    DeviceOutputControlStatus.granted => DeviceOutputControlState._(
+      target,
+      status,
+      revision: value,
+      activeOwner: activeOwner,
+      activeGrantId: activeGrantId,
+    ),
+    DeviceOutputControlStatus.revoked => DeviceOutputControlState._(
+      target,
+      status,
+      revision: value,
+      revocationReason: revocationReason,
+    ),
+    DeviceOutputControlStatus.unavailable =>
+      DeviceOutputControlState.unavailable(target, revision: value),
+  };
 }
 
 sealed class DeviceOutputGrantResult {

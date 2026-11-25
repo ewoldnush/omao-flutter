@@ -1,3 +1,5 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../../core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import '../../../../core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import '../../../../core/devices/models/device_channel.dart';
@@ -26,6 +28,11 @@ class DeviceProfileTelemetrySupport {
 
   final bool batteryLevel;
   final bool remainingTime;
+
+  /// Stable value comparison for facts frozen on one exact connection session.
+  bool sameValueAs(DeviceProfileTelemetrySupport other) =>
+      batteryLevel == other.batteryLevel &&
+      remainingTime == other.remainingTime;
 }
 
 /// Versioned Device-owned directory of confirmed profile facts.
@@ -96,3 +103,11 @@ class DeviceProfileFactCatalog {
     ),
   );
 }
+
+/// Coordinator-facing source of confirmed Profile facts.
+///
+/// Keeping this dependency injectable lets the admission pipeline be tested
+/// against a future Profile-fact revision without involving BLE transport.
+final deviceProfileFactCatalogProvider = Provider<DeviceProfileFactCatalog>(
+  (_) => const DeviceProfileFactCatalog(),
+);
