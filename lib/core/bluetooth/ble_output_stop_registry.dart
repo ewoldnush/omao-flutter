@@ -79,11 +79,14 @@ final class BleOutputStopRegistry {
     this.outcomeRetention = const Duration(minutes: 1),
     this.stopTimeout = const Duration(seconds: 10),
     Timer Function(Duration duration, void Function() callback)? timer,
-  }) : _timer = timer ?? Timer.new;
+    DateTime Function()? now,
+  }) : _timer = timer ?? Timer.new,
+       _now = now ?? DateTime.now;
 
   final Duration outcomeRetention;
   final Duration stopTimeout;
   final Timer Function(Duration duration, void Function() callback) _timer;
+  final DateTime Function() _now;
   final Map<BleDeviceOutputTarget, _StopRecord> _records = {};
   final Map<BleOutputStopTicket, _StopRecord> _tickets = {};
   final Map<BleOutputStopOperation, _CompletedStop> _completed = {};
@@ -183,6 +186,14 @@ final class BleOutputStopRegistry {
   /// [finalizeTerminatedSession] removes its Registry record.
   void markOutputInvalidated(BleDeviceOutputTarget target) {
     _invalidatedTargets.add(target);
+    // The Router target is about to disappear, so an Adapter that still owns
+    // this ticket can no longer prove a physical stop.  Do not leave callers
+    // awaiting an Adapter callback until the whole connection is terminated.
+    final record = _records[target];
+    if (record != null) {
+      _finish(target, record, BleOutputStopOutcome.targetUnavailable);
+      return;
+    }
     _publishStatus(target);
   }
 
@@ -192,8 +203,8 @@ final class BleOutputStopRegistry {
         BleOutputStopExecutionResult.targetUnavailable =>
           BleOutputStopOutcome.targetUnavailable,
         BleOutputStopExecutionResult.failed ||
-        BleOutputStopExecutionResult.timedOut =>
-          BleOutputStopOutcome.safetyStopFailed,
+        BleOutputStopExecutionResult
+            .timedOut => BleOutputStopOutcome.safetyStopFailed,
       };
 
   void _finish(
@@ -214,7 +225,7 @@ final class BleOutputStopRegistry {
     }
     _completed[record.operation] = _CompletedStop(
       outcome,
-      DateTime.now().add(outcomeRetention),
+      _now().add(outcomeRetention),
       record.reason,
     );
     if (!record.completer.isCompleted) record.completer.complete(outcome);
@@ -236,7 +247,7 @@ final class BleOutputStopRegistry {
   }
 
   void _purgeExpired() {
-    final now = DateTime.now();
+    final now = _now();
     _completed.removeWhere((_, value) => !value.expiresAt.isAfter(now));
   }
 }

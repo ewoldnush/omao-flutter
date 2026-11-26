@@ -147,6 +147,40 @@ void main() {
     );
   });
 
+  test('device.control-manager.handoff-projects-target-unavailable', () async {
+    final manager = _createManager(
+      adapterFactory: _RecordingAdapterFactory(
+        stop:
+            (_, reason) async =>
+                reason == DeviceOutputStopReason.ownerPreempted
+                    ? const DeviceOutputStopTargetUnavailable()
+                    : const DeviceOutputStopSucceeded(),
+      ),
+    );
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    await manager.acquireOutput(
+      target: target,
+      owner: DeviceOutputOwner.preset,
+    );
+
+    expect(
+      await manager.acquireOutput(
+        target: target,
+        owner: DeviceOutputOwner.resonance,
+      ),
+      isA<DeviceOutputRejected>().having(
+        (value) => value.reason,
+        'reason',
+        DeviceOutputRejectionReason.targetUnavailable,
+      ),
+    );
+    expect(
+      manager.stateOf(target).status,
+      DeviceOutputControlStatus.unavailable,
+    );
+  });
+
   test(
     'device.control-manager.idle-stop-ticket-keeps-grant-and-shares-release',
     () async {
@@ -332,6 +366,73 @@ void main() {
     },
   );
 
+  test(
+    'device.control-manager.superseded-started-write-failure-revokes-current-grant',
+    () async {
+      final dispatches = <DeviceOutputDispatch>[];
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+          onDispatch: (_, dispatch) => dispatches.add(dispatch),
+        ),
+      );
+      final target = _target(session: 1);
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+      final states = <DeviceOutputControlState>[];
+      final subscription = manager.watch(target).listen(states.add);
+      addTearDown(subscription.cancel);
+      await _flush();
+      final grant =
+          (await manager.acquireOutput(
+                    target: target,
+                    owner: DeviceOutputOwner.preset,
+                  )
+                  as DeviceOutputGranted)
+              .grant;
+
+      await grant.output.submit(
+        DeviceSignalFrame(
+          levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+        ),
+      );
+      await grant.output.submit(
+        DeviceSignalFrame(
+          levels: const <WaveformChannel, int>{WaveformChannel.vibration: 80},
+        ),
+      );
+      expect(dispatches, hasLength(2));
+
+      dispatches.first.onOutputWriteFailed();
+      await _flush();
+
+      expect(
+        states,
+        contains(
+          isA<DeviceOutputControlState>()
+              .having(
+                (state) => state.status,
+                'status',
+                DeviceOutputControlStatus.revoked,
+              )
+              .having(
+                (state) => state.revocationReason,
+                'reason',
+                DeviceOutputRevocationReason.outputWriteFailed,
+              ),
+        ),
+      );
+      expect(
+        (await grant.output.submit(
+          DeviceSignalFrame(
+            levels: const <WaveformChannel, int>{WaveformChannel.swing: 40},
+          ),
+        )).status,
+        DeviceOutputSubmissionStatus.grantRevoked,
+      );
+      expect(manager.stateOf(target).status, DeviceOutputControlStatus.idle);
+    },
+  );
+
   test('device.control-manager.terminate.closes-gate-before-stop', () async {
     final stopStarted = Completer<void>();
     final stopResult = Completer<DeviceOutputStopResult>();
@@ -351,12 +452,10 @@ void main() {
     await stopStarted.future;
 
     expect(manager.stateOf(target).status, DeviceOutputControlStatus.revoked);
-    expect(
-      await manager.terminateTarget(target),
-      isA<DeviceOutputAlreadyInactive>(),
-    );
+    final joinedTermination = manager.terminateTarget(target);
     stopResult.complete(const DeviceOutputStopSucceeded());
     expect(await termination, isA<DeviceOutputStopped>());
+    expect(await joinedTermination, isA<DeviceOutputStopped>());
   });
 
   test(
@@ -375,7 +474,6 @@ void main() {
           },
         ),
       );
-      final target = _target(session: 1);
       await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
 
       await manager.dispose();
@@ -613,7 +711,38 @@ void main() {
         isA<DeviceOutputRejected>().having(
           (result) => result.reason,
           'reason',
-          DeviceOutputRejectionReason.outputDomainUnavailable,
+          DeviceOutputRejectionReason.targetUnavailable,
+        ),
+      );
+    },
+  );
+
+  test(
+    'device.control-manager.invalidated-session-rejects-acquire-as-target-unavailable',
+    () async {
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+        ),
+      );
+      final target = _target(session: 1);
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+      await manager.handleTargetLifecycle(
+        BleOutputTargetInvalidated(
+          _bleTarget(1),
+          BleOutputTargetInvalidationReason.disconnected,
+        ),
+      );
+
+      expect(
+        await manager.acquireOutput(
+          target: target,
+          owner: DeviceOutputOwner.preset,
+        ),
+        isA<DeviceOutputRejected>().having(
+          (value) => value.reason,
+          'reason',
+          DeviceOutputRejectionReason.targetUnavailable,
         ),
       );
     },
@@ -672,7 +801,7 @@ void main() {
       manager.setProductConflictFence(
         keys: <DeviceExactSessionKey>[
           const DeviceExactSessionKey(
-            logicalDeviceId: 'one',
+            logicalDeviceId: 'device',
             connectionSessionId: 1,
           ),
         ],
@@ -746,8 +875,8 @@ void main() {
 
       final emitted = <DeviceOutputControlState>[];
       final subscription = manager.watch(target).listen(emitted.add);
-      final key = const DeviceExactSessionKey(
-        logicalDeviceId: 'one',
+      const key = DeviceExactSessionKey(
+        logicalDeviceId: 'device',
         connectionSessionId: 1,
       );
       manager.setProductConflictFence(
@@ -778,14 +907,18 @@ void main() {
       );
       await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
 
-      final domains = manager
-          .watchOutputDomain(logicalDeviceId: 'one', connectionSessionId: 1)
-          .take(2)
-          .toList();
+      final domains =
+          manager
+              .watchOutputDomain(
+                logicalDeviceId: 'device',
+                connectionSessionId: 1,
+              )
+              .take(2)
+              .toList();
       manager.setProductConflictFence(
         keys: <DeviceExactSessionKey>[
           const DeviceExactSessionKey(
-            logicalDeviceId: 'one',
+            logicalDeviceId: 'device',
             connectionSessionId: 1,
           ),
         ],
@@ -799,7 +932,7 @@ void main() {
       expect(
         (await manager
                 .watchOutputDomain(
-                  logicalDeviceId: 'one',
+                  logicalDeviceId: 'device',
                   connectionSessionId: 1,
                 )
                 .first)
@@ -925,6 +1058,162 @@ void main() {
       );
     },
   );
+
+  test(
+    'device.control-manager.product-conflict-clear-waits-for-pending-stop-once',
+    () async {
+      final stopStarted = Completer<void>();
+      final stopResult = Completer<DeviceOutputStopResult>();
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, reason) async {
+            expect(reason, DeviceOutputStopReason.productConflict);
+            stopStarted.complete();
+            return stopResult.future;
+          },
+        ),
+      );
+      final target = _target(session: 1);
+      const key = DeviceExactSessionKey(
+        logicalDeviceId: 'device',
+        connectionSessionId: 1,
+      );
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[key],
+        active: true,
+      );
+      await stopStarted.future;
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[key],
+        active: false,
+      );
+
+      expect(
+        manager.stateOf(target).revocationReason,
+        DeviceOutputRevocationReason.productConflict,
+      );
+
+      stopResult.complete(const DeviceOutputStopSucceeded());
+      await _flush();
+
+      expect(manager.stateOf(target).status, DeviceOutputControlStatus.idle);
+      expect(
+        await manager.acquireOutput(
+          target: target,
+          owner: DeviceOutputOwner.preset,
+        ),
+        isA<DeviceOutputGranted>(),
+      );
+    },
+  );
+
+  test(
+    'device.control-manager.product-conflict-reentry-keeps-pending-fence',
+    () async {
+      final stopStarted = Completer<void>();
+      final stopResult = Completer<DeviceOutputStopResult>();
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async {
+            stopStarted.complete();
+            return stopResult.future;
+          },
+        ),
+      );
+      final target = _target(session: 1);
+      const key = DeviceExactSessionKey(
+        logicalDeviceId: 'device',
+        connectionSessionId: 1,
+      );
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[key],
+        active: true,
+      );
+      await stopStarted.future;
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[key],
+        active: false,
+      );
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[key],
+        active: true,
+      );
+      stopResult.complete(const DeviceOutputStopSucceeded());
+      await _flush();
+
+      expect(
+        manager.stateOf(target).revocationReason,
+        DeviceOutputRevocationReason.productConflict,
+      );
+      expect(
+        await manager.acquireOutput(
+          target: target,
+          owner: DeviceOutputOwner.preset,
+        ),
+        isA<DeviceOutputRejected>().having(
+          (result) => result.reason,
+          'reason',
+          DeviceOutputRejectionReason.targetUnavailable,
+        ),
+      );
+    },
+  );
+
+  test(
+    'device.control-manager.product-conflict-failed-stop-never-auto-unlocks',
+    () async {
+      final stopStarted = Completer<void>();
+      final stopResult = Completer<DeviceOutputStopResult>();
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async {
+            stopStarted.complete();
+            return stopResult.future;
+          },
+        ),
+      );
+      final target = _target(session: 1);
+      const key = DeviceExactSessionKey(
+        logicalDeviceId: 'device',
+        connectionSessionId: 1,
+      );
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[key],
+        active: true,
+      );
+      await stopStarted.future;
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[key],
+        active: false,
+      );
+      stopResult.complete(const DeviceOutputStopAdapterFailed());
+      await _flush();
+
+      final state = manager.stateOf(target);
+      expect(state.status, DeviceOutputControlStatus.revoked);
+      expect(
+        state.revocationReason,
+        DeviceOutputRevocationReason.safetyStopFailed,
+      );
+      expect(
+        await manager.acquireOutput(
+          target: target,
+          owner: DeviceOutputOwner.preset,
+        ),
+        isA<DeviceOutputRejected>().having(
+          (result) => result.reason,
+          'reason',
+          DeviceOutputRejectionReason.safetyStopFailed,
+        ),
+      );
+    },
+  );
 }
 
 DeviceSignalControlTarget _target({required int session}) =>
@@ -960,6 +1249,7 @@ class _RecordingAdapterFactory implements DeviceLogicalOutputAdapterFactory {
       WaveformChannel.vibration,
     },
     this.onSubmit,
+    this.onDispatch,
     this.onIdle,
   });
 
@@ -974,6 +1264,11 @@ class _RecordingAdapterFactory implements DeviceLogicalOutputAdapterFactory {
     DeviceSignalFrame frame,
   )?
   onSubmit;
+  final void Function(
+    DeviceSignalControlTarget target,
+    DeviceOutputDispatch dispatch,
+  )?
+  onDispatch;
   final Future<DeviceOutputAdapterSubmissionResult> Function(
     DeviceSignalControlTarget target,
   )?
@@ -989,6 +1284,7 @@ class _RecordingAdapterFactory implements DeviceLogicalOutputAdapterFactory {
         stop,
         supportedChannels,
         onSubmit,
+        onDispatch,
         onIdle,
       );
 }
@@ -999,6 +1295,7 @@ class _RecordingAdapter implements DeviceLogicalOutputAdapter {
     this._stop,
     this.supportedChannels,
     this._onSubmit,
+    this._onDispatch,
     this._onIdle,
   );
 
@@ -1015,6 +1312,11 @@ class _RecordingAdapter implements DeviceLogicalOutputAdapter {
     DeviceSignalFrame frame,
   )?
   _onSubmit;
+  final void Function(
+    DeviceSignalControlTarget target,
+    DeviceOutputDispatch dispatch,
+  )?
+  _onDispatch;
   final Future<DeviceOutputAdapterSubmissionResult> Function(
     DeviceSignalControlTarget target,
   )?
@@ -1024,9 +1326,11 @@ class _RecordingAdapter implements DeviceLogicalOutputAdapter {
   Future<DeviceOutputAdapterSubmissionResult> submit({
     required DeviceOutputDispatch dispatch,
     required DeviceOutputOwner owner,
-  }) async =>
-      _onSubmit?.call(_target, dispatch.frame) ??
-      const DeviceOutputAdapterSubmitted();
+  }) async {
+    _onDispatch?.call(_target, dispatch);
+    return _onSubmit?.call(_target, dispatch.frame) ??
+        const DeviceOutputAdapterSubmitted();
+  }
 
   @override
   Future<DeviceOutputAdapterSubmissionResult> submitIdle() async =>
@@ -1043,8 +1347,9 @@ class _RecordingAdapter implements DeviceLogicalOutputAdapter {
           DeviceOutputStopAdapterFailed() =>
             BleOutputStopExecutionResult.failed,
         }),
-        onError: (_, _) =>
-            request.reportCompletion(BleOutputStopExecutionResult.failed),
+        onError:
+            (_, _) =>
+                request.reportCompletion(BleOutputStopExecutionResult.failed),
       ),
     );
   }

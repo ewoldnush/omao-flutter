@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../logging/app_logger.dart';
 import 'ble_device_output_encoder.dart';
 import 'ble_device_profile.dart';
+import 'ble_output_dispatch.dart';
 import 'ble_signal_transport.dart';
 import 'gatt_command_queue.dart';
 import 'models/ble_signal.dart';
@@ -19,6 +20,7 @@ class BleSignalSender {
   Timer? _timer;
   BleSignal? _currentSignal;
   DeviceSignal? _currentDeviceSignal;
+  BleOutputDispatch? _currentDispatch;
   Uint8List? _lastPayload;
   bool _stopAfterCurrentSend = false;
   bool _hasLoggedDisconnectedSkip = false;
@@ -29,6 +31,7 @@ class BleSignalSender {
   int? _sessionGeneration;
 
   static const sendInterval = Duration(milliseconds: 200);
+  static const defaultWriteTimeout = Duration(seconds: 5);
 
   /// Profile-aware sender for a confirmed device session.
   ///
@@ -36,9 +39,13 @@ class BleSignalSender {
   /// endpoint selection to the profile/output transport boundary.
   BleSignalSender.forProfile(
     BleDeviceOutputTransport transport,
-    BleDeviceProfile profile,
-  ) : _connectionManager = transport,
-      _outputEncoder = BleDeviceOutputEncoder(profile);
+    BleDeviceProfile profile, {
+    Duration writeTimeout = defaultWriteTimeout,
+  }) : _connectionManager = transport,
+       _outputEncoder = BleDeviceOutputEncoder(profile),
+       _writeTimeout = writeTimeout;
+
+  final Duration _writeTimeout;
 
   bool get isRunning => _timer != null;
 
@@ -91,6 +98,7 @@ class BleSignalSender {
     _timer = null;
     _currentSignal = null;
     _currentDeviceSignal = null;
+    _currentDispatch = null;
     _lastPayload = null;
     _hasLoggedDisconnectedSkip = false;
     AppLogger().debug('$_tag: stopped');
@@ -119,7 +127,7 @@ class BleSignalSender {
   }
 
   /// Updates the newest logical signal for a profile-aware sender.
-  void updateDeviceSignal(DeviceSignal signal) {
+  void updateDeviceSignal(DeviceSignal signal, {BleOutputDispatch? dispatch}) {
     if (_outputEncoder == null) {
       AppLogger().info(
         '$_tag: rejected device signal without a confirmed profile binding',
@@ -133,6 +141,7 @@ class BleSignalSender {
       return;
     }
     _currentDeviceSignal = signal;
+    _currentDispatch = dispatch;
     _stopAfterCurrentSend = _isIdleDeviceSignal(signal);
     _hasLoggedDisconnectedSkip = false;
     if (_timer == null) start();
@@ -146,6 +155,11 @@ class BleSignalSender {
     }
 
     final deviceSignal = _currentDeviceSignal;
+    final dispatch = _currentDispatch;
+    if (dispatch != null && !dispatch.isStillCurrent()) {
+      _clearDispatchIfCurrent(dispatch);
+      return;
+    }
     final isIdle = _isIdleDeviceSignal(deviceSignal!);
     if (!_connectionManager.isConnected && !isIdle) {
       if (!_hasLoggedDisconnectedSkip) {
@@ -184,24 +198,38 @@ class BleSignalSender {
       try {
         final sessionGeneration = _sessionGeneration;
         final transport = _connectionManager;
-        written =
+        final pendingWrite =
             sessionGeneration != null &&
                     transport is SessionAwareBleDeviceOutputTransport
-                ? await transport.writeOutputForSession(
+                ? transport.writeOutputForSession(
                   output,
                   sessionGeneration: sessionGeneration,
                   isSafetyStop: isIdle,
                 )
-                : await transport.writeOutput(output, isSafetyStop: isIdle);
+                : transport.writeOutput(output, isSafetyStop: isIdle);
+        written = await pendingWrite.timeout(
+          _writeTimeout,
+          onTimeout: () => false,
+        );
       } on GattCommandCancelled {
         // Disconnect can cancel a queued safety write. Treat it as an unsent
         // packet; the disconnected state will stop this sender shortly.
+        return;
+      } catch (error, stackTrace) {
+        AppLogger().error(
+          '$_tag: output write failed',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        if (dispatch != null) _failDispatch(dispatch);
         return;
       }
 
       if (written && _stopAfterCurrentSend && isIdle) {
         AppLogger().debug('$_tag: idle signal sent once, stopping sender');
         stop();
+      } else if (!written && dispatch != null) {
+        _failDispatch(dispatch);
       }
     } finally {
       _sendInFlight = false;
@@ -232,6 +260,7 @@ class BleSignalSender {
     _timer = null;
     _currentSignal = null;
     _currentDeviceSignal = null;
+    _currentDispatch = null;
     _lastPayload = null;
     _stopAfterCurrentSend = false;
     _hasLoggedDisconnectedSkip = false;
@@ -254,4 +283,33 @@ class BleSignalSender {
       signal.levels.values.every((level) => level == 0) &&
       signal.durationMs == null &&
       signal.delayMs == null;
+
+  void _clearDispatchIfCurrent(BleOutputDispatch dispatch) {
+    if (!identical(_currentDispatch, dispatch)) return;
+    _timer?.cancel();
+    _timer = null;
+    _currentSignal = null;
+    _currentDeviceSignal = null;
+    _currentDispatch = null;
+  }
+
+  void _failDispatch(BleOutputDispatch? dispatch) {
+    final isCurrentDispatch =
+        dispatch == null || identical(_currentDispatch, dispatch);
+    if (dispatch != null && isCurrentDispatch && !dispatch.isStillCurrent()) {
+      _clearDispatchIfCurrent(dispatch);
+      return;
+    }
+    if (isCurrentDispatch) {
+      _timer?.cancel();
+      _timer = null;
+      _currentSignal = null;
+      _currentDeviceSignal = null;
+      _currentDispatch = null;
+    }
+    // A write can fail after a newer frame has superseded it. The failure is
+    // still physical evidence for the dispatch that actually started it;
+    // Device decides whether that grant is still relevant.
+    dispatch?.onWriteFailed();
+  }
 }

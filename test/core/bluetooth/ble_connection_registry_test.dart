@@ -116,9 +116,10 @@ void main() {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
       fixture.discovery.discoverError = StateError('adapter unavailable');
-      final events = await fixture.registry
-          .discoverDevices(const BleScanRequest())
-          .toList();
+      final events =
+          await fixture.registry
+              .discoverDevices(const BleScanRequest())
+              .toList();
 
       expect(events, <BleDiscoveryEvent>[
         const BleDiscoveryFailed(BleDiscoveryFailure.startFailed),
@@ -298,8 +299,9 @@ void main() {
           .listen((event) {
             if (event is BleDiscoveryCandidates &&
                 event.candidates.isNotEmpty &&
-                !first.isCompleted)
+                !first.isCompleted) {
               first.complete();
+            }
           });
       addTearDown(owner.cancel);
       await fixture.discovery.waitUntilStarted();
@@ -310,8 +312,9 @@ void main() {
       final joined = fixture.registry
           .discoverDevices(const BleScanRequest())
           .listen((event) {
-            if (event is BleDiscoveryCandidates && !replay.isCompleted)
+            if (event is BleDiscoveryCandidates && !replay.isCompleted) {
               replay.complete(event.candidates);
+            }
           });
       addTearDown(joined.cancel);
       expect((await replay.future).single.device.id, 'device-a');
@@ -321,9 +324,8 @@ void main() {
     test('publishes-entry-scoped-immutable-telemetry-snapshots', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
       await fixture.registry.connectCandidate(
         candidate,
         const BleConnectionRequest(),
@@ -345,6 +347,131 @@ void main() {
       expect(
         () => connection.deviceInfo['batteryLevel'] = 1,
         throwsUnsupportedError,
+      );
+    });
+
+    test('telemetry-delivery-replays-journal-with-original-revision', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final scope = Object();
+      fixture.registry.bindTelemetryScope(scope);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final result = await fixture.registry.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+      final connected = result as BleConnectionSucceeded;
+      fixture.managers.single.emitDeviceInfo(<String, dynamic>{
+        'batteryLevel': 82,
+      });
+      await _flush();
+
+      final activation = fixture.registry.activateTelemetryDelivery(
+        scope: scope,
+        logicalDeviceId: 'logical-a',
+        connectionSessionId: connected.sessionId,
+      );
+      expect(activation, isA<BleTelemetryActivated>());
+      final lease = (activation as BleTelemetryActivated).lease;
+      final delta =
+          await fixture.registry
+              .openTelemetrySubscription(scope: scope, lease: lease)
+              .first;
+
+      expect(delta.scope, same(scope));
+      expect(delta.delta.logicalDeviceId, 'logical-a');
+      expect(delta.delta.connectionSessionId, connected.sessionId);
+      expect(delta.delta.sourceRevision, 1);
+      expect(delta.delta.deviceInfoDelta, <String, Object?>{
+        'batteryLevel': 82,
+      });
+      expect(
+        () => delta.delta.deviceInfoDelta['batteryLevel'] = 1,
+        throwsUnsupportedError,
+      );
+
+      final transfer = fixture.registry.transferTelemetryDelivery(
+        scope: scope,
+        from: lease,
+      );
+      expect(transfer, isA<BleTelemetryActivated>());
+      final replacementLease = (transfer as BleTelemetryActivated).lease;
+      expect(
+        fixture.registry.isCurrentTelemetryDeliveryLease(
+          scope: scope,
+          lease: lease,
+        ),
+        isFalse,
+      );
+      final replay =
+          await fixture.registry
+              .openTelemetrySubscription(scope: scope, lease: replacementLease)
+              .first;
+      expect(replay.delta.sourceRevision, delta.delta.sourceRevision);
+
+      fixture.registry.acknowledgeTelemetryDelivery(
+        scope: scope,
+        lease: replacementLease,
+        sourceRevision: delta.delta.sourceRevision,
+      );
+    });
+
+    test('telemetry-delivery.revoke-terminally-rejects-late-deltas', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final scope = Object();
+      fixture.registry.bindTelemetryScope(scope);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final connected =
+          await fixture.registry.connectCandidate(
+                candidate,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final activation =
+          fixture.registry.activateTelemetryDelivery(
+                scope: scope,
+                logicalDeviceId: 'logical-a',
+                connectionSessionId: connected.sessionId,
+              )
+              as BleTelemetryActivated;
+      final lease = activation.lease;
+      final received = <BleScopedTelemetryDelta>[];
+      final subscription = fixture.registry
+          .openTelemetrySubscription(scope: scope, lease: lease)
+          .listen(received.add);
+      addTearDown(subscription.cancel);
+
+      expect(
+        fixture.registry.revokeTelemetryDelivery(scope: scope, lease: lease),
+        isTrue,
+      );
+      fixture.managers.single.emitDeviceInfo(<String, dynamic>{
+        'batteryLevel': 71,
+      });
+      await _flush();
+
+      expect(received, isEmpty);
+      expect(
+        fixture.registry.activateTelemetryDelivery(
+          scope: scope,
+          logicalDeviceId: 'logical-a',
+          connectionSessionId: connected.sessionId,
+        ),
+        isA<BleTelemetryActivationRejected>().having(
+          (result) => result.reason,
+          'reason',
+          BleTelemetryActivationRejection.deliveryRevoked,
+        ),
+      );
+      expect(
+        fixture.registry.isCurrentTelemetryDeliveryLease(
+          scope: scope,
+          lease: lease,
+        ),
+        isFalse,
       );
     });
 
@@ -401,9 +528,8 @@ void main() {
     test('concurrent-same-platform-candidate-reuses-pending-manager', () async {
       final fixture = _Fixture(blockManagerConnect: true);
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
 
       final first = fixture.registry.connectCandidate(
         candidate,
@@ -445,9 +571,8 @@ void main() {
         ],
       );
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
 
       final failed = await fixture.registry.connectCandidate(
         candidate,
@@ -475,9 +600,10 @@ void main() {
           identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
         );
         addTearDown(fixture.dispose);
-        final candidate = (await fixture.discover(<String, String>{
-          'device-a': 'Serial',
-        })).single;
+        final candidate =
+            (await fixture.discover(<String, String>{
+              'device-a': 'Serial',
+            })).single;
 
         final result = await fixture.registry.connectCandidate(
           candidate,
@@ -501,9 +627,8 @@ void main() {
     test('recovery-discovery-is-shared-with-ui-rescan', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
       await fixture.registry.connectCandidate(
         candidate,
         const BleConnectionRequest(
@@ -593,9 +718,8 @@ void main() {
     test('disconnect-publishes-exact-user-terminal-before-removal', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
       final connected =
           await fixture.registry.connectCandidate(
                 candidate,
@@ -639,9 +763,8 @@ void main() {
       () async {
         final fixture = _Fixture();
         addTearDown(fixture.dispose);
-        final candidate = (await fixture.discover(<String, String>{
-          'device-a': 'A',
-        })).single;
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
         final connected =
             await fixture.registry.connectCandidate(
                   candidate,
@@ -680,9 +803,8 @@ void main() {
     test('disconnect-stale-session-preserves-replacement', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
       final connected =
           await fixture.registry.connectCandidate(
                 candidate,
@@ -707,17 +829,17 @@ void main() {
     test('disconnect-failure-keeps-entry-for-runtime-projection', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
       final connected =
           await fixture.registry.connectCandidate(
                 candidate,
                 const BleConnectionRequest(),
               )
               as BleConnectionSucceeded;
-      final manager = fixture.managers.single
-        ..disconnectError = StateError('disconnect rejected');
+      final manager =
+          fixture.managers.single
+            ..disconnectError = StateError('disconnect rejected');
 
       await expectLater(
         fixture.registry.requestDisconnect(connected.logicalDeviceId!),
@@ -735,18 +857,18 @@ void main() {
     test('disconnect-waits-for-manager-cleanup-before-completing', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
       final connected =
           await fixture.registry.connectCandidate(
                 candidate,
                 const BleConnectionRequest(),
               )
               as BleConnectionSucceeded;
-      final manager = fixture.managers.single
-        ..blockDisconnect()
-        ..blockDispose();
+      final manager =
+          fixture.managers.single
+            ..blockDisconnect()
+            ..blockDispose();
       var completed = false;
 
       final disconnect = fixture.registry
@@ -986,9 +1108,8 @@ void main() {
           events.add(event);
         });
         addTearDown(subscription.cancel);
-        final candidate = (await fixture.discover(<String, String>{
-          'device-a': 'A',
-        })).single;
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
 
         final connected =
             await fixture.registry.connectCandidate(
@@ -1040,9 +1161,8 @@ void main() {
           events.add,
         );
         addTearDown(subscription.cancel);
-        final candidate = (await fixture.discover(<String, String>{
-          'device-a': 'A',
-        })).single;
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
         final connected =
             await fixture.registry.connectCandidate(
                   candidate,
@@ -1131,9 +1251,8 @@ void main() {
       );
       await _flush();
 
-      final invalidated = events
-          .whereType<BleOutputTargetInvalidated>()
-          .toList();
+      final invalidated =
+          events.whereType<BleOutputTargetInvalidated>().toList();
       expect(invalidated.map((event) => event.target).toSet(), targets);
       expect(
         invalidated.map((event) => event.reason),
@@ -1187,9 +1306,8 @@ void main() {
       await fixture.registry.dispose();
       await closed.future.timeout(const Duration(seconds: 2));
 
-      final invalidated = events
-          .whereType<BleOutputTargetInvalidated>()
-          .toList();
+      final invalidated =
+          events.whereType<BleOutputTargetInvalidated>().toList();
       expect(invalidated.map((event) => event.target).toSet(), targets);
       expect(
         invalidated.map((event) => event.reason),
@@ -1208,9 +1326,8 @@ void main() {
       () async {
         final fixture = _Fixture();
         addTearDown(fixture.dispose);
-        final candidate = (await fixture.discover(<String, String>{
-          'device-a': 'A',
-        })).single;
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
         final first =
             await fixture.registry.connectCandidate(
                   candidate,
@@ -1250,9 +1367,8 @@ void main() {
       () async {
         final fixture = _Fixture();
         addTearDown(fixture.dispose);
-        final candidate = (await fixture.discover(<String, String>{
-          'device-a': 'A',
-        })).single;
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
         final first =
             await fixture.registry.connectCandidate(
                   candidate,
@@ -1363,9 +1479,10 @@ void main() {
         for (final terminateAll in <bool>[false, true]) {
           final fixture = _Fixture();
           try {
-            final candidate = (await fixture.discover(<String, String>{
-              'device-a': 'A',
-            })).single;
+            final candidate =
+                (await fixture.discover(<String, String>{
+                  'device-a': 'A',
+                })).single;
             final connected =
                 await fixture.registry.connectCandidate(
                       candidate,
@@ -1383,13 +1500,14 @@ void main() {
             await _flush();
             expect(fixture.discovery.discoverCalls, 2);
 
-            final disconnect = terminateAll
-                ? fixture.registry.requestDisconnectAll(
-                    BleDisconnectReason.userDisconnect,
-                  )
-                : fixture.registry.requestDisconnect(
-                    connected.logicalDeviceId!,
-                  );
+            final disconnect =
+                terminateAll
+                    ? fixture.registry.requestDisconnectAll(
+                      BleDisconnectReason.userDisconnect,
+                    )
+                    : fixture.registry.requestDisconnect(
+                      connected.logicalDeviceId!,
+                    );
             await fixture.registry.stopDiscovery();
             await disconnect;
 
@@ -1424,9 +1542,10 @@ void main() {
           final fixture = _Fixture();
           StreamSubscription<BleDiscoveryEvent>? uiSubscription;
           try {
-            final candidate = (await fixture.discover(<String, String>{
-              'device-a': 'A',
-            })).single;
+            final candidate =
+                (await fixture.discover(<String, String>{
+                  'device-a': 'A',
+                })).single;
             final connected =
                 await fixture.registry.connectCandidate(
                       candidate,
@@ -1539,9 +1658,8 @@ void main() {
     test('connects-candidate-after-discovery-cache-clears', () async {
       final fixture = _Fixture();
       addTearDown(fixture.dispose);
-      final candidate = (await fixture.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
 
       await fixture.registry.stopDiscovery();
       final result = await fixture.registry.connectCandidate(
@@ -1558,9 +1676,8 @@ void main() {
       final second = _Fixture();
       addTearDown(first.dispose);
       addTearDown(second.dispose);
-      final candidate = (await first.discover(<String, String>{
-        'device-a': 'A',
-      })).single;
+      final candidate =
+          (await first.discover(<String, String>{'device-a': 'A'})).single;
       await second.discover(<String, String>{'device-a': 'A'});
 
       final result = await second.registry.connectCandidate(
@@ -1681,9 +1798,8 @@ class _Fixture {
       discoveryService: discovery,
       managerFactory: () {
         final manager = _Manager(
-          connectFailure: _connectFailures.isEmpty
-              ? null
-              : _connectFailures.removeAt(0),
+          connectFailure:
+              _connectFailures.isEmpty ? null : _connectFailures.removeAt(0),
           serialNumber: managerSerialNumber,
         );
         if (blockManagerConnect) manager.blockConnect();

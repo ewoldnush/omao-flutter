@@ -1,81 +1,117 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart';
+import '../../../../core/devices/models/omao_product_id.dart';
+import '../facts/device_profile_fact_catalog.dart';
 import '../providers/device_binding_providers.dart';
 import '../../domain/models/device_binding.dart';
 import '../../domain/models/device_context.dart';
-import '../../domain/services/ble_profile_product_resolver.dart';
-import 'device_capability_catalog.dart';
-import 'device_connection_store.dart';
+import 'device_connection_policy.dart';
+import 'device_runtime_store.dart';
 
 final deviceContextProvider = FutureProvider.autoDispose
     .family<DeviceContext, String>((ref, logicalDeviceId) async {
-      final store = ref.watch(deviceConnectionStoreProvider);
-      final online = store.deviceOf(logicalDeviceId);
-      if (online != null &&
-          online.connectionState == BleConnectionState.ready) {
-        final product = online.product;
-        if (product != null && store.hasConflictingDevicesForProduct(product)) {
-          return DeviceContextUnavailable(
-            logicalDeviceId: logicalDeviceId,
-            reason: DeviceContextUnavailableReason.conflictingDevices,
-          );
-        }
-        final capability = DeviceCapabilityCatalog.resolve(online.profileId);
-        if (capability == null || product == null) {
-          return DeviceContextUnavailable(
-            logicalDeviceId: logicalDeviceId,
-            reason: DeviceContextUnavailableReason.unknownProfile,
-          );
-        }
-        return DeviceContextAvailable(
+      final runtime = ref.watch(deviceRuntimeStoreProvider);
+      final entry = runtime.entriesByLogicalDeviceId[logicalDeviceId];
+      if (entry != null) {
+        return DeviceContextResolver.resolve(
           logicalDeviceId: logicalDeviceId,
-          product: product,
-          capability: capability,
-          capabilitySource: DeviceCapabilitySource.confirmedConnection,
+          onlineFacts: entry.profileFacts,
+          runtimeSummary: runtime.summary(),
+          maximumConnectionsByProduct:
+              ref
+                  .watch(deviceConnectionPolicyProvider)
+                  .maxActiveConnectionsByProduct,
+          profileFactCatalog: ref.read(deviceProfileFactCatalogProvider),
         );
       }
 
       final binding = await ref.watch(
         deviceBindingByLogicalDeviceProvider(logicalDeviceId).future,
       );
-      if (binding == null || !binding.isActive) {
+      // A binding lookup may have completed after a runtime entry appeared.
+      // Online confirmed facts always win over the historical binding cache.
+      final latestEntry =
+          ref
+              .read(deviceRuntimeStoreProvider)
+              .entriesByLogicalDeviceId[logicalDeviceId];
+      return DeviceContextResolver.resolve(
+        logicalDeviceId: logicalDeviceId,
+        onlineFacts: latestEntry?.profileFacts,
+        runtimeSummary: ref.read(deviceRuntimeStoreProvider).summary(),
+        maximumConnectionsByProduct:
+            ref
+                .read(deviceConnectionPolicyProvider)
+                .maxActiveConnectionsByProduct,
+        binding: binding,
+        profileFactCatalog: ref.read(deviceProfileFactCatalogProvider),
+      );
+    });
+
+/// Pure projection from admitted runtime facts or an offline binding.
+///
+/// Online facts are frozen by the Runtime reducer. A binding is deliberately
+/// ignored while those facts exist, even when the binding is stale or invalid.
+class DeviceContextResolver {
+  const DeviceContextResolver._();
+
+  static DeviceContext resolve({
+    required String logicalDeviceId,
+    required DeviceProfileFacts? onlineFacts,
+    required DeviceRuntimeSummary runtimeSummary,
+    required Map<OmaoProductId, int> maximumConnectionsByProduct,
+    DeviceBinding? binding,
+    required DeviceProfileFactCatalog profileFactCatalog,
+  }) {
+    if (onlineFacts case final facts?) {
+      final activeIds =
+          runtimeSummary.activeLogicalDeviceIdsByProduct[facts.product] ??
+          const <String>{};
+      final maximum = maximumConnectionsByProduct[facts.product];
+      if (maximum is! int || activeIds.length > maximum) {
         return DeviceContextUnavailable(
           logicalDeviceId: logicalDeviceId,
-          reason: DeviceContextUnavailableReason.bindingNotFound,
-        );
-      }
-      if (binding.identityStatus != DeviceBindingIdentityStatus.resolved ||
-          binding.profileId == null) {
-        return DeviceContextUnavailable(
-          logicalDeviceId: logicalDeviceId,
-          reason: DeviceContextUnavailableReason.identityUnconfirmed,
-        );
-      }
-      final profileId = binding.profileId!;
-      final product = BleProfileProductResolver.tryResolveProfileId(profileId);
-      final knownCapability = DeviceCapabilityCatalog.resolve(profileId);
-      if (knownCapability == null || product == null) {
-        return DeviceContextUnavailable(
-          logicalDeviceId: logicalDeviceId,
-          reason: DeviceContextUnavailableReason.unknownProfile,
-        );
-      }
-      final version = binding.capabilityVersion;
-      final capability =
-          version == null
-              ? null
-              : DeviceCapabilityCatalog.resolve(profileId, version: version);
-      if (capability == null) {
-        return DeviceContextUnavailable(
-          logicalDeviceId: logicalDeviceId,
-          reason: DeviceContextUnavailableReason.unsupportedCapabilityVersion,
+          reason: DeviceContextUnavailableReason.conflictingDevices,
         );
       }
       return DeviceContextAvailable(
         logicalDeviceId: logicalDeviceId,
-        product: product,
-        capability: capability,
-        capabilitySource: DeviceCapabilitySource.bindingCache,
+        product: facts.product,
+        capability: facts.capability,
+        capabilitySource: DeviceCapabilitySource.confirmedConnection,
       );
-    });
+    }
+
+    if (binding == null || !binding.isActive) {
+      return DeviceContextUnavailable(
+        logicalDeviceId: logicalDeviceId,
+        reason: DeviceContextUnavailableReason.bindingNotFound,
+      );
+    }
+    if (binding.identityStatus != DeviceBindingIdentityStatus.resolved ||
+        binding.profileId == null) {
+      return DeviceContextUnavailable(
+        logicalDeviceId: logicalDeviceId,
+        reason: DeviceContextUnavailableReason.identityUnconfirmed,
+      );
+    }
+    final facts = profileFactCatalog.resolveBinding(
+      binding.profileId!,
+      binding.capabilityVersion,
+    );
+    if (facts == null) {
+      return DeviceContextUnavailable(
+        logicalDeviceId: logicalDeviceId,
+        reason:
+            profileFactCatalog.resolveConfirmed(binding.profileId!) == null
+                ? DeviceContextUnavailableReason.unknownProfile
+                : DeviceContextUnavailableReason.unsupportedCapabilityVersion,
+      );
+    }
+    return DeviceContextAvailable(
+      logicalDeviceId: logicalDeviceId,
+      product: facts.product,
+      capability: facts.capability,
+      capabilitySource: DeviceCapabilitySource.bindingCache,
+    );
+  }
+}

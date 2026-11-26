@@ -52,9 +52,14 @@ class DeviceRuntimeEntry {
     required this.snapshot,
     required this.telemetrySupport,
     required this.admissionProductIntent,
+    this.profileFacts,
   });
 
   final DeviceRuntimeSnapshot snapshot;
+
+  /// Complete Profile facts frozen at admission. New parsing components must
+  /// consume this value rather than re-resolving a later catalog revision.
+  final DeviceProfileFacts? profileFacts;
   final DeviceProfileTelemetrySupport? telemetrySupport;
   final OmaoProductId? admissionProductIntent;
 }
@@ -140,22 +145,14 @@ class DeviceRuntimeState {
 
   OmaoProductId? admissionProductIntentOf(String logicalDeviceId) =>
       entriesByLogicalDeviceId[logicalDeviceId]?.admissionProductIntent;
-}
 
-/// The sole writable holder of Device-confirmed runtime facts.
-class DeviceRuntimeStore extends Notifier<DeviceRuntimeState> {
-  @override
-  DeviceRuntimeState build() => DeviceRuntimeState.empty();
-
-  /// Used only by the Coordinator/Reducer pipeline.
-  void replace(DeviceRuntimeState next) => state = next;
-
+  /// Read-only committed occupancy derived from this immutable snapshot.
   DeviceRuntimeSummary summary() {
     final active = <OmaoProductId, Set<String>>{};
-    for (final entry in state.entriesByLogicalDeviceId.values) {
+    for (final entry in entriesByLogicalDeviceId.values) {
       final device = entry.snapshot;
       if (device.connectionState == DeviceConnectionState.offline) continue;
-      final product = device.product;
+      final product = entry.profileFacts?.product ?? device.product;
       if (product == null) continue;
       (active[product] ??= <String>{}).add(device.logicalDeviceId);
     }
@@ -167,6 +164,17 @@ class DeviceRuntimeStore extends Notifier<DeviceRuntimeState> {
       ),
     );
   }
+}
+
+/// The sole writable holder of Device-confirmed runtime facts.
+class DeviceRuntimeStore extends Notifier<DeviceRuntimeState> {
+  @override
+  DeviceRuntimeState build() => DeviceRuntimeState.empty();
+
+  /// Used only by the Coordinator/Reducer pipeline.
+  void replace(DeviceRuntimeState next) => state = next;
+
+  DeviceRuntimeSummary summary() => state.summary();
 }
 
 final deviceRuntimeStoreProvider =

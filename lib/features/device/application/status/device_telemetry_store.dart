@@ -7,108 +7,133 @@ typedef DeviceTelemetrySessionKey =
     ({String logicalDeviceId, int connectionSessionId});
 
 class DeviceTelemetryStoreState {
-  DeviceTelemetryStoreState({
-    Map<DeviceTelemetrySessionKey, DeviceTelemetryFacts> factsBySession =
-        const {},
-    Map<DeviceTelemetrySessionKey, _FieldRevisions> revisionsBySession =
-        const {},
-  }) : factsBySession = Map.unmodifiable(factsBySession),
-       revisionsBySession = Map.unmodifiable(revisionsBySession);
+  DeviceTelemetryStoreState() : _records = const {};
 
-  final Map<DeviceTelemetrySessionKey, DeviceTelemetryFacts> factsBySession;
-  final Map<DeviceTelemetrySessionKey, _FieldRevisions> revisionsBySession;
+  DeviceTelemetryStoreState._({
+    Map<DeviceTelemetrySessionKey, _DeviceTelemetrySessionRecord> records =
+        const {},
+  }) : _records = Map.unmodifiable(records);
+
+  /// Facts and their accepted source revisions deliberately share one record.
+  /// No observer can ever see a fact written without its matching watermark.
+  final Map<DeviceTelemetrySessionKey, _DeviceTelemetrySessionRecord> _records;
 
   DeviceTelemetryFacts? factsOf(
     String logicalDeviceId,
     int connectionSessionId,
   ) =>
-      factsBySession[(
-        logicalDeviceId: logicalDeviceId,
-        connectionSessionId: connectionSessionId,
-      )];
+      _records[(
+            logicalDeviceId: logicalDeviceId,
+            connectionSessionId: connectionSessionId,
+          )]
+          ?.facts;
 }
 
-class _FieldRevisions {
-  const _FieldRevisions({this.batteryLevel = 0, this.remainingTime = 0});
+class _DeviceTelemetrySessionRecord {
+  const _DeviceTelemetrySessionRecord({
+    required this.facts,
+    this.batteryLevelRevision = 0,
+    this.remainingTimeRevision = 0,
+  });
 
-  final int batteryLevel;
-  final int remainingTime;
+  final DeviceTelemetryFacts facts;
+  final int batteryLevelRevision;
+  final int remainingTimeRevision;
 }
 
 class DeviceTelemetryStore extends Notifier<DeviceTelemetryStoreState> {
+  Object? _boundRuntimeScope;
+
   @override
   DeviceTelemetryStoreState build() => DeviceTelemetryStoreState();
+
+  /// Binds this Store to the current Device composition by object identity.
+  void bindRuntimeScope(Object scope) {
+    if (_boundRuntimeScope != null && !identical(_boundRuntimeScope, scope)) {
+      throw StateError('Telemetry Store scope is already bound');
+    }
+    if (_boundRuntimeScope == null && state._records.isNotEmpty) {
+      throw StateError('Telemetry Store must be empty before binding a scope');
+    }
+    _boundRuntimeScope = scope;
+  }
+
+  void clearRuntimeScope(Object scope) {
+    if (!identical(_boundRuntimeScope, scope)) return;
+    _boundRuntimeScope = null;
+    if (state._records.isNotEmpty) state = DeviceTelemetryStoreState();
+  }
+
+  bool _acceptsScope(Object scope) => identical(_boundRuntimeScope, scope);
 
   void applyPatch({
     required String logicalDeviceId,
     required int connectionSessionId,
     required DeviceTelemetryPatch patch,
+    required Object scope,
   }) {
+    if (!_acceptsScope(scope)) return;
     if (patch.isEmpty || patch.sourceRevision <= 0) return;
-    final current = ref
-        .read(deviceRuntimeStoreProvider)
-        .entriesByLogicalDeviceId[logicalDeviceId];
+    final current =
+        ref
+            .read(deviceRuntimeStoreProvider)
+            .entriesByLogicalDeviceId[logicalDeviceId];
     if (current?.snapshot.connectionSessionId != connectionSessionId) return;
     final key = (
       logicalDeviceId: logicalDeviceId,
       connectionSessionId: connectionSessionId,
     );
-    final previousFacts = state.factsBySession[key] ??
-        const DeviceTelemetryFacts();
-    final previousRevisions = state.revisionsBySession[key] ??
-        const _FieldRevisions();
+    final previous =
+        state._records[key] ??
+        const _DeviceTelemetrySessionRecord(facts: DeviceTelemetryFacts());
     final acceptsBattery =
         patch.batteryLevel != null &&
-        patch.sourceRevision > previousRevisions.batteryLevel;
+        patch.sourceRevision > previous.batteryLevelRevision;
     final acceptsRemaining =
         patch.remainingTimeMinutes != null &&
-        patch.sourceRevision > previousRevisions.remainingTime;
+        patch.sourceRevision > previous.remainingTimeRevision;
     if (!acceptsBattery && !acceptsRemaining) return;
-    final next = Map<DeviceTelemetrySessionKey, DeviceTelemetryFacts>.of(
-      state.factsBySession,
-    );
-    next[key] = DeviceTelemetryFacts(
-      batteryLevel:
-          acceptsBattery ? patch.batteryLevel : previousFacts.batteryLevel,
-      remainingTimeMinutes: acceptsRemaining
-          ? patch.remainingTimeMinutes
-          : previousFacts.remainingTimeMinutes,
-    );
-    final revisions = Map<DeviceTelemetrySessionKey, _FieldRevisions>.of(
-      state.revisionsBySession,
-    )..[key] = _FieldRevisions(
-        batteryLevel: acceptsBattery
-            ? patch.sourceRevision
-            : previousRevisions.batteryLevel,
-        remainingTime: acceptsRemaining
-            ? patch.sourceRevision
-            : previousRevisions.remainingTime,
+    final records = Map<
+        DeviceTelemetrySessionKey,
+        _DeviceTelemetrySessionRecord
+      >.of(state._records)
+      ..[key] = _DeviceTelemetrySessionRecord(
+        facts: DeviceTelemetryFacts(
+          batteryLevel:
+              acceptsBattery ? patch.batteryLevel : previous.facts.batteryLevel,
+          remainingTimeMinutes:
+              acceptsRemaining
+                  ? patch.remainingTimeMinutes
+                  : previous.facts.remainingTimeMinutes,
+        ),
+        batteryLevelRevision:
+            acceptsBattery
+                ? patch.sourceRevision
+                : previous.batteryLevelRevision,
+        remainingTimeRevision:
+            acceptsRemaining
+                ? patch.sourceRevision
+                : previous.remainingTimeRevision,
       );
-    state = DeviceTelemetryStoreState(
-      factsBySession: next,
-      revisionsBySession: revisions,
-    );
+    state = DeviceTelemetryStoreState._(records: records);
   }
 
   void removeExactSession({
     required String logicalDeviceId,
     required int connectionSessionId,
+    required Object scope,
   }) {
+    if (!_acceptsScope(scope)) return;
     final key = (
       logicalDeviceId: logicalDeviceId,
       connectionSessionId: connectionSessionId,
     );
-    if (!state.factsBySession.containsKey(key)) return;
-    final next = Map<DeviceTelemetrySessionKey, DeviceTelemetryFacts>.of(
-      state.factsBySession,
-    )..remove(key);
-    final revisions = Map<DeviceTelemetrySessionKey, _FieldRevisions>.of(
-      state.revisionsBySession,
-    )..remove(key);
-    state = DeviceTelemetryStoreState(
-      factsBySession: next,
-      revisionsBySession: revisions,
-    );
+    if (!state._records.containsKey(key)) return;
+    final records =
+        Map<DeviceTelemetrySessionKey, _DeviceTelemetrySessionRecord>.of(
+          state._records,
+        )..remove(key);
+    state = DeviceTelemetryStoreState._(records: records);
   }
 
   /// Removes stale facts after a newer session atomically replaces a logical
@@ -116,27 +141,20 @@ class DeviceTelemetryStore extends Notifier<DeviceTelemetryStoreState> {
   void removeOlderSessions({
     required String logicalDeviceId,
     required int beforeConnectionSessionId,
+    required Object scope,
   }) {
-    final next = Map<DeviceTelemetrySessionKey, DeviceTelemetryFacts>.of(
-      state.factsBySession,
-    );
-    next.removeWhere(
+    if (!_acceptsScope(scope)) return;
+    final records =
+        Map<DeviceTelemetrySessionKey, _DeviceTelemetrySessionRecord>.of(
+          state._records,
+        );
+    records.removeWhere(
       (key, _) =>
           key.logicalDeviceId == logicalDeviceId &&
           key.connectionSessionId < beforeConnectionSessionId,
     );
-    if (next.length == state.factsBySession.length) return;
-    final revisions = Map<DeviceTelemetrySessionKey, _FieldRevisions>.of(
-      state.revisionsBySession,
-    )..removeWhere(
-        (key, _) =>
-            key.logicalDeviceId == logicalDeviceId &&
-            key.connectionSessionId < beforeConnectionSessionId,
-      );
-    state = DeviceTelemetryStoreState(
-      factsBySession: next,
-      revisionsBySession: revisions,
-    );
+    if (records.length == state._records.length) return;
+    state = DeviceTelemetryStoreState._(records: records);
   }
 }
 

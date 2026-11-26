@@ -16,6 +16,8 @@ void main() {
     addTearDown(container.dispose);
     final runtime = container.read(deviceRuntimeStoreProvider.notifier);
     final telemetry = container.read(deviceTelemetryStoreProvider.notifier);
+    final scope = Object();
+    telemetry.bindRuntimeScope(scope);
     final subscription = container.listen(
       deviceStatusProvider('one'),
       (_, __) {},
@@ -50,8 +52,10 @@ void main() {
       logicalDeviceId: 'one',
       connectionSessionId: 1,
       patch: const DeviceTelemetryPatch(
+        sourceRevision: 1,
         batteryLevel: DeviceTelemetryAvailable(50),
       ),
+      scope: scope,
     );
     expect(
       container.read(deviceStatusProvider('one')).batteryLevel,
@@ -71,8 +75,10 @@ void main() {
       logicalDeviceId: 'one',
       connectionSessionId: 1,
       patch: const DeviceTelemetryPatch(
+        sourceRevision: 2,
         batteryLevel: DeviceTelemetryAvailable(80),
       ),
+      scope: scope,
     );
     expect(
       container.read(deviceStatusProvider('one')).batteryLevel,
@@ -82,8 +88,10 @@ void main() {
       logicalDeviceId: 'one',
       connectionSessionId: 2,
       patch: const DeviceTelemetryPatch(
+        sourceRevision: 1,
         batteryLevel: DeviceTelemetryAvailable(0),
       ),
+      scope: scope,
     );
     expect(
       container.read(deviceStatusProvider('one')).batteryLevel,

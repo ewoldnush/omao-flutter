@@ -1,13 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
-import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:riverpod/riverpod.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/device/application/connection/device_usage_context.dart';
 import 'package:omao_app/features/device/application/control/device_feature_signal_output.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 
 void main() {
   test('device.feature-output.contracts.expose-target-bound-frames', () async {
@@ -50,25 +51,15 @@ void main() {
     expect(context.logicalDeviceId, isNull);
   });
 
-  test('device.usage-context.captures-selected-device-snapshot', () {
+  test('device.usage-context.captures-selected-runtime-snapshot', () {
     final context = DeviceUsageContext.fromSelectedDevice(
-      DeviceConnectionViewState.fromManagedConnection(
-        BleManagedConnection(
-          logicalDeviceId: 'one-logical',
-          platformDeviceId: 'platform-one',
-          identityType: BleLogicalDeviceIdentityType.platformDeviceId,
-          connectionSessionId: 7,
-          state: BleConnectionState.ready,
-          displayName: 'ONE',
-          isOutputAvailable: true,
-          deviceInfo: const {},
-          serialNumber: 'serial-one',
-          connectionRecord: BleConnectionRecordContext(
-            profileId: OmaoOneBleProfileConfiguration.profileId,
-            connectionSessionId: 7,
-            connectedAt: DateTime(2026),
-          ),
-        ),
+      const DeviceRuntimeSnapshot(
+        logicalDeviceId: 'one-logical',
+        connectionSessionId: 7,
+        connectionState: DeviceConnectionState.ready,
+        displayName: 'ONE',
+        isOutputAvailable: true,
+        product: OmaoProductId.omaoOne,
       ),
     );
 
@@ -78,8 +69,121 @@ void main() {
     expect(context.product, OmaoProductId.omaoOne);
     expect(context.displayName, 'ONE');
     expect(context.connectionSessionId, 7);
-    expect(context.platformDeviceId, 'platform-one');
-    expect(context.serialNumber, 'serial-one');
+    expect(context.platformDeviceId, isNull);
+    expect(context.serialNumber, isNull);
+  });
+
+  test(
+    'device.usage-context.reads-selected-runtime-instead-of-legacy-store',
+    () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container
+          .read(deviceRuntimeStoreProvider.notifier)
+          .replace(
+            DeviceRuntimeState(
+              currentLogicalDeviceId: 'one-logical',
+              devicesByLogicalDeviceId: const {
+                'one-logical': DeviceRuntimeSnapshot(
+                  logicalDeviceId: 'one-logical',
+                  connectionSessionId: 7,
+                  connectionState: DeviceConnectionState.ready,
+                  displayName: 'ONE',
+                  isOutputAvailable: true,
+                  product: OmaoProductId.omaoOne,
+                ),
+              },
+            ),
+          );
+
+      final context = container.read(deviceUsageContextProvider);
+
+      expect(context.availability, DeviceUsageAvailability.available);
+      expect(context.logicalDeviceId, 'one-logical');
+      expect(context.connectionSessionId, 7);
+    },
+  );
+
+  test('device.runtime-selection.requires-an-explicit-current-session', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container
+        .read(deviceRuntimeStoreProvider.notifier)
+        .replace(
+          DeviceRuntimeState(
+            devicesByLogicalDeviceId: const {
+              'one': DeviceRuntimeSnapshot(
+                logicalDeviceId: 'one',
+                connectionSessionId: 1,
+                connectionState: DeviceConnectionState.ready,
+                displayName: 'ONE',
+                isOutputAvailable: true,
+                product: OmaoProductId.omaoOne,
+              ),
+            },
+          ),
+        );
+
+    expect(container.read(selectedDeviceRuntimeProvider), isNull);
+    expect(
+      container.read(deviceUsageContextProvider).availability,
+      DeviceUsageAvailability.noSelectedDevice,
+    );
+  });
+
+  test('device.usage-context.selected-unready-runtime-is-typed', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container
+        .read(deviceRuntimeStoreProvider.notifier)
+        .replace(
+          DeviceRuntimeState(
+            currentLogicalDeviceId: 'one',
+            devicesByLogicalDeviceId: const {
+              'one': DeviceRuntimeSnapshot(
+                logicalDeviceId: 'one',
+                connectionSessionId: 3,
+                connectionState: DeviceConnectionState.reconnecting,
+                displayName: 'ONE',
+                isOutputAvailable: false,
+                product: OmaoProductId.omaoOne,
+              ),
+            },
+          ),
+        );
+
+    final context = container.read(deviceUsageContextProvider);
+
+    expect(context.availability, DeviceUsageAvailability.connectionNotReady);
+    expect(context.logicalDeviceId, 'one');
+    expect(context.connectionSessionId, 3);
+  });
+
+  test('device.usage-context.selected-output-unavailable-is-typed', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container
+        .read(deviceRuntimeStoreProvider.notifier)
+        .replace(
+          DeviceRuntimeState(
+            currentLogicalDeviceId: 'one',
+            devicesByLogicalDeviceId: const {
+              'one': DeviceRuntimeSnapshot(
+                logicalDeviceId: 'one',
+                connectionSessionId: 4,
+                connectionState: DeviceConnectionState.ready,
+                displayName: 'ONE',
+                isOutputAvailable: false,
+                product: OmaoProductId.omaoOne,
+              ),
+            },
+          ),
+        );
+
+    expect(
+      container.read(deviceUsageContextProvider).availability,
+      DeviceUsageAvailability.outputUnavailable,
+    );
   });
 }
 

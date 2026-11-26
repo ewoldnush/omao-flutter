@@ -4,6 +4,7 @@ import '../../../../core/devices/models/omao_product_id.dart';
 import '../../domain/models/device_connection_state.dart';
 import '../connection/device_runtime_catalog.dart';
 import 'device_control_manager.dart';
+import 'device_signal_control_registry.dart';
 
 enum DeviceTargetUnavailableReason {
   deviceMissing,
@@ -107,15 +108,17 @@ final deviceTargetProvider = Provider.family<DeviceTargetAvailability, String>((
 ) {
   final catalog = ref.watch(deviceConnectionRuntimeCatalogProvider);
   final device = catalog.deviceOf(logicalDeviceId);
-  final exactSessionKey = device == null
-      ? null
-      : '${device.logicalDeviceId}#${device.connectionSessionId}';
-  final domain = exactSessionKey == null
-      ? null
-      : ref.watch(_deviceOutputDomainProvider(exactSessionKey)).value ??
-            const DeviceOutputDomainUnavailable(
-              DeviceOutputDomainUnavailableReason.slotMissing,
-            );
+  final exactSessionKey =
+      device == null
+          ? null
+          : '${device.logicalDeviceId}#${device.connectionSessionId}';
+  final domain =
+      exactSessionKey == null
+          ? null
+          : ref.watch(_deviceOutputDomainProvider(exactSessionKey)).value ??
+              const DeviceOutputDomainUnavailable(
+                DeviceOutputDomainUnavailableReason.slotMissing,
+              );
   return resolveDeviceTargetAvailability(
     device,
     outputDomain: domain,

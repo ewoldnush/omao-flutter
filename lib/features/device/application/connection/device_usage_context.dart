@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/devices/models/omao_product_id.dart';
-import '../../../../core/bluetooth/ble_connection_manager.dart';
-import 'device_connection_store.dart';
+import '../../domain/models/device_connection_state.dart';
+import 'device_runtime_catalog.dart';
 
 /// Availability of the Device snapshot attached to a business usage event.
 enum DeviceUsageAvailability {
@@ -28,16 +28,14 @@ class DeviceUsageContext {
     this.serialNumber,
   });
 
-  factory DeviceUsageContext.fromSelectedDevice(
-    DeviceConnectionViewState? device,
-  ) {
+  factory DeviceUsageContext.fromSelectedDevice(DeviceRuntimeSnapshot? device) {
     if (device == null) {
       return const DeviceUsageContext(
         availability: DeviceUsageAvailability.noSelectedDevice,
       );
     }
     final availability =
-        device.connectionState != BleConnectionState.ready
+        device.connectionState != DeviceConnectionState.ready
             ? DeviceUsageAvailability.connectionNotReady
             : !device.isOutputAvailable
             ? DeviceUsageAvailability.outputUnavailable
@@ -48,8 +46,6 @@ class DeviceUsageContext {
       product: device.product,
       displayName: device.displayName,
       connectionSessionId: device.connectionSessionId,
-      platformDeviceId: device.platformDeviceId,
-      serialNumber: device.serialNumber,
     );
   }
 
@@ -70,6 +66,6 @@ class DeviceUsageContext {
 /// The provider returns an unavailable snapshot instead of null, so callers
 /// can record an offline event without reaching into a BLE connection object.
 final deviceUsageContextProvider = Provider<DeviceUsageContext>((ref) {
-  final selected = ref.watch(deviceConnectionCatalogProvider).selectedDevice;
+  final selected = ref.watch(selectedDeviceRuntimeProvider);
   return DeviceUsageContext.fromSelectedDevice(selected);
 });

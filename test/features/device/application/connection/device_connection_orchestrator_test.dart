@@ -35,22 +35,23 @@ void main() {
   test(
     'device.connection-admission.reservation.releases-only-exact-session',
     () {
-      final ledger = DeviceAdmissionReservationLedger()
-        ..reserve(
-          logicalDeviceId: 'one',
-          connectionSessionId: 4,
-          product: OmaoProductId.omaoOne,
-        )
-        ..reserve(
-          logicalDeviceId: 'one',
-          connectionSessionId: 5,
-          product: OmaoProductId.omaoOne,
-        )
-        ..reserve(
-          logicalDeviceId: 'mio',
-          connectionSessionId: 2,
-          product: OmaoProductId.omaoMio,
-        );
+      final ledger =
+          DeviceAdmissionReservationLedger()
+            ..reserve(
+              logicalDeviceId: 'one',
+              connectionSessionId: 4,
+              product: OmaoProductId.omaoOne,
+            )
+            ..reserve(
+              logicalDeviceId: 'one',
+              connectionSessionId: 5,
+              product: OmaoProductId.omaoOne,
+            )
+            ..reserve(
+              logicalDeviceId: 'mio',
+              connectionSessionId: 2,
+              product: OmaoProductId.omaoMio,
+            );
 
       ledger.release(logicalDeviceId: 'one', connectionSessionId: 4);
 
@@ -1103,7 +1104,7 @@ void main() {
   test(
     'device.connection-coordinator.disconnect.nonblocking-termination-continues-registry',
     () async {
-      for (final result in <DeviceOutputTerminationResult>[
+      for (final result in <DeviceOutputStopOutcome>[
         const DeviceOutputStopped(),
         const DeviceOutputAlreadyInactive(),
       ]) {
@@ -1464,9 +1465,8 @@ class _TelemetryConflictFactCatalog extends DeviceProfileFactCatalog {
     if (profileId != conflictingProfileId) {
       return super.resolveConfirmed(profileId);
     }
-    final baseline = super.resolveConfirmed(
-      OmaoOneBleProfileConfiguration.profileId,
-    )!;
+    final baseline =
+        super.resolveConfirmed(OmaoOneBleProfileConfiguration.profileId)!;
     return DeviceProfileFacts(
       profileId: conflictingProfileId,
       product: baseline.product,
@@ -1502,14 +1502,14 @@ BleManagedConnection _connection({
 class _DisconnectRecordingManager extends DeviceControlManager {
   _DisconnectRecordingManager(
     this.events, {
-    this.result = const DeviceOutputStopFailed(),
+    this.result = const DeviceOutputSafetyStopFailed(),
   }) : super(adapterFactory: const _NoopAdapterFactory());
 
   final List<String> events;
-  final DeviceOutputTerminationResult result;
+  final DeviceOutputStopOutcome result;
 
   @override
-  Future<DeviceOutputTerminationResult> terminateTarget(
+  Future<DeviceOutputStopOutcome> terminateTarget(
     DeviceSignalControlTarget target,
   ) async {
     events.add('terminate:${target.key}');

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../../../core/bluetooth/ble_device_output_router.dart';
+import '../../../../core/bluetooth/ble_output_dispatch.dart';
 import '../../../../core/bluetooth/ble_output_stop_registry.dart';
 import '../../../../core/bluetooth/models/ble_signal.dart';
 import '../../../../core/bluetooth/models/device_signal.dart';
@@ -103,9 +104,10 @@ class RouterDeviceLogicalOutputAdapterFactory
       return null;
     }
     final profileId = _router.confirmedProfileIdOf(target);
-    final facts = profileId == null
-        ? null
-        : const DeviceProfileFactCatalog().resolveConfirmed(profileId);
+    final facts =
+        profileId == null
+            ? null
+            : const DeviceProfileFactCatalog().resolveConfirmed(profileId);
     if (facts == null) return null;
     return _RouterDeviceLogicalOutputAdapter(
       _router,
@@ -150,6 +152,11 @@ class _RouterDeviceLogicalOutputAdapter implements DeviceLogicalOutputAdapter {
           },
           durationMs: dispatch.frame.durationMs,
           delayMs: 0,
+        ),
+        dispatch: BleOutputDispatch(
+          generation: dispatch.frameGeneration,
+          isStillCurrent: dispatch.isStillCurrent,
+          onWriteFailed: dispatch.onOutputWriteFailed,
         ),
       );
       return accepted

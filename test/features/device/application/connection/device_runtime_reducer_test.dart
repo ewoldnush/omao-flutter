@@ -20,7 +20,7 @@ void main() {
       final current = DeviceRuntimeState.empty();
       final invalid = reduce(
         current,
-        const RuntimeConnectionConfirmed(
+        RuntimeConnectionConfirmed(
           logicalDeviceId: ' ',
           connectionSessionId: 1,
           displayName: 'invalid',
@@ -28,6 +28,7 @@ void main() {
           product: OmaoProductId.omaoOne,
           admissionProductIntent: null,
           telemetrySupport: _support,
+          profileFacts: _facts,
         ),
       );
 
@@ -292,6 +293,11 @@ const _support = DeviceProfileTelemetrySupport(
   remainingTime: true,
 );
 
+final _facts =
+    const DeviceProfileFactCatalog().resolveConfirmed(
+      'omao.dual-motor.legacy-v1',
+    )!;
+
 RuntimeConnectionConfirmed _confirmed(
   int sessionId, {
   String displayName = 'One',
@@ -305,6 +311,7 @@ RuntimeConnectionConfirmed _confirmed(
   product: OmaoProductId.omaoOne,
   admissionProductIntent: intent,
   telemetrySupport: support,
+  profileFacts: _factsForSupport(support),
 );
 
 RuntimeConnectionConfirmed _confirmedFor(
@@ -318,4 +325,13 @@ RuntimeConnectionConfirmed _confirmedFor(
   product: OmaoProductId.omaoOne,
   admissionProductIntent: null,
   telemetrySupport: _support,
+  profileFacts: _facts,
 );
+
+DeviceProfileFacts _factsForSupport(DeviceProfileTelemetrySupport support) =>
+    DeviceProfileFacts(
+      profileId: _facts.profileId,
+      product: _facts.product,
+      capability: _facts.capability,
+      telemetrySupport: support,
+    );

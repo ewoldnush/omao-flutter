@@ -8,9 +8,13 @@ import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/application/facts/device_profile_fact_catalog.dart';
 import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
 import 'package:omao_app/features/device/domain/models/device_binding.dart';
 import 'package:omao_app/features/device/domain/models/device_context.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 
 void main() {
   test(
@@ -136,21 +140,24 @@ void main() {
     },
   );
 
-  test('device.context.unknown-connection.rejects-product-facts', () async {
-    final container = _container(
-      devices: {'one': _connection('one', null, 'unknown')},
-    );
-    addTearDown(container.dispose);
-    final context = await container.read(deviceContextProvider('one').future);
-    expect(
-      context,
-      isA<DeviceContextUnavailable>().having(
-        (value) => value.reason,
-        'reason',
-        DeviceContextUnavailableReason.unknownProfile,
-      ),
-    );
-  });
+  test(
+    'device.context.legacy-entry-without-facts-does-not-grant-context',
+    () async {
+      final container = _container(
+        devices: {'one': _connection('one', null, 'unknown')},
+      );
+      addTearDown(container.dispose);
+      final context = await container.read(deviceContextProvider('one').future);
+      expect(
+        context,
+        isA<DeviceContextUnavailable>().having(
+          (value) => value.reason,
+          'reason',
+          DeviceContextUnavailableReason.bindingNotFound,
+        ),
+      );
+    },
+  );
 }
 
 ProviderContainer _container({
@@ -158,19 +165,41 @@ ProviderContainer _container({
   Map<String, DeviceConnectionViewState> devices = const {},
 }) => ProviderContainer(
   overrides: [
-    deviceConnectionStoreProvider.overrideWith(() => _ConnectionStore(devices)),
+    deviceRuntimeStoreProvider.overrideWith(() => _RuntimeStore(devices)),
     deviceBindingByLogicalDeviceProvider(
       'one',
     ).overrideWith((ref) async => binding),
   ],
 );
 
-class _ConnectionStore extends DeviceConnectionStore {
-  _ConnectionStore(this.devices);
+class _RuntimeStore extends DeviceRuntimeStore {
+  _RuntimeStore(this.devices);
+
   final Map<String, DeviceConnectionViewState> devices;
+
   @override
-  DeviceConnectionStoreState build() =>
-      DeviceConnectionStoreState(devicesByLogicalDeviceId: devices);
+  DeviceRuntimeState build() {
+    const catalog = DeviceProfileFactCatalog();
+    return DeviceRuntimeState.entries(
+      entriesByLogicalDeviceId: {
+        for (final device in devices.values)
+          device.logicalDeviceId: DeviceRuntimeEntry(
+            snapshot: DeviceRuntimeSnapshot(
+              logicalDeviceId: device.logicalDeviceId,
+              connectionSessionId: device.connectionSessionId,
+              connectionState: DeviceConnectionState.ready,
+              displayName: device.displayName,
+              isOutputAvailable: device.isOutputAvailable,
+              product: device.product,
+            ),
+            profileFacts: catalog.resolveConfirmed(device.profileId),
+            telemetrySupport:
+                catalog.resolveConfirmed(device.profileId)?.telemetrySupport,
+            admissionProductIntent: null,
+          ),
+      },
+    );
+  }
 }
 
 DeviceBinding _binding({

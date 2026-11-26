@@ -21,7 +21,17 @@ void main() {
     requestedOwner: requested,
   );
 
-  test('unowned output grants without revocation', () {
+  DeviceOutputControlState granted(DeviceOutputOwner owner) {
+    final grant = DeviceOutputGrant.internal(
+      id: DeviceOutputGrantId(),
+      target: target,
+      owner: owner,
+      output: _Output(),
+    );
+    return DeviceOutputControlState.granted(grant);
+  }
+
+  test('device.output-arbitration.unowned.grants-without-revocation', () {
     expect(
       policy.decide(input(requested: DeviceOutputOwner.story)),
       isA<GrantOutput>().having(
@@ -32,7 +42,45 @@ void main() {
     );
   });
 
-  test('story excludes interactive owners', () {
+  test('device.output-arbitration.interactive-owners.replace-each-other', () {
+    for (final requested in <DeviceOutputOwner>[
+      DeviceOutputOwner.preset,
+      DeviceOutputOwner.resonance,
+    ]) {
+      final current =
+          requested == DeviceOutputOwner.preset
+              ? DeviceOutputOwner.resonance
+              : DeviceOutputOwner.preset;
+      expect(
+        policy.decide(input(state: granted(current), requested: requested)),
+        isA<GrantOutput>().having(
+          (it) => it.revokeActiveOwner,
+          'revoke',
+          isTrue,
+        ),
+      );
+    }
+  });
+
+  test('device.output-arbitration.story.preempts-interactive-owner', () {
+    for (final current in <DeviceOutputOwner>[
+      DeviceOutputOwner.preset,
+      DeviceOutputOwner.resonance,
+    ]) {
+      expect(
+        policy.decide(
+          input(state: granted(current), requested: DeviceOutputOwner.story),
+        ),
+        isA<GrantOutput>().having(
+          (it) => it.revokeActiveOwner,
+          'revoke',
+          isTrue,
+        ),
+      );
+    }
+  });
+
+  test('device.output-arbitration.story.rejects-interactive-preemption', () {
     final grant = DeviceOutputGrant.internal(
       id: DeviceOutputGrantId(),
       target: target,
@@ -54,54 +102,25 @@ void main() {
     );
   });
 
-  test(
-    'failure, unavailable and cleanup states are rejected deterministically',
-    () {
-      expect(
-        policy.decide(
-          input(
-            state: const DeviceOutputControlState.revoked(
-              target,
-              DeviceOutputRevocationReason.safetyStopFailed,
-            ),
-            requested: DeviceOutputOwner.preset,
-          ),
+  test('device.output-arbitration.story.renews-with-revocation', () {
+    expect(
+      policy.decide(
+        input(
+          state: granted(DeviceOutputOwner.story),
+          requested: DeviceOutputOwner.story,
         ),
-        isA<RejectOutput>().having(
-          (it) => it.reason,
-          'reason',
-          DeviceOutputRejectionReason.safetyStopFailed,
-        ),
-      );
-      expect(
-        policy.decide(
-          input(
-            state: const DeviceOutputControlState.unavailable(target),
-            requested: DeviceOutputOwner.preset,
-          ),
-        ),
-        isA<RejectOutput>(),
-      );
-      expect(
-        policy.decide(
-          input(cleanupPending: true, requested: DeviceOutputOwner.preset),
-        ),
-        isA<RejectOutput>().having(
-          (it) => it.reason,
-          'reason',
-          DeviceOutputRejectionReason.policyRejected,
-        ),
-      );
-    },
-  );
+      ),
+      isA<GrantOutput>().having((it) => it.revokeActiveOwner, 'revoke', isTrue),
+    );
+  });
 
-  test('product-conflict-fence-rejects-with-target-unavailable', () {
+  test('device.output-arbitration.unsafe-states-reject-deterministically', () {
     expect(
       policy.decide(
         input(
           state: const DeviceOutputControlState.revoked(
             target,
-            DeviceOutputRevocationReason.productConflict,
+            DeviceOutputRevocationReason.safetyStopFailed,
           ),
           requested: DeviceOutputOwner.preset,
         ),
@@ -109,10 +128,51 @@ void main() {
       isA<RejectOutput>().having(
         (it) => it.reason,
         'reason',
-        DeviceOutputRejectionReason.targetUnavailable,
+        DeviceOutputRejectionReason.safetyStopFailed,
+      ),
+    );
+    expect(
+      policy.decide(
+        input(
+          state: const DeviceOutputControlState.unavailable(target),
+          requested: DeviceOutputOwner.preset,
+        ),
+      ),
+      isA<RejectOutput>(),
+    );
+    expect(
+      policy.decide(
+        input(cleanupPending: true, requested: DeviceOutputOwner.preset),
+      ),
+      isA<RejectOutput>().having(
+        (it) => it.reason,
+        'reason',
+        DeviceOutputRejectionReason.policyRejected,
       ),
     );
   });
+
+  test(
+    'device.output-arbitration.product-conflict.rejects-target-unavailable',
+    () {
+      expect(
+        policy.decide(
+          input(
+            state: const DeviceOutputControlState.revoked(
+              target,
+              DeviceOutputRevocationReason.productConflict,
+            ),
+            requested: DeviceOutputOwner.preset,
+          ),
+        ),
+        isA<RejectOutput>().having(
+          (it) => it.reason,
+          'reason',
+          DeviceOutputRejectionReason.targetUnavailable,
+        ),
+      );
+    },
+  );
 }
 
 class _Output implements DeviceSignalOutput {

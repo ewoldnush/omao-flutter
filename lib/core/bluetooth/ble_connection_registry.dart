@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import '../logging/app_logger.dart';
 import 'ble_connection_manager.dart';
@@ -219,6 +220,71 @@ final class BleConnectionTerminated {
   final BleConnectionTerminationReason reason;
 }
 
+/// Immutable telemetry fact emitted for one exact physical BLE session.
+///
+/// The Registry assigns [sourceRevision] at the first synchronous boundary
+/// after receiving telemetry. Delivery replay preserves that value.
+final class BleTelemetryDelta {
+  BleTelemetryDelta({
+    required this.logicalDeviceId,
+    required this.connectionSessionId,
+    required this.sourceRevision,
+    required Map<String, Object?> deviceInfoDelta,
+  }) : deviceInfoDelta = Map.unmodifiable(Map.from(deviceInfoDelta)) {
+    if (connectionSessionId <= 0 || sourceRevision <= 0) {
+      throw ArgumentError('Telemetry session and revision must be positive');
+    }
+  }
+
+  final String logicalDeviceId;
+  final int connectionSessionId;
+  final int sourceRevision;
+  final Map<String, Object?> deviceInfoDelta;
+}
+
+/// A telemetry delta coupled to the opaque runtime scope that owns it.
+final class BleScopedTelemetryDelta {
+  const BleScopedTelemetryDelta({required this.scope, required this.delta});
+
+  final Object scope;
+  final BleTelemetryDelta delta;
+}
+
+/// Exact-session delivery authority issued by [BleConnectionRegistry].
+final class BleTelemetryDeliveryLease {
+  BleTelemetryDeliveryLease._({
+    required this.identity,
+    required this.logicalDeviceId,
+    required this.connectionSessionId,
+  });
+
+  final Object identity;
+  final String logicalDeviceId;
+  final int connectionSessionId;
+}
+
+sealed class BleTelemetryActivation {
+  const BleTelemetryActivation();
+}
+
+final class BleTelemetryActivated extends BleTelemetryActivation {
+  const BleTelemetryActivated(this.lease);
+
+  final BleTelemetryDeliveryLease lease;
+}
+
+enum BleTelemetryActivationRejection {
+  scopeMismatch,
+  sessionUnavailable,
+  deliveryRevoked,
+}
+
+final class BleTelemetryActivationRejected extends BleTelemetryActivation {
+  const BleTelemetryActivationRejected(this.reason);
+
+  final BleTelemetryActivationRejection reason;
+}
+
 /// Context required to record a Registry-owned connection without reaching
 /// into a per-device Manager. Identity and telemetry remain on the enclosing
 /// [BleManagedConnection].
@@ -285,9 +351,8 @@ class BleManagedConnection {
     deviceInfo: deviceInfo ?? this.deviceInfo,
     serialNumber: serialNumber ?? this.serialNumber,
     connectionRecord: connectionRecord ?? this.connectionRecord,
-    lastFailureReason: clearFailureReason
-        ? null
-        : lastFailureReason ?? this.lastFailureReason,
+    lastFailureReason:
+        clearFailureReason ? null : lastFailureReason ?? this.lastFailureReason,
   );
 }
 
@@ -384,6 +449,24 @@ class BleConnectionRegistry {
   int _recoveryDiscoveryClaims = 0;
   int _nextOperationId = 0;
   bool _disposed = false;
+  Object? _currentTelemetryScope;
+  final Set<Object> _terminatedTelemetryScopes = <Object>{};
+
+  /// Identity-only fence used by Device before synchronous admission commits.
+  Object? get currentTelemetryScope => _currentTelemetryScope;
+
+  /// Binds the Registry's telemetry delivery boundary to one Device runtime.
+  ///
+  /// The scope is intentionally compared only by object identity. Rebinding a
+  /// live Registry is rejected so an old account/coordinator cannot consume
+  /// telemetry from a replacement runtime.
+  void bindTelemetryScope(Object scope) {
+    if (_currentTelemetryScope != null &&
+        !identical(_currentTelemetryScope, scope)) {
+      throw StateError('Telemetry scope is already bound');
+    }
+    _currentTelemetryScope = scope;
+  }
 
   /// Joins the current shared discovery session or starts one for [request].
   ///
@@ -419,8 +502,8 @@ class BleConnectionRegistry {
               },
             );
           },
-          onSnapshot: () =>
-              client.add(BleDiscoveryCandidates(_candidateSnapshot())),
+          onSnapshot:
+              () => client.add(BleDiscoveryCandidates(_candidateSnapshot())),
         );
         if (cancelled || sessionEnded) {
           await sessionSubscription?.cancel();
@@ -536,9 +619,10 @@ class BleConnectionRegistry {
       );
     }
     final operationId = 'pending-${++_nextOperationId}';
-    final uniqueProfile = discovered.candidateProfiles.length == 1
-        ? discovered.candidateProfiles.single
-        : null;
+    final uniqueProfile =
+        discovered.candidateProfiles.length == 1
+            ? discovered.candidateProfiles.single
+            : null;
     if (uniqueProfile != null &&
         !_reserveProfile(uniqueProfile.id, operationId)) {
       return BleConnectionFailed(
@@ -566,6 +650,7 @@ class BleConnectionRegistry {
       discovered: discovered,
       request: request,
       manager: manager,
+      telemetryScope: _currentTelemetryScope,
     );
     _pending[operation.id] = operation;
 
@@ -574,6 +659,14 @@ class BleConnectionRegistry {
         discovered,
         request: request,
       );
+      if (operation.telemetryScope != null &&
+          _terminatedTelemetryScopes.contains(operation.telemetryScope)) {
+        await _closePending(operation);
+        return BleConnectionFailed(
+          candidate: candidate,
+          reason: BleConnectionFailureReason.cancelled,
+        );
+      }
       if (!_isPendingCurrent(operation)) {
         await _closePending(operation);
         return BleConnectionFailed(
@@ -652,6 +745,7 @@ class BleConnectionRegistry {
         profileId: profile.id,
         target: target,
         state: BleConnectionState.ready,
+        telemetryScope: _currentTelemetryScope,
       );
       entry.subscription = entry.manager.connectionStateStream.listen(
         (state) => unawaited(_handleManagerState(entry, state)),
@@ -661,6 +755,7 @@ class BleConnectionRegistry {
       );
       _entries[identity.logicalDeviceId] = entry;
       _pending.remove(operation.id);
+      _releaseTerminatedScopeIfUnused(operation.telemetryScope);
       _bindProfileSlot(profile.id, operation.id, identity.logicalDeviceId);
       _releaseProfileSlotForOperation(operation.id);
       _publishOutputTargetLifecycle(BleOutputTargetReady(target));
@@ -704,16 +799,16 @@ class BleConnectionRegistry {
     BleDeviceSessionFailureReason.missingRequiredService ||
     BleDeviceSessionFailureReason.missingRequiredCharacteristic ||
     BleDeviceSessionFailureReason.missingRequiredAccess ||
-    BleDeviceSessionFailureReason.incompatibleProfile =>
-      BleConnectionFailureReason.incompatibleDevice,
+    BleDeviceSessionFailureReason
+        .incompatibleProfile => BleConnectionFailureReason.incompatibleDevice,
     BleDeviceSessionFailureReason.identityReadFailed ||
     BleDeviceSessionFailureReason.identityMismatch =>
       BleConnectionFailureReason.identityVerificationFailed,
     BleDeviceSessionFailureReason.ambiguousProfile =>
       BleConnectionFailureReason.ambiguousProfile,
     BleDeviceSessionFailureReason.linkFailed ||
-    BleDeviceSessionFailureReason.linkLost =>
-      BleConnectionFailureReason.linkFailed,
+    BleDeviceSessionFailureReason
+        .linkLost => BleConnectionFailureReason.linkFailed,
     BleDeviceSessionFailureReason.gattDiscoveryFailed =>
       BleConnectionFailureReason.gattDiscoveryFailed,
     BleDeviceSessionFailureReason.cancelled =>
@@ -837,6 +932,150 @@ class BleConnectionRegistry {
     yield* _connectionsController.stream;
   }
 
+  /// Activates delivery only after Device has committed the exact session.
+  BleTelemetryActivation activateTelemetryDelivery({
+    required Object scope,
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) {
+    final entry = _entries[logicalDeviceId];
+    if (!identical(_currentTelemetryScope, scope) ||
+        !identical(entry?.telemetryScope, scope)) {
+      return const BleTelemetryActivationRejected(
+        BleTelemetryActivationRejection.scopeMismatch,
+      );
+    }
+    if (entry == null ||
+        entry.manager.connectionSessionId != connectionSessionId) {
+      return const BleTelemetryActivationRejected(
+        BleTelemetryActivationRejection.sessionUnavailable,
+      );
+    }
+    if (entry.telemetryDeliveryRevoked) {
+      return const BleTelemetryActivationRejected(
+        BleTelemetryActivationRejection.deliveryRevoked,
+      );
+    }
+    final existing = entry.telemetryLease;
+    if (existing != null) return BleTelemetryActivated(existing);
+    final lease = BleTelemetryDeliveryLease._(
+      identity: Object(),
+      logicalDeviceId: logicalDeviceId,
+      connectionSessionId: connectionSessionId,
+    );
+    entry.telemetryLease = lease;
+    return BleTelemetryActivated(lease);
+  }
+
+  /// Opens the current lease and replays every revision not yet acknowledged.
+  Stream<BleScopedTelemetryDelta> openTelemetrySubscription({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+  }) {
+    final entry = _entries[lease.logicalDeviceId];
+    if (!_isCurrentTelemetryLease(entry, scope, lease)) {
+      return const Stream<BleScopedTelemetryDelta>.empty();
+    }
+    final current = entry!;
+    late final StreamController<BleScopedTelemetryDelta> controller;
+    controller = StreamController<BleScopedTelemetryDelta>(
+      onListen: () {
+        for (final delta in current.telemetryJournal.values) {
+          controller.add(BleScopedTelemetryDelta(scope: scope, delta: delta));
+        }
+      },
+    );
+    current.telemetryDeliveryController?.close();
+    current.telemetryDeliveryController = controller;
+    return controller.stream;
+  }
+
+  void acknowledgeTelemetryDelivery({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+    required int sourceRevision,
+  }) {
+    final entry = _entries[lease.logicalDeviceId];
+    if (!_isCurrentTelemetryLease(entry, scope, lease) || sourceRevision <= 0) {
+      return;
+    }
+    entry!.telemetryJournal.remove(sourceRevision);
+  }
+
+  /// Atomically invalidates [from] and issues a new lease for the same
+  /// scope/session, preserving the unacknowledged delivery journal.
+  BleTelemetryActivation transferTelemetryDelivery({
+    required Object scope,
+    required BleTelemetryDeliveryLease from,
+  }) {
+    final entry = _entries[from.logicalDeviceId];
+    if (!_isCurrentTelemetryLease(entry, scope, from)) {
+      return const BleTelemetryActivationRejected(
+        BleTelemetryActivationRejection.sessionUnavailable,
+      );
+    }
+    final current = entry!;
+    unawaited(current.telemetryDeliveryController?.close());
+    current.telemetryDeliveryController = null;
+    final lease = BleTelemetryDeliveryLease._(
+      identity: Object(),
+      logicalDeviceId: from.logicalDeviceId,
+      connectionSessionId: from.connectionSessionId,
+    );
+    current.telemetryLease = lease;
+    return BleTelemetryActivated(lease);
+  }
+
+  bool isCurrentTelemetryDeliveryLease({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+  }) => _isCurrentTelemetryLease(_entries[lease.logicalDeviceId], scope, lease);
+
+  bool revokeTelemetryDelivery({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+  }) {
+    final entry = _entries[lease.logicalDeviceId];
+    if (!_isCurrentTelemetryLease(entry, scope, lease)) return false;
+    _revokeTelemetryDelivery(entry!);
+    return true;
+  }
+
+  /// Invalidates every telemetry lease and journal belonging to [scope].
+  ///
+  /// The caller remains responsible for requesting physical disconnects; this
+  /// method only closes the data-delivery authority synchronously.
+  void terminateTelemetryDeliveryScope(Object scope) {
+    if (!identical(_currentTelemetryScope, scope)) return;
+    _terminatedTelemetryScopes.add(scope);
+    for (final entry in _entries.values) {
+      if (identical(entry.telemetryScope, scope)) {
+        _revokeTelemetryDelivery(entry);
+      }
+    }
+    _currentTelemetryScope = null;
+  }
+
+  bool _isCurrentTelemetryLease(
+    _ManagedEntry? entry,
+    Object scope,
+    BleTelemetryDeliveryLease lease,
+  ) =>
+      entry != null &&
+      identical(_currentTelemetryScope, scope) &&
+      identical(entry.telemetryScope, scope) &&
+      identical(entry.telemetryLease, lease) &&
+      !entry.telemetryDeliveryRevoked &&
+      entry.manager.connectionSessionId == lease.connectionSessionId;
+
+  void _revokeTelemetryDelivery(_ManagedEntry entry) {
+    entry.telemetryDeliveryRevoked = true;
+    entry.telemetryLease = null;
+    entry.telemetryJournal.clear();
+    unawaited(entry.telemetryDeliveryController?.close());
+    entry.telemetryDeliveryController = null;
+  }
+
   Future<void> requestDisconnect(
     String logicalDeviceId, {
     BleDisconnectReason reason = BleDisconnectReason.userDisconnect,
@@ -855,8 +1094,8 @@ class BleConnectionRegistry {
     entry.state = BleConnectionState.disconnecting;
     entry.requestedTerminationReason =
         reason == BleDisconnectReason.userDisconnect
-        ? BleConnectionTerminationReason.userDisconnected
-        : BleConnectionTerminationReason.unknown;
+            ? BleConnectionTerminationReason.userDisconnected
+            : BleConnectionTerminationReason.unknown;
     await _invalidateEntryOutput(
       entry,
       reason: BleOutputTargetInvalidationReason.terminated,
@@ -864,14 +1103,14 @@ class BleConnectionRegistry {
     _publishConnections();
     await entry.manager.requestDisconnect(reason: reason);
     if (identical(_entries[logicalDeviceId], entry)) {
-      _publishTermination(entry, entry.requestedTerminationReason!);
-      _entries.remove(logicalDeviceId);
       _outputStopRegistry.finalizeTerminatedSession(
         BleDeviceOutputTarget(
           logicalDeviceId: logicalDeviceId,
           connectionSessionId: entry.manager.connectionSessionId,
         ),
       );
+      _publishTermination(entry, entry.requestedTerminationReason!);
+      _entries.remove(logicalDeviceId);
       _releaseProfileSlot(entry.profileId, logicalDeviceId);
       await entry.subscription?.cancel();
       await entry.telemetrySubscription?.cancel();
@@ -954,9 +1193,10 @@ class BleConnectionRegistry {
         state == BleConnectionState.reconnecting) {
       await _invalidateEntryOutput(
         entry,
-        reason: state == BleConnectionState.degraded
-            ? BleOutputTargetInvalidationReason.degraded
-            : BleOutputTargetInvalidationReason.disconnected,
+        reason:
+            state == BleConnectionState.degraded
+                ? BleOutputTargetInvalidationReason.degraded
+                : BleOutputTargetInvalidationReason.disconnected,
       );
       _setProfileSlotState(
         entry.profileId,
@@ -966,14 +1206,14 @@ class BleConnectionRegistry {
             : _ProfileSlotState.released,
       );
       if (!entry.manager.hasConnectionIntent) {
-        _publishTermination(entry, _terminationReasonFor(entry, state));
-        _entries.remove(entry.logicalDeviceId);
         _outputStopRegistry.finalizeTerminatedSession(
           BleDeviceOutputTarget(
             logicalDeviceId: entry.logicalDeviceId,
             connectionSessionId: entry.manager.connectionSessionId,
           ),
         );
+        _publishTermination(entry, _terminationReasonFor(entry, state));
+        _entries.remove(entry.logicalDeviceId);
         _releaseProfileSlot(entry.profileId, entry.logicalDeviceId);
         await entry.subscription?.cancel();
         await entry.telemetrySubscription?.cancel();
@@ -1044,6 +1284,23 @@ class BleConnectionRegistry {
   ) {
     if (!identical(_entries[entry.logicalDeviceId], entry)) return;
     entry.deviceInfo = _immutableDeviceInfo(deviceInfo);
+    final scope = entry.telemetryScope;
+    if (scope != null &&
+        !entry.telemetryDeliveryRevoked &&
+        identical(_currentTelemetryScope, scope)) {
+      final delta = BleTelemetryDelta(
+        logicalDeviceId: entry.logicalDeviceId,
+        connectionSessionId: entry.manager.connectionSessionId,
+        sourceRevision: ++entry.nextTelemetryRevision,
+        deviceInfoDelta: Map<String, Object?>.from(deviceInfo),
+      );
+      entry.telemetryJournal[delta.sourceRevision] = delta;
+      if (entry.telemetryLease != null) {
+        entry.telemetryDeliveryController?.add(
+          BleScopedTelemetryDelta(scope: scope, delta: delta),
+        );
+      }
+    }
     _publishConnections();
   }
 
@@ -1055,11 +1312,22 @@ class BleConnectionRegistry {
 
   Future<void> _closePending(_PendingConnection operation) async {
     if (!identical(_pending.remove(operation.id), operation)) return;
+    _releaseTerminatedScopeIfUnused(operation.telemetryScope);
     _releaseProfileSlotForOperation(operation.id);
     await operation.manager.requestDisconnect(
       reason: BleDisconnectReason.recoveryReset,
     );
     await operation.manager.dispose();
+  }
+
+  void _releaseTerminatedScopeIfUnused(Object? scope) {
+    if (scope == null || !_terminatedTelemetryScopes.contains(scope)) return;
+    if (_pending.values.any(
+      (operation) => identical(operation.telemetryScope, scope),
+    )) {
+      return;
+    }
+    _terminatedTelemetryScopes.remove(scope);
   }
 
   bool _reserveProfile(String profileId, String operationId) {
@@ -1406,6 +1674,7 @@ class _PendingConnection {
     required this.discovered,
     required this.request,
     required this.manager,
+    required this.telemetryScope,
   });
 
   final String id;
@@ -1413,6 +1682,7 @@ class _PendingConnection {
   final BleDiscoveredDevice discovered;
   final BleConnectionRequest request;
   final BleRegistryDeviceConnectionManager manager;
+  final Object? telemetryScope;
 }
 
 class _PendingPlatformConnection {
@@ -1428,6 +1698,7 @@ class _ManagedEntry {
     required this.profileId,
     required this.target,
     required this.state,
+    required this.telemetryScope,
   }) : deviceInfo = _immutableDeviceInfo(manager.deviceInfoSnapshot),
        connectedAt = DateTime.now();
 
@@ -1441,6 +1712,13 @@ class _ManagedEntry {
   BleConnectionState state;
   BleConnectionFailureReason? lastFailureReason;
   BleConnectionTerminationReason? requestedTerminationReason;
+  final Object? telemetryScope;
+  int nextTelemetryRevision = 0;
+  bool telemetryDeliveryRevoked = false;
+  BleTelemetryDeliveryLease? telemetryLease;
+  StreamController<BleScopedTelemetryDelta>? telemetryDeliveryController;
+  final SplayTreeMap<int, BleTelemetryDelta> telemetryJournal =
+      SplayTreeMap<int, BleTelemetryDelta>();
   bool terminalPublished = false;
   StreamSubscription<BleConnectionState>? subscription;
   StreamSubscription<Map<String, dynamic>>? telemetrySubscription;

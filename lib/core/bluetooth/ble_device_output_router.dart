@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../logging/app_logger.dart';
 import 'ble_device_profile.dart';
+import 'ble_output_dispatch.dart';
 import 'ble_signal_sender.dart';
 import 'ble_signal_transport.dart';
 import 'models/ble_signal.dart';
@@ -99,6 +100,7 @@ class BleDeviceOutputRouter {
     BleDeviceOutputTarget target, {
     required SignalSource source,
     required DeviceSignal signal,
+    BleOutputDispatch? dispatch,
   }) {
     if (!_isValidTarget(target)) return false;
     final domain = _domains[target.logicalDeviceId];
@@ -109,7 +111,7 @@ class BleDeviceOutputRouter {
       );
       return false;
     }
-    domain.sender.updateDeviceSignal(signal);
+    domain.sender.updateDeviceSignal(signal, dispatch: dispatch);
     return true;
   }
 

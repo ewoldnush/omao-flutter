@@ -19,12 +19,12 @@ import '../facts/device_profile_fact_catalog.dart';
 import '../facts/device_telemetry_fact_mapper.dart';
 import '../status/device_telemetry_store.dart';
 import 'device_connection_policy.dart';
-import 'device_connection_store.dart';
 import 'device_connection_state_mapper.dart';
 import 'device_runtime_reducer.dart';
 import 'device_runtime_store.dart';
 import '../control/device_control_manager.dart';
 import '../control/device_signal_control_registry.dart';
+import '../composition/device_runtime_composition_internal.dart';
 
 /// Feature-neutral result of a connection operation.
 ///
@@ -124,6 +124,93 @@ class DeviceConnectionFailed extends DeviceConnectionOperationState {
   final DeviceConnectionOperationFailure reason;
 }
 
+/// In-process-only delivery ownership produced by an explicit runtime handoff.
+final class DeviceTelemetryDeliveryHandoff {
+  const DeviceTelemetryDeliveryHandoff._({
+    required this.scope,
+    required this.leases,
+  });
+
+  final DeviceRuntimeScopeToken scope;
+  final Map<
+    ({String logicalDeviceId, int connectionSessionId}),
+    BleTelemetryDeliveryLease
+  >
+  leases;
+}
+
+typedef _DeviceExactSessionKey =
+    ({String logicalDeviceId, int connectionSessionId});
+
+/// The confirmed Registry projection needed by Device admission.  Keeping this
+/// deliberately small prevents the legacy connection view from becoming a
+/// second telemetry/profile fact source.
+final class _ConfirmedDeviceConnection {
+  const _ConfirmedDeviceConnection(this.managed);
+
+  final BleManagedConnection managed;
+
+  String get logicalDeviceId => managed.logicalDeviceId;
+  int get connectionSessionId => managed.connectionSessionId;
+  String get displayName => managed.displayName;
+  bool get isOutputAvailable => managed.isOutputAvailable;
+  String get platformDeviceId => managed.platformDeviceId;
+  String? get serialNumber => managed.serialNumber;
+  String get profileId => managed.connectionRecord.profileId;
+}
+
+sealed class _DeviceAdmissionRequest {
+  const _DeviceAdmissionRequest({
+    required this.confirmedConnection,
+    required this.productIntent,
+  });
+
+  final _ConfirmedDeviceConnection confirmedConnection;
+  final OmaoProductId? productIntent;
+}
+
+final class _InitialConnectionAdmission extends _DeviceAdmissionRequest {
+  const _InitialConnectionAdmission({
+    required super.confirmedConnection,
+    required super.productIntent,
+  });
+}
+
+final class _RecoveryReplacementAdmission extends _DeviceAdmissionRequest {
+  const _RecoveryReplacementAdmission({
+    required super.confirmedConnection,
+    required super.productIntent,
+    required this.replacingSession,
+  });
+
+  final _DeviceExactSessionKey replacingSession;
+}
+
+sealed class _DeviceAdmissionResult {
+  const _DeviceAdmissionResult();
+}
+
+final class _DeviceAdmissionCommitted extends _DeviceAdmissionResult {
+  const _DeviceAdmissionCommitted({required this.replacedSession});
+
+  final _DeviceExactSessionKey? replacedSession;
+}
+
+final class _DeviceAdmissionRejected extends _DeviceAdmissionResult {
+  const _DeviceAdmissionRejected(this.reason);
+
+  final _DeviceAdmissionFailure reason;
+}
+
+enum _DeviceAdmissionFailure {
+  unsupportedProfile,
+  productMismatch,
+  productConnectionLimitReached,
+  inconsistentFrozenFacts,
+  replacementNoLongerAllowed,
+  telemetryActivationFailed,
+}
+
 /// The only Feature-facing entry point for discovery and connection actions.
 abstract interface class DeviceConnectionActions {
   Future<void> startDiscovery({OmaoProductId? productIntent});
@@ -137,7 +224,7 @@ abstract interface class DeviceConnectionActions {
 
 /// Device-owned scan and connection operation state.
 ///
-/// Confirmed connection facts remain in [DeviceConnectionStore]. This state
+/// Confirmed connection facts remain in the runtime catalog. This state
 /// deliberately contains only the transient work needed to discover, choose
 /// and connect a device.
 class DeviceConnectionOrchestratorState {
@@ -185,41 +272,47 @@ class DeviceConnectionOrchestratorState {
     Object? failure = _unset,
   }) => DeviceConnectionOrchestratorState(
     candidates: candidates ?? this.candidates,
-    productIntent: identical(productIntent, _unset)
-        ? this.productIntent
-        : productIntent as OmaoProductId?,
+    productIntent:
+        identical(productIntent, _unset)
+            ? this.productIntent
+            : productIntent as OmaoProductId?,
     isDiscovering: isDiscovering ?? this.isDiscovering,
     didTimeout: didTimeout ?? this.didTimeout,
     awaitingCandidateSelection:
         awaitingCandidateSelection ?? this.awaitingCandidateSelection,
-    pendingSingleCandidate: identical(pendingSingleCandidate, _unset)
-        ? this.pendingSingleCandidate
-        : pendingSingleCandidate as BleDeviceCandidate?,
-    connectingPlatformDeviceId: identical(connectingPlatformDeviceId, _unset)
-        ? this.connectingPlatformDeviceId
-        : connectingPlatformDeviceId as String?,
-    connectingDisplayName: identical(connectingDisplayName, _unset)
-        ? this.connectingDisplayName
-        : connectingDisplayName as String?,
-    completedLogicalDeviceId: identical(completedLogicalDeviceId, _unset)
-        ? this.completedLogicalDeviceId
-        : completedLogicalDeviceId as String?,
-    discoveryCompletion: identical(discoveryCompletion, _unset)
-        ? this.discoveryCompletion
-        : discoveryCompletion as DeviceDiscoveryCompletionReason?,
-    failure: identical(failure, _unset)
-        ? this.failure
-        : failure as DeviceConnectionOperationFailure?,
+    pendingSingleCandidate:
+        identical(pendingSingleCandidate, _unset)
+            ? this.pendingSingleCandidate
+            : pendingSingleCandidate as BleDeviceCandidate?,
+    connectingPlatformDeviceId:
+        identical(connectingPlatformDeviceId, _unset)
+            ? this.connectingPlatformDeviceId
+            : connectingPlatformDeviceId as String?,
+    connectingDisplayName:
+        identical(connectingDisplayName, _unset)
+            ? this.connectingDisplayName
+            : connectingDisplayName as String?,
+    completedLogicalDeviceId:
+        identical(completedLogicalDeviceId, _unset)
+            ? this.completedLogicalDeviceId
+            : completedLogicalDeviceId as String?,
+    discoveryCompletion:
+        identical(discoveryCompletion, _unset)
+            ? this.discoveryCompletion
+            : discoveryCompletion as DeviceDiscoveryCompletionReason?,
+    failure:
+        identical(failure, _unset)
+            ? this.failure
+            : failure as DeviceConnectionOperationFailure?,
   );
 }
 
 const _unset = Object();
 
-final deviceConnectionCoordinatorProvider =
-    NotifierProvider<
-      DeviceConnectionCoordinator,
-      DeviceConnectionOrchestratorState
-    >(DeviceConnectionCoordinator.new);
+final deviceConnectionCoordinatorProvider = NotifierProvider<
+  DeviceConnectionCoordinator,
+  DeviceConnectionOrchestratorState
+>(DeviceConnectionCoordinator.new);
 
 /// Transitional name retained while callers move to the internal coordinator
 /// terminology. Feature-facing code must use [deviceConnectionActionsProvider].
@@ -330,6 +423,18 @@ class DeviceConnectionCoordinator
   StreamSubscription<List<BleManagedConnection>>? _connectionsSubscription;
   StreamSubscription<BleConnectionTerminated>? _terminationSubscription;
   StreamSubscription<SessionSnapshot>? _sessionSubscription;
+  late final DeviceRuntimeScopeToken _telemetryScope;
+  final Map<
+    ({String logicalDeviceId, int connectionSessionId}),
+    BleTelemetryDeliveryLease
+  >
+  _telemetryLeases = {};
+  final Map<
+    ({String logicalDeviceId, int connectionSessionId}),
+    StreamSubscription<BleScopedTelemetryDelta>
+  >
+  _telemetrySubscriptions = {};
+  var _telemetryHandoffPrepared = false;
   Timer? _singleCandidateTimer;
   DeviceDiscoveryCandidateRef? _scheduledAutoConnectCandidate;
   Timer? _legacyTimeoutTimer;
@@ -351,7 +456,11 @@ class DeviceConnectionCoordinator
 
   @override
   DeviceConnectionOrchestratorState build() {
+    _telemetryScope = ref.read(deviceRuntimeScopeProvider);
     final registry = ref.read(bleConnectionRegistryProvider);
+    final telemetryStore = ref.read(deviceTelemetryStoreProvider.notifier);
+    registry.bindTelemetryScope(_telemetryScope);
+    telemetryStore.bindRuntimeScope(_telemetryScope);
     _connectionsSubscription = registry.watchConnections().listen(
       _onRegistryConnections,
       onError: _onRegistryConnectionsError,
@@ -373,6 +482,25 @@ class DeviceConnectionCoordinator
       _singleCandidateTimer?.cancel();
       _legacyTimeoutTimer?.cancel();
       _terminalExpiryTimer?.cancel();
+      if (_telemetryHandoffPrepared) return;
+      for (final subscription in _telemetrySubscriptions.values) {
+        unawaited(subscription.cancel());
+      }
+      _telemetrySubscriptions.clear();
+      for (final lease in _telemetryLeases.values) {
+        registry.revokeTelemetryDelivery(scope: _telemetryScope, lease: lease);
+      }
+      _telemetryLeases.clear();
+      registry.terminateTelemetryDeliveryScope(_telemetryScope);
+      for (final connection in registry.connectionsSnapshot) {
+        unawaited(
+          registry.requestDisconnect(
+            connection.logicalDeviceId,
+            expectedConnectionSessionId: connection.connectionSessionId,
+          ),
+        );
+      }
+      telemetryStore.clearRuntimeScope(_telemetryScope);
     });
     return const DeviceConnectionOrchestratorState();
   }
@@ -544,12 +672,10 @@ class DeviceConnectionCoordinator
         );
         return;
       }
-      final device = DeviceConnectionViewState.fromManagedConnection(
-        connection,
-      );
+      final confirmedConnection = _ConfirmedDeviceConnection(connection);
       final facts = ref
           .read(deviceProfileFactCatalogProvider)
-          .resolveConfirmed(device.profileId);
+          .resolveConfirmed(confirmedConnection.profileId);
       if (facts == null) {
         await registry.requestDisconnect(
           logicalDeviceId,
@@ -563,20 +689,14 @@ class DeviceConnectionCoordinator
         );
         return;
       }
-      final decision = ref
-          .read(deviceConnectionPolicyProvider)
-          .evaluateAdmission(
-            DeviceConnectionAdmissionInput(
-              productIntent: productIntent,
-              identity: ConfirmedDeviceIdentity(
-                isConfirmed: true,
-                logicalDeviceId: logicalDeviceId,
-                product: facts.product,
-              ),
-              occupancy: _admissionOccupancy(),
-            ),
-          );
-      if (decision case RejectConnection(:final failure)) {
+      final admission = _admit(
+        _InitialConnectionAdmission(
+          confirmedConnection: confirmedConnection,
+          productIntent: productIntent,
+        ),
+        facts,
+      );
+      if (admission case _DeviceAdmissionRejected(:final reason)) {
         await registry.requestDisconnect(
           logicalDeviceId,
           expectedConnectionSessionId: connection.connectionSessionId,
@@ -584,50 +704,17 @@ class DeviceConnectionCoordinator
         state = state.copyWith(
           connectingPlatformDeviceId: null,
           productIntent: null,
-          failure: failure,
-        );
-        return;
-      }
-      final reservation = (
-        logicalDeviceId: logicalDeviceId,
-        connectionSessionId: connection.connectionSessionId,
-      );
-      _pendingAdmissionReservations.reserve(
-        logicalDeviceId: reservation.logicalDeviceId,
-        connectionSessionId: reservation.connectionSessionId,
-        product: facts.product,
-      );
-      late final bool accepted;
-      try {
-        accepted = _acceptRuntimeConnection(
-          connection,
-          device,
-          facts,
-          admissionProductIntent: productIntent,
-        );
-      } finally {
-        _pendingAdmissionReservations.release(
-          logicalDeviceId: reservation.logicalDeviceId,
-          connectionSessionId: reservation.connectionSessionId,
-        );
-      }
-      if (!accepted) {
-        await registry.requestDisconnect(
-          logicalDeviceId,
-          expectedConnectionSessionId: connection.connectionSessionId,
-        );
-        state = state.copyWith(
-          connectingPlatformDeviceId: null,
-          productIntent: null,
-          failure: DeviceConnectionOperationFailure.connectionFailed,
+          failure: _mapAdmissionFailure(reason),
         );
         return;
       }
       state = DeviceConnectionOrchestratorState(
         completedLogicalDeviceId: logicalDeviceId,
       );
-      unawaited(_persistConfirmedBinding(device, facts.capability.version));
-      unawaited(_recordConfirmedConnection(device, facts.product));
+      unawaited(
+        _persistConfirmedBinding(confirmedConnection, facts.capability.version),
+      );
+      unawaited(_recordConfirmedConnection(confirmedConnection, facts.product));
     } catch (_) {
       if (lease.isCurrent) {
         state = state.copyWith(
@@ -647,9 +734,10 @@ class DeviceConnectionCoordinator
       _connectCandidate(candidate);
 
   Future<void> disconnect(String logicalDeviceId) async {
-    final runtime = ref
-        .read(deviceRuntimeStoreProvider)
-        .devicesByLogicalDeviceId[logicalDeviceId];
+    final runtime =
+        ref
+            .read(deviceRuntimeStoreProvider)
+            .devicesByLogicalDeviceId[logicalDeviceId];
     if (runtime == null) return;
     final target = DeviceSignalControlTarget(
       logicalDeviceId: logicalDeviceId,
@@ -686,101 +774,209 @@ class DeviceConnectionCoordinator
   SessionLease? get _activeLease =>
       ref.read(sessionLifecycleProvider).activeLease;
 
-  bool _acceptRuntimeConnection(
-    BleManagedConnection connection,
-    DeviceConnectionViewState device,
-    DeviceProfileFacts facts, {
-    required OmaoProductId? admissionProductIntent,
-  }) {
-    final existing = ref
-        .read(deviceRuntimeStoreProvider)
-        .devicesByLogicalDeviceId[connection.logicalDeviceId];
-    final sameSession =
-        existing?.connectionSessionId == connection.connectionSessionId;
-    if (sameSession) {
-      final support = ref
-          .read(deviceRuntimeStoreProvider)
-          .telemetrySupportOf(connection.logicalDeviceId);
-      final frozenIntent = ref
-          .read(deviceRuntimeStoreProvider)
-          .admissionProductIntentOf(connection.logicalDeviceId);
-      if (existing!.product != facts.product ||
-          frozenIntent != admissionProductIntent ||
-          support == null ||
-          !support.sameValueAs(facts.telemetrySupport)) {
-        unawaited(
-          ref
-              .read(deviceControlManagerProvider)
-              .terminateTarget(
-                DeviceSignalControlTarget(
-                  logicalDeviceId: connection.logicalDeviceId,
-                  connectionSessionId: connection.connectionSessionId,
-                ),
-              ),
-        );
-        return false;
-      }
+  /// The synchronous admission gate.  Profile resolution happens in callers;
+  /// no await is permitted from the first fence check through lease activation.
+  _DeviceAdmissionResult _admit(
+    _DeviceAdmissionRequest request,
+    DeviceProfileFacts facts,
+  ) {
+    if (!_isCurrentTelemetryScope) {
+      return const _DeviceAdmissionRejected(
+        _DeviceAdmissionFailure.telemetryActivationFailed,
+      );
     }
-    final acceptedKey = (
+    final connection = request.confirmedConnection;
+    final key = (
       logicalDeviceId: connection.logicalDeviceId,
       connectionSessionId: connection.connectionSessionId,
     );
-    _acceptedSessionKeys.add(acceptedKey);
-    _applyRuntimeEvent(
-      RuntimeConnectionConfirmed(
+    final registry = ref.read(bleConnectionRegistryProvider);
+    final currentConnection = registry.connectionOf(connection.logicalDeviceId);
+    if (currentConnection == null ||
+        currentConnection.connectionSessionId !=
+            connection.connectionSessionId) {
+      return const _DeviceAdmissionRejected(
+        _DeviceAdmissionFailure.replacementNoLongerAllowed,
+      );
+    }
+
+    final runtime = ref.read(deviceRuntimeStoreProvider);
+    final existingEntry =
+        runtime.entriesByLogicalDeviceId[connection.logicalDeviceId];
+    final existing = existingEntry?.snapshot;
+    final sameSession =
+        existing?.connectionSessionId == connection.connectionSessionId;
+    _DeviceExactSessionKey? replacedSession;
+
+    if (request case _RecoveryReplacementAdmission(:final replacingSession)) {
+      if (existing == null ||
+          existing.connectionSessionId !=
+              replacingSession.connectionSessionId ||
+          existing.connectionState != DeviceConnectionState.reconnecting ||
+          !_acceptedSessionKeys.contains(replacingSession) ||
+          existingEntry!.admissionProductIntent != request.productIntent) {
+        return const _DeviceAdmissionRejected(
+          _DeviceAdmissionFailure.replacementNoLongerAllowed,
+        );
+      }
+      replacedSession = replacingSession;
+    } else if (sameSession) {
+      if (existingEntry!.profileFacts == null ||
+          existingEntry.admissionProductIntent != request.productIntent ||
+          !_sameProfileFacts(existingEntry.profileFacts!, facts)) {
+        return const _DeviceAdmissionRejected(
+          _DeviceAdmissionFailure.inconsistentFrozenFacts,
+        );
+      }
+    } else if (existing != null) {
+      replacedSession = (
         logicalDeviceId: connection.logicalDeviceId,
-        connectionSessionId: connection.connectionSessionId,
-        displayName: device.displayName,
-        isOutputAvailable: device.isOutputAvailable,
-        product: facts.product,
-        admissionProductIntent: admissionProductIntent,
-        telemetrySupport: facts.telemetrySupport,
-      ),
+        connectionSessionId: existing.connectionSessionId,
+      );
+    }
+
+    final decision = ref
+        .read(deviceConnectionPolicyProvider)
+        .evaluateAdmission(
+          DeviceConnectionAdmissionInput(
+            productIntent: request.productIntent,
+            identity: ConfirmedDeviceIdentity(
+              isConfirmed: true,
+              logicalDeviceId: connection.logicalDeviceId,
+              product: facts.product,
+            ),
+            occupancy: _admissionOccupancy(),
+          ),
+        );
+    if (decision case RejectConnection(:final failure)) {
+      return _DeviceAdmissionRejected(switch (failure) {
+        DeviceConnectionOperationFailure.productMismatch =>
+          _DeviceAdmissionFailure.productMismatch,
+        DeviceConnectionOperationFailure.productConnectionLimitReached =>
+          _DeviceAdmissionFailure.productConnectionLimitReached,
+        _ => _DeviceAdmissionFailure.unsupportedProfile,
+      });
+    }
+
+    _pendingAdmissionReservations.reserve(
+      logicalDeviceId: key.logicalDeviceId,
+      connectionSessionId: key.connectionSessionId,
+      product: facts.product,
     );
-    final committed = ref
-        .read(deviceRuntimeStoreProvider)
-        .devicesByLogicalDeviceId[connection.logicalDeviceId];
-    if (committed?.connectionSessionId != connection.connectionSessionId) {
-      _acceptedSessionKeys.remove(acceptedKey);
+    try {
+      if (!_isCurrentTelemetryScope) {
+        return const _DeviceAdmissionRejected(
+          _DeviceAdmissionFailure.telemetryActivationFailed,
+        );
+      }
+      _acceptedSessionKeys.add(key);
+      _applyRuntimeEvent(
+        RuntimeConnectionConfirmed(
+          logicalDeviceId: connection.logicalDeviceId,
+          connectionSessionId: connection.connectionSessionId,
+          displayName: connection.displayName,
+          isOutputAvailable: connection.isOutputAvailable,
+          product: facts.product,
+          admissionProductIntent: request.productIntent,
+          telemetrySupport: facts.telemetrySupport,
+          profileFacts: facts,
+        ),
+      );
+      final committed =
+          ref
+              .read(deviceRuntimeStoreProvider)
+              .devicesByLogicalDeviceId[connection.logicalDeviceId];
+      if (committed?.connectionSessionId != connection.connectionSessionId ||
+          !_isCurrentTelemetryScope ||
+          !_activateTelemetryDelivery(key)) {
+        _acceptedSessionKeys.remove(key);
+        _applyRuntimeEvent(
+          RuntimeConnectionDisconnected(
+            logicalDeviceId: key.logicalDeviceId,
+            connectionSessionId: key.connectionSessionId,
+            reason: DeviceConnectionUnavailableReason.unknown,
+          ),
+        );
+        ref
+            .read(deviceTelemetryStoreProvider.notifier)
+            .removeExactSession(
+              logicalDeviceId: key.logicalDeviceId,
+              connectionSessionId: key.connectionSessionId,
+              scope: _telemetryScope,
+            );
+        return const _DeviceAdmissionRejected(
+          _DeviceAdmissionFailure.telemetryActivationFailed,
+        );
+      }
+      if (replacedSession != null && replacedSession != key) {
+        _terminateTelemetryForSession(replacedSession);
+        _acceptedSessionKeys.remove(replacedSession);
+        ref
+            .read(deviceTelemetryStoreProvider.notifier)
+            .removeOlderSessions(
+              logicalDeviceId: key.logicalDeviceId,
+              beforeConnectionSessionId: key.connectionSessionId,
+              scope: _telemetryScope,
+            );
+      }
+      return _DeviceAdmissionCommitted(replacedSession: replacedSession);
+    } finally {
+      _pendingAdmissionReservations.release(
+        logicalDeviceId: key.logicalDeviceId,
+        connectionSessionId: key.connectionSessionId,
+      );
+    }
+  }
+
+  bool get _isCurrentTelemetryScope => identical(
+    ref.read(bleConnectionRegistryProvider).currentTelemetryScope,
+    _telemetryScope,
+  );
+
+  bool _sameProfileFacts(DeviceProfileFacts left, DeviceProfileFacts right) {
+    if (left.profileId != right.profileId || left.product != right.product) {
       return false;
     }
-    if (sameSession) return true;
-
-    _acceptedSessionKeys.removeWhere(
-      (key) =>
-          key.logicalDeviceId == connection.logicalDeviceId &&
-          key.connectionSessionId != connection.connectionSessionId,
-    );
-    final telemetryStore = ref.read(deviceTelemetryStoreProvider.notifier);
-    telemetryStore.removeOlderSessions(
-      logicalDeviceId: connection.logicalDeviceId,
-      beforeConnectionSessionId: connection.connectionSessionId,
-    );
-    _applyTelemetryPatch(connection, facts);
-    return true;
+    final leftCapability = left.capability;
+    final rightCapability = right.capability;
+    if (leftCapability.version != rightCapability.version ||
+        leftCapability.supportedChannels.length !=
+            rightCapability.supportedChannels.length) {
+      return false;
+    }
+    for (
+      var index = 0;
+      index < leftCapability.supportedChannels.length;
+      index += 1
+    ) {
+      if (leftCapability.supportedChannels[index] !=
+          rightCapability.supportedChannels[index]) {
+        return false;
+      }
+    }
+    return left.telemetrySupport.sameValueAs(right.telemetrySupport);
   }
 
   void _onRegistryConnections(List<BleManagedConnection> connections) {
-    final bySession =
-        <
-          ({String logicalDeviceId, int connectionSessionId}),
-          BleManagedConnection
-        >{
-          for (final connection in connections)
-            (
-              logicalDeviceId: connection.logicalDeviceId,
-              connectionSessionId: connection.connectionSessionId,
-            ): connection,
-        };
+    final bySession = <
+      ({String logicalDeviceId, int connectionSessionId}),
+      BleManagedConnection
+    >{
+      for (final connection in connections)
+        (
+          logicalDeviceId: connection.logicalDeviceId,
+          connectionSessionId: connection.connectionSessionId,
+        ): connection,
+    };
     _admitRecoveryReplacements(connections);
     for (final key in _acceptedSessionKeys.toList(growable: false)) {
       final connection = bySession[key];
       if (connection == null ||
           deviceConnectionStateFromBle(connection.state) ==
               DeviceConnectionState.offline) {
-        final runtime = ref
-            .read(deviceRuntimeStoreProvider)
-            .devicesByLogicalDeviceId[key.logicalDeviceId];
+        final runtime =
+            ref.read(deviceRuntimeStoreProvider).devicesByLogicalDeviceId[key
+                .logicalDeviceId];
         _terminateAcceptedSession(
           key,
           _pendingDisconnectReasons.remove(key) ??
@@ -792,22 +988,15 @@ class DeviceConnectionCoordinator
         );
         continue;
       }
-      final device = DeviceConnectionViewState.fromManagedConnection(
-        connection,
-      );
       _applyRuntimeEvent(
         RuntimeConnectionStateUpdated(
           logicalDeviceId: key.logicalDeviceId,
           connectionSessionId: key.connectionSessionId,
           connectionState: deviceConnectionStateFromBle(connection.state),
-          displayName: device.displayName,
-          isOutputAvailable: device.isOutputAvailable,
+          displayName: connection.displayName,
+          isOutputAvailable: connection.isOutputAvailable,
         ),
       );
-      final facts = ref
-          .read(deviceProfileFactCatalogProvider)
-          .resolveConfirmed(connection.connectionRecord.profileId);
-      if (facts != null) _applyTelemetryPatch(connection, facts);
     }
   }
 
@@ -855,12 +1044,26 @@ class DeviceConnectionCoordinator
         reason: reason,
       ),
     );
+    _terminateTelemetryForSession(key);
     ref
         .read(deviceTelemetryStoreProvider.notifier)
         .removeExactSession(
           logicalDeviceId: key.logicalDeviceId,
           connectionSessionId: key.connectionSessionId,
+          scope: _telemetryScope,
         );
+  }
+
+  /// Closes the callback before revoking its lease.  Both operations are
+  /// exact-session scoped, so a late old callback cannot affect a replacement.
+  void _terminateTelemetryForSession(_DeviceExactSessionKey key) {
+    final lease = _telemetryLeases.remove(key);
+    unawaited(_telemetrySubscriptions.remove(key)?.cancel() ?? Future.value());
+    if (lease != null) {
+      ref
+          .read(bleConnectionRegistryProvider)
+          .revokeTelemetryDelivery(scope: _telemetryScope, lease: lease);
+    }
   }
 
   DeviceConnectionUnavailableReason _mapTerminationReason(
@@ -882,7 +1085,6 @@ class DeviceConnectionCoordinator
 
   void _admitRecoveryReplacements(List<BleManagedConnection> connections) {
     final runtimeState = ref.read(deviceRuntimeStoreProvider);
-    final policy = ref.read(deviceConnectionPolicyProvider);
     final registry = ref.read(bleConnectionRegistryProvider);
     for (final current in runtimeState.devicesByLogicalDeviceId.values) {
       final replacements = connections.where(
@@ -911,9 +1113,10 @@ class DeviceConnectionCoordinator
         );
         continue;
       }
+      final confirmedConnection = _ConfirmedDeviceConnection(replacement);
       final facts = ref
           .read(deviceProfileFactCatalogProvider)
-          .resolveConfirmed(replacement.connectionRecord.profileId);
+          .resolveConfirmed(confirmedConnection.profileId);
       if (facts == null) {
         unawaited(
           registry.requestDisconnect(
@@ -923,36 +1126,18 @@ class DeviceConnectionCoordinator
         );
         continue;
       }
-      // Recheck the replacement fence in the same synchronous admission turn.
-      final latest = ref
-          .read(deviceRuntimeStoreProvider)
-          .devicesByLogicalDeviceId[current.logicalDeviceId];
-      if (latest?.connectionSessionId != current.connectionSessionId ||
-          latest?.connectionState != DeviceConnectionState.reconnecting ||
-          !_acceptedSessionKeys.contains(oldKey)) {
-        unawaited(
-          registry.requestDisconnect(
-            replacement.logicalDeviceId,
-            expectedConnectionSessionId: replacement.connectionSessionId,
-          ),
-        );
-        continue;
-      }
-      final intent = ref
-          .read(deviceRuntimeStoreProvider)
-          .admissionProductIntentOf(current.logicalDeviceId);
-      final decision = policy.evaluateAdmission(
-        DeviceConnectionAdmissionInput(
-          productIntent: intent,
-          identity: ConfirmedDeviceIdentity(
-            isConfirmed: true,
-            logicalDeviceId: replacement.logicalDeviceId,
-            product: facts.product,
-          ),
-          occupancy: _admissionOccupancy(),
+      final entry =
+          ref.read(deviceRuntimeStoreProvider).entriesByLogicalDeviceId[current
+              .logicalDeviceId];
+      final admission = _admit(
+        _RecoveryReplacementAdmission(
+          confirmedConnection: confirmedConnection,
+          productIntent: entry?.admissionProductIntent,
+          replacingSession: oldKey,
         ),
+        facts,
       );
-      if (decision is RejectConnection) {
+      if (admission is _DeviceAdmissionRejected) {
         unawaited(
           registry.requestDisconnect(
             replacement.logicalDeviceId,
@@ -966,74 +1151,169 @@ class DeviceConnectionCoordinator
             .read(deviceControlManagerProvider)
             .terminateTarget(
               DeviceSignalControlTarget(
-                logicalDeviceId: current.logicalDeviceId,
-                connectionSessionId: current.connectionSessionId,
+                logicalDeviceId: oldKey.logicalDeviceId,
+                connectionSessionId: oldKey.connectionSessionId,
               ),
             ),
       );
-      final reservation = (
-        logicalDeviceId: replacement.logicalDeviceId,
-        connectionSessionId: replacement.connectionSessionId,
-      );
-      _pendingAdmissionReservations.reserve(
-        logicalDeviceId: reservation.logicalDeviceId,
-        connectionSessionId: reservation.connectionSessionId,
-        product: facts.product,
-      );
-      try {
-        if (!_acceptRuntimeConnection(
-          replacement,
-          DeviceConnectionViewState.fromManagedConnection(replacement),
-          facts,
-          admissionProductIntent: intent,
-        )) {
-          unawaited(
-            registry.requestDisconnect(
-              replacement.logicalDeviceId,
-              expectedConnectionSessionId: replacement.connectionSessionId,
-            ),
-          );
-        }
-      } finally {
-        _pendingAdmissionReservations.release(
-          logicalDeviceId: reservation.logicalDeviceId,
-          connectionSessionId: reservation.connectionSessionId,
-        );
-      }
     }
   }
 
-  void _applyTelemetryPatch(
-    BleManagedConnection connection,
-    DeviceProfileFacts facts,
-  ) {
-    final patch = const DeviceTelemetryFactMapper().mapPatch(
-      deviceInfo: connection.deviceInfo,
-      profile: facts,
-      sourceRevision: _nextTelemetryRevision(connection),
+  /// Prepares an explicit same-scope Coordinator handoff. Normal disposal
+  /// still terminates telemetry; callers must pass the result to the new
+  /// Coordinator before disposing this instance.
+  Future<DeviceTelemetryDeliveryHandoff> prepareTelemetryHandoff() async {
+    final registry = ref.read(bleConnectionRegistryProvider);
+    for (final subscription in _telemetrySubscriptions.values) {
+      await subscription.cancel();
+    }
+    _telemetrySubscriptions.clear();
+    final transferred =
+        <
+          ({String logicalDeviceId, int connectionSessionId}),
+          BleTelemetryDeliveryLease
+        >{};
+    for (final item in _telemetryLeases.entries) {
+      final result = registry.transferTelemetryDelivery(
+        scope: _telemetryScope,
+        from: item.value,
+      );
+      if (result case BleTelemetryActivated(:final lease)) {
+        transferred[item.key] = lease;
+      }
+    }
+    _telemetryLeases
+      ..clear()
+      ..addAll(transferred);
+    _telemetryHandoffPrepared = true;
+    return DeviceTelemetryDeliveryHandoff._(
+      scope: _telemetryScope,
+      leases: Map.unmodifiable(transferred),
     );
-    ref
-        .read(deviceTelemetryStoreProvider.notifier)
-        .applyPatch(
-          logicalDeviceId: connection.logicalDeviceId,
-          connectionSessionId: connection.connectionSessionId,
-          patch: patch,
+  }
+
+  void adoptTelemetryHandoff(DeviceTelemetryDeliveryHandoff handoff) {
+    if (!identical(handoff.scope, _telemetryScope)) {
+      throw ArgumentError('Telemetry handoff belongs to another runtime scope');
+    }
+    for (final item in handoff.leases.entries) {
+      _telemetryLeases[item.key] = item.value;
+      _openTelemetrySubscription(item.key, item.value);
+    }
+  }
+
+  bool _activateTelemetryDelivery(
+    ({String logicalDeviceId, int connectionSessionId}) key,
+  ) {
+    final registry = ref.read(bleConnectionRegistryProvider);
+    final activation = registry.activateTelemetryDelivery(
+      scope: _telemetryScope,
+      logicalDeviceId: key.logicalDeviceId,
+      connectionSessionId: key.connectionSessionId,
+    );
+    if (activation case BleTelemetryActivated(:final lease)) {
+      _telemetryLeases[key] = lease;
+      _openTelemetrySubscription(key, lease);
+      return true;
+    }
+    return false;
+  }
+
+  void _openTelemetrySubscription(
+    ({String logicalDeviceId, int connectionSessionId}) key,
+    BleTelemetryDeliveryLease lease,
+  ) {
+    _telemetrySubscriptions[key]?.cancel();
+    _telemetrySubscriptions[key] = ref
+        .read(bleConnectionRegistryProvider)
+        .openTelemetrySubscription(scope: _telemetryScope, lease: lease)
+        .listen(
+          (event) => _onTelemetryDelta(lease, event),
+          onError: (Object error, StackTrace stackTrace) {
+            AppLogger().error(
+              'DeviceConnectionCoordinator: telemetry subscription failed',
+              error: error,
+              stackTrace: stackTrace,
+            );
+            if (!_isCurrentTelemetryScope ||
+                !ref
+                    .read(bleConnectionRegistryProvider)
+                    .isCurrentTelemetryDeliveryLease(
+                      scope: _telemetryScope,
+                      lease: lease,
+                    )) {
+              return;
+            }
+            _openTelemetrySubscription(key, lease);
+          },
         );
   }
 
-  final Map<({String logicalDeviceId, int connectionSessionId}), int>
-  _telemetryRevisions = {};
-
-  int _nextTelemetryRevision(BleManagedConnection connection) {
+  void _onTelemetryDelta(
+    BleTelemetryDeliveryLease lease,
+    BleScopedTelemetryDelta event,
+  ) {
+    final delta = event.delta;
     final key = (
-      logicalDeviceId: connection.logicalDeviceId,
-      connectionSessionId: connection.connectionSessionId,
+      logicalDeviceId: delta.logicalDeviceId,
+      connectionSessionId: delta.connectionSessionId,
     );
-    return _telemetryRevisions.update(
-      key,
-      (value) => value + 1,
-      ifAbsent: () => 1,
+    if (!_isCurrentTelemetryScope ||
+        !identical(event.scope, _telemetryScope) ||
+        !identical(_telemetryLeases[key], lease) ||
+        !ref
+            .read(bleConnectionRegistryProvider)
+            .isCurrentTelemetryDeliveryLease(
+              scope: _telemetryScope,
+              lease: lease,
+            ) ||
+        !_acceptedSessionKeys.contains(key)) {
+      return;
+    }
+    final entry =
+        ref.read(deviceRuntimeStoreProvider).entriesByLogicalDeviceId[key
+            .logicalDeviceId];
+    final facts = entry?.profileFacts;
+    if (entry?.snapshot.connectionSessionId != key.connectionSessionId ||
+        facts == null) {
+      return;
+    }
+    final patch = const DeviceTelemetryFactMapper().mapPatch(
+      deviceInfo: delta.deviceInfoDelta,
+      profile: facts,
+      sourceRevision: delta.sourceRevision,
     );
+    if (!_isCurrentTelemetryScope ||
+        !ref
+            .read(bleConnectionRegistryProvider)
+            .isCurrentTelemetryDeliveryLease(
+              scope: _telemetryScope,
+              lease: lease,
+            )) {
+      return;
+    }
+    ref
+        .read(deviceTelemetryStoreProvider.notifier)
+        .applyPatch(
+          logicalDeviceId: key.logicalDeviceId,
+          connectionSessionId: key.connectionSessionId,
+          patch: patch,
+          scope: _telemetryScope,
+        );
+    _acknowledgeTelemetry(lease, delta.sourceRevision);
+  }
+
+  void _acknowledgeTelemetry(
+    BleTelemetryDeliveryLease lease,
+    int sourceRevision,
+  ) {
+    ref
+        .read(bleConnectionRegistryProvider)
+        .acknowledgeTelemetryDelivery(
+          scope: _telemetryScope,
+          lease: lease,
+          sourceRevision: sourceRevision,
+        );
   }
 
   DeviceConnectionAdmissionOccupancy _admissionOccupancy() {
@@ -1061,10 +1341,11 @@ class DeviceConnectionCoordinator
 
   void _scheduleTerminalExpiry() {
     _terminalExpiryTimer?.cancel();
-    final terminals = ref
-        .read(deviceRuntimeStoreProvider)
-        .lastUnavailableByLogicalDeviceId
-        .values;
+    final terminals =
+        ref
+            .read(deviceRuntimeStoreProvider)
+            .lastUnavailableByLogicalDeviceId
+            .values;
     if (terminals.isEmpty) return;
     final nextDeadline = terminals
         .map((entry) => entry.terminatedAt + DeviceRuntimeReducer.terminalTtl)
@@ -1097,14 +1378,14 @@ class DeviceConnectionCoordinator
         ),
       );
     }
-    final sorted = uniqueByPlatformId.values.toList()
-      ..sort((left, right) {
-        final rssi = right.device.rssi.compareTo(left.device.rssi);
-        if (rssi != 0) return rssi;
-        return _refsByPlatformId[left.device.id]!.candidateId.compareTo(
-          _refsByPlatformId[right.device.id]!.candidateId,
-        );
-      });
+    final sorted =
+        uniqueByPlatformId.values.toList()..sort((left, right) {
+          final rssi = right.device.rssi.compareTo(left.device.rssi);
+          if (rssi != 0) return rssi;
+          return _refsByPlatformId[left.device.id]!.candidateId.compareTo(
+            _refsByPlatformId[right.device.id]!.candidateId,
+          );
+        });
     state = state.copyWith(
       candidates: sorted,
       pendingSingleCandidate: sorted.length == 1 ? sorted.single : null,
@@ -1165,12 +1446,15 @@ class DeviceConnectionCoordinator
         _invalidateCandidateRefs();
         state = DeviceConnectionOrchestratorState(discoveryCompletion: reason);
       case ConnectCandidateNow(:final candidate):
-        final raw = state.candidates
-            .where(
-              (item) =>
-                  identical(_refsByPlatformId[item.device.id], candidate.ref),
-            )
-            .firstOrNull;
+        final raw =
+            state.candidates
+                .where(
+                  (item) => identical(
+                    _refsByPlatformId[item.device.id],
+                    candidate.ref,
+                  ),
+                )
+                .firstOrNull;
         if (raw != null) unawaited(_connectCandidate(raw));
       case RequireCandidateSelection():
         _presentCandidateSelection(state.candidates);
@@ -1203,12 +1487,13 @@ class DeviceConnectionCoordinator
     if (decision case ScheduleAutoConnect(
       candidate: final candidate,
     ) when identical(candidate.ref, candidateRef)) {
-      final rawCandidate = state.candidates
-          .where(
-            (item) =>
-                identical(_refsByPlatformId[item.device.id], candidateRef),
-          )
-          .firstOrNull;
+      final rawCandidate =
+          state.candidates
+              .where(
+                (item) =>
+                    identical(_refsByPlatformId[item.device.id], candidateRef),
+              )
+              .firstOrNull;
       if (rawCandidate != null) unawaited(_connectCandidate(rawCandidate));
       return;
     }
@@ -1276,8 +1561,8 @@ class DeviceConnectionCoordinator
       final displayName = internal.connectingDisplayName;
       return displayName == null
           ? const DeviceConnectionFailed(
-              DeviceConnectionOperationFailure.connectionFailed,
-            )
+            DeviceConnectionOperationFailure.connectionFailed,
+          )
           : DeviceConnecting(DeviceConnectionAttempt(displayName: displayName));
     }
     if (internal.awaitingCandidateSelection) {
@@ -1315,7 +1600,7 @@ class DeviceConnectionCoordinator
   }
 
   Future<void> _persistConfirmedBinding(
-    DeviceConnectionViewState device,
+    _ConfirmedDeviceConnection device,
     int capabilityVersion,
   ) async {
     try {
@@ -1326,9 +1611,10 @@ class DeviceConnectionCoordinator
               deviceId: device.platformDeviceId,
               logicalDeviceId: device.logicalDeviceId,
               platformDeviceId: device.platformDeviceId,
-              serialNumber: device.serialNumber?.trim().isNotEmpty == true
-                  ? device.serialNumber!.trim()
-                  : null,
+              serialNumber:
+                  device.serialNumber?.trim().isNotEmpty == true
+                      ? device.serialNumber!.trim()
+                      : null,
               profileId: device.profileId,
               capabilityVersion: capabilityVersion,
               deviceName: device.displayName,
@@ -1350,7 +1636,7 @@ class DeviceConnectionCoordinator
   }
 
   Future<void> _recordConfirmedConnection(
-    DeviceConnectionViewState device,
+    _ConfirmedDeviceConnection device,
     OmaoProductId product,
   ) async {
     try {
@@ -1370,9 +1656,10 @@ class DeviceConnectionCoordinator
       );
     }
 
-    final deviceSn = device.serialNumber?.trim().isNotEmpty == true
-        ? device.serialNumber!.trim()
-        : device.platformDeviceId.trim();
+    final deviceSn =
+        device.serialNumber?.trim().isNotEmpty == true
+            ? device.serialNumber!.trim()
+            : device.platformDeviceId.trim();
     if (deviceSn.isEmpty) return;
     try {
       await ref
@@ -1381,9 +1668,8 @@ class DeviceConnectionCoordinator
             deviceSn: deviceSn,
             logicalDeviceId: device.logicalDeviceId,
             platformDeviceId: device.platformDeviceId,
-            deviceModel: device.displayName.isNotEmpty
-                ? device.displayName
-                : null,
+            deviceModel:
+                device.displayName.isNotEmpty ? device.displayName : null,
           );
       ref.invalidate(hasEverConnectedDeviceProvider);
     } catch (error, stackTrace) {
@@ -1404,9 +1690,24 @@ DeviceConnectionOperationFailure _mapConnectionFailure(
   BleConnectionFailureReason.incompatibleDevice ||
   BleConnectionFailureReason.identityVerificationFailed ||
   BleConnectionFailureReason.identityResolutionFailed ||
-  BleConnectionFailureReason.ambiguousProfile =>
-    DeviceConnectionOperationFailure.identityUnconfirmed,
+  BleConnectionFailureReason
+      .ambiguousProfile => DeviceConnectionOperationFailure.identityUnconfirmed,
   BleConnectionFailureReason.profileConnectionLimitReached =>
     DeviceConnectionOperationFailure.productConnectionLimitReached,
   _ => DeviceConnectionOperationFailure.connectionFailed,
+};
+
+DeviceConnectionOperationFailure _mapAdmissionFailure(
+  _DeviceAdmissionFailure failure,
+) => switch (failure) {
+  _DeviceAdmissionFailure.unsupportedProfile =>
+    DeviceConnectionOperationFailure.unsupportedProfile,
+  _DeviceAdmissionFailure.productMismatch =>
+    DeviceConnectionOperationFailure.productMismatch,
+  _DeviceAdmissionFailure.productConnectionLimitReached =>
+    DeviceConnectionOperationFailure.productConnectionLimitReached,
+  _DeviceAdmissionFailure.inconsistentFrozenFacts ||
+  _DeviceAdmissionFailure.replacementNoLongerAllowed ||
+  _DeviceAdmissionFailure.telemetryActivationFailed =>
+    DeviceConnectionOperationFailure.connectionFailed,
 };

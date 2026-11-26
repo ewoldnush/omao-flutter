@@ -16,8 +16,10 @@ void main() {
       final patch = mapper.mapPatch(
         profile: profile,
         deviceInfo: <String, dynamic>{'batteryLevel': 0, 'remainingTime': 0},
+        sourceRevision: 7,
       );
 
+      expect(patch.sourceRevision, 7);
       expect(patch.batteryLevel, isA<DeviceTelemetryAvailable<int>>());
       expect((patch.batteryLevel! as DeviceTelemetryAvailable<int>).value, 0);
       expect(
@@ -26,10 +28,22 @@ void main() {
       );
     });
 
+    test('rejects-non-positive-source-revision', () {
+      expect(
+        () => mapper.mapPatch(
+          profile: profile,
+          deviceInfo: const <String, Object?>{},
+          sourceRevision: 0,
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('limits.accept-maximum-and-reject-outside-range', () {
       final maximum = mapper.mapPatch(
         profile: profile,
         deviceInfo: <String, dynamic>{'batteryLevel': 100, 'remainingTime': 60},
+        sourceRevision: 1,
       );
       expect(
         (maximum.batteryLevel! as DeviceTelemetryAvailable<int>).value,
@@ -43,7 +57,11 @@ void main() {
         <String, dynamic>{'batteryLevel': -1, 'remainingTime': -1},
         <String, dynamic>{'batteryLevel': 101, 'remainingTime': 61},
       ]) {
-        final patch = mapper.mapPatch(profile: profile, deviceInfo: values);
+        final patch = mapper.mapPatch(
+          profile: profile,
+          deviceInfo: values,
+          sourceRevision: 1,
+        );
         for (final field in [patch.batteryLevel, patch.remainingTimeMinutes]) {
           expect(
             field,
@@ -64,6 +82,7 @@ void main() {
           'batteryLevel': null,
           'remainingTime': null,
         },
+        sourceRevision: 1,
       );
       for (final field in [patch.batteryLevel, patch.remainingTimeMinutes]) {
         expect(
@@ -81,6 +100,7 @@ void main() {
       final patch = mapper.mapPatch(
         profile: profile,
         deviceInfo: <String, dynamic>{},
+        sourceRevision: 1,
       );
 
       expect(patch.isEmpty, isTrue);
@@ -93,6 +113,7 @@ void main() {
           'batteryLevel': '70',
           'remainingTime': 61,
         },
+        sourceRevision: 1,
       );
 
       expect(
@@ -114,6 +135,7 @@ void main() {
           'batteryLevel': 70.0,
           'remainingTime': 12.0,
         },
+        sourceRevision: 1,
       );
       expect(
         (patch.batteryLevel! as DeviceTelemetryReadFailed<int>).failure.kind,
@@ -134,6 +156,7 @@ void main() {
           'remainingTime': 12,
           'remainingTimeFailure': 'read failed',
         },
+        sourceRevision: 1,
       );
 
       final failure =
@@ -164,6 +187,7 @@ void main() {
           'remainingTime': -1,
           'remainingTimeFailure': 'read failed',
         },
+        sourceRevision: 1,
       );
 
       expect(patch.isEmpty, isTrue);
@@ -177,6 +201,7 @@ void main() {
             'remainingTimeFailure': marker,
             'unknown': 1,
           },
+          sourceRevision: 1,
         );
         expect(patch.isEmpty, isTrue);
       }

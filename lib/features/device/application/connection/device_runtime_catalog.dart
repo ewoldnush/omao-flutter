@@ -4,6 +4,7 @@ import '../../../../core/devices/models/omao_product_id.dart';
 import '../../domain/models/device_connection_state.dart';
 import 'device_connection_state_mapper.dart';
 import 'device_connection_store.dart';
+import 'device_runtime_reducer.dart';
 import 'device_runtime_store.dart';
 
 /// Lightweight, feature-safe facts for one currently connected device.
@@ -232,6 +233,18 @@ final deviceRuntimeProvider = Provider.family<DeviceRuntimeSnapshot?, String>(
       .watch(deviceConnectionRuntimeCatalogProvider)
       .deviceOf(logicalDeviceId),
 );
+
+/// The explicitly selected admitted runtime session.
+///
+/// Selection is a RuntimeCatalog fact; read-only business consumers must not
+/// recover it from the legacy Registry projection.
+final selectedDeviceRuntimeProvider = Provider<DeviceRuntimeSnapshot?>((ref) {
+  final state = ref.watch(deviceRuntimeStoreProvider);
+  final logicalDeviceId = state.currentLogicalDeviceId;
+  return logicalDeviceId == null
+      ? null
+      : state.entriesByLogicalDeviceId[logicalDeviceId]?.snapshot;
+});
 
 /// Read-only availability projection; it is intentionally not usable as an
 /// output target source.

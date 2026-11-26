@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
+import 'package:omao_app/core/bluetooth/ble_output_dispatch.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/gatt_command_queue.dart';
@@ -343,6 +344,171 @@ void main() {
       expect(transport.outputs.last.payload.sublist(0, 2), [80, 90]);
     },
   );
+
+  test(
+    'core.bluetooth.sender.dispatch-write-failure-revokes-once-and-stops-refreshes',
+    () async {
+      final transport =
+          _ProfileTransport()
+            ..onOutputWrite =
+                (_, {required isSafetyStop}) => Future<bool>.value(false);
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+      var failures = 0;
+
+      sender.updateDeviceSignal(
+        DeviceSignal(levels: const {DeviceSignalOutput.swing: 60}),
+        dispatch: BleOutputDispatch(
+          generation: 1,
+          isStillCurrent: () => true,
+          onWriteFailed: () => failures += 1,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(failures, 1);
+      expect(sender.isRunning, isFalse);
+      expect(transport.outputs, hasLength(1));
+    },
+  );
+
+  test(
+    'core.bluetooth.sender.stale-dispatch-never-reaches-transport',
+    () async {
+      final transport = _ProfileTransport();
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+      var current = true;
+
+      sender.updateDeviceSignal(
+        DeviceSignal(levels: const {DeviceSignalOutput.vibration: 60}),
+        dispatch: BleOutputDispatch(
+          generation: 2,
+          isStillCurrent: () => current,
+          onWriteFailed: () => fail('stale dispatch must not report failure'),
+        ),
+      );
+      current = false;
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(sender.isRunning, isFalse);
+      expect(transport.outputs, isEmpty);
+    },
+  );
+
+  test('core.bluetooth.sender.dispatch-write-error-revokes-once', () async {
+    final transport =
+        _ProfileTransport()
+          ..onOutputWrite =
+              (_, {required isSafetyStop}) =>
+                  Future<bool>.error(StateError('write failed'));
+    final sender = BleSignalSender.forProfile(
+      transport,
+      LegacyDualMotorBleDeviceProfile(),
+    );
+    sender.activateSessionOutput();
+    addTearDown(sender.stop);
+    var failures = 0;
+
+    sender.updateDeviceSignal(
+      DeviceSignal(levels: const {DeviceSignalOutput.swing: 60}),
+      dispatch: BleOutputDispatch(
+        generation: 3,
+        isStillCurrent: () => true,
+        onWriteFailed: () => failures += 1,
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+
+    expect(failures, 1);
+    expect(sender.isRunning, isFalse);
+    expect(transport.outputs, hasLength(1));
+  });
+
+  test(
+    'core.bluetooth.sender.started-superseded-write-still-reports-its-failure',
+    () async {
+      final firstWrite = Completer<bool>();
+      final transport = _ProfileTransport();
+      transport.onOutputWrite = (output, {required isSafetyStop}) {
+        if (transport.outputs.length == 1) return firstWrite.future;
+        return Future<bool>.value(true);
+      };
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+      var oldFailures = 0;
+      var oldDispatchCurrent = true;
+
+      sender.updateDeviceSignal(
+        DeviceSignal(levels: const {DeviceSignalOutput.swing: 30}),
+        dispatch: BleOutputDispatch(
+          generation: 4,
+          isStillCurrent: () => oldDispatchCurrent,
+          onWriteFailed: () => oldFailures += 1,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      // Replace the dispatch while its write is in flight, then fail it.
+      oldDispatchCurrent = false;
+      sender.updateDeviceSignal(
+        DeviceSignal(levels: const {DeviceSignalOutput.vibration: 80}),
+        dispatch: BleOutputDispatch(
+          generation: 5,
+          isStillCurrent: () => true,
+          onWriteFailed: () => fail('new dispatch must not fail'),
+        ),
+      );
+      firstWrite.complete(false);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(oldFailures, 1);
+    },
+  );
+
+  test('core.bluetooth.sender.dispatch-write-timeout-revokes-once', () async {
+    final write = Completer<bool>();
+    final transport =
+        _ProfileTransport()
+          ..onOutputWrite = (_, {required isSafetyStop}) => write.future;
+    final sender = BleSignalSender.forProfile(
+      transport,
+      LegacyDualMotorBleDeviceProfile(),
+      writeTimeout: const Duration(milliseconds: 20),
+    );
+    sender.activateSessionOutput();
+    addTearDown(sender.stop);
+    var failures = 0;
+
+    sender.updateDeviceSignal(
+      DeviceSignal(levels: const {DeviceSignalOutput.swing: 60}),
+      dispatch: BleOutputDispatch(
+        generation: 4,
+        isStillCurrent: () => true,
+        onWriteFailed: () => failures += 1,
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    write.complete(true);
+
+    expect(failures, 1);
+    expect(sender.isRunning, isFalse);
+    expect(transport.outputs, hasLength(1));
+  });
 
   test(
     'core.bluetooth.sender.profile-output.requires-active-session',

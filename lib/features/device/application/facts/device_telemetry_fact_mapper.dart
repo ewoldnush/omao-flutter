@@ -28,7 +28,7 @@ final class DeviceTelemetryReadFailed<T extends Object>
 
 class DeviceTelemetryPatch {
   const DeviceTelemetryPatch({
-    this.sourceRevision = 1,
+    required this.sourceRevision,
     this.batteryLevel,
     this.remainingTimeMinutes,
   });
@@ -63,20 +63,29 @@ class DeviceTelemetryFactMapper {
   const DeviceTelemetryFactMapper();
 
   DeviceTelemetryPatch mapPatch({
-    required Map<String, dynamic> deviceInfo,
+    required Map<String, Object?> deviceInfo,
     required DeviceProfileFacts profile,
-    int sourceRevision = 1,
-  }) => DeviceTelemetryPatch(
-    sourceRevision: sourceRevision,
-    batteryLevel:
-        profile.telemetrySupport.batteryLevel
-            ? _mapInteger(deviceInfo, 'batteryLevel', min: 0, max: 100)
-            : null,
-    remainingTimeMinutes: _mapRemainingTime(deviceInfo, profile),
-  );
+    required int sourceRevision,
+  }) {
+    if (sourceRevision <= 0) {
+      throw ArgumentError.value(
+        sourceRevision,
+        'sourceRevision',
+        'must be positive',
+      );
+    }
+    return DeviceTelemetryPatch(
+      sourceRevision: sourceRevision,
+      batteryLevel:
+          profile.telemetrySupport.batteryLevel
+              ? _mapInteger(deviceInfo, 'batteryLevel', min: 0, max: 100)
+              : null,
+      remainingTimeMinutes: _mapRemainingTime(deviceInfo, profile),
+    );
+  }
 
   DeviceTelemetryObservation<int>? _mapRemainingTime(
-    Map<String, dynamic> deviceInfo,
+    Map<String, Object?> deviceInfo,
     DeviceProfileFacts profile,
   ) {
     if (!profile.telemetrySupport.remainingTime) return null;
@@ -93,7 +102,7 @@ class DeviceTelemetryFactMapper {
   }
 
   DeviceTelemetryObservation<int>? _mapInteger(
-    Map<String, dynamic> deviceInfo,
+    Map<String, Object?> deviceInfo,
     String key, {
     required int min,
     required int max,

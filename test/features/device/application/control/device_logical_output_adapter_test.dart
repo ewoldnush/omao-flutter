@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
+import 'package:omao_app/core/bluetooth/ble_output_dispatch.dart';
 import 'package:omao_app/core/bluetooth/ble_output_stop_registry.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
@@ -29,9 +30,10 @@ void main() {
       final router = _RecordingRouter(
         availability: DeviceOutputAvailability.ready,
       );
-      final adapter = RouterDeviceLogicalOutputAdapterFactory(
-        router,
-      ).create(_routerTarget)!;
+      final adapter =
+          RouterDeviceLogicalOutputAdapterFactory(
+            router,
+          ).create(_routerTarget)!;
 
       final result = await adapter.submit(
         owner: DeviceOutputOwner.resonance,
@@ -61,9 +63,10 @@ void main() {
         profileId: OmaoMioBleProfileConfiguration.profileId,
       );
 
-      final adapter = RouterDeviceLogicalOutputAdapterFactory(
-        router,
-      ).create(_routerTarget)!;
+      final adapter =
+          RouterDeviceLogicalOutputAdapterFactory(
+            router,
+          ).create(_routerTarget)!;
 
       expect(adapter.supportedChannels, <WaveformChannel>{
         WaveformChannel.vibration,
@@ -92,9 +95,10 @@ void main() {
       final router = _RecordingRouter(
         availability: DeviceOutputAvailability.ready,
       );
-      final adapter = RouterDeviceLogicalOutputAdapterFactory(
-        router,
-      ).create(_routerTarget)!;
+      final adapter =
+          RouterDeviceLogicalOutputAdapterFactory(
+            router,
+          ).create(_routerTarget)!;
       const expected = <DeviceOutputOwner, SignalSource>{
         DeviceOutputOwner.preset: SignalSource.preset,
         DeviceOutputOwner.resonance: SignalSource.resonance,
@@ -121,9 +125,10 @@ void main() {
       final router = _RecordingRouter(
         availability: DeviceOutputAvailability.ready,
       );
-      final adapter = RouterDeviceLogicalOutputAdapterFactory(
-        router,
-      ).create(_routerTarget)!;
+      final adapter =
+          RouterDeviceLogicalOutputAdapterFactory(
+            router,
+          ).create(_routerTarget)!;
 
       expect(await adapter.submitIdle(), isA<DeviceOutputAdapterSubmitted>());
       expect(
@@ -145,9 +150,10 @@ void main() {
         acceptsSubmission: false,
         acceptsStop: false,
       );
-      final adapter = RouterDeviceLogicalOutputAdapterFactory(
-        router,
-      ).create(_routerTarget)!;
+      final adapter =
+          RouterDeviceLogicalOutputAdapterFactory(
+            router,
+          ).create(_routerTarget)!;
 
       expect(
         await adapter.submit(
@@ -177,9 +183,10 @@ void main() {
       final router = _RecordingRouter(
         availability: DeviceOutputAvailability.ready,
       );
-      final adapter = RouterDeviceLogicalOutputAdapterFactory(
-        router,
-      ).create(_routerTarget)!;
+      final adapter =
+          RouterDeviceLogicalOutputAdapterFactory(
+            router,
+          ).create(_routerTarget)!;
 
       final result = await adapter.submit(
         owner: DeviceOutputOwner.story,
@@ -208,9 +215,10 @@ void main() {
         throwOnSubmit: true,
         throwOnStop: true,
       );
-      final adapter = RouterDeviceLogicalOutputAdapterFactory(
-        router,
-      ).create(_routerTarget)!;
+      final adapter =
+          RouterDeviceLogicalOutputAdapterFactory(
+            router,
+          ).create(_routerTarget)!;
 
       expect(
         await adapter.submit(
@@ -241,9 +249,10 @@ void main() {
         availability: DeviceOutputAvailability.ready,
         throwOnSubmit: true,
       );
-      final adapter = RouterDeviceLogicalOutputAdapterFactory(
-        router,
-      ).create(_routerTarget)!;
+      final adapter =
+          RouterDeviceLogicalOutputAdapterFactory(
+            router,
+          ).create(_routerTarget)!;
       var failures = 0;
 
       await adapter.submit(
@@ -270,10 +279,12 @@ Future<BleOutputStopOutcome> _stop(
   DeviceOutputStopReason reason,
 ) {
   final registry = BleOutputStopRegistry();
-  final begun = registry.beginStop(
-    _routerTarget,
-    reason: BleOutputStopReason.idleRequested,
-  ) as BleOutputStopStarted;
+  final begun =
+      registry.beginStop(
+            _routerTarget,
+            reason: BleOutputStopReason.idleRequested,
+          )
+          as BleOutputStopStarted;
   adapter.stop(
     DeviceOutputStopRequest(
       reason: reason,
@@ -334,6 +345,7 @@ class _RecordingRouter extends BleDeviceOutputRouter {
     BleDeviceOutputTarget target, {
     required SignalSource source,
     required DeviceSignal signal,
+    BleOutputDispatch? dispatch,
   }) {
     if (throwOnSubmit) throw StateError('router submit failed');
     this.target = target;
