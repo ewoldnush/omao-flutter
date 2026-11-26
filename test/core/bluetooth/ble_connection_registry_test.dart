@@ -590,6 +590,50 @@ void main() {
       expect(fixture.managers.first.disconnectCalls, 1);
     });
 
+    test('disconnect-publishes-exact-user-terminal-before-removal', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final candidate = (await fixture.discover(<String, String>{
+        'device-a': 'A',
+      })).single;
+      final connected =
+          await fixture.registry.connectCandidate(
+                candidate,
+                const BleConnectionRequest(),
+              )
+              as BleConnectionSucceeded;
+      final terminals = <BleConnectionTerminated>[];
+      final subscription = fixture.registry.connectionTerminations.listen(
+        terminals.add,
+      );
+      addTearDown(subscription.cancel);
+
+      await fixture.registry.requestDisconnect(connected.logicalDeviceId!);
+      await _flush();
+
+      expect(
+        terminals,
+        contains(
+          isA<BleConnectionTerminated>()
+              .having(
+                (event) => event.logicalDeviceId,
+                'id',
+                connected.logicalDeviceId,
+              )
+              .having(
+                (event) => event.connectionSessionId,
+                'session',
+                connected.sessionId,
+              )
+              .having(
+                (event) => event.reason,
+                'reason',
+                BleConnectionTerminationReason.userDisconnected,
+              ),
+        ),
+      );
+    });
+
     test(
       'user-disconnect-publishes-disconnecting-before-entry-is-removed',
       () async {

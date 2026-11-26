@@ -29,17 +29,17 @@ void main() {
       final router = _RecordingRouter(
         availability: DeviceOutputAvailability.ready,
       );
-      final adapter =
-          RouterDeviceLogicalOutputAdapterFactory(
-            router,
-          ).create(_routerTarget)!;
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(_routerTarget)!;
 
       final result = await adapter.submit(
         owner: DeviceOutputOwner.resonance,
-        frame: DeviceSignalFrame(
-          levels: const <WaveformChannel, int>{WaveformChannel.vibration: 64},
-          durationMs: 500,
-          delayMs: 10,
+        dispatch: _dispatch(
+          DeviceSignalFrame(
+            levels: const <WaveformChannel, int>{WaveformChannel.vibration: 64},
+            durationMs: 500,
+          ),
         ),
       );
 
@@ -49,7 +49,7 @@ void main() {
       expect(router.signal!.levelOf(DeviceSignalOutput.swing), 0);
       expect(router.signal!.levelOf(DeviceSignalOutput.vibration), 64);
       expect(router.signal!.durationMs, 500);
-      expect(router.signal!.delayMs, 10);
+      expect(router.signal!.delayMs, 0);
     },
   );
 
@@ -61,10 +61,9 @@ void main() {
         profileId: OmaoMioBleProfileConfiguration.profileId,
       );
 
-      final adapter =
-          RouterDeviceLogicalOutputAdapterFactory(
-            router,
-          ).create(_routerTarget)!;
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(_routerTarget)!;
 
       expect(adapter.supportedChannels, <WaveformChannel>{
         WaveformChannel.vibration,
@@ -93,10 +92,9 @@ void main() {
       final router = _RecordingRouter(
         availability: DeviceOutputAvailability.ready,
       );
-      final adapter =
-          RouterDeviceLogicalOutputAdapterFactory(
-            router,
-          ).create(_routerTarget)!;
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(_routerTarget)!;
       const expected = <DeviceOutputOwner, SignalSource>{
         DeviceOutputOwner.preset: SignalSource.preset,
         DeviceOutputOwner.resonance: SignalSource.resonance,
@@ -106,8 +104,10 @@ void main() {
       for (final entry in expected.entries) {
         await adapter.submit(
           owner: entry.key,
-          frame: DeviceSignalFrame(
-            levels: const <WaveformChannel, int>{WaveformChannel.swing: 1},
+          dispatch: _dispatch(
+            DeviceSignalFrame(
+              levels: const <WaveformChannel, int>{WaveformChannel.swing: 1},
+            ),
           ),
         );
         expect(router.source, entry.value);
@@ -121,10 +121,9 @@ void main() {
       final router = _RecordingRouter(
         availability: DeviceOutputAvailability.ready,
       );
-      final adapter =
-          RouterDeviceLogicalOutputAdapterFactory(
-            router,
-          ).create(_routerTarget)!;
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(_routerTarget)!;
 
       expect(await adapter.submitIdle(), isA<DeviceOutputAdapterSubmitted>());
       expect(
@@ -146,16 +145,17 @@ void main() {
         acceptsSubmission: false,
         acceptsStop: false,
       );
-      final adapter =
-          RouterDeviceLogicalOutputAdapterFactory(
-            router,
-          ).create(_routerTarget)!;
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(_routerTarget)!;
 
       expect(
         await adapter.submit(
           owner: DeviceOutputOwner.story,
-          frame: DeviceSignalFrame(
-            levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+          dispatch: _dispatch(
+            DeviceSignalFrame(
+              levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+            ),
           ),
         ),
         isA<DeviceOutputAdapterTargetUnavailable>(),
@@ -172,6 +172,35 @@ void main() {
   );
 
   test(
+    'device.logical-output-adapter.skips-stale-dispatch-before-router-write',
+    () async {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+      );
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(_routerTarget)!;
+
+      final result = await adapter.submit(
+        owner: DeviceOutputOwner.story,
+        dispatch: DeviceOutputDispatch(
+          frame: DeviceSignalFrame(
+            levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+            delayMs: 0,
+          ),
+          deadline: const Duration(milliseconds: 20),
+          frameGeneration: 7,
+          isStillCurrent: () => false,
+          onOutputWriteFailed: () {},
+        ),
+      );
+
+      expect(result, isA<DeviceOutputAdapterTargetUnavailable>());
+      expect(router.target, isNull);
+    },
+  );
+
+  test(
     'device.logical-output-adapter.converts-router-exceptions-to-target-unavailable',
     () async {
       final router = _RecordingRouter(
@@ -179,19 +208,20 @@ void main() {
         throwOnSubmit: true,
         throwOnStop: true,
       );
-      final adapter =
-          RouterDeviceLogicalOutputAdapterFactory(
-            router,
-          ).create(_routerTarget)!;
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(_routerTarget)!;
 
       expect(
         await adapter.submit(
           owner: DeviceOutputOwner.preset,
-          frame: DeviceSignalFrame(
-            levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+          dispatch: _dispatch(
+            DeviceSignalFrame(
+              levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+            ),
           ),
         ),
-        isA<DeviceOutputAdapterTargetUnavailable>(),
+        isA<DeviceOutputAdapterSubmitted>(),
       );
       expect(
         await adapter.submitIdle(),
@@ -203,6 +233,36 @@ void main() {
       );
     },
   );
+
+  test(
+    'device.logical-output-adapter.reports-physical-write-failure-once',
+    () async {
+      final router = _RecordingRouter(
+        availability: DeviceOutputAvailability.ready,
+        throwOnSubmit: true,
+      );
+      final adapter = RouterDeviceLogicalOutputAdapterFactory(
+        router,
+      ).create(_routerTarget)!;
+      var failures = 0;
+
+      await adapter.submit(
+        owner: DeviceOutputOwner.preset,
+        dispatch: DeviceOutputDispatch(
+          frame: DeviceSignalFrame(
+            levels: const <WaveformChannel, int>{WaveformChannel.swing: 30},
+            delayMs: 0,
+          ),
+          deadline: null,
+          frameGeneration: 1,
+          isStillCurrent: () => true,
+          onOutputWriteFailed: () => failures += 1,
+        ),
+      );
+
+      expect(failures, 1);
+    },
+  );
 }
 
 Future<BleOutputStopOutcome> _stop(
@@ -210,7 +270,10 @@ Future<BleOutputStopOutcome> _stop(
   DeviceOutputStopReason reason,
 ) {
   final registry = BleOutputStopRegistry();
-  final begun = registry.beginStop(_routerTarget) as BleOutputStopStarted;
+  final begun = registry.beginStop(
+    _routerTarget,
+    reason: BleOutputStopReason.idleRequested,
+  ) as BleOutputStopStarted;
   adapter.stop(
     DeviceOutputStopRequest(
       reason: reason,
@@ -224,6 +287,14 @@ Future<BleOutputStopOutcome> _stop(
 const _routerTarget = BleDeviceOutputTarget(
   logicalDeviceId: 'device',
   connectionSessionId: 7,
+);
+
+DeviceOutputDispatch _dispatch(DeviceSignalFrame frame) => DeviceOutputDispatch(
+  frame: frame,
+  deadline: null,
+  frameGeneration: 1,
+  isStillCurrent: () => true,
+  onOutputWriteFailed: () {},
 );
 
 class _RecordingRouter extends BleDeviceOutputRouter {

@@ -1,11 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 import 'package:omao_app/features/device/application/control/device_current_target_resolver.dart';
 import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
 import 'package:omao_app/features/device/application/control/device_target_provider.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 
 void main() {
   test('targets use exact session value equality', () {
@@ -149,13 +152,8 @@ void main() {
   });
 
   test('device.target.resolves-explicit-session-or-typed-unavailability', () {
-    DeviceConnectionStoreState state(DeviceConnectionViewState device) =>
-        DeviceConnectionStoreState(
-          devicesByLogicalDeviceId: {device.logicalDeviceId: device},
-        );
-
     expect(
-      resolveDeviceTargetAvailability(DeviceConnectionStoreState(), 'missing'),
+      resolveDeviceTargetAvailability(null),
       isA<DeviceTargetUnavailable>().having(
         (availability) => availability.reason,
         'reason',
@@ -164,8 +162,7 @@ void main() {
     );
     expect(
       resolveDeviceTargetAvailability(
-        state(_view(profileId: 'unknown.profile')),
-        'one',
+        _runtime(product: null),
       ),
       isA<DeviceTargetUnavailable>().having(
         (availability) => availability.reason,
@@ -175,8 +172,7 @@ void main() {
     );
     expect(
       resolveDeviceTargetAvailability(
-        state(_view(state: BleConnectionState.connecting)),
-        'one',
+        _runtime(state: DeviceConnectionState.reconnecting),
       ),
       isA<DeviceTargetUnavailable>().having(
         (availability) => availability.reason,
@@ -186,8 +182,7 @@ void main() {
     );
     expect(
       resolveDeviceTargetAvailability(
-        state(_view(isOutputAvailable: false)),
-        'one',
+        _runtime(isOutputAvailable: false),
       ),
       isA<DeviceTargetUnavailable>().having(
         (availability) => availability.reason,
@@ -196,19 +191,13 @@ void main() {
       ),
     );
     expect(
-      () => resolveDeviceTargetAvailability(state(_view(sessionId: 0)), 'one'),
+      () => resolveDeviceTargetAvailability(_runtime(sessionId: 0)),
       throwsStateError,
     );
-    final first = _view(id: 'one-a');
     expect(
       resolveDeviceTargetAvailability(
-        DeviceConnectionStoreState(
-          devicesByLogicalDeviceId: {
-            first.logicalDeviceId: first,
-            'one-b': _view(id: 'one-b'),
-          },
-        ),
-        'one-a',
+        _runtime(id: 'one-a'),
+        hasProductConflict: true,
       ),
       isA<DeviceTargetUnavailable>().having(
         (availability) => availability.reason,
@@ -217,7 +206,7 @@ void main() {
       ),
     );
     expect(
-      resolveDeviceTargetAvailability(state(_view(sessionId: 7)), 'one'),
+      resolveDeviceTargetAvailability(_runtime(sessionId: 7)),
       isA<DeviceTargetAvailable>()
           .having(
             (availability) => availability.target.logicalDeviceId,
@@ -232,6 +221,21 @@ void main() {
     );
   });
 }
+
+DeviceRuntimeSnapshot _runtime({
+  String id = 'one',
+  OmaoProductId? product = OmaoProductId.omaoOne,
+  DeviceConnectionState state = DeviceConnectionState.ready,
+  bool isOutputAvailable = true,
+  int sessionId = 1,
+}) => DeviceRuntimeSnapshot(
+  logicalDeviceId: id,
+  connectionSessionId: sessionId,
+  connectionState: state,
+  displayName: id,
+  isOutputAvailable: isOutputAvailable,
+  product: product,
+);
 
 DeviceConnectionViewState _view({
   String id = 'one',

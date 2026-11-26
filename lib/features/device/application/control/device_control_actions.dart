@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'device_control_manager.dart';
 import 'device_signal_control_registry.dart';
 import 'device_signal_output_port.dart';
+import 'device_target_provider.dart';
 
 enum DeviceOutputOwner { preset, resonance, story }
 
@@ -178,11 +179,56 @@ final _deviceOutputControlStreamProvider = StreamProvider.autoDispose
 
 final deviceOutputControlStateProvider = Provider.autoDispose
     .family<DeviceOutputControlState, DeviceSignalControlTarget>((ref, target) {
-      final manager = ref.watch(deviceControlManagerProvider);
       return ref.watch(_deviceOutputControlStreamProvider(target)).value ??
-          manager.stateOf(target);
+          DeviceOutputControlState.unavailable(target);
     });
 
 final deviceControlActionsProvider = Provider<DeviceControlActions>((ref) {
-  return ref.watch(deviceControlManagerProvider);
+  final manager = ref.watch(deviceControlManagerProvider);
+  return _CatalogCheckedDeviceControlActions(
+    manager: manager,
+    currentTargetOf: (logicalDeviceId) =>
+        ref.read(deviceTargetProvider(logicalDeviceId)),
+  );
 });
+
+/// Composition boundary for the public control API.
+///
+/// A grant request may arrive after a target provider was read, so this
+/// adapter repeats the current Catalog/target check immediately before the
+/// Manager is asked to arbitrate the exact session. The Manager deliberately
+/// has no Catalog dependency and retains its own exact-slot fence as the
+/// second line of defence.
+final class _CatalogCheckedDeviceControlActions
+    implements DeviceControlActions {
+  const _CatalogCheckedDeviceControlActions({
+    required DeviceControlManager manager,
+    required DeviceTargetAvailability Function(String logicalDeviceId)
+    currentTargetOf,
+  }) : _manager = manager,
+       _currentTargetOf = currentTargetOf;
+
+  final DeviceControlManager _manager;
+  final DeviceTargetAvailability Function(String logicalDeviceId)
+  _currentTargetOf;
+
+  @override
+  Future<DeviceOutputGrantResult> acquireOutput({
+    required DeviceSignalControlTarget target,
+    required DeviceOutputOwner owner,
+  }) {
+    final current = _currentTargetOf(target.logicalDeviceId);
+    if (current is! DeviceTargetAvailable || current.target != target) {
+      return Future<DeviceOutputGrantResult>.value(
+        const DeviceOutputRejected(
+          DeviceOutputRejectionReason.targetUnavailable,
+        ),
+      );
+    }
+    return _manager.acquireOutput(target: target, owner: owner);
+  }
+
+  @override
+  Future<void> releaseOutput(DeviceOutputGrant grant) =>
+      _manager.releaseOutput(grant);
+}

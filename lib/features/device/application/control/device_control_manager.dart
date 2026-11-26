@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -117,7 +118,7 @@ class SystemDeviceOutputClock implements DeviceOutputClock {
 }
 
 /// Owns output authorization, state and safe stop for exact target sessions.
-class DeviceControlManager implements DeviceControlActions {
+class DeviceControlManager {
   DeviceControlManager({
     required DeviceLogicalOutputAdapterFactory adapterFactory,
     DeviceOutputArbitrationPolicy arbitrationPolicy =
@@ -137,21 +138,43 @@ class DeviceControlManager implements DeviceControlActions {
   final Map<String, StreamController<DeviceOutputControlState>> _states = {};
   final Map<String, StreamController<DeviceOutputDomainAvailability>> _domains =
       {};
+  final Map<String, StreamSubscription<BleOutputStopSessionStatus>>
+  _stopStatusSubscriptions = {};
   final Set<String> _invalidatedSessions = <String>{};
+  final _ControlWatchSerialExecutor _watchSerial =
+      _ControlWatchSerialExecutor();
+  final Map<String, DeviceOutputControlState> _lastPublishedStates = {};
+  final Map<String, DeviceOutputDomainAvailability> _lastPublishedDomains = {};
+  var _disposed = false;
 
   Future<void> dispose() async {
-    for (final slot in _slots.values) {
+    if (_disposed) return;
+    _disposed = true;
+    final slots = _slots.values.toList(growable: false);
+    for (final slot in slots) {
       slot.gateOpen = false;
-      slot.cancelFrame();
+      _invalidate(slot);
+      // [_stop] registers the Registry operation before its first await. Do
+      // not await it here: manager disposal must not abandon the ticket when
+      // an adapter is hung, and the Registry owns its timeout/completion.
+      unawaited(_stop(slot, DeviceOutputStopReason.sessionInvalidated));
     }
+    await Future.wait(
+      _stopStatusSubscriptions.values.map(
+        (subscription) => subscription.cancel(),
+      ),
+    );
+    _stopStatusSubscriptions.clear();
     await Future.wait(_states.values.map((controller) => controller.close()));
     await Future.wait(_domains.values.map((controller) => controller.close()));
+    _watchSerial.close();
     _states.clear();
     _domains.clear();
+    _lastPublishedStates.clear();
+    _lastPublishedDomains.clear();
     _slots.clear();
   }
 
-  @override
   Future<DeviceOutputGrantResult> acquireOutput({
     required DeviceSignalControlTarget target,
     required DeviceOutputOwner owner,
@@ -168,8 +191,16 @@ class DeviceControlManager implements DeviceControlActions {
       );
     }
     if (!slot.gateOpen) {
-      return const DeviceOutputRejected(
-        DeviceOutputRejectionReason.safetyStopFailed,
+      final stopStatus = _outputStopRegistry.statusOf(
+        BleDeviceOutputTarget(
+          logicalDeviceId: target.logicalDeviceId,
+          connectionSessionId: target.connectionSessionId,
+        ),
+      );
+      return DeviceOutputRejected(
+        stopStatus == BleOutputStopSessionStatus.pending
+            ? DeviceOutputRejectionReason.policyRejected
+            : DeviceOutputRejectionReason.safetyStopFailed,
       );
     }
     if (slot.transitioning) {
@@ -219,7 +250,6 @@ class DeviceControlManager implements DeviceControlActions {
     return DeviceOutputGranted(issued);
   }
 
-  @override
   Future<void> releaseOutput(DeviceOutputGrant grant) async {
     final slot = _slots[grant.target.key];
     if (slot == null || !slot.isActive(grant)) return;
@@ -274,27 +304,73 @@ class DeviceControlManager implements DeviceControlActions {
   Stream<DeviceOutputDomainAvailability> watchOutputDomain({
     required String logicalDeviceId,
     required int connectionSessionId,
-  }) async* {
+  }) {
     final key = '$logicalDeviceId#$connectionSessionId';
-    yield outputDomainOf(
-      logicalDeviceId: logicalDeviceId,
-      connectionSessionId: connectionSessionId,
-    );
-    yield* _domainController(key).stream;
+    return Stream<DeviceOutputDomainAvailability>.multi((controller) {
+      StreamSubscription<DeviceOutputDomainAvailability>? subscription;
+      var cancelled = false;
+      // Both registration plus the first snapshot, and all later publishes,
+      // use this same FIFO. A target change cannot land between them.
+      _watchSerial.run(() {
+        if (cancelled || _disposed) return;
+        subscription = _domainController(
+          key,
+        ).stream.listen(controller.add, onError: controller.addError);
+        controller.add(
+          outputDomainOf(
+            logicalDeviceId: logicalDeviceId,
+            connectionSessionId: connectionSessionId,
+          ),
+        );
+      });
+      controller.onCancel = () {
+        cancelled = true;
+        return subscription?.cancel();
+      };
+    });
   }
 
-  Stream<DeviceOutputControlState> watch(
-    DeviceSignalControlTarget target,
-  ) async* {
-    yield stateOf(target);
-    yield* _stateController(target).stream;
-  }
+  Stream<DeviceOutputControlState> watch(DeviceSignalControlTarget target) =>
+      Stream<DeviceOutputControlState>.multi((controller) {
+        StreamSubscription<DeviceOutputControlState>? subscription;
+        var cancelled = false;
+        _watchSerial.run(() {
+          if (cancelled || _disposed) return;
+          subscription = _stateController(
+            target,
+          ).stream.listen(controller.add, onError: controller.addError);
+          controller.add(stateOf(target));
+        });
+        controller.onCancel = () {
+          cancelled = true;
+          return subscription?.cancel();
+        };
+      });
 
   Future<DeviceOutputStopOutcome> terminateTarget(
     DeviceSignalControlTarget target,
   ) async {
     final slot = _slots[target.key];
-    if (slot == null || !slot.gateOpen) {
+    if (slot == null) {
+      return const DeviceOutputAlreadyInactive();
+    }
+    if (!slot.gateOpen) {
+      final status = _outputStopRegistry.statusOf(
+        BleDeviceOutputTarget(
+          logicalDeviceId: target.logicalDeviceId,
+          connectionSessionId: target.connectionSessionId,
+        ),
+      );
+      if (status == BleOutputStopSessionStatus.pending &&
+          slot.observesExternalStop) {
+        return _toTerminationOutcome(
+          await _stop(
+            slot,
+            DeviceOutputStopReason.disconnectRequested,
+            cancelFrame: false,
+          ),
+        );
+      }
       return const DeviceOutputAlreadyInactive();
     }
     slot.gateOpen = false;
@@ -312,11 +388,8 @@ class DeviceControlManager implements DeviceControlActions {
       DeviceOutputStopReason.disconnectRequested,
     );
     slot.transitioning = false;
-    if (stopped == BleOutputStopOutcome.stopped) {
-      return const DeviceOutputStopped();
-    }
-    if (stopped == BleOutputStopOutcome.targetUnavailable) {
-      return const DeviceOutputTargetUnavailable();
+    if (stopped != BleOutputStopOutcome.safetyStopFailed) {
+      return _toTerminationOutcome(stopped);
     }
     _publish(
       slot,
@@ -327,6 +400,17 @@ class DeviceControlManager implements DeviceControlActions {
     );
     return const DeviceOutputSafetyStopFailed();
   }
+
+  DeviceOutputStopOutcome _toTerminationOutcome(BleOutputStopOutcome outcome) =>
+      switch (outcome) {
+        BleOutputStopOutcome.stopped => const DeviceOutputStopped(),
+        BleOutputStopOutcome.alreadyInactive =>
+          const DeviceOutputAlreadyInactive(),
+        BleOutputStopOutcome.targetUnavailable =>
+          const DeviceOutputTargetUnavailable(),
+        BleOutputStopOutcome.safetyStopFailed =>
+          const DeviceOutputSafetyStopFailed(),
+      };
 
   Future<DeviceOutputStopOutcome> terminateExactSession({
     required String logicalDeviceId,
@@ -399,27 +483,74 @@ class DeviceControlManager implements DeviceControlActions {
         }
         final adapter = _adapterFactory.create(event.target);
         if (adapter == null) {
-          _stateController(
-            target,
-          ).add(DeviceOutputControlState.unavailable(target));
+          _publishUnavailable(target);
           return;
         }
+        final stopStatus = _outputStopRegistry.statusOf(event.target);
+        if (stopStatus == BleOutputStopSessionStatus.outputInvalidated) {
+          _invalidatedSessions.add(target.key);
+          _publishUnavailable(target);
+          _publishDomain(target.key);
+          return;
+        }
+        if (_slots.containsKey(target.key)) return;
         final slot = _TargetControlSlot(target, adapter);
         _slots[target.key] = slot;
-        _publish(slot, slot.state);
+        _bindStopStatus(slot, event.target);
+        slot.observesExternalStop =
+            stopStatus != BleOutputStopSessionStatus.ready;
+        _applyStopStatus(slot, stopStatus);
         _publishDomain(target.key);
       case BleOutputTargetInvalidated():
+        _outputStopRegistry.markOutputInvalidated(event.target);
         _invalidatedSessions.add(target.key);
+        await _stopStatusSubscriptions.remove(target.key)?.cancel();
         final slot = _slots.remove(target.key);
         if (slot != null) {
           slot.gateOpen = false;
           _invalidate(slot);
           await _stop(slot, DeviceOutputStopReason.sessionInvalidated);
         }
-        _stateController(
-          target,
-        ).add(DeviceOutputControlState.unavailable(target));
+        _publishUnavailable(target, revision: slot?.revision);
         _publishDomain(target.key);
+    }
+  }
+
+  void _bindStopStatus(_TargetControlSlot slot, BleDeviceOutputTarget target) {
+    _stopStatusSubscriptions.remove(slot.target.key)?.cancel();
+    _stopStatusSubscriptions[slot.target.key] = _outputStopRegistry
+        .watchStatus(target)
+        .listen((status) {
+          if (!identical(_slots[slot.target.key], slot)) return;
+          if (!slot.observesExternalStop) return;
+          _applyStopStatus(slot, status);
+        });
+  }
+
+  void _applyStopStatus(
+    _TargetControlSlot slot,
+    BleOutputStopSessionStatus status,
+  ) {
+    switch (status) {
+      case BleOutputStopSessionStatus.ready:
+        if (slot.stopStatusBlocked) {
+          slot.stopStatusBlocked = false;
+          slot.transitioning = false;
+          slot.gateOpen = true;
+          _publish(slot, DeviceOutputControlState.idle(slot.target));
+        } else if (slot.revision == 0) {
+          _publish(slot, slot.state);
+        }
+      case BleOutputStopSessionStatus.pending:
+        slot.stopStatusBlocked = true;
+        slot.transitioning = true;
+        slot.gateOpen = false;
+        _publish(slot, DeviceOutputControlState.transitioning(slot.target));
+      case BleOutputStopSessionStatus.safetyStopFailed:
+        slot.stopStatusBlocked = true;
+        _markSafetyStopFailed(slot);
+      case BleOutputStopSessionStatus.outputInvalidated:
+        _markTargetUnavailable(slot);
     }
   }
 
@@ -503,6 +634,7 @@ class DeviceControlManager implements DeviceControlActions {
     final task = _ScheduledFrame(
       grant: grant,
       frame: DeviceSignalFrame(levels: frame.levels),
+      generation: ++slot.nextFrameGeneration,
     );
     slot.frame = task;
 
@@ -514,10 +646,9 @@ class DeviceControlManager implements DeviceControlActions {
 
     final acceptedAt = _clock.now;
     final delay = Duration(milliseconds: frame.delayMs ?? 0);
-    final duration =
-        frame.durationMs == null
-            ? null
-            : Duration(milliseconds: frame.durationMs!);
+    final duration = frame.durationMs == null
+        ? null
+        : Duration(milliseconds: frame.durationMs!);
     task.startAt = acceptedAt + delay;
     task.endAt = duration == null ? null : task.startAt! + duration;
     if (duration != null) {
@@ -547,14 +678,36 @@ class DeviceControlManager implements DeviceControlActions {
       slot.frame = null;
       return const DeviceOutputAdapterSubmitted();
     }
+    final remaining = task.endAt == null ? null : task.endAt! - _clock.now;
+    if (remaining != null && remaining <= Duration.zero) {
+      slot.frame = null;
+      return const DeviceOutputAdapterSubmitted();
+    }
     final result = await slot.adapter.submit(
-      frame: task.frame,
+      dispatch: DeviceOutputDispatch(
+        frame: DeviceSignalFrame(
+          levels: task.frame.levels,
+          durationMs: remaining?.inMilliseconds,
+          // The Manager already waited for startAt. Protocol delay is always
+          // zero so a queued Router write cannot restart the logical window.
+          delayMs: 0,
+        ),
+        deadline: task.endAt,
+        frameGeneration: task.generation,
+        isStillCurrent: () =>
+            identical(slot.frame, task) &&
+            slot.isActive(task.grant) &&
+            task.generation == slot.nextFrameGeneration,
+        onOutputWriteFailed: () => _handleOutputWriteFailed(slot, task),
+      ),
       owner: task.grant.owner,
     );
     if (result is DeviceOutputAdapterSubmitted) {
       task.started = true;
+    } else if (result is DeviceOutputAdapterTargetUnavailable) {
+      _markTargetUnavailable(slot);
     } else {
-      _revokeForOutputFailure(slot);
+      _markSafetyStopFailed(slot);
     }
     return result;
   });
@@ -598,7 +751,10 @@ class DeviceControlManager implements DeviceControlActions {
       logicalDeviceId: slot.target.logicalDeviceId,
       connectionSessionId: slot.target.connectionSessionId,
     );
-    final begun = _outputStopRegistry.beginStop(target);
+    final begun = _outputStopRegistry.beginStop(
+      target,
+      reason: _toBleStopReason(reason),
+    );
     try {
       if (cancelFrame) slot.cancelFrame();
       if (begun case BleOutputStopStarted(:final ticket, :final operation)) {
@@ -608,9 +764,8 @@ class DeviceControlManager implements DeviceControlActions {
               DeviceOutputStopRequest(
                 reason: reason,
                 ticket: ticket,
-                reportCompletion:
-                    (result) =>
-                        _outputStopRegistry.completeStop(ticket, result),
+                reportCompletion: (result) =>
+                    _outputStopRegistry.completeStop(ticket, result),
               ),
             );
           } catch (_) {
@@ -634,6 +789,22 @@ class DeviceControlManager implements DeviceControlActions {
     }
   }
 
+  BleOutputStopReason _toBleStopReason(
+    DeviceOutputStopReason reason,
+  ) => switch (reason) {
+    DeviceOutputStopReason.idleRequested => BleOutputStopReason.idleRequested,
+    DeviceOutputStopReason.released => BleOutputStopReason.released,
+    DeviceOutputStopReason.ownerPreempted => BleOutputStopReason.ownerPreempted,
+    DeviceOutputStopReason.disconnectRequested =>
+      BleOutputStopReason.disconnectRequested,
+    DeviceOutputStopReason.sessionInvalidated =>
+      BleOutputStopReason.sessionInvalidated,
+    DeviceOutputStopReason.productConflict =>
+      BleOutputStopReason.productConflict,
+    DeviceOutputStopReason.outputWriteFailed =>
+      BleOutputStopReason.outputWriteFailed,
+  };
+
   void _invalidate(_TargetControlSlot slot) {
     slot.cancelFrame();
     slot.grant = null;
@@ -653,14 +824,35 @@ class DeviceControlManager implements DeviceControlActions {
     );
   }
 
+  void _handleOutputWriteFailed(_TargetControlSlot slot, _ScheduledFrame task) {
+    if (!identical(slot.frame, task) || slot.writeFailureHandled) return;
+    slot.writeFailureHandled = true;
+    _revokeForOutputFailure(slot);
+    unawaited(_completeOutputWriteFailure(slot));
+  }
+
+  Future<void> _completeOutputWriteFailure(_TargetControlSlot slot) async {
+    final outcome = await _stop(slot, DeviceOutputStopReason.outputWriteFailed);
+    if (outcome == BleOutputStopOutcome.stopped ||
+        outcome == BleOutputStopOutcome.alreadyInactive) {
+      if (_slots[slot.target.key] != slot) return;
+      slot.transitioning = false;
+      slot.gateOpen = true;
+      slot.writeFailureHandled = false;
+      _publish(slot, DeviceOutputControlState.idle(slot.target));
+    } else if (outcome == BleOutputStopOutcome.targetUnavailable) {
+      _markTargetUnavailable(slot);
+    } else {
+      _markSafetyStopFailed(slot);
+    }
+  }
+
   void _markTargetUnavailable(_TargetControlSlot slot) {
     slot.gateOpen = false;
     slot.transitioning = false;
     _invalidate(slot);
     _slots.remove(slot.target.key);
-    _stateController(
-      slot.target,
-    ).add(DeviceOutputControlState.unavailable(slot.target));
+    _publishUnavailable(slot.target, revision: slot.revision);
     _publishDomain(slot.target.key);
   }
 
@@ -678,10 +870,20 @@ class DeviceControlManager implements DeviceControlActions {
   }
 
   void _publish(_TargetControlSlot slot, DeviceOutputControlState state) {
-    slot.revision += 1;
-    slot.state = state.withRevision(slot.revision);
-    _stateController(slot.target).add(slot.state);
-    _publishDomain(slot.target.key);
+    if (_disposed) return;
+    _watchSerial.run(() {
+      if (_disposed) return;
+      final previous = _lastPublishedStates[slot.target.key];
+      if (previous != null && _sameControlState(previous, state)) return;
+      slot.revision += 1;
+      slot.state = state.withRevision(slot.revision);
+      _lastPublishedStates[slot.target.key] = slot.state;
+      // Queue the domain projection before notifying state listeners. A
+      // listener that subscribes reentrantly therefore sees the same state
+      // as its first domain snapshot, never a stale intermediate one.
+      _publishDomain(slot.target.key);
+      _stateController(slot.target).add(slot.state);
+    });
   }
 
   StreamController<DeviceOutputControlState> _stateController(
@@ -699,17 +901,60 @@ class DeviceControlManager implements DeviceControlActions {
   );
 
   void _publishDomain(String key) {
-    final parts = key.lastIndexOf('#');
-    if (parts < 1) return;
-    final sessionId = int.tryParse(key.substring(parts + 1));
-    if (sessionId == null) return;
-    _domainController(key).add(
-      outputDomainOf(
+    if (_disposed) return;
+    _watchSerial.run(() {
+      if (_disposed) return;
+      final parts = key.lastIndexOf('#');
+      if (parts < 1) return;
+      final sessionId = int.tryParse(key.substring(parts + 1));
+      if (sessionId == null) return;
+      final availability = outputDomainOf(
         logicalDeviceId: key.substring(0, parts),
         connectionSessionId: sessionId,
-      ),
-    );
+      );
+      final previous = _lastPublishedDomains[key];
+      if (_sameDomainAvailability(previous, availability)) return;
+      _lastPublishedDomains[key] = availability;
+      _domainController(key).add(availability);
+    });
   }
+
+  void _publishUnavailable(DeviceSignalControlTarget target, {int? revision}) {
+    if (_disposed) return;
+    final state = DeviceOutputControlState.unavailable(
+      target,
+      revision: revision == null ? 0 : revision + 1,
+    );
+    _watchSerial.run(() {
+      final previous = _lastPublishedStates[target.key];
+      if (previous != null && _sameControlState(previous, state)) return;
+      _lastPublishedStates[target.key] = state;
+      _stateController(target).add(state);
+    });
+  }
+
+  bool _sameControlState(
+    DeviceOutputControlState left,
+    DeviceOutputControlState right,
+  ) =>
+      left.target == right.target &&
+      left.status == right.status &&
+      left.activeOwner == right.activeOwner &&
+      identical(left.activeGrantId, right.activeGrantId) &&
+      left.revocationReason == right.revocationReason;
+
+  bool _sameDomainAvailability(
+    DeviceOutputDomainAvailability? left,
+    DeviceOutputDomainAvailability right,
+  ) => switch ((left, right)) {
+    (DeviceOutputDomainReady(), DeviceOutputDomainReady()) => true,
+    (
+      DeviceOutputDomainUnavailable(reason: final leftReason),
+      DeviceOutputDomainUnavailable(reason: final rightReason),
+    ) =>
+      leftReason == rightReason,
+    _ => false,
+  };
 
   static DeviceSignalControlTarget _toDeviceTarget(
     BleDeviceOutputTarget target,
@@ -717,6 +962,34 @@ class DeviceControlManager implements DeviceControlActions {
     logicalDeviceId: target.logicalDeviceId,
     connectionSessionId: target.connectionSessionId,
   );
+}
+
+/// A tiny FIFO used solely for observer boundaries. State itself remains
+/// synchronous, but an observer's registration, initial snapshot and every
+/// subsequent notification are ordered on one queue.
+class _ControlWatchSerialExecutor {
+  final Queue<void Function()> _pending = Queue<void Function()>();
+  var _running = false;
+  var _closed = false;
+
+  void run(void Function() action) {
+    if (_closed) return;
+    _pending.add(action);
+    if (_running) return;
+    _running = true;
+    try {
+      while (_pending.isNotEmpty) {
+        _pending.removeFirst()();
+      }
+    } finally {
+      _running = false;
+    }
+  }
+
+  void close() {
+    _closed = true;
+    _pending.clear();
+  }
 }
 
 class _ManagerOutput implements DeviceSignalOutput {
@@ -764,6 +1037,10 @@ class _TargetControlSlot {
   var transitioning = false;
   var productConflict = false;
   var conflictStopSucceeded = false;
+  var stopStatusBlocked = false;
+  var observesExternalStop = false;
+  var nextFrameGeneration = 0;
+  var writeFailureHandled = false;
   var revision = 0;
   DeviceOutputControlState state;
 
@@ -782,10 +1059,15 @@ class _TargetControlSlot {
 }
 
 class _ScheduledFrame {
-  _ScheduledFrame({required this.grant, required this.frame});
+  _ScheduledFrame({
+    required this.grant,
+    required this.frame,
+    required this.generation,
+  });
 
   final DeviceOutputGrant grant;
   final DeviceSignalFrame frame;
+  final int generation;
   Timer? startTimer;
   Timer? endTimer;
   Duration? startAt;
@@ -824,6 +1106,9 @@ final deviceControlManagerProvider = Provider<DeviceControlManager>((ref) {
     adapterFactory: RouterDeviceLogicalOutputAdapterFactory(
       ref.watch(bleDeviceOutputRouterProvider),
     ),
+    outputStopRegistry: ref
+        .watch(bleConnectionRegistryProvider)
+        .outputStopRegistry,
   );
   final registry = ref.watch(bleConnectionRegistryProvider);
   final subscription = registry.outputTargetLifecycle.listen((event) {

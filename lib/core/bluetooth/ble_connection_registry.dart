@@ -4,6 +4,7 @@ import '../logging/app_logger.dart';
 import 'ble_connection_manager.dart';
 import 'ble_device_discovery_service.dart';
 import 'ble_device_output_router.dart';
+import 'ble_output_stop_registry.dart';
 import 'ble_device_profile.dart';
 import 'ble_device_session.dart';
 import 'ble_platform_device_identity.dart';
@@ -194,6 +195,30 @@ final class BleOutputTargetInvalidated extends BleOutputTargetLifecycleEvent {
   final BleOutputTargetInvalidationReason reason;
 }
 
+/// Exact-session terminal fact emitted before Registry removes that session
+/// from [watchConnections]. Device maps this Core reason to its business
+/// availability reason without inferring it from a missing snapshot.
+enum BleConnectionTerminationReason {
+  userDisconnected,
+  recoveryExhausted,
+  adapterUnavailable,
+  transportFailed,
+  linkLost,
+  unknown,
+}
+
+final class BleConnectionTerminated {
+  const BleConnectionTerminated({
+    required this.logicalDeviceId,
+    required this.connectionSessionId,
+    required this.reason,
+  });
+
+  final String logicalDeviceId;
+  final int connectionSessionId;
+  final BleConnectionTerminationReason reason;
+}
+
 /// Context required to record a Registry-owned connection without reaching
 /// into a per-device Manager. Identity and telemetry remain on the enclosing
 /// [BleManagedConnection].
@@ -304,6 +329,7 @@ class BleConnectionRegistry {
     required BleRegistryManagerFactory managerFactory,
     required BleLogicalDeviceIdentityResolver identityResolver,
     BleDeviceOutputRouter? outputRouter,
+    BleOutputStopRegistry? outputStopRegistry,
     BleProfileConnectionPolicy? profileConnectionPolicy,
     String? Function(String profileId)? connectionGroupForProfile,
     BleDiscoveryDeadlineTimer? discoveryDeadlineTimer,
@@ -311,6 +337,7 @@ class BleConnectionRegistry {
        _managerFactory = managerFactory,
        _identityResolver = identityResolver,
        _outputRouter = outputRouter ?? BleDeviceOutputRouter(),
+       _outputStopRegistry = outputStopRegistry ?? BleOutputStopRegistry(),
        _ownsOutputRouter = outputRouter == null,
        _connectionGroupForProfile = connectionGroupForProfile,
        _discoveryDeadlineTimer = discoveryDeadlineTimer ?? Timer.new,
@@ -321,6 +348,7 @@ class BleConnectionRegistry {
   final BleRegistryManagerFactory _managerFactory;
   final BleLogicalDeviceIdentityResolver _identityResolver;
   final BleDeviceOutputRouter _outputRouter;
+  final BleOutputStopRegistry _outputStopRegistry;
   final bool _ownsOutputRouter;
   final BleProfileConnectionPolicy _profileConnectionPolicy;
   final String? Function(String profileId)? _connectionGroupForProfile;
@@ -342,6 +370,8 @@ class BleConnectionRegistry {
   StreamController<BleDiscoveryEvent>? _discoveryController;
   final _outputTargetLifecycleController =
       StreamController<BleOutputTargetLifecycleEvent>.broadcast();
+  final _terminationController =
+      StreamController<BleConnectionTerminated>.broadcast();
 
   StreamSubscription<List<BleDiscoveredDevice>>? _discoverySub;
   BleScanRequest? _activeScanRequest;
@@ -778,6 +808,15 @@ class BleConnectionRegistry {
   Stream<BleOutputTargetLifecycleEvent> get outputTargetLifecycle =>
       _outputTargetLifecycleController.stream;
 
+  /// Ordered exact-session termination facts. A terminal event is always
+  /// published before the matching connection disappears from the snapshot.
+  Stream<BleConnectionTerminated> get connectionTerminations =>
+      _terminationController.stream;
+
+  /// Safety-stop records belong to the physical Registry session, rather
+  /// than to a rebuildable Device control manager.
+  BleOutputStopRegistry get outputStopRegistry => _outputStopRegistry;
+
   /// Exact targets that are currently ready in the Router.
   ///
   /// This is intentionally a snapshot rather than a replaying event stream.
@@ -814,6 +853,10 @@ class BleConnectionRegistry {
     // jump from ready to absent and left connection UIs without a reliable
     // `disconnecting` state.
     entry.state = BleConnectionState.disconnecting;
+    entry.requestedTerminationReason =
+        reason == BleDisconnectReason.userDisconnect
+        ? BleConnectionTerminationReason.userDisconnected
+        : BleConnectionTerminationReason.unknown;
     await _invalidateEntryOutput(
       entry,
       reason: BleOutputTargetInvalidationReason.terminated,
@@ -821,7 +864,14 @@ class BleConnectionRegistry {
     _publishConnections();
     await entry.manager.requestDisconnect(reason: reason);
     if (identical(_entries[logicalDeviceId], entry)) {
+      _publishTermination(entry, entry.requestedTerminationReason!);
       _entries.remove(logicalDeviceId);
+      _outputStopRegistry.finalizeTerminatedSession(
+        BleDeviceOutputTarget(
+          logicalDeviceId: logicalDeviceId,
+          connectionSessionId: entry.manager.connectionSessionId,
+        ),
+      );
       _releaseProfileSlot(entry.profileId, logicalDeviceId);
       await entry.subscription?.cancel();
       await entry.telemetrySubscription?.cancel();
@@ -853,6 +903,7 @@ class BleConnectionRegistry {
     if (_ownsOutputRouter) await _outputRouter.dispose();
     await _connectionsController.close();
     await _outputTargetLifecycleController.close();
+    await _terminationController.close();
   }
 
   Future<void> _handleManagerState(
@@ -915,7 +966,14 @@ class BleConnectionRegistry {
             : _ProfileSlotState.released,
       );
       if (!entry.manager.hasConnectionIntent) {
+        _publishTermination(entry, _terminationReasonFor(entry, state));
         _entries.remove(entry.logicalDeviceId);
+        _outputStopRegistry.finalizeTerminatedSession(
+          BleDeviceOutputTarget(
+            logicalDeviceId: entry.logicalDeviceId,
+            connectionSessionId: entry.manager.connectionSessionId,
+          ),
+        );
         _releaseProfileSlot(entry.profileId, entry.logicalDeviceId);
         await entry.subscription?.cancel();
         await entry.telemetrySubscription?.cancel();
@@ -933,6 +991,7 @@ class BleConnectionRegistry {
     final target = entry.target;
     entry.target = null;
     if (target == null) return;
+    _outputStopRegistry.markOutputInvalidated(target);
     await _outputRouter.invalidate(target);
     _publishOutputTargetLifecycle(BleOutputTargetInvalidated(target, reason));
   }
@@ -940,6 +999,42 @@ class BleConnectionRegistry {
   void _publishOutputTargetLifecycle(BleOutputTargetLifecycleEvent event) {
     if (!_outputTargetLifecycleController.isClosed) {
       _outputTargetLifecycleController.add(event);
+    }
+  }
+
+  BleConnectionTerminationReason _terminationReasonFor(
+    _ManagedEntry entry,
+    BleConnectionState state,
+  ) {
+    final requested = entry.requestedTerminationReason;
+    if (requested != null) return requested;
+    if (state == BleConnectionState.degraded) {
+      return entry.lastFailureReason ==
+              BleConnectionFailureReason.routerRegistrationFailed
+          ? BleConnectionTerminationReason.adapterUnavailable
+          : BleConnectionTerminationReason.transportFailed;
+    }
+    if (state == BleConnectionState.disconnected &&
+        entry.request.reconnectPolicy == BleReconnectPolicy.none) {
+      return BleConnectionTerminationReason.linkLost;
+    }
+    return BleConnectionTerminationReason.recoveryExhausted;
+  }
+
+  void _publishTermination(
+    _ManagedEntry entry,
+    BleConnectionTerminationReason reason,
+  ) {
+    if (entry.terminalPublished) return;
+    entry.terminalPublished = true;
+    if (!_terminationController.isClosed) {
+      _terminationController.add(
+        BleConnectionTerminated(
+          logicalDeviceId: entry.logicalDeviceId,
+          connectionSessionId: entry.manager.connectionSessionId,
+          reason: reason,
+        ),
+      );
     }
   }
 
@@ -1345,6 +1440,8 @@ class _ManagedEntry {
   BleDeviceOutputTarget? target;
   BleConnectionState state;
   BleConnectionFailureReason? lastFailureReason;
+  BleConnectionTerminationReason? requestedTerminationReason;
+  bool terminalPublished = false;
   StreamSubscription<BleConnectionState>? subscription;
   StreamSubscription<Map<String, dynamic>>? telemetrySubscription;
   Map<String, dynamic> deviceInfo;

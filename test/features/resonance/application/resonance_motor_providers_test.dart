@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/resonance/application/models/resonance_motor.dart';
 import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
@@ -174,4 +175,15 @@ class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {
       devices
           .where((device) => device.logicalDeviceId == logicalDeviceId)
           .firstOrNull;
+
+  @override
+  DeviceConnectionAvailability availabilityOf(String logicalDeviceId) {
+    final runtime = deviceOf(logicalDeviceId);
+    return runtime == null
+        ? const DeviceConnectionUnavailable(
+            reason: DeviceConnectionUnavailableReason.unknown,
+            connectionSessionId: null,
+          )
+        : DeviceConnectionAvailable(runtime);
+  }
 }

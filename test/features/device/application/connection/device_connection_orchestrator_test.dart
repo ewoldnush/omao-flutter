@@ -33,6 +33,45 @@ import 'package:omao_app/features/device/domain/repositories/device_product_hist
 
 void main() {
   test(
+    'device.connection-admission.reservation.releases-only-exact-session',
+    () {
+      final ledger = DeviceAdmissionReservationLedger()
+        ..reserve(
+          logicalDeviceId: 'one',
+          connectionSessionId: 4,
+          product: OmaoProductId.omaoOne,
+        )
+        ..reserve(
+          logicalDeviceId: 'one',
+          connectionSessionId: 5,
+          product: OmaoProductId.omaoOne,
+        )
+        ..reserve(
+          logicalDeviceId: 'mio',
+          connectionSessionId: 2,
+          product: OmaoProductId.omaoMio,
+        );
+
+      ledger.release(logicalDeviceId: 'one', connectionSessionId: 4);
+
+      expect(
+        ledger.pendingLogicalDeviceIdsByProduct,
+        <OmaoProductId, Set<String>>{
+          OmaoProductId.omaoOne: <String>{'one'},
+          OmaoProductId.omaoMio: <String>{'mio'},
+        },
+      );
+      ledger.release(logicalDeviceId: 'one', connectionSessionId: 5);
+      expect(
+        ledger.pendingLogicalDeviceIdsByProduct,
+        <OmaoProductId, Set<String>>{
+          OmaoProductId.omaoMio: <String>{'mio'},
+        },
+      );
+    },
+  );
+
+  test(
     'device.connection-orchestration.anonymous-session.ignores-discovery',
     () async {
       final container = ProviderContainer();
@@ -753,6 +792,87 @@ void main() {
   );
 
   test(
+    'device.connection-coordinator.maps-registry-terminal-reason-exactly',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      registry.emitTermination(
+        const BleConnectionTerminated(
+          logicalDeviceId: 'device',
+          connectionSessionId: 1,
+          reason: BleConnectionTerminationReason.transportFailed,
+        ),
+      );
+      await _flush();
+
+      expect(container.read(deviceRuntimeProvider('device')), isNull);
+      expect(
+        container
+            .read(deviceRuntimeStoreProvider)
+            .lastUnavailableByLogicalDeviceId['device']
+            ?.reason,
+        DeviceConnectionUnavailableReason.transportFailed,
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.connection-stream-error-safely-terminates-accepted-session',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      registry.emitConnectionsError(StateError('contract violation'));
+      await _flush();
+
+      expect(container.read(deviceRuntimeProvider('device')), isNull);
+      expect(
+        container
+            .read(deviceRuntimeStoreProvider)
+            .lastUnavailableByLogicalDeviceId['device']
+            ?.reason,
+        DeviceConnectionUnavailableReason.unknown,
+      );
+      expect(registry.expectedConnectionSessionIds, contains(1));
+    },
+  );
+
+  test(
     'device.connection-coordinator.confirmed-conflict-fences-output-and-disconnects-exact-session',
     () async {
       final discovery = _RecordingDiscovery();
@@ -1277,6 +1397,8 @@ class _StreamingConfirmedRegistry extends BleConnectionRegistry {
 
   final StreamController<List<BleManagedConnection>> _connections =
       StreamController<List<BleManagedConnection>>.broadcast();
+  final StreamController<BleConnectionTerminated> _terminations =
+      StreamController<BleConnectionTerminated>.broadcast();
   final List<int?> expectedConnectionSessionIds = <int?>[];
   BleManagedConnection connection;
 
@@ -1285,6 +1407,10 @@ class _StreamingConfirmedRegistry extends BleConnectionRegistry {
     yield <BleManagedConnection>[connection];
     yield* _connections.stream;
   }
+
+  @override
+  Stream<BleConnectionTerminated> get connectionTerminations =>
+      _terminations.stream;
 
   @override
   Future<BleConnectionResult> connectCandidate(
@@ -1315,9 +1441,15 @@ class _StreamingConfirmedRegistry extends BleConnectionRegistry {
   void emitConnections(List<BleManagedConnection> connections) =>
       _connections.add(connections);
 
+  void emitConnectionsError(Object error) => _connections.addError(error);
+
+  void emitTermination(BleConnectionTerminated terminal) =>
+      _terminations.add(terminal);
+
   @override
   Future<void> dispose() async {
     await _connections.close();
+    await _terminations.close();
     await super.dispose();
   }
 }
@@ -1332,8 +1464,9 @@ class _TelemetryConflictFactCatalog extends DeviceProfileFactCatalog {
     if (profileId != conflictingProfileId) {
       return super.resolveConfirmed(profileId);
     }
-    final baseline =
-        super.resolveConfirmed(OmaoOneBleProfileConfiguration.profileId)!;
+    final baseline = super.resolveConfirmed(
+      OmaoOneBleProfileConfiguration.profileId,
+    )!;
     return DeviceProfileFacts(
       profileId: conflictingProfileId,
       product: baseline.product,

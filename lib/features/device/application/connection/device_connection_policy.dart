@@ -16,20 +16,43 @@ class DeviceConnectionPolicy {
   final Duration autoConnectDelay;
   final Map<OmaoProductId, int> maxActiveConnectionsByProduct;
 
-  DeviceDiscoveryDecision evaluateDiscovery(DeviceDiscoveryPolicyInput input) =>
-      switch ((input.scanEnded, input.candidates.length)) {
-        (true, 0) => const CompleteDiscovery(
-          DeviceDiscoveryCompletionReason.noCandidates,
-        ),
-        (true, 1) => ConnectCandidateNow(input.candidates.single),
-        (true, _) => RequireCandidateSelection(input.candidates),
-        (false, 0) => KeepDiscovering(input.candidates),
-        (false, 1) => ScheduleAutoConnect(
-          candidate: input.candidates.single,
-          delay: autoConnectDelay,
-        ),
-        (false, _) => RequireCandidateSelection(input.candidates),
-      };
+  DeviceDiscoveryDecision evaluateDiscovery(DeviceDiscoveryPolicyInput input) {
+    final candidates = _normalizeCandidates(input.candidates);
+    return switch ((input.scanEnded, candidates.length)) {
+      (true, 0) => const CompleteDiscovery(
+        DeviceDiscoveryCompletionReason.noCandidates,
+      ),
+      (true, 1) => ConnectCandidateNow(candidates.single),
+      (true, _) => RequireCandidateSelection(candidates),
+      (false, 0) => KeepDiscovering(candidates),
+      (false, 1) => ScheduleAutoConnect(
+        candidate: candidates.single,
+        delay: autoConnectDelay,
+      ),
+      (false, _) => RequireCandidateSelection(candidates),
+    };
+  }
+
+  List<DeviceDiscoveryCandidate> _normalizeCandidates(
+    List<DeviceDiscoveryCandidate> candidates,
+  ) {
+    final unique = <String, DeviceDiscoveryCandidate>{
+      for (final candidate in candidates) candidate.ref.candidateId: candidate,
+    };
+    final normalized = unique.values.toList()
+      ..sort((left, right) {
+        final leftRssi = left.rssi;
+        final rightRssi = right.rssi;
+        if (leftRssi == null && rightRssi != null) return 1;
+        if (leftRssi != null && rightRssi == null) return -1;
+        if (leftRssi != null && rightRssi != null) {
+          final order = rightRssi.compareTo(leftRssi);
+          if (order != 0) return order;
+        }
+        return left.ref.candidateId.compareTo(right.ref.candidateId);
+      });
+    return List<DeviceDiscoveryCandidate>.unmodifiable(normalized);
+  }
 
   DeviceConnectionAdmissionDecision evaluateAdmission(
     DeviceConnectionAdmissionInput input,
@@ -53,10 +76,10 @@ class DeviceConnectionPolicy {
     final configuredMaximum = maxActiveConnectionsByProduct[product];
     final maximum =
         configuredMaximum != null &&
-                configuredMaximum >= 1 &&
-                configuredMaximum <= 10
-            ? configuredMaximum
-            : 1;
+            configuredMaximum >= 1 &&
+            configuredMaximum <= 10
+        ? configuredMaximum
+        : 1;
     final active = <String>{
       ...?input.occupancy.committedLogicalDeviceIdsByProduct[product],
       ...?input.occupancy.pendingLogicalDeviceIdsByProduct[product],

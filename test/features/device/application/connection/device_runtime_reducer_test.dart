@@ -35,7 +35,7 @@ void main() {
     },
   );
 
-  test('device.runtime.confirmed.same-session-freezes-profile-facts', () {
+  test('device.runtime.confirmed.same-session-never-refreshes-facts', () {
     final current = reduce(DeviceRuntimeState.empty(), _confirmed(5));
     final duplicate = reduce(
       current,
@@ -54,8 +54,12 @@ void main() {
 
     expect(duplicate, same(current));
     expect(differentSupport, same(current));
-    expect(duplicate.devicesByLogicalDeviceId['one']!.displayName, 'One');
-    expect(duplicate.admissionProductIntentOf('one'), isNull);
+    expect(current.devicesByLogicalDeviceId['one']!.displayName, 'One');
+    expect(current.admissionProductIntentOf('one'), isNull);
+    expect(
+      current.entriesByLogicalDeviceId['one']!.telemetrySupport,
+      same(_support),
+    );
   });
 
   test('device.runtime.confirmed.replaces-newer-session', () {
@@ -85,10 +89,17 @@ void main() {
   });
 
   test('device.runtime.disconnected.ignores-stale-session', () {
-    final replacement = reduce(
+    final reconnecting = reduce(
       reduce(DeviceRuntimeState.empty(), _confirmed(4)),
-      _confirmed(5),
+      const RuntimeConnectionStateUpdated(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        connectionState: DeviceConnectionState.reconnecting,
+        displayName: 'One',
+        isOutputAvailable: false,
+      ),
     );
+    final replacement = reduce(reconnecting, _confirmed(5));
     final result = reduce(
       replacement,
       const RuntimeConnectionDisconnected(
@@ -99,6 +110,23 @@ void main() {
 
     expect(result, same(replacement));
     expect(result.devicesByLogicalDeviceId['one']!.connectionSessionId, 5);
+  });
+
+  test('device.runtime.confirmed.newer-session-requires-reconnecting', () {
+    final ready = reduce(DeviceRuntimeState.empty(), _confirmed(4));
+    final disconnecting = reduce(
+      ready,
+      const RuntimeConnectionStateUpdated(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        connectionState: DeviceConnectionState.disconnecting,
+        displayName: 'One',
+        isOutputAvailable: false,
+      ),
+    );
+
+    expect(reduce(ready, _confirmed(5)), same(ready));
+    expect(reduce(disconnecting, _confirmed(5)), same(disconnecting));
   });
 
   test('device.runtime.disconnected.clears-matching-selection', () {
@@ -194,6 +222,40 @@ void main() {
     expect(
       updated.devicesByLogicalDeviceId['one']!.displayName,
       'Reconnecting One',
+    );
+  });
+
+  test('device.runtime.entry-keeps-snapshot-and-frozen-facts-together', () {
+    final confirmed = reduce(
+      DeviceRuntimeState.empty(),
+      _confirmed(4, intent: OmaoProductId.omaoMio),
+    );
+    final originalEntry = confirmed.entriesByLogicalDeviceId['one']!;
+    final updated = reduce(
+      confirmed,
+      const RuntimeConnectionStateUpdated(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        connectionState: DeviceConnectionState.reconnecting,
+        displayName: 'Reconnecting One',
+        isOutputAvailable: false,
+      ),
+    );
+
+    final entry = updated.entriesByLogicalDeviceId['one']!;
+    expect(entry, isNot(same(originalEntry)));
+    expect(entry.snapshot.connectionState, DeviceConnectionState.reconnecting);
+    expect(entry.snapshot.displayName, 'Reconnecting One');
+    expect(entry.telemetrySupport, same(_support));
+    expect(entry.admissionProductIntent, OmaoProductId.omaoMio);
+    expect(updated.devicesByLogicalDeviceId['one'], same(entry.snapshot));
+    expect(
+      updated.telemetrySupportByLogicalDeviceId['one'],
+      same(entry.telemetrySupport),
+    );
+    expect(
+      updated.admissionProductIntentByLogicalDeviceId['one'],
+      OmaoProductId.omaoMio,
     );
   });
 

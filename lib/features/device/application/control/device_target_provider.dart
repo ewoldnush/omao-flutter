@@ -1,10 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
-import '../connection/device_connection_store.dart';
+import '../../domain/models/device_connection_state.dart';
+import '../connection/device_runtime_catalog.dart';
 import 'device_control_manager.dart';
-import 'device_signal_control_registry.dart';
 
 enum DeviceTargetUnavailableReason {
   deviceMissing,
@@ -54,11 +53,10 @@ final _deviceOutputDomainProvider = StreamProvider.autoDispose
 
 /// Resolves the exact, requested device only; it never selects a fallback.
 DeviceTargetAvailability resolveDeviceTargetAvailability(
-  DeviceConnectionStoreState state,
-  String logicalDeviceId, {
+  DeviceRuntimeSnapshot? device, {
   DeviceOutputDomainAvailability? outputDomain,
+  bool hasProductConflict = false,
 }) {
-  final device = state.deviceOf(logicalDeviceId);
   if (device == null) {
     return const DeviceTargetUnavailable(
       DeviceTargetUnavailableReason.deviceMissing,
@@ -70,12 +68,12 @@ DeviceTargetAvailability resolveDeviceTargetAvailability(
       DeviceTargetUnavailableReason.productUnknown,
     );
   }
-  if (state.hasConflictingDevicesForProduct(product)) {
+  if (hasProductConflict) {
     return const DeviceTargetUnavailable(
       DeviceTargetUnavailableReason.productConflict,
     );
   }
-  if (device.connectionState != BleConnectionState.ready) {
+  if (device.connectionState != DeviceConnectionState.ready) {
     return const DeviceTargetUnavailable(
       DeviceTargetUnavailableReason.connectionNotReady,
     );
@@ -107,25 +105,25 @@ final deviceTargetProvider = Provider.family<DeviceTargetAvailability, String>((
   ref,
   logicalDeviceId,
 ) {
-  final state = ref.watch(deviceConnectionStoreProvider);
-  final device = state.deviceOf(logicalDeviceId);
-  final exactSessionKey =
-      device == null
-          ? null
-          : '${device.logicalDeviceId}#${device.connectionSessionId}';
-  final domain =
-      exactSessionKey == null
-          ? null
-          : ref.watch(_deviceOutputDomainProvider(exactSessionKey)).value ??
-              ref
-                  .watch(deviceControlManagerProvider)
-                  .outputDomainOf(
-                    logicalDeviceId: device!.logicalDeviceId,
-                    connectionSessionId: device.connectionSessionId,
-                  );
+  final catalog = ref.watch(deviceConnectionRuntimeCatalogProvider);
+  final device = catalog.deviceOf(logicalDeviceId);
+  final exactSessionKey = device == null
+      ? null
+      : '${device.logicalDeviceId}#${device.connectionSessionId}';
+  final domain = exactSessionKey == null
+      ? null
+      : ref.watch(_deviceOutputDomainProvider(exactSessionKey)).value ??
+            const DeviceOutputDomainUnavailable(
+              DeviceOutputDomainUnavailableReason.slotMissing,
+            );
   return resolveDeviceTargetAvailability(
-    state,
-    logicalDeviceId,
+    device,
     outputDomain: domain,
+    hasProductConflict:
+        device?.product != null &&
+        catalog.devices
+                .where((candidate) => candidate.product == device!.product)
+                .length >
+            1,
   );
 });

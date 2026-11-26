@@ -27,7 +27,16 @@ final class DeviceTelemetryReadFailed<T extends Object>
 }
 
 class DeviceTelemetryPatch {
-  const DeviceTelemetryPatch({this.batteryLevel, this.remainingTimeMinutes});
+  const DeviceTelemetryPatch({
+    this.sourceRevision = 1,
+    this.batteryLevel,
+    this.remainingTimeMinutes,
+  });
+
+  /// Monotonic sequence issued by the exact BLE session before any async
+  /// parsing. Store uses it per field to prevent late callbacks rolling back
+  /// a newer observation from the same session.
+  final int sourceRevision;
 
   final DeviceTelemetryObservation<int>? batteryLevel;
   final DeviceTelemetryObservation<int>? remainingTimeMinutes;
@@ -56,7 +65,9 @@ class DeviceTelemetryFactMapper {
   DeviceTelemetryPatch mapPatch({
     required Map<String, dynamic> deviceInfo,
     required DeviceProfileFacts profile,
+    int sourceRevision = 1,
   }) => DeviceTelemetryPatch(
+    sourceRevision: sourceRevision,
     batteryLevel:
         profile.telemetrySupport.batteryLevel
             ? _mapInteger(deviceInfo, 'batteryLevel', min: 0, max: 100)

@@ -25,7 +25,7 @@ abstract interface class DeviceLogicalOutputAdapter {
   Set<WaveformChannel> get supportedChannels;
 
   Future<DeviceOutputAdapterSubmissionResult> submit({
-    required DeviceSignalFrame frame,
+    required DeviceOutputDispatch dispatch,
     required DeviceOutputOwner owner,
   });
 
@@ -36,6 +36,29 @@ abstract interface class DeviceLogicalOutputAdapter {
   /// The adapter must not retain or fabricate outcomes: an old adapter may
   /// report late, and the ticket makes that report harmless.
   void stop(DeviceOutputStopRequest request);
+}
+
+/// A single Manager-authorized physical dispatch of a logical frame.
+///
+/// The original [DeviceSignalFrame] is deliberately not passed through here:
+/// its delay has already elapsed and a finite duration has already started
+/// counting.  The adapter must use [frame]'s zero protocol delay and bounded
+/// remaining duration, and must check [isStillCurrent] before every write it
+/// performs (including a periodic refresh).
+final class DeviceOutputDispatch {
+  const DeviceOutputDispatch({
+    required this.frame,
+    required this.deadline,
+    required this.frameGeneration,
+    required this.isStillCurrent,
+    required this.onOutputWriteFailed,
+  });
+
+  final DeviceSignalFrame frame;
+  final Duration? deadline;
+  final int frameGeneration;
+  final bool Function() isStillCurrent;
+  final void Function() onOutputWriteFailed;
 }
 
 final class DeviceOutputStopRequest {
@@ -80,10 +103,9 @@ class RouterDeviceLogicalOutputAdapterFactory
       return null;
     }
     final profileId = _router.confirmedProfileIdOf(target);
-    final facts =
-        profileId == null
-            ? null
-            : const DeviceProfileFactCatalog().resolveConfirmed(profileId);
+    final facts = profileId == null
+        ? null
+        : const DeviceProfileFactCatalog().resolveConfirmed(profileId);
     if (facts == null) return null;
     return _RouterDeviceLogicalOutputAdapter(
       _router,
@@ -107,29 +129,39 @@ class _RouterDeviceLogicalOutputAdapter implements DeviceLogicalOutputAdapter {
 
   @override
   Future<DeviceOutputAdapterSubmissionResult> submit({
-    required DeviceSignalFrame frame,
+    required DeviceOutputDispatch dispatch,
     required DeviceOutputOwner owner,
   }) async {
+    if (!dispatch.isStillCurrent()) {
+      return const DeviceOutputAdapterTargetUnavailable();
+    }
     try {
       final accepted = _router.submit(
         _target,
         source: _signalSource(owner),
         signal: DeviceSignal(
           levels: <DeviceSignalOutput, int>{
-            DeviceSignalOutput.swing: frame.levelOf(WaveformChannel.swing),
-            DeviceSignalOutput.vibration: frame.levelOf(
+            DeviceSignalOutput.swing: dispatch.frame.levelOf(
+              WaveformChannel.swing,
+            ),
+            DeviceSignalOutput.vibration: dispatch.frame.levelOf(
               WaveformChannel.vibration,
             ),
           },
-          durationMs: frame.durationMs,
-          delayMs: frame.delayMs,
+          durationMs: dispatch.frame.durationMs,
+          delayMs: 0,
         ),
       );
       return accepted
           ? const DeviceOutputAdapterSubmitted()
           : const DeviceOutputAdapterTargetUnavailable();
     } catch (_) {
-      return const DeviceOutputAdapterTargetUnavailable();
+      dispatch.onOutputWriteFailed();
+      // The logical submission was already accepted by the Manager. The
+      // callback is the authoritative asynchronous failure path; returning
+      // accepted preserves that contract and avoids reclassifying a transport
+      // write failure as target disappearance.
+      return const DeviceOutputAdapterSubmitted();
     }
   }
 

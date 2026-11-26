@@ -10,6 +10,7 @@ import 'package:omao_app/features/controller/application/providers/controller_co
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 
 void main() {
   test('controller.connection-contracts.keep-ble-out-of-feature-read-models', () {
@@ -230,6 +231,17 @@ class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {
       if (device.logicalDeviceId == logicalDeviceId) return device;
     }
     return null;
+  }
+
+  @override
+  DeviceConnectionAvailability availabilityOf(String logicalDeviceId) {
+    final runtime = deviceOf(logicalDeviceId);
+    return runtime == null
+        ? const DeviceConnectionUnavailable(
+            reason: DeviceConnectionUnavailableReason.unknown,
+            connectionSessionId: null,
+          )
+        : DeviceConnectionAvailable(runtime);
   }
 }
 

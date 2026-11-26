@@ -97,12 +97,24 @@ class DeviceRuntimeReducer {
     if (!_validKey(event.logicalDeviceId, event.connectionSessionId)) {
       return current;
     }
-    final existing = current.devicesByLogicalDeviceId[event.logicalDeviceId];
+    final existing = current.entriesByLogicalDeviceId[event.logicalDeviceId];
     if (existing != null) {
-      if (event.connectionSessionId < existing.connectionSessionId) {
+      if (event.connectionSessionId < existing.snapshot.connectionSessionId) {
         return current;
       }
-      if (event.connectionSessionId == existing.connectionSessionId) {
+      if (event.connectionSessionId == existing.snapshot.connectionSessionId) {
+        // A confirmed event is an admission fact, not a mutable connection
+        // snapshot.  Same-session duplicates may only prove that the frozen
+        // admission facts still agree; they must never refresh state.
+        return current;
+      }
+      // A newer exact session may replace an existing entry only as the
+      // result of a recovery transition.  The Coordinator owns diagnostics
+      // and exact-session cleanup; this is the reducer's defensive fence so
+      // an erroneous confirmed event cannot resurrect a ready/disconnecting
+      // connection.
+      if (existing.snapshot.connectionState !=
+          DeviceConnectionState.reconnecting) {
         return current;
       }
     } else {
@@ -114,34 +126,25 @@ class DeviceRuntimeReducer {
       }
     }
 
-    final devices = Map<String, DeviceRuntimeSnapshot>.of(
-        current.devicesByLogicalDeviceId,
-      )
-      ..[event.logicalDeviceId] = DeviceRuntimeSnapshot(
-        logicalDeviceId: event.logicalDeviceId,
-        connectionSessionId: event.connectionSessionId,
-        connectionState: DeviceConnectionState.ready,
-        displayName: event.displayName,
-        isOutputAvailable: event.isOutputAvailable,
-        product: event.product,
-      );
-    final support = Map<String, DeviceProfileTelemetrySupport>.of(
-      current.telemetrySupportByLogicalDeviceId,
-    )..[event.logicalDeviceId] = event.telemetrySupport;
-    final intents = Map<String, OmaoProductId?>.of(
-      current.admissionProductIntentByLogicalDeviceId,
-    )..[event.logicalDeviceId] = event.admissionProductIntent;
+    final entries =
+        Map<String, DeviceRuntimeEntry>.of(current.entriesByLogicalDeviceId)
+          ..[event.logicalDeviceId] = DeviceRuntimeEntry(
+            snapshot: DeviceRuntimeSnapshot(
+              logicalDeviceId: event.logicalDeviceId,
+              connectionSessionId: event.connectionSessionId,
+              connectionState: DeviceConnectionState.ready,
+              displayName: event.displayName,
+              isOutputAvailable: event.isOutputAvailable,
+              product: event.product,
+            ),
+            telemetrySupport: event.telemetrySupport,
+            admissionProductIntent: event.admissionProductIntent,
+          );
     final terminals = _withoutExpired(
       current.lastUnavailableByLogicalDeviceId,
       now,
     )..remove(event.logicalDeviceId);
-    return _state(
-      current,
-      devices: devices,
-      telemetrySupport: support,
-      admissionIntents: intents,
-      terminals: terminals,
-    );
+    return _state(current, entries: entries, terminals: terminals);
   }
 
   DeviceRuntimeState _update(
@@ -152,23 +155,26 @@ class DeviceRuntimeReducer {
         !_isRuntimeState(event.connectionState)) {
       return current;
     }
-    final existing = current.devicesByLogicalDeviceId[event.logicalDeviceId];
+    final existing = current.entriesByLogicalDeviceId[event.logicalDeviceId];
     if (existing == null ||
-        existing.connectionSessionId != event.connectionSessionId) {
+        existing.snapshot.connectionSessionId != event.connectionSessionId) {
       return current;
     }
-    final devices = Map<String, DeviceRuntimeSnapshot>.of(
-        current.devicesByLogicalDeviceId,
-      )
-      ..[event.logicalDeviceId] = DeviceRuntimeSnapshot(
-        logicalDeviceId: existing.logicalDeviceId,
-        connectionSessionId: existing.connectionSessionId,
-        connectionState: event.connectionState,
-        displayName: event.displayName,
-        isOutputAvailable: event.isOutputAvailable,
-        product: existing.product,
-      );
-    return _state(current, devices: devices);
+    final entries =
+        Map<String, DeviceRuntimeEntry>.of(current.entriesByLogicalDeviceId)
+          ..[event.logicalDeviceId] = DeviceRuntimeEntry(
+            snapshot: DeviceRuntimeSnapshot(
+              logicalDeviceId: existing.snapshot.logicalDeviceId,
+              connectionSessionId: existing.snapshot.connectionSessionId,
+              connectionState: event.connectionState,
+              displayName: event.displayName,
+              isOutputAvailable: event.isOutputAvailable,
+              product: existing.snapshot.product,
+            ),
+            telemetrySupport: existing.telemetrySupport,
+            admissionProductIntent: existing.admissionProductIntent,
+          );
+    return _state(current, entries: entries);
   }
 
   DeviceRuntimeState _disconnect(
@@ -179,40 +185,30 @@ class DeviceRuntimeReducer {
     if (!_validKey(event.logicalDeviceId, event.connectionSessionId)) {
       return current;
     }
-    final existing = current.devicesByLogicalDeviceId[event.logicalDeviceId];
+    final existing = current.entriesByLogicalDeviceId[event.logicalDeviceId];
     if (existing == null ||
-        existing.connectionSessionId != event.connectionSessionId) {
+        existing.snapshot.connectionSessionId != event.connectionSessionId) {
       return current;
     }
-    final devices = Map<String, DeviceRuntimeSnapshot>.of(
-      current.devicesByLogicalDeviceId,
+    final entries = Map<String, DeviceRuntimeEntry>.of(
+      current.entriesByLogicalDeviceId,
     )..remove(event.logicalDeviceId);
-    final support = Map<String, DeviceProfileTelemetrySupport>.of(
-      current.telemetrySupportByLogicalDeviceId,
-    )..remove(event.logicalDeviceId);
-    final intents = Map<String, OmaoProductId?>.of(
-      current.admissionProductIntentByLogicalDeviceId,
-    )..remove(event.logicalDeviceId);
-    final terminals = _withoutExpired(
-        current.lastUnavailableByLogicalDeviceId,
-        now,
-      )
-      ..[event.logicalDeviceId] = DeviceTerminalEntry(
-        connectionSessionId: event.connectionSessionId,
-        reason: event.reason,
-        terminatedAt: now,
-      );
+    final terminals =
+        _withoutExpired(current.lastUnavailableByLogicalDeviceId, now)
+          ..[event.logicalDeviceId] = DeviceTerminalEntry(
+            connectionSessionId: event.connectionSessionId,
+            reason: event.reason,
+            terminatedAt: now,
+          );
     _trimTerminals(terminals);
     return _state(
       current,
-      devices: devices,
-      telemetrySupport: support,
-      admissionIntents: intents,
+      entries: entries,
       terminals: terminals,
       currentLogicalDeviceId:
           current.currentLogicalDeviceId == event.logicalDeviceId
-              ? null
-              : current.currentLogicalDeviceId,
+          ? null
+          : current.currentLogicalDeviceId,
     );
   }
 
@@ -235,7 +231,7 @@ class DeviceRuntimeReducer {
     RuntimeCurrentDeviceSelected event,
   ) {
     if (event.logicalDeviceId != null &&
-        !current.devicesByLogicalDeviceId.containsKey(event.logicalDeviceId)) {
+        !current.entriesByLogicalDeviceId.containsKey(event.logicalDeviceId)) {
       return current;
     }
     return _state(current, currentLogicalDeviceId: event.logicalDeviceId);
@@ -243,23 +239,16 @@ class DeviceRuntimeReducer {
 
   DeviceRuntimeState _state(
     DeviceRuntimeState current, {
-    Map<String, DeviceRuntimeSnapshot>? devices,
-    Map<String, DeviceProfileTelemetrySupport>? telemetrySupport,
-    Map<String, OmaoProductId?>? admissionIntents,
+    Map<String, DeviceRuntimeEntry>? entries,
     Map<String, DeviceTerminalEntry>? terminals,
     Object? currentLogicalDeviceId = _unset,
-  }) => DeviceRuntimeState(
-    devicesByLogicalDeviceId: devices ?? current.devicesByLogicalDeviceId,
-    telemetrySupportByLogicalDeviceId:
-        telemetrySupport ?? current.telemetrySupportByLogicalDeviceId,
-    admissionProductIntentByLogicalDeviceId:
-        admissionIntents ?? current.admissionProductIntentByLogicalDeviceId,
+  }) => DeviceRuntimeState.entries(
+    entriesByLogicalDeviceId: entries ?? current.entriesByLogicalDeviceId,
     lastUnavailableByLogicalDeviceId:
         terminals ?? current.lastUnavailableByLogicalDeviceId,
-    currentLogicalDeviceId:
-        identical(currentLogicalDeviceId, _unset)
-            ? current.currentLogicalDeviceId
-            : currentLogicalDeviceId as String?,
+    currentLogicalDeviceId: identical(currentLogicalDeviceId, _unset)
+        ? current.currentLogicalDeviceId
+        : currentLogicalDeviceId as String?,
   );
 
   Map<String, DeviceTerminalEntry> _withoutExpired(
@@ -271,11 +260,11 @@ class DeviceRuntimeReducer {
 
   void _trimTerminals(Map<String, DeviceTerminalEntry> terminals) {
     if (terminals.length <= terminalCapacity) return;
-    final ordered =
-        terminals.entries.toList()..sort(
-          (left, right) =>
-              left.value.terminatedAt.compareTo(right.value.terminatedAt),
-        );
+    final ordered = terminals.entries.toList()
+      ..sort(
+        (left, right) =>
+            left.value.terminatedAt.compareTo(right.value.terminatedAt),
+      );
     for (final entry in ordered.take(terminals.length - terminalCapacity)) {
       terminals.remove(entry.key);
     }
