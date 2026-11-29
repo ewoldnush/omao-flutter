@@ -11,7 +11,7 @@ import 'package:omao_app/features/device/application/control/device_control_acti
     hide DeviceSignalOutput;
 import 'package:omao_app/features/device/application/control/device_control_manager.dart';
 import 'package:omao_app/features/device/application/control/device_logical_output_adapter.dart';
-import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
+import 'package:omao_app/features/device/application/control/device_output_contract.dart';
 
 void main() {
   test('device.logical-output-adapter.factory-rejects-unready-target', () {

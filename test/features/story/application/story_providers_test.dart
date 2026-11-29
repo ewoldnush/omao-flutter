@@ -16,12 +16,18 @@ import 'package:omao_app/core/platform/unity_message.dart';
 import 'package:omao_app/core/router/app_router.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/application/control/device_control_target.dart';
+import 'package:omao_app/features/device/application/control/device_control_actions.dart';
+import 'package:omao_app/features/device/application/control/device_output_contract.dart';
+import 'package:omao_app/features/device/application/control/device_target_provider.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/story/application/providers/story_providers.dart';
 import 'package:omao_app/features/story/application/services/story_bridge_service.dart';
 import 'package:omao_app/features/story/application/services/story_control_lease_coordinator.dart';
 import 'package:omao_app/features/story/application/services/story_unity_sync_coordinator.dart';
-import 'package:omao_app/features/device/application/control/device_control_providers.dart';
-import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:omao_app/features/story/domain/models/story_checkpoint.dart';
 import 'package:omao_app/features/story/domain/models/story_progress.dart';
 import 'package:omao_app/features/story/domain/repositories/story_repository.dart';
@@ -38,6 +44,91 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(unityChannel, null);
+  });
+
+  test('story.target-policy.rejects-ambiguous-ready-devices', () {
+    final container = ProviderContainer(
+      overrides: [
+        deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+          _StoryRuntimeCatalog([
+            _readyStoryDevice('one', OmaoProductId.omaoOne),
+            _readyStoryDevice('mio', OmaoProductId.omaoMio),
+          ]),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final availability = container.read(storyOutputTargetProvider);
+
+    expect(availability, isA<DeviceTargetUnavailable>());
+    expect(
+      (availability as DeviceTargetUnavailable).reason,
+      DeviceTargetUnavailableReason.deviceMissing,
+    );
+  });
+
+  test('story.target-policy.resolves-the-only-ready-device', () {
+    const target = DeviceSignalControlTarget(
+      logicalDeviceId: 'one',
+      connectionSessionId: 1,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+          _StoryRuntimeCatalog([
+            _readyStoryDevice('one', OmaoProductId.omaoOne),
+          ]),
+        ),
+        deviceTargetProvider('one').overrideWithValue(
+          const DeviceTargetAvailable(
+            target: target,
+            product: OmaoProductId.omaoOne,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final availability = container.read(storyOutputTargetProvider);
+
+    expect(availability, isA<DeviceTargetAvailable>());
+    expect((availability as DeviceTargetAvailable).target, target);
+    expect(availability.product, OmaoProductId.omaoOne);
+  });
+
+  test('story.output-grant.acquires-the-only-ready-exact-target', () async {
+    const target = DeviceSignalControlTarget(
+      logicalDeviceId: 'one',
+      connectionSessionId: 1,
+    );
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final actions = _StoryRecordingActions();
+    final container = ProviderContainer(
+      overrides: [
+        sessionLifecycleProvider.overrideWithValue(lifecycle),
+        deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+          _StoryRuntimeCatalog([
+            _readyStoryDevice('one', OmaoProductId.omaoOne),
+          ]),
+        ),
+        deviceTargetProvider('one').overrideWithValue(
+          const DeviceTargetAvailable(
+            target: target,
+            product: OmaoProductId.omaoOne,
+          ),
+        ),
+        deviceControlActionsProvider.overrideWithValue(actions),
+      ],
+    );
+    addTearDown(() {
+      container.dispose();
+      lifecycle.dispose();
+    });
+
+    await container.read(storyControlLeaseCoordinatorProvider).acquire();
+
+    expect(actions.acquisitions, [(target, DeviceOutputOwner.story)]);
   });
 
   test('story.bridge.startup.defers-user-storage-service', () {
@@ -64,14 +155,8 @@ void main() {
 
   test('story.control.provider.owns-session-lifetime-ble-handoff', () async {
     final lifecycle = SessionLifecycle()..beginSession('story-user');
-    final calls = _StoryControlCalls();
     final container = ProviderContainer(
-      overrides: [
-        sessionLifecycleProvider.overrideWithValue(lifecycle),
-        signalModeNotifierProvider.overrideWith(
-          () => _TrackingStorySignalModeNotifier(calls),
-        ),
-      ],
+      overrides: [sessionLifecycleProvider.overrideWithValue(lifecycle)],
     );
     addTearDown(() {
       container.dispose();
@@ -81,7 +166,6 @@ void main() {
     final coordinator = container.read(storyControlLeaseCoordinatorProvider);
     final lease = await coordinator.acquire();
     expect(lease, isNotNull);
-    expect(calls.enterCalls, 1);
 
     final termination = lifecycle.beginTermination(
       SessionTerminationReason.accountSwitch,
@@ -89,7 +173,6 @@ void main() {
     await _flush();
     lifecycle.completeTermination(termination);
 
-    expect(calls.exitCalls, 1);
     expect(coordinator.currentLease, isNull);
   });
 
@@ -97,14 +180,8 @@ void main() {
     'story.control.account-switch.old-termination-cannot-release-new-session-lease',
     () async {
       final lifecycle = SessionLifecycle()..beginSession('account-a');
-      final calls = _StoryControlCalls();
       final container = ProviderContainer(
-        overrides: [
-          sessionLifecycleProvider.overrideWithValue(lifecycle),
-          signalModeNotifierProvider.overrideWith(
-            () => _TrackingStorySignalModeNotifier(calls),
-          ),
-        ],
+        overrides: [sessionLifecycleProvider.overrideWithValue(lifecycle)],
       );
       addTearDown(() {
         container.dispose();
@@ -136,7 +213,6 @@ void main() {
         isNot(accountALease!.sessionGeneration),
       );
       expect(coordinator.currentLease?.token, accountBLease.token);
-      expect(calls.exitCalls, 1);
     },
   );
 
@@ -744,14 +820,7 @@ void main() {
   test(
     'story.control.provider.storage-transition-preserves-active-lease',
     () async {
-      final calls = _StoryControlCalls();
-      final harness = await _StorageTransitionHarness.create(
-        additionalOverrides: [
-          signalModeNotifierProvider.overrideWith(
-            () => _TrackingStorySignalModeNotifier(calls),
-          ),
-        ],
-      );
+      final harness = await _StorageTransitionHarness.create();
       addTearDown(harness.dispose);
       harness.lifecycle.beginSession('story-user');
       harness.container.read(storyUnitySyncCoordinatorProvider);
@@ -769,22 +838,13 @@ void main() {
       expect(lease, isNotNull);
       expect(identical(afterTransition, coordinator), isTrue);
       expect(afterTransition.currentLease?.token, lease?.token);
-      expect(calls.enterCalls, 1);
-      expect(calls.exitCalls, 0);
     },
   );
 
   test(
     'story.control.request-exit.releases-durable-lease-after-service-recreation',
     () async {
-      final calls = _StoryControlCalls();
-      final harness = await _StorageTransitionHarness.create(
-        additionalOverrides: [
-          signalModeNotifierProvider.overrideWith(
-            () => _TrackingStorySignalModeNotifier(calls),
-          ),
-        ],
-      );
+      final harness = await _StorageTransitionHarness.create();
       addTearDown(harness.dispose);
       harness.lifecycle.beginSession('story-user');
       final coordinator = harness.container.read(
@@ -806,7 +866,6 @@ void main() {
       );
 
       expect(coordinator.currentLease, isNull);
-      expect(calls.exitCalls, 1);
     },
   );
 }
@@ -875,28 +934,76 @@ Future<void> _flush() async {
   await Future<void>.delayed(Duration.zero);
 }
 
-class _StoryControlCalls {
-  var enterCalls = 0;
-  var exitCalls = 0;
+DeviceRuntimeSnapshot _readyStoryDevice(
+  String logicalDeviceId,
+  OmaoProductId product,
+) => DeviceRuntimeSnapshot(
+  logicalDeviceId: logicalDeviceId,
+  connectionSessionId: 1,
+  connectionState: DeviceConnectionState.ready,
+  displayName: logicalDeviceId,
+  isOutputAvailable: true,
+  product: product,
+);
+
+class _StoryRuntimeCatalog implements DeviceConnectionRuntimeCatalog {
+  const _StoryRuntimeCatalog(this.devices);
+
+  @override
+  final List<DeviceRuntimeSnapshot> devices;
+
+  @override
+  List<DeviceRuntimeSnapshot> get readyOutputDevices => devices;
+
+  @override
+  DeviceRuntimeSnapshot? deviceOf(String logicalDeviceId) =>
+      devices
+          .where((device) => device.logicalDeviceId == logicalDeviceId)
+          .firstOrNull;
+
+  @override
+  DeviceConnectionAvailability availabilityOf(String logicalDeviceId) {
+    final device = deviceOf(logicalDeviceId);
+    return device == null
+        ? const DeviceConnectionUnavailable(
+          reason: DeviceConnectionUnavailableReason.unknown,
+          connectionSessionId: null,
+        )
+        : DeviceConnectionAvailable(device);
+  }
 }
 
-class _TrackingStorySignalModeNotifier extends SignalModeNotifier {
-  _TrackingStorySignalModeNotifier(this.calls);
-
-  final _StoryControlCalls calls;
+class _StoryRecordingActions implements DeviceControlActions {
+  final acquisitions = <(DeviceSignalControlTarget, DeviceOutputOwner)>[];
 
   @override
-  SignalMode build() => SignalMode.off;
-
-  @override
-  Future<void> enterStoryControl() async {
-    calls.enterCalls++;
+  Future<DeviceOutputGrantResult> acquireOutput({
+    required DeviceSignalControlTarget target,
+    required DeviceOutputOwner owner,
+  }) async {
+    acquisitions.add((target, owner));
+    return DeviceOutputGranted(
+      DeviceOutputGrant.internal(
+        id: DeviceOutputGrantId(),
+        target: target,
+        owner: owner,
+        output: _StoryRecordingOutput(),
+      ),
+    );
   }
 
   @override
-  Future<void> exitStoryControl() async {
-    calls.exitCalls++;
-  }
+  Future<void> releaseOutput(DeviceOutputGrant grant) async {}
+}
+
+class _StoryRecordingOutput implements DeviceSignalOutput {
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
+      const DeviceOutputSubmissionResult.accepted();
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() async =>
+      const DeviceOutputSubmissionResult.accepted();
 }
 
 class _CountingBleConnectionManager extends BleConnectionManager {

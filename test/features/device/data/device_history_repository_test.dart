@@ -79,39 +79,41 @@ void main() {
       );
     });
 
-    test('non-list-returns-empty', () async {
-      final nonList =
+    test('read.accepts-empty-list-only-as-empty-history', () async {
+      final empty =
           await _repository(
-            RecordingHttpAdapter(
-              (_) => _jsonResponse({
-                'code': 0,
-                'data': {'id': 1},
-              }),
-            ),
+            RecordingHttpAdapter((_) => _jsonResponse({'code': 0, 'data': []})),
           ).fetchMyDevices();
-      expect(nonList, isEmpty);
+      expect(empty, isEmpty);
 
-      final mixed =
-          await _repository(
-            RecordingHttpAdapter(
-              (_) => _jsonResponse({
-                'code': 200,
-                'data': [
-                  null,
-                  'invalid',
-                  {
-                    'id': 2,
-                    'deviceSn': 'SN-2',
-                    'logical_device_id': 'omao.one:SN-2',
-                    'platform_device_id': 'platform-2',
-                  },
-                ],
-              }),
-            ),
-          ).fetchMyDevices();
-      expect(mixed.map((record) => record.deviceSn), ['SN-2']);
-      expect(mixed.single.logicalDeviceId, 'omao.one:SN-2');
-      expect(mixed.single.platformDeviceId, 'platform-2');
+      await expectLater(
+        _repository(
+          RecordingHttpAdapter(
+            (_) => _jsonResponse({
+              'code': 0,
+              'data': {'id': 1},
+            }),
+          ),
+        ).fetchMyDevices(),
+        throwsA(isA<DeviceHistoryProtocolException>()),
+      );
+    });
+
+    test('read.rejects-malformed-items-without-filtering', () async {
+      await expectLater(
+        _repository(
+          RecordingHttpAdapter(
+            (_) => _jsonResponse({
+              'code': 200,
+              'data': [
+                {'id': 2, 'deviceSn': 'SN-2'},
+                {'id': 0, 'deviceSn': 'bad'},
+              ],
+            }),
+          ),
+        ).fetchMyDevices(),
+        throwsA(isA<DeviceHistoryProtocolException>()),
+      );
     });
   });
 
@@ -144,7 +146,7 @@ void main() {
   });
 
   group('device.history.connection', () {
-    test('serializes-contract', () async {
+    test('write.reuses-idempotency-key-for-compatible-retry', () async {
       final adapter = RecordingHttpAdapter((_) => _jsonResponse({'code': 0}));
 
       await _repository(adapter).recordConnection(
@@ -164,12 +166,10 @@ void main() {
       expect(body['platformDeviceId'], 'AA:BB:CC:DD:EE:FF');
       expect(body['deviceModel'], 'M2');
       expect(body['brand'], 'OMAO');
-      expect(body['connectionCount'], 1);
-      expect(
-        body['firstConnectionAt'],
-        matches(RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')),
-      );
-      expect(body['lastConnectionAt'], body['firstConnectionAt']);
+      expect(body, isNot(contains('connectionCount')));
+      expect(body, isNot(contains('firstConnectionAt')));
+      expect(body, isNot(contains('lastConnectionAt')));
+      expect(request.headers['Idempotency-Key'], isNotEmpty);
       expect(request.extra[clientRiskMetadataExtraKey], isNot(true));
     });
 
@@ -192,28 +192,57 @@ void main() {
       expect(body, isNot(contains('platformDeviceId')));
     });
 
-    test('identity-field-rejection-retries-legacy-contract', () async {
-      var requests = 0;
-      final adapter = RecordingHttpAdapter((_) {
-        requests++;
-        return _jsonResponse({'code': requests == 1 ? 400 : 0});
-      });
+    test(
+      'write.falls-back-only-on-explicit-unapplied-field-rejection',
+      () async {
+        var requests = 0;
+        final adapter = RecordingHttpAdapter((_) {
+          requests++;
+          return _jsonResponse(
+            requests == 1
+                ? {
+                  'code': 'unsupported_request_fields',
+                  'unsupportedFields': ['logicalDeviceId', 'platformDeviceId'],
+                  'requestApplied': false,
+                }
+                : {'code': 0},
+          );
+        });
+
+        await _repository(adapter).recordConnection(
+          deviceSn: 'SN-9',
+          logicalDeviceId: 'omao.one:SN-9',
+          platformDeviceId: 'AA:BB',
+        );
+
+        expect(adapter.requests, hasLength(2));
+        expect(
+          adapter.requests.first.data as Map<String, dynamic>,
+          containsPair('logicalDeviceId', 'omao.one:SN-9'),
+        );
+        final fallback = adapter.requests.last.data as Map<String, dynamic>;
+        expect(fallback['deviceSn'], 'SN-9');
+        expect(fallback, isNot(contains('logicalDeviceId')));
+        expect(fallback, isNot(contains('platformDeviceId')));
+        expect(
+          adapter.requests.first.headers['Idempotency-Key'],
+          adapter.requests.last.headers['Idempotency-Key'],
+        );
+      },
+    );
+
+    test('write.never-falls-back-on-generic-failure', () async {
+      final adapter = RecordingHttpAdapter(
+        (_) => _jsonResponse({'code': 409, 'message': 'conflict'}),
+      );
 
       await _repository(adapter).recordConnection(
         deviceSn: 'SN-9',
-        logicalDeviceId: 'omao.one:SN-9',
+        logicalDeviceId: 'ldid:v1:platform:abc',
         platformDeviceId: 'AA:BB',
       );
 
-      expect(adapter.requests, hasLength(2));
-      expect(
-        adapter.requests.first.data as Map<String, dynamic>,
-        containsPair('logicalDeviceId', 'omao.one:SN-9'),
-      );
-      final fallback = adapter.requests.last.data as Map<String, dynamic>;
-      expect(fallback['deviceSn'], 'SN-9');
-      expect(fallback, isNot(contains('logicalDeviceId')));
-      expect(fallback, isNot(contains('platformDeviceId')));
+      expect(adapter.requests, hasLength(1));
     });
 
     test('failure-is-contained', () async {

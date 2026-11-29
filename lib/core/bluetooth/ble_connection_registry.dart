@@ -5,6 +5,7 @@ import '../logging/app_logger.dart';
 import 'ble_connection_manager.dart';
 import 'ble_device_discovery_service.dart';
 import 'ble_device_output_router.dart';
+import 'ble_logical_device_id_factory.dart';
 import 'ble_output_stop_registry.dart';
 import 'ble_device_profile.dart';
 import 'ble_device_session.dart';
@@ -54,7 +55,12 @@ abstract interface class BleLogicalDeviceIdentityResolver {
 /// the confirmed, non-empty `2A25` value.
 class BleProfileConfirmedDeviceIdentityResolver
     implements BleLogicalDeviceIdentityResolver {
-  const BleProfileConfirmedDeviceIdentityResolver();
+  const BleProfileConfirmedDeviceIdentityResolver({
+    BleLogicalDeviceIdFactory logicalDeviceIdFactory =
+        const BleLogicalDeviceIdFactory(),
+  }) : _logicalDeviceIdFactory = logicalDeviceIdFactory;
+
+  final BleLogicalDeviceIdFactory _logicalDeviceIdFactory;
 
   @override
   Future<BleLogicalDeviceIdentity> resolve(
@@ -68,7 +74,9 @@ class BleProfileConfirmedDeviceIdentityResolver
     switch (connection.profile.configuration.recoveryIdentityStrategy) {
       case BleRecoveryIdentityStrategy.platformDeviceId:
         return BleLogicalDeviceIdentity(
-          logicalDeviceId: platformDeviceId,
+          logicalDeviceId: _logicalDeviceIdFactory.forPlatformDeviceId(
+            platformDeviceId,
+          ),
           platformDeviceId: platformDeviceId,
           type: BleLogicalDeviceIdentityType.platformDeviceId,
         );
@@ -78,8 +86,11 @@ class BleProfileConfirmedDeviceIdentityResolver
           throw StateError('Profile-confirmed connection has no serial number');
         }
         return BleLogicalDeviceIdentity(
-          // A serial is only globally meaningful in its Profile namespace.
-          logicalDeviceId: '${connection.profile.id}:$serialNumber',
+          logicalDeviceId: _logicalDeviceIdFactory.forSerialNumber(
+            profileId: connection.profile.id,
+            serialNumber: serialNumber,
+            casePolicy: connection.profile.configuration.serialNumberCasePolicy,
+          ),
           platformDeviceId: platformDeviceId,
           type: BleLogicalDeviceIdentityType.serialNumber,
         );
@@ -261,6 +272,17 @@ final class BleTelemetryDeliveryLease {
   final Object identity;
   final String logicalDeviceId;
   final int connectionSessionId;
+
+  /// Builds an opaque lease for a Registry fake. Production leases are only
+  /// issued by [BleConnectionRegistry.activateTelemetryDelivery].
+  factory BleTelemetryDeliveryLease.testing({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) => BleTelemetryDeliveryLease._(
+    identity: Object(),
+    logicalDeviceId: logicalDeviceId,
+    connectionSessionId: connectionSessionId,
+  );
 }
 
 sealed class BleTelemetryActivation {

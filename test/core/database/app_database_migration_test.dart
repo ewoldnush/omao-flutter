@@ -237,7 +237,7 @@ void main() {
     );
 
     test(
-      'core.database.migration.v14-to-v15.device-binding-restores-profile-serial',
+      'device.binding.logical-id.migration-rekeys-only-verifiable-proofs',
       () async {
         configureSqliteForTests();
         final resources = TestResources();
@@ -282,6 +282,18 @@ void main() {
         expect(binding?.profileId, 'omao.mio.single-motor.v5.3');
         expect(binding?.serialNumber, 'SN-9');
         expect(binding?.capabilityVersion, isNull);
+        final alias =
+            await database.customSelect('''
+              SELECT logical_device_id, profile_id, serial_number
+              FROM device_binding_aliases
+              WHERE alias_device_id = 'platform-id'
+            ''').getSingle();
+        expect(
+          alias.read<String>('logical_device_id'),
+          'omao.mio.single-motor.v5.3:SN-9',
+        );
+        expect(alias.read<String>('profile_id'), 'omao.mio.single-motor.v5.3');
+        expect(alias.read<String>('serial_number'), 'SN-9');
       },
     );
 
@@ -339,6 +351,22 @@ void main() {
         expect(legacyRows.single.logicalDeviceId, isNull);
         expect(legacyRows.single.identityStatus, 'legacy');
         expect(await database.userDao.getAllDeviceBindings(), hasLength(2));
+        final conflict =
+            await database.customSelect('''
+              SELECT canonical_logical_device_id, conflicting_logical_device_id,
+                     reason
+              FROM device_binding_migration_conflicts
+              WHERE source_device_id = 'ambiguous-platform'
+            ''').getSingle();
+        expect(
+          conflict.read<String>('canonical_logical_device_id'),
+          'omao.mio.single-motor.v5.3:SN-9',
+        );
+        expect(
+          conflict.read<String>('conflicting_logical_device_id'),
+          'omao.mio.single-motor.v5.3:SN-9',
+        );
+        expect(conflict.read<String>('reason'), 'canonical_identity_collision');
       },
     );
 

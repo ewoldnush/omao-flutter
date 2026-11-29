@@ -26,21 +26,22 @@ void main() {
 
     void setSession(int session) {
       runtime.replace(
-        DeviceRuntimeState(
-          devicesByLogicalDeviceId: {
-            'one': DeviceRuntimeSnapshot(
-              logicalDeviceId: 'one',
-              connectionSessionId: session,
-              connectionState: DeviceConnectionState.ready,
-              displayName: 'One',
-              isOutputAvailable: true,
-              product: OmaoProductId.omaoOne,
-            ),
-          },
-          telemetrySupportByLogicalDeviceId: const {
-            'one': DeviceProfileTelemetrySupport(
-              batteryLevel: true,
-              remainingTime: true,
+        DeviceRuntimeState.entries(
+          entriesByLogicalDeviceId: {
+            'one': DeviceRuntimeEntry(
+              snapshot: DeviceRuntimeSnapshot(
+                logicalDeviceId: 'one',
+                connectionSessionId: session,
+                connectionState: DeviceConnectionState.ready,
+                displayName: 'One',
+                isOutputAvailable: true,
+                product: OmaoProductId.omaoOne,
+              ),
+              telemetrySupport: const DeviceProfileTelemetrySupport(
+                batteryLevel: true,
+                remainingTime: true,
+              ),
+              admissionProductIntent: null,
             ),
           },
         ),
@@ -112,4 +113,91 @@ void main() {
       ),
     );
   });
+
+  test(
+    'device.status.remaining-time.reports-value-pending-and-read-failure',
+    () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final runtime = container.read(deviceRuntimeStoreProvider.notifier);
+      final telemetry = container.read(deviceTelemetryStoreProvider.notifier);
+      final scope = Object();
+      telemetry.bindRuntimeScope(scope);
+
+      expect(
+        container.read(deviceStatusProvider('one')).remainingTime,
+        isA<DeviceStatusUnavailable<int>>().having(
+          (value) => value.reason,
+          'reason',
+          DeviceStatusUnavailableReason.deviceMissing,
+        ),
+      );
+
+      runtime.replace(
+        DeviceRuntimeState.entries(
+          entriesByLogicalDeviceId: {
+            'one': const DeviceRuntimeEntry(
+              snapshot: DeviceRuntimeSnapshot(
+                logicalDeviceId: 'one',
+                connectionSessionId: 7,
+                connectionState: DeviceConnectionState.ready,
+                displayName: 'One',
+                isOutputAvailable: true,
+                product: OmaoProductId.omaoOne,
+              ),
+              telemetrySupport: DeviceProfileTelemetrySupport(
+                batteryLevel: true,
+                remainingTime: true,
+              ),
+              admissionProductIntent: null,
+            ),
+          },
+        ),
+      );
+      expect(
+        container.read(deviceStatusProvider('one')).remainingTime,
+        isA<DeviceStatusNotObserved<int>>(),
+      );
+
+      telemetry.applyPatch(
+        logicalDeviceId: 'one',
+        connectionSessionId: 7,
+        scope: scope,
+        patch: const DeviceTelemetryPatch(
+          sourceRevision: 1,
+          remainingTimeMinutes: DeviceTelemetryAvailable(24),
+        ),
+      );
+      expect(
+        container.read(deviceStatusProvider('one')).remainingTime,
+        isA<DeviceStatusAvailable<int>>().having(
+          (value) => value.value,
+          'value',
+          24,
+        ),
+      );
+
+      telemetry.applyPatch(
+        logicalDeviceId: 'one',
+        connectionSessionId: 7,
+        scope: scope,
+        patch: const DeviceTelemetryPatch(
+          sourceRevision: 2,
+          remainingTimeMinutes: DeviceTelemetryReadFailed(
+            DeviceTelemetryFailure(
+              DeviceStatusReadFailureReason.transportReadFailed,
+            ),
+          ),
+        ),
+      );
+      expect(
+        container.read(deviceStatusProvider('one')).remainingTime,
+        isA<DeviceStatusReadFailed<int>>().having(
+          (value) => value.reason,
+          'reason',
+          DeviceStatusReadFailureReason.transportReadFailed,
+        ),
+      );
+    },
+  );
 }

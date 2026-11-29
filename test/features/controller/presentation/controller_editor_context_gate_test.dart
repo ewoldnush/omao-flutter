@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_editor_route_context.dart';
 import 'package:omao_app/features/controller/presentation/widgets/controller_editor_context_gate.dart';
 import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
@@ -11,14 +12,11 @@ import 'package:omao_app/features/device/domain/models/device_context.dart';
 
 void main() {
   testWidgets('device.context.offline.permits-config-only', (tester) async {
-    final device = DeviceContext(
+    final device = _context(
       logicalDeviceId: 'mio-offline',
-      configurationScope: ConfigurationScope.omaoMio,
-      capability: DeviceCapability(
-        supportedChannels: [WaveformChannel.vibration],
-        version: 1,
-      ),
-      capabilitySource: DeviceCapabilitySource.bindingCache,
+      product: OmaoProductId.omaoMio,
+      channels: const [WaveformChannel.vibration],
+      source: DeviceCapabilitySource.bindingCache,
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -49,14 +47,11 @@ void main() {
   testWidgets('controller.editor.offline-one.allows-supported-channel', (
     tester,
   ) async {
-    final device = DeviceContext(
+    final device = _context(
       logicalDeviceId: 'one',
-      configurationScope: ConfigurationScope.omaoOne,
-      capability: DeviceCapability(
-        supportedChannels: [WaveformChannel.swing, WaveformChannel.vibration],
-        version: 1,
-      ),
-      capabilitySource: DeviceCapabilitySource.bindingCache,
+      product: OmaoProductId.omaoOne,
+      channels: const [WaveformChannel.swing, WaveformChannel.vibration],
+      source: DeviceCapabilitySource.bindingCache,
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -82,13 +77,10 @@ void main() {
   testWidgets('controller.editor.invalid-capability.blocks-access', (
     tester,
   ) async {
-    final device = DeviceContext(
+    final device = _context(
       logicalDeviceId: 'one',
-      configurationScope: ConfigurationScope.omaoOne,
-      capability: DeviceCapability(
-        supportedChannels: [WaveformChannel.vibration],
-        version: 1,
-      ),
+      product: OmaoProductId.omaoOne,
+      channels: const [WaveformChannel.vibration],
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -115,13 +107,10 @@ void main() {
   testWidgets('controller.editor.mio-scope.allows-vibration-only-device', (
     tester,
   ) async {
-    final device = DeviceContext(
+    final device = _context(
       logicalDeviceId: 'mio',
-      configurationScope: ConfigurationScope.omaoMio,
-      capability: DeviceCapability(
-        supportedChannels: [WaveformChannel.vibration],
-        version: 1,
-      ),
+      product: OmaoProductId.omaoMio,
+      channels: const [WaveformChannel.vibration],
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -147,13 +136,10 @@ void main() {
   testWidgets('controller.editor.mio-scope.rejects-unsupported-swing', (
     tester,
   ) async {
-    final device = DeviceContext(
+    final device = _context(
       logicalDeviceId: 'mio',
-      configurationScope: ConfigurationScope.omaoMio,
-      capability: DeviceCapability(
-        supportedChannels: [WaveformChannel.vibration],
-        version: 1,
-      ),
+      product: OmaoProductId.omaoMio,
+      channels: const [WaveformChannel.vibration],
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -178,3 +164,15 @@ void main() {
     expect(find.text('设备配置暂不可用，请重新连接设备'), findsOneWidget);
   });
 }
+
+DeviceContextAvailable _context({
+  required String logicalDeviceId,
+  required OmaoProductId product,
+  required List<WaveformChannel> channels,
+  DeviceCapabilitySource source = DeviceCapabilitySource.confirmedConnection,
+}) => DeviceContextAvailable(
+  logicalDeviceId: logicalDeviceId,
+  product: product,
+  capability: DeviceCapability.create(supportedChannels: channels, version: 1),
+  capabilitySource: source,
+);

@@ -66,44 +66,10 @@ class DeviceRuntimeEntry {
 
 /// Immutable, Device-owned directory of accepted runtime connections.
 class DeviceRuntimeState {
-  /// Compatibility constructor for tests and legacy read-model setup.
-  ///
-  /// Production runtime writes use [DeviceRuntimeState.entries] so snapshot,
-  /// telemetry support and admission intent can never be updated separately.
-  DeviceRuntimeState({
-    required Map<String, DeviceRuntimeSnapshot> devicesByLogicalDeviceId,
-    Map<String, DeviceProfileTelemetrySupport>
-        telemetrySupportByLogicalDeviceId =
-        const {},
-    Map<String, OmaoProductId?> admissionProductIntentByLogicalDeviceId =
-        const {},
-    Map<String, DeviceTerminalEntry> lastUnavailableByLogicalDeviceId =
-        const {},
-    this.currentLogicalDeviceId,
-  }) : entriesByLogicalDeviceId = Map<String, DeviceRuntimeEntry>.unmodifiable(
-         devicesByLogicalDeviceId.map(
-           (logicalDeviceId, snapshot) => MapEntry(
-             logicalDeviceId,
-             DeviceRuntimeEntry(
-               snapshot: snapshot,
-               telemetrySupport:
-                   telemetrySupportByLogicalDeviceId[logicalDeviceId],
-               admissionProductIntent:
-                   admissionProductIntentByLogicalDeviceId[logicalDeviceId],
-             ),
-           ),
-         ),
-       ),
-       lastUnavailableByLogicalDeviceId =
-           Map<String, DeviceTerminalEntry>.unmodifiable(
-             lastUnavailableByLogicalDeviceId,
-           );
-
   DeviceRuntimeState.entries({
     required Map<String, DeviceRuntimeEntry> entriesByLogicalDeviceId,
     Map<String, DeviceTerminalEntry> lastUnavailableByLogicalDeviceId =
         const {},
-    this.currentLogicalDeviceId,
   }) : entriesByLogicalDeviceId = Map<String, DeviceRuntimeEntry>.unmodifiable(
          entriesByLogicalDeviceId,
        ),
@@ -113,11 +79,10 @@ class DeviceRuntimeState {
            );
 
   factory DeviceRuntimeState.empty() =>
-      DeviceRuntimeState(devicesByLogicalDeviceId: const {});
+      DeviceRuntimeState.entries(entriesByLogicalDeviceId: const {});
 
   final Map<String, DeviceTerminalEntry> lastUnavailableByLogicalDeviceId;
   final Map<String, DeviceRuntimeEntry> entriesByLogicalDeviceId;
-  final String? currentLogicalDeviceId;
 
   Map<String, DeviceRuntimeSnapshot> get devicesByLogicalDeviceId =>
       Map<String, DeviceRuntimeSnapshot>.unmodifiable(

@@ -1,20 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
-import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 import 'package:omao_app/features/device/application/facts/device_profile_fact_catalog.dart';
 import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
+import 'package:omao_app/features/device/data/device_binding_repository_impl.dart';
 import 'package:omao_app/features/device/domain/models/device_binding.dart';
 import 'package:omao_app/features/device/domain/models/device_context.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
+
+import '../../../../support/test_database.dart';
+import '../../../../support/test_resources.dart';
 
 void main() {
   test(
@@ -110,35 +115,40 @@ void main() {
     expect(available.configurationScope, ConfigurationScope.omaoOne);
   });
 
-  test(
-    'device.context.conflicting-connections.rejects-product-facts',
-    () async {
-      final container = _container(
-        devices: {
-          'one': _connection(
-            'one',
-            OmaoProductId.omaoOne,
-            OmaoOneBleProfileConfiguration.profileId,
-          ),
-          'other': _connection(
-            'other',
-            OmaoProductId.omaoOne,
-            OmaoOneBleProfileConfiguration.profileId,
-          ),
-        },
-      );
-      addTearDown(container.dispose);
-      final context = await container.read(deviceContextProvider('one').future);
-      expect(
-        context,
-        isA<DeviceContextUnavailable>().having(
-          (value) => value.reason,
-          'reason',
-          DeviceContextUnavailableReason.conflictingDevices,
+  test('device.runtime.blocks-conflicting-product-devices', () async {
+    final container = _container(
+      devices: {
+        'one': _connection(
+          'one',
+          OmaoProductId.omaoOne,
+          OmaoOneBleProfileConfiguration.profileId,
         ),
-      );
-    },
-  );
+        'other': _connection(
+          'other',
+          OmaoProductId.omaoOne,
+          OmaoOneBleProfileConfiguration.profileId,
+        ),
+      },
+    );
+    addTearDown(container.dispose);
+    final context = await container.read(deviceContextProvider('one').future);
+    expect(
+      context,
+      isA<DeviceContextUnavailable>().having(
+        (value) => value.reason,
+        'reason',
+        DeviceContextUnavailableReason.conflictingDevices,
+      ),
+    );
+    expect(
+      container.read(deviceTargetProvider('one')),
+      isA<DeviceTargetUnavailable>().having(
+        (value) => value.reason,
+        'reason',
+        DeviceTargetUnavailableReason.productConflict,
+      ),
+    );
+  });
 
   test(
     'device.context.legacy-entry-without-facts-does-not-grant-context',
@@ -158,11 +168,150 @@ void main() {
       );
     },
   );
+
+  test('device.context.stale-binding.keeps-confirmed-session', () async {
+    final binding = Completer<DeviceBinding?>();
+    final container = ProviderContainer(
+      overrides: [
+        deviceBindingByLogicalDeviceProvider(
+          'one',
+        ).overrideWith((ref) => binding.future),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final subscription = container.listen(
+      deviceContextProvider('one'),
+      (_, _) {},
+    );
+    addTearDown(subscription.close);
+    final context = container.read(deviceContextProvider('one').future);
+    const catalog = DeviceProfileFactCatalog();
+    final facts =
+        catalog.resolveConfirmed(OmaoOneBleProfileConfiguration.profileId)!;
+    container
+        .read(deviceRuntimeStoreProvider.notifier)
+        .replace(
+          DeviceRuntimeState.entries(
+            entriesByLogicalDeviceId: {
+              'one': DeviceRuntimeEntry(
+                snapshot: const DeviceRuntimeSnapshot(
+                  logicalDeviceId: 'one',
+                  connectionSessionId: 4,
+                  connectionState: DeviceConnectionState.ready,
+                  displayName: 'Connected ONE',
+                  isOutputAvailable: true,
+                  product: OmaoProductId.omaoOne,
+                ),
+                profileFacts: facts,
+                telemetrySupport: facts.telemetrySupport,
+                admissionProductIntent: null,
+              ),
+            },
+          ),
+        );
+    binding.complete(_binding(profileId: 'unknown'));
+
+    final resolved = await context;
+    expect(resolved, isA<DeviceContextAvailable>());
+    final available = resolved as DeviceContextAvailable;
+    expect(available.product, OmaoProductId.omaoOne);
+    expect(
+      available.capabilitySource,
+      DeviceCapabilitySource.confirmedConnection,
+    );
+  });
+
+  test(
+    'device.context.persisted-binding.restores-offline-capability',
+    () async {
+      final resources = TestResources();
+      final database = resources.own(
+        TestDatabase(),
+        (database) => database.close(),
+      );
+      addTearDown(resources.dispose);
+      final repository = DeviceBindingRepositoryImpl(database.db.userDao);
+      await repository.saveResolved(_binding());
+      final container = ProviderContainer(
+        overrides: [
+          deviceBindingRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final context = await container.read(deviceContextProvider('one').future);
+      expect(context, isA<DeviceContextAvailable>());
+      final available = context as DeviceContextAvailable;
+      expect(available.product, OmaoProductId.omaoOne);
+      expect(available.configurationScope, ConfigurationScope.omaoOne);
+      expect(available.capabilitySource, DeviceCapabilitySource.bindingCache);
+    },
+  );
+
+  test(
+    'device.context.connection.transitions-between-cache-and-session',
+    () async {
+      final binding = _binding();
+      final container = _container(binding: binding);
+      addTearDown(container.dispose);
+
+      final offline = await container.read(deviceContextProvider('one').future);
+      expect(
+        (offline as DeviceContextAvailable).capabilitySource,
+        DeviceCapabilitySource.bindingCache,
+      );
+
+      final facts =
+          const DeviceProfileFactCatalog().resolveConfirmed(
+            OmaoOneBleProfileConfiguration.profileId,
+          )!;
+      container
+          .read(deviceRuntimeStoreProvider.notifier)
+          .replace(
+            DeviceRuntimeState.entries(
+              entriesByLogicalDeviceId: {
+                'one': DeviceRuntimeEntry(
+                  snapshot: const DeviceRuntimeSnapshot(
+                    logicalDeviceId: 'one',
+                    connectionSessionId: 4,
+                    connectionState: DeviceConnectionState.ready,
+                    displayName: 'Connected ONE',
+                    isOutputAvailable: true,
+                    product: OmaoProductId.omaoOne,
+                  ),
+                  profileFacts: facts,
+                  telemetrySupport: facts.telemetrySupport,
+                  admissionProductIntent: null,
+                ),
+              },
+            ),
+          );
+      container.invalidate(deviceContextProvider('one'));
+      final online = await container.read(deviceContextProvider('one').future);
+      expect(
+        (online as DeviceContextAvailable).capabilitySource,
+        DeviceCapabilitySource.confirmedConnection,
+      );
+
+      container
+          .read(deviceRuntimeStoreProvider.notifier)
+          .replace(DeviceRuntimeState.empty());
+      container.invalidate(deviceContextProvider('one'));
+      final reconnected = await container.read(
+        deviceContextProvider('one').future,
+      );
+      expect(
+        (reconnected as DeviceContextAvailable).capabilitySource,
+        DeviceCapabilitySource.bindingCache,
+      );
+    },
+  );
 }
 
 ProviderContainer _container({
   DeviceBinding? binding,
-  Map<String, DeviceConnectionViewState> devices = const {},
+  Map<String, _RuntimeFixture> devices = const {},
 }) => ProviderContainer(
   overrides: [
     deviceRuntimeStoreProvider.overrideWith(() => _RuntimeStore(devices)),
@@ -175,7 +324,7 @@ ProviderContainer _container({
 class _RuntimeStore extends DeviceRuntimeStore {
   _RuntimeStore(this.devices);
 
-  final Map<String, DeviceConnectionViewState> devices;
+  final Map<String, _RuntimeFixture> devices;
 
   @override
   DeviceRuntimeState build() {
@@ -218,18 +367,27 @@ DeviceBinding _binding({
   identityStatus: identity,
 );
 
-DeviceConnectionViewState _connection(
+class _RuntimeFixture {
+  const _RuntimeFixture({
+    required this.logicalDeviceId,
+    required this.product,
+    required this.profileId,
+  });
+
+  final String logicalDeviceId;
+  final OmaoProductId? product;
+  final String profileId;
+  int get connectionSessionId => 1;
+  String get displayName => logicalDeviceId;
+  bool get isOutputAvailable => true;
+}
+
+_RuntimeFixture _connection(
   String id,
   OmaoProductId? product,
   String profileId,
-) => DeviceConnectionViewState(
+) => _RuntimeFixture(
   logicalDeviceId: id,
-  platformDeviceId: id,
-  connectionSessionId: 1,
-  connectionState: BleConnectionState.ready,
-  displayName: id,
-  batteryLevel: 0,
-  isOutputAvailable: true,
   profileId: profileId,
   product: product,
 );

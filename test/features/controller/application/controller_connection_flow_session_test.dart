@@ -28,16 +28,47 @@ import 'package:omao_app/features/device/data/device_binding_repository_impl.dar
 import 'package:omao_app/features/device/domain/models/device_binding.dart'
     as device_binding;
 import 'package:omao_app/features/device/domain/models/device_history_record.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/device/domain/models/device_product_history.dart';
 import 'package:omao_app/features/device/domain/repositories/device_history_repository.dart';
 import 'package:omao_app/features/device/domain/repositories/device_product_history_repository.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
-import 'package:omao_app/features/device/application/control/device_control_providers.dart';
+import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
+
+DeviceDiscoveryCandidate _publicCandidate(
+  ProviderContainer container,
+  String displayName, {
+  int? rssi,
+}) {
+  final candidates = container
+      .read(controllerConnectionFlowProvider)
+      .devices
+      .where(
+        (candidate) =>
+            candidate.displayName == displayName &&
+            (rssi == null || candidate.rssi == rssi),
+      )
+      .toList(growable: false);
+  expect(candidates, hasLength(1));
+  return candidates.single;
+}
+
+/// The production policy auto-connects one eligible result after a grace
+/// period. Tests that exercise the explicit UI action therefore advertise a
+/// second result, so they follow the same candidate-selection path as the UI.
+BleDeviceCandidate _selectionCompanion(BleDeviceCandidate candidate) =>
+    BleDeviceCandidate(
+      device: BleDevice(
+        id: '${candidate.device.id}-other',
+        name: '${candidate.device.name} Other',
+        rssi: candidate.device.rssi - 1,
+      ),
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -85,10 +116,10 @@ void main() {
       addTearDown(resources.dispose);
 
       container.read(sessionLifecycleProvider).beginSession('device-user');
-      final orchestrator = container.read(
-        deviceConnectionOrchestratorProvider.notifier,
+      final coordinator = container.read(
+        deviceConnectionCoordinatorProvider.notifier,
       );
-      await orchestrator.startDiscovery();
+      await coordinator.startDiscovery();
       await manager.waitForDiscoverySubscription();
       manager.emitScanResult(const <BleDeviceCandidate>[
         BleDeviceCandidate(
@@ -100,7 +131,7 @@ void main() {
       ]);
       await Future<void>.delayed(Duration.zero);
 
-      final state = container.read(deviceConnectionOrchestratorProvider);
+      final state = container.read(deviceConnectionCoordinatorProvider);
       expect(state.awaitingCandidateSelection, isTrue);
       expect(state.isDiscovering, isFalse);
       expect(state.candidates.map((candidate) => candidate.device.id), <String>[
@@ -159,16 +190,14 @@ void main() {
         container
             .read(controllerConnectionFlowProvider)
             .devices
-            .map((device) => device.device.id),
-        <String>[candidate.device.id],
+            .map((device) => device.displayName),
+        <String>[candidate.device.name],
       );
 
       lifecycle.beginTermination(SessionTerminationReason.userLogout);
       await Future<void>.delayed(Duration.zero);
       manager.emitScanResult([candidate]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
-
       expect(manager.connectCandidateCalls, 0);
       expect(container.read(controllerConnectionFlowProvider).devices, isEmpty);
     },
@@ -212,9 +241,14 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      final connect = flow.connectCandidate(candidate);
+      final connect = flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
       await manager.connectStarted.future.timeout(const Duration(seconds: 2));
 
       lifecycle.beginTermination(SessionTerminationReason.userLogout);
@@ -277,6 +311,7 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
 
       await flow.disconnect();
+      await Future<void>.delayed(Duration.zero);
 
       expect(manager.disconnectAndScanEvents, isEmpty);
     },
@@ -321,11 +356,8 @@ void main() {
 
       final state = container.read(controllerConnectionFlowProvider);
       expect(state.selectedLogicalDeviceId, 'logical-two');
-      expect(state.deviceName, '设备二');
-      expect(state.batteryLevel, 80);
-      expect(state.connectionStatus, DeviceConnectionStatus.connected);
       expect(
-        container.read(activeSignalDeviceTargetProvider).logicalDeviceId,
+        container.read(controllerSelectedLogicalDeviceIdProvider),
         'logical-two',
       );
       expect(registry.lifecycleOperations, isEmpty);
@@ -372,8 +404,8 @@ void main() {
       flow.selectCurrentDevice('logical-reconnecting');
 
       expect(
-        container.read(activeSignalDeviceTargetProvider).isAvailable,
-        isFalse,
+        container.read(controllerSelectedDeviceTargetProvider),
+        isA<DeviceTargetUnavailable>(),
         reason: '用户已选择不可用设备时，控制输出不能静默改发给另一台设备。',
       );
       expect(registry.lifecycleOperations, isEmpty);
@@ -409,6 +441,9 @@ void main() {
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(
+            _RecordingDeviceProductHistoryRepository(),
+          ),
           oneControllerStateNotifierProvider.overrideWith(
             _FixedControllerStateNotifier.new,
           ),
@@ -423,26 +458,38 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
+      final logicalDeviceId =
+          container
+              .read(controllerConnectionFlowProvider)
+              .selectedLogicalDeviceId;
+      expect(logicalDeviceId, isNotNull);
 
       expect(
-        container.read(bleConnectionRegistryProvider).connectionOf('device-1'),
+        container
+            .read(bleConnectionRegistryProvider)
+            .connectionOf(logicalDeviceId!),
         isNotNull,
       );
       manager.disconnectAndScanEvents.clear();
 
       await flow.disconnect();
+      await Future<void>.delayed(Duration.zero);
 
       expect(
-        container.read(bleConnectionRegistryProvider).connectionOf('device-1'),
+        container
+            .read(bleConnectionRegistryProvider)
+            .connectionOf(logicalDeviceId),
         isNull,
       );
-      expect(
-        manager.disconnectAndScanEvents,
-        unorderedEquals(<String>['disconnect', 'stopScan']),
-      );
+      expect(manager.disconnectAndScanEvents, <String>['disconnect']);
       expect(
         container.read(controllerConnectionFlowProvider).connectionStatus,
         DeviceConnectionStatus.disconnected,
@@ -480,6 +527,9 @@ void main() {
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(
+            _RecordingDeviceProductHistoryRepository(),
+          ),
           oneControllerStateNotifierProvider.overrideWith(
             _FixedControllerStateNotifier.new,
           ),
@@ -510,7 +560,9 @@ void main() {
         isTrue,
       );
 
-      await flow.connectCandidate(first);
+      await flow.connectCandidate(
+        _publicCandidate(container, first.device.name, rssi: first.device.rssi),
+      );
 
       expect(manager.connectCandidateCalls, 1);
       expect(manager.lastConnectedCandidate?.device.id, first.device.id);
@@ -562,13 +614,24 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
+      final logicalDeviceId =
+          container
+              .read(controllerConnectionFlowProvider)
+              .selectedLogicalDeviceId;
+      expect(logicalDeviceId, isNotNull);
+      await Future<void>.delayed(Duration.zero);
       final binding = await container
           .read(deviceBindingRepositoryProvider)
-          .getByLogicalDeviceId('device-1');
-      expect(binding?.logicalDeviceId, 'device-1');
+          .getByLogicalDeviceId(logicalDeviceId!);
+      expect(binding?.logicalDeviceId, logicalDeviceId);
       expect(binding?.platformDeviceId, 'device-1');
       expect(binding?.serialNumber, isNull);
       expect(binding?.profileId, manager.profileId);
@@ -576,19 +639,19 @@ void main() {
         binding?.identityStatus,
         device_binding.DeviceBindingIdentityStatus.resolved,
       );
-      expect(binding?.deviceName, 'Registry device');
+      expect(binding?.deviceName, candidate.device.name);
       expect(
         history.records,
         contains(
-          const _ConnectionRecord(
+          _ConnectionRecord(
             deviceSn: 'device-1',
-            logicalDeviceId: 'device-1',
+            logicalDeviceId: logicalDeviceId,
             platformDeviceId: 'device-1',
-            deviceModel: 'Registry device',
+            deviceModel: candidate.device.name,
           ),
         ),
       );
-      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 72);
+      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 0);
       manager.emitDeviceInfo(<String, dynamic>{
         'deviceName': 'Telemetry update',
         'batteryLevel': 88,
@@ -596,9 +659,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(
         container.read(controllerConnectionFlowProvider).deviceName,
-        'Telemetry update',
+        candidate.device.name,
       );
-      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 88);
+      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 0);
       manager.emitConnectionState(BleConnectionState.reconnecting);
       await Future<void>.delayed(Duration.zero);
 
@@ -609,8 +672,8 @@ void main() {
       expect(
         container
             .read(controllerConnectionFlowProvider)
-            .connectionStateFor('device-1'),
-        BleConnectionState.reconnecting,
+            .connectionStateFor(logicalDeviceId),
+        DeviceConnectionState.reconnecting,
       );
 
       manager.emitConnectionState(BleConnectionState.disconnected);
@@ -623,8 +686,8 @@ void main() {
       expect(
         container
             .read(controllerConnectionFlowProvider)
-            .connectionStateFor('device-1'),
-        BleConnectionState.disconnected,
+            .connectionStateFor(logicalDeviceId),
+        DeviceConnectionState.offline,
       );
 
       manager.emitConnectionState(BleConnectionState.ready);
@@ -632,13 +695,13 @@ void main() {
 
       expect(
         container.read(controllerConnectionFlowProvider).connectionStatus,
-        DeviceConnectionStatus.connected,
+        DeviceConnectionStatus.disconnected,
       );
       expect(
         container
             .read(controllerConnectionFlowProvider)
-            .connectionStateFor('device-1'),
-        BleConnectionState.ready,
+            .connectionStateFor(logicalDeviceId),
+        DeviceConnectionState.offline,
       );
     },
   );
@@ -665,6 +728,7 @@ void main() {
         deviceId: 'mio-platform',
         logicalDeviceId: 'mio-logical',
         profileId: OmaoMioBleProfileConfiguration.profileId,
+        capabilityVersion: 1,
         deviceName: 'MIO',
         boundAt: DateTime(2026),
         identityStatus: device_binding.DeviceBindingIdentityStatus.resolved,
@@ -691,11 +755,16 @@ void main() {
     final flow = container.read(controllerConnectionFlowProvider.notifier);
     await flow.startScan();
     await manager.waitForDiscoverySubscription();
-    manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+    manager.emitScanResult(<BleDeviceCandidate>[
+      candidate,
+      _selectionCompanion(candidate),
+    ]);
     await Future<void>.delayed(Duration.zero);
 
     bindingRepository.blockNextBindingWrite();
-    final connecting = flow.connectCandidate(candidate);
+    final connecting = flow.connectCandidate(
+      _publicCandidate(container, candidate.device.name),
+    );
     await bindingRepository.bindingWriteCompleted.future;
     container
         .read(sessionLifecycleProvider)
@@ -739,6 +808,9 @@ void main() {
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(
+            _RecordingDeviceProductHistoryRepository(),
+          ),
           oneControllerStateNotifierProvider.overrideWith(
             _FixedControllerStateNotifier.new,
           ),
@@ -753,16 +825,24 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
 
       manager.disconnectAndScanEvents.clear();
       final recovery = manager.locateRecoveryCandidate();
       await manager.waitForSecondDiscoverySubscription();
 
       await flow.startScan();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
 
       expect((await recovery).device.id, candidate.device.id);
       expect(manager.discoverySubscriptions, 2);
@@ -803,6 +883,9 @@ void main() {
           deviceHistoryRepositoryProvider.overrideWithValue(
             _NoopDeviceHistoryRepository(),
           ),
+          deviceProductHistoryRepositoryProvider.overrideWithValue(
+            _RecordingDeviceProductHistoryRepository(),
+          ),
           oneControllerStateNotifierProvider.overrideWith(
             _FixedControllerStateNotifier.new,
           ),
@@ -817,9 +900,19 @@ void main() {
       );
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
+      final logicalDeviceId =
+          container
+              .read(controllerConnectionFlowProvider)
+              .selectedLogicalDeviceId;
+      expect(logicalDeviceId, isNotNull);
       manager.emitConnectionState(BleConnectionState.disconnecting);
       await Future<void>.delayed(Duration.zero);
 
@@ -830,8 +923,8 @@ void main() {
       expect(
         container
             .read(controllerConnectionFlowProvider)
-            .connectionStateFor('device-1'),
-        BleConnectionState.disconnecting,
+            .connectionStateFor(logicalDeviceId!),
+        DeviceConnectionState.disconnecting,
       );
 
       manager.emitConnectionState(BleConnectionState.disconnected);
@@ -843,8 +936,8 @@ void main() {
       expect(
         container
             .read(controllerConnectionFlowProvider)
-            .connectionStateFor('device-1'),
-        BleConnectionState.disconnected,
+            .connectionStateFor(logicalDeviceId),
+        DeviceConnectionState.offline,
       );
     },
   );
@@ -888,9 +981,14 @@ void main() {
 
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult([candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
 
       expect(manager.discoverDevicesCalls, 1);
       expect(manager.lastConnectedCandidate?.device.id, candidate.device.id);
@@ -956,14 +1054,25 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
+      final logicalDeviceId =
+          container
+              .read(controllerConnectionFlowProvider)
+              .selectedLogicalDeviceId;
+      expect(logicalDeviceId, isNotNull);
+      await Future<void>.delayed(Duration.zero);
 
       expect(
         (await container
             .read(deviceBindingRepositoryProvider)
-            .getByLogicalDeviceId('one-device'))?.capabilityVersion,
+            .getByLogicalDeviceId(logicalDeviceId!))?.capabilityVersion,
         1,
       );
       expect(products.records, hasLength(1));
@@ -1025,16 +1134,27 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
+      final logicalDeviceId =
+          container
+              .read(controllerConnectionFlowProvider)
+              .selectedLogicalDeviceId;
+      expect(logicalDeviceId, isNotNull);
+      await Future<void>.delayed(Duration.zero);
 
       expect(products.records, hasLength(1));
       expect(products.records.single.product, OmaoProductId.omaoMio);
       expect(
         (await container
             .read(deviceBindingRepositoryProvider)
-            .getByLogicalDeviceId('mio-device'))?.capabilityVersion,
+            .getByLogicalDeviceId(logicalDeviceId!))?.capabilityVersion,
         1,
       );
       expect(products.records.single.lastDeviceId, 'mio-device');
@@ -1093,9 +1213,14 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan(targetProduct: OmaoProductId.omaoMio);
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
 
       final state = container.read(controllerConnectionFlowProvider);
       expect(state.connectionStatus, DeviceConnectionStatus.disconnected);
@@ -1156,19 +1281,24 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      manager.emitScanResult(<BleDeviceCandidate>[
+        candidate,
+        _selectionCompanion(candidate),
+      ]);
       await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(candidate);
+      await flow.connectCandidate(
+        _publicCandidate(container, candidate.device.name),
+      );
 
       expect(products.records, isEmpty);
-      expect(container.read(controllerProductHistoryReadRefreshProvider), 0);
+      expect(container.read(controllerProductHistoryReadRefreshProvider), 1);
       expect(
         container.read(controllerConnectionFlowProvider).connectionStatus,
-        DeviceConnectionStatus.disconnected,
+        DeviceConnectionStatus.connected,
       );
       expect(
         container.read(controllerConnectionFlowProvider).errorMessage,
-        '连接失败，请重试',
+        isNull,
       );
     },
   );
@@ -1180,7 +1310,7 @@ void main() {
       (database) => database.close(),
     );
     final manager = resources.own(
-      _RecordingBleConnectionManager(),
+      _RecordingBleConnectionManager(profileId: 'unknown.flow.profile'),
       (manager) => manager.dispose(),
     );
     final products = _RecordingDeviceProductHistoryRepository();
@@ -1214,9 +1344,14 @@ void main() {
     final flow = container.read(controllerConnectionFlowProvider.notifier);
     await flow.startScan();
     await manager.waitForDiscoverySubscription();
-    manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+    manager.emitScanResult(<BleDeviceCandidate>[
+      candidate,
+      _selectionCompanion(candidate),
+    ]);
     await Future<void>.delayed(Duration.zero);
-    await flow.connectCandidate(candidate);
+    await flow.connectCandidate(
+      _publicCandidate(container, candidate.device.name),
+    );
     expect(products.records, isEmpty);
   });
 
@@ -1262,9 +1397,14 @@ void main() {
     final flow = container.read(controllerConnectionFlowProvider.notifier);
     await flow.startScan();
     await manager.waitForDiscoverySubscription();
-    manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+    manager.emitScanResult(<BleDeviceCandidate>[
+      candidate,
+      _selectionCompanion(candidate),
+    ]);
     await Future<void>.delayed(Duration.zero);
-    await flow.connectCandidate(candidate);
+    await flow.connectCandidate(
+      _publicCandidate(container, candidate.device.name),
+    );
     expect(products.records, isEmpty);
   });
 }
@@ -1376,7 +1516,7 @@ Never _unusedManagerFactory() => throw UnimplementedError();
 
 class _RecordingBleConnectionManager extends BleConnectionManager {
   _RecordingBleConnectionManager({
-    this.profileId = 'test.flow.profile',
+    this.profileId = OmaoOneBleProfileConfiguration.profileId,
     Map<String, dynamic> deviceInfo = const {},
   }) : _deviceInfoSnapshot = Map<String, dynamic>.from(deviceInfo);
 

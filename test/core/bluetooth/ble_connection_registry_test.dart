@@ -350,129 +350,172 @@ void main() {
       );
     });
 
-    test('telemetry-delivery-replays-journal-with-original-revision', () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      final scope = Object();
-      fixture.registry.bindTelemetryScope(scope);
-      final candidate =
-          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
-      final result = await fixture.registry.connectCandidate(
-        candidate,
-        const BleConnectionRequest(),
-      );
-      final connected = result as BleConnectionSucceeded;
-      fixture.managers.single.emitDeviceInfo(<String, dynamic>{
-        'batteryLevel': 82,
-      });
-      await _flush();
+    test(
+      'device.telemetry.delivery-journal-replays-unacknowledged-revisions',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final scope = Object();
+        fixture.registry.bindTelemetryScope(scope);
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final result = await fixture.registry.connectCandidate(
+          candidate,
+          const BleConnectionRequest(),
+        );
+        final connected = result as BleConnectionSucceeded;
+        fixture.managers.single.emitDeviceInfo(<String, dynamic>{
+          'batteryLevel': 82,
+        });
+        await _flush();
 
-      final activation = fixture.registry.activateTelemetryDelivery(
-        scope: scope,
-        logicalDeviceId: 'logical-a',
-        connectionSessionId: connected.sessionId,
-      );
-      expect(activation, isA<BleTelemetryActivated>());
-      final lease = (activation as BleTelemetryActivated).lease;
-      final delta =
-          await fixture.registry
-              .openTelemetrySubscription(scope: scope, lease: lease)
-              .first;
-
-      expect(delta.scope, same(scope));
-      expect(delta.delta.logicalDeviceId, 'logical-a');
-      expect(delta.delta.connectionSessionId, connected.sessionId);
-      expect(delta.delta.sourceRevision, 1);
-      expect(delta.delta.deviceInfoDelta, <String, Object?>{
-        'batteryLevel': 82,
-      });
-      expect(
-        () => delta.delta.deviceInfoDelta['batteryLevel'] = 1,
-        throwsUnsupportedError,
-      );
-
-      final transfer = fixture.registry.transferTelemetryDelivery(
-        scope: scope,
-        from: lease,
-      );
-      expect(transfer, isA<BleTelemetryActivated>());
-      final replacementLease = (transfer as BleTelemetryActivated).lease;
-      expect(
-        fixture.registry.isCurrentTelemetryDeliveryLease(
-          scope: scope,
-          lease: lease,
-        ),
-        isFalse,
-      );
-      final replay =
-          await fixture.registry
-              .openTelemetrySubscription(scope: scope, lease: replacementLease)
-              .first;
-      expect(replay.delta.sourceRevision, delta.delta.sourceRevision);
-
-      fixture.registry.acknowledgeTelemetryDelivery(
-        scope: scope,
-        lease: replacementLease,
-        sourceRevision: delta.delta.sourceRevision,
-      );
-    });
-
-    test('telemetry-delivery.revoke-terminally-rejects-late-deltas', () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      final scope = Object();
-      fixture.registry.bindTelemetryScope(scope);
-      final candidate =
-          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
-      final connected =
-          await fixture.registry.connectCandidate(
-                candidate,
-                const BleConnectionRequest(),
-              )
-              as BleConnectionSucceeded;
-      final activation =
-          fixture.registry.activateTelemetryDelivery(
-                scope: scope,
-                logicalDeviceId: 'logical-a',
-                connectionSessionId: connected.sessionId,
-              )
-              as BleTelemetryActivated;
-      final lease = activation.lease;
-      final received = <BleScopedTelemetryDelta>[];
-      final subscription = fixture.registry
-          .openTelemetrySubscription(scope: scope, lease: lease)
-          .listen(received.add);
-      addTearDown(subscription.cancel);
-
-      expect(
-        fixture.registry.revokeTelemetryDelivery(scope: scope, lease: lease),
-        isTrue,
-      );
-      fixture.managers.single.emitDeviceInfo(<String, dynamic>{
-        'batteryLevel': 71,
-      });
-      await _flush();
-
-      expect(received, isEmpty);
-      expect(
-        fixture.registry.activateTelemetryDelivery(
+        final activation = fixture.registry.activateTelemetryDelivery(
           scope: scope,
           logicalDeviceId: 'logical-a',
           connectionSessionId: connected.sessionId,
-        ),
-        isA<BleTelemetryActivationRejected>().having(
+        );
+        expect(activation, isA<BleTelemetryActivated>());
+        final lease = (activation as BleTelemetryActivated).lease;
+        final delta =
+            await fixture.registry
+                .openTelemetrySubscription(scope: scope, lease: lease)
+                .first;
+
+        expect(delta.scope, same(scope));
+        expect(delta.delta.logicalDeviceId, 'logical-a');
+        expect(delta.delta.connectionSessionId, connected.sessionId);
+        expect(delta.delta.sourceRevision, 1);
+        expect(delta.delta.deviceInfoDelta, <String, Object?>{
+          'batteryLevel': 82,
+        });
+        expect(
+          () => delta.delta.deviceInfoDelta['batteryLevel'] = 1,
+          throwsUnsupportedError,
+        );
+
+        final transfer = fixture.registry.transferTelemetryDelivery(
+          scope: scope,
+          from: lease,
+        );
+        expect(transfer, isA<BleTelemetryActivated>());
+        final replacementLease = (transfer as BleTelemetryActivated).lease;
+        expect(
+          fixture.registry.isCurrentTelemetryDeliveryLease(
+            scope: scope,
+            lease: lease,
+          ),
+          isFalse,
+        );
+        final replay =
+            await fixture.registry
+                .openTelemetrySubscription(
+                  scope: scope,
+                  lease: replacementLease,
+                )
+                .first;
+        expect(replay.delta.sourceRevision, delta.delta.sourceRevision);
+
+        fixture.registry.acknowledgeTelemetryDelivery(
+          scope: scope,
+          lease: replacementLease,
+          sourceRevision: delta.delta.sourceRevision,
+        );
+      },
+    );
+
+    test(
+      'device.telemetry.catalog-removal-revokes-old-lease-and-journal',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final scope = Object();
+        fixture.registry.bindTelemetryScope(scope);
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+        final connected =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(),
+                )
+                as BleConnectionSucceeded;
+        final activation =
+            fixture.registry.activateTelemetryDelivery(
+                  scope: scope,
+                  logicalDeviceId: 'logical-a',
+                  connectionSessionId: connected.sessionId,
+                )
+                as BleTelemetryActivated;
+        final lease = activation.lease;
+        final received = <BleScopedTelemetryDelta>[];
+        final subscription = fixture.registry
+            .openTelemetrySubscription(scope: scope, lease: lease)
+            .listen(received.add);
+        addTearDown(subscription.cancel);
+
+        expect(
+          fixture.registry.revokeTelemetryDelivery(scope: scope, lease: lease),
+          isTrue,
+        );
+        fixture.managers.single.emitDeviceInfo(<String, dynamic>{
+          'batteryLevel': 71,
+        });
+        await _flush();
+
+        expect(received, isEmpty);
+        expect(
+          fixture.registry.activateTelemetryDelivery(
+            scope: scope,
+            logicalDeviceId: 'logical-a',
+            connectionSessionId: connected.sessionId,
+          ),
+          isA<BleTelemetryActivationRejected>().having(
+            (result) => result.reason,
+            'reason',
+            BleTelemetryActivationRejection.deliveryRevoked,
+          ),
+        );
+        expect(
+          fixture.registry.isCurrentTelemetryDeliveryLease(
+            scope: scope,
+            lease: lease,
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test('device.telemetry.scope-tombstone-is-bounded', () async {
+      final fixture = _Fixture(blockManagerConnect: true);
+      addTearDown(fixture.dispose);
+      final oldScope = Object();
+      fixture.registry.bindTelemetryScope(oldScope);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+
+      final connecting = fixture.registry.connectCandidate(
+        candidate,
+        const BleConnectionRequest(),
+      );
+      await _flush();
+      await fixture.managers.single.connectStarted;
+      fixture.registry.terminateTelemetryDeliveryScope(oldScope);
+      fixture.managers.single.completeConnect();
+
+      expect(
+        await connecting,
+        isA<BleConnectionFailed>().having(
           (result) => result.reason,
           'reason',
-          BleTelemetryActivationRejection.deliveryRevoked,
+          BleConnectionFailureReason.cancelled,
         ),
       );
-      expect(
-        fixture.registry.isCurrentTelemetryDeliveryLease(
-          scope: scope,
-          lease: lease,
-        ),
-        isFalse,
-      );
+      expect(fixture.registry.connectionOf('logical-a'), isNull);
+
+      // Completion removes the only pending operation, releasing the
+      // terminated-scope tombstone so the next runtime can bind normally.
+      final nextScope = Object();
+      fixture.registry.bindTelemetryScope(nextScope);
+      expect(fixture.registry.currentTelemetryScope, same(nextScope));
     });
 
     test(
@@ -485,7 +528,10 @@ void main() {
         );
         final androidIdentity = await resolver.resolve(androidConnection);
 
-        expect(androidIdentity.logicalDeviceId, 'AA:BB:CC:DD:EE:FF');
+        expect(
+          androidIdentity.logicalDeviceId,
+          'ldid:v1:platform:QUE6QkI6Q0M6REQ6RUU6RkY',
+        );
         expect(androidIdentity.platformDeviceId, 'AA:BB:CC:DD:EE:FF');
         expect(
           androidIdentity.type,
@@ -500,7 +546,7 @@ void main() {
         );
         expect(
           iosIdentity.logicalDeviceId,
-          'e006b3a7-ef7b-4980-a668-1f8005f84383',
+          'ldid:v1:platform:ZTAwNmIzYTctZWY3Yi00OTgwLWE2NjgtMWY4MDA1Zjg0Mzgz',
         );
 
         final serialConnection = _confirmedConnection(
@@ -510,7 +556,10 @@ void main() {
         );
         final serialIdentity = await resolver.resolve(serialConnection);
 
-        expect(serialIdentity.logicalDeviceId, 'profile-serial:SERIAL-42');
+        expect(
+          serialIdentity.logicalDeviceId,
+          'ldid:v1:serial:cHJvZmlsZS1zZXJpYWw:U0VSSUFMLTQy',
+        );
         expect(serialIdentity.platformDeviceId, 'rotating-platform-id');
         expect(serialIdentity.type, BleLogicalDeviceIdentityType.serialNumber);
         await expectLater(
@@ -612,7 +661,10 @@ void main() {
 
         expect(result, isA<BleConnectionSucceeded>());
         final success = result as BleConnectionSucceeded;
-        expect(success.logicalDeviceId, 'profile-serial:SERIAL-42');
+        expect(
+          success.logicalDeviceId,
+          'ldid:v1:serial:cHJvZmlsZS1zZXJpYWw:U0VSSUFMLTQy',
+        );
         final connection = fixture.registry.connectionOf(
           success.logicalDeviceId!,
         );

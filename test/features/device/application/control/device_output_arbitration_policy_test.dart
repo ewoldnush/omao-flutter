@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/device/application/control/device_control_actions.dart';
 import 'package:omao_app/features/device/application/control/device_output_arbitration_policy.dart';
-import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
-import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
+import 'package:omao_app/features/device/application/control/device_control_target.dart';
+import 'package:omao_app/features/device/application/control/device_output_contract.dart';
 
 void main() {
   const policy = DeviceOutputArbitrationPolicy();

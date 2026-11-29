@@ -56,7 +56,7 @@ void main() {
         FlutterFixtureSlot.resonancePlaybackSubtitle,
       ]);
       expect(FlutterFixtureScenario.resonancePlayback.testPaths, [
-        'test/real_fixtures/resonance',
+        'test/real_fixtures/resonance/resonance_playback_real_fixture_test.dart',
       ]);
       expect(
         FlutterFixtureScenario.values.every(

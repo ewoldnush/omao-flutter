@@ -1,5 +1,5 @@
-import '../../../device/application/control/device_feature_signal_output.dart';
-import '../../../device/application/control/device_signal_output_port.dart';
+import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/control/device_output_contract.dart';
 
 /// Session-bound output side of Controller waveform playback.
 ///
@@ -8,16 +8,16 @@ import '../../../device/application/control/device_signal_output_port.dart';
 /// are never retried against another target.
 class WaveformSessionOutputAdapter {
   WaveformSessionOutputAdapter({
-    required DeviceFeatureSignalOutput output,
+    required DeviceSignalOutput output,
     this.onRejected,
   }) : _output = output;
 
-  DeviceFeatureSignalOutput _output;
+  DeviceSignalOutput _output;
   final void Function(DeviceOutputSubmissionResult result)? onRejected;
 
-  DeviceFeatureSignalOutput get output => _output;
+  DeviceSignalOutput get output => _output;
 
-  void rebind(DeviceFeatureSignalOutput output) {
+  void rebind(DeviceSignalOutput output) {
     _output = output;
   }
 

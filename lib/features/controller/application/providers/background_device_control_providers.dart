@@ -57,8 +57,6 @@ final backgroundDeviceControlProvider = NotifierProvider<
 /// safety packet and closes the physical connection.
 final bleOutputSessionParticipantProvider = Provider<SessionParticipant>((ref) {
   return BleOutputSessionParticipant(
-    stopSignalModes:
-        ref.read(signalModeNotifierProvider.notifier).terminateSessionOutput,
     stopBackgroundControl:
         ref
             .read(backgroundDeviceControlProvider.notifier)
@@ -73,17 +71,14 @@ final bleOutputSessionParticipantProvider = Provider<SessionParticipant>((ref) {
 /// higher priority than successfully hiding UI or clearing in-memory state.
 class BleOutputSessionParticipant implements SessionParticipant {
   BleOutputSessionParticipant({
-    required Future<void> Function() stopSignalModes,
     required Future<void> Function() stopBackgroundControl,
     required Future<void> Function(SessionTermination termination) stopCoreBle,
     void Function(String step, Object error, StackTrace stackTrace)?
     onStepError,
-  }) : _stopSignalModes = stopSignalModes,
-       _stopBackgroundControl = stopBackgroundControl,
+  }) : _stopBackgroundControl = stopBackgroundControl,
        _stopCoreBle = stopCoreBle,
        _onStepError = onStepError;
 
-  final Future<void> Function() _stopSignalModes;
   final Future<void> Function() _stopBackgroundControl;
   final Future<void> Function(SessionTermination termination) _stopCoreBle;
   final void Function(String step, Object error, StackTrace stackTrace)?
@@ -94,7 +89,6 @@ class BleOutputSessionParticipant implements SessionParticipant {
 
   @override
   Future<void> terminateSession(SessionTermination termination) async {
-    await _runStep('stopSignalModes', _stopSignalModes);
     await _runStep('stopBackgroundControl', _stopBackgroundControl);
     await _runStep('stopCoreBle', () => _stopCoreBle(termination));
   }
@@ -386,11 +380,36 @@ class BackgroundDeviceControlNotifier
         if (channel == null || intensity == null) {
           return;
         }
-        final signalMode = ref.read(signalModeNotifierProvider.notifier);
-        if (channel == 'swing') {
-          signalMode.setPresetSwingIntensity(intensity);
-        } else if (channel == 'vibration') {
-          signalMode.setPresetVibrationIntensity(intensity);
+        final selected = ref.read(controllerSelectedDeviceContextProvider);
+        final logicalDeviceId = selected.logicalDeviceId;
+        final connectionSessionId = selected.connectionSessionId;
+        if (logicalDeviceId == null || connectionSessionId == null) return;
+        if (selected.product == OmaoProductId.omaoOne) {
+          final controller = ref.read(
+            oneControllerStateNotifierProvider.notifier,
+          );
+          if (channel == 'swing') {
+            controller.setSwingIntensity(
+              intensity,
+              logicalDeviceId: logicalDeviceId,
+              connectionSessionId: connectionSessionId,
+            );
+          } else if (channel == 'vibration') {
+            controller.setVibrationIntensity(
+              intensity,
+              logicalDeviceId: logicalDeviceId,
+              connectionSessionId: connectionSessionId,
+            );
+          }
+        } else if (selected.product == OmaoProductId.omaoMio &&
+            channel == 'vibration') {
+          ref
+              .read(mioControllerStateNotifierProvider.notifier)
+              .setStrength(
+                intensity,
+                logicalDeviceId: logicalDeviceId,
+                connectionSessionId: connectionSessionId,
+              );
         }
     }
   }

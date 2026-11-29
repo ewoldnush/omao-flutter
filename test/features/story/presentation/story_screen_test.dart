@@ -9,7 +9,6 @@ import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_sender.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -26,9 +25,6 @@ import 'package:omao_app/features/story/domain/models/story_checkpoint.dart';
 import 'package:omao_app/features/story/domain/models/story_progress.dart';
 import 'package:omao_app/features/story/domain/repositories/story_repository.dart';
 import 'package:omao_app/features/story/presentation/screens/story_screen.dart';
-import 'package:omao_app/features/device/application/control/device_control_providers.dart';
-import 'package:omao_app/features/resonance/domain/models/player_state.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -507,7 +503,6 @@ void main() {
       );
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       arbitrator.activateSessionOutput(sessionGeneration: lifecycle.generation);
-      final signalMode = _ArbitrationTrackingSignalModeNotifier(arbitrator);
       final services = <StoryBridgeService>[];
       final surfaceTransitions = <String>[];
       var showUnityCalls = 0;
@@ -562,7 +557,6 @@ void main() {
           storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
           bleSignalArbitratorProvider.overrideWithValue(arbitrator),
           sessionLifecycleProvider.overrideWithValue(lifecycle),
-          signalModeNotifierProvider.overrideWith(() => signalMode),
           storyBridgeServiceProvider.overrideWith(createRebuildableService),
           authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
           hasEverConnectedDeviceProvider.overrideWith((_) async => true),
@@ -590,8 +584,6 @@ void main() {
 
       expect(find.byType(StoryScreen), findsOneWidget);
       expect(showUnityCalls, 1);
-      expect(container.read(signalModeNotifierProvider), SignalMode.story);
-      expect(arbitrator.exclusiveSource, SignalSource.story);
 
       storageNotifier.markLoading();
       await tester.pump();
@@ -615,14 +607,10 @@ void main() {
         container.read(storyControlLeaseCoordinatorProvider).currentLease,
         isNull,
       );
-      expect(container.read(signalModeNotifierProvider), SignalMode.off);
-      expect(arbitrator.exclusiveSource, isNull);
       expect(
         surfaceTransitions,
         contains('${services.indexOf(rebuiltService) + 1}:false'),
       );
-      await tester.pump(BleSignalSender.sendInterval);
-      expect(arbitrator.lastDispatchedDeviceSignal, isNotNull);
       expect(tester.takeException(), isNull);
     },
   );
@@ -674,28 +662,6 @@ class _RebuildableUserStorageNotifier extends UserStorageNotifier {
 class _NoopUserStorageService implements UserStorageService {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _ArbitrationTrackingSignalModeNotifier extends SignalModeNotifier {
-  _ArbitrationTrackingSignalModeNotifier(this._arbitrator);
-
-  final BleSignalArbitrator _arbitrator;
-
-  @override
-  SignalMode build() => SignalMode.off;
-
-  @override
-  Future<void> enterStoryControl() async {
-    _arbitrator.beginExclusiveControl(SignalSource.story);
-    state = SignalMode.story;
-  }
-
-  @override
-  Future<void> exitStoryControl() async {
-    _arbitrator.endExclusiveControl(SignalSource.story);
-    _arbitrator.authorizeSource(null);
-    state = SignalMode.off;
-  }
 }
 
 class _VerifiedAuthNotifier extends AuthNotifier {

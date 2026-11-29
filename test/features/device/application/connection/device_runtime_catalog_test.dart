@@ -13,13 +13,18 @@ void main() {
     final store = container.read(deviceRuntimeStoreProvider.notifier);
 
     store.replace(
-      DeviceRuntimeState(
-        devicesByLogicalDeviceId: const {'one': _runtime},
+      DeviceRuntimeState.entries(
+        entriesByLogicalDeviceId: const {
+          'one': DeviceRuntimeEntry(
+            snapshot: _runtime,
+            telemetrySupport: null,
+            admissionProductIntent: null,
+          ),
+        },
       ),
     );
     expect(
-      container
-          .read(deviceConnectionAvailabilityProvider('one')),
+      container.read(deviceConnectionAvailabilityProvider('one')),
       isA<DeviceConnectionAvailable>().having(
         (availability) => availability.runtime.connectionSessionId,
         'session',
@@ -28,8 +33,8 @@ void main() {
     );
 
     store.replace(
-      DeviceRuntimeState(
-        devicesByLogicalDeviceId: const {},
+      DeviceRuntimeState.entries(
+        entriesByLogicalDeviceId: const {},
         lastUnavailableByLogicalDeviceId: {
           'one': DeviceTerminalEntry(
             connectionSessionId: 4,
@@ -40,11 +45,13 @@ void main() {
       ),
     );
     expect(
-      container
-          .read(deviceConnectionAvailabilityProvider('one')),
+      container.read(deviceConnectionAvailabilityProvider('one')),
       isA<DeviceConnectionUnavailable>()
-          .having((availability) => availability.reason, 'reason',
-              DeviceConnectionUnavailableReason.linkLost)
+          .having(
+            (availability) => availability.reason,
+            'reason',
+            DeviceConnectionUnavailableReason.linkLost,
+          )
           .having(
             (availability) => availability.connectionSessionId,
             'session',
@@ -52,11 +59,13 @@ void main() {
           ),
     );
     expect(
-      container
-          .read(deviceConnectionAvailabilityProvider('unknown')),
+      container.read(deviceConnectionAvailabilityProvider('unknown')),
       isA<DeviceConnectionUnavailable>()
-          .having((availability) => availability.reason, 'reason',
-              DeviceConnectionUnavailableReason.unknown)
+          .having(
+            (availability) => availability.reason,
+            'reason',
+            DeviceConnectionUnavailableReason.unknown,
+          )
           .having(
             (availability) => availability.connectionSessionId,
             'session',

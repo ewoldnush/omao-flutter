@@ -1,22 +1,25 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../domain/models/device_history_record.dart';
 import '../domain/repositories/device_history_repository.dart';
 
+class DeviceHistoryProtocolException implements Exception {
+  const DeviceHistoryProtocolException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'DeviceHistoryProtocolException: $message';
+}
+
 class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
   DeviceHistoryRepositoryImpl(this._apiClient);
 
   final ApiClient _apiClient;
-
-  /// 后端 Jackson 只接受这个格式的 LocalDateTime。与 story_repository_impl
-  /// 里 `_backendDateTimeFormat` 同一约定。
-  static final DateFormat _backendDateTimeFormat = DateFormat(
-    'yyyy-MM-dd HH:mm:ss',
-  );
 
   @override
   Future<List<DeviceHistoryRecord>> fetchMyDevices() async {
@@ -30,13 +33,12 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
         throw Exception(msg);
       }
       final data = json['data'];
-      if (data is! List) return const [];
-      return data
-          .whereType<Map>()
-          .map(
-            (e) => DeviceHistoryRecord.fromJson(Map<String, dynamic>.from(e)),
-          )
-          .toList(growable: false);
+      if (data is! List) {
+        throw const DeviceHistoryProtocolException(
+          'Successful history response must contain a list',
+        );
+      }
+      return List<DeviceHistoryRecord>.unmodifiable(data.map(_parseRecord));
     } catch (e, st) {
       debugPrint('[DeviceHistory] fetchMyDevices failed: $e\n$st');
       rethrow;
@@ -64,12 +66,8 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
       return;
     }
     try {
-      final now = _backendDateTimeFormat.format(DateTime.now());
       final body = <String, dynamic>{
         'deviceSn': sn,
-        'firstConnectionAt': now,
-        'lastConnectionAt': now,
-        'connectionCount': 1,
         if (deviceModel != null && deviceModel.trim().isNotEmpty)
           'deviceModel': deviceModel.trim(),
         if (brand != null && brand.trim().isNotEmpty) 'brand': brand.trim(),
@@ -78,43 +76,24 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
         if (platformDeviceId != null && platformDeviceId.trim().isNotEmpty)
           'platformDeviceId': platformDeviceId.trim(),
       };
-      final hasExtendedIdentity =
-          body.containsKey('logicalDeviceId') ||
-          body.containsKey('platformDeviceId');
-      Map<String, dynamic> json;
-      try {
-        json = await _apiClient.post(
-          ApiEndpoints.userDevices,
-          data: Map<String, dynamic>.from(body),
+      final connectionEventId = const Uuid().v4();
+      final options = Options(headers: {'Idempotency-Key': connectionEventId});
+      var json = await _apiClient.post(
+        ApiEndpoints.userDevices,
+        data: Map<String, dynamic>.from(body),
+        options: options,
+      );
+      if (_mayRetryWithoutUnsupportedIdentityFields(json, body)) {
+        final unsupported = List<String>.from(
+          json['unsupportedFields'] as List,
         );
-      } on DioException catch (error) {
-        final statusCode = error.response?.statusCode;
-        if (!hasExtendedIdentity ||
-            statusCode == null ||
-            statusCode < 400 ||
-            statusCode >= 500) {
-          rethrow;
+        for (final field in unsupported) {
+          body.remove(field);
         }
-        // Strict older servers can reject unknown JSON fields at HTTP level.
-        // Retry the exact historical request shape in that case as well.
-        body
-          ..remove('logicalDeviceId')
-          ..remove('platformDeviceId');
         json = await _apiClient.post(
           ApiEndpoints.userDevices,
           data: Map<String, dynamic>.from(body),
-        );
-      }
-      if (!_isSuccess(json) && hasExtendedIdentity) {
-        // Older deployments can reject unknown JSON fields. Retry the exact
-        // historical request shape so the additive identity metadata never
-        // prevents the pre-existing device-history behavior.
-        body
-          ..remove('logicalDeviceId')
-          ..remove('platformDeviceId');
-        json = await _apiClient.post(
-          ApiEndpoints.userDevices,
-          data: Map<String, dynamic>.from(body),
+          options: options,
         );
       }
       if (!_isSuccess(json)) {
@@ -140,4 +119,130 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
         code is int ? code : int.tryParse('${code ?? ''}'.trim());
     return numericCode == 200 || numericCode == 0;
   }
+
+  static bool _mayRetryWithoutUnsupportedIdentityFields(
+    Map<String, dynamic> json,
+    Map<String, dynamic> body,
+  ) {
+    if (json['code'] != 'unsupported_request_fields' ||
+        json['requestApplied'] != false) {
+      return false;
+    }
+    final unsupported = json['unsupportedFields'];
+    if (unsupported is! List || unsupported.isEmpty) return false;
+    const allowed = {'logicalDeviceId', 'platformDeviceId'};
+    return unsupported.every(
+      (field) =>
+          field is String && allowed.contains(field) && body.containsKey(field),
+    );
+  }
+
+  static DeviceHistoryRecord _parseRecord(Object? raw) {
+    if (raw is! Map) {
+      throw const DeviceHistoryProtocolException(
+        'History item must be an object',
+      );
+    }
+    final json = Map<String, dynamic>.from(raw);
+    final id = _requiredPositiveInt(json, const ['id']);
+    final deviceSn = _requiredString(json, const ['deviceSn', 'device_sn']);
+    _validateOptionalNonNegativeInt(json, const [
+      'connectionCount',
+      'connection_count',
+    ]);
+    _validateOptionalDate(json, const [
+      'firstConnectionAt',
+      'first_connection_at',
+    ]);
+    _validateOptionalDate(json, const [
+      'lastConnectionAt',
+      'last_connection_at',
+    ]);
+    final record = DeviceHistoryRecord.fromJson(json);
+    if (record.id != id || record.deviceSn != deviceSn) {
+      throw const DeviceHistoryProtocolException(
+        'History item has invalid identity',
+      );
+    }
+    return record;
+  }
+
+  static int _requiredPositiveInt(
+    Map<String, dynamic> json,
+    List<String> keys,
+  ) {
+    final value = _presentValue(json, keys);
+    final parsed =
+        value is int
+            ? value
+            : value is String
+            ? int.tryParse(value.trim())
+            : null;
+    if (parsed == null || parsed <= 0) {
+      throw const DeviceHistoryProtocolException('History item has invalid id');
+    }
+    return parsed;
+  }
+
+  static String _requiredString(Map<String, dynamic> json, List<String> keys) {
+    final value = _presentValue(json, keys);
+    if (value is! String || value.trim().isEmpty) {
+      throw const DeviceHistoryProtocolException(
+        'History item has invalid deviceSn',
+      );
+    }
+    return value.trim();
+  }
+
+  static void _validateOptionalNonNegativeInt(
+    Map<String, dynamic> json,
+    List<String> keys,
+  ) {
+    if (!_containsAny(json, keys)) return;
+    final value = _presentValue(json, keys);
+    final parsed =
+        value is int
+            ? value
+            : value is String
+            ? int.tryParse(value.trim())
+            : null;
+    if (parsed == null || parsed < 0) {
+      throw const DeviceHistoryProtocolException(
+        'History item has invalid connectionCount',
+      );
+    }
+  }
+
+  static void _validateOptionalDate(
+    Map<String, dynamic> json,
+    List<String> keys,
+  ) {
+    if (!_containsAny(json, keys)) return;
+    final value = _presentValue(json, keys);
+    if (value is! String ||
+        DateTime.tryParse(value.replaceFirst(' ', 'T')) == null) {
+      throw const DeviceHistoryProtocolException(
+        'History item has invalid timestamp',
+      );
+    }
+  }
+
+  static Object? _presentValue(
+    Map<String, dynamic> json,
+    List<String> keys, {
+    bool required = true,
+  }) {
+    for (final key in keys) {
+      if (json.containsKey(key)) return json[key];
+    }
+    if (required) {
+      throw const DeviceHistoryProtocolException(
+        'History item is missing a required field',
+      );
+    }
+    return null;
+  }
+
+  static bool _containsAny(Map<String, dynamic> json, List<String> keys) =>
+      keys.any(json.containsKey);
 }

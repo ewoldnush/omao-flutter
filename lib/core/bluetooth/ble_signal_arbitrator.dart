@@ -490,7 +490,7 @@ class BleSignalArbitrator {
 
   /// Selects the only non-exclusive source allowed to write BLE signals.
   ///
-  /// This is the normal ownership path used by [SignalModeNotifier]. A source
+  /// This is the normal ownership path used by Device output grants. A source
   /// that was active before the hand-off is stopped instead of being allowed to
   /// win later by enum ordering.
   void authorizeSource(SignalSource? source) {

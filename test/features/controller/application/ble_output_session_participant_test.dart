@@ -15,10 +15,6 @@ void main() {
       final calls = <String>[];
       final failedSteps = <String>[];
       final participant = BleOutputSessionParticipant(
-        stopSignalModes: () async {
-          calls.add('signal');
-          throw StateError('signal cleanup failed');
-        },
         stopBackgroundControl: () async {
           calls.add('background');
           throw StateError('background cleanup failed');
@@ -29,8 +25,8 @@ void main() {
 
       await participant.terminateSession(termination);
 
-      expect(calls, ['signal', 'background', 'coreBle']);
-      expect(failedSteps, ['stopSignalModes', 'stopBackgroundControl']);
+      expect(calls, ['background', 'coreBle']);
+      expect(failedSteps, ['stopBackgroundControl']);
     },
   );
 
@@ -44,7 +40,6 @@ void main() {
     final calls = <String>[];
     final failedSteps = <String>[];
     final participant = BleOutputSessionParticipant(
-      stopSignalModes: () async => calls.add('signal'),
       stopBackgroundControl: () async => calls.add('background'),
       stopCoreBle: (_) async {
         calls.add('coreBle');
@@ -55,7 +50,7 @@ void main() {
 
     await participant.terminateSession(termination);
 
-    expect(calls, ['signal', 'background', 'coreBle']);
+    expect(calls, ['background', 'coreBle']);
     expect(failedSteps, ['stopCoreBle']);
   });
 }

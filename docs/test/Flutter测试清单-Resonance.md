@@ -351,13 +351,14 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.signal.sync-writes-payload` | 音频进度、信号文件和强度通过 Device 共鸣输出端口换算为预期 BLE payload；服务停止时请求双零空闲帧。 | Service + Device output port + fake BLE | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
 | `resonance.signal.pause-with-output-lease-writes-idle-and-resumes` | 共鸣音频暂停时，服务经 Device 输出端口请求双零空闲帧；恢复播放后仍可沿当前 Device 授予的输出资格继续按时间线发送非零信号。 | Service + Device output port + fake BLE | ✅ | 同上 |
 | `resonance.signal.paused-start-keeps-output-idle-until-resume` | 同步已暂停时即使强度为非零、异步时间线加载随后完成，也只能经 Device 输出端口维持双零空闲帧；仅在音频恢复播放后才允许沿当前输出资格发送时间线信号。 | Service + Device output port + fake BLE | ✅ | 同上 |
-| `resonance.signal-output.grant-broadcasts-to-every-authorized-target` | 实际 `signalSyncServiceProvider` 对每个获 Device 授权的 target/session 广播同一音频时间线；撤销其中一个仅使该 target idle，其他 target 继续同步，全部撤销后停止服务。 | Provider + participant registry + two recording output ports | ✅ | `test/features/resonance/application/resonance_production_signal_pipeline_test.dart` |
 | `resonance.signal-analysis.session-revoked-skips-persistence-and-start` | 缺少信号文件时，异步分析在账号 session 失效后返回不得写入 signal file，也不得启动同步时间线。 | Provider + 内存 Drift + deferred analysis fake + SessionLifecycle | ✅ | 同上 |
 | `resonance.signal-analysis.generates-persists-and-starts-for-active-session` | 活跃 session 下缺少信号文件时，Resonance 必须调用分析服务、持久化生成路径、恢复 idle 分析状态并启动时间线同步。 | Provider + 内存 Drift + file fake + SessionLifecycle | ✅ | 同上 |
 | `resonance.signal-output.avoids-ble-dependencies` | 共鸣同步服务及其 Provider 不得直接导入 BLE registry、manager、arbitrator、lease 或 BLE 信号类型；所有输出必须经过 Device 共鸣输出端口。 | 静态依赖契约 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
-| `resonance.signal-output.router-target-comes-from-participant` | 共鸣输出 router 的 target 只能来自 Device 下发的 participant context 与授权回调，不能回读当前设备选择或控制域。 | 静态依赖契约 | ✅ | 同上 |
-| `signal.mode.paused-strength-keeps-resonance-output-idle-until-playback-resumes` | 已有音频条目且处于暂停状态时，用户调高共鸣强度不得触发时间线加载后的非零 BLE 输出；切回播放后才允许通过同一共鸣模式链路输出波形。 | Provider + 内存 Drift + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
-| `story.control.return.restores-controller-output` | Story 独占控制释放后，用户重新开启 Controller 预设时，当前 Device session domain 必须重新授权并经其 output port 写出非零帧，而不是仅停留在 Flutter 状态或安全停止帧。 | Provider + Device domain + fake BLE transport | ✅ | 同上 |
+| `resonance.signal-output.router-target-comes-from-grant` | 共鸣输出 router 只消费当前 grant 的 output，不能回读当前设备选择或 Device 内部控制状态。 | 静态依赖契约 | 无 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
+| `resonance.output-grant.acquires-selected-exact-target` | 选择同步共鸣时，只能为 Resonance 明确选择的 exact target 申请 `resonance` grant；授权成功后强度写入保持在 Resonance 自己的状态。 | Service + typed Device control fake | ✅ | `test/features/resonance/application/resonance_device_control_test.dart` |
+| `resonance.output-grant.unavailable-target-does-not-acquire-or-mutate` | target 不可用时，不申请 grant、不回退到其他设备，也不改变共鸣强度意图。 | 同上 | ✅ | 同上 |
+| `resonance.output.paused-strength-keeps-grant-idle-until-playback-resumes` | 已有音频条目且处于暂停状态时，用户调高共鸣强度不得触发时间线加载后的非零输出；切回播放后才允许经当前 `resonance` grant 输出波形。 | Provider + Device output fake | 🟡 | 待补充 |
+| `story.control.return.restores-controller-output` | Story 授权释放后，用户重新开启 Controller 预设时，当前 exact target 必须重新签发 `preset` grant 并写出非零帧，而不是仅更新 Flutter 状态或安全停止帧。 | Provider + Device manager + fake BLE transport | 🟡 | 待补充 |
 
 真实音频播放、系统媒体控制、系统选择器、视频转码为 ⏸️。
 

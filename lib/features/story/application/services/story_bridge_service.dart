@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../../../core/devices/models/device_channel.dart';
-import '../../../device/application/control/device_feature_signal_output.dart';
-import '../../../device/application/control/device_signal_output_port.dart';
+import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/control/device_output_contract.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/unity_message.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -20,7 +20,7 @@ class StoryBridgeService {
     required Future<void> Function() showFlutter,
     required Future<void> Function() initUnityEngine,
     required StoryRepository storyRepository,
-    DeviceFeatureSignalOutput? storyOutput,
+    DeviceSignalOutput? storyOutput,
     Future<void> Function()? pauseResonancePlayback,
     Future<void> Function()? enterStoryControl,
     FutureOr<void> Function()? exitStoryControl,
@@ -65,7 +65,7 @@ class StoryBridgeService {
   final Future<void> Function() _showFlutter;
   final Future<void> Function() _initUnityEngine;
   final StoryRepository _storyRepository;
-  final DeviceFeatureSignalOutput? _storyOutput;
+  final DeviceSignalOutput? _storyOutput;
   final Future<void> Function()? _pauseResonancePlayback;
   final Future<void> Function()? _enterStoryControl;
   final FutureOr<void> Function()? _exitStoryControl;

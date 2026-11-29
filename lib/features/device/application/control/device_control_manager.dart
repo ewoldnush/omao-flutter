@@ -10,8 +10,8 @@ import '../../../../core/bluetooth/ble_output_stop_registry.dart';
 import 'device_control_actions.dart';
 import 'device_logical_output_adapter.dart';
 import 'device_output_arbitration_policy.dart';
-import 'device_signal_control_registry.dart';
-import 'device_signal_output_port.dart';
+import 'device_control_target.dart';
+import 'device_output_contract.dart';
 
 enum DeviceOutputStopReason {
   idleRequested,

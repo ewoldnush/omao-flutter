@@ -16,9 +16,9 @@ import '../../../controller/application/providers/controller_providers.dart';
 import '../../application/models/resonance_motor.dart';
 import '../../application/models/resonance_motor_preset.dart';
 import '../../application/providers/resonance_motor_providers.dart';
-import '../../../device/application/control/device_control_providers.dart';
+import '../../application/providers/signal_providers.dart';
+import '../../../device/application/control/device_control_actions.dart';
 import '../../application/control/resonance_device_control.dart';
-import '../../domain/models/player_state.dart';
 
 /// 播放器底部设备控制面板：连接设备按钮、同步共鸣 / 使用预设展开区及预设选择弹框。
 class PlayerBottomDevicePanel extends ConsumerStatefulWidget {
@@ -92,7 +92,7 @@ class _PlayerBottomDevicePanelState
       expandedHeight: expandedHeight,
     );
     final showPanelScrim = panelProgress > 0.18;
-    final signalMode = ref.watch(signalModeNotifierProvider);
+    final outputOwner = ref.watch(resonanceSelectedOutputOwnerProvider);
 
     return Stack(
       children: [
@@ -112,7 +112,7 @@ class _PlayerBottomDevicePanelState
         Align(
           alignment: Alignment.bottomCenter,
           child: _buildDevicePanel(
-            signalMode: signalMode,
+            outputOwner: outputOwner,
             panelHeight: panelHeight,
             collapsedHeight: collapsedHeight,
             previewHeight: previewHeight,
@@ -124,7 +124,7 @@ class _PlayerBottomDevicePanelState
   }
 
   Widget _buildDevicePanel({
-    required SignalMode signalMode,
+    required DeviceOutputOwner? outputOwner,
     required double panelHeight,
     required double collapsedHeight,
     required double previewHeight,
@@ -284,7 +284,7 @@ class _PlayerBottomDevicePanelState
                       ),
                       child: _buildControlPanelContent(
                         playerTokens,
-                        signalMode,
+                        outputOwner,
                         metrics,
                       ),
                     ),
@@ -408,12 +408,12 @@ class _PlayerBottomDevicePanelState
 
   Widget _buildControlPanelContent(
     PlayerAppearanceTokens playerTokens,
-    SignalMode signalMode,
+    DeviceOutputOwner? outputOwner,
     _DevicePanelMetrics metrics,
   ) {
-    final isResonanceMode = signalMode == SignalMode.resonance;
-    final isPresetMode = signalMode == SignalMode.preset;
-    final isStoryControl = signalMode == SignalMode.story;
+    final isResonanceMode = outputOwner == DeviceOutputOwner.resonance;
+    final isPresetMode = outputOwner == DeviceOutputOwner.preset;
+    final isStoryControl = outputOwner == DeviceOutputOwner.story;
     final controls = ref.watch(activeResonanceMotorControlsProvider);
 
     if (isStoryControl) {
@@ -652,8 +652,8 @@ class _PlayerBottomDevicePanelState
       onChanged: (value) {
         final intensity = _strengthValues[value.round()];
         ref
-            .read(signalModeNotifierProvider.notifier)
-            .setPresetSwingIntensity(intensity);
+            .read(oneControllerStateNotifierProvider.notifier)
+            .setSwingIntensity(intensity);
       },
       onSettingsTap: _showPresetSelection,
     ),
@@ -673,8 +673,8 @@ class _PlayerBottomDevicePanelState
       onChanged: (value) {
         final intensity = _strengthValues[value.round()];
         ref
-            .read(signalModeNotifierProvider.notifier)
-            .setPresetVibrationIntensity(intensity);
+            .read(oneControllerStateNotifierProvider.notifier)
+            .setVibrationIntensity(intensity);
       },
       onSettingsTap: _showPresetSelection,
     ),
@@ -1075,16 +1075,7 @@ class _PlayerBottomDevicePanelState
     _snapDevicePanel(nearest.key, bottomInset: bottomInset);
   }
 
-  void _activateOrPickPreset() {
-    final controls = ref.read(activeResonanceMotorControlsProvider).valueOrNull;
-    if (controls != null &&
-        controls.isNotEmpty &&
-        controls.every((control) => control.selectedPreset != null)) {
-      ref.read(signalModeNotifierProvider.notifier).setMode(SignalMode.preset);
-    } else {
-      _showPresetSelection();
-    }
-  }
+  void _activateOrPickPreset() => _showPresetSelection();
 
   void _showPresetSelection() {
     final initialControls =
@@ -1168,11 +1159,6 @@ class _PlayerBottomDevicePanelState
                                         return;
                                       }
                                       Navigator.of(sheetContext).pop();
-                                      ref
-                                          .read(
-                                            signalModeNotifierProvider.notifier,
-                                          )
-                                          .setMode(SignalMode.preset);
                                     },
                             child: const Text(
                               '完成',

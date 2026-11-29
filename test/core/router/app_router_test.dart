@@ -6,6 +6,7 @@ import 'package:omao_app/core/router/app_router.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_editor_route_context.dart';
 import 'package:omao_app/features/controller/presentation/screens/edit_waveforms_main_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
@@ -27,13 +28,14 @@ void main() {
       user: const User(id: '7', phone: '13800138000'),
       overrides: [
         deviceContextProvider('mio').overrideWith(
-          (ref) async => DeviceContext(
+          (ref) async => DeviceContextAvailable(
             logicalDeviceId: 'mio',
-            configurationScope: ConfigurationScope.omaoMio,
-            capability: DeviceCapability(
-              supportedChannels: [WaveformChannel.vibration],
+            product: OmaoProductId.omaoMio,
+            capability: DeviceCapability.create(
+              supportedChannels: const [WaveformChannel.vibration],
               version: 1,
             ),
+            capabilitySource: DeviceCapabilitySource.confirmedConnection,
           ),
         ),
       ],

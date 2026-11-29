@@ -1,56 +1,23 @@
-import '../../../device/application/control/device_feature_signal_output.dart';
-import '../../../device/application/control/device_output_participant_registry.dart';
-import '../../../device/application/control/device_signal_control_registry.dart';
-import '../../../device/application/control/device_signal_output_port.dart';
+import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/control/device_control_target.dart';
+import '../../../device/application/control/device_output_contract.dart';
 
-/// Story-owned adapter for one Device-granted output participant.
-///
-/// It never resolves UI selection or a Device domain. Only the participant
-/// receiving [onOutputGranted] selects the exact target/session port.
-class StoryDeviceSignalOutput implements DeviceFeatureSignalOutput {
-  var _active = true;
-  final Map<String, DeviceOutputParticipantContext> _contexts = {};
-  DeviceOutputParticipantContext? _activeContext;
+/// Story-owned façade over the output grant currently held for a Unity visit.
+/// Its composition installs grants issued by [DeviceControlActions]; Story
+/// never sees a BLE port, lease, or target resolver.
+class StoryDeviceSignalOutput implements DeviceSignalOutput {
+  DeviceOutputGrant? _grant;
 
-  @override
-  DeviceOutputProducerId get producer =>
-      _activeContext?.output.producer ??
-      (throw StateError('No Device participant has granted Story output.'));
+  DeviceSignalControlTarget? get target => _grant?.target;
+  bool get isGranted => _grant != null;
 
-  @override
-  DeviceSignalControlTarget get target =>
-      _activeContext?.target ??
-      (throw StateError('No Device participant has granted Story output.'));
+  void activate(DeviceOutputGrant grant) => _grant = grant;
 
-  void attach(DeviceOutputParticipantContext context) {
-    if (_active) _contexts[context.target.key] = context;
+  Future<void> deactivate() async {
+    final grant = _grant;
+    _grant = null;
+    if (grant != null) await grant.output.submitIdle();
   }
-
-  void grant(DeviceOutputParticipantContext context) {
-    if (_active && _contexts[context.target.key] == context) {
-      _activeContext = context;
-    }
-  }
-
-  bool isActiveFor(DeviceSignalControlTarget target) =>
-      _activeContext?.target.key == target.key;
-
-  void revoke(DeviceSignalControlTarget target) {
-    if (isActiveFor(target)) _activeContext = null;
-  }
-
-  void detach(DeviceSignalControlTarget target) {
-    _contexts.remove(target.key);
-    revoke(target);
-  }
-
-  void deactivate() {
-    _active = false;
-    _activeContext = null;
-    _contexts.clear();
-  }
-
-  Future<void> prepare() async {}
 
   @override
   Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) =>
@@ -61,54 +28,12 @@ class StoryDeviceSignalOutput implements DeviceFeatureSignalOutput {
       _submit(DeviceSignalFrame(levels: const {}));
 
   Future<DeviceOutputSubmissionResult> _submit(DeviceSignalFrame frame) async {
-    final output = _active ? _activeContext?.output : null;
+    final output = _grant?.output;
     if (output == null) {
       return DeviceOutputSubmissionResult.rejected(
         DeviceOutputSubmissionStatus.notAuthorized,
       );
     }
     return output.submit(frame);
-  }
-}
-
-/// Feature participant that scopes the Story bridge output to one Device
-/// target/session. Device retains all lease and BLE ownership.
-class StoryOutputParticipant implements DeviceOutputParticipant {
-  StoryOutputParticipant({
-    required StoryDeviceSignalOutput output,
-    required DeviceOutputParticipantContext context,
-  }) : _output = output,
-       _context = context {
-    _output.attach(context);
-  }
-
-  final StoryDeviceSignalOutput _output;
-  final DeviceOutputParticipantContext _context;
-
-  @override
-  void onOutputGranted() => _output.grant(_context);
-
-  @override
-  void onOutputRevoked() {
-    if (_output.isActiveFor(_context.target)) {
-      _output.submitIdle();
-    }
-    _output.revoke(_context.target);
-  }
-
-  @override
-  void stop() {
-    if (_output.isActiveFor(_context.target)) _output.submitIdle();
-  }
-
-  @override
-  void clearIntent() {
-    if (_output.isActiveFor(_context.target)) _output.submitIdle();
-  }
-
-  @override
-  void dispose() {
-    if (_output.isActiveFor(_context.target)) _output.submitIdle();
-    _output.detach(_context.target);
   }
 }

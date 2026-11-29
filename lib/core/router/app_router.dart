@@ -141,7 +141,10 @@ GoRouter appRouter(Ref ref) {
       GoRoute(
         path: '/player',
         name: RouteNames.resonancePlayer,
-        builder: (context, state) => const PlayerScreen(),
+        builder:
+            (context, state) => PlayerScreen(
+              logicalDeviceId: state.uri.queryParameters['deviceId'],
+            ),
       ),
       GoRoute(
         path: '/collection/:id',

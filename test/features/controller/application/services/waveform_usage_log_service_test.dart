@@ -34,6 +34,7 @@ void main() {
           logicalDeviceId: 'one',
           serialNumber: 'SN-ONE',
           profileId: OmaoOneBleProfileConfiguration.profileId,
+          capabilityVersion: 1,
           deviceName: 'OMAO ONE',
           boundAt: DateTime.utc(2026, 1, 1),
           identityStatus: DeviceBindingIdentityStatus.resolved,

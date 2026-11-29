@@ -18,21 +18,27 @@ void main() {
     'device.connection.invalid-session.rejects-before-runtime-publication',
     () {
       final current = DeviceRuntimeState.empty();
-      final invalid = reduce(
-        current,
-        RuntimeConnectionConfirmed(
-          logicalDeviceId: ' ',
-          connectionSessionId: 1,
-          displayName: 'invalid',
-          isOutputAvailable: true,
-          product: OmaoProductId.omaoOne,
-          admissionProductIntent: null,
-          telemetrySupport: _support,
-          profileFacts: _facts,
-        ),
-      );
+      for (final (logicalDeviceId, connectionSessionId) in [
+        (' ', 1),
+        ('one', 0),
+        ('one', -1),
+      ]) {
+        final invalid = reduce(
+          current,
+          RuntimeConnectionConfirmed(
+            logicalDeviceId: logicalDeviceId,
+            connectionSessionId: connectionSessionId,
+            displayName: 'invalid',
+            isOutputAvailable: true,
+            product: OmaoProductId.omaoOne,
+            admissionProductIntent: null,
+            telemetrySupport: _support,
+            profileFacts: _facts,
+          ),
+        );
 
-      expect(invalid, same(current));
+        expect(invalid, same(current));
+      }
     },
   );
 
@@ -130,24 +136,6 @@ void main() {
     expect(reduce(disconnecting, _confirmed(5)), same(disconnecting));
   });
 
-  test('device.runtime.disconnected.clears-matching-selection', () {
-    final confirmed = reduce(DeviceRuntimeState.empty(), _confirmed(4));
-    final selected = reduce(
-      confirmed,
-      const RuntimeCurrentDeviceSelected('one'),
-    );
-    final disconnected = reduce(
-      selected,
-      const RuntimeConnectionDisconnected(
-        logicalDeviceId: 'one',
-        connectionSessionId: 4,
-      ),
-    );
-
-    expect(disconnected.devicesByLogicalDeviceId, isEmpty);
-    expect(disconnected.currentLogicalDeviceId, isNull);
-  });
-
   test('device.runtime.terminal.retains-until-ttl-expiry', () {
     final disconnected = reduce(
       reduce(DeviceRuntimeState.empty(), _confirmed(4)),
@@ -178,7 +166,7 @@ void main() {
 
   test('device.runtime.catalog-never-stores-offline-or-connecting', () {
     final current = reduce(DeviceRuntimeState.empty(), _confirmed(4));
-    final result = reduce(
+    final offline = reduce(
       current,
       const RuntimeConnectionStateUpdated(
         logicalDeviceId: 'one',
@@ -188,8 +176,19 @@ void main() {
         isOutputAvailable: false,
       ),
     );
+    final connecting = reduce(
+      current,
+      const RuntimeConnectionStateUpdated(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        connectionState: DeviceConnectionState.connecting,
+        displayName: 'connecting',
+        isOutputAvailable: false,
+      ),
+    );
 
-    expect(result, same(current));
+    expect(offline, same(current));
+    expect(connecting, same(current));
   });
 
   test('device.runtime.updated.requires-exact-session', () {

@@ -8,7 +8,7 @@ import '../../../core/database/daos/controller_dao.dart';
 import '../../../core/database/daos/user_dao.dart';
 import '../../../core/devices/models/configuration_scope.dart';
 import '../../../core/storage/user_database_write_coordinator.dart';
-import '../../device/domain/services/ble_profile_product_resolver.dart';
+import '../../device/application/facts/device_profile_fact_catalog.dart';
 import '../domain/models/device_binding.dart';
 import '../domain/models/favorite_slot.dart';
 import '../domain/models/favorite_slot_configuration_commit.dart';
@@ -1947,68 +1947,76 @@ class ControllerRepositoryImpl implements ControllerRepository {
   }
 
   @override
-  Future<BindingWriteReceipt> saveDeviceBinding(
-    DeviceBinding binding,
-  ) => _runWrite('controller.device-binding.save', () async {
-    final logicalDeviceId = binding.logicalDeviceId?.trim();
-    final profileId = binding.profileId?.trim();
-    if (logicalDeviceId == null || logicalDeviceId.isEmpty) {
-      throw ArgumentError.value(
-        binding.logicalDeviceId,
-        'binding.logicalDeviceId',
-        'Resolved bindings require a logical device id',
-      );
-    }
-    if (profileId == null || profileId.isEmpty) {
-      throw ArgumentError.value(
-        binding.profileId,
-        'binding.profileId',
-        'Resolved bindings require a confirmed BLE profile id',
-      );
-    }
-    final receipt = BindingWriteReceipt(
-      logicalDeviceId: logicalDeviceId,
-      writeToken: const Uuid().v4(),
-    );
-    await _userDao.runInTransaction(() async {
-      final product = BleProfileProductResolver.tryResolveProfileId(profileId);
-      if (product != null) {
-        final activeBindings = await _userDao.getActiveDeviceBindings();
-        for (final activeBinding in activeBindings) {
-          final activeProfileId = activeBinding.profileId;
-          if (activeBinding.logicalDeviceId == logicalDeviceId ||
-              activeBinding.identityStatus != 'resolved' ||
-              activeProfileId == null ||
-              BleProfileProductResolver.tryResolveProfileId(activeProfileId) !=
-                  product) {
-            continue;
-          }
-          // The product policy is one recoverable device per product.
-          // Never touch a different product or an ambiguous legacy row.
-          final activeLogicalDeviceId = activeBinding.logicalDeviceId;
-          if (activeLogicalDeviceId != null) {
-            await _userDao.deactivateBinding(activeLogicalDeviceId);
-          }
+  Future<BindingWriteReceipt> saveDeviceBinding(DeviceBinding binding) =>
+      _runWrite('controller.device-binding.save', () async {
+        final logicalDeviceId = binding.logicalDeviceId?.trim();
+        final profileId = binding.profileId?.trim();
+        if (logicalDeviceId == null || logicalDeviceId.isEmpty) {
+          throw ArgumentError.value(
+            binding.logicalDeviceId,
+            'binding.logicalDeviceId',
+            'Resolved bindings require a logical device id',
+          );
         }
-      }
-      await _userDao.upsertResolvedDeviceBinding(
-        DeviceBindingsCompanion.insert(
-          deviceId: binding.deviceId,
-          logicalDeviceId: Value(logicalDeviceId),
-          platformDeviceId: Value(binding.platformDeviceId),
-          serialNumber: Value(binding.serialNumber),
-          profileId: Value(profileId),
-          capabilityVersion: Value(binding.capabilityVersion),
-          identityStatus: const Value('resolved'),
-          writeToken: Value(receipt.writeToken),
-          deviceName: binding.deviceName,
-          boundAt: Value(binding.boundAt),
-          isActive: const Value(true),
-        ),
-      );
-    });
-    return receipt;
-  });
+        if (profileId == null || profileId.isEmpty) {
+          throw ArgumentError.value(
+            binding.profileId,
+            'binding.profileId',
+            'Resolved bindings require a confirmed BLE profile id',
+          );
+        }
+        final receipt = BindingWriteReceipt(
+          logicalDeviceId: logicalDeviceId,
+          writeToken: const Uuid().v4(),
+        );
+        await _userDao.runInTransaction(() async {
+          const facts = DeviceProfileFactCatalog();
+          final product =
+              facts
+                  .resolveBinding(profileId, binding.capabilityVersion)
+                  ?.product;
+          if (product != null) {
+            final activeBindings = await _userDao.getActiveDeviceBindings();
+            for (final activeBinding in activeBindings) {
+              final activeProfileId = activeBinding.profileId;
+              if (activeBinding.logicalDeviceId == logicalDeviceId ||
+                  activeBinding.identityStatus != 'resolved' ||
+                  activeProfileId == null ||
+                  facts
+                          .resolveBinding(
+                            activeProfileId,
+                            activeBinding.capabilityVersion,
+                          )
+                          ?.product !=
+                      product) {
+                continue;
+              }
+              // The product policy is one recoverable device per product.
+              // Never touch a different product or an ambiguous legacy row.
+              final activeLogicalDeviceId = activeBinding.logicalDeviceId;
+              if (activeLogicalDeviceId != null) {
+                await _userDao.deactivateBinding(activeLogicalDeviceId);
+              }
+            }
+          }
+          await _userDao.upsertResolvedDeviceBinding(
+            DeviceBindingsCompanion.insert(
+              deviceId: binding.deviceId,
+              logicalDeviceId: Value(logicalDeviceId),
+              platformDeviceId: Value(binding.platformDeviceId),
+              serialNumber: Value(binding.serialNumber),
+              profileId: Value(profileId),
+              capabilityVersion: Value(binding.capabilityVersion),
+              identityStatus: const Value('resolved'),
+              writeToken: Value(receipt.writeToken),
+              deviceName: binding.deviceName,
+              boundAt: Value(binding.boundAt),
+              isActive: const Value(true),
+            ),
+          );
+        });
+        return receipt;
+      });
 
   @override
   Future<void> deactivateBinding(String logicalDeviceId) => _runWrite(

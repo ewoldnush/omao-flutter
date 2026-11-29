@@ -18,21 +18,21 @@ void main() {
         forbiddenImport.hasMatch(source),
         isFalse,
         reason:
-            '$sourceFile must submit through DeviceFeatureSignalOutput, not import BLE ownership types.',
+            '$sourceFile must submit through Device grant/output, not import BLE ownership types.',
       );
     }
   });
 
-  test('resonance.signal-output.router-target-comes-from-participant', () {
+  test('resonance.signal-output.router-target-comes-from-grant', () {
     const sourceFile =
         'lib/features/resonance/application/providers/signal_providers.dart';
     final source = File(sourceFile).readAsStringSync();
-    final routerStart = source.indexOf('class _ResonanceOutputRouter');
+    final routerStart = source.indexOf('class ResonanceSignalOutputRouter');
     final routerEnd = source.indexOf('/// 共鸣模式专用的强度状态', routerStart);
     final routerSource = source.substring(routerStart, routerEnd);
 
-    expect(routerSource, contains('DeviceOutputParticipantContext'));
-    expect(routerSource.contains('deviceCurrentTargetProvider'), isFalse);
-    expect(routerSource.contains('resolveDeviceSignalControlTarget'), isFalse);
+    expect(routerSource, contains('DeviceOutputGrant'));
+    expect(routerSource, isNot(contains('currentTarget')));
+    expect(routerSource, contains('grant.output'));
   });
 }

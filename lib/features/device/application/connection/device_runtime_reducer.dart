@@ -64,20 +64,12 @@ class RuntimeTerminalExpiryChecked extends DeviceRuntimeEvent {
   const RuntimeTerminalExpiryChecked();
 }
 
-/// Kept temporarily for the legacy selected-device UI projection.
-class RuntimeCurrentDeviceSelected extends DeviceRuntimeEvent {
-  const RuntimeCurrentDeviceSelected(this.logicalDeviceId);
-
-  final String? logicalDeviceId;
-}
-
 /// Pure reducer for accepted Device runtime facts.
 class DeviceRuntimeReducer {
   const DeviceRuntimeReducer();
 
   static const terminalTtl = Duration(minutes: 5);
   static const terminalCapacity = 64;
-  static const _unset = Object();
 
   DeviceRuntimeState reduce({
     required DeviceRuntimeState current,
@@ -88,7 +80,6 @@ class DeviceRuntimeReducer {
     RuntimeConnectionStateUpdated() => _update(current, event),
     RuntimeConnectionDisconnected() => _disconnect(current, event, now),
     RuntimeTerminalExpiryChecked() => _expireTerminals(current, now),
-    RuntimeCurrentDeviceSelected() => _select(current, event),
   };
 
   DeviceRuntimeState _confirm(
@@ -209,15 +200,7 @@ class DeviceRuntimeReducer {
         terminatedAt: now,
       );
     _trimTerminals(terminals);
-    return _state(
-      current,
-      entries: entries,
-      terminals: terminals,
-      currentLogicalDeviceId:
-          current.currentLogicalDeviceId == event.logicalDeviceId
-              ? null
-              : current.currentLogicalDeviceId,
-    );
+    return _state(current, entries: entries, terminals: terminals);
   }
 
   DeviceRuntimeState _expireTerminals(
@@ -234,30 +217,14 @@ class DeviceRuntimeReducer {
     return _state(current, terminals: terminals);
   }
 
-  DeviceRuntimeState _select(
-    DeviceRuntimeState current,
-    RuntimeCurrentDeviceSelected event,
-  ) {
-    if (event.logicalDeviceId != null &&
-        !current.entriesByLogicalDeviceId.containsKey(event.logicalDeviceId)) {
-      return current;
-    }
-    return _state(current, currentLogicalDeviceId: event.logicalDeviceId);
-  }
-
   DeviceRuntimeState _state(
     DeviceRuntimeState current, {
     Map<String, DeviceRuntimeEntry>? entries,
     Map<String, DeviceTerminalEntry>? terminals,
-    Object? currentLogicalDeviceId = _unset,
   }) => DeviceRuntimeState.entries(
     entriesByLogicalDeviceId: entries ?? current.entriesByLogicalDeviceId,
     lastUnavailableByLogicalDeviceId:
         terminals ?? current.lastUnavailableByLogicalDeviceId,
-    currentLogicalDeviceId:
-        identical(currentLogicalDeviceId, _unset)
-            ? current.currentLogicalDeviceId
-            : currentLogicalDeviceId as String?,
   );
 
   Map<String, DeviceTerminalEntry> _withoutExpired(

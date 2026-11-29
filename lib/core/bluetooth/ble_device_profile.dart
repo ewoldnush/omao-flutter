@@ -149,6 +149,12 @@ enum BleRecoveryIdentityStrategy {
   serialNumber,
 }
 
+/// Case normalization explicitly declared by a serial-number Profile.
+///
+/// Serial proofs stay case-sensitive unless the hardware contract guarantees
+/// ASCII-only case insensitivity. This intentionally avoids Unicode folding.
+enum BleSerialNumberCasePolicy { caseSensitive, asciiCaseInsensitive }
+
 /// GATT location and available operations for one semantic [role].
 ///
 /// A missing [serviceUuid] deliberately means the characteristic is matched by
@@ -202,6 +208,8 @@ class BleDeviceProfileConfig {
     BleDeviceMatchRule? matchRule,
     BleRecoveryIdentityStrategy recoveryIdentityStrategy =
         BleRecoveryIdentityStrategy.platformDeviceId,
+    BleSerialNumberCasePolicy serialNumberCasePolicy =
+        BleSerialNumberCasePolicy.caseSensitive,
   }) {
     final resolvedCharacteristics =
         <BleCharacteristicRole, BleCharacteristicDefinition>{
@@ -281,6 +289,7 @@ class BleDeviceProfileConfig {
       characteristics: Map.unmodifiable(resolvedCharacteristics),
       matchRule: matchRule ?? BleDeviceMatchRule(),
       recoveryIdentityStrategy: recoveryIdentityStrategy,
+      serialNumberCasePolicy: serialNumberCasePolicy,
     );
   }
 
@@ -290,6 +299,7 @@ class BleDeviceProfileConfig {
     required this.characteristics,
     required this.matchRule,
     required this.recoveryIdentityStrategy,
+    required this.serialNumberCasePolicy,
   });
 
   /// Stable protocol/model identifier, not a user-visible device name.
@@ -307,6 +317,7 @@ class BleDeviceProfileConfig {
   /// This is not the future persistent `deviceIdentityStrategy` used by
   /// device records; that policy may additionally use advertisement facts.
   final BleRecoveryIdentityStrategy recoveryIdentityStrategy;
+  final BleSerialNumberCasePolicy serialNumberCasePolicy;
 
   BleCharacteristicDefinition? characteristicFor(BleCharacteristicRole role) =>
       characteristics[role];

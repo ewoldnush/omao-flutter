@@ -1063,14 +1063,13 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-history.record.failure-preserves-existing-history` | 数据库拒绝既有产品行的更新时，Repository 将错误上抛且已保存的首次/最近连接时间、设备元数据保持不变。 | 同上 | ✅ | 同上 |
 | `device.product-history.record.rejects-expired-write-lease` | 写队列租约失效后拒绝产品历史写入，且不产生历史行。 | Data/Repository + 写队列 | ✅ | 同上 |
 | `device.product-history.record.isolated-by-user-storage` | 两个账号使用独立用户库时，一个账号写入的产品连接历史不得被另一账号读取。 | Data/Repository + 两个隔离 UserStorage | ✅ | 同上 |
-| `device.product-profile.resolve.maps-known-profiles` | 已确认的 OMAO-ONE legacy 与 OMAO-MIO v5.3 Profile 分别映射为稳定产品 ID。 | Domain | ✅ | `test/features/device/domain/services/ble_profile_product_resolver_test.dart` |
 | `device.product-profile.resolve.rejects-unknown-profile` | 不在产品目录中的 Profile 明确不映射为产品。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称；持久化成功后发布产品集合读取刷新。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `device.product-history.connection.records-confirmed-mio-product` | 已确认 OMAO-MIO v5.3 Profile 成功连接后，连接流程必须记录 MIO 稳定产品 ID 与设备身份，并发布产品集合读取刷新。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.failure-skips-read-refresh` | 产品历史持久化失败时，连接流程必须保持产品集合读取 revision 不变并进入连接失败状态，不能将未持久化产品暴露给入口页面。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-unknown-profile` | 未知 Profile 即使连接成功也不写产品历史。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-failed-profile` | 连接失败时不得写入产品历史。 | 同上 | ✅ | 同上 |
-| `device.runtime-product-connections.filters-ready-known-products` | 运行时产品集合只接受 `ready` 且 `isOutputAvailable` 的已识别 ONE/MIO Profile；未知 Profile、连接中和不可输出连接均不得出现，并固定输出 ONE→MIO 顺序。 | Device Provider / Registry 快照 fake | ✅ | `test/features/device/application/connected_omao_product_connections_provider_test.dart` |
+| `device.runtime-product-connections.filters-ready-known-products` | 运行时产品集合只接受 `ready` 且 `isOutputAvailable` 的已识别 ONE/MIO Profile；未知 Profile、连接中和不可输出连接均不得出现，并固定输出 ONE→MIO 顺序。 | Device Provider / RuntimeCatalog fake | 🟡 | 待补充 |
 | `device.runtime-product-connections.returns-empty-without-ready-products` | 当所有连接均为 degraded/reconnecting 等非 ready 状态，或虽 ready 但 Profile 未知时，运行时产品集合必须为空，不能借用历史产品填充。 | 同上 | ✅ | 同上 |
 | `device.runtime-product-connections.deduplicates-stable-target` | 同一产品意外存在多个 ready 连接时，集合只能保留一个可路由目标，按最新 connection session、再按 logical device ID 作确定性选择。 | 同上 | ✅ | 同上 |
 | `device.runtime-product-connections.removes-disconnected-product` | Registry 发布连接断开后，运行时集合必须移除对应产品，不能依赖本地产品历史保留已断开设备。 | 同上 | ✅ | 同上 |
@@ -1136,21 +1135,14 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.config.mio-sync.requests-scoped-vibration-only` | MIO 启动同步只请求 vibration，并以 `scope=omao_mio` 拉取。 | Application + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.mio-sync.rejects-unscoped-or-cross-scope-response` | 缺失 scope 的历史响应按 ONE 解释；MIO 不得将其写入 pending/本地配置。 | Application + fake API | ✅ | 同上 |
 | `controller.config.mio-sync.uploads-scoped-payload` | MIO 上传 body 必须带 `scope=omao_mio`，且只写 vibration endpoint。 | Application + fake API | ✅ | 同上 |
-| `controller.output.preset.intent-waits-for-grant` | Controller preset participant 在 Device 授权前只保留播放意图，不提交非零逻辑帧；测试使用可控 Timer。 | Application + fake Device port | ✅ | `test/features/controller/application/controller_preset_output_participant_test.dart` |
-| `controller.output.preset.one-channel-zero-keeps-other-channel-running` | OMAO-ONE 双电机预设输出中任一通道归零时，另一个非零通道继续提交帧；不得提交全局 idle 或停止播放器。 | Application + fake Device port + 可控 Timer | ✅ | 同上 |
-| `controller.output.preset.revocation.stops-and-clears-output` | 输出撤销并清理意图后停止 Controller 播放定时器、提交 idle，撤销后不再产生新帧。 | Application + fake Device port | ✅ | 同上 |
-| `controller.output.preset.lifecycle.is-idempotent` | 重复 revoke、stop、clearIntent、dispose 不重复提交 idle，且最终清理播放注册状态。 | Application + fake Device port + playback registry | ✅ | 同上 |
-| `controller.output.preset.late-old-revocation-keeps-new-target-bound` | 全局播放器切换至新 connection session 后，旧 participant 的迟到 revoke 不得停止或解绑新 target 的输出。 | Application + fake Device port + 可控 Timer | ✅ | 同上 |
-| `controller.output.preset.target-players-run-concurrently` | 两个获授权 target 使用相互隔离的 Controller scheduler；撤销其中一个不得停止另一个的波形帧。 | Application + two fake Device ports + 可控 Timer | ✅ | 同上 |
-| `controller.output.preset.missing-participant.does-not-fallback` | 当前 Device target 没有 Controller participant 时，Controller 不回退读取可跨设备复用的全局 player。 | Provider + unavailable Device target | ✅ | 同上 |
-| `controller.output.preset.registration.unregisters-on-dispose` | Controller provider dispose 时注销 preset factory，释放已 attach participant，并为不同 connection session 创建隔离 participant。 | Provider + fake Device registry | ✅ | 同上 |
-| `controller.output.domain-replacement.replays-granted-intent` | 同一逻辑设备/连接代次由兼容控制 slot 替换为真实 Device Domain 后，Controller 必须重新观察新的 Device 授权状态，并仅在 preset participant 获得该 target 的输出端口后重放当前波形与强度。 | Provider + Device Domain/Router + recording transport | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
 | `controller.product-page.mio-controls-update-mio-state` | 当前 MIO 目标下，产品页卡片选择 preset 和调整强度后，分别更新独立的 MIO 状态，不触碰 ONE 状态。 | 同上 | ✅ | 同上 |
-| `controller.mode-entry.preset-uses-device-control-access` | ONE/MIO Notifier 的非零强度入口只提交 `SelectSignalMode(preset)` 到 Device 控制访问；没有控制域时返回类型化不可用，不抛出异常或竞争 BLE lease。 | Provider + typed Device control boundary | ✅ | `test/features/device/application/connection/device_connection_store_test.dart` |
+| `controller.output-grant.preset-acquires-exact-target` | Controller 开启预设输出时只能经 `DeviceControlActions` 为当前 exact target 取得 `preset` grant，并将 player 绑定到该授权输出；关闭时归还同一 grant。 | Service + typed Device control fake | ✅ | `test/features/controller/application/controller_preset_output_control_test.dart` |
+| `controller.output-grant.unavailable-target-does-not-acquire` | 当前 target 不可用时，Controller 不申请 grant、不绑定 player，也不回退到其他 ready 设备。 | 同上 | ✅ | 同上 |
 | `controller.mode-entry.notifier-keeps-intent-without-control-domain` | 控制域尚未 attach 时，Controller Notifier 的强度意图仍保持在本地状态，但不抛出异常、不取得其他 target 的授权，也不产生输出。 | Provider + unavailable Device control domain | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.notifier.capability-rejects-unsupported-channel` | SelectedDeviceContext 已提供能力事实时，ONE Notifier 拒绝未声明的通道选择、强度和双通道提交；不产生播放意图。 | Provider + SelectedDeviceContext | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
+| `controller.connection.product-view.never-falls-back-to-feature-connection-facts` | RuntimeCatalog 没有该产品设备时，即使 Feature state 遗留连接态、设备名、电量或选择 ID，产品视图也必须投影默认未连接状态，不能把旧字段重新当作连接事实。 | Application model / pure unit | ✅ | 同上 |
 | `controller.connection.product-view.blocks-conflicting-product-devices` | 同产品存在多个连接时，产品视图报告冲突，不暴露已连接状态或设备 ID。 | Application model / pure unit | ✅ | 同上 |
 | `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.keeps-products-independent` | ONE 与 MIO 同时连接时，两个产品页必须各自投影自己的设备名和连接态；将 MIO 选为当前控制目标不得使 ONE 断开或被隐藏。 | Application model / pure unit | ✅ | 同上 |

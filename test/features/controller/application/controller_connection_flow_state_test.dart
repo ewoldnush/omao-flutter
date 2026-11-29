@@ -1,25 +1,23 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
-import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
-import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
-import 'package:omao_app/features/device/application/connection/device_connection_store.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 
 void main() {
   test('controller.connection-contracts.keep-ble-out-of-feature-read-models', () {
-    final flowSource = File(
-      'lib/features/controller/application/providers/controller_connection_flow.dart',
-    ).readAsStringSync();
-    final usageSource = File(
-      'lib/features/controller/application/services/waveform_usage_log_service.dart',
-    ).readAsStringSync();
+    final flowSource =
+        File(
+          'lib/features/controller/application/providers/controller_connection_flow.dart',
+        ).readAsStringSync();
+    final usageSource =
+        File(
+          'lib/features/controller/application/services/waveform_usage_log_service.dart',
+        ).readAsStringSync();
 
     expect(flowSource.contains('managedConnections'), isFalse);
     expect(usageSource.contains('BleConnectionManager'), isFalse);
@@ -81,10 +79,34 @@ void main() {
     }
   });
 
+  test('device.runtime-contracts.removes-global-current-selection', () {
+    const runtimeFiles = <String>[
+      'lib/features/device/application/connection/device_runtime_store.dart',
+      'lib/features/device/application/connection/device_runtime_reducer.dart',
+      'lib/features/device/application/connection/device_connection_orchestrator.dart',
+    ];
+    const removedReferences = <String>[
+      'currentLogicalDeviceId',
+      'RuntimeCurrentDeviceSelected',
+      'selectCurrent(',
+    ];
+
+    for (final sourceFile in runtimeFiles) {
+      final source = File(sourceFile).readAsStringSync();
+      for (final removed in removedReferences) {
+        expect(
+          source.contains(removed),
+          isFalse,
+          reason: '$sourceFile must not restore a global current-device fact.',
+        );
+      }
+    }
+  });
+
   test('device.connection-contracts.keep-managed-handles-internal', () {
     const publicConnectionFiles = <String>[
-      'lib/features/device/application/connection/device_connection_store.dart',
-      'lib/features/device/application/providers/connected_omao_product_connections_provider.dart',
+      'lib/features/device/application/connection/device_runtime_catalog.dart',
+      'lib/features/device/application/connection/device_runtime_store.dart',
     ];
 
     for (final sourceFile in publicConnectionFiles) {
@@ -103,22 +125,43 @@ void main() {
   });
 
   test('controller.connection.product-view.hides-other-connected-product', () {
-    const global = ControllerConnectionFlowState(
-      deviceName: 'OMAO-ONE 测试设备',
-      batteryLevel: 80,
-      connectionStatus: DeviceConnectionStatus.connected,
-      connectedProduct: OmaoProductId.omaoOne,
-    );
+    const global = ControllerConnectionFlowState();
+    final catalog = _RuntimeCatalog([
+      _runtime('one-a', 'OMAO-ONE 测试设备', OmaoProductId.omaoOne),
+    ]);
 
-    final one = global.forProduct(OmaoProductId.omaoOne);
-    final mio = global.forProduct(OmaoProductId.omaoMio);
+    final one = global.productView(OmaoProductId.omaoOne, catalog);
+    final mio = global.productView(OmaoProductId.omaoMio, catalog);
 
     expect(one.isConnected, isTrue);
     expect(one.deviceName, 'OMAO-ONE 测试设备');
-    expect(mio.connectionStatus, DeviceConnectionStatus.disconnected);
+    expect(mio.isConnected, isFalse);
     expect(mio.deviceName, 'OMAO');
-    expect(mio.batteryLevel, 0);
   });
+
+  test(
+    'controller.connection.product-view.never-falls-back-to-feature-connection-facts',
+    () {
+      const staleFeatureState = ControllerConnectionFlowState(
+        selectedLogicalDeviceId: 'stale-one',
+        deviceName: 'stale ONE',
+        batteryLevel: 99,
+        connectionStatus: DeviceConnectionStatus.connected,
+      );
+
+      final view = staleFeatureState.productView(
+        OmaoProductId.omaoOne,
+        const _RuntimeCatalog([]),
+      );
+
+      expect(view.isConnected, isFalse);
+      expect(view.connectionStatus, DeviceConnectionStatus.disconnected);
+      expect(view.deviceName, 'OMAO');
+      expect(view.batteryLevel, 0);
+      expect(view.productLogicalDeviceId, isNull);
+      expect(view.isSelectedControlTarget, isFalse);
+    },
+  );
 
   test('controller.connection.product-view.exposes-only-own-operation', () {
     const global = ControllerConnectionFlowState(
@@ -127,42 +170,22 @@ void main() {
       operationProduct: OmaoProductId.omaoMio,
     );
 
-    final one = global.forProduct(OmaoProductId.omaoOne);
-    final mio = global.forProduct(OmaoProductId.omaoMio);
+    const catalog = _RuntimeCatalog([]);
+    final one = global.productView(OmaoProductId.omaoOne, catalog);
+    final mio = global.productView(OmaoProductId.omaoMio, catalog);
 
     expect(one.connectionStatus, DeviceConnectionStatus.disconnected);
-    expect(one.isSearching, isFalse);
     expect(mio.connectionStatus, DeviceConnectionStatus.connecting);
-    expect(mio.isSearching, isTrue);
+    expect(mio.isConnecting, isTrue);
   });
 
   test('controller.connection.product-view.keeps-products-independent', () {
-    final oneConnection = _connection(
-      logicalDeviceId: 'one-a',
-      profileId: OmaoOneBleProfileConfiguration.profileId,
-      displayName: 'ONE-A',
-      batteryLevel: 81,
-    );
-    final mioConnection = _connection(
-      logicalDeviceId: 'mio-a',
-      profileId: OmaoMioBleProfileConfiguration.profileId,
-      displayName: 'MIO-A',
-      batteryLevel: 62,
-    );
+    final oneConnection = _runtime('one-a', 'ONE-A', OmaoProductId.omaoOne);
+    final mioConnection = _runtime('mio-a', 'MIO-A', OmaoProductId.omaoMio);
     const global = ControllerConnectionFlowState(
       selectedLogicalDeviceId: 'mio-a',
     );
-    final store = DeviceConnectionStoreState(
-      devicesByLogicalDeviceId: <String, DeviceConnectionViewState>{
-        oneConnection.logicalDeviceId:
-            DeviceConnectionViewState.fromManagedConnection(oneConnection),
-        mioConnection.logicalDeviceId:
-            DeviceConnectionViewState.fromManagedConnection(mioConnection),
-      },
-      selectedLogicalDeviceId: 'mio-a',
-    );
-
-    final catalog = _RuntimeCatalog(store);
+    final catalog = _RuntimeCatalog([oneConnection, mioConnection]);
     final one = global.productView(OmaoProductId.omaoOne, catalog);
     final mio = global.productView(OmaoProductId.omaoMio, catalog);
 
@@ -177,32 +200,12 @@ void main() {
   test(
     'controller.connection.product-view.blocks-conflicting-product-devices',
     () {
-      final oneA = _connection(
-        logicalDeviceId: 'one-a',
-        profileId: OmaoOneBleProfileConfiguration.profileId,
-        displayName: 'ONE-A',
-        batteryLevel: 81,
-      );
-      final oneB = _connection(
-        logicalDeviceId: 'one-b',
-        profileId: OmaoOneBleProfileConfiguration.profileId,
-        displayName: 'ONE-B',
-        batteryLevel: 62,
-      );
-      final store = DeviceConnectionStoreState(
-        devicesByLogicalDeviceId: <String, DeviceConnectionViewState>{
-          oneA.logicalDeviceId: DeviceConnectionViewState.fromManagedConnection(
-            oneA,
-          ),
-          oneB.logicalDeviceId: DeviceConnectionViewState.fromManagedConnection(
-            oneB,
-          ),
-        },
-      );
+      final oneA = _runtime('one-a', 'ONE-A', OmaoProductId.omaoOne);
+      final oneB = _runtime('one-b', 'ONE-B', OmaoProductId.omaoOne);
 
       final view = const ControllerConnectionFlowState().productView(
         OmaoProductId.omaoOne,
-        _RuntimeCatalog(store),
+        _RuntimeCatalog([oneA, oneB]),
       );
 
       expect(view.hasConflictingDevices, isTrue);
@@ -213,10 +216,7 @@ void main() {
 }
 
 class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {
-  _RuntimeCatalog(DeviceConnectionStoreState state)
-    : devices = state.devicesByLogicalDeviceId.values
-          .map(DeviceRuntimeSnapshot.fromConnectionView)
-          .toList();
+  const _RuntimeCatalog(this.devices);
 
   @override
   final List<DeviceRuntimeSnapshot> devices;
@@ -238,34 +238,22 @@ class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {
     final runtime = deviceOf(logicalDeviceId);
     return runtime == null
         ? const DeviceConnectionUnavailable(
-            reason: DeviceConnectionUnavailableReason.unknown,
-            connectionSessionId: null,
-          )
+          reason: DeviceConnectionUnavailableReason.unknown,
+          connectionSessionId: null,
+        )
         : DeviceConnectionAvailable(runtime);
   }
 }
 
-BleManagedConnection _connection({
-  required String logicalDeviceId,
-  required String profileId,
-  required String displayName,
-  required int batteryLevel,
-}) => BleManagedConnection(
+DeviceRuntimeSnapshot _runtime(
+  String logicalDeviceId,
+  String displayName,
+  OmaoProductId product,
+) => DeviceRuntimeSnapshot(
   logicalDeviceId: logicalDeviceId,
-  platformDeviceId: 'platform-$logicalDeviceId',
-  identityType: BleLogicalDeviceIdentityType.platformDeviceId,
   connectionSessionId: 1,
-  state: BleConnectionState.ready,
+  connectionState: DeviceConnectionState.ready,
   displayName: displayName,
   isOutputAvailable: true,
-  deviceInfo: <String, dynamic>{
-    'deviceName': displayName,
-    'batteryLevel': batteryLevel,
-  },
-  serialNumber: null,
-  connectionRecord: BleConnectionRecordContext(
-    profileId: profileId,
-    connectionSessionId: 1,
-    connectedAt: DateTime(2026),
-  ),
+  product: product,
 );

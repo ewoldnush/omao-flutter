@@ -4,6 +4,7 @@ import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
+import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/resonance/application/models/resonance_motor.dart';
 import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
 import 'package:riverpod/riverpod.dart';
@@ -42,7 +43,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           deviceConnectionRuntimeCatalogProvider.overrideWithValue(
-            _RuntimeCatalog(const []),
+            const _RuntimeCatalog([]),
           ),
         ],
       );
@@ -102,11 +103,11 @@ void main() {
       expect(initial.isOutputImplemented, isTrue);
 
       final notifier = container.read(
-        mioSuctionPresetNotifierProvider.notifier,
+        mioControllerStateNotifierProvider.notifier,
       );
-      expect(notifier.applySelection('mio.suction.rhythm'), isTrue);
-      expect(notifier.applySelection('controller:1002'), isFalse);
-      notifier.setIntensity(123);
+      expect(notifier.selectPreset('mio.suction.rhythm'), isTrue);
+      expect(notifier.selectPreset('controller:1002'), isFalse);
+      notifier.setStrength(123);
 
       final updated =
           container
@@ -126,17 +127,17 @@ void main() {
       addTearDown(container.dispose);
       final lifecycle = container.read(sessionLifecycleProvider);
       final notifier = container.read(
-        mioSuctionPresetNotifierProvider.notifier,
+        mioControllerStateNotifierProvider.notifier,
       );
 
       lifecycle.beginSession('mio-user');
-      expect(notifier.applySelection('mio.suction.rhythm'), isTrue);
-      notifier.setIntensity(66);
+      expect(notifier.selectPreset('mio.suction.rhythm'), isTrue);
+      notifier.setStrength(66);
       final termination = lifecycle.beginTermination(
         SessionTerminationReason.accountSwitch,
       );
 
-      final resetState = container.read(mioSuctionPresetNotifierProvider);
+      final resetState = container.read(mioControllerStateNotifierProvider);
       expect(resetState.selectedPresetId, 'mio.suction.default');
       expect(resetState.intensity, 0);
       lifecycle.completeTermination(termination);
@@ -181,9 +182,9 @@ class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {
     final runtime = deviceOf(logicalDeviceId);
     return runtime == null
         ? const DeviceConnectionUnavailable(
-            reason: DeviceConnectionUnavailableReason.unknown,
-            connectionSessionId: null,
-          )
+          reason: DeviceConnectionUnavailableReason.unknown,
+          connectionSessionId: null,
+        )
         : DeviceConnectionAvailable(runtime);
   }
 }

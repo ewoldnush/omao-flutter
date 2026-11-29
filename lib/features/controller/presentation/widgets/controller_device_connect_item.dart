@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/bluetooth/models/ble_device.dart';
+import '../../../device/application/connection/device_connection_orchestrator.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
 import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../controller_assets.dart';
@@ -14,7 +14,7 @@ class ControllerDeviceConnectItem extends ConsumerWidget {
     super.key,
   });
 
-  final BleDevice device;
+  final DeviceDiscoveryCandidate device;
   final VoidCallback onConnect;
   final bool isConnecting;
 
@@ -58,7 +58,7 @@ class ControllerDeviceConnectItem extends ConsumerWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              device.name,
+              device.displayName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -71,8 +71,12 @@ class ControllerDeviceConnectItem extends ConsumerWidget {
           const SizedBox(width: 12),
           Semantics(
             button: true,
-            label: isConnecting ? '正在连接 ${device.name}' : '连接 ${device.name}',
-            identifier: 'controller.connection.connect.${device.id}',
+            label:
+                isConnecting
+                    ? '正在连接 ${device.displayName}'
+                    : '连接 ${device.displayName}',
+            identifier:
+                'controller.connection.connect.${device.ref.discoverySessionId}.${device.ref.candidateId}',
             enabled: !isConnecting,
             onTap: isConnecting ? null : onConnect,
             child: ExcludeSemantics(

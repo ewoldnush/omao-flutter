@@ -15,14 +15,39 @@ import '../../../../core/platform/unity_bridge.dart';
 import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
-import '../../../device/application/control/device_control_providers.dart';
+import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/control/device_target_provider.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
-import '../../../device/application/control/device_output_participant_registry.dart';
 import '../services/story_bridge_service.dart';
 import '../services/story_control_lease_coordinator.dart';
 import '../services/story_device_signal_output.dart';
 
 part 'story_providers.g.dart';
+
+final storyDeviceSignalOutputProvider = Provider<StoryDeviceSignalOutput>((
+  ref,
+) {
+  final output = StoryDeviceSignalOutput();
+  ref.onDispose(() => unawaited(output.deactivate()));
+  return output;
+});
+
+/// Story's current target policy.
+///
+/// Unity has no device picker, therefore Story is available only when exactly
+/// one Device Runtime target is ready for output. The policy is centralized so
+/// acquisition and Unity's connection presentation cannot independently pick
+/// or fall back to different devices.
+final storyOutputTargetProvider = Provider<DeviceTargetAvailability>((ref) {
+  final ready =
+      ref.watch(deviceConnectionRuntimeCatalogProvider).readyOutputDevices;
+  if (ready.length != 1) {
+    return const DeviceTargetUnavailable(
+      DeviceTargetUnavailableReason.deviceMissing,
+    );
+  }
+  return ref.watch(deviceTargetProvider(ready.single.logicalDeviceId));
+});
 
 /// App-lifetime owner of the Story BLE control lease.
 ///
@@ -32,11 +57,32 @@ part 'story_providers.g.dart';
 /// application/session lifecycle explicitly releases it.
 final storyControlLeaseCoordinatorProvider =
     Provider<StoryControlLeaseCoordinator>((ref) {
-      final signalMode = ref.read(signalModeNotifierProvider.notifier);
+      final actions = ref.read(deviceControlActionsProvider);
+      final output = ref.read(storyDeviceSignalOutputProvider);
+      DeviceOutputGrant? grant;
       final coordinator = StoryControlLeaseCoordinator(
         sessionLifecycle: ref.read(sessionLifecycleProvider),
-        enterStoryControl: signalMode.enterStoryControl,
-        exitStoryControl: signalMode.exitStoryControl,
+        enterStoryControl: () async {
+          final availability = ref.read(storyOutputTargetProvider);
+          if (availability is! DeviceTargetAvailable) return;
+          final result = await actions.acquireOutput(
+            target: availability.target,
+            owner: DeviceOutputOwner.story,
+          );
+          if (result case DeviceOutputGranted(grant: final issued)) {
+            // Do not leave a superseded grant reachable by Unity callbacks.
+            final previous = grant;
+            grant = issued;
+            output.activate(issued);
+            if (previous != null) await actions.releaseOutput(previous);
+          }
+        },
+        exitStoryControl: () async {
+          final held = grant;
+          grant = null;
+          await output.deactivate();
+          if (held != null) await actions.releaseOutput(held);
+        },
       );
       ref.onDispose(() {
         unawaited(coordinator.dispose());
@@ -72,14 +118,7 @@ Future<List<StoryCheckpoint>> storyCheckpoints(
 StoryBridgeService storyBridgeService(Ref ref) {
   final unityBridge = ref.watch(unityBridgeProvider);
   final storyRepository = ref.watch(storyRepositoryProvider);
-  final storyOutput = StoryDeviceSignalOutput();
-  final participants = ref.read(deviceOutputParticipantRegistryProvider);
-  participants.registerFactory(
-    source: DeviceOutputParticipantSource.story,
-    factory:
-        (context) =>
-            StoryOutputParticipant(output: storyOutput, context: context),
-  );
+  final storyOutput = ref.read(storyDeviceSignalOutputProvider);
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
   // StoryBridgeService 会跨越 Unity 切换与认证/设备校验等异步边界存活。
@@ -92,13 +131,13 @@ StoryBridgeService storyBridgeService(Ref ref) {
   late final StoryBridgeService service;
 
   DeviceRuntimeSnapshot? currentReadyDevice() {
-    final devices =
-        ref.read(deviceConnectionRuntimeCatalogProvider).readyOutputDevices;
-    // Unity's Bluetooth presentation has no target picker. Do not silently
-    // turn the first ready entry into a default target when multiple devices
-    // are connected; a Story target policy must be explicit before that is
-    // supported.
-    return devices.length == 1 ? devices.single : null;
+    final availability = ref.read(storyOutputTargetProvider);
+    if (availability case DeviceTargetAvailable(:final target)) {
+      return ref
+          .read(deviceConnectionRuntimeCatalogProvider)
+          .deviceOf(target.logicalDeviceId);
+    }
+    return null;
   }
 
   Future<void> syncBluetoothUiForUnity({String reason = 'unknown'}) async {
@@ -261,8 +300,6 @@ StoryBridgeService storyBridgeService(Ref ref) {
   );
 
   ref.onDispose(() {
-    storyOutput.deactivate();
-    participants.unregisterFactory(DeviceOutputParticipantSource.story);
     service.dispose();
   });
 

@@ -1,9 +1,8 @@
 import 'dart:async';
 
-import '../../../device/application/control/device_feature_signal_output.dart';
-import '../../../device/application/control/device_session_signal_output_port.dart';
-import '../../../device/application/control/device_signal_control_registry.dart';
-import '../../../device/application/control/device_signal_output_port.dart';
+import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/control/device_control_target.dart';
+import '../../../device/application/control/device_output_contract.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/waveform.dart';
 import 'waveform_playback_registry.dart';
@@ -13,22 +12,16 @@ import 'waveform_session_output_adapter.dart';
 typedef WaveformPeriodicTimerFactory =
     Timer Function(Duration interval, void Function(Timer timer) callback);
 
-/// Compatibility facade for Controller waveform playback.
-///
-/// Scheduling/interpolation lives in [WaveformPlaybackScheduler]. This class
-/// only binds that scheduler to a target/session output adapter. The legacy
-/// [outputPort] path remains for migration tests and must not be used by new
-/// Controller code.
+/// Controller waveform playback bound only to a Device output grant.
 class WaveformPlayerService {
   static const _tag = 'WaveformPlayerService';
 
   WaveformPlayerService({
-    DeviceSignalOutputPort? outputPort,
-    DeviceFeatureSignalOutput? output,
+    DeviceSignalOutput? output,
+    DeviceSignalControlTarget? outputTarget,
     WaveformPlaybackRegistry? playbackRegistry,
     WaveformPeriodicTimerFactory periodicTimerFactory = Timer.periodic,
-  }) : _outputPort = outputPort,
-       _sessionOutput =
+  }) : _sessionOutput =
            output == null
                ? null
                : WaveformSessionOutputAdapter(
@@ -37,14 +30,13 @@ class WaveformPlayerService {
                ) {
     _scheduler = WaveformPlaybackScheduler(
       playbackRegistry: playbackRegistry,
-      target: output?.target ?? outputPort?.target,
+      target: outputTarget,
       onFrame: _submitFrame,
       timerFactory: periodicTimerFactory,
     );
   }
 
   late final WaveformPlaybackScheduler _scheduler;
-  DeviceSignalOutputPort? _outputPort;
   WaveformSessionOutputAdapter? _sessionOutput;
 
   static void _logRejected(DeviceOutputSubmissionResult result) {
@@ -54,19 +46,15 @@ class WaveformPlayerService {
   bool get isPlaying => _scheduler.isPlaying;
   Waveform? get swingWaveform => _scheduler.swingWaveform;
   Waveform? get vibrationWaveform => _scheduler.vibrationWaveform;
-  DeviceSignalControlTarget? get target => _sessionOutput?.output.target;
+  DeviceSignalControlTarget? get target => _scheduler.target;
 
   /// Whether this global scheduler is currently owned by [candidate].
   bool isBoundTo(DeviceSignalControlTarget candidate) => target == candidate;
 
-  void bindOutputPort(DeviceSignalOutputPort? outputPort) {
-    if (identical(_outputPort, outputPort)) return;
-    unawaited(_submitIdle());
-    _outputPort = outputPort;
-    _scheduler.target = outputPort?.target;
-  }
-
-  void bindOutput(DeviceFeatureSignalOutput? output) {
+  void bindOutput(
+    DeviceSignalOutput? output, {
+    DeviceSignalControlTarget? target,
+  }) {
     if (identical(_sessionOutput?.output, output)) return;
     unawaited(_submitIdle());
     _sessionOutput =
@@ -76,7 +64,7 @@ class WaveformPlayerService {
               output: output,
               onRejected: _logRejected,
             );
-    _scheduler.target = output?.target;
+    _scheduler.target = target;
   }
 
   void update({
@@ -106,12 +94,6 @@ class WaveformPlayerService {
       unawaited(output.submit(frame));
       return;
     }
-    final port = _outputPort;
-    final handle = port?.handleFor(
-      DeviceSessionSignalOutputPort.presetProducer,
-    );
-    if (port == null || handle == null) return;
-    unawaited(port.submit(handle: handle, frame: frame));
   }
 
   Future<void> _submitIdle() async {
@@ -120,11 +102,5 @@ class WaveformPlayerService {
       await output.submitIdle();
       return;
     }
-    final port = _outputPort;
-    final handle = port?.handleFor(
-      DeviceSessionSignalOutputPort.presetProducer,
-    );
-    if (port == null || handle == null) return;
-    await port.stop(handle: handle);
   }
 }

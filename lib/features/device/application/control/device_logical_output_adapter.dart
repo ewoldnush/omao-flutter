@@ -8,7 +8,7 @@ import '../../../../core/bluetooth/models/device_signal.dart';
 import '../../../../core/devices/models/device_channel.dart';
 import 'device_control_actions.dart' hide DeviceSignalOutput;
 import 'device_control_manager.dart';
-import 'device_signal_output_port.dart';
+import 'device_output_contract.dart';
 import '../facts/device_profile_fact_catalog.dart';
 
 /// Creates the private logical-output adapter for one ready exact target.

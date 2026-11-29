@@ -2,17 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/devices/models/omao_product_id.dart';
 import '../../domain/models/device_connection_state.dart';
-import 'device_connection_state_mapper.dart';
-import 'device_connection_store.dart';
 import 'device_runtime_reducer.dart';
 import 'device_runtime_store.dart';
 
 /// Lightweight, feature-safe facts for one currently connected device.
 ///
-/// This is deliberately separate from [DeviceConnectionViewState]. The latter
-/// remains the legacy connection projection, while this public runtime model
-/// excludes raw BLE identity and telemetry so ordinary connection-list
-/// subscriptions do not rebuild when those values change.
+/// This public runtime model excludes raw BLE identity and telemetry so
+/// ordinary connection-list subscriptions do not rebuild when those values
+/// change.
 class DeviceRuntimeSnapshot {
   const DeviceRuntimeSnapshot({
     required this.logicalDeviceId,
@@ -22,19 +19,6 @@ class DeviceRuntimeSnapshot {
     required this.isOutputAvailable,
     required this.product,
   });
-
-  /// Transitional mapper for legacy read models. Device runtime writes do not
-  /// use this factory; they enter only through the Coordinator/Reducer path.
-  factory DeviceRuntimeSnapshot.fromConnectionView(
-    DeviceConnectionViewState device,
-  ) => DeviceRuntimeSnapshot(
-    logicalDeviceId: device.logicalDeviceId,
-    connectionSessionId: device.connectionSessionId,
-    connectionState: deviceConnectionStateFromBle(device.connectionState),
-    displayName: device.displayName,
-    isOutputAvailable: device.isOutputAvailable,
-    product: device.product,
-  );
 
   final String logicalDeviceId;
   final int connectionSessionId;
@@ -139,10 +123,13 @@ class _DeviceConnectionRuntimeCatalog
 class _RuntimeCatalogSource {
   _RuntimeCatalogSource(DeviceRuntimeState state)
     : devices = List<DeviceRuntimeSnapshot>.unmodifiable(
-        state.devicesByLogicalDeviceId.values.toList()..sort(
-          (left, right) =>
-              left.logicalDeviceId.compareTo(right.logicalDeviceId),
-        ),
+        state.entriesByLogicalDeviceId.values
+            .map((entry) => entry.snapshot)
+            .toList()
+          ..sort(
+            (left, right) =>
+                left.logicalDeviceId.compareTo(right.logicalDeviceId),
+          ),
       ),
       terminals = Map<String, DeviceTerminalEntry>.unmodifiable(
         state.lastUnavailableByLogicalDeviceId,
@@ -233,18 +220,6 @@ final deviceRuntimeProvider = Provider.family<DeviceRuntimeSnapshot?, String>(
       .watch(deviceConnectionRuntimeCatalogProvider)
       .deviceOf(logicalDeviceId),
 );
-
-/// The explicitly selected admitted runtime session.
-///
-/// Selection is a RuntimeCatalog fact; read-only business consumers must not
-/// recover it from the legacy Registry projection.
-final selectedDeviceRuntimeProvider = Provider<DeviceRuntimeSnapshot?>((ref) {
-  final state = ref.watch(deviceRuntimeStoreProvider);
-  final logicalDeviceId = state.currentLogicalDeviceId;
-  return logicalDeviceId == null
-      ? null
-      : state.entriesByLogicalDeviceId[logicalDeviceId]?.snapshot;
-});
 
 /// Read-only availability projection; it is intentionally not usable as an
 /// output target source.

@@ -2,12 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/bluetooth/ble_device_discovery_service.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../device/application/connection/device_connection_orchestrator.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
-import '../../../device/application/connection/selected_device_context_provider.dart';
 import '../../../device/domain/models/device_connection_state.dart';
 import '../../domain/models/device_connection_status.dart';
 import 'controller_providers.dart';
@@ -20,7 +18,6 @@ class ControllerConnectionFlowState {
     this.batteryLevel = 0,
     this.connectionStatus = DeviceConnectionStatus.disconnected,
     this.isSearching = false,
-    this.didTimeout = false,
     this.errorMessage,
     this.infoMessage,
     this.connectedDevice,
@@ -37,12 +34,11 @@ class ControllerConnectionFlowState {
   });
 
   /// Feature-visible, yet-to-be-confirmed BLE candidates.
-  final List<BleDeviceCandidate> devices;
+  final List<DeviceDiscoveryCandidate> devices;
   final String deviceName;
   final int batteryLevel;
   final DeviceConnectionStatus connectionStatus;
   final bool isSearching;
-  final bool didTimeout;
   final String? errorMessage;
   final String? infoMessage;
   final DeviceRuntimeSnapshot? connectedDevice;
@@ -54,7 +50,7 @@ class ControllerConnectionFlowState {
   /// Product page that started the current scan or connection operation.
   /// This is UI intent, not a BLE profile-selection rule.
   final OmaoProductId? operationProduct;
-  final BleDeviceCandidate? pendingSingleDevice;
+  final DeviceDiscoveryCandidate? pendingSingleDevice;
   final String? connectingDeviceId;
 
   /// Latest Device lifecycle state for every logical device seen by this
@@ -98,9 +94,6 @@ class ControllerConnectionFlowState {
           ? isConnected
           : productLogicalDeviceId == selectedLogicalDeviceId;
 
-  bool isConnectedTo(OmaoProductId product) =>
-      isConnected && connectedProduct == product;
-
   bool isOperatingFor(OmaoProductId product) =>
       operationProduct == product && !isConnected;
 
@@ -119,47 +112,9 @@ class ControllerConnectionFlowState {
             .where((device) => device.product == product)
             .length >
         1,
-    usesRuntimeCatalog: runtimeCatalog.devices.isNotEmpty,
     runtimeConnectedDevices: runtimeCatalog.devices,
     runtimeSelectedLogicalDeviceId: selectedLogicalDeviceId,
   );
-
-  /// Returns a product-scoped compatibility projection.
-  ///
-  /// Connection facts come from the shared Device runtime directory and may
-  /// contain multiple products. This method lets older Controller pages render
-  /// their own device without treating the selected control target as the only
-  /// connected device.
-  @Deprecated('Use productView(product, store) from Controller pages.')
-  ControllerConnectionFlowState forProduct(OmaoProductId product) {
-    DeviceRuntimeSnapshot? productConnection;
-    for (final connection in connectedDevices) {
-      if (connection.product == product) {
-        productConnection = connection;
-        break;
-      }
-    }
-    if (productConnection != null) {
-      final connection = productConnection;
-      final featureState = _featureConnectionStateForController(
-        connection.connectionState,
-      );
-      return copyWith(
-        connectedDevice: connection,
-        connectedProduct: product,
-        connectionStatus: _deviceConnectionStatusFor(featureState),
-        deviceName: connection.displayName,
-        batteryLevel: 0,
-        productLogicalDeviceId: connection.logicalDeviceId,
-      );
-    }
-    // Test fixtures and a small number of compatibility callers may still
-    // construct the legacy single-device projection directly. Preserve that
-    // behavior while production connection facts migrate through Device.
-    if (isConnectedTo(product)) return this;
-    if (isOperatingFor(product)) return this;
-    return const ControllerConnectionFlowState();
-  }
 
   DeviceConnectionState connectionStateFor(String logicalDeviceId) =>
       connectionStatesByLogicalDeviceId[logicalDeviceId] ??
@@ -172,12 +127,11 @@ class ControllerConnectionFlowState {
       isAwaitingDeviceSelection;
 
   ControllerConnectionFlowState copyWith({
-    List<BleDeviceCandidate>? devices,
+    List<DeviceDiscoveryCandidate>? devices,
     String? deviceName,
     int? batteryLevel,
     DeviceConnectionStatus? connectionStatus,
     bool? isSearching,
-    bool? didTimeout,
     Object? errorMessage = _sentinel,
     Object? infoMessage = _sentinel,
     Object? connectedDevice = _sentinel,
@@ -198,7 +152,6 @@ class ControllerConnectionFlowState {
       batteryLevel: batteryLevel ?? this.batteryLevel,
       connectionStatus: connectionStatus ?? this.connectionStatus,
       isSearching: isSearching ?? this.isSearching,
-      didTimeout: didTimeout ?? this.didTimeout,
       errorMessage:
           identical(errorMessage, _sentinel)
               ? this.errorMessage
@@ -222,7 +175,7 @@ class ControllerConnectionFlowState {
       pendingSingleDevice:
           identical(pendingSingleDevice, _sentinel)
               ? this.pendingSingleDevice
-              : pendingSingleDevice as BleDeviceCandidate?,
+              : pendingSingleDevice as DeviceDiscoveryCandidate?,
       connectingDeviceId:
           identical(connectingDeviceId, _sentinel)
               ? this.connectingDeviceId
@@ -249,17 +202,13 @@ class ControllerConnectionFlowState {
 
 /// Product-scoped contract for a Controller page.
 ///
-/// Once Device has produced a runtime snapshot this view never falls back to
-/// the Flow's selected-device compatibility fields. The empty-directory branch is
-/// retained only for existing widget fixtures that construct legacy Flow state
-/// directly while they are migrated to provide a runtime snapshot.
+/// Device's runtime directory is the sole source of confirmed connection facts.
 class ControllerProductConnectionView {
   const ControllerProductConnectionView({
     required this.product,
     required this.flow,
     required this.device,
     required this.hasConflictingDevices,
-    required this.usesRuntimeCatalog,
     required this.runtimeConnectedDevices,
     required this.runtimeSelectedLogicalDeviceId,
   });
@@ -268,14 +217,12 @@ class ControllerProductConnectionView {
   final ControllerConnectionFlowState flow;
   final DeviceRuntimeSnapshot? device;
   final bool hasConflictingDevices;
-  final bool usesRuntimeCatalog;
   final List<DeviceRuntimeSnapshot> runtimeConnectedDevices;
   final String? runtimeSelectedLogicalDeviceId;
 
   bool get isConnected =>
       !hasConflictingDevices &&
-      (device?.connectionState == DeviceConnectionState.ready ||
-          (!usesRuntimeCatalog && flow.isConnectedTo(product)));
+      device?.connectionState == DeviceConnectionState.ready;
 
   bool get isConnecting =>
       !hasConflictingDevices &&
@@ -289,25 +236,16 @@ class ControllerProductConnectionView {
     if (current != null) {
       return _deviceConnectionStatusFor(current.connectionState);
     }
-    if (!usesRuntimeCatalog && flow.isConnectedTo(product)) {
-      return flow.connectionStatus;
-    }
     if (flow.operationProduct == product) return flow.connectionStatus;
     return DeviceConnectionStatus.disconnected;
   }
 
   String get deviceName {
     if (device != null) return device!.displayName;
-    if (!usesRuntimeCatalog && flow.isConnectedTo(product)) {
-      return flow.deviceName;
-    }
     return 'OMAO';
   }
 
   int get batteryLevel {
-    if (!usesRuntimeCatalog && flow.isConnectedTo(product)) {
-      return flow.batteryLevel;
-    }
     return 0;
   }
 
@@ -317,13 +255,9 @@ class ControllerProductConnectionView {
       productLogicalDeviceId != null &&
       productLogicalDeviceId == selectedLogicalDeviceId;
 
-  List<DeviceRuntimeSnapshot> get connectedDevices =>
-      usesRuntimeCatalog ? runtimeConnectedDevices : flow.connectedDevices;
+  List<DeviceRuntimeSnapshot> get connectedDevices => runtimeConnectedDevices;
 
-  String? get selectedLogicalDeviceId =>
-      usesRuntimeCatalog
-          ? runtimeSelectedLogicalDeviceId
-          : flow.selectedLogicalDeviceId;
+  String? get selectedLogicalDeviceId => runtimeSelectedLogicalDeviceId;
 }
 
 const _sentinel = Object();
@@ -341,18 +275,19 @@ class ControllerConnectionFlowController
   @override
   ControllerConnectionFlowState build() {
     final runtimeCatalog = ref.read(deviceConnectionRuntimeCatalogProvider);
-    final selectedLogicalDeviceId =
-        ref.read(selectedDeviceContextProvider).logicalDeviceId;
+    final selectedLogicalDeviceId = ref.read(
+      controllerSelectedLogicalDeviceIdProvider,
+    );
     ref.listen<DeviceConnectionRuntimeCatalog>(
       deviceConnectionRuntimeCatalogProvider,
       (_, next) => _handleRuntimeCatalog(next),
     );
-    ref.listen<SelectedDeviceContext>(
-      selectedDeviceContextProvider,
-      (_, next) => _handleSelectedLogicalDeviceId(next.logicalDeviceId),
+    ref.listen<String?>(
+      controllerSelectedLogicalDeviceIdProvider,
+      (_, next) => _handleSelectedLogicalDeviceId(next),
     );
-    ref.listen<DeviceConnectionOrchestratorState>(
-      deviceConnectionOrchestratorProvider,
+    ref.listen<DeviceConnectionOperationState>(
+      deviceConnectionOperationStateProvider,
       (_, next) => _handleDeviceOperation(next),
     );
     _sessionSub ??= ref.read(sessionLifecycleProvider).changes.listen((
@@ -378,38 +313,44 @@ class ControllerConnectionFlowController
     );
   }
 
-  Future<void> startScan({
-    OmaoProductId? targetProduct,
-    Duration timeout = const Duration(seconds: 30),
-  }) {
+  Future<void> startScan({OmaoProductId? targetProduct}) {
     return ref
-        .read(deviceConnectionOrchestratorProvider.notifier)
-        .startDiscovery(productIntent: targetProduct, timeout: timeout);
+        .read(deviceConnectionActionsProvider)
+        .startDiscovery(productIntent: targetProduct);
   }
 
   Future<void> connectPendingSingleDevice() async {
-    await ref
-        .read(deviceConnectionOrchestratorProvider.notifier)
-        .connectPendingSingleCandidate();
+    final candidate = state.pendingSingleDevice;
+    if (candidate != null) {
+      await connectCandidate(candidate);
+    }
   }
 
   Future<void> stopScan({bool clearDevices = true}) {
-    return ref
-        .read(deviceConnectionOrchestratorProvider.notifier)
-        .stopDiscovery();
+    return ref.read(deviceConnectionActionsProvider).stopDiscovery();
   }
 
   Future<void> cancelDeviceSelection() {
-    return ref
-        .read(deviceConnectionOrchestratorProvider.notifier)
-        .cancelCandidateSelection();
+    return ref.read(deviceConnectionActionsProvider).cancelCandidateSelection();
   }
 
-  Future<void> connectCandidate(BleDeviceCandidate candidate) async {
+  Future<void> connectCandidate(
+    DeviceDiscoveryCandidate publicCandidate,
+  ) async {
     final previousTarget = state.selectedLogicalDeviceId;
     await ref
-        .read(deviceConnectionOrchestratorProvider.notifier)
-        .connect(candidate);
+        .read(deviceConnectionActionsProvider)
+        .connectCandidate(publicCandidate.ref);
+    final completed = ref.read(deviceConnectionOperationStateProvider);
+    final logicalDeviceId = switch (completed) {
+      DeviceConnectionCompleted(:final logicalDeviceId) => logicalDeviceId,
+      _ => _readyLogicalDeviceIdFor(publicCandidate.displayName),
+    };
+    if (logicalDeviceId != null) {
+      ref.read(controllerSelectedLogicalDeviceIdProvider.notifier).state =
+          logicalDeviceId;
+      _handleSelectedLogicalDeviceId(logicalDeviceId);
+    }
     final selected = ref.read(controllerSelectedDeviceRuntimeProvider);
     if (selected != null &&
         selected.logicalDeviceId != previousTarget &&
@@ -419,14 +360,32 @@ class ControllerConnectionFlowController
     }
   }
 
+  String? _readyLogicalDeviceIdFor(String displayName) {
+    final matches = ref
+        .read(deviceConnectionRuntimeCatalogProvider)
+        .devices
+        .where(
+          (device) =>
+              device.displayName == displayName &&
+              device.connectionState == DeviceConnectionState.ready,
+        )
+        .toList(growable: false);
+    return matches.length == 1 ? matches.single.logicalDeviceId : null;
+  }
+
+  DeviceRuntimeSnapshot? _connectedDeviceWithId(String logicalDeviceId) {
+    for (final device in state.connectedDevices) {
+      if (device.logicalDeviceId == logicalDeviceId) return device;
+    }
+    return null;
+  }
+
   /// Disconnects exactly one Registry-owned logical device.
   ///
   /// The old [disconnect] API remains as a selected-target wrapper while
   /// callers migrate to this explicit operation.
   Future<void> disconnectDevice(String logicalDeviceId) async {
-    await ref
-        .read(deviceConnectionOrchestratorProvider.notifier)
-        .disconnect(logicalDeviceId);
+    await ref.read(deviceConnectionActionsProvider).disconnect(logicalDeviceId);
   }
 
   Future<void> disconnect() {
@@ -436,20 +395,13 @@ class ControllerConnectionFlowController
         : disconnectDevice(logicalDeviceId);
   }
 
-  void clearTimeoutFlag() {
-    if (!state.didTimeout) {
-      return;
-    }
-    state = state.copyWith(didTimeout: false);
-  }
-
   /// Changes the Controller page's current-operation target without changing
   /// any BLE connection lifecycle. Callers may only select an Entry present
   /// in the latest Registry snapshot.
   void selectCurrentDevice(String logicalDeviceId) {
-    ref
-        .read(deviceConnectionOrchestratorProvider.notifier)
-        .selectCurrent(logicalDeviceId);
+    ref.read(controllerSelectedLogicalDeviceIdProvider.notifier).state =
+        logicalDeviceId;
+    _handleSelectedLogicalDeviceId(logicalDeviceId);
   }
 
   void clearError() {
@@ -487,7 +439,6 @@ class ControllerConnectionFlowController
       isAwaitingDeviceSelection: false,
       errorMessage: null,
       infoMessage: null,
-      didTimeout: false,
       connectionStatesByLogicalDeviceId: const {},
       connectedDevices: const [],
       selectedLogicalDeviceId: null,
@@ -500,7 +451,8 @@ class ControllerConnectionFlowController
     final selected =
         selectedLogicalDeviceId == null
             ? null
-            : ref.read(deviceRuntimeProvider(selectedLogicalDeviceId));
+            : ref.read(deviceRuntimeProvider(selectedLogicalDeviceId)) ??
+                _connectedDeviceWithId(selectedLogicalDeviceId);
     if (selected == null) {
       state = state.copyWith(
         connectionStatus: DeviceConnectionStatus.disconnected,
@@ -539,45 +491,50 @@ class ControllerConnectionFlowController
             ? null
             : catalog.deviceOf(selectedLogicalDeviceId);
     if (selected == null) {
-      if (state.selectedLogicalDeviceId == null) {
-        state = state.copyWith(
-          connectionStatus: DeviceConnectionStatus.disconnected,
-          connectedDevice: null,
-          connectedProduct: null,
-          deviceName: 'OMAO',
-          batteryLevel: 0,
-        );
-      }
+      state = state.copyWith(
+        connectionStatus: DeviceConnectionStatus.disconnected,
+        connectedDevice: null,
+        connectedProduct: null,
+        deviceName: 'OMAO',
+        batteryLevel: 0,
+      );
       return;
     }
     _projectSelectedDevice(selected);
   }
 
-  void _handleDeviceOperation(DeviceConnectionOrchestratorState operation) {
-    final wasAwaitingSelection = state.isAwaitingDeviceSelection;
+  void _handleDeviceOperation(DeviceConnectionOperationState operation) {
+    final candidates = switch (operation) {
+      DeviceDiscovering(:final candidates) ||
+      DeviceCandidateSelectionRequired(:final candidates) => candidates,
+      _ => const <DeviceDiscoveryCandidate>[],
+    };
+    final isAwaitingSelection = operation is DeviceCandidateSelectionRequired;
     final isBusy =
-        operation.isDiscovering ||
-        operation.isConnecting ||
-        operation.awaitingCandidateSelection;
+        operation is DeviceDiscovering ||
+        operation is DeviceCandidateSelectionRequired ||
+        operation is DeviceConnecting;
     state = state.copyWith(
-      devices: operation.candidates,
-      isSearching: operation.isDiscovering,
-      didTimeout: operation.didTimeout,
-      operationProduct: operation.productIntent,
-      pendingSingleDevice: operation.pendingSingleCandidate,
-      connectingDeviceId: operation.connectingPlatformDeviceId,
-      isAwaitingDeviceSelection: operation.awaitingCandidateSelection,
+      devices: candidates,
+      isSearching: operation is DeviceDiscovering,
+      pendingSingleDevice: candidates.length == 1 ? candidates.single : null,
+      connectingDeviceId:
+          operation is DeviceConnecting ? operation.attempt.displayName : null,
+      isAwaitingDeviceSelection: isAwaitingSelection,
       deviceSheetRequestToken:
-          !wasAwaitingSelection && operation.awaitingCandidateSelection
+          !state.isAwaitingDeviceSelection && isAwaitingSelection
               ? state.deviceSheetRequestToken + 1
               : state.deviceSheetRequestToken,
       connectionStatus:
           isBusy
               ? DeviceConnectionStatus.connecting
-              : operation.failure != null
+              : operation is DeviceConnectionFailed
               ? DeviceConnectionStatus.disconnected
               : state.connectionStatus,
-      errorMessage: _operationFailureMessage(operation.failure),
+      errorMessage:
+          operation is DeviceConnectionFailed
+              ? _operationFailureMessage(operation.reason)
+              : null,
     );
   }
 
@@ -631,12 +588,6 @@ class ControllerConnectionFlowController
     }
   }
 }
-
-DeviceConnectionState _featureConnectionStateForController(
-  DeviceConnectionState connectionState,
-) => switch (connectionState) {
-  _ => connectionState,
-};
 
 DeviceConnectionStatus _deviceConnectionStatusFor(
   DeviceConnectionState connectionState,

@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omao_app/core/bluetooth/ble_device_discovery_service.dart';
-import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_orchestrator.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/presentation/screens/first_connection_screen.dart';
@@ -175,11 +174,15 @@ void main() {
   testWidgets(
     'controller.connect-device.candidate-selection-forwards-candidate',
     (tester) async {
-      const firstCandidate = BleDeviceCandidate(
-        device: BleDevice(id: 'device-one', name: 'OMAO ONE', rssi: -40),
+      final firstCandidate = DeviceDiscoveryCandidate(
+        ref: DeviceDiscoveryCandidateRef.forTesting(candidateId: 'device-one'),
+        displayName: 'OMAO ONE',
+        rssi: -40,
       );
-      const secondCandidate = BleDeviceCandidate(
-        device: BleDevice(id: 'device-mio', name: 'OMAO MIO', rssi: -42),
+      final secondCandidate = DeviceDiscoveryCandidate(
+        ref: DeviceDiscoveryCandidateRef.forTesting(candidateId: 'device-mio'),
+        displayName: 'OMAO MIO',
+        rssi: -42,
       );
       late _RecordingConnectionFlow flow;
       await tester.pumpWidget(
@@ -189,6 +192,7 @@ void main() {
               () =>
                   flow = _RecordingConnectionFlow(
                     isSearching: true,
+                    isAwaitingDeviceSelection: true,
                     candidates: [firstCandidate, secondCandidate],
                   ),
             ),
@@ -199,7 +203,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.bySemanticsIdentifier('controller.connection.connect.device-mio'),
+        find.bySemanticsIdentifier('controller.connection.connect.1.device-mio'),
         findsOneWidget,
       );
       await tester.tap(
@@ -225,19 +229,22 @@ class _FirstConnectionFlow extends ControllerConnectionFlowController {
 class _RecordingConnectionFlow extends ControllerConnectionFlowController {
   _RecordingConnectionFlow({
     this.isSearching = false,
+    this.isAwaitingDeviceSelection = false,
     this.candidates = const [],
   });
 
   final bool isSearching;
-  final List<BleDeviceCandidate> candidates;
+  final bool isAwaitingDeviceSelection;
+  final List<DeviceDiscoveryCandidate> candidates;
   var startScanCalls = 0;
   var stopScanCalls = 0;
-  final connectedCandidates = <BleDeviceCandidate>[];
+  final connectedCandidates = <DeviceDiscoveryCandidate>[];
 
   @override
   ControllerConnectionFlowState build() => ControllerConnectionFlowState(
     connectionStatus: DeviceConnectionStatus.disconnected,
     isSearching: isSearching,
+    isAwaitingDeviceSelection: isAwaitingDeviceSelection,
     devices: candidates,
   );
 
@@ -257,7 +264,7 @@ class _RecordingConnectionFlow extends ControllerConnectionFlowController {
   }
 
   @override
-  Future<void> connectCandidate(BleDeviceCandidate candidate) async {
+  Future<void> connectCandidate(DeviceDiscoveryCandidate candidate) async {
     connectedCandidates.add(candidate);
   }
 }

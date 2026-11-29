@@ -25,9 +25,8 @@ import '../../application/services/controller_sync_presentation_gate.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
-import '../../../device/application/control/device_control_providers.dart';
+import '../../../device/application/control/device_control_actions.dart';
 import '../../../device/domain/services/configuration_scope_for_product.dart';
-import '../../../resonance/domain/models/player_state.dart';
 import '../../controller_assets.dart';
 import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/models/waveform.dart';
@@ -616,7 +615,8 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     ControllerProductConnectionView connectionFlow,
   ) {
     final isStoryControl =
-        ref.watch(signalModeNotifierProvider) == SignalMode.story;
+        ref.watch(controllerSelectedOutputControlStateProvider)?.activeOwner ==
+        DeviceOutputOwner.story;
     final strengthEnabled =
         connectionFlow.isConnected &&
         connectionFlow.isSelectedControlTarget &&
@@ -1375,11 +1375,11 @@ class _ControllerDeviceSheetState
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
                     final candidate = connectionFlow.devices[index];
-                    final device = candidate.device;
                     return ControllerDeviceConnectItem(
-                      device: device,
+                      device: candidate,
                       isConnecting:
-                          connectionFlow.connectingDeviceId == device.id,
+                          connectionFlow.connectingDeviceId ==
+                          candidate.displayName,
                       onConnect:
                           () => ref
                               .read(controllerConnectionFlowProvider.notifier)

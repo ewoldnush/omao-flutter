@@ -8,8 +8,8 @@ import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/features/device/application/control/device_control_actions.dart';
 import 'package:omao_app/features/device/application/control/device_control_manager.dart';
 import 'package:omao_app/features/device/application/control/device_logical_output_adapter.dart';
-import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
-import 'package:omao_app/features/device/application/control/device_signal_output_port.dart';
+import 'package:omao_app/features/device/application/control/device_control_target.dart';
+import 'package:omao_app/features/device/application/control/device_output_contract.dart';
 
 void main() {
   test('device.control-manager.issues-grant-and-release-ends-idle', () async {
@@ -632,44 +632,60 @@ void main() {
     },
   );
 
-  test(
-    'device.control-manager.lifecycle.invalidates-only-exact-session',
-    () async {
-      final stopped = <DeviceSignalControlTarget>[];
-      final manager = _createManager(
-        adapterFactory: _RecordingAdapterFactory(
-          stop: (target, reason) async {
-            expect(reason, DeviceOutputStopReason.sessionInvalidated);
-            stopped.add(target);
-            return const DeviceOutputStopSucceeded();
-          },
-        ),
-      );
-      final oldTarget = _target(session: 1);
-      final replacement = _target(session: 2);
-      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
-      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(2)));
+  test('device.target.output-loss.revokes-grant', () async {
+    final stopped = <DeviceSignalControlTarget>[];
+    final manager = _createManager(
+      adapterFactory: _RecordingAdapterFactory(
+        stop: (target, reason) async {
+          expect(reason, DeviceOutputStopReason.sessionInvalidated);
+          stopped.add(target);
+          return const DeviceOutputStopSucceeded();
+        },
+      ),
+    );
+    final oldTarget = _target(session: 1);
+    final replacement = _target(session: 2);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(2)));
+    final oldGrant =
+        (await manager.acquireOutput(
+                  target: oldTarget,
+                  owner: DeviceOutputOwner.resonance,
+                )
+                as DeviceOutputGranted)
+            .grant;
 
-      await manager.handleTargetLifecycle(
-        BleOutputTargetInvalidated(
-          _bleTarget(1),
-          BleOutputTargetInvalidationReason.replaced,
-        ),
-      );
+    await manager.handleTargetLifecycle(
+      BleOutputTargetInvalidated(
+        _bleTarget(1),
+        BleOutputTargetInvalidationReason.replaced,
+      ),
+    );
 
-      expect(stopped, hasLength(1));
-      expect(stopped.single.logicalDeviceId, oldTarget.logicalDeviceId);
-      expect(stopped.single.connectionSessionId, oldTarget.connectionSessionId);
-      expect(
-        manager.stateOf(oldTarget).status,
-        DeviceOutputControlStatus.unavailable,
-      );
-      expect(
-        manager.stateOf(replacement).status,
-        DeviceOutputControlStatus.idle,
-      );
-    },
-  );
+    expect(stopped, hasLength(1));
+    expect(stopped.single.logicalDeviceId, oldTarget.logicalDeviceId);
+    expect(stopped.single.connectionSessionId, oldTarget.connectionSessionId);
+    expect(
+      manager.stateOf(oldTarget).status,
+      DeviceOutputControlStatus.unavailable,
+    );
+    expect(manager.stateOf(replacement).status, DeviceOutputControlStatus.idle);
+    expect(
+      (await oldGrant.output.submit(
+        DeviceSignalFrame(
+          levels: const <WaveformChannel, int>{WaveformChannel.vibration: 40},
+        ),
+      )).status,
+      DeviceOutputSubmissionStatus.grantRevoked,
+    );
+    expect(
+      await manager.acquireOutput(
+        target: replacement,
+        owner: DeviceOutputOwner.resonance,
+      ),
+      isA<DeviceOutputGranted>(),
+    );
+  });
 
   test(
     'device.control-manager.rebuilt-invalidated-session-remains-unavailable',

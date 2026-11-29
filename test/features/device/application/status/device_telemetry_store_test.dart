@@ -229,6 +229,69 @@ void main() {
       50,
     );
   });
+
+  test(
+    'device.telemetry.scope-switch-clears-records-and-fences-old-writes',
+    () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final store = container.read(deviceTelemetryStoreProvider.notifier);
+      final oldScope = Object();
+      final nextScope = Object();
+      store.bindRuntimeScope(oldScope);
+      _setCurrentSession(container, logicalDeviceId: 'one', sessionId: 1);
+      store.applyPatch(
+        logicalDeviceId: 'one',
+        connectionSessionId: 1,
+        scope: oldScope,
+        patch: const DeviceTelemetryPatch(
+          sourceRevision: 1,
+          batteryLevel: DeviceTelemetryAvailable(40),
+        ),
+      );
+
+      store.clearRuntimeScope(oldScope);
+      expect(
+        container.read(deviceTelemetryStoreProvider).factsOf('one', 1),
+        isNull,
+      );
+
+      store.bindRuntimeScope(nextScope);
+      store.applyPatch(
+        logicalDeviceId: 'one',
+        connectionSessionId: 1,
+        scope: nextScope,
+        patch: const DeviceTelemetryPatch(
+          sourceRevision: 1,
+          batteryLevel: DeviceTelemetryAvailable(60),
+        ),
+      );
+      final nextState = container.read(deviceTelemetryStoreProvider);
+
+      store.applyPatch(
+        logicalDeviceId: 'one',
+        connectionSessionId: 1,
+        scope: oldScope,
+        patch: const DeviceTelemetryPatch(
+          sourceRevision: 2,
+          batteryLevel: DeviceTelemetryAvailable(80),
+        ),
+      );
+      store.removeExactSession(
+        logicalDeviceId: 'one',
+        connectionSessionId: 1,
+        scope: oldScope,
+      );
+
+      expect(container.read(deviceTelemetryStoreProvider), same(nextState));
+      expect(
+        (nextState.factsOf('one', 1)!.batteryLevel
+                as DeviceTelemetryAvailable<int>)
+            .value,
+        60,
+      );
+    },
+  );
 }
 
 void _setCurrentSession(
@@ -239,15 +302,19 @@ void _setCurrentSession(
   container
       .read(deviceRuntimeStoreProvider.notifier)
       .replace(
-        DeviceRuntimeState(
-          devicesByLogicalDeviceId: <String, DeviceRuntimeSnapshot>{
-            logicalDeviceId: DeviceRuntimeSnapshot(
-              logicalDeviceId: logicalDeviceId,
-              connectionSessionId: sessionId,
-              connectionState: DeviceConnectionState.ready,
-              displayName: logicalDeviceId,
-              isOutputAvailable: true,
-              product: OmaoProductId.omaoOne,
+        DeviceRuntimeState.entries(
+          entriesByLogicalDeviceId: <String, DeviceRuntimeEntry>{
+            logicalDeviceId: DeviceRuntimeEntry(
+              snapshot: DeviceRuntimeSnapshot(
+                logicalDeviceId: logicalDeviceId,
+                connectionSessionId: sessionId,
+                connectionState: DeviceConnectionState.ready,
+                displayName: logicalDeviceId,
+                isOutputAvailable: true,
+                product: OmaoProductId.omaoOne,
+              ),
+              telemetrySupport: null,
+              admissionProductIntent: null,
             ),
           },
         ),

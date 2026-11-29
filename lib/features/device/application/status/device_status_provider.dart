@@ -68,7 +68,11 @@ final deviceStatusProvider = Provider.family<DeviceStatusSnapshot, String>((
   logicalDeviceId,
 ) {
   final runtimeState = ref.watch(deviceRuntimeStoreProvider);
-  final runtime = runtimeState.devicesByLogicalDeviceId[logicalDeviceId];
+  // Runtime entries are the atomic Device fact source. Do not project the
+  // compatibility snapshot map here: support facts and the exact session must
+  // come from the same admitted entry.
+  final entry = runtimeState.entriesByLogicalDeviceId[logicalDeviceId];
+  final runtime = entry?.snapshot;
   final telemetry =
       runtime == null
           ? null
@@ -80,7 +84,7 @@ final deviceStatusProvider = Provider.family<DeviceStatusSnapshot, String>((
           );
   return _deviceStatusResolver.resolve(
     runtime: runtime,
-    telemetrySupport: runtimeState.telemetrySupportOf(logicalDeviceId),
+    telemetrySupport: entry?.telemetrySupport,
     telemetry: telemetry,
   );
 });

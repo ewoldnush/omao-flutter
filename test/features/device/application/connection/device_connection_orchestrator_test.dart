@@ -15,12 +15,15 @@ import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_orchestrator.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_policy.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_reducer.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/device/application/control/device_control_manager.dart';
 import 'package:omao_app/features/device/application/control/device_logical_output_adapter.dart';
-import 'package:omao_app/features/device/application/control/device_signal_control_registry.dart';
+import 'package:omao_app/features/device/application/control/device_control_target.dart';
 import 'package:omao_app/features/device/application/facts/device_profile_fact_catalog.dart';
+import 'package:omao_app/features/device/application/facts/device_telemetry_fact_mapper.dart';
 import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
+import 'package:omao_app/features/device/application/status/device_telemetry_store.dart';
 import 'package:omao_app/features/device/application/providers/device_history_providers.dart';
 import 'package:omao_app/features/device/application/providers/device_product_history_providers.dart';
 import 'package:omao_app/features/device/domain/models/device_binding.dart';
@@ -835,6 +838,340 @@ void main() {
     },
   );
 
+  test('device.runtime.projects-ble-lifecycle', () async {
+    final discovery = _RecordingDiscovery();
+    final registry = _StreamingConfirmedRegistry(
+      discovery,
+      connection: _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: <Override>[
+        bleConnectionRegistryProvider.overrideWithValue(registry),
+        ..._persistenceOverrides(),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await registry.dispose();
+      await discovery.dispose();
+    });
+
+    await _connectConfirmed(container, discovery);
+    registry.emitConnections(<BleManagedConnection>[
+      registry.connection.copyWith(
+        state: BleConnectionState.reconnecting,
+        isOutputAvailable: false,
+      ),
+    ]);
+    await _flush();
+
+    final reconnecting = container.read(deviceRuntimeProvider('device'));
+    expect(reconnecting?.connectionState, DeviceConnectionState.reconnecting);
+    expect(reconnecting?.isOutputAvailable, isFalse);
+
+    registry.emitTermination(
+      const BleConnectionTerminated(
+        logicalDeviceId: 'device',
+        connectionSessionId: 1,
+        reason: BleConnectionTerminationReason.linkLost,
+      ),
+    );
+    await _flush();
+
+    expect(container.read(deviceRuntimeProvider('device')), isNull);
+    expect(
+      container
+          .read(deviceRuntimeStoreProvider)
+          .lastUnavailableByLogicalDeviceId['device']
+          ?.reason,
+      DeviceConnectionUnavailableReason.linkLost,
+    );
+  });
+
+  test('device.telemetry.session.replacement-purges-older-sessions', () async {
+    final discovery = _RecordingDiscovery();
+    final registry = _StreamingConfirmedRegistry(
+      discovery,
+      connection: _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        sessionId: 4,
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: <Override>[
+        bleConnectionRegistryProvider.overrideWithValue(registry),
+        ..._persistenceOverrides(),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await registry.dispose();
+      await discovery.dispose();
+    });
+
+    await _connectConfirmed(container, discovery);
+    registry.emitTelemetry(
+      connectionSessionId: 4,
+      sourceRevision: 1,
+      deviceInfoDelta: const {'batteryLevel': 41},
+    );
+    await _flush();
+    expect(
+      container.read(deviceTelemetryStoreProvider).factsOf('device', 4),
+      isNotNull,
+    );
+
+    final reconnecting = registry.connection.copyWith(
+      state: BleConnectionState.reconnecting,
+      isOutputAvailable: false,
+    );
+    registry.emitConnections(<BleManagedConnection>[reconnecting]);
+    await _flush();
+    final replacement = _connection(
+      profileId: OmaoOneBleProfileConfiguration.profileId,
+      sessionId: 5,
+    );
+    registry.connection = replacement;
+    registry.emitConnections(<BleManagedConnection>[reconnecting, replacement]);
+    await _flush();
+
+    expect(
+      container.read(deviceRuntimeProvider('device'))?.connectionSessionId,
+      5,
+    );
+    expect(
+      container.read(deviceTelemetryStoreProvider).factsOf('device', 4),
+      isNull,
+    );
+    expect(registry.acknowledgedRevisions, <int>[1]);
+
+    registry.emitTelemetry(
+      connectionSessionId: 4,
+      sourceRevision: 2,
+      deviceInfoDelta: const {'batteryLevel': 99},
+    );
+    await _flush();
+    expect(registry.acknowledgedRevisions, <int>[1]);
+    expect(
+      container.read(deviceTelemetryStoreProvider).factsOf('device', 4),
+      isNull,
+    );
+  });
+
+  test(
+    'device.telemetry.delivery-lease-preserves-scope-and-source-revision',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        sourceRevision: 7,
+        deviceInfoDelta: const {'batteryLevel': 50, 'remainingTime': 12},
+      );
+      await _flush();
+
+      final facts =
+          container.read(deviceTelemetryStoreProvider).factsOf('device', 1)!;
+      expect((facts.batteryLevel as DeviceTelemetryAvailable<int>).value, 50);
+      expect(
+        (facts.remainingTimeMinutes as DeviceTelemetryAvailable<int>).value,
+        12,
+      );
+      expect(registry.acknowledgedRevisions, <int>[7]);
+
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        sourceRevision: 9,
+        deviceInfoDelta: const {'batteryLevel': 90},
+      );
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        sourceRevision: 8,
+        deviceInfoDelta: const {'batteryLevel': 20},
+      );
+      await _flush();
+      expect(registry.acknowledgedRevisions, <int>[7, 9, 8]);
+      expect(
+        (container
+                    .read(deviceTelemetryStoreProvider)
+                    .factsOf('device', 1)!
+                    .batteryLevel
+                as DeviceTelemetryAvailable<int>)
+            .value,
+        90,
+      );
+
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        deltaConnectionSessionId: 99,
+        sourceRevision: 10,
+        deviceInfoDelta: const {'batteryLevel': 10},
+      );
+      await _flush();
+      expect(registry.acknowledgedRevisions, <int>[7, 9, 8]);
+      expect(
+        container.read(deviceTelemetryStoreProvider).factsOf('device', 99),
+        isNull,
+      );
+
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        sourceRevision: 8,
+        scope: Object(),
+        deviceInfoDelta: const {'batteryLevel': 80},
+      );
+      await _flush();
+      expect(registry.acknowledgedRevisions, <int>[7, 9, 8]);
+      expect(
+        (container
+                    .read(deviceTelemetryStoreProvider)
+                    .factsOf('device', 1)!
+                    .batteryLevel
+                as DeviceTelemetryAvailable<int>)
+            .value,
+        90,
+      );
+    },
+  );
+
+  test(
+    'device.telemetry.runtime-scope-disposal-revokes-delivery-and-rejects-late-deltas',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        sourceRevision: 1,
+        deviceInfoDelta: const {'batteryLevel': 40},
+      );
+      await _flush();
+      final oldScope = registry.currentTelemetryScope!;
+      expect(registry.acknowledgedRevisions, <int>[1]);
+
+      container.dispose();
+      await _flush();
+
+      expect(registry.revokedTelemetryLeases, hasLength(1));
+      expect(registry.terminatedTelemetryScopes, <Object>[oldScope]);
+      expect(registry.expectedConnectionSessionIds, contains(1));
+
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        sourceRevision: 2,
+        scope: oldScope,
+        deviceInfoDelta: const {'batteryLevel': 80},
+      );
+      await _flush();
+      expect(registry.acknowledgedRevisions, <int>[1]);
+    },
+  );
+
+  test(
+    'device.telemetry.registry-handoff-preserves-scope-and-revision',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        sourceRevision: 7,
+        deviceInfoDelta: const {'batteryLevel': 50},
+      );
+      await _flush();
+      final coordinator = container.read(
+        deviceConnectionCoordinatorProvider.notifier,
+      );
+      final oldLease = registry._telemetryLeases['device#1']!;
+
+      final handoff = await coordinator.prepareTelemetryHandoff();
+      expect(registry.transferredTelemetryLeases, <BleTelemetryDeliveryLease>[
+        oldLease,
+      ]);
+      expect(
+        registry.isCurrentTelemetryDeliveryLease(
+          scope: registry.currentTelemetryScope!,
+          lease: oldLease,
+        ),
+        isFalse,
+      );
+
+      container.invalidate(deviceConnectionCoordinatorProvider);
+      final replacementCoordinator = container.read(
+        deviceConnectionCoordinatorProvider.notifier,
+      );
+      replacementCoordinator.adoptTelemetryHandoff(handoff);
+      registry.emitTelemetry(
+        connectionSessionId: 1,
+        sourceRevision: 8,
+        deviceInfoDelta: const {'remainingTime': 12},
+      );
+      await _flush();
+
+      final facts =
+          container.read(deviceTelemetryStoreProvider).factsOf('device', 1)!;
+      expect((facts.batteryLevel as DeviceTelemetryAvailable<int>).value, 50);
+      expect(
+        (facts.remainingTimeMinutes as DeviceTelemetryAvailable<int>).value,
+        12,
+      );
+      expect(registry.acknowledgedRevisions, <int>[7, 8]);
+    },
+  );
+
   test(
     'device.connection-coordinator.connection-stream-error-safely-terminates-accepted-session',
     () async {
@@ -870,6 +1207,108 @@ void main() {
         DeviceConnectionUnavailableReason.unknown,
       );
       expect(registry.expectedConnectionSessionIds, contains(1));
+    },
+  );
+
+  test(
+    'device.connection-coordinator.product-conflict-fences-output-before-catalog-publish',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final events = <String>[];
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          deviceControlManagerProvider.overrideWithValue(
+            _ConflictFenceRecordingManager(events),
+          ),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      container.listen<DeviceRuntimeState>(deviceRuntimeStoreProvider, (
+        _,
+        next,
+      ) {
+        final device = next.entriesByLogicalDeviceId['device']?.snapshot;
+        if (next.entriesByLogicalDeviceId.length == 2 &&
+            device?.connectionState == DeviceConnectionState.reconnecting) {
+          events.add('catalog:conflict');
+        }
+        if (next.entriesByLogicalDeviceId.length == 1 &&
+            next.entriesByLogicalDeviceId.containsKey('other')) {
+          events.add('catalog:clear');
+        }
+      });
+      container
+          .read(deviceRuntimeStoreProvider.notifier)
+          .replace(
+            DeviceRuntimeState.entries(
+              entriesByLogicalDeviceId: <String, DeviceRuntimeEntry>{
+                'device': const DeviceRuntimeEntry(
+                  snapshot: DeviceRuntimeSnapshot(
+                    logicalDeviceId: 'device',
+                    connectionSessionId: 1,
+                    connectionState: DeviceConnectionState.ready,
+                    displayName: 'Device',
+                    isOutputAvailable: true,
+                    product: OmaoProductId.omaoOne,
+                  ),
+                  telemetrySupport: null,
+                  admissionProductIntent: null,
+                ),
+                'other': const DeviceRuntimeEntry(
+                  snapshot: DeviceRuntimeSnapshot(
+                    logicalDeviceId: 'other',
+                    connectionSessionId: 2,
+                    connectionState: DeviceConnectionState.ready,
+                    displayName: 'Other device',
+                    isOutputAvailable: true,
+                    product: OmaoProductId.omaoOne,
+                  ),
+                  telemetrySupport: null,
+                  admissionProductIntent: null,
+                ),
+              },
+            ),
+          );
+
+      registry.emitConnections(<BleManagedConnection>[
+        registry.connection.copyWith(
+          state: BleConnectionState.reconnecting,
+          isOutputAvailable: false,
+        ),
+      ]);
+      await _flush();
+
+      final fenceIndex = events.indexWhere(
+        (event) => event.startsWith('fence:true:'),
+      );
+      expect(fenceIndex, isNonNegative);
+      expect(events.indexOf('catalog:conflict'), greaterThan(fenceIndex));
+      expect(events[fenceIndex], contains('device#1'));
+      expect(events[fenceIndex], contains('other#2'));
+
+      registry.emitConnections(const <BleManagedConnection>[]);
+      await _flush();
+
+      final releaseIndex = events.indexWhere(
+        (event) => event.startsWith('fence:false:'),
+      );
+      expect(releaseIndex, greaterThan(events.indexOf('catalog:clear')));
+      expect(events[releaseIndex], contains('device#1'));
+      expect(events[releaseIndex], contains('other#2'));
     },
   );
 
@@ -1046,6 +1485,474 @@ void main() {
   );
 
   test(
+    'device.connection-coordinator.recovery-admission-rechecks-current-registry-session',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          sessionId: 4,
+        ),
+      );
+      late final _MutatingFactCatalog catalog;
+      catalog = _MutatingFactCatalog(() {
+        registry.connection = registry.connection.copyWith(
+          connectionSessionId: 4,
+          state: BleConnectionState.reconnecting,
+          isOutputAvailable: false,
+        );
+      });
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          deviceProfileFactCatalogProvider.overrideWithValue(catalog),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      final reconnecting = registry.connection.copyWith(
+        state: BleConnectionState.reconnecting,
+        isOutputAvailable: false,
+      );
+      registry.emitConnections(<BleManagedConnection>[reconnecting]);
+      await _flush();
+
+      final replacement = _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        sessionId: 5,
+      );
+      registry.connection = replacement;
+      catalog.mutateOnNextResolve = true;
+      registry.emitConnections(<BleManagedConnection>[
+        reconnecting,
+        replacement,
+      ]);
+      await _flush();
+
+      expect(
+        container.read(deviceRuntimeProvider('device'))?.connectionSessionId,
+        4,
+      );
+      expect(registry.expectedConnectionSessionIds, contains(5));
+      expect(
+        container.read(deviceTelemetryStoreProvider).factsOf('device', 5),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.recovery-admission-rechecks-old-session-state',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          sessionId: 4,
+        ),
+      );
+      late final ProviderContainer container;
+      late final _MutatingFactCatalog catalog;
+      catalog = _MutatingFactCatalog(() {
+        const reducer = DeviceRuntimeReducer();
+        final store = container.read(deviceRuntimeStoreProvider.notifier);
+        store.replace(
+          reducer.reduce(
+            current: store.state,
+            event: const RuntimeConnectionStateUpdated(
+              logicalDeviceId: 'device',
+              connectionSessionId: 4,
+              connectionState: DeviceConnectionState.disconnecting,
+              displayName: 'Unknown OMAO',
+              isOutputAvailable: false,
+            ),
+            now: Duration.zero,
+          ),
+        );
+      });
+      container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          deviceProfileFactCatalogProvider.overrideWithValue(catalog),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      final reconnecting = registry.connection.copyWith(
+        state: BleConnectionState.reconnecting,
+        isOutputAvailable: false,
+      );
+      registry.emitConnections(<BleManagedConnection>[reconnecting]);
+      await _flush();
+
+      final replacement = _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        sessionId: 5,
+      );
+      registry.connection = replacement;
+      catalog.mutateOnNextResolve = true;
+      registry.emitConnections(<BleManagedConnection>[
+        reconnecting,
+        replacement,
+      ]);
+      await _flush();
+
+      expect(
+        container.read(deviceRuntimeProvider('device'))?.connectionSessionId,
+        4,
+      );
+      expect(registry.expectedConnectionSessionIds, contains(5));
+    },
+  );
+
+  test(
+    'device.connection-coordinator.recovery-admission-rechecks-removed-accepted-session',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          sessionId: 4,
+        ),
+      );
+      late final _MutatingFactCatalog catalog;
+      catalog = _MutatingFactCatalog(() {
+        registry.emitTermination(
+          const BleConnectionTerminated(
+            logicalDeviceId: 'device',
+            connectionSessionId: 4,
+            reason: BleConnectionTerminationReason.linkLost,
+          ),
+        );
+      });
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          deviceProfileFactCatalogProvider.overrideWithValue(catalog),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      final reconnecting = registry.connection.copyWith(
+        state: BleConnectionState.reconnecting,
+        isOutputAvailable: false,
+      );
+      registry.emitConnections(<BleManagedConnection>[reconnecting]);
+      await _flush();
+
+      final replacement = _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        sessionId: 5,
+      );
+      registry.connection = replacement;
+      catalog.mutateOnNextResolve = true;
+      registry.emitConnections(<BleManagedConnection>[
+        reconnecting,
+        replacement,
+      ]);
+      await _flush();
+
+      expect(container.read(deviceRuntimeProvider('device')), isNull);
+      expect(registry.expectedConnectionSessionIds, contains(5));
+      expect(
+        container.read(deviceTelemetryStoreProvider).factsOf('device', 5),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.admission-rejects-second-product-device',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          logicalDeviceId: 'one',
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      registry.connection = _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        logicalDeviceId: 'another-one',
+        sessionId: 2,
+      );
+      final actions = container.read(deviceConnectionActionsProvider);
+      await actions.startDiscovery();
+      await discovery.secondSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'candidate-2', name: 'Second OMAO', rssi: -40),
+      ]);
+      await _flush();
+      final ref =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceDiscovering)
+              .candidates
+              .single
+              .ref;
+      await actions.connectCandidate(ref);
+      await _flush();
+
+      expect(
+        container.read(deviceRuntimeProvider('one'))?.connectionSessionId,
+        1,
+      );
+      expect(container.read(deviceRuntimeProvider('another-one')), isNull);
+      expect(registry.expectedConnectionSessionIds, contains(2));
+    },
+  );
+
+  test(
+    'device.connection-coordinator.recovery-admission-preserves-initial-product-intent',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          sessionId: 4,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(
+        container,
+        discovery,
+        productIntent: OmaoProductId.omaoOne,
+      );
+      expect(
+        container
+            .read(deviceRuntimeStoreProvider)
+            .admissionProductIntentOf('device'),
+        OmaoProductId.omaoOne,
+      );
+      final reconnecting = registry.connection.copyWith(
+        state: BleConnectionState.reconnecting,
+        isOutputAvailable: false,
+      );
+      registry.emitConnections(<BleManagedConnection>[reconnecting]);
+      await _flush();
+      final replacement = _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        sessionId: 5,
+      );
+      registry.connection = replacement;
+      registry.emitConnections(<BleManagedConnection>[
+        reconnecting,
+        replacement,
+      ]);
+      await _flush();
+
+      final entry =
+          container
+              .read(deviceRuntimeStoreProvider)
+              .entriesByLogicalDeviceId['device']!;
+      expect(entry.snapshot.connectionSessionId, 5);
+      expect(entry.admissionProductIntent, OmaoProductId.omaoOne);
+    },
+  );
+
+  test(
+    'device.connection-coordinator.recovery-replacement-requires-current-reconnecting',
+    () async {
+      for (final state in <BleConnectionState>[
+        BleConnectionState.ready,
+        BleConnectionState.disconnecting,
+      ]) {
+        final discovery = _RecordingDiscovery();
+        final registry = _StreamingConfirmedRegistry(
+          discovery,
+          connection: _connection(
+            profileId: OmaoOneBleProfileConfiguration.profileId,
+            sessionId: 4,
+          ),
+        );
+        final container = ProviderContainer(
+          overrides: <Override>[
+            bleConnectionRegistryProvider.overrideWithValue(registry),
+            ..._persistenceOverrides(),
+          ],
+        );
+        try {
+          await _connectConfirmed(container, discovery);
+          if (state != BleConnectionState.ready) {
+            registry.emitConnections(<BleManagedConnection>[
+              registry.connection.copyWith(
+                state: state,
+                isOutputAvailable: false,
+              ),
+            ]);
+            await _flush();
+          }
+          final replacement = _connection(
+            profileId: OmaoOneBleProfileConfiguration.profileId,
+            sessionId: 5,
+          );
+          registry.connection = replacement;
+          registry.emitConnections(<BleManagedConnection>[
+            registry.connection.copyWith(
+              connectionSessionId: 4,
+              state: state,
+              isOutputAvailable: state == BleConnectionState.ready,
+            ),
+            replacement,
+          ]);
+          await _flush();
+
+          expect(
+            container
+                .read(deviceRuntimeProvider('device'))
+                ?.connectionSessionId,
+            4,
+          );
+          expect(registry.expectedConnectionSessionIds, contains(5));
+        } finally {
+          container.dispose();
+          await registry.dispose();
+          await discovery.dispose();
+        }
+      }
+    },
+  );
+
+  test(
+    'device.connection-coordinator.confirmed-emitted-only-by-admission-commit',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      final admitted = container.read(deviceRuntimeProvider('device'));
+      expect(registry.telemetryActivationCalls, 1);
+
+      registry.emitConnections(<BleManagedConnection>[registry.connection]);
+      registry.emitConnections(<BleManagedConnection>[registry.connection]);
+      await _flush();
+
+      expect(container.read(deviceRuntimeProvider('device')), admitted);
+      expect(registry.telemetryActivationCalls, 1);
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnectionCompleted>(),
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.recovery-admission-is-independent-from-discovery-operation',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+          sessionId: 4,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      final discoveryCalls = discovery.subscribeCalls;
+      final reconnecting = registry.connection.copyWith(
+        state: BleConnectionState.reconnecting,
+        isOutputAvailable: false,
+      );
+      registry.emitConnections(<BleManagedConnection>[reconnecting]);
+      await _flush();
+      final replacement = _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        sessionId: 5,
+      );
+      registry.connection = replacement;
+      registry.emitConnections(<BleManagedConnection>[
+        reconnecting,
+        replacement,
+      ]);
+      await _flush();
+
+      expect(
+        container.read(deviceRuntimeProvider('device'))?.connectionSessionId,
+        5,
+      );
+      expect(discovery.subscribeCalls, discoveryCalls);
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnectionCompleted>(),
+      );
+    },
+  );
+
+  test(
     'device.connection-coordinator.disconnect.terminates-exact-session-first',
     () async {
       final events = <String>[];
@@ -1064,15 +1971,19 @@ void main() {
       container
           .read(deviceRuntimeStoreProvider.notifier)
           .replace(
-            DeviceRuntimeState(
-              devicesByLogicalDeviceId: <String, DeviceRuntimeSnapshot>{
-                'device': const DeviceRuntimeSnapshot(
-                  logicalDeviceId: 'device',
-                  connectionSessionId: 7,
-                  connectionState: DeviceConnectionState.ready,
-                  displayName: 'Device',
-                  isOutputAvailable: true,
-                  product: OmaoProductId.omaoOne,
+            DeviceRuntimeState.entries(
+              entriesByLogicalDeviceId: <String, DeviceRuntimeEntry>{
+                'device': const DeviceRuntimeEntry(
+                  snapshot: DeviceRuntimeSnapshot(
+                    logicalDeviceId: 'device',
+                    connectionSessionId: 7,
+                    connectionState: DeviceConnectionState.ready,
+                    displayName: 'Device',
+                    isOutputAvailable: true,
+                    product: OmaoProductId.omaoOne,
+                  ),
+                  telemetrySupport: null,
+                  admissionProductIntent: null,
                 ),
               },
             ),
@@ -1236,11 +2147,12 @@ Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
 Future<void> _connectConfirmed(
   ProviderContainer container,
-  _RecordingDiscovery discovery,
-) async {
+  _RecordingDiscovery discovery, {
+  OmaoProductId? productIntent,
+}) async {
   container.read(sessionLifecycleProvider).beginSession('device-user');
   final actions = container.read(deviceConnectionActionsProvider);
-  await actions.startDiscovery();
+  await actions.startDiscovery(productIntent: productIntent);
   await discovery.firstSubscription;
   discovery.emit(<BleDiscoveredDevice>[
     _candidate(id: 'candidate', name: 'Confirmed OMAO', rssi: -40),
@@ -1260,15 +2172,19 @@ void _setRuntimeDevice(ProviderContainer container) {
   container
       .read(deviceRuntimeStoreProvider.notifier)
       .replace(
-        DeviceRuntimeState(
-          devicesByLogicalDeviceId: <String, DeviceRuntimeSnapshot>{
-            'device': const DeviceRuntimeSnapshot(
-              logicalDeviceId: 'device',
-              connectionSessionId: 7,
-              connectionState: DeviceConnectionState.ready,
-              displayName: 'Device',
-              isOutputAvailable: true,
-              product: OmaoProductId.omaoOne,
+        DeviceRuntimeState.entries(
+          entriesByLogicalDeviceId: <String, DeviceRuntimeEntry>{
+            'device': const DeviceRuntimeEntry(
+              snapshot: DeviceRuntimeSnapshot(
+                logicalDeviceId: 'device',
+                connectionSessionId: 7,
+                connectionState: DeviceConnectionState.ready,
+                displayName: 'Device',
+                isOutputAvailable: true,
+                product: OmaoProductId.omaoOne,
+              ),
+              telemetrySupport: null,
+              admissionProductIntent: null,
             ),
           },
         ),
@@ -1283,6 +2199,7 @@ class _RecordingDiscovery implements BleDeviceDiscovery {
   var _subscriptions = 0;
   var stopCalls = 0;
 
+  int get subscribeCalls => _subscriptions;
   Future<void> get firstSubscription => _firstSubscription.future;
   Future<void> get secondSubscription => _secondSubscription.future;
 
@@ -1357,6 +2274,7 @@ class _ConfirmedConnectionRegistry extends BleConnectionRegistry {
   final BleManagedConnection connection;
   final List<String> disconnectRequests = <String>[];
   final List<int?> expectedConnectionSessionIds = <int?>[];
+  final Map<String, BleTelemetryDeliveryLease> _telemetryLeases = {};
 
   @override
   Future<BleConnectionResult> connectCandidate(
@@ -1374,6 +2292,47 @@ class _ConfirmedConnectionRegistry extends BleConnectionRegistry {
   @override
   BleManagedConnection? connectionOf(String logicalDeviceId) =>
       logicalDeviceId == connection.logicalDeviceId ? connection : null;
+
+  @override
+  BleTelemetryActivation activateTelemetryDelivery({
+    required Object scope,
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) {
+    if (!identical(scope, currentTelemetryScope) ||
+        logicalDeviceId != connection.logicalDeviceId ||
+        connectionSessionId != connection.connectionSessionId) {
+      return const BleTelemetryActivationRejected(
+        BleTelemetryActivationRejection.sessionUnavailable,
+      );
+    }
+    return BleTelemetryActivated(
+      _telemetryLeases.putIfAbsent(
+        '$logicalDeviceId#$connectionSessionId',
+        () => BleTelemetryDeliveryLease.testing(
+          logicalDeviceId: logicalDeviceId,
+          connectionSessionId: connectionSessionId,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Stream<BleScopedTelemetryDelta> openTelemetrySubscription({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+  }) => const Stream<BleScopedTelemetryDelta>.empty();
+
+  @override
+  bool isCurrentTelemetryDeliveryLease({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+  }) =>
+      identical(scope, currentTelemetryScope) &&
+      identical(
+        _telemetryLeases['${lease.logicalDeviceId}#${lease.connectionSessionId}'],
+        lease,
+      );
 
   @override
   Future<void> requestDisconnect(
@@ -1399,8 +2358,18 @@ class _StreamingConfirmedRegistry extends BleConnectionRegistry {
   final StreamController<List<BleManagedConnection>> _connections =
       StreamController<List<BleManagedConnection>>.broadcast();
   final StreamController<BleConnectionTerminated> _terminations =
-      StreamController<BleConnectionTerminated>.broadcast();
+      StreamController<BleConnectionTerminated>.broadcast(sync: true);
   final List<int?> expectedConnectionSessionIds = <int?>[];
+  final Map<String, BleTelemetryDeliveryLease> _telemetryLeases = {};
+  final Map<String, StreamController<BleScopedTelemetryDelta>>
+  _telemetryStreams = {};
+  final List<int> acknowledgedRevisions = <int>[];
+  final List<BleTelemetryDeliveryLease> revokedTelemetryLeases =
+      <BleTelemetryDeliveryLease>[];
+  final List<BleTelemetryDeliveryLease> transferredTelemetryLeases =
+      <BleTelemetryDeliveryLease>[];
+  final List<Object> terminatedTelemetryScopes = <Object>[];
+  var telemetryActivationCalls = 0;
   BleManagedConnection connection;
 
   @override
@@ -1412,6 +2381,11 @@ class _StreamingConfirmedRegistry extends BleConnectionRegistry {
   @override
   Stream<BleConnectionTerminated> get connectionTerminations =>
       _terminations.stream;
+
+  @override
+  List<BleManagedConnection> get connectionsSnapshot => <BleManagedConnection>[
+    connection,
+  ];
 
   @override
   Future<BleConnectionResult> connectCandidate(
@@ -1429,6 +2403,132 @@ class _StreamingConfirmedRegistry extends BleConnectionRegistry {
   @override
   BleManagedConnection? connectionOf(String logicalDeviceId) =>
       logicalDeviceId == connection.logicalDeviceId ? connection : null;
+
+  @override
+  BleTelemetryActivation activateTelemetryDelivery({
+    required Object scope,
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) {
+    telemetryActivationCalls++;
+    if (!identical(scope, currentTelemetryScope) ||
+        logicalDeviceId != connection.logicalDeviceId ||
+        connectionSessionId != connection.connectionSessionId) {
+      return const BleTelemetryActivationRejected(
+        BleTelemetryActivationRejection.sessionUnavailable,
+      );
+    }
+    return BleTelemetryActivated(
+      _telemetryLeases.putIfAbsent(
+        '$logicalDeviceId#$connectionSessionId',
+        () => BleTelemetryDeliveryLease.testing(
+          logicalDeviceId: logicalDeviceId,
+          connectionSessionId: connectionSessionId,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Stream<BleScopedTelemetryDelta> openTelemetrySubscription({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+  }) {
+    if (!isCurrentTelemetryDeliveryLease(scope: scope, lease: lease)) {
+      return const Stream<BleScopedTelemetryDelta>.empty();
+    }
+    return _telemetryStreams
+        .putIfAbsent(
+          '${lease.logicalDeviceId}#${lease.connectionSessionId}',
+          () => StreamController<BleScopedTelemetryDelta>.broadcast(),
+        )
+        .stream;
+  }
+
+  @override
+  bool isCurrentTelemetryDeliveryLease({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+  }) =>
+      identical(scope, currentTelemetryScope) &&
+      identical(
+        _telemetryLeases['${lease.logicalDeviceId}#${lease.connectionSessionId}'],
+        lease,
+      );
+
+  @override
+  void acknowledgeTelemetryDelivery({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+    required int sourceRevision,
+  }) {
+    if (isCurrentTelemetryDeliveryLease(scope: scope, lease: lease)) {
+      acknowledgedRevisions.add(sourceRevision);
+    }
+  }
+
+  @override
+  BleTelemetryActivation transferTelemetryDelivery({
+    required Object scope,
+    required BleTelemetryDeliveryLease from,
+  }) {
+    if (!isCurrentTelemetryDeliveryLease(scope: scope, lease: from)) {
+      return const BleTelemetryActivationRejected(
+        BleTelemetryActivationRejection.sessionUnavailable,
+      );
+    }
+    final next = BleTelemetryDeliveryLease.testing(
+      logicalDeviceId: from.logicalDeviceId,
+      connectionSessionId: from.connectionSessionId,
+    );
+    _telemetryLeases['${from.logicalDeviceId}#${from.connectionSessionId}'] =
+        next;
+    transferredTelemetryLeases.add(from);
+    return BleTelemetryActivated(next);
+  }
+
+  @override
+  bool revokeTelemetryDelivery({
+    required Object scope,
+    required BleTelemetryDeliveryLease lease,
+  }) {
+    if (!isCurrentTelemetryDeliveryLease(scope: scope, lease: lease)) {
+      return false;
+    }
+    revokedTelemetryLeases.add(lease);
+    _telemetryLeases.remove(
+      '${lease.logicalDeviceId}#${lease.connectionSessionId}',
+    );
+    return true;
+  }
+
+  @override
+  void terminateTelemetryDeliveryScope(Object scope) {
+    if (!identical(scope, currentTelemetryScope)) return;
+    terminatedTelemetryScopes.add(scope);
+    super.terminateTelemetryDeliveryScope(scope);
+  }
+
+  void emitTelemetry({
+    required int connectionSessionId,
+    int? deltaConnectionSessionId,
+    required int sourceRevision,
+    required Map<String, Object?> deviceInfoDelta,
+    Object? scope,
+  }) {
+    final key = '${connection.logicalDeviceId}#$connectionSessionId';
+    _telemetryStreams[key]?.add(
+      BleScopedTelemetryDelta(
+        scope: scope ?? currentTelemetryScope!,
+        delta: BleTelemetryDelta(
+          logicalDeviceId: connection.logicalDeviceId,
+          connectionSessionId: deltaConnectionSessionId ?? connectionSessionId,
+          sourceRevision: sourceRevision,
+          deviceInfoDelta: deviceInfoDelta,
+        ),
+      ),
+    );
+  }
 
   @override
   Future<void> requestDisconnect(
@@ -1451,6 +2551,9 @@ class _StreamingConfirmedRegistry extends BleConnectionRegistry {
   Future<void> dispose() async {
     await _connections.close();
     await _terminations.close();
+    for (final stream in _telemetryStreams.values) {
+      await stream.close();
+    }
     await super.dispose();
   }
 }
@@ -1479,11 +2582,29 @@ class _TelemetryConflictFactCatalog extends DeviceProfileFactCatalog {
   }
 }
 
+class _MutatingFactCatalog extends DeviceProfileFactCatalog {
+  _MutatingFactCatalog(this._onMutate);
+
+  final void Function() _onMutate;
+  var mutateOnNextResolve = false;
+
+  @override
+  DeviceProfileFacts? resolveConfirmed(String profileId) {
+    final facts = super.resolveConfirmed(profileId);
+    if (mutateOnNextResolve) {
+      mutateOnNextResolve = false;
+      _onMutate();
+    }
+    return facts;
+  }
+}
+
 BleManagedConnection _connection({
   required String profileId,
+  String logicalDeviceId = 'device',
   int sessionId = 1,
 }) => BleManagedConnection(
-  logicalDeviceId: 'device',
+  logicalDeviceId: logicalDeviceId,
   platformDeviceId: 'platform-device',
   identityType: BleLogicalDeviceIdentityType.platformDeviceId,
   connectionSessionId: sessionId,
@@ -1514,6 +2635,21 @@ class _DisconnectRecordingManager extends DeviceControlManager {
   ) async {
     events.add('terminate:${target.key}');
     return result;
+  }
+}
+
+class _ConflictFenceRecordingManager extends DeviceControlManager {
+  _ConflictFenceRecordingManager(this.events)
+    : super(adapterFactory: const _NoopAdapterFactory());
+
+  final List<String> events;
+
+  @override
+  void setProductConflictFence({
+    required Iterable<DeviceExactSessionKey> keys,
+    required bool active,
+  }) {
+    events.add('fence:$active:${keys.map((key) => key.value).join(',')}');
   }
 }
 

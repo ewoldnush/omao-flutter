@@ -6,7 +6,7 @@ import '../../../core/database/daos/user_dao.dart';
 import '../../../core/storage/user_database_write_coordinator.dart';
 import '../domain/models/device_binding.dart';
 import '../domain/repositories/device_binding_repository.dart';
-import '../domain/services/ble_profile_product_resolver.dart';
+import '../application/facts/device_profile_fact_catalog.dart';
 
 /// Device-owned implementation retaining the old transactional replacement
 /// and stale-session compensation semantics.
@@ -64,7 +64,9 @@ class DeviceBindingRepositoryImpl implements DeviceBindingRepository {
       writeToken: const Uuid().v4(),
     );
     await _userDao.runInTransaction(() async {
-      final product = BleProfileProductResolver.tryResolveProfileId(profileId);
+      const facts = DeviceProfileFactCatalog();
+      final product =
+          facts.resolveBinding(profileId, binding.capabilityVersion)?.product;
       if (product != null) {
         for (final active in await _userDao.getActiveDeviceBindings()) {
           final activeProfileId = active.profileId;
@@ -72,7 +74,9 @@ class DeviceBindingRepositoryImpl implements DeviceBindingRepository {
           if (activeLogicalDeviceId == logicalDeviceId ||
               active.identityStatus != 'resolved' ||
               activeProfileId == null ||
-              BleProfileProductResolver.tryResolveProfileId(activeProfileId) !=
+              facts
+                      .resolveBinding(activeProfileId, active.capabilityVersion)
+                      ?.product !=
                   product ||
               activeLogicalDeviceId == null) {
             continue;
@@ -121,11 +125,11 @@ class DeviceBindingRepositoryImpl implements DeviceBindingRepository {
     isActive: row.isActive as bool,
     identityStatus:
         row.identityStatus == 'resolved' &&
-            (row.logicalDeviceId as String?)?.trim().isNotEmpty == true &&
-            (row.profileId as String?)?.trim().isNotEmpty == true &&
-            (row.capabilityVersion as int? ?? 0) >= 1
-        ? DeviceBindingIdentityStatus.resolved
-        : DeviceBindingIdentityStatus.legacy,
+                (row.logicalDeviceId as String?)?.trim().isNotEmpty == true &&
+                (row.profileId as String?)?.trim().isNotEmpty == true &&
+                (row.capabilityVersion as int? ?? 0) >= 1
+            ? DeviceBindingIdentityStatus.resolved
+            : DeviceBindingIdentityStatus.legacy,
     writeToken: row.writeToken as String?,
   );
 }

@@ -1,5 +1,3 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../../../../core/devices/models/omao_product_id.dart';
 import '../../domain/models/device_connection_state.dart';
 import 'device_runtime_catalog.dart';
@@ -60,12 +58,3 @@ class DeviceUsageContext {
   bool get isAttributable =>
       logicalDeviceId != null && logicalDeviceId!.trim().isNotEmpty;
 }
-
-/// Current selected Device facts for Feature usage logging.
-///
-/// The provider returns an unavailable snapshot instead of null, so callers
-/// can record an offline event without reaching into a BLE connection object.
-final deviceUsageContextProvider = Provider<DeviceUsageContext>((ref) {
-  final selected = ref.watch(selectedDeviceRuntimeProvider);
-  return DeviceUsageContext.fromSelectedDevice(selected);
-});

@@ -4,7 +4,7 @@ import '../../../../core/devices/models/omao_product_id.dart';
 import '../../domain/models/device_connection_state.dart';
 import '../connection/device_runtime_catalog.dart';
 import 'device_control_manager.dart';
-import 'device_signal_control_registry.dart';
+import 'device_control_target.dart';
 
 enum DeviceTargetUnavailableReason {
   deviceMissing,

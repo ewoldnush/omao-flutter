@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import '../../../device/application/control/device_signal_control_registry.dart';
-import '../../../device/application/control/device_signal_output_port.dart';
+import '../../../device/application/control/device_control_target.dart';
+import '../../../device/application/control/device_output_contract.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/services/waveform_strength_policy.dart';
 import 'waveform_playback_registry.dart';

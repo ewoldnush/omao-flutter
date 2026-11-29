@@ -20,6 +20,7 @@ import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../device/application/control/device_target_provider.dart';
+import '../../../controller/application/providers/controller_providers.dart';
 import '../../application/control/resonance_device_target.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/signal_providers.dart';
@@ -38,7 +39,11 @@ import 'playlist_screen.dart';
 
 ///播放器页面，
 class PlayerScreen extends ConsumerStatefulWidget {
-  const PlayerScreen({super.key});
+  const PlayerScreen({this.logicalDeviceId, super.key});
+
+  /// The caller's explicit resonance target. No route may infer a target from
+  /// another feature's current-device selection.
+  final String? logicalDeviceId;
 
   @override
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
@@ -72,6 +77,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   void initState() {
     super.initState();
+    final logicalDeviceId = widget.logicalDeviceId;
+    if (logicalDeviceId != null && logicalDeviceId.isNotEmpty) {
+      ref.read(resonanceSelectedLogicalDeviceIdProvider.notifier).state =
+          logicalDeviceId;
+      // Resonance's preset controls are rendered from Controller-owned
+      // configuration. The route's explicit target is therefore projected to
+      // that Feature selection as well; no provider infers a fallback target.
+      ref.read(controllerSelectedLogicalDeviceIdProvider.notifier).state =
+          logicalDeviceId;
+    }
     _discRotationController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 14),

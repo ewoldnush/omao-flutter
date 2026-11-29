@@ -110,8 +110,8 @@
 | `core.bluetooth.sender.termination-rejects-late-output` | 终止后 timer 停止、仅发送一次安全零包，后续普通信号不再写入 | Service + fake BLE | ✅ | 同上 |
 | `core.bluetooth.arbitrator.anonymous-session-rejects-all-producers` | 仲裁器在匿名态拒绝授权、普通信号和剧情独占控制 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `core.bluetooth.arbitrator.terminated-session-rejects-stale-producers` | 终止后旧授权、重连回调和剧情准备均不能重新激活 BLE 输出 | Service + fake BLE | ✅ | 同上 |
-| `signal.mode.anonymous-session-rejects-user-output` | 匿名态拒绝预设/共鸣强度输入，保持 mode off，并验证播放 gate 未开启 | Provider + Riverpod harness | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
-| `signal.mode.session-lease-preserves-existing-output-contracts` | 共鸣/预设模式控制在显式 active lease 下保持原有切换和匿名态拒绝语义 | Provider + Riverpod harness | ✅ | 同上 |
+| `device.output.anonymous-session-rejects-user-output` | 匿名态不得签发 preset/resonance/story grant；播放服务不得产生非零输出。 | Provider + Device actions fake + Riverpod harness | 🟡 | 待补充 |
+| `device.output.session-lease-invalidates-stale-grants` | 会话终止后旧 grant 和旧输出句柄必须被拒绝；新会话必须重新按 exact target 申请授权。 | Provider + Device manager fake + SessionLifecycle | 🟡 | 待补充 |
 | `core.session.lease.same-user-relogin-remains-invalid` | 同一账号退出后再次登录时，旧 lease 仍永久失效，新 lease 使用新 generation | Domain | ✅ | `test/core/session/session_lifecycle_test.dart` |
 | `core.session.lease.anonymous-rejects-creation` | 匿名态不能取得 active lease，也不能启动需要账号会话的任务 | Domain | ✅ | 同上 |
 | `core.session.lifecycle.state-transition-and-idempotent-termination` | 覆盖匿名→活动→终止→匿名、同步关闸、并发终止复用、过期完成忽略和终止中禁止新会话 | Domain | ✅ | 同上 |

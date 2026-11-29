@@ -3,15 +3,15 @@ import 'dart:convert';
 
 import '../../../../core/devices/models/device_channel.dart';
 import '../../../../core/logging/app_logger.dart';
-import '../../../device/application/control/device_feature_signal_output.dart';
-import '../../../device/application/control/device_signal_output_port.dart';
+import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/control/device_output_contract.dart';
 import '../../../controller/domain/services/waveform_strength_policy.dart';
 import '../../domain/models/signal_timeline.dart';
 
 /// Synchronizes signal output with audio playback position.
 /// Uses 200ms timer to interpolate between keyframes and submit to BLE.
 class SignalSyncService {
-  final DeviceFeatureSignalOutput _output;
+  final DeviceSignalOutput _output;
   final Duration Function() _getPosition;
 
   Timer? _syncTimer;
@@ -23,7 +23,7 @@ class SignalSyncService {
   static const _syncInterval = Duration(milliseconds: 200);
 
   SignalSyncService({
-    required DeviceFeatureSignalOutput output,
+    required DeviceSignalOutput output,
     required Duration Function() getPosition,
   }) : _output = output,
        _getPosition = getPosition;

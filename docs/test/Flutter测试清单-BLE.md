@@ -14,9 +14,9 @@
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `signal.mode.sync-to-preset.stops-sync-and-clears-sync-strength` | 同步共鸣有非零强度时，开启预设强度必须停止同步、清零同步强度，并启动预设播放器 | Provider / 状态机 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
-| `signal.mode.preset-to-sync.stops-preset-and-clears-preset-strength` | 预设有非零强度时，开启同步共鸣必须停止预设播放器、清零预设强度，并保留新的同步强度 | Provider / 状态机 | ✅ | 同上 |
-| `signal.mode.preset-last-strength-off-releases-output-through-safety-stop` | 预设最后一个非零频道关闭时，必须切换至 off、撤销输出 lease，并经仲裁器写出标准双零安全包，不能只停止本地定时器 | Provider + 仲裁器 + fake BLE | ✅ | 同上 |
+| `device.output.resonance-to-preset.revokes-previous-grant` | 共鸣已有授权时，预设申请必须按仲裁策略撤销旧 exact-target grant、停止共鸣输出，并只启动预设播放器。 | Device manager + Feature services fake | 🟡 | 待补充 |
+| `device.output.preset-to-resonance.revokes-previous-grant` | 预设已有授权时，共鸣申请必须按仲裁策略撤销旧 exact-target grant、停止预设播放器，并保留新的共鸣强度。 | 同上 | 🟡 | 待补充 |
+| `device.output.preset-last-strength-off.releases-through-safety-stop` | 预设最后一个非零频道关闭时，必须归还 grant，并经 Device 安全停止写出标准双零帧，不能只停止本地定时器。 | Device manager + fake BLE | 🟡 | 待补充 |
 | `signal.mode.resonance-last-strength-off-releases-output-through-safety-stop` | 共鸣最后一个非零频道关闭时，必须切换至 off、撤销输出 lease，并经仲裁器写出标准双零安全包，不能只停止同步定时器 | Provider + 仲裁器 + fake BLE | ✅ | 同上 |
 | `signal.mode.audio-playback-only-controls-sync-mode` | 音频播放/暂停仅在同步共鸣模式下恢复/暂停同步服务，预设模式不受影响 | Provider / 状态机 | ✅ | 同上 |
 | `signal.mode.automatic-playback-events-keep-strengths-off` | 初始关闭状态下，音频引擎自动播放/暂停事件不得开启预设或同步共鸣强度、启动预设播放器或恢复同步服务 | Provider / 状态机 | ✅ | 同上 |
@@ -72,9 +72,9 @@
 | `resonance.device-signal-control-registry.target.removal-releases-domain-for-a-later-session` | 移除 Entry 后必须释放该 slot 对仲裁器/协调器的所有权；后续 target 可以安全登记新的同一域对象，不遗留所有权冲突 | 单元 / 业务状态路由 | ✅ | 同上 |
 | `resonance.device-signal-control-registry.target.rejects-retargeting-a-live-coordinator-outside-the-registry` | 已由 Registry 绑定的 Coordinator 不得被直接改绑到另一逻辑设备；必须先移除旧 target，避免绕过独立控制域约束 | 单元 / 业务状态路由 | ✅ | 同上 |
 | `resonance.device-signal-control-registry.target.rejects-empty-logical-id-or-nonpositive-session-id` | 控制域不得登记空逻辑 ID 或非正 session ID，避免无效 key 进入 lease/撤销路由 | 单元 / 业务状态路由 | ✅ | 同上 |
-| `signal.mode.ready-connection-registers-real-device-session-target` | 账户会话激活本身不得注册临时设备 key；连接进入 ready 后，Notifier 必须以已确认的 `logicalDeviceId + connectionSessionId` 注册 Registry，后续控制状态只写入该真实连接 target | Provider / 状态机 + fake BLE | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
-| `signal.mode.selected-domain-mirrors-direct-controller-ui-changes` | selected target 的生产 Domain 已登记后，Controller 直接变更波形/强度也必须镜像到该 Domain 的 preset producer；不得只更新旧全局播放器或改写其他 Domain | Provider / selected Domain + fake BLE | ✅ | 同上 |
-| `signal.mode.initial-target-idle-does-not-overwrite-preset-intent` | target Registry 的初始 `idle` 快照若在用户预设意图之后异步送达，不得把刚获取 target Lease 的 `preset` 状态覆盖为 `off` | Provider / 状态机 + ready target fake | ✅ | 同上 |
+| `device.output.ready-connection.uses-real-device-session-target` | 账户会话激活本身不得构造临时 target；连接 ready 后，Feature 只能使用 Device 发布的 `logicalDeviceId + connectionSessionId` exact target 申请授权。 | Provider + Device actions fake | 🟡 | 待补充 |
+| `controller.output.selected-target.projects-direct-ui-changes` | 当前 target 已取得 `preset` grant 后，Controller 直接变更波形/强度必须更新该 grant 的输出，不得改写其他 target。 | Provider + Device output fake | 🟡 | 待补充 |
+| `controller.output.initial-idle-does-not-overwrite-preset-intent` | target 的初始 idle 快照异步送达时，不得把已取得 grant 的 Controller 本地意图错误清零。 | Provider + ready target fake | 🟡 | 待补充 |
 | `controller.mode.resonance-leaves-controller-defaults-and-intensities-off` | 当前为同步共鸣时进入控制器，两个频道仍显示各自默认选中波形，但摇摆、震动强度均为 0，不启动预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `controller.screen.strength-change-activates-preset-mode` | 当前为同步共鸣时，在控制器页打开任一电机强度，必须停止同步、清零同步强度，并切换为预设输出 | Provider / 状态机 | ✅ | 同上 |
 | `resonance.player.preset-strength-change-activates-preset-mode` | 当前为同步共鸣时，在共鸣页切到预设并打开任一电机强度，必须停止同步、清零同步强度，并使用全局已选预设输出 | Provider / 状态机 | ✅ | 同上 |
@@ -97,7 +97,7 @@
 | `controller.resonance.preset-candidates.matches-favorite-slots` | 共鸣模块“使用预设”的摇摆、震动候选必须严格等于各频道 `favorite_slots` 所关联的有效波形；未加入常用配置的波形不得展示或被选择 | Widget + Provider | ✅ | 同上 |
 | `controller.resonance.preset-state.channels-remain-independent` | 跨模块同步时摇摆与震动必须独立：只修改一个频道的波形或强度，另一频道的波形、强度和当前输出不得被覆盖或清零 | Widget + Provider + fake BLE | ✅ | 同上 |
 | `controller.resonance.preset-state.cross-surface-observation-preserves-state-without-ready-target` | 未有 Registry ready Entry 时，在控制器页与共鸣模块之间往返查看预设设置，模式、强度和选中波形保持不变；不得产生旧单例来源授权或伪造停止包 | Widget + Provider + fake BLE | ✅ | 同上 |
-| `controller.waveform.selection-is-shared-between-controller-and-resonance` | 用户当前使用预设时，在控制器页或共鸣页切换选中波形后，另一页面读取同一摇摆/震动选中波形与所在常用页 | Provider / 全局状态 | ✅ | `test/features/resonance/application/signal_mode_notifier_test.dart` |
+| `controller.waveform.selection-is-shared-between-controller-and-resonance` | 用户当前使用预设时，在控制器页或共鸣页切换选中波形后，另一页面读取同一摇摆/震动选中波形与所在常用页。 | Provider / Controller state | 🟡 | 待补充 |
 
 <br>
 <br>
@@ -440,7 +440,7 @@
 | `core.bluetooth.composition.manager-factory.creates-independent-managers` | Registry Manager Factory 每次调用必须生成不同的 Manager；每个实例共享同一 Platform Adapter 派生的设备查找器、Profile Resolver 与 OutputRouter，但不得共享连接生命周期状态 | Provider composition | 🟡 | 同上 |
 | `core.bluetooth.connection-registry.publishes-entry-scoped-immutable-telemetry-snapshots` | Registry 必须将每个 Entry Manager 的 telemetry 合并为按 `logicalDeviceId` 隔离的不可变快照，并通过 `watchConnections()` 重新发布；设备信息和连接记录不得读取单例 Manager | Registry + fake per-entry manager | 🟡 | `test/core/bluetooth/ble_connection_registry_test.dart` |
 | `controller-connection.projects-profile-recovery-lifecycle-to-ui` | Controller 设备信息 UI、本地绑定、连接日志与后端连接记录必须读取当前 `logicalDeviceId` 的 Registry Entry 快照；telemetry 更新只影响该设备，后端保留旧 `deviceSn` 并追加逻辑/平台 ID | Flow + Registry fake manager + recording history repository | 🟡 | `test/features/controller/application/controller_connection_flow_session_test.dart` |
-| `device.connection-store.projects-multi-product-state` | Registry 同时存在 ONE 和 MIO 时，Store 必须保留两个独立逻辑设备投影及各自遥测；选择 MIO 后移除 MIO 只能清除当前目标，不能改写仍在线 ONE 的状态。 | Provider + Registry snapshot fake | 🟡 | `test/features/device/application/connection/device_connection_store_test.dart` |
+| `device.runtime-catalog.projects-multi-product-state` | RuntimeCatalog 同时存在 ONE 和 MIO 时，必须保留两个独立逻辑设备快照及各自遥测；选择 MIO 后移除 MIO 只能清除当前目标，不能改写仍在线 ONE 的状态。 | Provider + RuntimeCatalog fake | 🟡 | 待补充 |
 | `device.connection-store.rejects-unknown-target-without-fallback` | 请求不存在的逻辑设备作为当前目标时，Store 必须保持未选择；即使存在 ready Entry 也不得自动回退到它。 | 同上 | 🟡 | 同上 |
 | `controller-connection.selects-current-device-without-changing-registry-lifecycle` | 用户切换 Controller 的当前操作 `logicalDeviceId` 时，页面和控制输出必须投影到所选 Entry；不得发起任何 Registry 连接、断开、替换或销毁操作，其他设备生命周期保持不变 | Provider/Flow + Registry snapshot fake | 🟡 | 同上 |
 | `controller-connection.selected-unavailable-device-never-falls-back-to-another-output` | 已选 Entry 处于恢复中、断开或不可输出时，Controller 控制输出必须不可用；不得因另一台设备 ready 而隐式换目标 | Provider/Flow + Registry snapshot fake | 🟡 | 同上 |

@@ -20,7 +20,6 @@ import '../../domain/models/verification_status.dart';
 import '../../domain/repositories/auth_repository.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../resonance/application/providers/play_settings_providers.dart';
-import '../../../device/application/control/device_control_providers.dart';
 import '../../../controller/application/providers/background_device_control_providers.dart';
 
 part 'auth_providers.g.dart';
@@ -230,9 +229,6 @@ class AuthNotifier extends _$AuthNotifier {
       );
     }
     ref.read(authInterceptorProvider).beginSession(lifecycle.generation);
-    // Gates start closed in the anonymous state. Every successful login,
-    // including the first one after launch, explicitly enables a clean session.
-    ref.read(signalModeNotifierProvider.notifier).activateSessionOutput();
     ref.read(backgroundDeviceControlProvider.notifier).activateSessionControl();
     ref.read(playerStateNotifierProvider.notifier).activateSessionPlayback();
   }

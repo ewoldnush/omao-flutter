@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'device_control_manager.dart';
-import 'device_signal_control_registry.dart';
-import 'device_signal_output_port.dart';
+import 'device_control_target.dart';
+import 'device_output_contract.dart';
 import 'device_target_provider.dart';
 
 enum DeviceOutputOwner { preset, resonance, story }

@@ -6,6 +6,7 @@ import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_mio_single_motor_ble_device_profile.dart';
 
 void main() {
   const targetA = BleDeviceOutputTarget(
@@ -209,6 +210,109 @@ void main() {
     },
   );
 
+  test('device.mio.output.grant-supports-single-channel', () async {
+    final router = BleDeviceOutputRouter();
+    final transport = _Transport();
+    addTearDown(router.dispose);
+    await router.registerReadySession(
+      target: targetA,
+      profile: OmaoMioSingleMotorBleDeviceProfile(),
+      transport: transport,
+    );
+
+    expect(
+      router.submit(
+        targetA,
+        source: SignalSource.resonance,
+        signal: DeviceSignal(
+          levels: const <DeviceSignalOutput, int>{
+            DeviceSignalOutput.swing: 88,
+            DeviceSignalOutput.vibration: 58,
+          },
+        ),
+      ),
+      isTrue,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+
+    final output = transport.outputs.single;
+    expect(
+      output.signalEndpoints.writeCharacteristicUuid,
+      '0000F320-0000-1000-8000-00805F9B34FB',
+    );
+    expect(output.payload.sublist(0, 2), <int>[0, 58]);
+  });
+
+  test('device.mio.output.replacement-rejects-stale-grant', () async {
+    final router = BleDeviceOutputRouter();
+    final oneTransport = _Transport();
+    final oldMioTransport = _Transport();
+    final newMioTransport = _Transport();
+    const mioOld = BleDeviceOutputTarget(
+      logicalDeviceId: 'mio',
+      connectionSessionId: 1,
+    );
+    const mioNew = BleDeviceOutputTarget(
+      logicalDeviceId: 'mio',
+      connectionSessionId: 2,
+    );
+    addTearDown(router.dispose);
+    await router.registerReadySession(
+      target: targetA,
+      profile: LegacyDualMotorBleDeviceProfile(),
+      transport: oneTransport,
+    );
+    await router.registerReadySession(
+      target: mioOld,
+      profile: OmaoMioSingleMotorBleDeviceProfile(),
+      transport: oldMioTransport,
+    );
+    await router.registerReadySession(
+      target: mioNew,
+      profile: OmaoMioSingleMotorBleDeviceProfile(),
+      transport: newMioTransport,
+    );
+
+    expect(
+      router.submit(
+        mioOld,
+        source: SignalSource.resonance,
+        signal: DeviceSignal(
+          levels: const <DeviceSignalOutput, int>{
+            DeviceSignalOutput.vibration: 80,
+          },
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      router.submit(
+        targetA,
+        source: SignalSource.story,
+        signal: DeviceSignal(
+          levels: const <DeviceSignalOutput, int>{DeviceSignalOutput.swing: 23},
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      router.submit(
+        mioNew,
+        source: SignalSource.resonance,
+        signal: DeviceSignal(
+          levels: const <DeviceSignalOutput, int>{
+            DeviceSignalOutput.vibration: 65,
+          },
+        ),
+      ),
+      isTrue,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+
+    expect(oneTransport.outputs.single.payload.sublist(0, 2), <int>[23, 0]);
+    expect(newMioTransport.outputs.single.payload.sublist(0, 2), <int>[0, 65]);
+  });
+
   test(
     'core.bluetooth.output-router.stop-invalidate-and-publish-availability',
     () async {
@@ -377,10 +481,11 @@ void main() {
       final router = BleDeviceOutputRouter();
       final transportA = _Transport();
       final transportB = _Transport();
-      final arbitrator = BleSignalArbitrator.forRouter(router)
-        ..activateSessionOutput()
-        ..replaceOutputTargets(<BleDeviceOutputTarget>[targetA, targetB])
-        ..authorizeSource(SignalSource.preset);
+      final arbitrator =
+          BleSignalArbitrator.forRouter(router)
+            ..activateSessionOutput()
+            ..replaceOutputTargets(<BleDeviceOutputTarget>[targetA, targetB])
+            ..authorizeSource(SignalSource.preset);
       addTearDown(() {
         arbitrator.dispose();
         return router.dispose();

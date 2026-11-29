@@ -579,10 +579,6 @@ class PlayerStateNotifier extends _$PlayerStateNotifier {
     }
   }
 
-  void setSignalMode(SignalMode mode) {
-    state = state.copyWith(signalMode: mode);
-  }
-
   /// Refresh the current entry's metadata.
   /// When [updatedEntry] is provided, update in-memory state directly.
   /// Otherwise reload the current entry from the repository.

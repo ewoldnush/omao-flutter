@@ -78,11 +78,13 @@ class AppDatabase extends _$AppDatabase {
             );
           }
           await _ensureDeviceBindingLogicalDeviceUniqueIndex();
+          await _ensureDeviceBindingIdentityAudit();
         }
       },
       onCreate: (m) async {
         await m.createAll();
         await _ensureDeviceBindingLogicalDeviceUniqueIndex();
+        await _ensureDeviceBindingIdentityAudit();
       },
       onUpgrade: (m, from, to) async {
         // A user may jump across multiple schema versions in one launch. Keep
@@ -183,6 +185,7 @@ class AppDatabase extends _$AppDatabase {
             // second schema release that users would have to cross.
             await _migrateDeviceBindingsToV15(m);
           }
+          await _ensureDeviceBindingIdentityAudit();
           await _ensureControllerConfigurationScopeColumns();
           await _ensureScopedOfficialCatalogState();
         });
@@ -225,7 +228,9 @@ class AppDatabase extends _$AppDatabase {
     ]) {
       if (!await _tableExists(table)) continue;
       final columns = await customSelect('PRAGMA table_info($table)').get();
-      if (columns.any((column) => column.read<String>('name') == 'configuration_scope')) {
+      if (columns.any(
+        (column) => column.read<String>('name') == 'configuration_scope',
+      )) {
         continue;
       }
       await customStatement(
@@ -340,11 +345,70 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> _ensureDeviceBindingLogicalDeviceUniqueIndex() =>
       customStatement(
-      'CREATE UNIQUE INDEX IF NOT EXISTS '
-      'device_bindings_logical_device_unique '
-      'ON device_bindings(logical_device_id) '
-      'WHERE logical_device_id IS NOT NULL',
+        'CREATE UNIQUE INDEX IF NOT EXISTS '
+        'device_bindings_logical_device_unique '
+        'ON device_bindings(logical_device_id) '
+        'WHERE logical_device_id IS NOT NULL',
       );
+
+  /// Keeps a durable audit trail for the v15 logical-id rekey without
+  /// changing the user-facing binding row shape.  The alias is written only
+  /// when the canonical identity can be recomputed from profile + serial;
+  /// ambiguous legacy rows are recorded as conflicts and remain ineligible
+  /// for offline recovery.
+  Future<void> _ensureDeviceBindingIdentityAudit() async {
+    if (!await _tableExists('device_bindings')) return;
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS device_binding_aliases (
+        alias_device_id TEXT NOT NULL PRIMARY KEY,
+        logical_device_id TEXT NOT NULL,
+        profile_id TEXT NOT NULL,
+        serial_number TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS device_binding_migration_conflicts (
+        source_device_id TEXT NOT NULL,
+        canonical_logical_device_id TEXT NOT NULL,
+        conflicting_logical_device_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        PRIMARY KEY (source_device_id, canonical_logical_device_id, reason)
+      )
+    ''');
+    await customStatement('''
+      INSERT INTO device_binding_aliases
+        (alias_device_id, logical_device_id, profile_id, serial_number, created_at)
+      SELECT device_id, logical_device_id, trim(profile_id), trim(serial_number),
+             CAST(strftime('%s', 'now') AS INTEGER)
+      FROM device_bindings
+      WHERE identity_status = 'resolved'
+        AND device_id IS NOT NULL AND trim(device_id) <> ''
+        AND logical_device_id = trim(profile_id) || ':' || trim(serial_number)
+        AND profile_id IS NOT NULL AND trim(profile_id) <> ''
+        AND serial_number IS NOT NULL AND trim(serial_number) <> ''
+      ON CONFLICT(alias_device_id) DO NOTHING
+    ''');
+    await customStatement('''
+      INSERT INTO device_binding_migration_conflicts
+        (source_device_id, canonical_logical_device_id,
+         conflicting_logical_device_id, reason)
+      SELECT legacy.device_id,
+             trim(legacy.profile_id) || ':' || trim(legacy.serial_number),
+             resolved.logical_device_id,
+             'canonical_identity_collision'
+      FROM device_bindings AS legacy
+      JOIN device_bindings AS resolved
+        ON resolved.logical_device_id =
+             trim(legacy.profile_id) || ':' || trim(legacy.serial_number)
+       AND resolved.identity_status = 'resolved'
+      WHERE legacy.identity_status = 'legacy'
+        AND legacy.profile_id IS NOT NULL AND trim(legacy.profile_id) <> ''
+        AND legacy.serial_number IS NOT NULL AND trim(legacy.serial_number) <> ''
+      ON CONFLICT(source_device_id, canonical_logical_device_id, reason)
+      DO NOTHING
+    ''');
+  }
 
   Future<void> _migrateControllerIdentityToV15(Migrator migrator) async {
     final waveformRows = await _readControllerTableIfPresent('waveforms');
